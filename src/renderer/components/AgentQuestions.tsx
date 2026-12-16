@@ -5,6 +5,12 @@ import { suggestAgentQuestionGroups } from '../../shared/agent-question-suggesti
 import { useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
 
+function questionTime(askedAt: string) {
+  return Number.isFinite(Date.parse(askedAt)) ? new Date(askedAt).toLocaleString('de-DE', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }) : 'Zeitpunkt unbekannt';
+}
+
 function status(question: AgentQuestion): string {
   if (question.delivery === 'delivered') return 'An diese Sitzung zugestellt · Übernahme nicht belegt';
   if (question.delivery === 'prepared') return 'Antwort gespeichert · Zustellung ungeklärt';
@@ -39,78 +45,129 @@ export function AgentQuestions({ projectId, onOpenCard, onOpenSession }: {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const polling = useRef(false);
+  const request = useRef(0);
   const composeRef = useRef<HTMLDivElement>(null);
   const activeProject = useRef(projectId);
   activeProject.current = projectId;
 
   useEffect(() => {
     let active = true;
-    setQuestions([]); setSelected([]); setAnswer(''); setLoading(true); setError(''); setNotice('');
-    void window.studio.agentQuestions(projectId).then((items) => { if (active) { setQuestions(items); setLoading(false); } },
-      (reason: unknown) => { if (active) { setError(reason instanceof Error ? reason.message : String(reason)); setLoading(false); } });
+    const token = ++request.current;
+    setBusy(false); setQuestions([]); setSelected([]); setAnswer(''); setLoading(true); setError(''); setNotice('');
+    void window.studio.agentQuestions(projectId).then((items) => { if (active && token === request.current) { setQuestions(items); setLoading(false); } },
+      (reason: unknown) => { if (active && token === request.current) { setError(reason instanceof Error ? reason.message : String(reason)); setLoading(false); } });
     return () => { active = false; };
   }, [projectId]);
 
   async function refresh(quiet = false) {
-    if (polling.current || busy) return;
+    if (polling.current || busy || loading) return;
     polling.current = true;
+    const token = ++request.current;
     if (!quiet) setLoading(true);
     setError('');
     try {
       const items = await window.studio.agentQuestions(projectId);
-      if (activeProject.current !== projectId) return;
+      if (activeProject.current !== projectId || request.current !== token) return;
       setQuestions(items);
       setSelected((previous) => previous.filter((id) => items.some((item) => item.id === id && item.receivable)));
-    } catch (reason) { if (activeProject.current === projectId) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { if (activeProject.current === projectId && request.current === token) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { polling.current = false; if (!quiet && activeProject.current === projectId) setLoading(false); }
   }
 
   useVisibleInboxRefresh(() => { void refresh(true); });
 
   async function sendAnswer() {
-    if (busy) return;
+    if (!canSend) return;
+    const token = ++request.current;
     setBusy(true); setError(''); setNotice('');
     try {
-      const picked = selected.map((id) => questions.find((item) => item.id === id)!);
       await window.studio.answerAgentQuestions({ projectId, questionIds: selected,
         expectedRevisions: Object.fromEntries(picked.map((item) => [item.id, item.cardRevision])), answer });
+      if (request.current !== token || activeProject.current !== projectId) return;
       setAnswer(''); setSelected([]);
       const items = await window.studio.agentQuestions(projectId);
+      if (request.current !== token || activeProject.current !== projectId) return;
       setQuestions(items);
       notifyInboxChanged();
-      setNotice('Eine Antwort gespeichert. Prüfe den Zustellstatus pro Frage; die inhaltliche Übernahme ist dadurch noch nicht belegt.');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(false); }
+      setNotice('Antwort gespeichert. In den früheren Fragen siehst du die Zustellung je Sitzung.');
+    } catch (reason) { if (request.current === token) setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (request.current === token) setBusy(false); }
   }
 
   const suggestions = useMemo(() => suggestAgentQuestionGroups(questions), [questions]);
   const picked = selected.map((id) => questions.find((item) => item.id === id)).filter((item): item is AgentQuestion => Boolean(item));
-  const canSend = picked.length >= 1 && picked.every((item) => item.receivable)
+  const canSend = !loading && picked.length === selected.length && picked.length >= 1 && picked.every((item) => item.receivable)
     && (picked.length === 1 || new Set(picked.map((item) => item.cardId)).size >= 2)
     && Boolean(answer.trim()) && !busy;
+  const open = questions.filter(item => item.receivable);
+  const history = questions.filter(item => !item.receivable);
+  const review = (ids: string[]) => {
+    setSelected(ids.filter(id => open.some(item => item.id === id)));
+    requestAnimationFrame(() => composeRef.current?.querySelector('textarea')?.focus());
+  };
+
+  function renderQuestion(item: AgentQuestion) {
+    return <article className="agent-question-row" key={item.id} data-agent-question-id={item.id}>
+      <label className="agent-question-choice">
+        {item.receivable && <input type="checkbox" checked={selected.includes(item.id)} disabled={busy}
+          onChange={event => {
+            const checked = event.currentTarget.checked;
+            setSelected(current => checked ? [...current, item.id] : current.filter(id => id !== item.id));
+          }} />}
+        <span>
+          <span className="agent-question-from">
+            <AgentIdentity sessionId={item.sessionId} name={item.agentName} />
+            <time dateTime={item.askedAt}>{questionTime(item.askedAt)}</time>
+          </span>
+          <strong>{item.question}</strong>
+          <small>{item.cardTitle} · Revision {item.cardRevision} · Sitzung #{item.sessionId.slice(0, 8)}</small>
+        </span>
+      </label>
+      <div className="agent-question-links">
+        {item.receivable && <button type="button" className="secondary-button small" disabled={busy}
+          onClick={() => review([item.id])}>Antworten</button>}
+        <button type="button" className="decision-subaction" onClick={() => onOpenCard(item.cardId)}>Karte</button>
+        <button type="button" className="decision-subaction" onClick={() => onOpenSession(item.sessionId)}>Sitzung</button>
+      </div>
+      {!item.receivable && <div className="agent-question-answer">
+        {item.answer && <p><strong>Deine Antwort</strong> {item.answer}</p>}
+        <span>{status(item)}{item.deliveryNote ? ` · ${item.deliveryNote}` : ''}</span>
+      </div>}
+    </article>;
+  }
+
   return <section className="agent-questions" aria-label="Agentenfragen">
-    <div className="agent-questions-heading"><div><h3>Agentenfragen</h3><p>Fragen aus echten Karten-Sitzungen. Antworte auf eine Frage oder wähle mehrere Karten für eine gemeinsame Antwort.</p></div>
-      <button className="decision-subaction" type="button" disabled={loading || busy} onClick={() => void refresh()}>Aktualisieren</button></div>
-    {loading ? <p role="status">Fragen werden geladen…</p> : null}
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
-    {notice ? <p className="inline-note" role="status">{notice}</p> : null}
-    {!loading && !questions.length ? <p className="section-copy">Noch keine Agentenfragen gespeichert. Ein laufender Agent kann eine Rückfrage über das lokale Fragetool stellen.</p> : null}
-    <AgentQuestionSuggestionList questions={questions} suggestions={suggestions} disabled={busy || loading} onSelect={(ids) => { setSelected(ids.filter((id) => questions.some((item) => item.id === id && item.receivable))); requestAnimationFrame(() => composeRef.current?.scrollIntoView({ block: 'nearest' })); }} />
-    {questions.length ? <div className="agent-question-list">{questions.map((item) => {
-      const eligible = item.receivable;
-      return <article className="agent-question-row" key={item.id} data-agent-question-id={item.id}>
-        <label className="agent-question-choice"><input type="checkbox" checked={selected.includes(item.id)} disabled={!eligible || busy}
-          onChange={(event) => setSelected((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
-          <span><strong>{item.question}</strong><small>{item.cardTitle} · <AgentIdentity sessionId={item.sessionId} name={item.agentName} /> · Auftragsrevision {item.cardRevision} · {status(item)}</small></span></label>
-        <div className="agent-question-links">{eligible ? <button type="button" className="decision-subaction" disabled={busy}
-          onClick={() => { setSelected([item.id]); requestAnimationFrame(() => composeRef.current?.scrollIntoView({ block: 'nearest' })); }}>Antworten</button> : null}
-          <button type="button" className="decision-subaction" onClick={() => onOpenCard(item.cardId)}>Karte</button><button type="button" className="decision-subaction" onClick={() => onOpenSession(item.sessionId)}>Sitzung</button></div>
-        {item.answer ? <p className="agent-question-answer"><strong>Deine Antwort:</strong> {item.answer}{item.deliveryNote ? ` · ${item.deliveryNote}` : ''}</p> : null}
-      </article>;
-    })}</div> : null}
-    {selected.length ? <div ref={composeRef} className="agent-question-compose"><p>{picked.length === 1 ? 'Prüfe die ursprüngliche Frage und die betroffene Sitzung.' : `${picked.length} Empfänger · ${new Set(picked.map((item) => item.cardId)).size} Karten. Prüfe jede ursprüngliche Frage vor der gemeinsamen Antwort.`}</p><ul className="agent-question-recipients">{picked.map((item) => <li key={item.id}><span><strong>{item.cardTitle}</strong> · Revision {item.cardRevision}<br />{item.question}</span><button type="button" className="decision-subaction" disabled={busy} aria-label={`Frage von ${item.cardTitle} abwählen`} onClick={() => setSelected((current) => current.filter((id) => id !== item.id))}>Abwählen</button></li>)}</ul>
-      <label>{picked.length === 1 ? 'Antwort' : 'Gemeinsame Antwort'}<textarea value={answer} onChange={(event) => setAnswer(event.target.value)} maxLength={4_000} rows={3} placeholder={picked.length === 1 ? 'Entscheidung für diese Frage…' : 'Entscheidung für die ausgewählten Fragen…'} /></label>
-      <button className="primary-button" type="button" disabled={!canSend} onClick={() => void sendAnswer()}>{busy ? 'Speichert und stellt zu…' : picked.length === 1 ? 'Antwort senden' : 'Einmal beantworten'}</button>
-    </div> : null}
+    <div className="agent-questions-heading">
+      <h3>Agentenfragen</h3>
+      {!loading && !error && <span>{open.length} offen</span>}
+      <button className="decision-subaction" type="button" disabled={loading || busy} onClick={() => void refresh()}>Aktualisieren</button>
+    </div>
+    {loading && <p role="status">Fragen werden geladen…</p>}
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {notice && <p className="inline-note" role="status">{notice}</p>}
+    {open.length > 0 && <div className="agent-question-list">
+      {open.length > 1 && <p>Wähle mehrere Karten aus, um sie gemeinsam zu beantworten.</p>}
+      {open.map(renderQuestion)}
+    </div>}
+    <AgentQuestionSuggestionList questions={questions} suggestions={suggestions} disabled={busy || loading} onSelect={review} />
+    {selected.length > 0 && <div ref={composeRef} className="agent-question-compose">
+      <p>{picked.length === 1 ? 'Prüfe die ursprüngliche Frage und die betroffene Sitzung.'
+        : `${picked.length} Empfänger · ${new Set(picked.map((item) => item.cardId)).size} Karten. Prüfe jede Frage vor der gemeinsamen Antwort.`}</p>
+      <ul className="agent-question-recipients">{picked.map(item => <li key={item.id}>
+        <span><AgentIdentity sessionId={item.sessionId} name={item.agentName} /> · Sitzung #{item.sessionId.slice(0, 8)}
+          <br /><strong>{item.cardTitle}</strong> · Revision {item.cardRevision}<br />{item.question}</span>
+        <button type="button" className="decision-subaction" disabled={busy} aria-label={`Frage von ${item.cardTitle} abwählen`}
+          onClick={() => setSelected(current => current.filter(id => id !== item.id))}>Abwählen</button>
+      </li>)}</ul>
+      <label>{picked.length === 1 ? 'Antwort' : 'Gemeinsame Antwort'}<textarea value={answer} disabled={busy}
+        onChange={event => setAnswer(event.target.value)} maxLength={4_000} rows={3}
+        placeholder={picked.length === 1 ? 'Deine Entscheidung für diese Frage …' : 'Deine Entscheidung für die ausgewählten Fragen …'} /></label>
+      <button className="primary-button" type="button" disabled={!canSend} onClick={() => void sendAnswer()}>
+        {busy ? 'Speichert und stellt zu…' : picked.length === 1 ? 'Antwort senden' : 'Einmal beantworten'}</button>
+    </div>}
+    {history.length > 0 && <details className="agent-question-history" open={Boolean(notice)}>
+      <summary>Frühere Fragen und Zustellung ({history.length})</summary>
+      {history.map(renderQuestion)}
+    </details>}
   </section>;
 }

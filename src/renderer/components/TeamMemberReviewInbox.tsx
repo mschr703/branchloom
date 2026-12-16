@@ -257,7 +257,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     } finally { if (request.current === currentRequest) setIntegrationBusy(false); }
   }
 
-  return <section className="team-member-review-inbox" aria-label="Eingegangene Mitgliederergebnisse">
+  return <section className="team-member-review-inbox" aria-label="Eingegangene Mitgliederergebnisse" data-empty={!loading && !receipts.length && !error || undefined}>
     <div className="team-section-heading"><div><h3>Eingegangene Ergebnisse</h3>
       <p>Geteilte Git-Pakete warten getrennt vom Projekt-Checkout auf deine Prüfung.</p></div>
       <button type="button" className="text-button" onClick={() => {

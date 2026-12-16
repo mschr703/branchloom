@@ -1,0 +1,38 @@
+/* Only enter mounted surfaces. Page transforms would move fixed drawers with the scroll container. */
+@media (prefers-reduced-motion: no-preference) {
+  .view-area > :is(
+    .board-page, .ideas-page, .workflow-workbench, .decision-page, .changelog-page,
+    .project-calendar, .team-project-calendar, .team-project-activity, .team-project-reviews,
+    .team-workspace-page, .standard-page:has(> .agent-grid), .app-settings-page,
+    .command-terminal-page, .milestones-page, .browser-page, .design-inspection
+  ),
+  .activity-page > :is(.activity-browser, .usage-panel),
+  .project-chat-host.page {
+    animation: page-enter 145ms ease-out;
+  }
+
+  .modal-backdrop:not(:has(> .memory-vault-dialog)),
+  .drawer-backdrop:not(.wb-preview-backdrop),
+  .column-settings-backdrop, .remote-team-card-backdrop, .project-chat-backdrop,
+  dialog[open]:is(.team-access-dialog, .team-manager-dialog, .member-profile-dialog,
+    .manager-signal-dialog, .joint-sheet, .card-check-dialog)::backdrop {
+    animation: backdrop-enter 120ms ease-out;
+  }
+
+  .modal-backdrop > .dialog:not(.memory-vault-dialog),
+  dialog[open]:is(.team-access-dialog, .team-manager-dialog, .member-profile-dialog,
+    .manager-signal-dialog, .joint-sheet, .card-check-dialog),
+  .project-switcher-panel, .notification-panel, .project-actions[open] > .project-actions-menu {
+    animation: panel-enter 140ms ease-out;
+  }
+
+  .drawer-backdrop > :is(.card-drawer, .task-draft-panel),
+  .column-settings-sheet, .remote-team-card-detail, .project-chat-host.dock:not([hidden]) {
+    animation: sheet-enter 150ms ease-out;
+  }
+
+  @keyframes page-enter { from { opacity: .76; } }
+  @keyframes backdrop-enter { from { opacity: .25; } }
+  @keyframes panel-enter { from { opacity: .65; translate: 0 3px; } }
+  @keyframes sheet-enter { from { opacity: .85; translate: 5px 0; } }
+}

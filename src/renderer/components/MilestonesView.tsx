@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { GitCommitHorizontal, Milestone, Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { GitCommitHorizontal, GitCompare, FolderOpen, Plus } from 'lucide-react';
 import type { MilestoneCheckout, MilestoneComparison, ProjectMilestone } from '../../shared/milestones';
 import { MilestoneImageCompare } from './milestone-image-compare';
 import './milestones.css';
@@ -7,6 +7,7 @@ import './milestones.css';
 const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
 export function MilestonesView({ projectId }: { projectId: string }) {
+  const comparisonRef = useRef<HTMLElement>(null);
   const [items, setItems] = useState<ProjectMilestone[]>([]);
   const [label, setLabel] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
@@ -32,18 +33,25 @@ export function MilestonesView({ projectId }: { projectId: string }) {
 
   async function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !label.trim()) return;
+    if (busy || previewBusy || loading || !label.trim()) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const item = previewUrl.trim()
         ? await window.studio.createMilestoneWithPreview({ projectId, label, url: previewUrl.trim() })
         : await window.studio.createMilestone({ projectId, label });
       setItems(await window.studio.listMilestones(projectId));
-      setSelected(item.id); setComparison(null); setCheckout(null); setPreviewImage(null); setPreviewError(''); setLabel(''); setPreviewUrl('');
-      setNotice(item.previewAvailable ? 'Meilenstein und lokale Vorschauaufnahme gespeichert.' : 'Meilenstein für den aktuellen Git-Commit lokal markiert.');
+      setSelected(null); setComparison(null); setCheckout(null); setPreviewImage(null); setPreviewError(''); setLabel(''); setPreviewUrl('');
+      setNotice(item.previewAvailable ? 'Git-Stand und Vorschau lokal gespeichert.' : 'Git-Stand lokal gespeichert.');
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
   }
+
+  useEffect(() => {
+    if (!comparison) return;
+    const panel = comparisonRef.current;
+    panel?.focus({ preventScroll: true });
+    panel?.scrollIntoView?.({ block: 'nearest' });
+  }, [comparison]);
 
   async function compare(id: string) {
     if (busy) return;
@@ -55,12 +63,12 @@ export function MilestonesView({ projectId }: { projectId: string }) {
 
   async function openIsolated() {
     if (!selected || busy) return;
-    if (!window.confirm('Ein separates, abgekoppeltes Git-Checkout für diesen Meilenstein anlegen oder wiederverwenden? Dein aktueller Projektordner wird nicht verändert. Ein vorhandenes Checkout wird nicht überschrieben.')) return;
+    if (!window.confirm('Diesen Stand in einem separaten Ordner bereitstellen? Dein aktueller Projektordner bleibt unverändert. Einen vorhandenen Ordner prüft Branchloom vor der Wiederverwendung.')) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await window.studio.checkoutMilestone({ projectId, milestoneId: selected, confirm: true });
       setCheckout(result);
-      setNotice(result.reused ? 'Vorhandenes isoliertes Checkout geprüft.' : 'Isoliertes Checkout angelegt.');
+      setNotice(result.reused ? 'Vorhandenen Ordner geprüft.' : 'Stand im separaten Ordner wiederhergestellt.');
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
   }
@@ -74,35 +82,53 @@ export function MilestonesView({ projectId }: { projectId: string }) {
   }
 
   return <section className="milestones-page" aria-label="Zeitmaschine">
-    <header className="milestones-heading"><div><h2>Meilensteine</h2><p>Markiere einen sauberen Git-Commit, vergleiche ihn später mit deinem aktuellen Stand und öffne ihn bei Bedarf in einem separaten Checkout.</p></div></header>
+    <header className="milestones-heading"><h2>Zeitmaschine</h2>
+      <p>Gib dem aktuellen Git-Commit einen Namen. So kannst du später die Änderungen vergleichen oder den Stand in einem eigenen Ordner wiederherstellen.</p>
+    </header>
+    <div className="milestones-layout">
     <form className="milestones-create" onSubmit={(event) => void create(event)}>
-      <label>Meilenstein benennen<input value={label} maxLength={80} onChange={(event) => setLabel(event.target.value)} placeholder="z. B. Nach der ersten UI-Abnahme" /></label>
-      <button type="submit" className="primary-button" disabled={busy || !label.trim()}><Plus size={16} /> Git-Stand markieren</button>
-      <details className="milestones-preview-option"><summary>Optionale lokale Vorschauaufnahme</summary><label>Adresse des laufenden Dev-Servers<input type="url" value={previewUrl} maxLength={2048} onChange={(event) => setPreviewUrl(event.target.value)} placeholder="http://127.0.0.1:5173/" /></label><p>Nur eine ausdrücklich angegebene Loopback-Route wird geladen. Der lokale Server muss bereits laufen; das Bild wird begrenzt und nur in den lokalen App-Daten gespeichert.</p></details>
-      <small>Nur bereits committete Dateien werden erfasst. Bei Änderungen im Arbeitsbaum wird die Markierung abgelehnt. Keine Dateien werden automatisch zurückgesetzt.</small>
+      <label>Name für diesen Stand<input disabled={busy} value={label} maxLength={80} onChange={(event) => setLabel(event.target.value)} placeholder="z. B. Vor dem Layoutwechsel" /></label>
+      <button type="submit" className="primary-button" disabled={busy || loading || previewBusy || !label.trim()}><Plus size={16} /> Stand speichern</button>
+      <details className="milestones-preview-option"><summary>{previewUrl.trim() ? 'Mit lokaler Vorschau' : 'Vorschau hinzufügen'}</summary><label>Lokale Webadresse<input disabled={busy} type="url" value={previewUrl} maxLength={2048} onChange={(event) => setPreviewUrl(event.target.value)} placeholder="http://127.0.0.1:5173/" /></label><p>Starte zuerst den lokalen Webserver. Das Bild bleibt auf diesem Gerät.</p></details>
+      <small>Der Stand verweist auf den letzten Commit. Schließe offene Änderungen zuerst in Git ab.</small>
     </form>
+    <div className="milestones-history">
+    <h3>Gespeicherte Stände</h3>
     {error ? <p className="milestones-feedback error" role="alert">{error}</p> : null}
     {notice ? <p className="milestones-feedback" role="status">{notice}</p> : null}
-    <div className="milestones-list" aria-label="Gespeicherte Meilensteine">
-      {loading ? <p className="milestones-empty">Meilensteine werden geladen…</p> : items.length === 0 ? <p className="milestones-empty">Noch kein Git-Stand markiert.</p> : items.map((item) =>
-        <button key={item.id} type="button" className={selected === item.id ? 'milestones-item selected' : 'milestones-item'} onClick={() => void compare(item.id)} disabled={busy || previewBusy}>
-          <Milestone size={17} aria-hidden="true" /><span><strong>{item.label}</strong><small>{new Date(item.createdAt).toLocaleString()} · {item.branch ?? 'Detached HEAD'} · {item.commit.slice(0, 12)}{item.previewAvailable ? ' · Vorschau' : ''}</small></span>
-          <span className="milestones-item-action">Vergleichen</span>
+    <div className="milestones-list" role="group" aria-label="Gespeicherte Stände">
+      {loading ? <p className="milestones-empty">Stände werden geladen…</p> : items.length === 0 ? <p className="milestones-empty">Hier erscheint dein erster gespeicherter Stand.</p> : items.map((item) =>
+        <button key={item.id} type="button" aria-pressed={selected === item.id} className={selected === item.id ? 'milestones-item selected' : 'milestones-item'} onClick={() => void compare(item.id)} disabled={busy || previewBusy}>
+          <GitCommitHorizontal size={18} aria-hidden="true" /><span><strong>{item.label}</strong><small>{new Date(item.createdAt).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })} · {item.branch ?? 'ohne Branch'} · {item.commit.slice(0, 12)}{item.previewAvailable ? ' · Vorschau' : ''}</small></span>
+          <span className="milestones-item-action"><GitCompare size={15} aria-hidden="true" /> Vergleichen</span>
         </button>)}
     </div>
-    <MilestoneImageCompare key={projectId} projectId={projectId} milestones={items} />
-    {comparison ? <section className="milestones-comparison" aria-label="Git-Vergleich">
-      <div className="milestones-comparison-head"><div><h3>{comparison.milestone.label}</h3><p><GitCommitHorizontal size={15} aria-hidden="true" /> {comparison.milestone.commit.slice(0, 12)} → {comparison.currentCommit.slice(0, 12)}</p></div><button type="button" className="secondary-button" disabled={busy} onClick={() => void openIsolated()}>Isoliertes Checkout anlegen</button></div>
-      <p className="milestones-condition">{comparison.isAncestor ? 'Der markierte Commit liegt in der aktuellen Historie.' : 'Die Git-Historie hat sich verzweigt oder wurde umgeschrieben.'} {comparison.workingTreeClean ? 'Arbeitsbaum sauber.' : 'Der aktuelle Arbeitsbaum enthält zusätzliche, hier nicht verglichene Änderungen.'}</p>
+    {items.length > 0 && !comparison && <p className="milestones-hint">Wähle einen Stand aus, um die Änderungen seit diesem Commit zu sehen.</p>}
+    {comparison ? <section ref={comparisonRef} tabIndex={-1} className="milestones-comparison" aria-label="Git-Vergleich">
+      <div className="milestones-comparison-head">
+        <h3>{comparison.milestone.label}</h3>
+        <p><GitCommitHorizontal size={16} aria-hidden="true" /> {comparison.milestone.commit.slice(0, 10)} → aktuell · {comparison.currentCommit.slice(0, 10)}</p>
+      </div>
+      {!comparison.isAncestor && <p className="milestones-condition">Der gespeicherte Stand liegt außerhalb der aktuellen Git-Historie.</p>}
+      {!comparison.workingTreeClean && <p className="milestones-condition">Offene Änderungen im Projekt fehlen in diesem Vergleich.</p>}
       <div className="milestones-preview-result">
-        {comparison.milestone.previewAvailable ? <><p>Lokale Vorschauaufnahme: {comparison.milestone.previewSource} · {comparison.milestone.previewCapturedAt ? new Date(comparison.milestone.previewCapturedAt).toLocaleString() : 'Zeit unbekannt'}</p><button type="button" className="secondary-button small" disabled={busy || previewBusy} onClick={() => void showPreview()}>{previewBusy ? 'Lädt…' : previewImage ? 'Bild erneut laden' : 'Vorschau ansehen'}</button></> : <p>Für diesen Meilenstein wurde kein Vorschau-Bild gespeichert.</p>}
+        {comparison.milestone.previewAvailable ? <><p>Lokale Vorschau von {comparison.milestone.previewSource} · {comparison.milestone.previewCapturedAt ? new Date(comparison.milestone.previewCapturedAt).toLocaleString() : 'Zeit unbekannt'}</p><button type="button" className="secondary-button small" disabled={busy || previewBusy} onClick={() => void showPreview()}>{previewBusy ? 'Lädt…' : previewImage ? 'Bild erneut laden' : 'Vorschau ansehen'}</button></> : <p>Für diesen Stand gibt es keine Vorschau.</p>}
         {previewError ? <p className="milestones-feedback error" role="alert">{previewError}</p> : null}
-        {previewImage ? <img src={previewImage} alt={`Lokale Vorschauaufnahme für Meilenstein ${comparison.milestone.label}`} /> : null}
-        {comparison.milestone.previewAvailable ? <p>Das Bild ist mit dem Git-Commit markiert. Es beweist nicht, dass der lokale Dev-Server genau diesen Commit ausgeliefert hat.</p> : null}
+        {previewImage ? <img src={previewImage} alt={`Lokale Vorschau für ${comparison.milestone.label}`} /> : null}
+        {comparison.milestone.previewAvailable ? <p>Das Bild zeigt den damaligen lokalen Server. Er kann vom gespeicherten Commit abweichen.</p> : null}
       </div>
       {comparison.changedFiles.length === 0 ? <p className="milestones-empty">Zwischen den beiden Commits gibt es keine Dateiänderungen.</p> : <ul className="milestones-files">{comparison.changedFiles.map((file, index) => <li key={`${file.path}-${index}`}><span>{file.status}</span><code>{file.path}</code></li>)}</ul>}
       {comparison.truncated ? <p className="milestones-condition">Es werden höchstens 200 geänderte Dateien angezeigt.</p> : null}
-      {checkout ? <p className="milestones-checkout" role="status">Isoliertes Checkout: <code>{checkout.path}</code>{checkout.workingTreeClean ? '' : ' · Enthält eigene Änderungen; nichts wurde überschrieben.'}</p> : null}
+      <div className="milestones-restore">
+        <div><h4>Separat wiederherstellen</h4><p>Dein aktueller Projektordner bleibt unverändert.</p></div>
+        <button type="button" className="secondary-button" disabled={busy} onClick={() => void openIsolated()}>
+          <FolderOpen size={16} aria-hidden="true" /> {checkout ? 'Ordner prüfen' : 'Stand bereitstellen'}
+        </button>
+      </div>
+      {checkout ? <p className="milestones-checkout" role="status">Ordner · <code>{checkout.path}</code>{checkout.workingTreeClean ? '' : ' · Enthält eigene Änderungen. Die Dateien blieben unverändert.'}</p> : null}
     </section> : null}
+    {items.some((item) => item.previewAvailable) && <MilestoneImageCompare key={projectId} projectId={projectId} milestones={items} />}
+    </div>
+    </div>
   </section>;
 }

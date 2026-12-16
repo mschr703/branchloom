@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { profileBodyLimit, profileChanged, profileTaken } from '../shared/team-profile';
+import { teamProfile, saveTeamProfile } from './team-profile';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
 import type { StudioStore } from './store';
@@ -13,6 +15,8 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
 import { teamBoardSnapshot } from './team-board';
+import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from './team-design-proofs';
+import { PROOF_BODY_LIMIT, PROOF_UNAVAILABLE, type ProofCommand } from '../shared/team-design-proofs';
 import { postTeamCoordination, projectCoordinationLinks, readTeamRunCoordination, saveTeamCoordination, teamCoordination } from './team-coordination';
 import type { TeamCoordinationPost } from '../shared/team-coordination';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
@@ -34,6 +38,7 @@ import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
+import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
 import { teamHandoffPreview } from './team-handoff-preview';
@@ -218,6 +223,8 @@ export class TeamCoordinatorHttp {
         // Availability expires at read time even if a busy database delays this purge.
         try { this.store.db.prepare('DELETE FROM team_joint_contributions WHERE shared_at <= ?').run(now - 86_400_000); }
         catch { /* Retry at the next maintenance interval. */ }
+        try { pruneDesignProofs(this.store.db, now); }
+        catch { /* Expired screenshots already fail the read check. */ }
       }
     }, 5_000);
     this.heartbeat.unref();
@@ -314,6 +321,25 @@ export class TeamCoordinatorHttp {
         const projectId = bases[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
         return reply(response, 200, reviewBaseHistory(this.store, actorCredential, projectId));
+      }
+      const proof = /^\/v1\/projects\/([0-9a-f-]{36})\/design-proofs(?:\/([0-9a-f-]{36}))?$/.exec(path);
+      if (proof && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = proof[1]!, runId = proof[2];
+        if (!UUID.test(projectId) || (runId && !UUID.test(runId)) || requestUrl.search) throw new Error('Invalid request body');
+        if (request.method === 'GET') return reply(response, 200, runId
+          ? readSharedProof(this.store, actorCredential, projectId, runId, this.now())
+          : listSharedProofs(this.store, actorCredential, projectId, this.now()));
+        if (runId) throw new Error('Invalid request body');
+        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        const command = await body(request, PROOF_BODY_LIMIT) as ProofCommand;
+        return reply(response, 200, changeSharedProof(this.store, actorCredential, projectId, command, this.now()));
+      }
+      const design = /^\/v1\/projects\/([0-9a-f-]{36})\/design-guide$/.exec(path);
+      if (design && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = design[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
+        return reply(response, 200, teamDesign(this.store, actorCredential, projectId,
+          request.method === 'POST' ? await body(request, 24_576) : undefined));
       }
       const agentBase = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-base$/.exec(path);
       if (agentBase && (request.method === 'GET' || request.method === 'POST')) {
@@ -468,6 +494,15 @@ export class TeamCoordinatorHttp {
           catch { canAcceptPlan = false; }
           return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult, canProposePlan, canAcceptPlan };
         }) });
+      }
+      const memberProfile = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/profile$/.exec(path);
+      if (memberProfile && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = memberProfile[1]!, memberId = memberProfile[2]!;
+        if (!UUID.test(projectId) || !UUID.test(memberId)) throw Error('Invalid request body');
+        const result = request.method === 'GET'
+          ? teamProfile(this.store.db, actorCredential, projectId, memberId)
+          : saveTeamProfile(this.store.db, actorCredential, projectId, memberId, await body(request, profileBodyLimit));
+        return reply(response, 200, result);
       }
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);
       if (request.method === 'GET' && projectMembers) {
@@ -1085,7 +1120,9 @@ export class TeamCoordinatorHttp {
       reply(response, 404, { error: 'Route is unavailable' });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      if (message === 'Unsupported joint result paths.') {
+      if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE) {
+        reply(response, message === profileTaken ? 422 : 409, { error: message });
+      } else if (message === 'Unsupported joint result paths.') {
         reply(response, 422, { error: message });
       } else if (message === 'Overlapping joint result paths.') {
         reply(response, 412, { error: message });
@@ -1146,7 +1183,8 @@ export class TeamCoordinatorHttp {
         reply(response, 429, { error: message });
       } else if (message === 'Planning request contains sensitive content. Remove it before sharing.') {
         reply(response, 400, { error: message });
-      } else if (message === 'Team member role changed. Reload before applying this team action.') {
+      } else if (message === 'Design rules changed. Reserve the card again.' ||
+        message === 'Team member role changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });
       } else if (message === 'Team member color changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });

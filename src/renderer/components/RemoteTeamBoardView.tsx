@@ -3,7 +3,7 @@ import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Files, Layers2, Play, Search } from 'lucide-react';
+import { Files, Layers2, MessageCircle, Play, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
@@ -74,6 +74,7 @@ function OfflineHelp({ workspaceId, memberId, hasBoard }: {
 interface RemoteTeamBoardProps {
   workspaceId: string; projectId: string; projectName: string;
   teamPresence?: TeamPresenceMember[];
+  onOpenChat?: (cardId: string) => void;
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
   focusCardId?: string; focusToken?: number;
   teamReviewFocus?: { cardId: string; requestId: string; token: number } | null;
@@ -114,7 +115,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
   return <MemberBoard key={session.epoch} {...props} initialCardId={session.cardId} restart={restart} />;
 }
 
-function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteboard, teamPresence,
+function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenChat, onOpenWhiteboard, teamPresence,
   focusCardId, focusToken, teamReviewFocus, initialCardId, restart }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
@@ -622,7 +623,9 @@ function MemberBoard({ workspaceId, projectId, projectName, onTeam, onOpenWhiteb
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">Das Board zeigt bis zu 200 Karten. Ein direkter Kartenlink lädt auch eine Karte außerhalb dieses Ausschnitts.</p> : null}</> : null}
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
-      <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}{!matching.includes(selected) && ' · Außerhalb deiner Filter'}</small><h3>{selected.title}</h3></div><button className="icon-button" type="button" onClick={closeDetails} aria-label="Karte schließen">×</button></header>
+      <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}{!matching.includes(selected) && ' · Außerhalb deiner Filter'}</small><h3>{selected.title}</h3>
+        {onOpenChat && <button className="text-button" type="button" disabled={offline} onClick={() => onOpenChat(selected.id)}>
+          <MessageCircle size={15} aria-hidden="true" /> Im Team besprechen</button>}</div><button className="icon-button" type="button" onClick={closeDetails} aria-label="Karte schließen">×</button></header>
       {!offline && <OpenCardActivity key={selected.id} card={selected} observedAt={board.observedAt}
         people={presence.get(selected.id)} members={members} />}
       <TeamRunDependencies card={selected} cards={board.cards} onOpenCard={offline ? undefined : switchDetail} offline={offline} />

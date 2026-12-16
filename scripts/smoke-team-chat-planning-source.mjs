@@ -238,7 +238,7 @@ try {
     document.querySelector('#team-discussion-body:not(:disabled)')?.value === ${JSON.stringify(ownerDraft)} &&
     ${savedManagerVisible}`), 'dismissed Manager settings preserve the unsent draft and selected profile');
   const unchanged = await owner.page.evaluate(`(async () => {
-    const scope = { workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)} };
+    const scope = { workspaceId: ${JSON.stringify(hosted.workspaceId)}, expectedMemberId: ${JSON.stringify(hosted.members[0].id)}, projectId: ${JSON.stringify(project.id)} };
     const [messages, pending, replies, settings] = await Promise.all([
       window.studio.listTeamProjectMessages({ ...scope, topicCardId: null }),
       window.studio.pendingTeamProjectMessages(scope),
@@ -286,7 +286,7 @@ try {
     .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)}) &&
       [...item.querySelectorAll('button')].some((button) => button.textContent === 'Planung aus Nachricht vorschlagen')))`),
     'saved human source with proposal action');
-  const source = await member.page.evaluate(`window.studio.listTeamProjectMessages({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
+  const source = await member.page.evaluate(`window.studio.listTeamProjectMessages({ expectedMemberId: ${JSON.stringify(joined.memberId)}, workspaceId: ${JSON.stringify(hosted.workspaceId)},
     projectId: ${JSON.stringify(project.id)}, topicCardId: ${JSON.stringify(card.id)} }).then((items) =>
       items.find((item) => item.body === ${JSON.stringify(sourceBody)}))`);
   if (!source || source.authorId !== joined.memberId) throw new Error('Member source was not saved under its identity.');
@@ -319,7 +319,7 @@ try {
     .find((item) => item.textContent.includes('First agree on the review owner and navigation scope.') &&
       item.textContent.includes('AI-Vorschlag · keine Planänderung') &&
       item.querySelector('[aria-label^="Quellnachricht"]')))`), 'source-cited manager reply in owner UI', 30_000);
-  const managerReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({
+  const managerReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({ expectedMemberId: ${JSON.stringify(hosted.members[0].id)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     topicCardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
       item.sourceMessageId === ${JSON.stringify(source.id)}))`);
@@ -547,14 +547,14 @@ try {
       await member.page.command('Emulation.clearDeviceMetricsOverride');
     }
   }
-  const memberReply = await member.page.evaluate(`window.studio.listTeamManagerReplies({
+  const memberReply = await member.page.evaluate(`window.studio.listTeamManagerReplies({ expectedMemberId: ${JSON.stringify(joined.memberId)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     topicCardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
       item.question === 'What should the team check next?'))`);
   if (!memberReply || memberReply.sourceMessageId !== source.id ||
     !memberReply.citedMessageIds.includes(source.id))
     throw new Error('Member question lost its selected human source.');
-  const ownerSeesMemberReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({
+  const ownerSeesMemberReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({ expectedMemberId: ${JSON.stringify(hosted.members[0].id)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     topicCardId: ${JSON.stringify(card.id)} }).then((items) =>
       items.some((item) => item.id === ${JSON.stringify(memberReply.id)}))`);
@@ -570,7 +570,7 @@ try {
     .find((item) => item.textContent.includes('Gefragt: Was ist bisher im Projekt geplant?') &&
       item.textContent.includes('The saved plan includes the review card.') &&
       item.querySelector('.team-manager-card-source')))`), 'direct project overview with card source', 30_000);
-  const overviewReply = await member.page.evaluate(`window.studio.listTeamManagerReplies({
+  const overviewReply = await member.page.evaluate(`window.studio.listTeamManagerReplies({ expectedMemberId: ${JSON.stringify(joined.memberId)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     topicCardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
       item.question === 'Was ist bisher im Projekt geplant?'))`);
@@ -635,7 +635,7 @@ try {
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, expectedRevision: 2,
     agentId: ${JSON.stringify(managerAgent.id)}, model: null, effort: null,
     initiative: 'balanced', memberQuestionsEnabled: false })`);
-  const denied = await member.page.evaluate(`window.studio.requestTeamManagerReply({
+  const denied = await member.page.evaluate(`window.studio.requestTeamManagerReply({ expectedMemberId: ${JSON.stringify(joined.memberId)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     sourceMessageId: ${JSON.stringify(source.id)}, question: 'Can I still ask?',
     mutationId: crypto.randomUUID() }).then(() => false, () => true)`);

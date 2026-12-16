@@ -86,7 +86,8 @@ function activity(card: CollaborativeTeamBoard['cards'][number], observedAt: str
 
 /** The model gets only numbered public board facts. IDs, assignments, names, drafts and receipts stay in Main. */
 function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, question: string, names: string[]) {
-  if (!board.cards.length) fail(errors.empty);
+  // A genuinely empty project is valid. An incomplete read must never masquerade as one.
+  if (!board.cards.length && (board.truncated || overview.truncated || overview.groups.length)) fail(errors.empty);
   const columns = new Map(board.columns.map(c => [c.id, c.name]));
   const linked = new Set(overview.groups.flatMap(group => group.cardIds.map(id => id.toLowerCase())));
   const targets: Target[] = [];

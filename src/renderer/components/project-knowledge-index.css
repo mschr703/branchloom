@@ -1,7 +1,6 @@
 .project-knowledge-index { padding-bottom: 28px; border-bottom: 1px solid var(--border); }
 .knowledge-index-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .knowledge-index-head-actions { display: flex; align-items: center; gap: 16px; }
-.knowledge-index-head h2 { margin: 0 0 6px; font-size: 25px; letter-spacing: -.035em; }
 .knowledge-index-head p { max-width: 65ch; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .knowledge-index-head button { display: inline-flex; align-items: center; gap: 7px; flex: none; }
 .knowledge-index-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; margin: 10px 0 8px; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -45,7 +44,8 @@
   .knowledge-index-sources small { flex-basis: 100%; margin-left: 0; }
 }
 @media (max-width: 720px) {
-  .knowledge-index-head { flex-direction: column; }
+  .knowledge-index-head { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .knowledge-index-head-actions .text-button { font-size: 0; gap: 0; width: 44px; height: 44px; justify-content: center; }
   .knowledge-index-head-actions { justify-content: space-between; width: 100%; flex-wrap: wrap; }
   .knowledge-index-body { grid-template-columns: 1fr; max-height: none; }
   .knowledge-index-results { max-height: 300px; border-right: 0; border-bottom: 1px solid var(--border); }

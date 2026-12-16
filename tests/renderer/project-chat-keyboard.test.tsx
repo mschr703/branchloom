@@ -40,6 +40,14 @@ it('keeps suggested questions editable and sends only after Ctrl+Enter while sou
     const field = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
     expect(field.value).toContain('offenen Karten');
     expect(document.activeElement).toBe(field);
+    const card = { ...snapshot, cards: [{ id: 'task-1', title: 'Review navigation', archivedAt: null }] } as ProjectSnapshot;
+    await act(async () => { root.render(<ProjectChat snapshot={card} focusCard={{ cardId: 'task-1', token: 1 }}
+      onSaveTask={onSaveTask} onOpenCard={onOpenCard} />); });
+    expect(field.value).not.toContain('Review navigation');
+    expect(mount.querySelector('.project-chat-recipient .agent-identity')?.textContent).toContain('Codex');
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.project-chat-card-reference')!.click(); });
+    expect(field.value).toContain('Review navigation');
+    expect(field.value).toContain('offenen Karten');
     expect(discussProject).not.toHaveBeenCalled();
 
     await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); });

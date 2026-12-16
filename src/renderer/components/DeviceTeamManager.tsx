@@ -11,6 +11,9 @@ import './device-team-manager.css';
 
 interface Props extends DeviceManagerScope {
   board: CollaborativeTeamBoard;
+  profileOnly?: boolean;
+  initialQuestion?: string;
+  onPrepareReply?: (answer: string) => void;
   offline?: boolean;
   onEditing?: (editing: boolean) => void;
   onOpenCard?: (id: string) => void;
@@ -47,16 +50,16 @@ function same(scope: DeviceManagerScope, value: DeviceManagerScope) {
 }
 function Projection({ preview }: { preview: DeviceManagerPreview }) {
   return <div className="device-manager-preview">
-    <strong>Vorschau · {preview.cards.length === 1 ? '1 Karte' : preview.cards.length + ' Karten'}</strong>
+    <strong>Vorschau · {!preview.cards.length ? 'Nur deine Frage' : preview.cards.length === 1 ? '1 Karte' : preview.cards.length + ' Karten'}</strong>
     <p className="device-manager-question">{preview.question}</p>
     {preview.truncated && <p role="status">Die Auswahl enthält nur einen Teil des Projekts.</p>}
-    <ol tabIndex={0} aria-label="Karten für Codex">
+    {preview.cards.length > 0 && <ol tabIndex={0} aria-label="Karten für Codex">
       {preview.cards.map(card => <li key={card.number}>
         <span>#{card.number}</span><bdi>{card.title}</bdi>
         <span>{card.column} · {card.activity} · {card.linked ? 'Verbunden' : 'Ohne Absprache'}</span>
       </li>)}
-    </ol>
-    <p>Codex erhält diese Frage und Kartenübersicht. Prüfe die Angaben auf vertrauliche Inhalte. Die Anfrage kann Kosten verursachen.</p>
+    </ol>}
+    <p>{preview.cards.length ? 'Codex erhält diese Frage und Kartenübersicht.' : 'Codex erhält nur deine Frage.'} Prüfe die Angaben auf vertrauliche Inhalte. Die Anfrage kann Kosten verursachen.</p>
   </div>;
 }
 
@@ -67,13 +70,13 @@ export function DeviceTeamManager(props: Props) {
   return <Manager key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
 }
 
-function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditing, offline = false }: Props) {
+function Manager({ workspaceId, projectId, memberId, board, profileOnly, initialQuestion, onPrepareReply, onOpenCard, onEditing, offline = false }: Props) {
   const scope = useMemo(() => ({ workspaceId, projectId, memberId }), [workspaceId, projectId, memberId]);
   const [settings, setSettings] = useState<DeviceManagerSettings | null>(null);
   const [agentId, setAgentId] = useState('');
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState<'load' | 'save' | 'preview' | 'run' | 'stop' | null>('load');
-  const [question, setQuestion] = useState('Welche Karten hängen zusammen und was fehlt noch?');
+  const [question, setQuestion] = useState(initialQuestion ?? (board.cards.length ? 'Welche Karten hängen zusammen und was fehlt noch?' : ''));
   const [projection, setProjection] = useState<DeviceManagerPreview | null>(null);
   const [answer, setAnswer] = useState<DeviceManagerAnswer | null>(null);
   const [notice, setNotice] = useState('');
@@ -201,7 +204,7 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
   return <>
     <section className="device-manager" aria-label="Manager auf diesem Gerät">
       <header>
-        <h3>Manager auf diesem Gerät</h3>
+        <h3>{profileOnly ? 'Privater Team-Manager' : 'Manager auf diesem Gerät'}</h3>
         <span><LockKeyhole size={13} aria-hidden="true" /> Nur für dich</span>
       </header>
       {settings ? <>
@@ -238,16 +241,19 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
               clear(); setRetry(value => value + 1);
             }} />}
         </div> : !available && <p>Wähle dein Profil für dieses Team. Die Antwort ist privat. Absprachen teilst du separat.</p>}
-        {available && <>
+        {profileOnly && available && <p>Öffne die Sprechblase und wähle „{selected.name} privat fragen“.</p>}
+        {!board.cards.length && available && <p>Auch ohne Karten kannst du die ersten Schritte privat besprechen.</p>}
+        {!profileOnly && available && <>
           {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>Frage zum Projekt
             <textarea rows={2} ref={questionBox} maxLength={600} disabled={blocked}
+              placeholder={board.cards.length ? 'Frage zu den Karten' : 'Was planst du und wobei brauchst du Hilfe?'}
               value={question} onChange={event => { clear(); setQuestion(event.currentTarget.value); }} />
           </label>}
           <div className="device-manager-actions">
             {inFlight ? <>
               <button type="button" className="secondary-button small" onClick={() => void stop()} disabled={busy === 'stop'}>
                 <Square size={13} aria-hidden="true" />Anhalten</button>
-              <span role="status">{busy === 'stop' ? 'Anfrage wird angehalten …' : 'Codex prüft die Karten …'}</span>
+              <span role="status">{busy === 'stop' ? 'Anfrage wird angehalten …' : board.cards.length ? 'Codex prüft die Karten …' : 'Codex beantwortet deine Frage …'}</span>
             </> : <>
               {projection ? <>
                 <button type="button" className="primary-button small" disabled={blocked || Boolean(quota)}
@@ -271,20 +277,25 @@ function Manager({ workspaceId, projectId, memberId, board, onOpenCard, onEditin
           {answer && <div className="device-manager-answer">
             <strong>Antwort von {selected.name}</strong>
             <p role="status">{answer.answer}</p>
+            {onPrepareReply && <div>
+              <button type="button" className="secondary-button small" disabled={blocked}
+                onClick={() => onPrepareReply(answer.answer)}>Antwort im Teamchat vorbereiten</button>
+              <p>Nur der Antworttext wird als Entwurf eingefügt. Du sendest ihn selbst.</p>
+            </div>}
             {answers.length > 0 && <div className="device-manager-sources">
               {answers.map(card => onOpenCard ? <button key={card.id} type="button" className="text-button"
                   disabled={editing} onClick={() => onOpenCard(card.id)}>{card.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
                 : <span key={card.id}>{card.title}</span>)}
             </div>}
-            <p>{answer.proposals.length ? 'Prüfe die Vorschläge unter Kartenabsprachen. Erst deine Bestätigung teilt eine Absprache mit dem Team.'
-              : 'Keine neue Absprache vorgeschlagen.'}</p>
+            {board.cards.length > 0 && <p>{answer.proposals.length ? 'Prüfe die Vorschläge unter Kartenabsprachen. Erst deine Bestätigung teilt eine Absprache mit dem Team.'
+              : 'Keine neue Absprache vorgeschlagen.'}</p>}
           </div>}
         </>}
       </> : busy ? <p role="status">Verfügbare Profile werden geladen …</p>
         : <button type="button" className="text-button" onClick={() => { clear(); setRetry(r => r + 1); }}>Erneut laden</button>}
       {notice && <p role="alert">{notice}</p>}
     </section>
-    {settings && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} memberId={memberId} standalone
+    {!profileOnly && settings && board.cards.length > 0 && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} memberId={memberId} standalone
       deviceSuggestions={answer?.proposals} board={board} offline={offline} refresh={0}
       cardEditing={Boolean(busy || projection || choosing)} onEditing={setEditing} onOpenCard={onOpenCard}
       onSelect={id => onOpenCard?.(id)} onSaved={clear} onAccessDenied={denied} />}

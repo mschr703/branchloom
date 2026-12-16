@@ -127,7 +127,10 @@ export class CloudAccountClient {
     if (!Number.isSafeInteger(value?.seats) || value.seats < 1 || !Number.isSafeInteger(value.used) || value.used < 1 ||
       !isoTime(value.endsAt)) throw new Error('CLOUD_UNAVAILABLE');
     if ((await this.connection(workspaceId)).credential !== entry.credential) throw new Error('CLOUD_CONFLICT');
-    return { seats: value.seats, used: value.used, endsAt: value.endsAt };
+    // Never let an invitation or a gateway response choose a different site for account creation.
+    const joinUrl = this.origin + '/cloud/join';
+    return { seats: value.seats, used: value.used, endsAt: value.endsAt,
+      ...(value.joinUrl === joinUrl ? { joinUrl } : {}) };
   }
 
   async sessions(workspaceId: string): Promise<CloudSession[]> {

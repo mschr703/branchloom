@@ -56,7 +56,7 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
   useEffect(() => {
     if (!focusRequestId || focused.current === `${workspaceId}:${projectId}:${focusRequestId}`) return;
     const target = document.getElementById(`team-plan-request-${focusRequestId}`);
-    if (target) { focused.current = `${workspaceId}:${projectId}:${focusRequestId}`; target.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    if (target) { focused.current = `${workspaceId}:${projectId}:${focusRequestId}`; target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   }, [focusRequestId, requests, workspaceId, projectId]);
 
   async function reviewLink(request: TeamPlanRequest) {
@@ -116,15 +116,16 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
   const pending = requests.filter((request) => request.status === 'pending');
   const recent = requests.filter((request) => request.status !== 'pending').slice(0, 8);
   const visibleCard = (cardId: string | null | undefined) => board?.cards.find((card) => card.id === cardId);
-  return <section className="team-plan-requests" aria-label="Planungsanträge">
-    <header><div><h3>Planungsanträge</h3><p>{canDecide ? 'Entwürfe aus dem gemeinsamen Whiteboard, die deine Entscheidung brauchen.' : 'Deine eingereichten Entwürfe und ihre Entscheidungen.'}</p></div>
+  return <section className="team-plan-requests" aria-label="Planungsanträge" data-empty={!loading && !pending.length && !error || undefined}>
+    <header><h3>{canDecide ? 'Whiteboard-Anträge' : 'Deine Whiteboard-Anträge'}</h3>
       <button type="button" className="team-plan-reload" onClick={() => void reload()} aria-label="Planungsanträge aktualisieren"><RefreshCw size={16} /></button></header>
     {error ? <p className="team-plan-error" role="alert">{error}</p> : null}
     {notice ? <p className="team-plan-notice" role="status">{notice}</p> : null}
     {loading ? <p className="team-plan-muted" role="status">Anträge werden geladen…</p> : pending.length === 0 && recent.length === 0 ?
-      <p className="team-plan-muted">Noch keine Anträge. Ein Mitglied kann eine gespeicherte Aufgabenbox im Whiteboard zur Prüfung einreichen.</p> : <>
-      {pending.length ? <ul className="team-plan-list">{pending.map((request) => <li key={request.id} id={`team-plan-request-${request.id}`}>
-        <div className="team-plan-row"><div><span className="team-plan-meta">{request.requesterName} · wartet auf Entscheidung</span><strong>{request.title}</strong>
+      <p className="team-plan-muted">Keine offenen Anträge.</p> : <>
+      {pending.length ? <ul className="team-plan-list">{pending.map((request) => <li key={request.id} tabIndex={-1} id={`team-plan-request-${request.id}`}>
+        <div className="team-plan-row"><div><span className="team-plan-meta">{request.requesterName} · <time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString('de-DE',
+          { dateStyle: 'short', timeStyle: 'short' })}</time></span><strong>{request.title}</strong>
           <p>Whiteboard-Plantext: {request.description || 'Kein Plantext'}</p><small>Revision {request.sourceRevision} · {request.existingCardId ? `Karte #${request.existingCardId.slice(0, 8)} · ` : 'Neue Karte · '}Ziel: {board?.columns.find((column) => column.id === request.targetColumnId)?.name ?? 'Zielspalte nicht mehr verfügbar'}</small>
           {request.existingCardId ? <p>{visibleCard(request.existingCardId)
             ? `Zuletzt gelesener Board-Ausschnitt: ${visibleCard(request.existingCardId)!.title} · ${board?.columns.find((column) => column.id === visibleCard(request.existingCardId)!.columnId)?.name ?? 'Spalte unbekannt'} · im Board sichtbar.`
@@ -139,7 +140,7 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
           if (openedReview.current === request.id) openedReview.current = '';
           if (confirmId === request.id) setConfirmId('');
         } }}>
-          <summary>Vorschau und Entscheidung</summary><p>{request.existingCardId ? <>Bestehende Board-Karte <strong>#{request.existingCardId.slice(0, 8)}</strong> verknüpfen. Ihr Kartentext wird nicht durch den Whiteboard-Plantext ersetzt.</> : <>Neue Board-Karte: <strong>{request.title}</strong>.</>} Quelle ist die gespeicherte Whiteboard-Box; Karte, Revision und Berechtigung werden beim Bestätigen erneut geprüft. Kein Agent startet.</p>
+          <summary>Vorschau und Entscheidung</summary><p>{request.existingCardId ? <>Bestehende Board-Karte <strong>#{request.existingCardId.slice(0, 8)}</strong> verknüpfen. Ihr Kartentext wird nicht durch den Whiteboard-Plantext ersetzt.</> : <>Neue Board-Karte: <strong>{request.title}</strong>.</>} Die Freigabe prüft die gespeicherte Box und deine Rechte erneut. Ablehnen lässt das Board unverändert. Kein Agent startet.</p>
           {request.existingCardId ? <div className="team-plan-link-review">
             {linkReview?.requestId === request.id && linkReview.preview ? <p>Frische Hostvorschau: <strong>{linkReview.preview.cardTitle}</strong> · Karte #{linkReview.preview.cardId?.slice(0, 8)} · {linkReview.preview.columnName}{linkReview.preview.archived ? ' · archiviert' : ' · aktiv'}. Whiteboard-Plantext bleibt getrennt.</p>
               : <p role={linkReview?.requestId === request.id && linkReview.error ? 'alert' : 'status'}>{linkReview?.requestId === request.id && linkReview.error ? linkReview.error : 'Hostvorschau wird geprüft…'}</p>}

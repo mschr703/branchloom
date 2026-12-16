@@ -1,0 +1,27 @@
+.design-proofs { display: grid; min-width: 0; gap: 8px; padding: 8px 0 16px; overflow-wrap: anywhere; }
+.design-proofs h3 { margin: 0; font-size: 16px; font-weight: 580; }
+.design-proofs p, .design-proofs figcaption span, .design-proof-missing span { margin: 0; max-width: 68ch; color: var(--muted); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.design-proof-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; padding: 8px 0; }
+.design-proof-list figure { display: grid; gap: 8px; margin: 0; min-width: 0; }
+.design-proof-list figure.expanded { grid-column: 1 / -1; }
+.design-proof-list button.design-proof-expand { display: grid; min-width: 0; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.design-proof-list button.design-proof-expand:hover { outline: 1px solid var(--muted); outline-offset: 1px; }
+.design-proof-list figure.expanded button.design-proof-expand { cursor: zoom-out; }
+.design-proof-list figure.expanded img { aspect-ratio: auto; max-height: 75vh; }
+.design-proof-list img { display: block; width: 100%; aspect-ratio: 16/10; object-fit: contain; background: var(--surface-2); }
+.design-proofs figcaption { display: grid; justify-items: start; font-size: 14px; }
+.design-proofs button.text-button { min-height: 32px; padding: 0; text-align: left; }
+.design-proofs summary { min-height: 32px; font-size: 14px; cursor: pointer; }
+.design-proofs :is(button,summary):hover { text-decoration: underline; text-underline-offset: 3px; }
+.design-proofs :is(button,summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.design-proof-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+@media (max-width: 650px) { .design-proofs :is(button.text-button,summary) { min-height: 44px; } }
+.design-proofs .design-review-image { display: block; width: min(100%, 480px); height: auto; margin: 4px 0; }
+.design-proofs :is(.design-proof-entry,.design-proof-review) { display: grid; min-width: 0; gap: 4px; padding: 12px 0; border-top: 1px solid var(--border); }
+.design-proofs .design-proof-review { margin-top: 8px; align-self: start; }
+.design-proofs .design-proof-actions { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.design-proofs .design-proof-actions button { min-height: 40px; font-size: 13px; white-space: normal; }
+.design-proofs .design-proof-actions button:disabled { opacity: .7; cursor: default; }
+.design-proofs :is(.design-proof-entry,.design-proof-review) strong { font-weight: 580; }
+.design-proofs :is(figcaption,.design-proof-entry,.design-proof-review) { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+@media (max-width: 650px) { .design-proofs .design-proof-actions button { min-height: 44px; } }

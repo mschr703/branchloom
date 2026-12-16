@@ -93,6 +93,39 @@
 .team-people .team-member-actions details:not([open]) summary { width: 36px; height: 36px; }
 .team-people .team-member-actions select { min-width: 0; max-width: 100%; }
 .team-people .team-member-actions p { overflow-wrap: anywhere; }
+.team-people .team-member-role-control[open] {
+  max-height: min(500px, calc(100dvh - 40px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.team-people .team-member-role-control[open] p { margin: 0 0 12px; }
+.team-people .team-role-preview {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.team-people .team-role-preview p { margin-top: 5px; }
+.team-people .team-member-role-control button { width: 100%; }
+@container people (width > 740px) {
+  .team-people .team-people-directory:has(.team-member-role-control) :is(.team-member-columns, .team-members-list > li) {
+    grid-template-columns: 36px minmax(120px, 1fr) minmax(224px, 2.2fr) minmax(132px, .8fr) 156px;
+  }
+}
+@container people (width > 380px) {
+  .team-people .team-member-actions details.team-member-role-control:not([open]) summary {
+    display: flex;
+    gap: 6px;
+    width: auto;
+    padding: 0 6px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .team-people .team-member-role-control:not([open]) summary > span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+}
 .team-people .team-member-evidence {
   grid-area: activity;
   min-width: 0;

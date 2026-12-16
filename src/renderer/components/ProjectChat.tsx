@@ -20,6 +20,7 @@ interface Props {
   onQueueCommand?: (text: string) => void;
   onOpenAgents?: () => void;
   active?: boolean;
+  focusCard?: { cardId: string; token: number } | null;
 }
 
 const kindName = { task: 'Aufgabe', conversation: 'Agentenlauf', commit: 'Commit', code: 'Code' } as const;
@@ -33,7 +34,7 @@ const chatError = (reason: unknown): string => {
     ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
 };
 
-export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, active = true }: Props) {
+export function ProjectChat({ snapshot, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, active = true }: Props) {
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [message, setMessage] = useState('');
@@ -59,6 +60,10 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
   const projectEpoch = useRef(0);
   const messageField = useRef<HTMLTextAreaElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
+  const [usedFocus, setUsedFocus] = useState<number | null>(null);
+  const card = focusCard && usedFocus !== focusCard.token
+    ? snapshot.cards.find(item => item.id === focusCard.cardId && !item.archivedAt) : null;
+  const cardIntro = card ? `Zur Karte „${card.title}“ (#${card.id.slice(0, 6)}): ` : '';
   const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
   const queueRequest = Boolean(onQueueCommand && /^(?:(?:hey[, ]*)?arbeite)\s+bis\b/i.test(message.trim()));
   let canvasProblem = '';
@@ -72,7 +77,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
     const epoch = projectEpoch.current;
     savingCanvas.current = null;
     savingIdea.current = null;
-    setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
+    setUsedFocus(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
     setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
     setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     setThreadId(null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
@@ -287,7 +292,7 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
   const proposedOrderCurrent = currentIdeaPlacement(proposedPlacement, snapshot);
   return <section className="project-chat" aria-label="Projektgespräch">
     <header className="project-chat-heading">
-      <div><h2>Projektgespräch</h2><p>Fragen und Entwürfe aus gespeicherten Projektquellen.</p></div>
+      <div><h2>Privates Projektgespräch</h2><p>Nur für dich. Dein Team sieht diese Nachrichten nicht.</p></div>
       <div className="project-chat-heading-actions">
         <span className="project-chat-project" title={snapshot.project.name}>Projekt <strong>{snapshot.project.name}</strong></span>
         {historyAvailable ? <div className="project-chat-history-controls">
@@ -328,6 +333,11 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
           </div>}
         </div>
         <form className="project-chat-compose" onSubmit={(event) => void ask(event)}>
+          <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} context="project" active={active} />
+          {card && focusCard && <button className="project-chat-card-reference" type="button"
+            disabled={busy || cardIntro.length + message.length > 4_000} onClick={() => {
+              setMessage(cardIntro + message); setUsedFocus(focusCard.token); messageField.current?.focus();
+            }}>Kartenbezug einfügen · {card.title}</button>}
           <label htmlFor="project-chat-message">Deine Frage</label>
           <textarea ref={messageField} id="project-chat-message" rows={3} maxLength={4_000} disabled={busy} value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
@@ -335,9 +345,9 @@ export function ProjectChat({ snapshot, onOpenCard, onOpenSession, onOpenIdea, o
               event.currentTarget.form?.requestSubmit();
             }
           }} placeholder="Frag nach einem Arbeitsstand oder besprich den nächsten Schritt …" />
-          <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} context="project" active={active} />
-          <small className="project-chat-idea-disclosure">„Als Idee besprechen“ übergibt deine aktuelle Nachricht, den Projektnamen, das README (maximal 12 KB) und bis zu 80 aktive Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an die gewählte Codex CLI. Bei mehr Karten ist diese Übersicht unvollständig. Es wird dadurch keine Idee oder Karte gespeichert.</small>
-          <div><small>„Arbeite bis 20 Uhr“ öffnet die Queue-Freigabe. <span><CornerDownLeft size={12} aria-hidden="true" /> Strg/⌘ + Enter zum Fragen</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !agentReady || !message.trim()} onClick={() => void discussCurrentIdea()}>Als Idee besprechen</button><button type="submit" className="primary-button" disabled={busy || !message.trim() || !agentReady && !queueRequest}><Send size={15} aria-hidden="true" /> {busy ? 'Prüfe Quellen…' : 'Fragen'}</button></div></div>
+          <details className="project-chat-disclosure"><summary>Welche Daten erhält Codex?</summary>
+          <small className="project-chat-idea-disclosure">Für Projektfragen erhält Codex deine Nachricht mit Gesprächsverlauf und passenden Projektquellen. „Als Idee besprechen“ übergibt deine aktuelle Nachricht, den Projektnamen, das README (maximal 12 KB) und bis zu 80 aktive Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an die gewählte Codex CLI. Bei mehr Karten ist diese Übersicht unvollständig. Es wird dadurch keine Idee oder Karte gespeichert.</small></details>
+          <div><small>{queueRequest && '„Arbeite bis 20 Uhr“ öffnet die Queue-Freigabe.'}<span><CornerDownLeft size={12} aria-hidden="true" /> Strg/⌘ + Enter zum Fragen</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !agentReady || !message.trim()} onClick={() => void discussCurrentIdea()}>Als Idee besprechen</button><button type="submit" className="primary-button" disabled={busy || !message.trim() || !agentReady && !queueRequest}><Send size={15} aria-hidden="true" /> {busy ? 'Prüfe Quellen…' : 'Fragen'}</button></div></div>
         </form>
         {error ? <p className="inline-error" role="alert">{error}</p> : null}
       </div>

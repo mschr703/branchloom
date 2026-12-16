@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
 import { CloudAccountClient, cloudCode } from './cloud-account-client';
@@ -20,6 +20,15 @@ import { recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
 import { CardDisclosureCheckService } from './card-disclosure-check';
 import { dismissDisclosureNotice } from './disclosure-monitor';
 import { designInvitationsEnabled, dismissDesignInvitation, setDesignInvitationsEnabled } from './design-invitations';
+import { decideDesignGuide, designGuide } from './design-guide';
+import { discussDesign } from './design-discussion';
+import { brainstormIdeas, shareBrainstormFeature } from './brainstorm';
+import { discussTeamDesign } from './team-design-client';
+import { smokeDesignGuide } from './smoke-design-guide';
+import { DesignProofCollector, designProofs, removeLocalProof } from './design-proofs';
+import { boundedPng, proofRgb } from './bounded-png';
+import { TeamProofPreview } from './team-proof-preview';
+import { conversationAgent } from './conversation-agent';
 import { CardCheckDeliveryService } from './card-check-delivery';
 import { VisualCheckService } from './visual-check-service';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, runCardQa, runCardQaBatch } from './card-qa';
@@ -88,6 +97,7 @@ import { runMemoryLinkSmoke } from './smoke-memory-link';
 import { runChangelogVisibleSmoke } from './smoke-changelog';
 import { runWhiteboardVisibleSmoke } from './smoke-whiteboard';
 import { runIdeaSelectionVisibleSmoke } from './smoke-idea-selection';
+import { smokeBrainstorm } from './smoke-brainstorm';
 import { runCardLifecycleVisibleSmoke } from './smoke-card-lifecycle';
 import { runTeamWorkspaceVisibleSmoke } from './smoke-team-workspace';
 import { applyManualRevision, captureManualRevision, manualRevisionFiles, manualRevisions, previewManualRevision, setManualRevisionConflictChoice } from './manual-revision';
@@ -113,7 +123,7 @@ import { apiContractOverview, bindCardApiContract, checkApiContractResponse, pre
 import { ApiContractHttp } from './api-contract-http';
 import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, requirementConflictBoard, resolveRequirementConflict } from './requirement-conflicts';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
-import { checkedWhiteboardPng, createWhiteboardImage, MAX_WHITEBOARD_IMAGE_BYTES, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, whiteboardImageDataUrl } from './whiteboard-images';
+import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, whiteboardImageDataUrl } from './whiteboard-images';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
@@ -215,7 +225,8 @@ const smokeQueueAutoQa = process.argv.includes('--studio-smoke-queue-auto-qa');
 const smokeUsage = process.argv.includes('--studio-smoke-usage');
 const smokeChangelog = process.argv.includes('--studio-smoke-changelog');
 const smokeWhiteboard = process.argv.includes('--studio-smoke-whiteboard');
-const smokeIdeaSelection = process.argv.includes('--studio-smoke-idea-selection');
+const brainstormSmoke = process.argv.includes('--studio-smoke-brainstorm');
+const smokeIdeaSelection = brainstormSmoke || process.argv.includes('--studio-smoke-idea-selection');
 const smokeCardLifecycle = process.argv.includes('--studio-smoke-card-lifecycle');
 const smokeChatCanvas = process.argv.includes('--studio-smoke-chat-canvas');
 const smokeChatIdea = process.argv.includes('--studio-smoke-chat-idea');
@@ -326,6 +337,7 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
   const deviceManager = new DeviceManagerService(db, teamConnections, teamRemoteClient, cloudOrigin);
   const teamMemberDevice = new TeamMemberDevice(db.db);
+  const teamProofPreview = new TeamProofPreview(db.db, teamRemoteClient, () => teamMemberDevice.deviceId(), proofRgb);
   const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
   const memberBundleOutbox = new TeamMemberBundleOutboxStore(userDataDirectory,
@@ -366,12 +378,14 @@ function installIpc(): void {
     parseProjectPackage(json);
     return { json, fingerprint: createHash('sha256').update(json).digest('hex') };
   };
+  const designProofCollector = new DesignProofCollector(db, boundedPng);
+  agentBrowserBridge?.setProofCollector(designProofCollector);
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
   }, (session, finalMessage) => {
     workflowEngine.onSessionFinished(session, finalMessage);
     queueEngine.onSessionFinished(session);
-  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge);
+  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector);
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   const devRunner = new DevEnvironmentRunner(db);
@@ -483,6 +497,9 @@ function installIpc(): void {
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
   bind('cancelTeamJoin', () => teamRemoteClient.cancelPendingJoin());
   bind('teamWorkspace', (workspaceId: string) => teamRemoteClient.workspace(workspaceId));
+  bind('teamMemberProfile', (input: Parameters<StudioAPI['teamMemberProfile']>[0]) => teamRemoteClient.memberProfile(input));
+  bind('saveTeamMemberProfile', (input: Parameters<StudioAPI['saveTeamMemberProfile']>[0]) =>
+    teamRemoteClient.memberProfile(input, input.change));
   bind('teamProjectMembers', (input: Parameters<StudioAPI['teamProjectMembers']>[0]) => teamRemoteClient.projectMembers(input));
   bind('teamProjectPresence', (input: Parameters<StudioAPI['teamProjectPresence']>[0]) => teamRemoteClient.projectPresence(input));
   bind('setTeamProjectPresence', (input: Parameters<StudioAPI['setTeamProjectPresence']>[0]) => teamRemoteClient.setProjectPresence(input));
@@ -637,6 +654,7 @@ function installIpc(): void {
       if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
       const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow,
+        designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
@@ -897,6 +915,8 @@ function installIpc(): void {
   bind('linkIdeaMatch', (input: Parameters<StudioAPI['linkIdeaMatch']>[0]) => linkIdeaMatch(db, input));
   bind('unlinkIdeaMatch', (input: Parameters<StudioAPI['unlinkIdeaMatch']>[0]) => unlinkIdeaMatch(db, input));
   bind('saveIdea', (input: Parameters<StudioAPI['saveIdea']>[0]) => saveIdea(db, input));
+  bind('brainstormIdeas', (input: Parameters<StudioAPI['brainstormIdeas']>[0]) => brainstormIdeas(db, input, teamRemoteClient));
+  bind('shareBrainstormFeature', (input: Parameters<StudioAPI['shareBrainstormFeature']>[0]) => shareBrainstormFeature(teamRemoteClient, input));
   bind('discussIdea', (input: Parameters<StudioAPI['discussIdea']>[0]) => {
     if (smokeChatIdea) {
       if (input.turns.length !== 1 || input.turns[0]?.role !== 'user' ||
@@ -964,25 +984,7 @@ function installIpc(): void {
         offset += read;
       }
     } finally { closeSync(descriptor); }
-    const dimensions = checkedWhiteboardPng(bytes);
-    const decoded = nativeImage.createFromBuffer(bytes);
-    if (decoded.isEmpty()) throw new Error('The selected PNG could not be decoded.');
-    const decodedSize = decoded.getSize();
-    if (decodedSize.width !== dimensions.width || decodedSize.height !== dimensions.height)
-      throw new Error('The selected PNG dimensions are inconsistent.');
-    let longestSide = Math.min(1400, Math.max(dimensions.width, dimensions.height));
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const scale = longestSide / Math.max(dimensions.width, dimensions.height);
-      const image = scale < 1 ? decoded.resize({ width: Math.max(1, Math.round(dimensions.width * scale)),
-        height: Math.max(1, Math.round(dimensions.height * scale)) }) : decoded;
-      const png = image.toPNG();
-      if (png.length <= MAX_WHITEBOARD_IMAGE_BYTES) {
-        checkedWhiteboardPng(png, MAX_WHITEBOARD_IMAGE_BYTES);
-        return { png, title: basename(path).replace(/\.png$/i, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Bild' };
-      }
-      longestSide = Math.max(100, Math.floor(longestSide * 0.72));
-    }
-    throw new Error('The image remains too large after resizing. Choose a smaller PNG.');
+    return { png: boundedPng(bytes), title: basename(path).replace(/\.png$/i, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Bild' };
   };
   bind('chooseWhiteboardImage', async (input: Parameters<StudioAPI['chooseWhiteboardImage']>[0]) => {
     db.project(input.projectId);
@@ -1268,6 +1270,9 @@ function installIpc(): void {
   bind('queueResults', (projectId: string) => queueResults(db, projectId));
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
   bind('workflowAgentSettings', () => db.workflowAgentSettings());
+  bind('conversationAgent', (scope: Parameters<StudioAPI['conversationAgent']>[0]) => conversationAgent(db, teamRemoteClient, scope));
+  bind('saveConversationAgent', (input: Parameters<StudioAPI['saveConversationAgent']>[0]) =>
+    conversationAgent(db, teamRemoteClient, input.scope, input.agentId));
   bind('saveWorkflowAgentSettings', (input: WorkflowAgentSettings) => db.saveWorkflowAgentSettings(input));
   bind('proposeWorkflow', (input: { projectId: string; request: string }) => proposeWorkflow(db, input));
   bind('proposeReviewedWorkflow', async (input: { projectId: string; request: string }) => saveReviewedPlan(db, { ...input, proposal: await proposeWorkflow(db, input) }));
@@ -1530,6 +1535,43 @@ function installIpc(): void {
   bind('bugScenarioRuns', (scenarioId: string) => bugScenarioRuns(db, scenarioId));
   bind('runBugScenario', (scenarioId: string) => runBugScenario(db, devRunner, scenarioId));
   bind('designInvitationsEnabled', (projectId: string) => designInvitationsEnabled(db, projectId));
+  bind('designProofs', (projectId: string) => designProofs(db, projectId));
+  bind('removeLocalProof', async ({ team, projectId, runId }: Parameters<StudioAPI['removeLocalProof']>[0]) => {
+    if (!team) return removeLocalProof(db, projectId, runId);
+    const snapshot = await teamRemoteClient.teamDesign(team);
+    if (snapshot.memberId !== team.expectedMemberId || snapshot.projectId !== projectId) throw new Error('Das Teamkonto hat sich geändert.');
+    return removeLocalProof(db, projectId, runId, { workspaceId: snapshot.workspaceId, memberId: snapshot.memberId });
+  });
+  bind('sharedProofs', (input: Parameters<StudioAPI['sharedProofs']>[0]) => teamRemoteClient.sharedProofs(input));
+  bind('sharedProofImage', (input: Parameters<StudioAPI['sharedProofImage']>[0]) => teamRemoteClient.sharedProofImage(input));
+  bind('previewTeamProof', (input: Parameters<StudioAPI['previewTeamProof']>[0]) => teamProofPreview.preview(input));
+  bind('publishTeamProof', (input: Parameters<StudioAPI['publishTeamProof']>[0]) => teamProofPreview.publish(input));
+  bind('cancelTeamProof', (input: Parameters<StudioAPI['cancelTeamProof']>[0]) => teamProofPreview.cancel(input));
+  bind('removeTeamProof', (input: Parameters<StudioAPI['removeTeamProof']>[0]) => teamProofPreview.remove(input));
+  bind('teamDesignProofs', async (scope: Parameters<StudioAPI['teamDesignProofs']>[0]) => {
+    const snapshot = await teamRemoteClient.teamDesign(scope);
+    if (snapshot.memberId !== scope.expectedMemberId) throw new Error('Das Teamkonto hat sich geändert.');
+    return designProofs(db, snapshot.projectId, { workspaceId: snapshot.workspaceId, memberId: snapshot.memberId });
+  });
+  bind('teamDesignGuide', (scope: Parameters<StudioAPI['teamDesignGuide']>[0]) => teamRemoteClient.teamDesign(scope));
+  bind('discussTeamDesign', (input: Parameters<StudioAPI['discussTeamDesign']>[0]) => discussTeamDesign(db, teamRemoteClient, input));
+  bind('decideTeamDesign', async (input: Parameters<StudioAPI['decideTeamDesign']>[0]) => {
+    const result = await teamRemoteClient.teamDesign(input, input);
+    if (!result.ownerGuide) throw new Error('Designregeln konnten nicht gespeichert werden.');
+    return result.ownerGuide;
+  });
+  bind('designGuide', async (projectId: string) => {
+    await teamLocalService!.hostedProjectOwner(projectId);
+    return designGuide(db, projectId);
+  });
+  bind('discussDesign', async (input: Parameters<StudioAPI['discussDesign']>[0]) => {
+    await teamLocalService!.hostedProjectOwner(input.projectId);
+    return discussDesign(db, input);
+  });
+  bind('decideDesignGuide', async (input: Parameters<StudioAPI['decideDesignGuide']>[0]) => {
+    await teamLocalService!.hostedProjectOwner(input.projectId);
+    return decideDesignGuide(db, input);
+  });
   bind('setDesignInvitationsEnabled', (input: Parameters<StudioAPI['setDesignInvitationsEnabled']>[0]) => setDesignInvitationsEnabled(db, input));
   bind('dismissDesignInvitation', (input: Parameters<StudioAPI['dismissDesignInvitation']>[0]) => dismissDesignInvitation(db, input));
   bind('checkCardDisclosure', (cardId: string) => disclosures.check(cardId));
@@ -1891,6 +1933,12 @@ async function runDesignPreviewSmoke(smokeWindow: BrowserWindow, smokeStore: Stu
     await smokeWindow.webContents.executeJavaScript(`(() => { document.querySelector('.design-inspection.wireframe-focus')?.scrollTo(0, 0); return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); })()`);
     await new Promise((resolve) => setTimeout(resolve, 150));
     writeFileSync(narrowScreenshot, (await smokeWindow.capturePage()).toPNG());
+    smokeWindow.setContentSize(1440, 900);
+    await new Promise<void>(resolve => {
+      smokeWindow.webContents.once('did-finish-load', () => resolve());
+      smokeWindow.webContents.reload();
+    });
+    await smokeDesignGuide(smokeWindow, smokeStore, project.id, dirname(desktopScreenshot));
   } finally {
     smokeWindow.setSize(originalSize[0]!, originalSize[1]!);
   }
@@ -2360,6 +2408,13 @@ function createWindow(): void {
         process.stdout.write('STUDIO_SMOKE_TEAM_WORKSPACE_OK\n');
         app.quit();
       }).catch((error: unknown) => { console.error('STUDIO_SMOKE_TEAM_WORKSPACE_FAILED', error); app.exit(1); });
+    });
+  } else if (brainstormSmoke) {
+    window.webContents.once('did-finish-load', () => {
+      void smokeBrainstorm(window!, mustStore(), smokeDataDirectory!).then(() => {
+        process.stdout.write('STUDIO_SMOKE_BRAINSTORM_OK ' + smokeDataDirectory + '\n');
+        app.exit(0);
+      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_BRAINSTORM_FAILED', error); app.exit(1); });
     });
   } else if (smokeIdeaSelection) {
     window.webContents.once('did-finish-load', () => {

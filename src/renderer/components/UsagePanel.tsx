@@ -1,3 +1,4 @@
+import { ArrowUpRight } from 'lucide-react';
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useMemo, useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
@@ -6,7 +7,7 @@ import { includeTokens, tokenDetails } from '../token-usage';
 import { formatUsageDuration, projectUsage, recentUsageSessions, usageOrigin, usageOutcome, usageRunDurationMs, usageStart, type AgentUsage, type CardUsage, type ProjectUsage, type UsagePeriod } from '../usage-data';
 import '../usage.css';
 
-interface Props { snapshot: ProjectSnapshot; now: number; onShowAgent: (name: string) => void; onOpenWorkflow: (id: string) => void; onOpenCard: (id: string) => void }
+interface Props { snapshot: ProjectSnapshot; now: number; initialPeriod?: UsagePeriod; onShowAgent: (id: string, period: UsagePeriod) => void; onOpenWorkflow: (id: string) => void; onOpenCard: (id: string) => void }
 
 function cardDetails(card: CardUsage): string {
   const duration = card.unknownDurationCount === card.runs ? 'Laufzeit nicht belegt' : formatUsageDuration(card.durationMs);
@@ -14,6 +15,8 @@ function cardDetails(card: CardUsage): string {
     ? ` · ${card.unknownDurationCount} ohne Zeitbeleg` : '';
   return `${card.runs} ${card.runs === 1 ? 'Lauf' : 'Läufe'} · ${card.agents} ${card.agents === 1 ? 'Agent' : 'Agenten'} · ${duration}${missing}${card.failed ? ` · ${card.failed} fehlgeschlagen` : ''}${card.active ? ` · ${card.active} aktiv` : ''}`;
 }
+
+function runCount(count: number) { return `${count} ${count === 1 ? 'Lauf' : 'Läufe'}`; }
 
 const originLabel = { direct: 'Direkt', workflow: 'Workflow', queue: 'Warteschlange', unknown: 'Startweg ungeklärt' } as const;
 const outcomeLabel = { running: 'Läuft', failed: 'Fehlgeschlagen', stopped: 'Gestoppt', completed: 'Erfolgreich beendet', unknown: 'Ergebnis ungeklärt' } as const;
@@ -27,11 +30,12 @@ function agentOutcomes(agent: AgentUsage): string {
   return `${agent.completed} erfolgreich · ${agent.failed} fehlgeschlagen · ${agent.stopped} gestoppt · ${agent.unknownOutcome} ungeklärt · ${agent.active} aktiv`;
 }
 
-export function UsageAgentList({ agents, onShowAgent }: { agents: AgentUsage[]; onShowAgent: (name: string) => void }) {
+export function UsageAgentList({ agents, onShowAgent }: { agents: AgentUsage[]; onShowAgent: (id: string) => void }) {
   return <div className="usage-agent-list">{agents.map((agent) => <button type="button" className="usage-agent" key={agent.id}
-    onClick={() => onShowAgent(agent.name)} aria-label={`${agent.name}: ${agent.runs} Läufe; ${agentOutcomes(agent)}; ${agentDuration(agent)}. In Aktivität anzeigen`}>
+    onClick={() => onShowAgent(agent.id)} title="In Aktivität anzeigen">
+    <span className="sr-only">In Aktivität anzeigen </span>
     <AgentIdentity className="usage-agent-name" agentId={agent.id} name={agent.name} />
-    <span className="usage-agent-count">{agent.runs} {agent.runs === 1 ? 'Lauf' : 'Läufe'}</span>
+    <span className="usage-agent-count">{runCount(agent.runs)} <ArrowUpRight size={14} aria-hidden="true" /></span>
     <span className="usage-agent-outcome-meter" aria-hidden="true">
       {(['completed', 'failed', 'stopped', 'unknownOutcome', 'active'] as const).map((outcome) =>
         agent[outcome] ? <span key={outcome} className={`is-${outcome}`} style={{ width: `${agent[outcome] / agent.runs * 100}%` }} /> : null)}
@@ -84,10 +88,10 @@ export function UsageSourceBreakdown({ usage, availableWorkflowIds, onOpenWorkfl
       {usage.workflows.length ? <div className="usage-workflow-list">{usage.workflows.slice(0, 6).map((workflow) =>
         availableWorkflowIds.has(workflow.id) ? <button type="button" key={workflow.id} onClick={() => onOpenWorkflow(workflow.id)}>
           <span><strong>{workflow.name}</strong><small>{workflow.origin === 'queue' ? 'Projektwarteschlange' : 'Workflow'} · {formatUsageDuration(workflow.durationMs)}{workflow.failed ? ` · ${workflow.failed} fehlgeschlagen` : ''}</small></span>
-          <span>{workflow.runs} {workflow.runs === 1 ? 'Lauf' : 'Läufe'}</span>
+          <span>{runCount(workflow.runs)}</span>
         </button> : <div className="usage-workflow-missing" key={workflow.id}>
           <span><strong>{workflow.name}</strong><small>Workflow entfernt · {formatUsageDuration(workflow.durationMs)}</small></span>
-          <span>{workflow.runs} {workflow.runs === 1 ? 'Lauf' : 'Läufe'}</span>
+          <span>{runCount(workflow.runs)}</span>
         </div>)}</div> : <p className="usage-empty">Noch kein verknüpfter Workflow-Lauf in diesem Zeitraum.</p>}
       {usage.workflows.length > 6 ? <p className="usage-more">{usage.workflows.length - 6} weitere Workflows im Zeitraum.</p> : null}
     </div>
@@ -106,8 +110,8 @@ export function UsageTelemetry({ usage }: { usage: ProjectUsage }) {
   </section>;
 }
 
-export function UsagePanel({ snapshot, now, onShowAgent, onOpenWorkflow, onOpenCard }: Props) {
-  const [period, setPeriod] = useState<UsagePeriod>(7);
+export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard }: Props) {
+  const [period, setPeriod] = useState<UsagePeriod>(initialPeriod);
   const [visibleCards, setVisibleCards] = useState(8);
   const [loaded, setLoaded] = useState<{ scope: string; page: UsageSessionPage } | null>(null);
   const [error, setError] = useState(false);
@@ -140,23 +144,23 @@ export function UsagePanel({ snapshot, now, onShowAgent, onOpenWorkflow, onOpenC
     <div className="usage-numbers" aria-label="Nutzungszahlen">
       <div className="usage-primary"><strong>{usage.runs}</strong><span>Agentenläufe gestartet{usage.truncated ? ' (Teilmenge)' : ''}</span></div>
       <div><strong>{usage.agents.length}</strong><span>Agenten genutzt</span></div>
-      <div><strong>{usage.active}</strong><span>davon aktiv</span></div>
-      <div><strong>{usage.failed}</strong><span>fehlgeschlagen</span></div>
-      <div><strong>{formatUsageDuration(usage.knownDurationMs)}</strong><span>summierte Laufzeit{usage.unknownDurationCount ? ` · ${usage.unknownDurationCount} ohne Zeitbeleg` : ''}</span></div>
+      <div><strong>{usage.active}</strong><span>aktive Läufe</span></div>
+      <div><strong>{usage.failed}</strong><span>fehlgeschlagene Läufe</span></div>
+      <div><strong>{usage.runs > 0 && usage.unknownDurationCount === usage.runs ? '–' : formatUsageDuration(usage.knownDurationMs)}</strong><span>summierte Laufzeit{usage.unknownDurationCount ? ` · ${usage.unknownDurationCount} ohne Zeitbeleg` : ''}</span></div>
     </div>
     <UsageTelemetry usage={usage} />
     <div className="usage-outcomes" aria-label="Weitere Laufergebnisse"><strong>Weitere Ergebnisse</strong><span>{usage.completed} erfolgreich beendet</span><span>{usage.stopped} gestoppt</span><span>{usage.unknownOutcome} ungeklärt</span><small>Ein Lauf gilt nur mit Exit-Code 0 als erfolgreich beendet.</small></div>
     <div className="usage-analysis">
       <section className="usage-history" aria-label="Läufe nach Tag"><div className="usage-section-head"><h3>Verlauf</h3><span>Starts pro Tag</span></div>
-        <div className="usage-bars" role="img" aria-label={`${usage.runs} Agentenläufe im gewählten Zeitraum`}>
-          {usage.days.map((day) => <div className="usage-day" key={day.key} title={`${day.label}: ${day.runs} Läufe`} aria-label={`${day.label}: ${day.runs} Läufe`}>
+        <div className="usage-bars" role="img" aria-label={[runCount(usage.runs), ...usage.days.filter(day => day.runs).map(day => `${day.label} ${runCount(day.runs)}`)].join(', ')}>
+          {usage.days.map((day, index) => <div className="usage-day" key={day.key} title={`${day.label}: ${runCount(day.runs)}`}>
             <span className="usage-bar-track"><span style={{ height: `${day.runs ? Math.max(8, day.runs / maxRuns * 100) : 0}%` }} /></span>
-            {period === 7 || Number(day.key.slice(-2)) % 5 === 0 ? <small>{day.label}</small> : <small aria-hidden="true">·</small>}
+            {period === 7 || index % 6 === 0 || index === period - 1 ? <small>{day.label}</small> : <small aria-hidden="true">·</small>}
           </div>)}
         </div>
       </section>
       <section className="usage-agents" aria-label="Nutzung nach Agent"><div className="usage-section-head"><h3>Agenten</h3><span>{usage.agents.length} im Zeitraum</span></div>
-        {usage.agents.length ? <UsageAgentList agents={usage.agents} onShowAgent={onShowAgent} /> : <p className="usage-empty">In diesem Zeitraum wurde kein Agentenlauf gestartet.</p>}
+        {usage.agents.length ? <UsageAgentList agents={usage.agents} onShowAgent={(id) => onShowAgent(id, period)} /> : <p className="usage-empty">In diesem Zeitraum wurde kein Agentenlauf gestartet.</p>}
         <UsageSourceBreakdown usage={usage} availableWorkflowIds={new Set(snapshot.workflows.map((workflow) => workflow.id))} onOpenWorkflow={onOpenWorkflow} />
       </section>
     </div>

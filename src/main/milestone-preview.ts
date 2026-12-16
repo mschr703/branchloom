@@ -11,7 +11,7 @@ const MAX_IMAGE_BYTES = 1_000_000;
 export function normalizeMilestonePreviewUrl(value: string): string {
   if (typeof value !== 'string') throw new Error('Gib eine lokale Vorschau-Adresse ein.');
   const url = normalizeBrowserAddress(value);
-  if (!isLocalDevUrl(url)) throw new Error('Meilenstein-Vorschauen erlauben nur localhost, 127.0.0.1 oder [::1].');
+  if (!isLocalDevUrl(url)) throw new Error('Vorschauen der Zeitmaschine erlauben nur localhost, 127.0.0.1 oder [::1].');
   return url;
 }
 
@@ -65,7 +65,7 @@ export async function captureLocalMilestonePreview(inputUrl: string): Promise<Mi
     return { png, source: diagnosticSource(loaded)!, capturedAt: new Date().toISOString() };
   } catch (reason) {
     const detail = (reason instanceof Error ? reason.message : String(reason)).replaceAll(url, diagnosticSource(url)!).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300);
-    throw new Error(`Meilenstein-Vorschau fehlgeschlagen: ${detail}`);
+    throw new Error(`Die Vorschau der Zeitmaschine konnte nicht geladen werden. ${detail}`);
   } finally {
     if (!preview.isDestroyed()) preview.destroy();
   }

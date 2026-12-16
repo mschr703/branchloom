@@ -11,6 +11,7 @@ const sourceLabel: Record<RunSource, string> = {
   'saved-card-plan': 'Gespeicherte Kartenplanung',
   'manual-prompt': 'Manuell eingegebener Auftrag',
   'approved-wireframe': 'Freigegebener Kartenentwurf',
+  'approved-design': 'Freigegebene Designregeln',
   'api-contract': 'Freigegebener API-Vertrag',
   'component-reference': 'Ausgewählte Komponentenreferenzen',
   'card-memory': 'Ausgewähltes Projektwissen',

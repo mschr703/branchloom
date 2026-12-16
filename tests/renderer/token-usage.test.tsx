@@ -77,6 +77,24 @@ describe('reported tokens in Activity and team views', () => {
     } finally { await act(async () => root.unmount()); }
   });
 
+  it('distinguishes a missing project duration from a recorded run that took under a second', async () => {
+    const usageSessions = vi.fn()
+      .mockResolvedValueOnce({ sessions: [{ ...session, endedAt: null }], truncated: false })
+      .mockResolvedValueOnce({ sessions: [{ ...session, endedAt: session.startedAt }], truncated: false });
+    const { host, root } = mount({ usageSessions });
+    const snapshot = { project: { id: 'project' }, sessions: [], agents: [], workflows: [], cards: [] } as unknown as ProjectSnapshot;
+    const total = () => host.querySelector('.usage-numbers > div:last-child')?.textContent;
+    try {
+      await act(async () => root.render(<UsagePanel snapshot={snapshot} now={now}
+        onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} />));
+      expect(total()).toContain('1 ohne Zeitbeleg');
+      expect(total()).not.toContain('0 s');
+      await act(async () => host.querySelector<HTMLButtonElement>('.usage-period button:last-child')!.click());
+      expect(total()).toContain('0 s');
+      expect(total()).not.toContain('ohne Zeitbeleg');
+    } finally { await act(async () => root.unmount()); }
+  });
+
   it('keeps team scope, source counts and stale responses separate during a member switch', async () => {
     let finish!: (page: LocalTeamUsagePage) => void;
     const pending = new Promise<LocalTeamUsagePage>(resolve => { finish = resolve; });

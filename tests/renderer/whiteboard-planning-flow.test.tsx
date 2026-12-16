@@ -521,7 +521,12 @@ describe('Whiteboard planning surface', () => {
       expect(createWhiteboardNode).not.toHaveBeenCalled();
       await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Entscheidung hinzufügen"]')!.click(); });
       await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-inline-draft-input')!, 'Approve scope'); });
+      host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-inline-draft-input')!.setSelectionRange(2, 5);
       await settleAutosave();
+      const saved = host.querySelector<HTMLTextAreaElement>('.wb-node-draft .sketch-text-editor')!;
+      expect(document.activeElement).toBe(saved);
+      expect(saved.value).toBe('Approve scope');
+      expect([saved.selectionStart, saved.selectionEnd]).toEqual([2, 5]);
       expect(createWhiteboardNode).toHaveBeenCalledWith(expect.objectContaining({ title: 'Approve scope', shape: 'decision', planState: 'draft' }));
       expect(host.querySelector('.wb-unsaved-node')).toBeNull();
       expect(host.querySelector('.wb-node-draft')).not.toBeNull();

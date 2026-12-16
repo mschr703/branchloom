@@ -245,10 +245,13 @@ export interface StudioAPI {
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
   teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
+  teamMemberProfile(input: import('./team-profile').ProfileScope): Promise<import('./team-profile').MemberProfile>;
+  saveTeamMemberProfile(input: import('./team-profile').ProfileScope & { change: import('./team-profile').ProfileChange }): Promise<import('./team-profile').MemberProfile>;
   teamProjectMembers(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
   teamProjectPresence(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
   setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null; cardId?: string | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
-  changeTeamMemberRole(input: { workspaceId: string; memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
+  changeTeamMemberRole(input: { workspaceId: string; projectScope?: { projectId: string; expectedMemberId: string };
+    memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<import('../main/team-workspace').TeamRole, 'owner'>;
     revision: number; repeated: boolean }>;
   changeTeamMemberColor(input: { workspaceId: string; projectId: string; memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
@@ -275,7 +278,7 @@ export interface StudioAPI {
   startDeviceManager(input: import('./device-manager').StartDeviceManager): Promise<import('./device-manager').DeviceManagerAnswer>;
   stopDeviceManager(input: import('./device-manager').DeviceManagerScope): Promise<void>;
   teamManagerSettings(workspaceId: string, expectedMemberId?: string): Promise<import('../main/team-manager-settings').TeamManagerSettings>;
-  saveTeamManagerSettings(input: { workspaceId: string; expectedRevision: number;
+  saveTeamManagerSettings(input: { workspaceId: string; expectedMemberId?: string; expectedRevision: number;
     agentId: string | null; model: string | null; effort: ColumnEffort | null;
     initiative: import('../main/team-manager-settings').TeamManagerInitiative;
     memberQuestionsEnabled?: boolean }):
@@ -283,17 +286,17 @@ export interface StudioAPI {
   teamMemberRunEvents(input: { workspaceId: string; expectedMemberId?: string; projectId: string; afterSequence?: number;
     beforeSequence?: number }):
     Promise<{ events: import('../main/team-workspace').TeamMemberRunEvent[]; hasMore: boolean }>;
-  teamCardRunEvents(input: { workspaceId: string; projectId: string; cardId: string; beforeSequence?: number;
+  teamCardRunEvents(input: { workspaceId: string; expectedMemberId?: string; projectId: string; cardId: string; beforeSequence?: number;
     runId?: string }):
     Promise<import('../main/team-workspace').TeamCardRunEventPage>;
   teamActiveMemberRuns(input: { workspaceId: string; expectedMemberId?: string; projectId: string }):
     Promise<import('../main/team-workspace').TeamActiveMemberRunPage>;
   teamManagerBrief(input: { workspaceId: string; projectId: string }): Promise<import('../main/team-manager-brief').TeamManagerBrief>;
-  listTeamManagerReplies(input: { workspaceId: string; projectId: string; topicCardId: string | null }):
+  listTeamManagerReplies(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null }):
     Promise<import('../main/team-manager-replies').TeamManagerReply[]>;
-  teamManagerReplySource(input: { workspaceId: string; projectId: string; replyId: string;
+  teamManagerReplySource(input: { workspaceId: string; projectId: string; expectedMemberId: string; replyId: string;
     messageId: string; topicCardId: string | null }): Promise<import('../main/team-manager-replies').TeamManagerReplySource>;
-  requestTeamManagerReply(input: { workspaceId: string; projectId: string; sourceMessageId: string;
+  requestTeamManagerReply(input: { workspaceId: string; projectId: string; expectedMemberId: string; sourceMessageId: string;
     question: string; mutationId: string; expectedManagerRevision?: number; expectedManagerId?: string }):
     Promise<import('../main/team-manager-replies').TeamManagerReplyResult>;
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
@@ -328,7 +331,7 @@ export interface StudioAPI {
     Promise<import('../main/team-card-planning-requests').TeamCardPlanningDecisionList>;
   teamCardPlanningSource(input: { workspaceId: string; projectId: string; cardId: string; requestId: string }):
     Promise<import('../main/team-card-planning-requests').TeamCardPlanningSource>;
-  proposeTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+  proposeTeamCardPlanning(input: { workspaceId: string; expectedMemberId?: string; projectId: string; cardId: string;
     planningArea: string | null; nextStep: string | null; plannedDueDate?: string | null; rationale: string;
     baseRevision: number; mutationId: string; sourceMessageId?: string | null;
     sourceManagerReplyId?: string | null }): Promise<{
@@ -359,16 +362,16 @@ export interface StudioAPI {
     mutationId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   decideTeamPlanBundle(input: { workspaceId: string; projectId: string; requestId: string;
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
-  listTeamProjectMessages(input: { workspaceId: string; projectId: string; topicCardId?: string | null }):
+  listTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessage[]>;
-  listTeamTopicMutes(input: { workspaceId: string; projectId: string }): Promise<Array<string | null>>;
-  setTeamTopicMute(input: { workspaceId: string; projectId: string; topicCardId: string | null;
+  listTeamTopicMutes(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<Array<string | null>>;
+  setTeamTopicMute(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null;
     muted: boolean }): Promise<{ topicCardId: string | null; muted: boolean }>;
-  postTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string; body: string; topicCardId?: string | null }):
+  postTeamProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string; body: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessageResult>;
-  pendingTeamProjectMessages(input: { workspaceId: string; projectId: string }):
+  pendingTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string }):
     Promise<import('../main/team-project-message-outbox').PendingTeamProjectMessage[]>;
-  discardTeamProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void>;
+  discardTeamProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string }): Promise<void>;
   previewTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
   submitTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
@@ -480,6 +483,8 @@ export interface StudioAPI {
   compareMilestone(input: { projectId: string; milestoneId: string }): Promise<import('./milestones').MilestoneComparison>;
   checkoutMilestone(input: { projectId: string; milestoneId: string; confirm: boolean }): Promise<import('./milestones').MilestoneCheckout>;
   ideas(projectId: string): Promise<import('./ideas').Idea[]>;
+  brainstormIdeas(input: import('./brainstorm').BrainstormInput): Promise<import('./brainstorm').BrainstormReply>;
+  shareBrainstormFeature(input: import('./brainstorm').ShareFeature): Promise<string>;
   previewIdeaMatches(input: { projectId: string; ideaId: string }): Promise<IdeaMatchPreview>;
   linkIdeaMatch(input: { projectId: string; ideaId: string; kind: IdeaMatchKind; sourceId: string; expectedSignature: string }): Promise<IdeaMatchPreview>;
   unlinkIdeaMatch(input: { projectId: string; ideaId: string; kind: IdeaMatchKind; sourceId: string }): Promise<IdeaMatchPreview>;
@@ -638,6 +643,8 @@ export interface StudioAPI {
   queueResults(projectId: string): Promise<import('./queue-results').QueueResults>;
   skipQueuedCard(input: { projectId: string; workflowId: string; reason: string }): Promise<ProjectQueue>;
   workflowAgentSettings(): Promise<WorkflowAgentSettings>;
+  conversationAgent(scope: import('./conversation-agent').ConversationScope): Promise<import('./conversation-agent').ConversationProfile>;
+  saveConversationAgent(input: import('./conversation-agent').ConversationChoice): Promise<import('./conversation-agent').ConversationProfile>;
   saveWorkflowAgentSettings(input: WorkflowAgentSettings): Promise<WorkflowAgentSettings>;
   proposeWorkflow(input: { projectId: string; request: string }): Promise<WorkflowProposal>;
   proposeReviewedWorkflow(input: { projectId: string; request: string }): Promise<import('./plan-review').ReviewedPlan>;
@@ -758,6 +765,21 @@ export interface StudioAPI {
   bugScenarioRuns(scenarioId: string): Promise<import('./bug-replay').BugReplayResult[]>;
   runBugScenario(scenarioId: string): Promise<import('./bug-replay').BugReplayResult>;
   designInvitationsEnabled(projectId: string): Promise<boolean>;
+  designGuide(projectId: string): Promise<import('./design-guide').DesignGuide>;
+  designProofs(projectId: string): Promise<import('./design-guide').DesignProof[]>;
+  removeLocalProof(input: { projectId: string; runId: string; team?: import('./team-design-proofs').ProofScope }): Promise<void>;
+  teamDesignProofs(input: import('./design-guide').TeamDesignScope): Promise<import('./design-guide').DesignProof[]>;
+  sharedProofs(input: import('./team-design-proofs').ProofScope): Promise<import('./team-design-proofs').ProofList>;
+  sharedProofImage(input: import('./team-design-proofs').ProofKey): Promise<import('./team-design-proofs').ProofImage>;
+  previewTeamProof(input: import('./team-design-proofs').ProofKey): Promise<import('./team-design-proofs').ProofPreview>;
+  publishTeamProof(input: string): Promise<import('./team-design-proofs').ProofList>;
+  cancelTeamProof(input: string): Promise<void>;
+  removeTeamProof(input: import('./team-design-proofs').ProofKey): Promise<import('./team-design-proofs').ProofList>;
+  teamDesignGuide(input: import('./design-guide').TeamDesignScope): Promise<import('./design-guide').TeamDesignSnapshot>;
+  discussTeamDesign(input: import('./design-guide').TeamDesignDiscussion): Promise<import('./design-guide').DesignGuide>;
+  decideTeamDesign(input: import('./design-guide').TeamDesignDecision): Promise<import('./design-guide').DesignGuide>;
+  discussDesign(input: import('./design-guide').DesignDiscussion): Promise<import('./design-guide').DesignGuide>;
+  decideDesignGuide(input: import('./design-guide').DesignDecision): Promise<import('./design-guide').DesignGuide>;
   setDesignInvitationsEnabled(input: { projectId: string; enabled: boolean }): Promise<boolean>;
   dismissDesignInvitation(input: { projectId: string; cardId: string; reportId: string }): Promise<void>;
   checkCardDisclosure(cardId: string): Promise<import('./card-disclosure-check').CardDisclosureCheck>;

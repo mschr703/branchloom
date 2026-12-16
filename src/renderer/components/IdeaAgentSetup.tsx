@@ -1,4 +1,4 @@
-import { agentOptionLabel } from './AgentIdentity';
+import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
 import './idea-agent-setup.css';
@@ -61,7 +61,12 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled =
   }
 
   if (loading) return <p className="ideas-agent-setup" role="status">Workflow-Agent wird geprüft…</p>;
-  if (ready) return null;
+  if (ready) {
+    const agent = available.find(item => item.id === settings?.agentId);
+    return context === 'project' && agent ? <p className="project-chat-recipient">
+      Privat an <AgentIdentity agent={agent} /> <span>über Codex</span>
+    </p> : null;
+  }
   return <section className="ideas-agent-setup" aria-label="Workflow-Agent für Gespräche">
     <strong>Für {context === 'project' ? 'Projektfragen und Ideengespräche' : context === 'task' ? 'die Aufgabenklärung' : 'das Ideengespräch'} fehlt ein aktiver Codex-Workflow-Agent.</strong>
     {available.length ? <div className="ideas-agent-controls"><label>Codex-Agent

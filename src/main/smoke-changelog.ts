@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { BrowserWindow } from 'electron';
+import { recordCodexObservedEvents } from './codex-observed-events';
+import { recordSessionLaunch } from './session-evidence';
 import { projectChangelog } from './changelog';
 import { worktreeRepositoryKey } from './git-worktree';
 import type { StudioStore } from './store';
@@ -49,15 +51,33 @@ function createScreenshotProject(store: StudioStore, root: string): string {
   const dates = store.db.prepare('UPDATE sessions SET started_at = ?, ended_at = ?, state = ?, exit_code = ? WHERE project_id = ? AND id = ?');
   const cardDates = store.db.prepare('UPDATE cards SET created_at = ?, updated_at = ? WHERE project_id = ? AND id = ?');
   for (const [name, tasks] of [
-    ['Mira', [['Ziele sortieren', 161, 130], ['Umstiege markieren', 113, 62], ['Kartenansicht prüfen', 42, 0]]],
-    ['Felix', [['Gleis und Abfahrt anzeigen', 147, 100], ['Routen filtern', 84, 25]]],
+    ['Mira', [['Ziele sortieren', 161, 130], ['Umstiege markieren', 87, 43], ['Kartenansicht prüfen', 42, 0]]],
+    ['Felix', [['Gleis und Abfahrt anzeigen', 124, 92], ['Routen filtern', 84, 25]]],
     ['Juno', [['Fahrplan importieren', 132, 82], ['Nachtzüge ergänzen', 65, 14]]],
   ] as const) {
-    const agent = store.saveAgent({ name, kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
+    const agent = store.saveAgent({ name, kind: name === 'Mira' ? 'codex' : 'custom', command: process.execPath, args: [], model: null, enabled: true });
     for (const [title, start, end] of tasks) {
       const card = store.createCard({ projectId: project.id, columnId: review.id, title });
       const run = store.createSession({ cardId: card.id, agentId: agent.id });
       if (end) store.finishSession(run.id, 'exited', 0);
+      if (title === 'Umstiege markieren' || title === 'Gleis und Abfahrt anzeigen') {
+        // Synthetic CLI receipts bound to the fixture's real commits and local file remote.
+        const isPush = title === 'Umstiege markieren';
+        const startHead = git(repo, ['rev-parse', isPush ? 'HEAD~2' : 'HEAD~3']);
+        const endHead = git(repo, ['rev-parse', isPush ? 'HEAD~1' : 'HEAD~2']);
+        recordSessionLaunch(store, { sessionId: run.id, agentName: name, agentKind: agent.kind,
+          mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+          sources: ['card-text'], promptDelivery: 'argv',
+          git: { scope: 'card-worktree', head: startHead, dirty: false, checkedAt: ago(start) } });
+        store.db.prepare("INSERT INTO session_run_git_result VALUES (?, 'card-worktree', ?, 0, ?, '[]', 0, 0, 0)")
+          .run(run.id, endHead, ago(end));
+        if (isPush) {
+          const base = git(repo, ['rev-parse', 'HEAD~3']);
+          recordCodexObservedEvents(store, run.id, [{ kind: 'command-finished', result: 'completed', exitCode: 0,
+            mainUpdate: { before: base.slice(0, 10), after: endHead.slice(0, 10) } }]);
+          store.db.prepare('UPDATE codex_observed_events SET observed_at=? WHERE session_id=?').run(ago(44), run.id);
+        }
+      }
       if (title === 'Nachtzüge ergänzen') {
         store.setCardCompleted({ id: card.id, completed: true });
         store.db.prepare("UPDATE card_schedule_events SET recorded_at = ? WHERE card_id = ? AND kind = 'completion'")
@@ -345,6 +365,25 @@ export async function runChangelogVisibleSmoke(window: BrowserWindow, store: Stu
                 await closeInspector();
               })()`);
             }
+            await window.webContents.executeJavaScript(`(async () => {
+              ${rendererHelpers}
+              if (!visible('.changelog-event-push button')) visible('.cl-feed .cl-more')?.click();
+              const button = await wait(() => visible('.changelog-event-push button'), 'main push');
+              button.click();
+              const details = await wait(inspector, 'push details');
+              await wait(() => details.querySelectorAll('.cl-push-change').length === 2, 'two main changes');
+              if (!details.textContent.includes('Gleis und Abfahrt anzeigen') ||
+                !details.textContent.includes('Umstiege markieren') || !details.querySelector('dl')?.textContent.includes('Mira'))
+                throw new Error('Missing run or card references in push details');
+              if (details.scrollWidth > details.clientWidth + 1) throw new Error('Push details overflow');
+            })()`);
+            await capture(file.replace('.png', '-push.png'));
+            await window.webContents.executeJavaScript(`(async () => {
+              ${rendererHelpers}
+              await closeInspector();
+              const more = visible('.cl-feed .cl-more');
+              if (more?.textContent.includes('Weniger Ereignisse')) more.click();
+            })()`);
           }
         }
       }

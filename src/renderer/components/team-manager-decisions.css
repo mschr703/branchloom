@@ -1,18 +1,53 @@
-.team-manager-decisions { border-block: 1px solid var(--border); padding: 18px 0; margin: 12px 0; }
-.team-manager-decisions header { display: flex; justify-content: space-between; align-items: baseline; gap: 18px; }
-.team-manager-decisions h3 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.015em; }
-.team-manager-decisions header p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
-.team-manager-decisions header time { color: var(--muted); white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
-.team-manager-decisions > p { color: var(--muted); font-size: 12px; }
-.team-manager-decisions ol { list-style: none; margin: 14px 0 0; padding: 0; }
-.team-manager-decisions li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; padding: 11px 0; border-top: 1px solid var(--border); }
-.team-manager-decisions li > div:first-child { display: grid; gap: 3px; min-width: 0; }
-.team-manager-decisions li small, .team-manager-decisions li time { color: var(--muted); font-size: 11px; }
-.team-manager-decisions li strong { font-size: 13px; font-weight: 620; overflow-wrap: anywhere; }
-.team-manager-decision-actions { display: flex; gap: 7px; flex-wrap: wrap; flex-shrink: 0; }
-.team-manager-decision-actions button { min-height: 30px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); padding: 5px 9px; font: inherit; font-size: 12px; cursor: pointer; }
-.team-manager-decision-actions button:hover { border-color: var(--accent); }
-.team-manager-decision-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.team-manager-decision-source { flex-basis: 100%; padding: 8px 0 2px 12px; border-left: 2px solid var(--border); }
-.team-manager-decision-source p { margin: 4px 0 9px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
-@media (max-width: 680px) { .team-manager-decisions header, .team-manager-decisions li { align-items: start; flex-direction: column; } }
+.team-project-reviews { color: var(--text); --line: var(--border); --text-muted: var(--muted); }
+.team-project-reviews .team-manager-decisions { margin: 0; padding-block: 12px; }
+.team-manager-decisions header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.team-manager-decisions h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.team-manager-decisions time, .team-manager-decisions small { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.team-manager-decisions > p { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.team-manager-decisions ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.team-manager-decisions li {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px;
+  padding: 16px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere;
+}
+.team-manager-decisions li > div:first-child { display: grid; flex: 1 1 300px; gap: 4px; min-width: 0; }
+.team-manager-decisions li strong { font-size: 15px; font-weight: 620; }
+.team-manager-decisions li span { color: var(--muted); font-size: 13px; }
+.team-manager-decision-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.team-manager-decision-actions button {
+  min-height: 36px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--text); padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 540; cursor: pointer;
+}
+.team-manager-decision-actions button:first-child { background: var(--text); color: var(--surface); }
+.team-manager-decision-actions button:hover { border-color: var(--border); }
+.team-manager-decision-actions button:first-child:hover { opacity: .88; }
+.team-project-reviews :is(button, input, textarea, summary):focus-visible, .team-project-reviews li[tabindex]:focus {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
+.team-manager-decision-source { flex-basis: 100%; padding: 12px 16px; border-left: 2px solid var(--focus); background: var(--surface); }
+.team-manager-decision-source time { margin-left: 12px; }
+.team-manager-decision-source p { margin: 6px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; max-width: 72ch; }
+.team-decision-question { color: var(--muted); }
+.team-project-reviews .team-plan-requests,
+.team-project-reviews .team-plan-bundle-inbox,
+.team-project-reviews .team-member-review-inbox {
+  margin: 0; padding: 16px 0; border-top: 1px solid var(--border); border-bottom: 0; font-size: 14px;
+}
+.team-project-reviews .team-plan-requests > header { align-items: center; padding: 0; }
+.team-project-reviews .team-plan-requests h3, .team-project-reviews .team-plan-bundle-inbox h3,
+.team-project-reviews .team-member-review-inbox .team-section-heading h3 { font-size: 15px; margin: 0; font-weight: 600; }
+.team-project-reviews .team-plan-bundle-inbox-decision > p { flex-basis: 100%; max-width: 70ch; font-size: 13px; }
+.team-project-reviews .team-plan-bundle-inbox-decision button:first-of-type { background: var(--text); color: var(--surface); }
+.team-project-reviews .team-plan-bundle-inbox button:disabled { opacity: .55; cursor: not-allowed; }
+.team-project-reviews section[data-empty="true"] { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-block: 8px; min-height: 48px; }
+.team-project-reviews section[data-empty="true"] > :is(header,.team-section-heading) { display: contents; }
+.team-project-reviews section[data-empty="true"] :is(header,.team-section-heading) button { order: 2; margin-left: auto; }
+.team-project-reviews section[data-empty="true"] :is(h3,.team-section-heading h3) { font-size: 14px; font-weight: 540; }
+.team-project-reviews section[data-empty="true"] .team-section-heading p { display: none; }
+.team-project-reviews section[data-empty="true"] > p { margin: 0; font-size: 13px; }
+.team-project-reviews section[data-empty="true"] > details { order: 3; flex-basis: 100%; margin-top: 4px; border: 0; padding-block: 4px; }
+@media (max-width: 600px) {
+  .team-manager-decision-actions button { min-height: 44px; }
+  .team-project-reviews section[data-empty="true"] { gap: 4px 12px; }
+  .team-project-reviews section[data-empty="true"] :is(header,.team-section-heading) button { order: 1; }
+  .team-project-reviews section[data-empty="true"] > p { order: 2; flex-basis: 100%; }
+}

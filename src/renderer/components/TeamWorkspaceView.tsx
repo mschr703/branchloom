@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUpDown, MessagesSquare, Palette, KeyRound, RefreshCw, S
 import { TeamPeopleActivity, useTeamPeopleActivity, type PeopleSnapshot } from './TeamPeopleActivity';
 import { TeamAccessDialog, TeamEntry } from './TeamAccess';
 import { TeamAccountButton } from './TeamAccountDialog';
+import { ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamManagerAttention } from './TeamManagerAttention';
@@ -120,8 +121,18 @@ export function TeamMemberColorControl({ member, workspaceId, projectId, onSaved
   </details>;
 }
 
-export function TeamMemberRoleControl({ member, workspaceId, onSaved }: {
-  member: HostedMember; workspaceId: string; onSaved: () => void;
+const roleEffects = {
+  viewer: 'Kann Projekte nur lesen.',
+  developer: 'Kann Entwürfe bearbeiten und Pläne vorschlagen. Keine Agentenstarts oder Freigaben.',
+  editor: 'Kann mitarbeiten und Pläne vorschlagen. Keine Agentenstarts oder Freigaben.',
+  admin: 'Darf Karten verwalten, Agenten starten, Pläne freigeben und Ergebnisse teilen.',
+};
+
+export function TeamMemberRoleControl({ member, workspaceId, projectScope, onSaved }: {
+  member: Pick<HostedMember, 'id' | 'displayName' | 'role' | 'roleRevision'>;
+  workspaceId: string;
+  projectScope?: { projectId: string; expectedMemberId: string };
+  onSaved: () => void;
 }) {
   const [nextRole, setNextRole] = useState<Exclude<TeamRole, 'owner'>>(member.role === 'owner' ? 'viewer' : member.role);
   const [confirm, setConfirm] = useState(false);
@@ -131,26 +142,49 @@ export function TeamMemberRoleControl({ member, workspaceId, onSaved }: {
   useLayoutEffect(() => {
     setNextRole(member.role === 'owner' ? 'viewer' : member.role);
     setConfirm(false); setError(''); mutationId.current = null;
-  }, [workspaceId, member.id, member.role, member.roleRevision]);
+  }, [workspaceId, projectScope?.projectId, projectScope?.expectedMemberId, member.id, member.role, member.roleRevision]);
   const changed = nextRole !== member.role;
+  const control = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (!confirm) return;
+    const reveal = () => control.current?.scrollIntoView?.({ block: 'nearest' });
+    reveal();
+    window.addEventListener('resize', reveal);
+    return () => window.removeEventListener('resize', reveal);
+  }, [confirm]);
+  if (member.role === 'owner' || member.id === projectScope?.expectedMemberId) return null;
   async function apply() {
     if (!changed || busy) return;
     if (!confirm) { setConfirm(true); return; }
     setBusy(true); setError('');
     try {
       mutationId.current ??= crypto.randomUUID();
-      await window.studio.changeTeamMemberRole({ workspaceId, memberId: member.id, role: nextRole,
+      await window.studio.changeTeamMemberRole({ workspaceId, projectScope, memberId: member.id, role: nextRole,
         expectedRevision: member.roleRevision, mutationId: mutationId.current });
-      mutationId.current = null; setConfirm(false); onSaved();
+      mutationId.current = null; setConfirm(false);
+      if (control.current) control.current.open = false;
+      onSaved();
     } catch (reason) { setError(messageOf(reason)); setConfirm(false); }
     finally { setBusy(false); }
   }
-  return <details name="member-options" className="team-member-role-control"><summary aria-label={`Rolle von ${member.displayName} ändern`} title={`Rolle von ${member.displayName} ändern`}><UserCog size={16} aria-hidden="true" /><span>Rolle ändern</span></summary>
+  return <details ref={control} name="member-options" className="team-member-role-control"
+    onToggle={event => {
+      if (event.currentTarget.open) event.currentTarget.scrollIntoView?.({ block: 'nearest' });
+      else setConfirm(false);
+    }}>
+    <summary aria-label={`Rolle von ${member.displayName} ändern`} title={`Rolle von ${member.displayName} ändern`}><UserCog size={16} aria-hidden="true" /><span>Rolle ändern</span></summary>
     <label>Neue Rolle für {member.displayName}<select aria-label={`${member.displayName}: Rolle wählen`} value={nextRole}
       disabled={busy} onChange={(event) => { setNextRole(event.currentTarget.value as Exclude<TeamRole, 'owner'>); setConfirm(false); setError(''); mutationId.current = null; }}>
       {assignableRoles.map((role) => <option key={role} value={role}>{roleNames[role]}</option>)}
     </select></label>
-    <p>Die neue Rolle gilt für das ganze Team. Zusätzliche Projektrechte dieses Mitglieds werden bei einer Rollenänderung entfernt.</p>
+    <p>Die Rolle gilt für das ganze Team. Beim Wechsel entfallen alle zusätzlichen Projektrechte.</p>
+    {confirm && <div role="status" className="team-role-preview">
+      <strong>{roleNames[member.role]} → {roleNames[nextRole]}</strong>
+      <p>{roleEffects[nextRole]} {nextRole !== 'viewer' && 'Nur in Projekten mit Bearbeitungszugang.'}</p>
+      {projectScope && member.role === 'viewer' && nextRole !== 'viewer' &&
+        <p>Ein Projektcode für „Ansicht“ vergibt nur Leserechte. Diese bleiben beim Rollenwechsel bestehen.
+          Für die Mitarbeit ist zusätzlich eine Freigabe zur Bearbeitung dieses Projekts nötig.</p>}
+    </div>}
     <button type="button" className="secondary-button" disabled={!changed || busy} onClick={() => void apply()}>
       {busy ? 'Speichert…' : confirm ? 'Rollenänderung bestätigen' : 'Änderung prüfen'}
     </button>
@@ -181,6 +215,10 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   const activity = useTeamPeopleActivity(snapshot);
   const byId = new Map(projectMembers?.map((row) => [row.id, row]));
   const projectSetup = !hosted && workspaceId && projectId && agentAccess && agentAccess !== 'ask';
+  const actor = currentMemberId ? byId.get(currentMemberId) : undefined;
+  const remoteOwner = !hosted && !rosterError && !snapshot.boardUnavailable && agentAccess === 'owner' &&
+    actor?.role === 'owner' && actor.projectAccess === 'edit' && projectId
+    ? { projectId, expectedMemberId: actor.id } : undefined;
   const localOwner = hosted?.members.some((row) => row.id === currentMemberId && !row.revokedAt && row.role === 'owner');
   const directory = hosted ? sortTeamMembers(hosted.members, sort === 'online' ? 'name' : sort, hosted.defaultMemberAccess)
     : projectMembers ? [...projectMembers].sort((a, b) => {
@@ -207,6 +245,8 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
     if (!workspaceId || !projectId || !onRoleChanged || agentAccess !== 'owner' || !canManageAgents ||
       member.id === currentMemberId || member.projectAccess !== 'edit' || !member.canEditDraft ||
       (member.role !== 'developer' && member.role !== 'editor')) {
+      if (remoteOwner && member.projectAccess === 'read' && member.role !== 'viewer' && member.role !== 'owner')
+        return 'Nur lesen · Bearbeitungszugang separat freigeben';
       return projectMemberAccess(member);
     }
     return <><span className="team-grant-description">{projectMemberAccess(member, false)}</span>
@@ -252,12 +292,19 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
       {matches ? <ul className="team-members-list">{matches.map(({ member, local, project, localAccess, hasAccess, live }) => {
         const profile = project ?? member;
         const self = member.id === currentMemberId;
+        const scope = workspaceId && projectId && currentMemberId && hasAccess
+          ? { workspaceId, projectId, memberId: member.id, expectedMemberId: currentMemberId } : undefined;
         const canColor = hasAccess && (local ? self || localOwner : (self || canAssignColors) && project?.colorRevision !== undefined);
         return <li key={member.id}>
           <span className="team-member-avatar" data-live={live}
-            data-color={memberColor(member.id, profile.colorKey)} aria-hidden="true">{memberMonogram(member.displayName)}</span>
+            data-color={memberColor(member.id, profile.colorKey)} aria-hidden="true">{memberMonogram(member.displayName)}
+            {scope && project?.hasProfilePicture && project.profileRevision !== undefined &&
+              <TeamPortrait scope={scope} revision={project.profileRevision} />}
+          </span>
           <div className="team-people-name">
-            <div className="team-member-identity"><strong title={member.displayName}>{member.displayName}</strong>{self && <small>Du</small>}</div>
+            <div className="team-member-identity"><strong title={member.displayName}>{member.displayName}</strong>{self && <small>Du</small>}
+              {self && scope && onRoleChanged && <ProfileButton compact scope={scope} onSaved={onRoleChanged} />}
+            </div>
             <span className="team-member-role">{roleNames[member.role] ?? member.role}</span>
           </div>
           {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard} />
@@ -272,6 +319,9 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
           }}>
             {local && localOwner && workspaceId && onRoleChanged && !self && local.role !== 'owner' &&
               <TeamMemberRoleControl member={local} workspaceId={workspaceId} onSaved={onRoleChanged} />}
+            {remoteOwner && workspaceId && onRoleChanged && project && !self && project.role !== 'owner' &&
+              <TeamMemberRoleControl key={`${workspaceId}:${remoteOwner.projectId}:${remoteOwner.expectedMemberId}:${project.id}:${project.roleRevision}`}
+                member={project} workspaceId={workspaceId} projectScope={remoteOwner} onSaved={onRoleChanged} />}
             {workspaceId && projectId && onRoleChanged && canColor &&
               <TeamMemberColorControl key={`${workspaceId}:${projectId}:${member.id}`} member={profile}
                 workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} />}
@@ -308,6 +358,7 @@ interface Props {
   focusDiscussion?: { workspaceId: string; projectId: string; topicCardId: string | null; runId?: string; token: number } | null;
   focusCalendar?: { workspaceId: string; projectId: string; eventId?: string; startsAt?: string; token: number } | null;
   focusWhiteboard?: { workspaceId: string; projectId: string; nodeId: string; token: number } | null;
+  focusManager?: number;
   chatOverlayProjectId?: string | null;
 }
 
@@ -325,7 +376,7 @@ export function TeamWorkspaceView(props: Props) {
 
 function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team', onConnected, onSignedOut,
   onOpenCard, onOpenWhiteboard, onOpenCalendar, registerLeaveGuard, focusPlanRequest, focusDiscussion,
-  focusCalendar, focusWhiteboard, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
+  focusCalendar, focusWhiteboard, focusManager, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
   const [workArea, setWorkArea] = useState<TeamArea>('members');
   const [managerEditing, setManagerEditing] = useState(false);
@@ -344,7 +395,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
       const profile = { memberId: saved.memberId, displayName: saved.displayName };
       setCloud(profile);
       if (saved.role === 'owner' && window.studio.supportsDeviceManager?.()) {
-        const manager = await window.studio.teamManagerSettings(workspaceId);
+        const manager = await window.studio.teamManagerSettings(workspaceId, saved.memberId);
         if (active && manager.workspaceId === workspaceId && manager.repliesSupported === false)
           setCloud({ ...profile, onDevice: true });
       }
@@ -394,6 +445,10 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
     : currentMember.role === 'developer' || currentMember.role === 'editor' ? 'ask' : undefined;
   const isHere = (target: {workspaceId: string; projectId: string} | null | undefined) =>
     target?.workspaceId === workspaceId && target.projectId === projectId;
+
+  useEffect(() => {
+    if (focusManager && area === 'team' && allowLeave()) setWorkArea('manager');
+  }, [focusManager]);
 
   useEffect(() => {
     if (isHere(focusDiscussion) && allowLeave()) { setManagerRunFocus(null); setWorkArea('discussion'); }
@@ -446,7 +501,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         // Only a successful authenticated read may refresh local owner-only grants.
         if (localOwner && next.member.role === 'owner' && (area === 'team' || area === 'reviews')) {
           const version = JSON.stringify(roster.value.map((row) =>
-            [row.id, row.roleRevision, row.projectAccess, row.canManageTask, row.canStartAgent, row.canEditDraft]));
+            [row.id, row.roleRevision, row.profileRevision, row.projectAccess, row.canManageTask, row.canStartAgent, row.canEditDraft]));
           if (version !== previousRoster) {
             const local = await window.studio.hostedTeamProject(projectId);
             if (!active) return;
@@ -501,7 +556,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
 
   if (area === 'calendar') return <div className="standard-page team-project-calendar">
     {status}
-    {selectedProject && <TeamCalendarView key={memberId} {...scoped} canManage={admin && selectedProject.canManageTask}
+    {selectedProject && <TeamCalendarView key={memberId} currentMemberId={memberId} {...scoped} canManage={admin && selectedProject.canManageTask}
       focusEvent={calendar?.eventId && calendar.startsAt ? { id: calendar.eventId, startsAt: calendar.startsAt, token: calendar.token } : null}
       members={members} cards={board?.cards.map(({ id, title, completedAt }) => ({ id, title, completedAt })) ?? []}
       boardObservedAt={board?.observedAt ?? null} boardTruncated={board?.truncated ?? false} onOpenCard={openCard} />}
@@ -529,11 +584,12 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
         </div>
         <div className="team-workspace-header-actions">
           {cloud && onSignedOut && (!memberId || memberId === cloud.memberId) && <TeamAccountButton workspaceId={workspaceId}
-            displayName={cloud.displayName} onSignedOut={onSignedOut} onReconnected={onConnected} />}
+            profileScope={selectedProject && memberId ? { workspaceId, projectId, memberId, expectedMemberId: memberId } : undefined}
+            onProfileSaved={refreshMembers} displayName={cloud.displayName} onSignedOut={onSignedOut} onReconnected={onConnected} />}
           <button type="button" className="text-button team-add-access" title="Einladung einlösen" aria-label="Einladung einlösen"
             onClick={() => setAccess('start')}><KeyRound size={16} /><span>Einladung einlösen</span></button>
-          {owner && selectedProject ? <button type="button" className="icon-button" title="Zugriff verwalten" aria-label="Zugriff verwalten"
-            onClick={() => setAccess('rights')}><Settings2 size={17} /></button> : null}
+          {owner && selectedProject ? <button type="button" className="text-button team-manage-access" title="Zugriff verwalten" aria-label="Zugriff verwalten"
+            onClick={() => setAccess('rights')}><Settings2 size={16} aria-hidden="true" /><span>Zugriff</span></button> : null}
           {owner && selectedProject ? <button type="button" className="primary-button" onClick={() => setAccess('invite')}><UserPlus size={16} />Einladen</button> : null}
         </div>
       </header>
@@ -556,7 +612,7 @@ function ProjectCollaboration({ workspaceId, projectId, localOwner, area = 'team
             ? <DeviceTeamManager key={memberId} {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard}
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">Für den Manager wird der aktuelle Teamzugriff benötigt.</p>
-            : <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner={owner} localOwner={Boolean(localOwner)} />}
+            : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)} />}
           {board && <ManagerRunOrder key={selectedProject.id} cards={board.cards} offline={managerOffline}
             onOpenCard={!managerEditing && !managerOffline ? onOpenCard : undefined} />}
           {owner && memberId && !localOwner && typeof window.studio.teamMemberReviewRoute === 'function' &&

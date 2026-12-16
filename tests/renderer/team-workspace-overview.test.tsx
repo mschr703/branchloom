@@ -269,4 +269,86 @@ describe('team member overview', () => {
       Object.defineProperty(window, 'studio', { configurable: true, value: previous });
     }
   });
+
+  it('only offers role changes on other visible members to the confirmed project owner', () => {
+    const member = { roleRevision: 4, projectAccess: 'edit' as const, canStartAgent: false, canManageTask: false, canEditDraft: true };
+    const people = [{ ...member, id: 'owner', displayName: 'Owner', role: 'owner' as const },
+      { ...member, id: 'member', displayName: 'Jo', role: 'editor' as const }];
+    const props = { hosted: null, workspaceId: 'ws', projectId: 'project', currentMemberId: 'owner',
+      projectMembers: people, onRoleChanged: vi.fn(), agentAccess: 'owner' as const };
+    const owner = renderToStaticMarkup(<TeamMemberOverview {...props} />);
+    expect(owner).toContain('Rolle von Jo ändern');
+    expect(owner).not.toContain('Rolle von Owner ändern');
+    for (const change of [{ currentMemberId: 'member' }, { agentAccess: undefined }, { rosterError: 'Offline' },
+      { projectId: undefined }, { boardUnavailable: true }, { projectMembers: people.slice(1) }]) {
+      expect(renderToStaticMarkup(<TeamMemberOverview {...props} {...change} />)).not.toContain('team-member-role-control');
+    }
+  });
+
+  it('explains admin permissions, invalidates a preview on project switches and binds the confirmed revision', async () => {
+    const previous = window.studio;
+    const changeTeamMemberRole = vi.fn().mockResolvedValue({ memberId: 'editor', role: 'admin', revision: 5, repeated: false });
+    Object.defineProperty(window, 'studio', { configurable: true, value: { changeTeamMemberRole } });
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const onSaved = vi.fn();
+    const render = (projectId: string) => act(async () => {
+      root.render(<TeamMemberRoleControl member={{ ...hosted.members[1]!, roleRevision: 4 }} workspaceId="workspace"
+        projectScope={{ projectId, expectedMemberId: 'owner' }} onSaved={onSaved} />);
+    });
+    try {
+      await render('first');
+      const select = host.querySelector('select')!;
+      const action = host.querySelector('button')!;
+      const preview = async () => {
+        await act(async () => { select.value = 'admin'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+        await act(async () => { action.click(); });
+        expect(changeTeamMemberRole).not.toHaveBeenCalled();
+        expect(host.textContent).toContain('Mitglied → Admin');
+        expect(host.textContent).toContain('Agenten starten, Pläne freigeben und Ergebnisse teilen');
+        expect(host.textContent).toContain('ganze Team');
+      };
+      await preview();
+      await render('second');
+      expect(action.disabled).toBe(true);
+      expect(select.value).toBe('editor');
+      expect(host.textContent).not.toContain('Mitglied → Admin');
+      await preview();
+      await act(async () => { action.click(); });
+      expect(changeTeamMemberRole).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace',
+        projectScope: { projectId: 'second', expectedMemberId: 'owner' }, role: 'admin', memberId: 'editor',
+        expectedRevision: 4, mutationId: expect.any(String) });
+      expect(onSaved).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => { root.unmount(); }); host.remove();
+      Object.defineProperty(window, 'studio', { configurable: true, value: previous });
+    }
+  });
+
+  it('explains why an invitation for viewing still needs explicit project access after promotion', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const onSaved = vi.fn();
+    try {
+      await act(async () => { root.render(<TeamMemberRoleControl workspaceId="workspace"
+        member={{ id: 'guest', role: 'viewer', roleRevision: 0, displayName: 'Jo' }}
+        projectScope={{ projectId: 'project', expectedMemberId: 'owner' }} onSaved={onSaved} />); });
+      const role = host.querySelector('select')!;
+      await act(async () => { role.value = 'editor'; role.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(async () => { host.querySelector('button')!.click(); });
+      expect(host.textContent).toContain('Ein Projektcode für „Ansicht“ vergibt nur Leserechte');
+      expect(host.textContent).toContain('zusätzlich eine Freigabe zur Bearbeitung');
+      expect(onSaved).not.toHaveBeenCalled();
+    } finally { await act(async () => { root.unmount(); }); host.remove(); }
+
+    const readOnly = { projectAccess: 'read' as const, canStartAgent: false, canManageTask: false, canEditDraft: false };
+    const people = [
+      { ...readOnly, id: 'owner', displayName: 'Owner', role: 'owner' as const, roleRevision: 0, projectAccess: 'edit' as const },
+      { ...readOnly, id: 'guest', displayName: 'Jo', role: 'editor' as const, roleRevision: 1 },
+    ];
+    const overview = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={people}
+      currentMemberId="owner" agentAccess="owner" workspaceId="workspace" projectId="project" onRoleChanged={onSaved} />);
+    expect(overview).toContain('Nur lesen · Bearbeitungszugang separat freigeben');
+    expect(overview).not.toContain('Agentenstart für Jo');
+  });
 });

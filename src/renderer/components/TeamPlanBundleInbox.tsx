@@ -39,7 +39,7 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
     if (!focusRequestId || focused.current === `${workspaceId}:${projectId}:${focusRequestId}`) return;
     if (!requests.some((request) => request.id === focusRequestId)) return;
     const row = document.getElementById(`team-plan-bundle-request-${focusRequestId}`);
-    if (row) { focused.current = `${workspaceId}:${projectId}:${focusRequestId}`; row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    if (row) { focused.current = `${workspaceId}:${projectId}:${focusRequestId}`; row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   }, [focusRequestId, requests, workspaceId, projectId]);
 
   async function decide(request: TeamPlanBundleRequest, decision: 'approve' | 'reject') {
@@ -65,12 +65,13 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
   const pending = requests.filter((item) => item.status === 'pending');
   const decided = requests.filter((item) => item.status !== 'pending');
   const columnName = (id: string) => board?.columns.find((column) => column.id === id)?.name ?? 'Spalte nicht verfügbar';
-  return <section className="team-plan-bundle-inbox" aria-label="Gemeinsame Planvorschläge">
-    <header><div><h3>Gemeinsame Planvorschläge</h3><p>Zwei Aufgaben und eine bewusst gewählte Beziehung.</p></div><small>{pending.length} offen</small></header>
+  return <section className="team-plan-bundle-inbox" aria-label="Gemeinsame Planvorschläge" data-empty={!loading && !pending.length && !error || undefined}>
+    <header><h3>Verknüpfte Aufgaben</h3>{pending.length > 0 && <small>{pending.length} offen</small>}</header>
     {error ? <p role="alert" className="inline-error">{error}</p> : null}
     {notice ? <p role="status" className="inline-note">{notice}</p> : null}
-    {loading ? <p role="status">Planvorschläge werden geladen…</p> : pending.length ? <ul>{pending.map((request) => <li key={request.id} id={`team-plan-bundle-request-${request.id}`}>
-      <div className="team-plan-bundle-inbox-heading"><strong>{request.preview.source.title} → {request.preview.target.title}</strong><span>von {request.requesterName}</span></div>
+    {loading ? <p role="status">Planvorschläge werden geladen…</p> : pending.length ? <ul>{pending.map((request) => <li key={request.id} tabIndex={-1} id={`team-plan-bundle-request-${request.id}`}>
+      <div className="team-plan-bundle-inbox-heading"><strong>{request.preview.source.title} → {request.preview.target.title}</strong><span>{request.requesterName} · <time dateTime={request.createdAt}>
+        {new Date(request.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></span></div>
       <p><b>{request.preview.source.cardTitle ?? request.preview.source.title}</b> · {request.preview.source.cardId ? `Vorhandene Karte ${request.preview.source.cardId}` : 'Neue Board-Karte'} · Revision {request.preview.source.revision} · {columnName(request.preview.sourceColumnId)}
         {request.preview.source.description ? <span className="team-plan-bundle-source-detail">{request.preview.source.cardId ? 'Plantext: ' : ''}{request.preview.source.description}</span> : null}</p>
       <p><b>{request.preview.target.cardTitle ?? request.preview.target.title}</b> · {request.preview.target.cardId ? `Vorhandene Karte ${request.preview.target.cardId}` : 'Neue Board-Karte'} · Revision {request.preview.target.revision} · {columnName(request.preview.targetColumnId)}
@@ -79,11 +80,13 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
         request.preview.dependency === 'source-before-target' ? `${request.preview.source.title} zuerst` : `${request.preview.target.title} zuerst`}</p>
       <div className="team-plan-bundle-inbox-actions"><button type="button" onClick={() => onOpenNode(request.preview.sourceNodeId)}>Erste Box ansehen</button>
         <button type="button" onClick={() => onOpenNode(request.preview.targetNodeId)}>Zweite Box ansehen</button></div>
-      {canDecide ? <div className="team-plan-bundle-inbox-decision"><label>Begründung bei Ablehnung erforderlich<input value={reason[request.id] ?? ''} maxLength={1000}
+      {canDecide ? <div className="team-plan-bundle-inbox-decision">
+        <p>Übernehmen verbindet beide Aufgaben wie vorgeschlagen. Ablehnen lässt das Board unverändert. Kein Agent startet.</p>
+        <label>Begründung bei Ablehnung erforderlich<input value={reason[request.id] ?? ''} maxLength={1000}
         onChange={(event) => setReason((current) => ({ ...current, [request.id]: event.currentTarget.value }))} /></label>
         <button type="button" disabled={Boolean(busyId) || Boolean(error)} onClick={() => void decide(request, 'approve')}>Plan übernehmen</button>
         <button type="button" disabled={Boolean(busyId) || Boolean(error) || !(reason[request.id] ?? '').trim()} onClick={() => void decide(request, 'reject')}>Ablehnen</button></div> : <small>Wartet auf Projekt-Admin.</small>}
-    </li>)}</ul> : <p className="team-workspace-muted">Keine offenen Zwei-Boxen-Vorschläge.</p>}
+    </li>)}</ul> : <p className="team-workspace-muted">Keine offenen Vorschläge.</p>}
     {decided.length ? <details><summary>{decided.length} entschiedene Vorschläge</summary><ul>{decided.map((request) => <li key={request.id}>
       <strong>{request.preview.source.title} → {request.preview.target.title}</strong> · {request.status === 'approved' ? 'Übernommen' : 'Abgelehnt'}
       {request.decidedByName ? ` von ${request.decidedByName}` : ''}

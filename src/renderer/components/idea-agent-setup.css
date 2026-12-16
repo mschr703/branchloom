@@ -8,3 +8,11 @@
 .ideas-agent-controls button { min-height: 36px; }
 .ideas-agent-setup > .text-button { justify-self: start; }
 .ideas-agent-setup .ideas-feedback { margin: 0; padding: 10px 12px; border-left: 3px solid var(--danger); background: var(--surface-2); color: var(--danger); }
+.ideas-agent-setup.conversation-agent { margin: 0; padding: 4px 0; min-width: 0; border-top: 0; }
+.ideas-agent-setup.conversation-agent summary { cursor: pointer; min-height: 36px; line-height: 1.5; padding: 8px 0; color: var(--text); overflow-wrap: anywhere; }
+.ideas-agent-setup.conversation-agent details[open] { padding-bottom: 8px; }
+.ideas-agent-setup.conversation-agent small { display: block; margin: 4px 0; }
+.ideas-agent-setup.conversation-agent :is(select,button,summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 650px) {
+  .ideas-agent-setup.conversation-agent :is(select,button,summary) { min-height: 44px; }
+}

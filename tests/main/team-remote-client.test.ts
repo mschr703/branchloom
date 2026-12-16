@@ -7,7 +7,7 @@ import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteAccessDeniedError, TeamRemoteClient } from '../../src/main/team-remote-client';
-import { createTeamCard, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
+import { acceptTeamMemberInvite, createTeamCard, createTeamMemberInvite, createTeamWorkspace, requireTeamProjectCapability, revokeTeamMember,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { StudioStore } from '../../src/main/store';
 import { TeamLocalService } from '../../src/main/team-local-service';
@@ -236,5 +236,64 @@ it('reports the current project draft permission to a viewer after grants and re
     await server.close(); store.close();
     rmSync(hostRoot, { recursive: true, force: true });
     rmSync(guestRoot, { recursive: true, force: true });
+  }
+});
+
+it('only changes a remote role for the verified project owner and clears earlier project grants', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-role-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const coordinator = new TeamCoordinatorHttp(store);
+  try {
+    const project = store.createProject({ name: 'Scope', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId: project.id, ownerName: 'Owner' });
+    const guest = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+    const saved = new TeamConnectionStore(root, secure);
+    const connection = { workspaceId: owner.workspaceId, coordinatorUrl: 'https://example.test/cloud',
+      memberId: owner.owner.id, displayName: 'Owner', credential: owner.credential, role: 'owner' as const };
+    await saved.save(connection);
+    const local = await coordinator.start();
+    const writes: string[] = [];
+    let switchAfterRead = false;
+    const client = new TeamRemoteClient(saved, new TeamJoinAttemptStore(root, secure), async (url, init) => {
+      const path = new URL(String(url)).pathname.replace(/^\/cloud/, '');
+      if (init?.method === 'POST') writes.push(path);
+      const response = await fetch(local + path, init);
+      if (switchAfterRead && init?.method === 'GET') {
+        await saved.save({ ...connection, credential: randomBytes(32).toString('base64url') });
+      }
+      return response;
+    });
+    const projectScope = { projectId: project.id, expectedMemberId: owner.owner.id };
+    const command = { workspaceId: owner.workspaceId, memberId: guest.member.id, projectScope,
+      role: 'developer' as const, expectedRevision: 0, mutationId: randomUUID() };
+    await expect(client.changeMemberRole({ ...command, projectScope: undefined })).rejects.toMatchObject({ status: 403 });
+    await expect(client.changeMemberRole({ ...command, projectScope: { ...projectScope, expectedMemberId: guest.member.id } }))
+      .rejects.toMatchObject({ status: 403 });
+    await expect(client.changeMemberRole({ ...command, memberId: owner.owner.id })).rejects.toMatchObject({ status: 403 });
+    await expect(client.changeMemberRole({ ...command, expectedRevision: 3 })).rejects.toThrow('Rolle');
+    setTeamProjectAccess(store.db, owner.credential, project.id, guest.member.id, 'none');
+    await expect(client.changeMemberRole(command)).rejects.toMatchObject({ status: 403 });
+    setTeamProjectAccess(store.db, owner.credential, project.id, guest.member.id, 'edit');
+    switchAfterRead = true;
+    await expect(client.changeMemberRole(command)).rejects.toMatchObject({ status: 403 });
+    switchAfterRead = false;
+    await saved.save(connection);
+    expect(writes).toEqual([]);
+
+    for (const right of ['start_agent', 'share_result', 'accept_plan'] as const) {
+      setTeamCapabilityGrant(store.db, owner.credential, project.id, guest.member.id, right, true);
+      expect(requireTeamProjectCapability(store.db, guest.credential, project.id, right).id).toBe(guest.member.id);
+    }
+    await expect(client.changeMemberRole(command)).resolves.toMatchObject({ revision: 1, repeated: false });
+    await expect(client.changeMemberRole(command)).resolves.toMatchObject({ revision: 1, repeated: true });
+    await expect(client.changeMemberRole({ ...command, role: 'admin', mutationId: randomUUID() })).rejects.toThrow('Rolle');
+    expect(writes).toEqual(Array(2).fill(`/v1/workspace/members/${guest.member.id}/role`));
+    for (const right of ['start_agent', 'share_result', 'accept_plan'] as const)
+      expect(() => requireTeamProjectCapability(store.db, guest.credential, project.id, right)).toThrow('not permitted');
+  } finally {
+    await coordinator.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

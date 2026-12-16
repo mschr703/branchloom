@@ -3,6 +3,7 @@ import { lstat, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChangelogAgentRun, ChangelogCardEvent, ChangelogCodexEvent, ChangelogCommit, ChangelogIntegrationReceipt, ChangelogIssue, ChangelogPeriod, ChangelogQaObservation, ChangelogReviewActivity, ChangelogScope, ChangelogSource, ProjectChangelog } from '../shared/changelog';
 import { worktreeRepositoryKey } from './git-worktree';
+import { attachPushContext } from './changelog-push';
 import { changelogGitDetails } from './changelog-git';
 import type { CardWorktree } from './store';
 import type { StudioStore } from './store';
@@ -287,10 +288,11 @@ export async function projectChangelog(store: StudioStore, projectId: string, pe
   const withHeadSource = headHistory.commits.map((commit) => ({ ...commit, sources: [{ kind: 'project-head' as const }] }));
   const issues: ChangelogIssue[] = [];
   let checkedWorktrees = 0;
-  const ready = async (commits: ChangelogCommit[], moreAvailable: boolean): Promise<ProjectChangelog> => ({
-    ...base, state: 'ready', head: hash, moreAvailable, issues, checkedWorktrees,
-    ...await changelogGitDetails(project.path, commits, since, checkedAt, git),
-  });
+  const ready = async (commits: ChangelogCommit[], moreAvailable: boolean): Promise<ProjectChangelog> => {
+    const detail = await changelogGitDetails(project.path, commits, since, checkedAt, git);
+    await attachPushContext(store, projectId, project.path, detail, since, checkedAt, git);
+    return { ...base, state: 'ready', head: hash, moreAvailable, issues, checkedWorktrees, ...detail };
+  };
   if (scope === 'head') return ready(withHeadSource, headHistory.moreAvailable);
 
   const byHash = new Map<string, ChangelogCommit>(withHeadSource.map((commit) => [commit.hash, commit]));

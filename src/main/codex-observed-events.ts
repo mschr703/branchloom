@@ -13,6 +13,7 @@ export interface CodexMachineEvent {
   exitCode?: number | null;
   fileCount?: number | null;
   tokens?: CodexTokenUsage;
+  mainUpdate?: { before: string; after: string };
 }
 
 /** A bounded batch can lose completed turns. Carry the decoder's one-shot receipt separately
@@ -36,6 +37,10 @@ export function installCodexObservedEvents(db: Database.Database): void {
   );
   CREATE INDEX IF NOT EXISTS idx_codex_observed_events_session ON codex_observed_events(session_id, id DESC);
   CREATE INDEX IF NOT EXISTS idx_codex_observed_events_time ON codex_observed_events(observed_at DESC, id DESC);
+  CREATE TABLE IF NOT EXISTS codex_main_updates (
+    event_id INTEGER PRIMARY KEY REFERENCES codex_observed_events(id) ON DELETE CASCADE,
+    before_hash TEXT NOT NULL, after_hash TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS session_codex_usage (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     input_tokens INTEGER, cached_input_tokens INTEGER, output_tokens INTEGER
@@ -73,7 +78,14 @@ export function recordCodexObservedEvents(store: StudioStore, sessionId: string,
       if (exitCode !== null && (!Number.isInteger(exitCode) || exitCode < -32768 || exitCode > 65535)
         || fileCount !== null && (!Number.isInteger(fileCount) || fileCount < 0 || fileCount > 999))
         throw new Error('Ungültige Codex-Ereignisdaten.');
-      insert.run(sessionId, event.kind, event.result ?? null, exitCode, fileCount, observedAt);
+      const saved = insert.run(sessionId, event.kind, event.result ?? null, exitCode, fileCount, observedAt);
+      const update = event.mainUpdate;
+      if (event.kind === 'command-finished' && exitCode === 0 && event.result === 'completed' && update &&
+        typeof update.before === 'string' && typeof update.after === 'string' && update.before !== update.after &&
+        /^[0-9a-f]{7,64}$/.test(update.before) && /^[0-9a-f]{7,64}$/.test(update.after)) {
+        store.db.prepare('INSERT INTO codex_main_updates (event_id, before_hash, after_hash) VALUES (?, ?, ?)')
+          .run(saved.lastInsertRowid, update.before, update.after);
+      }
       if (event.kind === 'turn-completed' && event.tokens) saveReceipt(event.tokens);
     }
     trim.run(sessionId, sessionId, MAX_SAVED_PER_SESSION);

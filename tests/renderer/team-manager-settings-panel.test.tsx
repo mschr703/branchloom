@@ -126,3 +126,23 @@ it('keeps the newly opened team settings after an older team save completes late
     expect(saveButton()?.disabled).toBe(false);
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('preselects a proposed profile without saving or carrying over team-wide member access', async () => {
+  const agent = { id: 'next', name: 'New profile', kind: 'codex' as const, model: 'new-model', command: 'codex', args: [], enabled: true };
+  const saveTeamManagerSettings = vi.fn();
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: async () => ({ workspaceId: 'ws', agentId: 'previous', agentName: 'Existing', revision: 3,
+      memberQuestionsEnabled: true, model: 'old-model', initiative: 'balanced', effort: 'high' }),
+    saveTeamManagerSettings,
+  } });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TeamManagerSettingsPanel workspaceId="ws" isOwner profiles={[agent]} suggestedAgent={agent} />));
+    expect(host.querySelector<HTMLSelectElement>('.team-manager-fields select')?.value).toBe('next');
+    expect(host.querySelector<HTMLInputElement>('.team-manager-fields input')?.value).toBe('new-model');
+    expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(false);
+    expect(saveTeamManagerSettings).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); }
+});

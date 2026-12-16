@@ -1,0 +1,55 @@
+import { DESIGN_HISTORY_LIMIT, DESIGN_QUESTION_LIMIT, type DesignGuide, type TeamDesignDiscussion,
+  type TeamDesignScope, type TeamDesignSnapshot } from '../shared/design-guide';
+import { proposeDesign } from './design-discussion';
+import { checkedRules } from './design-guide';
+import { PROJECT_PAUSE_MESSAGE } from './project-pause';
+import type { StudioStore } from './store';
+import type { TeamRemoteClient } from './team-remote-client';
+import type { PlannerExecutor } from './workflow-planner';
+
+const invalid = 'Ungültige Designregeln vom Teamserver.';
+function safeRevision(value: number) { return Number.isSafeInteger(value) && value >= 0; }
+
+export function checkedTeamDesign(value: unknown, scope: TeamDesignScope, memberId: string): TeamDesignSnapshot {
+  const snapshot = value as TeamDesignSnapshot;
+  if (!snapshot || snapshot.projectId !== scope.projectId || snapshot.workspaceId !== scope.workspaceId ||
+    snapshot.memberId !== memberId || typeof snapshot.paused !== 'boolean' || typeof snapshot.projectName !== 'string'
+    || snapshot.projectName.length > 160) throw new Error(invalid);
+  const approved = snapshot.approved;
+  if (approved !== null) {
+    if (!approved || approved.workspaceId !== scope.workspaceId || !safeRevision(approved.revision)) throw new Error(invalid);
+    checkedRules(approved);
+  }
+  const guide = snapshot.ownerGuide;
+  if (guide !== undefined) {
+    if (!guide || guide.projectId !== scope.projectId || guide.workspaceId !== scope.workspaceId ||
+      !safeRevision(guide.revision) || !Array.isArray(guide.history) || guide.history.length > DESIGN_HISTORY_LIMIT ||
+      guide.history.some(turn => typeof turn?.question !== 'string' || turn.question.length > DESIGN_QUESTION_LIMIT ||
+        typeof turn.reply !== 'string' || turn.reply.length > 1800)) throw new Error(invalid);
+    checkedRules(guide.draft);
+    if (guide.approved !== null) {
+      if (!guide.approved || !safeRevision(guide.approved.revision) || guide.approved.revision > guide.revision ||
+        guide.approved.workspaceId !== null && guide.approved.workspaceId !== scope.workspaceId) throw new Error(invalid);
+      checkedRules(guide.approved);
+    }
+    if (JSON.stringify(guide.approved?.workspaceId === scope.workspaceId ? guide.approved : null) !== JSON.stringify(approved))
+      throw new Error(invalid);
+  }
+  return snapshot;
+}
+
+/** Run only on the owner's device, without reading files from any local project. */
+export async function discussTeamDesign(store: StudioStore, remote: TeamRemoteClient, input: TeamDesignDiscussion,
+  execute?: PlannerExecutor): Promise<DesignGuide> {
+  const session = await remote.checkoutSession(input.workspaceId);
+  const current = await remote.teamDesign(input, undefined, session);
+  if (!current.ownerGuide || current.memberId !== input.expectedMemberId) throw new Error('Nur der Owner kann Designregeln vorschlagen lassen.');
+  if (current.paused) throw new Error(PROJECT_PAUSE_MESSAGE);
+  if (input.expectedRevision !== current.ownerGuide.revision) throw new Error('Die Designregeln haben sich geändert. Bitte neu laden.');
+  const result = await proposeDesign(store, input, current.ownerGuide, { id: input.projectId, name: current.projectName,
+    team: { workspaceId: input.workspaceId, expectedMemberId: current.memberId } }, execute);
+  const updated = await remote.teamDesign(input, { workspaceId: input.workspaceId, projectId: input.projectId,
+    expectedMemberId: current.memberId, expectedRevision: current.ownerGuide.revision, action: 'exchange', ...result }, session);
+  if (!updated.ownerGuide) throw new Error(invalid);
+  return updated.ownerGuide;
+}

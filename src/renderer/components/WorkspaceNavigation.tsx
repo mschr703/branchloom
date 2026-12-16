@@ -118,8 +118,11 @@ function navigationItem({ activeView, language = 'de', decisionCount, decisionHa
   };
 }
 
-const sharedPlanning = primaryViews.filter(({ id }) => id === 'board' || id === 'whiteboard' || id === 'calendar');
-const sharedCollaboration = ['team', 'activity', 'decisions', 'memory'].map(id => views.find(view => view.id === id)!);
+// Shared views use the same groups and ordering. Never route a remote ID through a local snapshot.
+const sharedViews = new Set<View>(['board', 'ideas', 'whiteboard', 'calendar', 'chat', 'team', 'decisions', 'memory', 'design', 'activity', 'agents']);
+const sharedPlanning = primaryViews.filter(({ id }) => sharedViews.has(id));
+const sharedGroups = secondaryGroups.map(group => ({ ...group, ids: group.ids.filter(id => sharedViews.has(id)) }))
+  .filter(group => group.ids.length);
 
 export function SharedProjectNavigation(props: NavigationProps) {
   const item = navigationItem(props, sharedViewName);
@@ -129,11 +132,12 @@ export function SharedProjectNavigation(props: NavigationProps) {
       <span className="nav-other-title" aria-hidden="true">{en ? 'Planning' : 'Planung'}</span>
       {sharedPlanning.map(item)}
     </div>
-    <div className="nav-other" role="group" aria-label={en ? 'Collaboration' : 'Zusammenarbeit'}>
-      <div className="nav-other-group">
-        <span className="nav-other-title" aria-hidden="true">{en ? 'Collaboration' : 'Zusammenarbeit'}</span>
-        <div className="nav-other-items">{sharedCollaboration.map(item)}</div>
-      </div>
+    <div className="nav-other" role="group" aria-label={en ? 'More views' : 'Weitere Ansichten'}>
+      {sharedGroups.map(group => <div key={group.name} className="nav-other-group" role="group"
+        aria-label={en ? group.nameEn : group.name}>
+        <span className="nav-other-title" aria-hidden="true">{en ? group.nameEn : group.name}</span>
+        <div className="nav-other-items">{group.ids.map(id => item(views.find(view => view.id === id)!))}</div>
+      </div>)}
     </div>
   </nav>;
 }

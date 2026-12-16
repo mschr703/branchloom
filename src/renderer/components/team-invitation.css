@@ -23,3 +23,14 @@
 .team-workspace-settings .team-workspace-code-join label.team-rejoin {
   display: flex; align-items: center; flex-direction: row; font-weight: 450; cursor: pointer;
 }
+
+.team-workspace-settings .team-public-invite {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-block: 8px 16px;
+  padding-bottom: 16px; border-bottom: 1px solid var(--border);
+}
+.team-public-invite > div { flex: 1 1 180px; min-width: 0; }
+.team-public-invite strong { display: block; font-size: 15px; font-weight: 560; }
+.team-public-invite small { display: block; margin-top: 4px; color: var(--muted); line-height: 1.45; }
+@media (max-width: 520px) {
+  .team-workspace-settings .team-public-invite .team-copy-invitation { width: 100%; min-height: 44px; }
+}

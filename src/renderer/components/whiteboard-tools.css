@@ -1,0 +1,122 @@
+.sketch-tools {
+  position: relative;
+  z-index: 12;
+  grid-area: 1 / 1;
+  min-height: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+.sketch-shortcuts {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  height: 100%;
+  padding: 8px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.sketch-shortcuts button {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 56px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.15;
+  transition: background-color 120ms ease-out;
+}
+.sketch-shortcuts svg { width: 21px; height: 21px; stroke-width: 1.7; }
+.sketch-shortcuts [data-tool=note] svg { fill: color-mix(in srgb, #d5b16a 32%, var(--surface)); }
+.sketch-shortcuts hr { width: 32px; height: 1px; border: 0; margin: 4px auto; background: var(--border); }
+.sketch-tools button:hover:not(:disabled), .sketch-tools button[aria-expanded=true],
+.sketch-tools button[aria-pressed=true] { background: var(--surface-2); }
+.sketch-tools button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); }
+.sketch-tools button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.sketch-tools button:disabled { opacity: .46; cursor: default; }
+.sketch-tools button[draggable=true] { cursor: grab; }
+.sketch-tools button[draggable=true]:active { cursor: grabbing; }
+.sketch-tools button:active:not(:disabled) { transform: scale(.97); }
+.sketch-palette {
+  position: absolute;
+  top: 8px;
+  left: calc(100% + 8px);
+  display: grid;
+  gap: 4px;
+  width: min(250px, calc(100cqw - var(--sketch-rail) - 20px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(20 20 22 / 12%);
+  color: var(--text);
+  font-size: 13px;
+  scrollbar-width: thin;
+}
+.sketch-palette.is-dragging { opacity: 0; pointer-events: none; }
+.sketch-palette-heading { display: flex; justify-content: space-between; align-items: center; padding-left: 8px; }
+.sketch-palette p { margin: 0 8px 8px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.sketch-palette button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.sketch-palette-heading button { justify-content: center; width: 34px; }
+.wb-tool-palette-group { display: grid; gap: 1px; padding: 4px 0; border-top: 1px solid var(--border); }
+.wb-tool-palette-group small { padding: 4px 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.wb-tool-palette-group svg, .wb-tool-palette-group .wb-shape-glyph { flex: none; color: var(--muted); }
+
+@media (max-height: 740px), (max-width: 900px) {
+  .sketch-shortcuts { gap: 2px; padding-block: 4px; }
+  .sketch-shortcuts button { height: 46px; gap: 2px; font-size: 12px; }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .sketch-palette button { min-height: 44px; }
+  .sketch-palette-heading button { width: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sketch-shortcuts button { transition: none; }
+}
+.sketch-text-editor {
+  width: 100%;
+  min-width: 0;
+  field-sizing: content;
+  min-height: 1.5em;
+  max-height: 12em;
+  padding: 2px 0;
+  resize: none;
+  border: 0;
+  border-bottom: 1px solid var(--focus);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.wb-node-draft:not(.wb-node-linked, .wb-node-checklist, .wb-node-image) strong,
+.team-wb-node.state-draft strong { cursor: text; }

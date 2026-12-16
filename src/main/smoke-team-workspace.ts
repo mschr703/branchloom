@@ -1033,7 +1033,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     // coordinator read -> fixed local Ollama request and its visible failure state.
     // It must not silently share a message or promote a Whiteboard draft.
     const beforeAiCards = store.snapshot(project.id).cards.length;
-    const beforeAiMessages = (await guest.listProjectMessages({ workspaceId: result.workspaceId,
+    const beforeAiMessages = (await guest.listProjectMessages({ workspaceId: result.workspaceId, expectedMemberId: joined.memberId,
       projectId: project.id })).length;
     const missingSmokeModel = `branchloom-smoke-missing-${randomUUID()}`;
     const aiFailure = await window.webContents.executeJavaScript(`(async () => {
@@ -1075,7 +1075,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     if (aiFailure && typeof aiFailure === 'object' && 'smokeError' in aiFailure)
       throw new Error(String(aiFailure.smokeError));
     if (store.snapshot(project.id).cards.length !== beforeAiCards || store.activeSessionForProject(project.id) ||
-      (await guest.listProjectMessages({ workspaceId: result.workspaceId, projectId: project.id })).length !== beforeAiMessages)
+      (await guest.listProjectMessages({ workspaceId: result.workspaceId, expectedMemberId: joined.memberId, projectId: project.id })).length !== beforeAiMessages)
       throw new Error('Failed AI question changed a task, started an agent, or posted a team message.');
     if (aiScreenshot) {
       const originalSize = window.getSize();
@@ -1153,7 +1153,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
       if (aiSuccess && typeof aiSuccess === 'object' && 'smokeError' in aiSuccess)
         throw new Error(String(aiSuccess.smokeError));
-      if ((await guest.listProjectMessages({ workspaceId: result.workspaceId,
+      if ((await guest.listProjectMessages({ workspaceId: result.workspaceId, expectedMemberId: joined.memberId,
         projectId: project.id })).length !== beforeAiMessages || store.snapshot(project.id).cards.length !== beforeAiCards)
         throw new Error('A local model answer or follow-up posted a team message or changed a card before Share.');
       const aiShared = await window.webContents.executeJavaScript(`(async () => {
@@ -1173,7 +1173,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
       if (aiShared && typeof aiShared === 'object' && 'smokeError' in aiShared)
         throw new Error(String(aiShared.smokeError));
-      const aiMessages = await guest.listProjectMessages({ workspaceId: result.workspaceId, projectId: project.id });
+      const aiMessages = await guest.listProjectMessages({ workspaceId: result.workspaceId, expectedMemberId: joined.memberId, projectId: project.id });
       const shared = aiMessages.find((message) => message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX));
       if (aiMessages.length !== beforeAiMessages + 1 || !shared || shared.authorName !== 'Owner' ||
         !shared.body.includes('Shared product direction') || store.snapshot(project.id).cards.length !== beforeAiCards ||
@@ -1461,11 +1461,11 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
   if (ownerPosted && typeof ownerPosted === 'object' && 'smokeError' in ownerPosted)
     throw new Error(String(ownerPosted.smokeError));
-  const ownerSavedMessage = (await guest.listProjectMessages({ workspaceId: result.workspaceId, projectId: project.id }))
+  const ownerSavedMessage = (await guest.listProjectMessages({ workspaceId: result.workspaceId, expectedMemberId: joined.memberId, projectId: project.id }))
     .find((message) => message.body === ownerMessage);
   if (!ownerSavedMessage || ownerSavedMessage.authorName !== 'Owner')
     throw new Error('The visible owner message did not reach the joined member.');
-  const guestPosted = await guest.postProjectMessage({ workspaceId: result.workspaceId, projectId: project.id,
+  const guestPosted = await guest.postProjectMessage({ workspaceId: result.workspaceId, expectedMemberId: joined.memberId, projectId: project.id,
     mutationId: randomUUID(), body: guestMessage });
   if (guestPosted.repeated || guestPosted.message.authorId !== joined.memberId)
     throw new Error('The joined member could not post its own team discussion message.');
@@ -1535,6 +1535,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     }
     for (let attempt = 0; attempt < 120; attempt += 1) {
       const pending = await window.studio.pendingTeamProjectMessages({
+        expectedMemberId: ${JSON.stringify(firstRoster.find(member => member.role === 'owner')!.id)},
         workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
       if (pending.length === 1 && pending[0].body === ${JSON.stringify(offlineMessage)})
         return pending[0].mutationId;
@@ -1652,6 +1653,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     retry.click();
     for (let attempt = 0; attempt < 160; attempt += 1) {
       const pending = await window.studio.pendingTeamProjectMessages({
+        expectedMemberId: ${JSON.stringify(firstRoster.find(member => member.role === 'owner')!.id)},
         workspaceId: ${JSON.stringify(result.workspaceId)}, projectId: ${JSON.stringify(project.id)} });
       const transcript = document.querySelector('.team-discussion-messages');
       if (!pending.length && transcript?.textContent?.includes(${JSON.stringify(offlineMessage)})) return true;

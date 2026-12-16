@@ -49,7 +49,7 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
     expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
     expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')).toBeNull();
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-link')!.click(); });
-    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId, runId });
     expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(1);
     expect(view.host.textContent).toContain('Quelle #17');
     expect(view.host.querySelectorAll('[aria-label="Gerätequellen dieses Laufs"] li')).toHaveLength(1);
@@ -64,13 +64,13 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
       [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-run-more')]
         .find((button) => button.textContent === 'Ältere Meldungen anzeigen')!.click();
     });
-    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId,
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId,
       runId, beforeSequence: 17 });
     expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(2);
     expect(view.host.textContent).toContain('Quelle #7');
     expect(view.host.querySelectorAll('[aria-label="Gerätequellen dieses Laufs"] li')).toHaveLength(1);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId, runId });
     expect(view.host.querySelectorAll('[aria-label="Quellereignisse dieses Laufs"] li')).toHaveLength(1);
     expect(view.host.textContent).toContain('Quelle #17');
     expect(view.host.textContent).not.toContain('Quelle #7');
@@ -151,18 +151,18 @@ it('opens an externally focused manager run and replaces it with the next exact 
   try {
     await act(async () => { view.root.render(view.view(true, memberId,
       { cardId, runId: 'run-a', token: 1 })); });
-    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId: 'run-a' });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId, runId: 'run-a' });
     expect(view.host.textContent).toContain('Quelle G#31');
     expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')?.textContent).toContain('Quelle G#31');
     await act(async () => { view.root.render(view.view(true, memberId,
       { cardId, runId: 'run-b', token: 2 })); });
-    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId: 'run-b' });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId, runId: 'run-b' });
     expect(view.host.textContent).toContain('Quelle G#32');
     expect(view.host.textContent).not.toContain('Quelle G#31');
     expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')?.textContent).toContain('Quelle G#32');
     await act(async () => { view.root.render(view.view(true, memberId,
       { cardId, token: 3 })); });
-    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId });
     expect(view.host.textContent).not.toContain('Quelle G#32');
   } finally { await view.unmount(); }
 });
@@ -186,7 +186,7 @@ it('does not restore an older run source after a newer manager run was selected'
   try {
     await act(async () => { view.root.render(view.view(true, memberId,
       { cardId, runId: 'run-a', token: 1 })); });
-    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, cardId, runId: 'run-a' });
+    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId, runId: 'run-a' });
     await act(async () => { view.root.render(view.view(true, memberId,
       { cardId, runId: 'run-b', token: 2 })); });
     expect(view.host.textContent).toContain('Quelle G#32');
@@ -438,7 +438,7 @@ it('shows a cited manager reply as AI, not a human post, and clears it after a f
     expect(view.host.textContent).toContain('Deine Frage und die AI-Antwort werden für alle Projektmitglieder');
     const request = [...view.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort anfordern')!;
     await act(async () => { request.click(); });
-    expect(requestTeamManagerReply).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, projectId,
+    expect(requestTeamManagerReply).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, projectId, expectedMemberId: memberId,
       sourceMessageId: source.id, question: 'Welche nächsten Schritte würdest du vorschlagen?' }));
     expect(view.host.textContent).toContain('First agree on navigation scope.');
     expect(view.host.textContent).toContain('AI-Vorschlag · keine Planänderung');
@@ -512,7 +512,7 @@ it('opens an older cited team message and discards a late source after access lo
     expect(sourceButton).toBeTruthy();
     expect(view.host.textContent).not.toContain(older.body);
     await act(async () => { sourceButton.click(); });
-    expect(teamManagerReplySource).toHaveBeenCalledWith({ workspaceId, projectId,
+    expect(teamManagerReplySource).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId,
       replyId: reply.id, messageId: older.id, topicCardId: null });
     expect(view.host.querySelector('.team-manager-source-review')?.textContent).toContain(older.body);
     expect(view.host.textContent).toContain('AI-Vorschlag · keine Planänderung');
@@ -650,9 +650,9 @@ it('shows only source-backed run notices for the selected card topic', async () 
     expect(view.host.textContent).toContain('Weitere ältere Kartenereignisse sind abrufbar.');
     expect(view.host.querySelector<HTMLTimeElement>('.team-discussion-run-updates > p time')?.dateTime).toBe(now);
     expect(teamMemberRunEvents).not.toHaveBeenCalled();
-    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, cardId });
+    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-more')!.click(); });
-    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, beforeSequence: 17 });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId, beforeSequence: 17 });
     expect(view.host.textContent).toContain('Quelle #7');
     expect(view.host.textContent).toContain('Carl');
     expect(view.host.textContent).not.toContain('Weitere ältere Kartenereignisse sind abrufbar.');
@@ -752,7 +752,7 @@ it('ignores a delayed older page after visibility requires a fresh authorized re
     });
     expect(view.host.textContent).toContain('Quelle #17');
     act(() => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-more')!.click(); });
-    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId,
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId,
       beforeSequence: 17 });
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(teamCardRunEvents).toHaveBeenCalledTimes(3);
@@ -789,7 +789,7 @@ it('keeps card-topic messages and sends scoped to the selected card', async () =
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
       setter!.call(select, cardId); select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(listTeamProjectMessages).toHaveBeenLastCalledWith({ workspaceId, projectId, topicCardId: cardId });
+    expect(listTeamProjectMessages).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, topicCardId: cardId });
     expect(view.host.textContent).toContain('Card planning');
     expect(view.host.textContent).not.toContain('General planning');
     await typeInto(view.host.querySelector('textarea')!, 'Let us inspect this card.');
@@ -849,7 +849,7 @@ it('lets a read-only member mute one topic without hiding its messages', async (
     const button = view.host.querySelector<HTMLButtonElement>('.team-discussion-mute')!;
     expect(button.getAttribute('aria-pressed')).toBe('false');
     await act(async () => { button.click(); });
-    expect(setTeamTopicMute).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: null, muted: true });
+    expect(setTeamTopicMute).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId, topicCardId: null, muted: true });
     expect(button.getAttribute('aria-pressed')).toBe('true');
     expect(view.host.textContent).toContain('Let us review the plan together.');
   } finally { await view.unmount(); }
@@ -869,7 +869,7 @@ it('restores a pending card-topic send in its original thread without automatic 
     expect(view.host.textContent).toContain('Check the API');
     expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.disabled).toBe(true);
     expect(postTeamProjectMessage).not.toHaveBeenCalled();
-    expect(listTeamProjectMessages).toHaveBeenLastCalledWith({ workspaceId, projectId, topicCardId: cardId });
+    expect(listTeamProjectMessages).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, topicCardId: cardId });
   } finally { await view.unmount(); }
 });
 
@@ -893,7 +893,7 @@ it('opens a requested run after its earlier local send is deliberately discarded
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-discard')!.click(); });
     expect(discardTeamProjectMessage).toHaveBeenCalledOnce();
     expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.value).toBe('card-new');
-    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId,
+    expect(teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId,
       cardId: 'card-new', runId: 'run-new' });
   } finally { await view.unmount(); }
 });
@@ -913,7 +913,7 @@ it('shows real project messages to a read-only member without a composer or AI c
     expect(view.host.textContent).toContain('Gemeinsamer Kanal für dieses Projekt');
     expect(view.host.querySelector('textarea')).toBeNull();
     expect(view.host.textContent).toContain('Zum Schreiben brauchst du Entwurfsrechte');
-    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: null });
+    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId, topicCardId: null });
   } finally { await view.unmount(); }
 });
 
@@ -954,6 +954,7 @@ it('keeps an uncertain send visible across tab navigation and retries exactly th
     expect(postTeamProjectMessage).toHaveBeenCalledTimes(1);
     const original = postTeamProjectMessage.mock.calls[0]![0];
     expect(original.body).toBe('Can we split this task?');
+    expect(original).toMatchObject({ expectedMemberId: memberId });
 
     await act(async () => { view.root.render(view.view(false)); });
     await act(async () => { view.root.render(view.view(true)); });
@@ -993,7 +994,7 @@ it('restores a sealed pending message after remount without sending it automatic
     expect(postTeamProjectMessage).not.toHaveBeenCalled();
     await act(async () => { [...second.host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
       .find((button) => button.textContent?.includes('erneut senden'))!.click(); });
-    expect(postTeamProjectMessage).toHaveBeenCalledWith({ workspaceId, projectId,
+    expect(postTeamProjectMessage).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId,
       mutationId: 'queued-1', body: 'Saved after outage.', topicCardId: null });
     expect(saved).toEqual([]);
   } finally { await second.unmount(); }
@@ -1086,5 +1087,75 @@ it('does not carry a previous account transcript into a new team identity', asyn
     expect(view.host.textContent).toContain('Nachrichten werden geladen');
     await act(async () => { resolveRead([]); });
     expect(view.host.textContent).toContain('Noch kein Gespräch');
+  } finally { await view.unmount(); }
+});
+
+it('does not expose a foreign outbox value or send it after an identity mismatch', async () => {
+  const postTeamProjectMessage = vi.fn();
+  const discardTeamProjectMessage = vi.fn();
+  const pendingTeamProjectMessages = vi.fn().mockResolvedValue([{ workspaceId, projectId, memberId: 'other',
+    mutationId: 'other-draft', body: 'Other account text', topicCardId: null }]);
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
+    pendingTeamProjectMessages, postTeamProjectMessage, discardTeamProjectMessage });
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(pendingTeamProjectMessages).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId });
+    expect(view.host.textContent).toContain('Teamkonto');
+    expect(view.host.textContent).not.toContain('Other account text');
+    expect(view.host.querySelector('textarea, .team-discussion-messages')).toBeNull();
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    expect(discardTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
+it('drops drafts even when the parent replaces the member on the same mounted conversation', async () => {
+  const pendingTeamProjectMessages = vi.fn().mockResolvedValue([]);
+  const teamManagerSettings = vi.fn().mockResolvedValue(fixedManager);
+  const postTeamProjectMessage = vi.fn();
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), pendingTeamProjectMessages,
+    teamManagerSettings, postTeamProjectMessage });
+  const conversation = (who: string) => <TeamProjectDiscussion workspaceId={workspaceId} projectId={projectId}
+    memberId={who} canPost active />;
+  try {
+    await act(async () => { view.root.render(conversation(memberId)); });
+    await typeInto(view.host.querySelector('textarea')!, 'Private unsent text');
+    await act(async () => { view.root.render(conversation('other')); });
+    expect(teamManagerSettings).toHaveBeenLastCalledWith(workspaceId, 'other');
+    expect(pendingTeamProjectMessages).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: 'other' });
+    expect(view.host.querySelector('textarea')?.value).toBe('');
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
+it('allows reading other topics and explicitly clearing a sealed draft after losing write access', async () => {
+  const pending = { workspaceId, projectId, memberId, mutationId: 'saved', body: 'Queued', topicCardId: 'first' };
+  const pendingTeamProjectMessages = vi.fn().mockResolvedValue([pending]);
+  const discardTeamProjectMessage = vi.fn(async () => { pendingTeamProjectMessages.mockResolvedValue([]); });
+  const postTeamProjectMessage = vi.fn();
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), pendingTeamProjectMessages,
+    discardTeamProjectMessage, postTeamProjectMessage });
+  const conversation = (canPost: boolean) => <TeamProjectDiscussion workspaceId={workspaceId} projectId={projectId}
+    memberId={memberId} canPost={canPost} active topicCards={[{ id: 'first', title: 'Source' }]} />;
+  try {
+    await act(async () => { view.root.render(conversation(true)); });
+    expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.disabled).toBe(true);
+    await act(async () => { view.root.render(conversation(false)); });
+    const topic = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    expect(topic.disabled).toBe(false);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-channels button')!.click(); });
+    expect(topic.value).toBe('');
+    expect(view.host.querySelector('textarea')).toBeNull();
+    expect(view.host.textContent).not.toContain('Dieselbe Nachricht erneut senden');
+    expect(view.host.textContent).toContain('Lokaler Entwurf für Source');
+    expect(view.host.textContent).toContain('Ohne Schreibrecht');
+    const discard = () => [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
+      .find(button => button.textContent?.startsWith('Lokal '))!;
+    await act(async () => { discard().click(); });
+    expect(discardTeamProjectMessage).not.toHaveBeenCalled();
+    await act(async () => { discard().click(); });
+    expect(discardTeamProjectMessage).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId,
+      expectedMemberId: memberId, mutationId: pending.mutationId });
+    expect(view.host.querySelector('.team-discussion-pending')).toBeNull();
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
   } finally { await view.unmount(); }
 });

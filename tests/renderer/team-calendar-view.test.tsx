@@ -52,11 +52,13 @@ it('requires an explicit overlap choice and saves the selected UTC instants', as
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   };
-  const inputs = mount!.querySelectorAll('input[type="datetime-local"]');
+  const inputs = mount!.querySelectorAll('.team-calendar-time input');
   await act(async () => {
     setInput(mount!.querySelector('input[maxlength="160"]')!, 'Clock change review');
-    setInput(inputs[0] as HTMLInputElement, '2026-10-25T02:15');
-    setInput(inputs[1] as HTMLInputElement, '2026-10-25T02:45');
+    setInput(inputs[0] as HTMLInputElement, '2026-10-25');
+    setInput(inputs[1] as HTMLInputElement, '02:15');
+    setInput(inputs[2] as HTMLInputElement, '2026-10-25');
+    setInput(inputs[3] as HTMLInputElement, '02:45');
   });
   expect(mount!.querySelectorAll('select[aria-label*="doppelter Stunde"]')).toHaveLength(2);
   const save = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Termin anlegen')!;
@@ -191,7 +193,7 @@ it('shows only explicit team-card completions for the selected period and opens 
       { id: 'open', title: 'Not completed', completedAt: null },
       { id: 'bad', title: 'Invalid timestamp', completedAt: 'tomorrow' },
     ]} boardObservedAt={snapshot.observedAt} boardTruncated onOpenCard={onOpenCard} />); });
-  expect(mount?.textContent).toContain('1 Abschlüsse');
+  expect(mount?.textContent).toContain('1 Abschluss');
   expect(mount?.textContent).toContain('Reviewed navigation');
   expect(mount?.textContent).not.toContain('Old completion');
   expect(mount?.textContent).not.toContain('Not completed');
@@ -314,20 +316,53 @@ it('lets an admin explicitly save a new event through the team API', async () =>
   await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
   const title = mount!.querySelector('input[maxlength="160"]') as HTMLInputElement;
-  const times = mount!.querySelectorAll('input[type="datetime-local"]');
+  const times = mount!.querySelectorAll('.team-calendar-time input');
   await act(async () => {
     const change = (input: HTMLInputElement, value: string) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       setter!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true }));
     };
     change(title, 'Team review');
-    change(times[0] as HTMLInputElement, '2026-12-10T10:00');
-    change(times[1] as HTMLInputElement, '2026-12-10T11:00');
+    change(times[0] as HTMLInputElement, '2026-12-10');
+    change(times[1] as HTMLInputElement, '10:00');
+    change(times[2] as HTMLInputElement, '2026-12-10');
+    change(times[3] as HTMLInputElement, '11:00');
   });
   const save = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Termin anlegen')!;
   await act(async () => { save.click(); });
   expect(saveTeamCalendarEvent).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, projectId,
     eventId: null, expectedRevision: 0, title: 'Team review', kind: 'meeting', cancelled: false }));
+});
+
+it('prefills the chosen day, identifies the signed-in account and saves only explicitly checked IDs', async () => {
+  const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
+  const account = { displayName: 'Demo Team', role: 'editor' as const, roleRevision: 1, projectAccess: 'edit' as const,
+    canEditDraft: true, canManageTask: false, canStartAgent: false };
+  await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
+    currentMemberId="local" canManage members={[{ ...account, id: 'local' }, { ...account, displayName: 'Demo Team Tablet', id: 'other' }]}
+    cards={[]} onOpenCard={() => undefined} />); });
+  const people = mount!.querySelectorAll('.team-calendar-participants label');
+  expect(people[0]!.textContent).toContain('Du auf diesem Gerät');
+  expect(people[1]!.textContent).not.toContain('Du auf diesem Gerät');
+  const day = mount!.querySelector<HTMLButtonElement>('.team-calendar-grid button:not(.outside)')!;
+  const date = day.getAttribute('aria-label')!.split(',')[0]!;
+  await act(async () => day.click());
+  expect([...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-time input[type="date"]')].map((field) => field.value)).toEqual([date, date]);
+  const enter = (selector: string, value: string) => {
+    const field = mount!.querySelector<HTMLInputElement>(selector)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  await act(async () => {
+    enter('input[maxlength="160"]', 'Team review');
+    enter('[aria-label="Anfang – Uhrzeit"]', '11:30');
+    enter('[aria-label="Ende – Uhrzeit"]', '12:00');
+    people[1]!.querySelector('input')!.click();
+  });
+  await act(async () => mount!.querySelector<HTMLButtonElement>('.team-calendar-actions .primary-button')!.click());
+  expect(saveTeamCalendarEvent).toHaveBeenCalledWith(expect.objectContaining({
+    startsAt: new Date(date + 'T11:30').toISOString(), endsAt: new Date(date + 'T12:00').toISOString(), participantIds: ['other'],
+  }));
 });
 
 it('links a locally hosted project calendar to its matching team calendar', async () => {

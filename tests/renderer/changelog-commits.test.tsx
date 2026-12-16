@@ -3,7 +3,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChangelogCommits } from '../../src/renderer/components/ChangelogCommits';
-import type { ChangelogCommit, ProjectChangelog } from '../../src/shared/changelog';
+import { ChangelogInspector } from '../../src/renderer/components/ChangelogInspector';
+import { changelogDigest } from '../../src/renderer/changelog-digest';
+import type { ChangelogCommit, ChangelogPushReceipt, ProjectChangelog } from '../../src/shared/changelog';
 
 const head: ChangelogCommit = {
   hash: '0'.repeat(40), committedAt: '2026-01-03T11:00:00Z', subject: 'Layout anpassen', authorName: 'Jo Git',
@@ -71,6 +73,60 @@ describe('project history commits', () => {
     expect(second?.dataset.commit).toBe(draft.hash);
     second!.click();
     expect(open).toHaveBeenCalledWith(draft);
+  });
+
+  it('shows the witnessed push, linked sessions and changes without calling Git authors agents', async () => {
+    const run = { sessionId: 'original', agentId: 'a', agentName: 'Maple', cardId: 'card-a', cardTitle: 'Icon' };
+    const pushedBy = { sessionId: 'other', agentId: 'b', agentName: 'Rowan', cardId: 'card-b', cardTitle: 'Merge' };
+    const commit = { ...head, linkedRuns: [run] };
+    const push = { ...report.pushReceipts![0]!, mainUpdate: { commits: [commit, draft], baseHash: 'f'.repeat(40), pushedBy } };
+    const result = { ...report, commits: [commit, draft], pushReceipts: [push] };
+    render(result);
+    search('Maple');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.textContent).toContain('Maple');
+    const entry = changelogDigest(result, 10, { kind: 'push' }).days[0]?.entries[0];
+    expect(entry?.cardId).toBe('card-b');
+    expect(entry?.detail).toContain(head.subject);
+    const onOpenSession = vi.fn();
+    const onOpenCard = vi.fn();
+    const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+    const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+    try {
+      Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: () => {} });
+      Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: () => {} });
+      const inspect = (item: ChangelogPushReceipt) => act(() => {
+        root.render(<ChangelogInspector result={result} detail={{ kind: 'push', push: item }}
+          onClose={vi.fn()} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />);
+      });
+      inspect(push);
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal('navigator', { clipboard: { writeText } });
+      await act(async () => host.querySelector<HTMLButtonElement>('.cl-revision button')!.click());
+      expect(writeText).toHaveBeenCalledWith(head.hash);
+      expect(host.querySelector('.cl-revision [role=status]')?.textContent).toBe('Kopiert');
+      const text = host.querySelector('dl')!.textContent;
+      expect(text).toContain('Rowan');
+      expect(text).not.toContain('Jo Git');
+      expect(host.textContent).toContain('Git-Autor Jo Git');
+      expect(host.textContent).toContain('Maple');
+      expect(host.textContent).toContain('Icon');
+      expect(host.textContent).toContain('Merge');
+      const click = (label: string) => act(() => { [...host.querySelectorAll('button')]
+        .find(node => node.textContent?.includes(label))!.click(); });
+      click('Maple');
+      expect(onOpenSession).toHaveBeenCalledWith('original');
+      click('Icon');
+      expect(onOpenCard).toHaveBeenCalledWith('card-a');
+      inspect(report.pushReceipts![0]!);
+      expect(host.querySelector('dl')?.textContent).toContain('Nicht belegt');
+    } finally {
+      act(() => root.render(null));
+      for (const [name, descriptor] of [['showModal', modal], ['close', close]] as const) {
+        if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor);
+        else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+      }
+    }
   });
 
   it('shows known file counts but no line totals for truncated, binary or unavailable details', () => {

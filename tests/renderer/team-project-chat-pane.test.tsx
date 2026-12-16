@@ -18,7 +18,7 @@ async function mount(api: Record<string, unknown>) {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   await act(async () => { root.render(<TeamProjectChatPane projectId="project" active />); });
-  return { host, unmount: async () => { await act(async () => root.unmount()); host.remove(); } };
+  return { host, root, unmount: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
 
 it('only opens a linked, currently authorized team conversation', async () => {
@@ -33,7 +33,7 @@ it('only opens a linked, currently authorized team conversation', async () => {
   try {
     expect(view.host.textContent).toContain('Shared plan');
     expect(view.host.querySelector('textarea')).toBeNull();
-    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', topicCardId: null });
+    expect(listTeamProjectMessages).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'member', topicCardId: null });
   } finally { await view.unmount(); }
 });
 
@@ -44,4 +44,195 @@ it('does not expose a team transcript when the project is not linked', async () 
     expect(view.host.textContent).toContain('noch keinem Team-Workspace zugeordnet');
     expect(listTeamProjectMessages).not.toHaveBeenCalled();
   } finally { await view.unmount(); }
+});
+
+it('opens an exact remote card without consulting local links, replaying drafts or exposing local controls', async () => {
+  const teamProjectLink = vi.fn().mockResolvedValue(null);
+  const postTeamProjectMessage = vi.fn();
+  const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: 'editor', role: 'editor' },
+    projects: [{ id: 'remote', canEditDraft: true, canProposePlan: true }] });
+  const teamBoard = vi.fn().mockResolvedValue({ cards: [{ id: 'card', title: 'Review' }] });
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([]);
+  const view = await mount({ teamProjectLink, teamWorkspace, teamBoard, listTeamProjectMessages, postTeamProjectMessage,
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'other', agentId: 'model', agentName: 'Manager' }),
+    teamCardRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false }) });
+  const chat = (active: boolean) => <TeamProjectChatPane projectId="remote" remoteWorkspaceId="other"
+    active={active} focusTopic={{ cardId: 'card', token: 1 }} />;
+  try {
+    teamProjectLink.mockClear();
+    await act(async () => view.root.render(chat(true)));
+    expect(teamProjectLink).not.toHaveBeenCalled();
+    expect(teamBoard).toHaveBeenCalledWith({ workspaceId: 'other', projectId: 'remote',
+      expectedMemberId: 'editor', focusCardId: 'card' });
+    expect(listTeamProjectMessages).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'other', projectId: 'remote', expectedMemberId: 'editor', topicCardId: 'card' });
+    expect(view.host.querySelector('.team-manager-configure')).toBeNull();
+    const field = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'My draft');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => view.root.render(chat(false)));
+    expect(view.host.textContent).not.toContain('My draft');
+    await act(async () => view.root.render(chat(true)));
+    expect(view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value).toBe('My draft');
+    await act(async () => view.root.render(chat(false)));
+    teamWorkspace.mockResolvedValue({ member: { id: 'different' }, projects: [{ id: 'remote', canEditDraft: false }] });
+    await act(async () => view.root.render(chat(true)));
+    expect(view.host.querySelector('textarea')).toBeNull();
+    expect(view.host.textContent).not.toContain('My draft');
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
+it('opens an empty board in a private manager pane and keeps the channel draft untouched', async () => {
+  const onPrivateChange = vi.fn();
+  const postTeamProjectMessage = vi.fn();
+  const scope = { workspaceId: 'team', projectId: 'remote', memberId: 'owner' };
+  const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1 };
+  const previewDeviceManager = vi.fn(async () => ({ ...profile, question: 'Erste Schritte?', cards: [], approval: 'example' }));
+  const startDeviceManager = vi.fn();
+  const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'owner', role: 'owner', revokedAt: null, workspaceId: 'team' },
+      projects: [{ id: 'remote', canEditDraft: true, canStartAgent: true, canManageTask: true, canAcceptPlan: true }] }),
+    teamBoard: vi.fn().mockResolvedValue({ cards: [], columns: [], projectPauseState: 'active' }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([]), postTeamProjectMessage, previewDeviceManager, startDeviceManager,
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', repliesSupported: false }),
+    supportsDeviceManager: () => true, deviceManagerSettings: vi.fn().mockResolvedValue(profile) });
+  const click = (text: string) => act(async () => {
+    [...view.host.querySelectorAll('button')].find(button => button.textContent?.trim() === text)!.click();
+  });
+  const input = (selector: string, value: string) => act(async () => {
+    const field = view.host.querySelector(selector)!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" remoteWorkspaceId="team"
+      onPrivateChange={onPrivateChange} active />));
+    await input('#team-discussion-body', 'Team draft');
+    await click('Lou privat fragen');
+    expect(onPrivateChange).toHaveBeenLastCalledWith(true);
+    expect(view.host.querySelector('.manager-in-chat')?.textContent).toContain('Nur für dich');
+    expect(view.host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')?.value).toBe('');
+    await input('.manager-in-chat textarea', 'Erste Schritte?');
+    await click('Vorschau ansehen');
+    expect(previewDeviceManager).toHaveBeenCalledWith({ ...scope, question: 'Erste Schritte?' });
+    expect(view.host.querySelector('.device-manager-preview')?.textContent).toContain('Nur deine Frage');
+    expect(startDeviceManager).not.toHaveBeenCalled();
+    await click('Zum Teamchat');
+    expect(view.host.querySelector('.manager-in-chat')).toBeNull();
+    expect(view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value).toBe('Team draft');
+    expect(onPrivateChange).toHaveBeenLastCalledWith(false);
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
+it.each(['same', 'removed', 'switched'])('prepares an owner reply only after revalidating its source (%s)', async mode => {
+  const postTeamProjectMessage = vi.fn();
+  const scope = { workspaceId: 'team', projectId: 'remote', memberId: 'owner' };
+  const question = 'Wie planen wir den Hafen?';
+  const original = { id: 'm', projectId: 'remote', topicCardId: null, authorId: 'member', authorName: 'Jo',
+    mutationId: 'input', createdAt: '2026-01-03T08:30:00Z', body: question };
+  const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1 };
+  const previewDeviceManager = vi.fn(async () => ({ ...profile, question, cards: [], approval: 'example' }));
+  const answer = 'Der Hafen braucht einen geeigneten Standort.';
+  const startDeviceManager = vi.fn(async () => ({ ...scope, attempts: 1, limit: 5, answer, proposals: [], references: [] }));
+  const member = { id: 'owner', role: 'owner', revokedAt: null, workspaceId: 'team' };
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([original]);
+  const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null),
+    teamWorkspace: vi.fn(async () => ({ member: { ...member },
+      projects: [{ id: 'remote', canEditDraft: true, canStartAgent: true, canManageTask: true, canAcceptPlan: true }] })),
+    teamBoard: vi.fn().mockResolvedValue({ cards: [], columns: [], projectPauseState: 'active' }),
+    listTeamProjectMessages, postTeamProjectMessage, previewDeviceManager, startDeviceManager,
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', repliesSupported: false }),
+    supportsDeviceManager: () => true, deviceManagerSettings: vi.fn().mockResolvedValue(profile) });
+  const click = (text: string) => act(async () => {
+    const button = [...view.host.querySelectorAll('button')].find(item => item.textContent?.trim() === text);
+    if (!button) throw Error(text);
+    button.click();
+  });
+  try {
+    await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" remoteWorkspaceId="team"
+      onPrivateChange={vi.fn()} active />));
+    await click('Privat mit Manager besprechen');
+    expect(view.host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')?.value).toBe(question);
+    expect(previewDeviceManager).not.toHaveBeenCalled();
+    await click('Vorschau ansehen');
+    expect(startDeviceManager).not.toHaveBeenCalled();
+    await click('An Codex senden');
+    expect(startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, approval: 'example', confirmed: true });
+    if (mode === 'removed') listTeamProjectMessages.mockResolvedValue([]);
+    if (mode === 'switched') member.id = 'other';
+    await click('Antwort im Teamchat vorbereiten');
+    const text = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value;
+    if (mode === 'same') expect(text).toContain(answer);
+    else expect(text).toBe('');
+    expect(text).not.toContain(question);
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
+it('loads one scoped portrait for repeated authors, keeping the name recorded with the message', async () => {
+  const message = { id: 'one', projectId: 'project', authorId: 'other', authorName: 'Earlier', body: 'Shared plan',
+    createdAt: '2026-01-03T08:30:00Z' };
+  const teamMemberProfile = vi.fn().mockResolvedValue({ memberId: 'other', revision: 2, displayName: 'New', picture: 'A'.repeat(36864) });
+  const teamProjectMembers = vi.fn().mockResolvedValue([
+    { id: 'other', hasProfilePicture: true, profileRevision: 2 }, { id: 'extra', hasProfilePicture: true, profileRevision: 1 },
+  ]);
+  const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue({ workspaceId: 'workspace' }),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'member' }, projects: [{ id: 'project', canEditDraft: false }] }),
+    teamBoard: vi.fn().mockResolvedValue({ cards: [] }), teamProjectMembers, teamMemberProfile,
+    listTeamProjectMessages: vi.fn().mockResolvedValue([message, { ...message, id: 'two' }]) });
+  try {
+    expect(teamMemberProfile).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project',
+      expectedMemberId: 'member', memberId: 'other' });
+    expect(view.host.querySelectorAll('.team-discussion-avatar canvas')).toHaveLength(1);
+    expect(view.host.querySelector('.team-discussion-meta strong')?.textContent).toBe('Earlier');
+  } finally { await view.unmount(); }
+});
+
+it('keeps the private device manager separate from shared messages for a verified remote owner', async () => {
+  const onDeviceManager = vi.fn();
+  const requestTeamManagerReply = vi.fn();
+  const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'owner', role: 'owner' }, projects: [{ id: 'remote', canEditDraft: true }] }),
+    teamBoard: vi.fn().mockResolvedValue({ cards: [] }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([]), requestTeamManagerReply,
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', repliesSupported: false }),
+    supportsDeviceManager: () => true,
+    deviceManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', projectId: 'remote', memberId: 'owner',
+      agentId: 'local', profiles: [{ id: 'local', name: 'Reviewer' }] }) });
+  try {
+    await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" remoteWorkspaceId="team"
+      onDeviceManager={onDeviceManager} active />));
+    expect(view.host.querySelector('.team-manager-configure, .team-discussion-ask-button')).toBeNull();
+    const button = view.host.querySelector<HTMLButtonElement>('.team-discussion-manager button')!;
+    expect(button.textContent).toContain('Reviewer privat fragen');
+    await act(async () => button.click());
+    expect(onDeviceManager).toHaveBeenCalledOnce();
+    expect(requestTeamManagerReply).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
+it('updates permissions in an open dock and closes the old conversation on a same-workspace account switch', async () => {
+  vi.useFakeTimers();
+  let current = { id: 'editor', role: 'editor' };
+  const teamWorkspace = vi.fn(async () => ({ member: current,
+    projects: [{ id: 'project', canEditDraft: current.role === 'editor', canProposePlan: current.role === 'editor' }] }));
+  const postTeamProjectMessage = vi.fn();
+  const view = await mount({ teamWorkspace, teamProjectLink: vi.fn().mockResolvedValue({ workspaceId: 'ws' }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamBoard: vi.fn().mockResolvedValue({ cards: [] }),
+    postTeamProjectMessage });
+  try {
+    expect(view.host.querySelector('textarea')).not.toBeNull();
+    current = { id: 'editor', role: 'viewer' };
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(view.host.querySelector('textarea')).toBeNull();
+    expect(view.host.textContent).toContain('Entwurfsrechte');
+    current = { id: 'new', role: 'editor' };
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(view.host.querySelector('.team-project-discussion')).toBeNull();
+    expect(view.host.textContent).toContain('Teamkonto');
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); vi.useRealTimers(); }
 });

@@ -9,6 +9,7 @@ import { TeamCloudAccountFields, cloudAccountError, cloudInvite, readCloudCreden
 import { InvitationCodeField, InvitationSummary, CheckInvitationButton, useInvitationCheck } from './TeamInvitationCheck';
 import { CopyInvite, InvitationCapacity, InviteRoleHint, useInvitationCapacity } from './TeamInvitation';
 import { TeamAccountButton } from './TeamAccountDialog';
+import { TeamProjectRights, type GrantReview, type ProjectGrant } from './TeamProjectRights';
 import './team-workspace-settings.css';
 
 type InviteRole = 'admin' | 'editor' | 'developer' | 'viewer';
@@ -57,6 +58,8 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   const validUntil = (expiry: string) => new Date(Math.min(Date.parse(expiry),
     seats.capacity ? Date.parse(seats.capacity.endsAt) : Infinity)).toLocaleString('de-DE');
   const cloudOrigin = useCloudOrigin(start);
+  const publicJoin = !seats.failed && !seats.full && invitation && cloudInvite.test(invitation.code) &&
+    seats.capacity?.joinUrl === invitation.coordinatorUrl + '/join' ? seats.capacity.joinUrl : undefined;
   const [savedCloud, setSavedCloud] = useState<{ workspaceId: string; displayName: string } | null>(null);
   useEffect(() => {
     let active = true;
@@ -82,9 +85,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   const [revokeInviteCandidate, setRevokeInviteCandidate] = useState<string | null>(null);
   const [remoteRevokeCandidate, setRemoteRevokeCandidate] = useState<string | null>(null);
   const [revokeCandidate, setRevokeCandidate] = useState<string | null>(null);
-  const [grantCandidate, setGrantCandidate] = useState<string | null>(null);
-  const [startCandidate, setStartCandidate] = useState<string | null>(null);
-  const [shareCandidate, setShareCandidate] = useState<string | null>(null);
+  const [grantCandidate, setGrantCandidate] = useState<GrantReview | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -264,6 +265,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   async function refreshMembers() {
     if (busy || !projectId) return;
     setBusy(true); setError('');
+    setGrantCandidate(null);
     try { setHosted(await window.studio.hostedTeamProject(projectId)); }
     catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
@@ -290,12 +292,12 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     finally { setBusy(false); }
   }
 
-  async function setExtraGrant(memberId: string, capability: 'manage_task' | 'start_agent' | 'share_result', grant: boolean) {
+  async function setExtraGrant(memberId: string, capability: ProjectGrant, grant: boolean) {
     if (busy || !projectId) return;
     setBusy(true); setError(''); setNotice('');
     try {
       setHosted(await window.studio.setTeamCapabilityGrant({ projectId, memberId, capability, grant }));
-      setGrantCandidate(null); setStartCandidate(null); setShareCandidate(null);
+      setGrantCandidate(null);
       const label = capability === 'start_agent' ? 'Agentenstart' : capability === 'share_result' ? 'Ergebnisweitergabe' : 'Aufgabensteuerung';
       setNotice(`${label} ${grant ? 'freigegeben' : 'entfernt'}.`);
     } catch (reason) { setError(messageOf(reason)); }
@@ -394,7 +396,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   }
 
   async function copyInvitation(code: string) {
-    try { await navigator.clipboard.writeText(code); setError(''); setNotice('Einladungscode kopiert.'); return true; }
+    try { await navigator.clipboard.writeText(code); setError(''); setNotice(code.includes('\n') ? 'Webadresse und Code kopiert. Sende beides privat an eine Person.' : 'Einladungscode kopiert.'); return true; }
     catch { setError('Kopieren fehlgeschlagen. Markiere den Code und kopiere ihn manuell.'); return false; }
   }
 
@@ -451,7 +453,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
           onDone={() => { resetJoin(true); setNotice('Passwort geändert. Melde dich mit deinem neuen Passwort an.'); }} />
         : <><form className="team-workspace-form team-workspace-code-join" data-cloud={cloud} method="post"
           noValidate={cloud} onSubmit={(event) => void (cloud ? connectAccount(event) : join(event))}>
-          {!signingIn && !check.preview && <InvitationCodeField key={savedCloud?.workspaceId ?? 'no-account'} value={inviteCode} busy={busy} canPaste={Boolean(cloudOrigin)} onChange={value => {
+          {!signingIn && !check.preview && <InvitationCodeField key={savedCloud?.workspaceId ?? 'no-account'} value={inviteCode} busy={busy} origin={cloudOrigin} canPaste={Boolean(cloudOrigin)} onChange={value => {
             setInviteCode(value); setRejoin(false); setError(''); setNotice('');
             if (value.trim().startsWith('BLC1.')) { setOwnerCredential(''); setInviteSecret(''); setDisplayName(''); }
           }} />}
@@ -526,8 +528,10 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     </details>}
     </> : null}
     {loading ? <p className="team-workspace-muted" role="status">Teamzugang wird geladen…</p> : null}
+    {mode === 'rights' && workspaceId && projectId && (remote || hosted?.workspaceId === workspaceId) &&
+      <p className="team-workspace-muted">Unter „Mitglieder“ kannst du direkt bei der Person „Rolle ändern“ wählen.</p>}
     {mode === 'rights' && hosted && hosted.workspaceId === workspaceId ? <div className="team-workspace-hosted">
-      <div className="team-workspace-title"><strong>{hosted.name}</strong>
+      <div className="team-workspace-title"><strong>Projektzugang</strong>
         <button type="button" className="text-button" disabled={busy} onClick={() => void refreshMembers()}>Mitglieder aktualisieren</button></div>
       <ul className="team-workspace-members">{hosted.members.filter((member) => !member.revokedAt).map((member) => <li key={member.id}>
         <div className="team-workspace-member-line"><span><strong>{member.displayName}</strong><small>{member.role === 'owner' ? 'Owner' : roleLabel[member.role]}</small></span>
@@ -535,47 +539,10 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
           <button type="button" disabled={busy} onClick={() => void revoke(member.id)}>Entfernen aus dem ganzen Team bestätigen</button>
           <button type="button" disabled={busy} onClick={() => setRevokeCandidate(null)}>Abbrechen</button>
         </span> : <button type="button" className="text-button" disabled={busy} onClick={() => setRevokeCandidate(member.id)}>Aus Team entfernen</button> : null}</div>
-        {member.role !== 'owner' ? <details className="team-workspace-member-rights"><summary>Projektrechte</summary>
-          <label>Projektzugang<select value={member.projectAccess ?? 'inherit'} disabled={busy} onChange={(event) => void setProjectAccess(member.id,
-            event.currentTarget.value === 'inherit' ? null : event.currentTarget.value as 'none' | 'read' | 'edit')}>
-            <option value="inherit">{hosted.defaultMemberAccess === 'none' ? 'Projektstandard: kein Zugang' : 'Teamrolle übernehmen'}</option><option value="read">Nur lesen</option>
-            {member.role !== 'viewer' ? <option value="edit">Teamrolle im Projekt nutzen</option> : null}
-            <option value="none">Kein Zugang</option>
-          </select></label>
-          <div className="team-workspace-extra-right"><strong>Aufgabensteuerung</strong>
-            <p>Erlaubt Priorität und Spaltenwechsel auf dem gemeinsamen Board. Agentenstart, Planfreigabe und Merge sind getrennte Rechte.</p>
-            {member.role === 'admin' ? <small>Bereits durch die Admin-Rolle erlaubt.</small>
-              : member.extraCapabilities.includes('manage_task')
-                ? <button type="button" className="text-button" disabled={busy} onClick={() => void setExtraGrant(member.id, 'manage_task', false)}>Zusatzrecht entfernen</button>
-                : grantCandidate === member.id ? <span className="team-workspace-confirm">
-                  <button type="button" disabled={busy} onClick={() => void setExtraGrant(member.id, 'manage_task', true)}>Aufgabensteuerung bestätigen</button>
-                  <button type="button" disabled={busy} onClick={() => setGrantCandidate(null)}>Abbrechen</button>
-                </span> : <button type="button" className="text-button" disabled={busy} onClick={() => setGrantCandidate(member.id)}>Aufgabensteuerung erlauben</button>}
-            {member.projectAccess === 'none' || member.projectAccess === 'read' ? <small>Dieses Zusatzrecht wirkt erst bei vollem Projektzugang.</small> : null}
-          </div>
-          <div className="team-workspace-extra-right"><strong>Agentenstart</strong>
-            <p>Erlaubt einen Agentenlauf auf dem eigenen Gerät oder den Start deiner lokalen CLI durch einen Spaltenwechsel. Die Ergebnisweitergabe bleibt ein eigenes Recht. Für den Spaltenwechsel sind zusätzlich Aufgabensteuerung und voller Projektzugang nötig.</p>
-            {member.role === 'admin' ? <small>Bereits durch die Admin-Rolle erlaubt.</small>
-              : member.extraCapabilities.includes('start_agent')
-                ? <button type="button" className="text-button" disabled={busy} onClick={() => void setExtraGrant(member.id, 'start_agent', false)}>Agentenstartrecht entfernen</button>
-                : startCandidate === member.id ? <span className="team-workspace-confirm">
-                  <button type="button" disabled={busy} onClick={() => void setExtraGrant(member.id, 'start_agent', true)}>Agentenstart bestätigen</button>
-                  <button type="button" disabled={busy} onClick={() => setStartCandidate(null)}>Abbrechen</button>
-                </span> : <button type="button" className="text-button" disabled={busy} onClick={() => setStartCandidate(member.id)}>Agentenstart erlauben</button>}
-            {member.projectAccess === 'none' || member.projectAccess === 'read' ? <small>Dieses Zusatzrecht wirkt erst bei vollem Projektzugang.</small> : null}
-          </div>
-          {member.role !== 'viewer' ? <div className="team-workspace-extra-right"><strong>Ergebnisweitergabe</strong>
-            <p>Erlaubt dem Mitglied, einen geprüften, committed Git-Stand nach eigenem Klick an diesen Team-Host zu senden. Agentenstart allein gibt dieses Recht nicht; der Host prüft den Code danach separat.</p>
-            {member.role === 'admin' ? <small>Bereits durch die Admin-Rolle erlaubt.</small>
-              : member.extraCapabilities.includes('share_result')
-                ? <button type="button" className="text-button" disabled={busy} onClick={() => void setExtraGrant(member.id, 'share_result', false)}>Weitergaberecht entfernen</button>
-                : shareCandidate === member.id ? <span className="team-workspace-confirm">
-                  <button type="button" disabled={busy} onClick={() => void setExtraGrant(member.id, 'share_result', true)}>Weitergabe bestätigen</button>
-                  <button type="button" disabled={busy} onClick={() => setShareCandidate(null)}>Abbrechen</button>
-                </span> : <button type="button" className="text-button" disabled={busy} onClick={() => setShareCandidate(member.id)}>Ergebnisweitergabe erlauben</button>}
-            {member.projectAccess === 'none' || member.projectAccess === 'read' ? <small>Dieses Zusatzrecht wirkt erst bei vollem Projektzugang.</small> : null}
-          </div> : null}
-        </details> : null}
+        {member.role !== 'owner' && <TeamProjectRights member={member} defaultAccess={hosted.defaultMemberAccess}
+          review={grantCandidate} onReview={setGrantCandidate} busy={busy}
+          onAccess={access => void setProjectAccess(member.id, access)}
+          onGrant={(right, grant) => void setExtraGrant(member.id, right, grant)} />}
       </li>)}</ul>
     </div> : null}
     {mode === 'rights' && remote ? <section className="team-workspace-remote-owner">
@@ -615,14 +582,18 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
         onClick={() => void invite()}>Einladung erstellen</button>}</div>
       {invitation ? <div className="team-workspace-invitation" role="status">
         <p>Ein Code für die eingeladene Person · einmalig gültig bis {validUntil(invitation.expiresAt)}.</p>
+        {publicJoin && <div className="team-public-invite">
+          <div><strong>Per Nachricht einladen</strong><small>Webadresse und Code für die Anmeldung im Browser oder in der Team-App.</small></div>
+          <CopyInvite key={invitation.id + '-web'} copy={copyInvitation} code={invitation.code} joinUrl={publicJoin} />
+        </div>}
         <div className="team-workspace-code-row"><label>Einladungscode<input readOnly value={invitation.code}
           onFocus={(event) => event.currentTarget.select()} /></label>
           <CopyInvite key={invitation.id} copy={copyInvitation} code={invitation.code} /></div>
-        <small>{cloudInvite.test(invitation.code)
+        {publicJoin ? <small>Der Code gehört nur der eingeladenen Person. Er steht getrennt von der Webadresse.</small> : <small>{cloudInvite.test(invitation.code)
           ? 'Mit diesem Code kann die eingeladene Person ein Cloud-Konto anlegen und dem Team beitreten.'
           : 'Der Code enthält die Serveradresse und berechtigt einmalig zum Beitritt.'} Gib ihn nur der eingeladenen Person. {remote ? '' : inviteTransport === 'tailnet'
           ? 'Der Tailscale-Zugang muss auf beiden Geräten aktiv bleiben.' : inviteTransport === 'lan'
-            ? 'Das HTTPS-Zertifikat muss auf dem zweiten Gerät vertrauenswürdig sein.' : 'Dieser Code funktioniert nur auf diesem Rechner.'}</small>
+            ? 'Das HTTPS-Zertifikat muss auf dem zweiten Gerät vertrauenswürdig sein.' : 'Dieser Code funktioniert nur auf diesem Rechner.'}</small>}
       </div> : null}
       {invitationList(localInvitations.filter((item) => !item.projectId || item.projectId === projectId), workspaceId)}
       {!remote ? <details className="team-invite-network" open={tailnet.enabled || tailnet.reconnecting || undefined}>

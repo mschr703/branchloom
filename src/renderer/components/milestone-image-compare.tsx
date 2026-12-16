@@ -13,7 +13,7 @@ export async function loadMilestoneImagePair(
   afterId: string,
   getImage: (input: { projectId: string; milestoneId: string }) => Promise<string>,
 ): Promise<MilestoneImagePair> {
-  if (!beforeId || !afterId || beforeId === afterId) throw new Error('Wähle zwei verschiedene Meilensteine mit gespeicherten Bildern.');
+  if (!beforeId || !afterId || beforeId === afterId) throw new Error('Wähle zwei verschiedene Stände mit gespeicherten Bildern.');
   const before = milestones.find((item) => item.id === beforeId);
   const after = milestones.find((item) => item.id === afterId);
   if (!before || !after || !before.previewAvailable || !after.previewAvailable || before.projectId !== projectId || after.projectId !== projectId) {
@@ -75,8 +75,8 @@ export function MilestoneImageCompare({ projectId, milestones }: { projectId: st
 
   return <section className="milestones-image-compare" aria-labelledby="milestones-image-compare-heading">
     <h3 id="milestones-image-compare-heading">Zwei Aufnahmen vergleichen</h3>
-    <p>Wähle zwei gespeicherte Bilder dieses Projekts. Sie werden erst mit „Bilder vergleichen“ geladen. Die Aufnahmen zeigen lokale Serverzustände; sie beweisen nicht, welcher Git-Commit ausgeliefert wurde.</p>
-    {available.length < 2 ? <p className="milestones-empty" role="status">Für einen Bildvergleich brauchst du zwei Meilensteine mit Vorschauaufnahme. Bisher verfügbar: {available.length}.</p> : <>
+    <p>Wähle zwei lokale Vorschauen. Das Bild des Servers kann vom gespeicherten Git-Stand abweichen.</p>
+    {available.length < 2 ? <p className="milestones-empty" role="status">Für einen Bildvergleich brauchst du zwei Stände mit Vorschau. Bisher verfügbar · {available.length}</p> : <>
       <div className="milestones-image-compare-controls">
         <label>Vorher<select value={beforeId} onChange={(event) => changeBefore(event.target.value)}><option value="">Aufnahme wählen</option>{available.map((item) => <option key={item.id} value={item.id}>{optionText(item)}</option>)}</select></label>
         <label>Nachher<select value={afterId} onChange={(event) => changeAfter(event.target.value)}><option value="">Aufnahme wählen</option>{available.map((item) => <option key={item.id} value={item.id}>{optionText(item)}</option>)}</select></label>

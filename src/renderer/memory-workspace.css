@@ -230,30 +230,31 @@
   cursor: grab;
   touch-action: none;
 }
-.memory-page .memory-graph.dragging { cursor: grabbing; }
-:root[data-theme] .memory-page .graph-edge { pointer-events: none; stroke: var(--muted); stroke-width: 1; opacity: .36; }
-:root[data-theme] .memory-page .graph-edge.related { stroke: var(--accent); stroke-width: 1.8; opacity: .9; }
+:root[data-theme] .memory-page .memory-graph.dragging { cursor: grabbing; }
+:root[data-theme] .memory-page .graph-edge { pointer-events: none; stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .36; }
+:root[data-theme] .memory-page .graph-edge.related { stroke: var(--accent); stroke-width: 1.6; opacity: .8; }
 :root[data-theme] .memory-page .graph-node,
 :root[data-theme] .memory-page .graph-node:focus-visible { cursor: grab; outline: none; user-select: none; }
 :root[data-theme] .memory-page .graph-node:active { cursor: grabbing; }
 :root[data-theme] .memory-page .graph-node .graph-hit { fill: transparent; stroke: transparent; pointer-events: all; }
-:root[data-theme] .memory-page .graph-node .graph-point { fill: var(--muted); stroke: var(--surface); stroke-width: 2; }
+:root[data-theme] .memory-page .graph-node .graph-point { fill: var(--muted); stroke: none; }
 :root[data-theme] .memory-page .graph-node.related .graph-point { fill: var(--text); }
 :root[data-theme] .memory-page .graph-node.selected .graph-point,
 :root[data-theme] .memory-page .graph-node:hover .graph-point { fill: var(--focus); }
-:root[data-theme] .memory-page .graph-node.selected .graph-hit,
-:root[data-theme] .memory-page .graph-node:focus-visible .graph-hit { stroke: var(--focus); stroke-width: 1.5; }
+:root[data-theme] .memory-page .graph-node:focus-visible text { text-decoration: underline; text-underline-offset: 3px; }
+:root[data-theme] .memory-page .memory-graph:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 :root[data-theme] .memory-page .graph-node text {
   pointer-events: visibleFill;
   fill: var(--text);
   font-weight: 470;
   stroke: var(--surface);
-  stroke-width: 5px;
+  stroke-width: 4px;
+  vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
   paint-order: stroke;
 }
 :root[data-theme] .memory-page .graph-node.selected text { font-weight: 650; }
-.memory-page .graph-caption { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
+.memory-page .graph-caption { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .memory-page .graph-caption code { color: var(--text); }
 .memory-page .memory-modebar { letter-spacing: 0; font-size: 11px; color: var(--muted); }
 .memory-page .memory-item { border-radius: 4px; }
@@ -278,9 +279,11 @@
   .memory-page .memory-modebar .icon-button { min-width: 32px; width: 32px; height: 32px; }
 }
 @media (max-width: 760px) {
-  .memory-page > .view-header { flex-direction: column; align-items: flex-start; gap: 12px; }
-  .memory-page .memory-header-actions { width: 100%; justify-content: space-between; }
-  .memory-areas { gap: 15px; }
+  .memory-page > .view-header { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+  .memory-page > .view-header h2 { font-size: 18px; }
+  .memory-page .memory-header-actions { margin-left: auto; }
+  .memory-page .memory-header-actions :is(.primary-button, summary) { font-size: 12px; padding-inline: 8px; }
+  .memory-areas { gap: 0 12px; flex-wrap: wrap; margin-bottom: 8px; }
   .memory-areas button { font-size: 12px; }
   .memory-areas svg { display: none; }
   .memory-transfer > div { left: 0; right: auto; }
@@ -289,7 +292,8 @@
   :root[data-theme] .memory-page .memory-list { border-right: 0; border-bottom: 1px solid var(--border); }
   .memory-page .memory-list-items { max-height: 130px; }
   .memory-page .memory-editor-actions .text-button { margin-left: 0; }
-  .memory-page .graph-panel { min-height: 390px; }
+  .memory-page .graph-panel { min-height: 390px; grid-row: 1; border-bottom: 1px solid var(--border); }
+  .memory-page .memory-graph-controls button { width: 44px; height: 44px; }
   :root[data-theme] .memory-page .memory-graph { min-height: 320px; height: 320px; }
   .memory-page .memory-main { grid-column: 1; }
   :root[data-theme] .memory-page .without-note-graph .memory-main { grid-column: 1; border-top: 1px solid var(--border); border-left: 0; }

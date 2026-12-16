@@ -37,8 +37,8 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     nav.click();
     await wait(() => document.querySelectorAll('.ideas-note-select input').length === 3, 'three open ideas');
     const setup = await wait(() => [...document.querySelectorAll('.ideas-agent-setup')]
-      .find((item) => item.textContent?.includes('fehlt ein aktiver Codex-Workflow-Agent')), 'workflow-agent guidance');
-    if (!setup.textContent?.includes('fehlt ein aktiver Codex-Workflow-Agent') ||
+      .find((item) => item.textContent?.includes('Wähle ein aktives Codex-Profil')), 'project-agent guidance');
+    if (!setup.textContent?.includes('Wähle ein aktives Codex-Profil') ||
       (!setup.textContent.includes('Agenten öffnen') && !setup.textContent.includes('Für Ideengespräche wählen')) ||
       setup.textContent.includes('Error invoking remote method'))
       throw new Error('Unconfigured discussion has no clear setup path.');

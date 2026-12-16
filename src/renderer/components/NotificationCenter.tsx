@@ -110,9 +110,9 @@ export async function loadTeamDiscussionNotices(projectId: string): Promise<{ it
     const project = workspace.projects.find((item) => item.id === projectId);
     if (!project) return null;
     const [messages, muted] = await Promise.all([
-      window.studio.listTeamProjectMessages({ workspaceId: connection.workspaceId, projectId }),
+      window.studio.listTeamProjectMessages({ workspaceId: connection.workspaceId, expectedMemberId: connection.memberId, projectId }),
       typeof window.studio.listTeamTopicMutes === 'function'
-        ? window.studio.listTeamTopicMutes({ workspaceId: connection.workspaceId, projectId }) : Promise.resolve([]),
+        ? window.studio.listTeamTopicMutes({ workspaceId: connection.workspaceId, expectedMemberId: connection.memberId, projectId }) : Promise.resolve([]),
     ]);
     return { scope: { workspaceId: connection.workspaceId, projectId, memberId: connection.memberId },
       items: messages.filter((message) => message.projectId === projectId && message.authorId !== connection.memberId &&
@@ -655,7 +655,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           disabled={teamOpening === teamNoticeFingerprint(item)} onClick={() => {
             const id = teamNoticeFingerprint(item);
             setTeamOpening(id);
-            void Promise.all([window.studio.listTeamProjectMessages({ workspaceId: item.workspaceId, projectId: item.projectId }),
+            void Promise.all([window.studio.listTeamProjectMessages({ workspaceId: item.workspaceId, expectedMemberId: item.memberId, projectId: item.projectId }),
               window.studio.teamConnections()])
               .then(([messages, connections]) => {
                 if (currentTeamProject.current !== item.projectId) return;
@@ -699,8 +699,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
               void Promise.all([
                 window.studio.teamConnections(),
                 window.studio.teamWorkspace(item.workspaceId),
-                window.studio.listTeamTopicMutes({ workspaceId: item.workspaceId, projectId: item.projectId }),
-                window.studio.teamCardRunEvents({ workspaceId: item.workspaceId, projectId: item.projectId,
+                window.studio.listTeamTopicMutes({ workspaceId: item.workspaceId, expectedMemberId: item.memberId, projectId: item.projectId }),
+                window.studio.teamCardRunEvents({ workspaceId: item.workspaceId, expectedMemberId: item.memberId, projectId: item.projectId,
                   cardId: item.event.cardId, runId: item.event.runId,
                   beforeSequence: item.event.sequence + 1 }),
               ]).then(([connections, workspace, muted, page]) => {

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { CircleUserRound, ChevronLeft, ChevronRight, KeyRound, Laptop, LogOut, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { ProfileButton } from './TeamProfile';
+import type { ProfileScope } from '../../shared/team-profile';
 import type { CloudSession } from '../../shared/cloud-account';
 import { CloudPasswordReset } from './CloudPasswordReset';
 import { TeamRecoveryCode } from './TeamRecoveryCode';
@@ -33,6 +35,8 @@ function accountMessage(reason: unknown, action?: 'reconnect' | 'logout' | 'reco
 }
 
 interface AccountProps {
+  profileScope?: ProfileScope;
+  onProfileSaved?: () => void;
   workspaceId: string;
   displayName: string;
   onSignedOut: (workspaceId: string) => void;
@@ -51,7 +55,7 @@ export function TeamAccountButton(props: AccountProps) {
   </>;
 }
 
-export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSignedOut, onReconnected }: AccountProps & { onDismiss: () => void }) {
+export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSignedOut, onReconnected, profileScope, onProfileSaved }: AccountProps & { onDismiss: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const oldInput = useRef<HTMLInputElement>(null);
   const nextInput = useRef<HTMLInputElement>(null);
@@ -274,6 +278,8 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
         </li>)}</ul>}
       {sessions && <p className="team-account-idle">Nach zwei Stunden ohne Verbindung ist eine neue Anmeldung nötig.</p>}
       <div className="team-account-actions">
+        {sessions && profileScope && onProfileSaved &&
+          <ProfileButton scope={profileScope} onSaved={onProfileSaved} disabled={busy || reading} />}
         {sessions && <button ref={passwordAction} type="button" disabled={busy || reading} onClick={() => mode('password')}>
           <KeyRound size={16} aria-hidden="true" />Passwort ändern<ChevronRight size={16} aria-hidden="true" />
         </button>}

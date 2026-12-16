@@ -1,3 +1,4 @@
+import { Bot } from 'lucide-react';
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
@@ -31,11 +32,11 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
     } finally { if (request === sourceRequest.current) setLoadingSourceId(null); }
   };
   return <li className="team-manager-reply" data-manager-reply-id={reply.id}>
-    <span className="team-discussion-avatar" aria-hidden="true">M</span>
+    <span className="team-discussion-avatar" aria-hidden="true"><Bot size={19} /></span>
     <div className="team-discussion-entry">
       <div className="team-discussion-meta"><strong>Manager · <AgentIdentity name={reply.agentName} kind="codex" role="management" /></strong>
-        <time dateTime={reply.createdAt}>{new Date(reply.createdAt).toLocaleString('de-DE',
-          { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+        <time dateTime={reply.createdAt} title={new Date(reply.createdAt).toLocaleString('de-DE')}>
+          {new Date(reply.createdAt).toLocaleTimeString('de-DE', { timeStyle: 'short' })}</time></div>
       <p className="team-manager-reply-question">Gefragt: {reply.question}</p>
       <p>{reply.body}</p>
       <div className="team-manager-reply-evidence"><span>AI-Vorschlag · keine Planänderung</span>

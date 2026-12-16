@@ -29,7 +29,7 @@ type ReportRow = { id: string; card_id: string; project_id: string; requested_ur
 const reportFromRow = (row: ReportRow): CardQaReport => ({ id: row.id, cardId: row.card_id, projectId: row.project_id, requestedUrl: row.requested_url, finalUrl: row.final_url, startedAt: row.started_at, endedAt: row.ended_at, status: row.status, diagnostics: JSON.parse(row.diagnostics_json) as BrowserDiagnostic[], pageCheck: row.page_check, pageObservations: JSON.parse(row.page_observations_json) as CardQaPageObservation[], note: row.note, screenshotAvailable: row.screenshot_available === 1, viewportWidth: row.viewport_width, viewportHeight: row.viewport_height, gitEvidence: JSON.parse(row.git_evidence_json) as QaGitEvidence | null });
 const reportColumns = 'id, card_id, project_id, requested_url, final_url, started_at, ended_at, status, diagnostics_json, page_check, page_observations_json, note, viewport_width, viewport_height, git_evidence_json, CASE WHEN screenshot_png IS NOT NULL THEN 1 ELSE 0 END AS screenshot_available';
 
-async function captureBounded(contents: Electron.WebContents): Promise<Buffer> {
+export async function captureBounded(contents: Electron.WebContents): Promise<Buffer> {
   let timeout: NodeJS.Timeout | null = null;
   try {
     const capture = await Promise.race([

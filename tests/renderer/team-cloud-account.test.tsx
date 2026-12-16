@@ -443,3 +443,15 @@ it('replaces the checked code field with the destination and clears credentials 
   expect(host.querySelector('.team-code-summary')).toBeNull();
   expect(api.connectCloudAccount).not.toHaveBeenCalled();
 });
+
+it('only extracts a code from a two-line message for the configured team site', async () => {
+  const { invitationText } = await import('../../src/renderer/components/TeamInvitationCheck');
+  const token = 'BLC1.' + 'x'.repeat(43);
+  const host = 'https://team.example.test';
+  expect(invitationText(host + '/cloud/join\r\n' + token, host)).toBe(token);
+  expect(invitationText(token, host)).toBe(token);
+  expect(invitationText('https://wrong.example/cloud/join\n' + token, host)).toBeNull();
+  expect(invitationText(host + '/cloud/join?code=' + token, host)).toBeNull();
+  expect(invitationText(host + '/cloud/join\n' + token, null)).toBeNull();
+  expect(invitationText(host + '/cloud/join\n' + token + '\n' + token, host)).toBeNull();
+});

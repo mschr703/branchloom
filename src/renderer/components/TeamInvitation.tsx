@@ -71,15 +71,17 @@ export function InviteRoleHint({ role }: { role: InviteRole }) {
   return <small className="team-invite-role-hint" id="team-invite-role-hint">{descriptions[role]}</small>;
 }
 
-export function CopyInvite({ code, copy }: { code: string; copy: (code: string) => Promise<boolean> }) {
+export function CopyInvite({ code, copy, joinUrl }: { code: string; copy: (code: string) => Promise<boolean>; joinUrl?: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 3500);
     return () => clearTimeout(timer);
   }, [copied]);
-  return <button type="button" className="secondary-button team-copy-invitation" aria-label="Code kopieren"
-    onClick={async () => setCopied(await copy(code))}>{copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-    {copied ? 'Kopiert' : 'Code kopieren'}
+  const label = joinUrl ? 'Einladung kopieren' : 'Code kopieren';
+  return <button type="button" className={joinUrl ? 'primary-button team-copy-invitation' : 'secondary-button team-copy-invitation'}
+    aria-label={label} onClick={async () => setCopied(await copy(joinUrl ? joinUrl + '\n' + code : code))}>
+    {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+    {copied ? 'Kopiert' : label}
   </button>;
 }

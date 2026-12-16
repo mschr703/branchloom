@@ -304,7 +304,7 @@ try {
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-members-list li')]
     .find((item) => item.checkVisibility() && item.textContent.includes('Member')))`), 'member in refreshed owner team roster');
   await openProjectView(owner.page, 'Kalender');
-  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-detail input[type="datetime-local"]'))`),
+  await waitFor(() => owner.page.evaluate(`Boolean(document.querySelector('.team-calendar-detail input[type="date"]'))`),
     'owner team calendar form');
   try {
     await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-calendar-participants label')]
@@ -325,12 +325,13 @@ try {
     const root = document.querySelector('.team-calendar-detail');
     const inputs = root.querySelectorAll('input');
     const title = [...inputs].find((item) => item.maxLength === 160);
-    const dates = root.querySelectorAll('input[type="datetime-local"]');
+    const dates = root.querySelectorAll('input[type="date"]');
+    const times = root.querySelectorAll('input[type="time"]');
     const agenda = root.querySelector('textarea');
     const card = root.querySelectorAll('select')[1];
     const participant = [...root.querySelectorAll('.team-calendar-participants label')]
       .find((label) => label.textContent.includes('Member'))?.querySelector('input');
-    if (!title || dates.length !== 2 || !agenda || !card || !participant)
+    if (!title || dates.length !== 2 || times.length !== 2 || !agenda || !card || !participant)
       throw new Error('Team calendar fields or member roster are missing.');
     const now = new Date(); now.setHours(12, 0, 0, 0);
     const pad = (value) => String(value).padStart(2, '0');
@@ -342,7 +343,7 @@ try {
       field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
     };
     set(title, ${JSON.stringify(meetingTitle)});
-    set(dates[0], day + 'T12:00'); set(dates[1], day + 'T12:30');
+    set(dates[0], day); set(times[0], '12:00'); set(dates[1], day); set(times[1], '12:30');
     set(agenda, 'Review the shared card and agree on the next step.');
     set(card, ${JSON.stringify(card.id)});
     participant.click();
@@ -372,10 +373,10 @@ try {
     if (await owner.page.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone') !== 'Europe/Berlin')
       throw new Error('DST UI smoke requires the Electron renderer timezone Europe/Berlin (set TZ).');
     await owner.page.evaluate(`(async () => {
-      document.querySelector('.team-calendar-detail-head .text-button').click();
-      const inputs = document.querySelectorAll('.team-calendar-time input[type="datetime-local"]');
+      document.querySelector('.team-calendar-top-actions .primary-button').click();
+      const inputs = document.querySelectorAll('.team-calendar-time input');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      for (const [index, time] of ['2026-10-25T02:15', '2026-10-25T02:45'].entries()) {
+      for (const [index, time] of ['2026-10-25', '02:15', '2026-10-25', '02:45'].entries()) {
         setter.call(inputs[index], time);
         inputs[index].dispatchEvent(new Event('input', { bubbles: true }));
       }

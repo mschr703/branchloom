@@ -60,8 +60,18 @@ export function useInvitationCheck(code: string, origin: string | null) {
   return { preview, busy, problem, inspect };
 }
 
-export function InvitationCodeField({ value, busy, canPaste, onChange }: {
-  value: string; busy: boolean; canPaste: boolean; onChange: (value: string) => void;
+/** Never follow a supplied URL. Only unpack the two-line message for this configured origin. */
+export function invitationText(text: string, origin?: string | null): string | null {
+  const raw = text.trim();
+  if (raw.length > 500) return null;
+  if (/^(?:BLC1|BL1)\.[a-zA-Z0-9._-]+$/.test(raw)) return raw;
+  const lines = raw.split(/\r?\n/);
+  if (!origin || lines.length !== 2 || lines[0] !== origin + '/cloud/join' || !cloudInvite.test(lines[1]!)) return null;
+  return lines[1]!;
+}
+
+export function InvitationCodeField({ value, busy, canPaste, origin, onChange }: {
+  value: string; busy: boolean; canPaste: boolean; origin?: string | null; onChange: (value: string) => void;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const token = useRef(0);
@@ -79,14 +89,23 @@ export function InvitationCodeField({ value, busy, canPaste, onChange }: {
     try {
       const text = (await navigator.clipboard.readText()).trim();
       if (!field.current || token.current !== current || field.current.disabled) return;
-      if (text.length > 500 || !/^(?:BLC1|BL1)\.[a-zA-Z0-9._-]+$/.test(text)) throw Error();
-      edit(text);
+      const parsed = invitationText(text, origin);
+      if (!parsed) throw Error();
+      edit(parsed);
     } catch {
       if (token.current === current && field.current) { setFailed(true); field.current.focus(); }
     } finally { if (token.current === current && field.current) setReading(false); }
   }
   return <div className="team-code-field">
     <label>Einladungscode<input ref={field} autoFocus value={value} disabled={busy} onChange={event => edit(event.target.value)}
+      onPaste={event => {
+        const raw = event.clipboardData.getData('text');
+        if (!/https?:|[\r\n]/i.test(raw)) return;
+        event.preventDefault();
+        const parsed = invitationText(raw, origin);
+        if (!parsed) { edit(''); setFailed(true); return; }
+        edit(parsed);
+      }}
       required maxLength={500} autoComplete="off" spellCheck={false} autoCapitalize="none" placeholder="Code einfügen" /></label>
     {canPaste && (value ? <button type="button" className="icon-button" disabled={busy} aria-label="Code entfernen"
         onClick={() => { edit(''); field.current?.focus(); }}><X size={16} aria-hidden="true" /></button>

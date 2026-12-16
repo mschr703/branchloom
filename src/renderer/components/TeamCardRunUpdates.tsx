@@ -16,8 +16,8 @@ const RUN_EVENT_TEXT: Record<TeamMemberRunEvent['kind'], string> = {
 };
 
 /** Read-only coordinator facts in the selected card topic; no agent log or synthetic chat message. */
-export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active, focusRun }: {
-  workspaceId: string; projectId: string; cardId: string; active: boolean;
+export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, cardId, active, focusRun }: {
+  workspaceId: string; projectId: string; expectedMemberId: string; cardId: string; active: boolean;
   focusRun?: { runId: string; token: number } | null;
 }) {
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
@@ -39,7 +39,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active, foc
   const pendingRef = useRef(false);
   const historicalRef = useRef(false);
 
-  useEffect(() => { setSelectedRunId(null); }, [workspaceId, projectId, cardId]);
+  useEffect(() => { setSelectedRunId(null); }, [workspaceId, projectId, expectedMemberId, cardId]);
   useEffect(() => { setSelectedRunId(focusRun?.runId ?? null); setVisibleCount(3); }, [focusRun?.token, focusRun?.runId]);
 
   useEffect(() => {
@@ -57,8 +57,8 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active, foc
       const token = ++requestToken;
       try {
         const [settings, page] = await Promise.all([
-          window.studio.teamManagerSettings(workspaceId),
-          window.studio.teamCardRunEvents({ workspaceId, projectId, cardId,
+          window.studio.teamManagerSettings(workspaceId, expectedMemberId),
+          window.studio.teamCardRunEvents({ workspaceId, projectId, expectedMemberId, cardId,
             ...(selectedRunId ? { runId: selectedRunId } : {}) }),
         ]);
         if (scope === scopeRef.current && token === requestToken) {
@@ -92,7 +92,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active, foc
       if (scope === scopeRef.current) ++scopeRef.current;
       clearInterval(timer); document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [workspaceId, projectId, cardId, active, refreshKey, selectedRunId]);
+  }, [workspaceId, projectId, expectedMemberId, cardId, active, refreshKey, selectedRunId]);
 
   const displayEvents = loadedRunId === selectedRunId ? events : [];
   const displayMessages = loadedRunId === selectedRunId ? systemMessages : [];
@@ -114,7 +114,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, cardId, active, foc
     historicalRef.current = true;
     setLoadingMore(true);
     try {
-      const page = await window.studio.teamCardRunEvents({ workspaceId, projectId, cardId,
+      const page = await window.studio.teamCardRunEvents({ workspaceId, projectId, expectedMemberId, cardId,
         beforeSequence: displayEvents[0]!.sequence, ...(selectedRunId ? { runId: selectedRunId } : {}) });
       if (scope !== scopeRef.current || readEpoch !== readEpochRef.current) return;
       setEvents((current) => [...page.events, ...current]);

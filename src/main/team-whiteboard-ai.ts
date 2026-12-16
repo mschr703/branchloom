@@ -209,6 +209,6 @@ export async function shareTeamWhiteboardAiDraft(remote: Remote, input: ShareTea
     throw new Error('Team identity, rights, or selected plan sources changed. Ask again before sharing.');
   assertSafeModelContext([{ field: 'Team plan message', text: input.body }]);
   // Existing client encrypts the message into its member-bound outbox before attempting network delivery.
-  return remote.postProjectMessage({ workspaceId: reply.workspaceId, projectId: reply.projectId,
+  return remote.postProjectMessage({ workspaceId: reply.workspaceId, projectId: reply.projectId, expectedMemberId: reply.memberId,
     mutationId: input.mutationId, body: TEAM_WHITEBOARD_AI_MESSAGE_PREFIX + input.body.trim() });
 }

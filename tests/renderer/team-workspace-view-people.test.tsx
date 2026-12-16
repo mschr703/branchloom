@@ -92,6 +92,7 @@ it('keeps only the independent join form through repeated denied reads and clear
 
 it('dismisses the owner controls on denial and never reopens them on a later successful read', async () => {
   const { api, host, click } = await setup();
+  expect(host.querySelector('[aria-label="Zugriff verwalten"]')?.textContent).toBe('Zugriff');
   await click('[aria-label="Zugriff verwalten"]');
   expect(host.querySelector('dialog h2')?.textContent).toBe('Zugriff verwalten');
   api.teamWorkspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));

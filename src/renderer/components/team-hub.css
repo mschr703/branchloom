@@ -15,7 +15,7 @@
   overflow-wrap: anywhere;
 }
 .team-workspace-header-actions { flex: none; gap: 6px; }
-.team-workspace-header-actions .team-add-access { display: inline-flex; gap: 6px; align-items: center; min-height: 34px; font-size: 13px; font-weight: 470; }
+.team-workspace-header-actions :is(.team-add-access, .team-manage-access) { display: inline-flex; gap: 6px; align-items: center; min-height: 34px; font-size: 13px; font-weight: 470; }
 .team-workspace-header-actions .primary-button { margin-left: 6px; padding: 8px 14px; min-height: 36px; font-size: 13px; font-weight: 540; }
 .team-workspace-switches { flex-wrap: wrap; margin-top: 6px; gap: 4px 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .team-members-controls select {
@@ -143,6 +143,57 @@
 .team-access-dialog .team-workspace-member-line > span { min-width: 0; overflow-wrap: anywhere; }
 .team-access-dialog .team-workspace-member-line small { color: var(--muted); }
 .team-access-dialog .team-workspace-settings .team-workspace-active-invites li { gap: 0 9px; }
+
+/* Show the project scope and a single review at the point where access changes. */
+.team-access-dialog:has(.team-workspace-member-rights) {
+  width: min(540px, calc(100vw - 28px));
+}
+.team-access-dialog .team-workspace-title { flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.team-access-dialog .team-workspace-member-line > span { flex-wrap: wrap; gap: 4px 8px; }
+.team-access-dialog .team-workspace-member-rights { padding-block: 0 8px; }
+.team-access-dialog .team-workspace-member-rights summary {
+  display: list-item;
+  padding-block: 8px;
+  max-width: 100%;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 520;
+  line-height: 1.4;
+}
+.team-access-dialog .team-workspace-member-rights label {
+  max-width: none;
+  gap: 6px;
+  font-size: 13px;
+  margin-top: 6px;
+}
+.team-access-dialog .team-workspace-member-rights select { min-width: 0; font-weight: 450; }
+.team-access-dialog .team-access-rule, .team-access-dialog .team-workspace-extra-right p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.team-access-dialog .team-workspace-extra-right {
+  margin: 12px 0 0;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.team-access-dialog .team-workspace-extra-right .text-button { padding-inline: 0; font-size: 13px; font-weight: 550; }
+.team-access-dialog .team-workspace-extra-right .team-workspace-confirm { gap: 4px 12px; margin-top: 4px; }
+.team-access-dialog .team-workspace-extra-right .team-workspace-confirm button {
+  padding: 6px 0;
+  font-size: 13px;
+}
+.team-access-dialog .team-workspace-extra-right .team-workspace-confirm button:first-child {
+  color: var(--text);
+  font-weight: 620;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@container team (max-width: 340px) {
+  .team-workspace-header-actions .team-manage-access span { display: none; }
+  .team-workspace-header-actions .team-manage-access { justify-content: center; min-width: 32px; }
+}
 
 @container team (max-width: 940px) {
   .team-work-area-switch { gap: 4px 17px; }

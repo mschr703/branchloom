@@ -123,6 +123,39 @@ it('shows the compact tool palette, drops an empty canvas draft and automaticall
   } finally { await view.cleanup(); }
 });
 
+it('creates notes directly from the shared rail and continues typing on the acknowledged draft', async () => {
+  const view = setup({ projectId: 'p', revision: 1, nodes: [], edges: [] });
+  try {
+    await view.render();
+    const tool = view.host.querySelector<HTMLButtonElement>('.team-wb-toolbar [data-tool="note"]')!;
+    expect(tool.draggable).toBe(true);
+    const transfer = { setData: vi.fn() };
+    tool.dispatchEvent(Object.assign(new Event('dragstart', { bubbles: true }), { dataTransfer: transfer }));
+    expect(transfer.setData).toHaveBeenCalledWith('application/x-branchloom-team-whiteboard-shape', 'note');
+    await act(async () => tool.click());
+    const editor = view.host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notiz schreiben"]')!;
+    const set = (field: HTMLTextAreaElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    await act(async () => set(editor, 'Review\nMore details'));
+    const saved = { ...node('saved'), title: 'Review', description: 'More details', shape: 'note' };
+    view.mutate.mockResolvedValue({ projectId: 'p', revision: 2, repeated: false, node: saved });
+    view.load.mockResolvedValue({ projectId: 'p', revision: 2, nodes: [saved], edges: [] });
+    editor.setSelectionRange(3, 5);
+    await waitForAutoSave();
+    const next = view.host.querySelector<HTMLTextAreaElement>('.sketch-text-editor')!;
+    expect(document.activeElement).toBe(next);
+    expect([next.selectionStart, next.selectionEnd]).toEqual([3, 5]);
+    expect(next.value).toBe('Review\nMore details');
+    await act(async () => set(next, 'Review\nMore details added'));
+    await waitForAutoSave();
+    expect(view.mutate).toHaveBeenLastCalledWith(expect.objectContaining({
+      operation: expect.objectContaining({ kind: 'update-node', id: 'saved', description: 'More details added' }),
+    }));
+  } finally { await view.cleanup(); }
+});
+
 it('keeps a selected saved box selected across a coordinator snapshot refresh', async () => {
   const view = setup();
   try {

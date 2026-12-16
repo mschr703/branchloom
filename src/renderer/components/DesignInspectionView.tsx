@@ -11,6 +11,8 @@ import { DesignVoiceTask } from './DesignVoiceTask';
 import { DesignElementStyleEditor } from './DesignElementStyleEditor';
 import { TaskWireframeEditor } from './TaskWireframeEditor';
 import { DesignProjectOverview } from './DesignProjectOverview';
+import { DesignGuidePanel } from './DesignGuidePanel';
+import { DesignProofs } from './DesignProofs';
 import type { Card, Column, ProjectQaCapture, ProjectQaCaptureIndex, QueueState } from '../../shared/types';
 import type { ProjectWireframeIndex } from '../../shared/card-wireframe';
 import './design-inspection.css';
@@ -26,11 +28,12 @@ const nextFrameOrTimeout = (): Promise<void> => new Promise((resolve) => {
 });
 
 export function DesignInspectionView({ projectId, active, cards, startCardId, columns, queueState, onOpenCard,
-  onOpenQaReport, onOpenQaSetup, onCreated }: {
+  onOpenQaReport, onOpenQaSetup, onCreated, onOpenAgents }: {
   projectId: string; active: boolean; cards: Card[]; startCardId?: string | null; columns: Column[]; queueState: QueueState;
   onOpenCard: (cardId: string) => void | Promise<void>;
   onOpenQaReport?: (cardId: string, reportId: string) => void;
   onOpenQaSetup?: (cardId: string) => void;
+  onOpenAgents?: () => void;
   onCreated: () => void | Promise<void>;
 }) {
   const [url, setUrl] = useState('');
@@ -46,7 +49,8 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
   const [voiceSelectionId, setVoiceSelectionId] = useState<string | null>(null);
   const [styleRequest, setStyleRequest] = useState<{ selectionId: string; description: string } | null>(null);
   const [wireframeFocus, setWireframeFocus] = useState(false);
-  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'draft' | 'preview'>(startCardId ? 'draft' : 'overview');
+  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'draft' | 'preview' | 'guide'>(startCardId ? 'draft' : 'overview');
+  const [guideOpened, setGuideOpened] = useState(false);
   const [openedCardId, setOpenedCardId] = useState<string | null>(startCardId ?? null);
   const [referenceCapture, setReferenceCapture] = useState<{ capture: ProjectQaCapture; image: string } | null>(null);
   const [editorOpenRevision, setEditorOpenRevision] = useState(0);
@@ -248,8 +252,16 @@ export function DesignInspectionView({ projectId, active, cards, startCardId, co
 
   const previewActive = active && !wireframeFocus && workspaceMode === 'preview';
   return <section className={`design-inspection${wireframeFocus ? ' wireframe-focus' : ''}`} aria-label="Design-Arbeitsbereich">
-    {!wireframeFocus ? <nav className="design-workspace-modes" aria-label="Design-Ansicht wählen"><button type="button" aria-pressed={workspaceMode === 'overview'} onClick={() => setWorkspaceMode('overview')}>Übersicht</button><button type="button" aria-pressed={workspaceMode === 'draft'} onClick={() => setWorkspaceMode('draft')}>Entwurf</button><button type="button" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}>Laufende App prüfen{state.ready ? <span aria-label="Vorschau geöffnet" className="design-workspace-preview-indicator" /> : null}</button></nav> : null}
+    {!wireframeFocus ? <nav className="design-workspace-modes" aria-label="Design-Ansicht wählen">
+      <button type="button" aria-pressed={workspaceMode === 'overview'} onClick={() => setWorkspaceMode('overview')}>Übersicht</button>
+      <button type="button" aria-pressed={workspaceMode === 'guide'} onClick={() => { setGuideOpened(true); setWorkspaceMode('guide'); }}>Designagent</button>
+      <button type="button" aria-pressed={workspaceMode === 'draft'} onClick={() => setWorkspaceMode('draft')}>Entwurf</button>
+      <button type="button" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}>Laufende App prüfen{state.ready ? <span aria-label="Vorschau geöffnet" className="design-workspace-preview-indicator" /> : null}</button>
+    </nav> : null}
+    {guideOpened && <div hidden={workspaceMode !== 'guide'}><DesignGuidePanel key={projectId} projectId={projectId} onOpenAgents={onOpenAgents} /></div>}
     <div hidden={workspaceMode !== 'overview'}>
+      {workspaceMode === 'overview' && active && <DesignProofs key={projectId} projectId={projectId}
+        onOpenCard={onOpenCard} onQa={onOpenQaSetup} refresh={overviewRevision} />}
       <DesignProjectOverview key={projectId} cards={cards}
         index={wireframeIndex?.projectId === projectId ? wireframeIndex.index : null}
         captures={qaCaptureIndex?.projectId === projectId ? qaCaptureIndex.index : null}

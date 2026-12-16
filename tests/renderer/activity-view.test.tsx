@@ -235,6 +235,53 @@ describe('activity data', () => {
     }
   });
 
+  it('opens the exact profile and period from usage even when names and task titles coincide', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const profile = { ...snapshot.agents[0]!, role: 'testing' as const };
+    const source = { ...snapshot, workflows: [], agents: [
+      profile, { ...profile, id: 'b', role: 'planning' as const, kind: 'claude' as const },
+    ], cards: [snapshot.cards[0]!, { ...snapshot.cards[1]!, title: profile.name }], sessions: [
+      snapshot.sessions[0]!,
+      { ...snapshot.sessions[0]!, id: 'same-name', agentId: 'b', cardId: 'c2' },
+      { ...snapshot.sessions[0]!, id: 'earlier', startedAt: '2025-12-20T10:00:00Z' },
+    ] };
+    const click = async (selector: string) => {
+      await act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+    };
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const sessions = source.sessions.map(run => ({ ...run, origin: 'direct', workflowName: null, workflowId: null,
+      cardTitle: source.cards.find(card => card.id === run.cardId)!.title }));
+    vi.stubGlobal('studio', { usageSessions: async () => ({ sessions, truncated: false }) });
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(t1));
+    try {
+      await act(async () => root.render(<ActivityView snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />));
+      await click('.activity-section-switch button:last-child');
+      expect(host.querySelectorAll('.usage-day')).toHaveLength(7);
+      await click('.usage-agent');
+      const filter = host.querySelector('.activity-agent-filter')!;
+      expect(document.activeElement).toBe(filter);
+      expect(filter.textContent).toContain('7 Tage');
+      expect(filter.querySelector('[data-kind="codex"][data-role="testing"]')).not.toBeNull();
+      expect(host.querySelectorAll('.activity-item')).toHaveLength(1);
+      expect(host.querySelector('.activity-task h3')?.textContent).toBe('Fehler prüfen');
+      await click('.activity-section-switch button:last-child');
+      await click('.usage-period button:last-child');
+      expect(host.querySelectorAll('.usage-day')).toHaveLength(30);
+      await click('.usage-agent');
+      expect(host.querySelectorAll('.activity-item')).toHaveLength(2);
+      await click('.activity-agent-filter');
+      expect(host.querySelectorAll('.activity-item')).toHaveLength(3);
+      expect(document.activeElement).toBe(host.querySelector('[aria-label="Aktivität durchsuchen"]'));
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      host.remove();
+    }
+  });
+
   it('fetches raw events only on request and never shows or exports a prior session after switching', async () => {
     const mount = document.createElement('div'); document.body.append(mount);
     const root = createRoot(mount);

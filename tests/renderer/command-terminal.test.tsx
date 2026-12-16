@@ -8,7 +8,8 @@ describe('command terminal UI', () => {
     const html = renderToStaticMarkup(<CommandTerminalView projectId="project" projectPath={'C:\\fixture\\project'} columns={[]} onOpenCard={() => undefined} />);
     expect(viewName('terminal', 'de')).toBe('Projekt-Terminal');
     expect(viewName('terminal', 'en')).toBe('Project terminal');
-    expect(html).toContain('Manuelles Projekt-Terminal');
+    expect(html).toContain('<h2>Projekt-Terminal</h2>');
+    expect(html).toContain('eigene Git-Befehle oder Tests');
     expect(html).toContain('Agentenläufe und ihre Ausgaben findest du auf der jeweiligen Karte');
     expect(html).toContain('C:\\fixture\\project');
     expect(html).toContain('Shell auswählen');

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { CardWireframeKey, WireframeProposal } from '../shared/card-wireframe';
 import { WIREFRAME_HEIGHT, WIREFRAME_WIDTH } from '../shared/card-wireframe';
 import { checkedWireframeElements } from './card-wireframe';
+import { approvedDesignContext } from './design-guide';
 import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { readProjectReadmeContext } from './project-context';
 import { assertSafeModelContext } from './sensitive-content';
@@ -68,6 +69,7 @@ export async function proposeCardWireframe(
       `Project README context: ${JSON.stringify(readme)}`,
       `Card title: ${JSON.stringify(card.title)}`,
       `Card description: ${JSON.stringify(card.description.slice(0, 8_000))}`,
+      approvedDesignContext(store, key.projectId),
     ].join('\n\n');
     const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
       '--output-schema', schemaPath, '--output-last-message', outputPath];

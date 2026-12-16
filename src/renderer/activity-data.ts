@@ -12,6 +12,7 @@ export interface ActivityItem {
   targetId: string;
   missingTarget?: boolean;
   sessionId?: string;
+  agentId?: string;
   endedAt?: string | null;
   lastOutputAt?: string | null;
   title: string;
@@ -63,7 +64,7 @@ function sessionItem(session: Session, cards: Map<string, Card>, agents: Map<str
   return {
     kind, id: kind === 'card' ? session.cardId : session.id, targetId: session.cardId,
     title: card?.title ?? 'Entfernte Karte', missingTarget: !card,
-    sessionId: session.id, endedAt: session.endedAt, lastOutputAt: session.lastOutputAt,
+    sessionId: session.id, agentId: session.agentId, endedAt: session.endedAt, lastOutputAt: session.lastOutputAt,
     subtitle: prefix + (caption?.text ?? 'Entfernter Agent'), agentCaption: caption,
     status: state.status, statusLabel: state.label, timestamp: session.startedAt,
     durationMs: sessionDuration(session, now), exitCode: session.exitCode,

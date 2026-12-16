@@ -20,6 +20,8 @@ import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sess
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
 import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
 import { approvedCardWireframeContext } from './card-wireframe';
+import { approvedDesignContext } from './design-guide';
+import type { DesignProofCollector } from './design-proofs';
 import { savedWhiteboardCardContext } from './whiteboard-card-context';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
@@ -259,6 +261,7 @@ export class SessionRunner {
     private readonly browserBridge?: AgentBrowserBridge | null,
     private readonly recordGitResult: typeof recordSessionGitResult = recordSessionGitResult,
     private readonly teamBridge?: TeamAgentBridge | null,
+    private readonly proofs?: DesignProofCollector,
   ) {}
 
   private checkoutKey(path: string): string {
@@ -326,6 +329,7 @@ export class SessionRunner {
     const memory = input.memory === undefined ? null : resolveCardMemory(this.store,
       { projectId: card.projectId, cardId: card.id, agentId, prompt: input.prompt }, input.memory);
     const planningContext = input.readOnly ? '' : savedCardPlanningContext(card);
+    const designContext = taskPrompt ? approvedDesignContext(this.store, card.projectId) : '';
     const wireframeContext = input.readOnly ? '' : approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
     const whiteboardContext = input.readOnly ? '' : savedWhiteboardCardContext(this.store, card.id);
     const componentContext = input.readOnly ? '' : cardComponentChoiceContext(this.store, card.id, project.path);
@@ -341,10 +345,12 @@ export class SessionRunner {
     const directTask = input.directCardStart === true && !input.readOnly && Boolean(taskPrompt);
     const metadataInstructions = input.readOnly ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
     const browserInstructions = input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
+    const proofInstructions = browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
+      ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
     const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
-      + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '')
-      + (sharedContext ? `\n\n${sharedContext}` : '') + metadataInstructions + browserInstructions : '';
+      + (designContext ? `\n\n${designContext}` : '') + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '')
+      + (sharedContext ? `\n\n${sharedContext}` : '') + metadataInstructions + browserInstructions + proofInstructions : '';
     if (prompt.length > 30_000 && memory) throw new Error('Auftrag und Kontext überschreiten 30.000 Zeichen. Bitte Auswahl oder Auftrag kürzen.');
     if (prompt.length > 30_000) throw new Error('Agent prompt exceeds 30000 characters');
     assertSafeModelContext([
@@ -416,10 +422,15 @@ export class SessionRunner {
       throw error;
     }
     let child: AgentProcess;
+    let proofPath = '';
+    if (designContext && !input.readOnly) {
+      try { proofPath = this.proofs?.open(row) ?? ''; }
+      catch { this.store.appendOutput(row.id, '\n[Screenshot-Ablage nicht verfügbar.]\n'); }
+    }
     try {
       const options = {
         cwd: worktree?.cwd ?? project.path,
-        env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...teamEnv, TERM: 'xterm-256color' } as Record<string, string>,
+        env: { ...process.env, BRANCHLOOM_DESIGN_SCREENSHOT: proofPath, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...teamEnv, TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,
         name: 'xterm-256color',
       };
@@ -431,6 +442,7 @@ export class SessionRunner {
       this.browserBridge?.revoke(row.id);
       this.teamBridge?.revoke(row.id);
       this.readAndClearFinalMessage(row.id);
+      this.proofs?.finish(row.id, false);
       const failed = this.store.finishSession(row.id, 'failed', null);
       this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: String(error), state: failed.state });
       // Only this synchronous spawn path proves that no PTY was returned.
@@ -443,6 +455,7 @@ export class SessionRunner {
     const sources: RunSource[] = input.prompt === undefined ? ['card-text'] : input.prompt.trim() ? ['manual-prompt'] : [];
     if (prompt && planningContext) sources.push('saved-card-plan');
     if (prompt && wireframeContext) sources.push('approved-wireframe');
+    if (prompt && designContext) sources.push('approved-design');
     if (prompt && apiContractContext) sources.push('api-contract');
     if (prompt && componentContext) sources.push('component-reference');
     if (memory) sources.push('card-memory');
@@ -634,6 +647,8 @@ export class SessionRunner {
         recordProcessExited(this.store, row.id, Number.isInteger(exitCode) ? exitCode : null);
         finished = current.state === 'running'
           ? this.store.finishSession(row.id, exitCode === 0 ? 'exited' : 'failed', exitCode) : null;
+        try { this.proofs?.finish(row.id, finished?.state === 'exited'); }
+        catch { this.store.appendOutput(row.id, '\n[Kein Screenshot gespeichert.]\n'); }
         if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
           data: `Agent exited (${exitCode})`, state: finished.state });
       } catch (error) {
@@ -708,6 +723,7 @@ export class SessionRunner {
       this.pendingCaptureForSession.set(sessionId, this.beginCheckoutCapture(this.sessionCheckoutKeys.get(sessionId)
         ?? this.checkoutKey(session.worktreePath ?? this.store.project(session.projectId).path)));
     this.store.finishSession(sessionId, 'stopped', null);
+    this.proofs?.finish(sessionId, false);
     this.metadataBridge?.revoke(sessionId);
     this.browserBridge?.revoke(sessionId);
     this.teamBridge?.revoke(sessionId);
@@ -733,6 +749,7 @@ export class SessionRunner {
       this.browserBridge?.revoke(sessionId);
       this.teamBridge?.revoke(sessionId);
       this.stopAwaitingExit.delete(sessionId);
+      this.proofs?.finish(sessionId, false);
       // Closing the app is not an explicit user stop of this card. The child
       // may already have made a change, so require review after the next start.
       try { this.store.interruptSessionOnShutdown(sessionId); }

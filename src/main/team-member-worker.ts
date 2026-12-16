@@ -17,6 +17,7 @@ import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-
 import { TeamRemoteAccessDeniedError } from './team-remote-client';
 import type { PendingTeamMemberReport, TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import type { TeamMemberRun } from './team-workspace';
+import type { DesignProofCollector } from './design-proofs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{40,64}$/i;
@@ -58,6 +59,7 @@ export interface MemberFollow {
 }
 
 export interface TeamMemberWorkerInput {
+  designProofCollector?: DesignProofCollector;
   follow?: MemberFollow;
   correction?: MemberCorrection;
   remote: TeamMemberRunRemote;
@@ -124,6 +126,7 @@ function confirmedRun(run: TeamMemberRun, input: TeamMemberWorkerInput): void {
     run.cardRevision !== input.expectedRevision || !HASH.test(run.baseCommit) ||
     typeof run.cardTitle !== 'string' || !run.cardTitle.trim() || run.cardTitle.length > 200 ||
     typeof run.cardBrief !== 'string' || run.cardBrief.length > 30_000 ||
+    (run.designProofRevision !== undefined && (!Number.isSafeInteger(run.designProofRevision) || run.designProofRevision < 1)) ||
     (run.cardPlanningContext !== undefined &&
       (typeof run.cardPlanningContext !== 'string' || run.cardPlanningContext.length > 500))) {
     throw new Error('Coordinator returned an invalid member run.');
@@ -149,6 +152,7 @@ function stopLocalProcessTree(pid: number): Promise<void> {
 }
 
 export function runLocalMemberProcess(input: { executable: string; args: string[]; cwd: string;
+  designProofPath?: string;
   teamEnvironment?: typeof NO_TEAM_AGENT_ACCESS;
   onUsage?: (usage: CodexTokenUsage | null) => void;
   codexJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
@@ -156,6 +160,7 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   return new Promise((resolveResult, reject) => {
     if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...NO_TEAM_AGENT_ACCESS, ...input.teamEnvironment,
+      BRANCHLOOM_DESIGN_SCREENSHOT: input.designProofPath ?? '',
       BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
       BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '',
       BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '' };
@@ -316,12 +321,13 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     }
     if (response.run.actorId !== run.actorId || response.run.baseCommit !== run.baseCommit ||
       response.run.cardTitle !== run.cardTitle || response.run.cardBrief !== run.cardBrief ||
+      response.run.designProofRevision !== run.designProofRevision ||
       (response.run.cardPlanningContext ?? '') !== planningContext) {
       throw new Error('Member run changed between reservation and claim. Inspect it before starting another process.');
     }
     claimed = true;
     let startError: string | undefined;
-    let processResult: number | null;
+    let processResult: number | null = null;
     let runningReport: Promise<void> | null = null;
     let heartbeat: NodeJS.Timeout | null = null;
     let launchGroup: import('../shared/team-coordination').TeamCoordinationGroup | undefined;
@@ -371,6 +377,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }).finally(() => { runningReport = null; });
     };
     const revoke = () => bridge?.revoke(run.id);
+    let designProofPath: string | undefined;
     try {
       let teamEnvironment: typeof NO_TEAM_AGENT_ACCESS | undefined;
       let args = unlinkedArgs;
@@ -423,7 +430,15 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           localSignal.throwIfAborted();
         }
         if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
+        if (args && !startError && run.designProofRevision && !localSignal.aborted) {
+          try {
+            designProofPath = input.designProofCollector?.create({ id: run.id, projectId: run.projectId, cardId: run.cardId,
+              cardTitle: run.cardTitle, revision: run.designProofRevision,
+              team: { workspaceId: run.workspaceId, memberId: run.actorId } });
+          } catch { emit('state', 'Lokale Screenshot-Ablage nicht verfügbar.'); }
+        }
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
+          designProofPath,
           codexJson: agent?.kind === 'codex', onEvent: (event) => emit(event.type, event.data), signal: localSignal,
           onUsage: usage => input.onUsage?.(run, usage, context), onSpawn: () => {
             try { input.onUsage?.(run, null, context); } catch { /* Telemetry is optional. */ }
@@ -443,6 +458,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       processResult = null;
     } finally {
       revoke();
+      if (designProofPath) {
+        try { input.designProofCollector?.finish(run.id, processResult === 0 && !localSignal.aborted && !reportRejected); }
+        catch { emit('state', 'Kein Screenshot gespeichert.'); }
+      }
       localSignal.removeEventListener('abort', revoke);
       childAlive = false;
       if (heartbeat) clearInterval(heartbeat);

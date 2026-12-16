@@ -40,10 +40,17 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
       source: cards.length && !head ? cards.slice(0, 2).join(', ') + (cards.length > 2 ? ` und ${cards.length - 2} weitere` : '') : commit.hash.slice(0, 8),
       authorName: commit.authorName, commitHash: commit.hash };
   });
-  result.pushReceipts?.forEach((push, index) => entries.push({
-    id: 'push:' + index + ':' + push.hash, kind: 'push', at: push.pushedAt,
-    title: 'Push auf ' + push.targetRef, detail: 'Zielstand ' + push.hash.slice(0, 7), source: 'Lokales Git-Reflog', push,
-  }));
+  result.pushReceipts?.forEach((push, index) => {
+    const update = push.mainUpdate;
+    const run = update?.pushedBy;
+    const overview = update?.commits[0]?.subject;
+    const count = update && update.commits.length > 1 ? ' · +' + (update.commits.length - 1) : '';
+    entries.push({
+      id: 'push:' + index + ':' + push.hash, kind: 'push', at: push.pushedAt,
+      title: 'Push auf ' + push.targetRef, detail: overview ? overview + count : 'Zielstand ' + push.hash.slice(0, 7),
+      source: 'Lokales Git-Reflog', push, ...(run && { cardId: run.cardId }),
+    });
+  });
   for (const qa of result.qaObservations) entries.push({
     id: `qa:${qa.id}`, kind: 'qa', at: qa.endedAt, title: qa.cardTitle,
     detail: qa.status === 'passed' ? 'Lokale Browser-QA bestanden' : qa.status === 'failed' ? 'Lokale Browser-QA mit Fehlern' : 'Lokale Browser-QA mit Prüffehler',

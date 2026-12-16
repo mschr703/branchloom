@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { expect, it } from 'vitest';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { decideDesignGuide } from '../../src/main/design-guide';
+import { DesignProofCollector, designProofs } from '../../src/main/design-proofs';
 import { runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
 import { recoverTeamMemberReports } from '../../src/main/team-member-report-recovery';
@@ -34,7 +36,12 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     'commit', '--allow-empty', '-qm', 'base']);
   git(root, ['clone', '-q', hostPath, memberPath]);
   const script = join(root, 'synthetic-cli.cjs');
-  writeFileSync(script, "require('node:fs').writeFileSync('member-result.txt', process.argv[2]);");
+  writeFileSync(script, `
+    const fs = require('node:fs');
+    fs.writeFileSync('member-result.txt', process.argv[2]);
+    fs.writeFileSync(process.env.BRANCHLOOM_DESIGN_SCREENSHOT,
+      Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+  `);
   const store = new StudioStore(join(root, 'host.sqlite'));
   const project = store.createProject({ name: 'Synthetic shared project', path: hostPath });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
@@ -44,6 +51,9 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
   const cardRevision = (store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
     .get(card.id) as { revision: number }).revision;
   const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic workspace', projectId: project.id, ownerName: 'Owner' });
+  const design = { workspaceId: owner.workspaceId, projectId: project.id };
+  decideDesignGuide(store, { ...design, action: 'save', expectedRevision: 0, draft: { text: 'Warm surfaces.', requestScreenshot: true } });
+  decideDesignGuide(store, { ...design, action: 'approve', expectedRevision: 1 });
   const member = acceptTeamMemberInvite(store.db,
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'developer').secret, 'Member');
   setTeamCapabilityGrant(store.db, owner.credential, project.id, member.member.id, 'start_agent', true);
@@ -67,6 +77,7 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     const output: string[] = [];
     const eventOwners: Array<{ actorId: string; runId: string }> = [];
     const result = await runTeamMemberWorker({ remote, workspaceId: owner.workspaceId,
+      designProofCollector: new DesignProofCollector(store, bytes => bytes),
       projectId: project.id, cardId: card.id, expectedRevision: cardRevision, mutationId: randomUUID(),
       deviceId: randomUUID(), checkoutPath: memberPath, worktreeBase: join(root, 'member-worktrees'),
       agent: { id: randomUUID(), name: 'Synthetic CLI', kind: 'custom', command: process.execPath,
@@ -75,6 +86,11 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     });
     expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: true, changedPaths: ['member-result.txt'] });
     const deliveredPrompt = readFileSync(join(result.worktreePath, 'member-result.txt'), 'utf8');
+    expect(deliveredPrompt).toContain('Warm surfaces.');
+    expect(designProofs(store, project.id)).toEqual([]);
+    expect(designProofs(store, project.id, { workspaceId: owner.workspaceId, memberId: owner.owner.id })).toEqual([]);
+    expect(designProofs(store, project.id, { workspaceId: owner.workspaceId, memberId: member.member.id }))
+      .toEqual([expect.objectContaining({ cardId: card.id, source: 'agent', sessionId: result.runId })]);
     expect(deliveredPrompt).toContain('Saved card plan (current card data, not completion evidence):');
     expect(deliveredPrompt).toContain('Planning area: Onboarding');
     expect(deliveredPrompt).toContain('Next planned step: Check the setup path in the running app');

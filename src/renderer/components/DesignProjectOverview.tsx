@@ -75,7 +75,7 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
   const refreshing = loading || captureLoading || selectionLoading;
   return <div className="design-overview">
     <header className="design-overview-header">
-      <p>Ein Agentenlauf allein erzeugt hier keine Entwürfe oder Screenshots.</p>
+      <p>Ein Agentenlauf allein belegt keine sichtbare Änderung. Im Designagenten kannst du Screenshots anfordern.</p>
       <button type="button" className="text-button design-overview-refresh" disabled={refreshing} onClick={onRefresh}>
         <RefreshCw size={15} aria-hidden="true" />{refreshing ? 'Lädt…' : 'Aktualisieren'}
       </button>

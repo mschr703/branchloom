@@ -6,6 +6,7 @@ import type { ProjectSnapshot, Session, SessionRawLog } from '../../shared/types
 import { activityGroups, activityItems, formatDuration, sessionDuration, sessionStatus,
   type ActivityItem, type ActivityKindFilter, type ActivityStatusFilter } from '../activity-data';
 import { readableSessionOutput, serializeSessionTranscript, sessionTranscriptFileName, usesTerminalScreen } from '../activity-transcript';
+import { usageStart, type UsagePeriod } from '../usage-data';
 import { UsagePanel } from './UsagePanel';
 import { SessionTerminal } from './SessionTerminal';
 import '../activity.css';
@@ -128,6 +129,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const [section, setSection] = useState<'activity' | 'usage'>('activity');
   const [kind, setKind] = useState<ActivityKindFilter>('all');
   const [status, setStatus] = useState<ActivityStatusFilter>('all');
+  const [agentFilter, setAgentFilter] = useState<{ id: string; period: UsagePeriod } | null>(null);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(100);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
@@ -148,7 +150,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   const activitySearch = useRef<HTMLInputElement | null>(null);
   const selectedInSnapshot = Boolean(selectedSessionId && snapshot.sessions.some((item) => item.id === selectedSessionId));
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
-  useEffect(() => { setSelectedSessionId(null); setExternalSession(null); setTerminalSnapshot(null); transcriptOpener.current = null; }, [snapshot.project.id]);
+  useEffect(() => { setAgentFilter(null); setSelectedSessionId(null); setExternalSession(null); setTerminalSnapshot(null); transcriptOpener.current = null; }, [snapshot.project.id]);
   useEffect(() => { setTranscriptMode('readable'); setRawRequestTarget(null); setRawLog(null); setRawLoading(false); setRawError(''); }, [snapshot.project.id, selectedSessionId]);
   useEffect(() => {
     if (openSession) {
@@ -213,13 +215,23 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
 
   const rows = useMemo(() => section === 'activity' ? activityItems(snapshot, now, kind) : [], [section, snapshot, now, kind]);
   const search = query.trim().toLocaleLowerCase('de-DE');
-  const matches = useMemo(() => rows.filter((item) => activityMatches(item, search)), [rows, search]);
+  const profile = agentFilter && snapshot.agents.find((agent) => agent.id === agentFilter.id);
+  const matches = useMemo(() => {
+    const since = agentFilter ? usageStart(now, agentFilter.period).getTime() : 0;
+    return rows.filter((item) => {
+      if (agentFilter) {
+        const started = Date.parse(item.timestamp);
+        if (item.agentId !== agentFilter.id || !Number.isFinite(started) || started < since || started > now) return false;
+      }
+      return activityMatches(item, search);
+    });
+  }, [rows, agentFilter, now, search]);
   const filtered = status === 'all' ? matches : matches.filter((item) => item.status === status);
   const groups = activityGroups(filtered.slice(0, limit), now);
   const counts: Record<ActivityStatusFilter, number> = { all: matches.length, running: 0, attention: 0, finished: 0, stopped: 0, paused: 0, idle: 0 };
   for (const item of matches) counts[item.status]++;
-  const filtering = Boolean(search || kind !== 'all' || status !== 'all');
-  useEffect(() => { setLimit(100); }, [search, kind, status, snapshot.project.id]);
+  const filtering = Boolean(agentFilter || search || kind !== 'all' || status !== 'all');
+  useEffect(() => { setLimit(100); }, [search, kind, status, agentFilter, snapshot.project.id]);
   const selectedSession = snapshot.sessions.find((item) => item.id === selectedSessionId) ?? (externalSession?.id === selectedSessionId ? externalSession : null);
   const terminalScreen = Boolean(selectedSession && usesTerminalScreen(selectedSession.output));
   const terminalCopyReady = Boolean(selectedSession && terminalSnapshot?.sessionId === selectedSession.id && terminalSnapshot.text.trim());
@@ -240,7 +252,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
     return () => { active = false; };
   }, [transcriptMode, selectedSession?.id, selectedSession?.cardId, snapshot.project.id, rawEligible, rawRequest, rawRequestTarget, selectedRawTarget]);
   function resetFilters() {
-    setQuery(''); setKind('all'); setStatus('all');
+    setAgentFilter(null); setQuery(''); setKind('all'); setStatus('all');
     activitySearch.current?.focus();
   }
 
@@ -296,16 +308,25 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
           <input type="search" ref={activitySearch} value={query} onChange={(event) => setQuery(event.target.value)}
             placeholder="Aufgabe, #ID oder Agent" aria-label="Aktivität durchsuchen" />
         </label>
-        <select aria-label="Art der Aktivität" value={kind} onChange={(event) => setKind(event.target.value as ActivityKindFilter)}>
+        <select aria-label="Art der Aktivität" value={kind} onChange={(event) => { setAgentFilter(null); setKind(event.target.value as ActivityKindFilter); }}>
           <option value="all">Alle Aktivitäten</option><option value="session">Agentenläufe</option>
           <option value="workflow">Workflows</option><option value="card">Letzter Lauf je Karte</option>
         </select>
       </div> : null}
     </div>
     {section === 'usage' ? <UsagePanel snapshot={snapshot} now={now}
-      onShowAgent={(name) => { setKind('session'); setStatus('all'); setQuery(name); setSection('activity'); }}
+      initialPeriod={agentFilter?.period}
+      onShowAgent={(id, period) => {
+        setKind('session'); setStatus('all'); setQuery(''); setAgentFilter({ id, period }); setSection('activity');
+      }}
       onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} /> : <div className="activity-browser">
       <div className="activity-status-filters" role="group" aria-label="Nach Status filtern">
+        {agentFilter && <button className="activity-agent-filter" type="button" autoFocus
+          onClick={() => { setAgentFilter(null); activitySearch.current?.focus(); }}>
+          <span className="sr-only">Filter entfernen </span>
+          {profile ? <AgentIdentity agent={profile} /> : 'Entfernter Agent'}
+          <span>{agentFilter.period} Tage</span><X size={14} aria-hidden="true" />
+        </button>}
         {(Object.keys(statusNames) as ActivityStatusFilter[]).map((value) =>
           value === 'all' || value === status || counts[value] ? <button key={value} type="button"
             aria-pressed={status === value} data-status={value} onClick={() => setStatus(value)}>

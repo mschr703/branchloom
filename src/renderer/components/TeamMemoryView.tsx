@@ -134,7 +134,7 @@ function TeamMemoryProject({ workspaceId, projectId, onOpenCard, onEditing, regi
     <div className="team-memory-intro">
       <p>{cards.length === 1 && !board?.truncated && !active?.coordination
         ? 'Lege im Board eine zweite Karte an, um beide über eine Absprache zu verbinden.'
-        : 'Verbundene Karten teilen ihre Absprache und die Rückfragen der Agenten.'} Persönliche Notizen bleiben lokal.</p>
+        : 'Wähle eine Teamkarte für gemeinsame Absprachen und Rückfragen.'} Persönliche Notizen bleiben lokal.</p>
       <button type="button" className="icon-button" aria-label="Team-Memory aktualisieren" onClick={reload}>
         <RefreshCw size={15} aria-hidden="true" />
       </button>

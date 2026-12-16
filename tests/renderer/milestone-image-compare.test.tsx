@@ -13,10 +13,10 @@ const item = (id: string, overrides: Partial<ProjectMilestone> = {}): ProjectMil
 describe('milestone image comparison', () => {
   it('shows the number of available images and requires explicit selection', () => {
     const empty = renderToStaticMarkup(createElement(MilestoneImageCompare, { projectId: 'project', milestones: [] }));
-    expect(empty).toContain('Bisher verfügbar: 0');
+    expect(empty).toContain('Bisher verfügbar · 0');
     expect(empty).not.toContain('<img');
     const one = renderToStaticMarkup(createElement(MilestoneImageCompare, { projectId: 'project', milestones: [item('a'), item('other', { projectId: 'other' })] }));
-    expect(one).toContain('Bisher verfügbar: 1');
+    expect(one).toContain('Bisher verfügbar · 1');
     const two = renderToStaticMarkup(createElement(MilestoneImageCompare, { projectId: 'project', milestones: [item('a'), item('b'), item('c', { previewAvailable: false })] }));
     expect(two).toContain('Vorher');
     expect(two).toContain('Nachher');

@@ -102,7 +102,7 @@ it('guards the manager seen by a member before execution and replays saved answe
     const settings = { credential: f.owner.credential, agentId: f.agent.id, model: null,
       effort: null, initiative: 'attentive' as const, memberQuestionsEnabled: true };
     saveTeamManagerSettings(f.store, { ...settings, expectedRevision: 1 });
-    const input = { workspaceId: f.owner.workspaceId, projectId: f.project.id, sourceMessageId: f.first.id,
+    const input = { workspaceId: f.owner.workspaceId, expectedMemberId: f.member.member.id, projectId: f.project.id, sourceMessageId: f.first.id,
       mutationId: randomUUID(), question: 'What next?', expectedManagerId: f.agent.id, expectedManagerRevision: 2 };
     for (const invalid of [{ expectedManagerRevision: undefined }, { expectedManagerId: undefined },
       { expectedManagerRevision: -1 }, { expectedManagerId: 'invalid' }, { expectedManagerRevision: 1.5 }]) {
@@ -600,17 +600,17 @@ it('serves a persisted reply through the authenticated coordinator to a second m
       const ownerClient = new TeamRemoteClient(ownerConnections, new TeamJoinAttemptStore(f.root, secure));
       const memberClient = new TeamRemoteClient(memberConnections, new TeamJoinAttemptStore(memberRoot, secure));
       const mutationId = randomUUID();
-      const result = await ownerClient.requestTeamManagerReply({ workspaceId: f.owner.workspaceId,
+      const result = await ownerClient.requestTeamManagerReply({ workspaceId: f.owner.workspaceId, expectedMemberId: f.owner.owner.id,
         projectId: f.project.id, sourceMessageId: f.second.id, question: 'What next?', mutationId });
       expect(result.reply.body).toBe('First agree on the card scope.');
-      expect(await memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId,
+      expect(await memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId, expectedMemberId: f.member.member.id,
         projectId: f.project.id, topicCardId: null })).toEqual([result.reply]);
       for (let index = 0; index < 101; index++) postTeamProjectMessage(f.store, {
         credential: f.owner.credential, projectId: f.project.id, mutationId: randomUUID(),
         body: `Later synthetic team message ${index}` });
       expect(listTeamProjectMessages(f.store, { credential: f.member.credential,
         projectId: f.project.id, topicCardId: null }).some((message) => message.id === f.second.id)).toBe(false);
-      const sourceInput = { workspaceId: f.owner.workspaceId, projectId: f.project.id,
+      const sourceInput = { workspaceId: f.owner.workspaceId, expectedMemberId: f.member.member.id, projectId: f.project.id,
         replyId: result.reply.id, messageId: f.second.id, topicCardId: null };
       const source = await memberClient.teamManagerReplySource(sourceInput);
       expect(source).toMatchObject({ replyId: result.reply.id,
@@ -628,10 +628,10 @@ it('serves a persisted reply through the authenticated coordinator to a second m
         .toThrow('unrelated');
       vi.spyOn(memberClient as unknown as { authenticated: (...args: unknown[]) => Promise<unknown> },
         'authenticated').mockResolvedValueOnce({ replies: [{ ...result.reply, topicCardId: randomUUID() }] });
-      await expect(memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId,
+      await expect(memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId, expectedMemberId: f.member.member.id,
         projectId: f.project.id, topicCardId: null }))
         .rejects.toThrow('Coordinator returned a manager reply for another topic.');
-      expect(await ownerClient.requestTeamManagerReply({ workspaceId: f.owner.workspaceId,
+      expect(await ownerClient.requestTeamManagerReply({ workspaceId: f.owner.workspaceId, expectedMemberId: f.owner.owner.id,
         projectId: f.project.id, sourceMessageId: f.second.id, question: 'What next?', mutationId }))
         .toMatchObject({ repeated: true, reply: result.reply });
       setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'none');

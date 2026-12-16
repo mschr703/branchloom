@@ -45,7 +45,7 @@ it('shares one persistent project discussion with idempotent posts and current p
   const observer = client(viewer.credential, viewer.member.id);
   try {
     base = await host.start();
-    const input = { workspaceId: owner.workspaceId, projectId: project.id, mutationId: randomUUID(),
+    const input = { workspaceId: owner.workspaceId, expectedMemberId: editor.member.id, projectId: project.id, mutationId: randomUUID(),
       body: '  We should review the deployment path together.  ' };
     const first = await author.postProjectMessage(input);
     expect(first.repeated).toBe(false);
@@ -54,27 +54,27 @@ it('shares one persistent project discussion with idempotent posts and current p
     const repeated = await author.postProjectMessage(input);
     expect(repeated).toEqual({ message: first.message, repeated: true });
     await expect(author.postProjectMessage({ ...input, body: 'Different text' })).rejects.toThrow('changed');
-    await author.discardProjectMessage({ workspaceId: owner.workspaceId, projectId: project.id,
+    await author.discardProjectMessage({ workspaceId: owner.workspaceId, expectedMemberId: editor.member.id, projectId: project.id,
       mutationId: input.mutationId });
-    await expect(admin.postProjectMessage(input)).rejects.toThrow('changed');
+    await expect(admin.postProjectMessage({ ...input, expectedMemberId: owner.owner.id })).rejects.toThrow('changed');
     await expect(author.postProjectMessage({ ...input, projectId: second.id })).rejects.toThrow('changed');
-    await author.discardProjectMessage({ workspaceId: owner.workspaceId, projectId: second.id,
+    await author.discardProjectMessage({ workspaceId: owner.workspaceId, expectedMemberId: editor.member.id, projectId: second.id,
       mutationId: input.mutationId });
-    expect(await author.listProjectMessages({ workspaceId: owner.workspaceId, projectId: second.id })).toEqual([]);
-    expect(await observer.listProjectMessages({ workspaceId: owner.workspaceId, projectId: project.id }))
+    expect(await author.listProjectMessages({ workspaceId: owner.workspaceId, expectedMemberId: editor.member.id, projectId: second.id })).toEqual([]);
+    expect(await observer.listProjectMessages({ workspaceId: owner.workspaceId, expectedMemberId: viewer.member.id, projectId: project.id }))
       .toEqual([first.message]);
-    await expect(observer.postProjectMessage({ ...input, mutationId: randomUUID() })).rejects.toThrow('not permitted');
+    await expect(observer.postProjectMessage({ ...input, expectedMemberId: viewer.member.id, mutationId: randomUUID() })).rejects.toThrow('not permitted');
 
     await host.close();
     host = new TeamCoordinatorHttp(store);
     base = await host.start();
-    expect(await author.listProjectMessages({ workspaceId: owner.workspaceId, projectId: project.id }))
+    expect(await author.listProjectMessages({ workspaceId: owner.workspaceId, expectedMemberId: editor.member.id, projectId: project.id }))
       .toEqual([first.message]);
     revokeTeamMember(store.db, owner.credential, editor.member.id);
-    await expect(author.listProjectMessages({ workspaceId: owner.workspaceId, projectId: project.id }))
+    await expect(author.listProjectMessages({ workspaceId: owner.workspaceId, expectedMemberId: editor.member.id, projectId: project.id }))
       .rejects.toThrow('revoked');
     await expect(author.postProjectMessage({ ...input, mutationId: randomUUID() })).rejects.toThrow('revoked');
-    expect(await observer.listProjectMessages({ workspaceId: owner.workspaceId, projectId: project.id }))
+    expect(await observer.listProjectMessages({ workspaceId: owner.workspaceId, expectedMemberId: viewer.member.id, projectId: project.id }))
       .toEqual([first.message]);
   } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });
@@ -119,7 +119,7 @@ it('keeps card topics separate, rejects foreign cards, and preserves topic in th
     const client = new TeamRemoteClient({ get: async () => ({ coordinatorUrl: base,
       credential: owner.credential, memberId: owner.owner.id }) } as unknown as TeamConnectionStore,
     {} as TeamJoinAttemptStore, fetch, undefined, undefined, undefined, outbox);
-    const scope = { workspaceId: owner.workspaceId, projectId: project.id };
+    const scope = { workspaceId: owner.workspaceId, projectId: project.id, expectedMemberId: owner.owner.id };
     const general = await client.postProjectMessage({ ...scope, mutationId: randomUUID(), body: 'General note' });
     const mutationId = randomUUID();
     const cardMessage = await client.postProjectMessage({ ...scope, mutationId, body: 'Card note', topicCardId: card.id });
@@ -186,8 +186,8 @@ it('does not send a queued message under a switched account or accept an unrelat
   const request = vi.fn(async () => new Response('{}', { status: 200 }));
   const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, request as typeof fetch,
     undefined, undefined, undefined, new TeamProjectMessageOutboxStore(root, secure));
-  await expect(client.postProjectMessage({ workspaceId, projectId, mutationId, body: 'Review together' }))
-    .rejects.toThrow('Team account changed');
+  await expect(client.postProjectMessage({ workspaceId, projectId, expectedMemberId: firstMember, mutationId, body: 'Review together' }))
+    .rejects.toMatchObject({ status: 403 });
   expect(request).not.toHaveBeenCalled();
 
   const stable = { get: async () => ({ coordinatorUrl: 'http://127.0.0.1:12345',
@@ -198,7 +198,7 @@ it('does not send a queued message under a switched account or accept an unrelat
   } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
   const guarded = new TeamRemoteClient(stable, {} as TeamJoinAttemptStore, falseReceipt as typeof fetch,
     undefined, undefined, undefined, new TeamProjectMessageOutboxStore(root, secure));
-  await expect(guarded.postProjectMessage({ workspaceId, projectId, mutationId, body: 'Review together' }))
+  await expect(guarded.postProjectMessage({ workspaceId, projectId, expectedMemberId: firstMember, mutationId, body: 'Review together' }))
     .rejects.toThrow('unrelated team project message');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

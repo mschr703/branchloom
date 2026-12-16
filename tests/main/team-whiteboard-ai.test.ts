@@ -169,7 +169,7 @@ describe('authenticated team Whiteboard AI plan discussion', () => {
     expect(current.postProjectMessage).not.toHaveBeenCalled();
     const sent = await shareTeamWhiteboardAiDraft(current.remote, { reply, mutationId, body: 'Build, then check.' });
     expect(sent.message.authorId).toBe(reply.memberId);
-    expect(current.postProjectMessage).toHaveBeenCalledWith({ workspaceId, projectId, mutationId,
+    expect(current.postProjectMessage).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: reply.memberId, mutationId,
       body: TEAM_WHITEBOARD_AI_MESSAGE_PREFIX + 'Build, then check.' });
   });
 

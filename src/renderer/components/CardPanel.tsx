@@ -1,6 +1,6 @@
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Bot, CircleStop, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, X } from 'lucide-react';
+import { Archive, Bot, CircleStop, MessageCircle, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
 import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
@@ -57,6 +57,8 @@ const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => 
 
 interface Props {
   focusDisclosureReview?: { id: string; token: number } | null;
+  onOpenPrivateChat?: (cardId: string) => void;
+  onOpenTeamChat?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
   coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
   onTeamCardChanged?: () => Promise<void>;
@@ -73,7 +75,7 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
   return minutes >= 15 ? minutes : null;
 }
 
-export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const [title, setTitle] = useState(card.title);
   const [host, setHost] = useState<{ cardId: string; workspaceId: string | null } | null>(null);
   const [teamRevision, setTeamRevision] = useState<{ cardId: string; revision: number | null } | null>(null);
@@ -441,6 +443,9 @@ export function CardPanel({ coordinationByCard, card, snapshot, mutate, onClose,
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
+          {!card.archivedAt && (onOpenTeamChat || onOpenPrivateChat) && <button className="text-button" type="button"
+            onClick={() => (onOpenTeamChat ?? onOpenPrivateChat)?.(card.id)}><MessageCircle size={15} aria-hidden="true" />
+            {onOpenTeamChat ? 'Im Team besprechen' : 'Privat besprechen'}</button>}
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
             focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}

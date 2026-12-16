@@ -123,7 +123,7 @@ describe('team run notices', () => {
       expect(source).toBeTruthy();
       await act(async () => { source!.click(); });
       expect(open).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: cardId, runId });
-      expect(window.studio.teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, cardId, runId,
+      expect(window.studio.teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId, runId,
         beforeSequence: 4 });
       expect(host.querySelector('.notification-count')).toBeNull();
     } finally {

@@ -221,8 +221,28 @@ it('blocks content that is private, ambiguous or incomplete before the model see
   board.cards[0]!.id = board.cards[1]!.id;
   await expect(preview()).rejects.toThrow(errors.changed);
   board.cards = [];
+  board.truncated = true;
   await expect(preview()).rejects.toThrow(errors.empty);
   expect(run).not.toHaveBeenCalled();
+});
+
+it('allows a private planning question without inventing cards and invalidates it when the first card arrives', async () => {
+  const { enable, preview, scope, board, run } = fixture();
+  await enable();
+  const original = board.cards;
+  board.cards = [];
+  const question = 'Wie plane ich eine Übersicht für mein Spiel?';
+  const empty = await preview(question);
+  expect(empty).toMatchObject({ question, cards: [], truncated: false });
+  expect(run).not.toHaveBeenCalled();
+  run.mockResolvedValueOnce({ answer: 'Die ersten Schritte betreffen die Planung.', references: [], proposals: [] });
+  const result = await service.start({ ...scope, question, confirmed: true, approval: empty.approval });
+  expect(result).toMatchObject({ references: [], proposals: [] });
+  expect(run.mock.calls[0]![0]).toMatchObject({ question, cards: [] });
+  const again = await preview(question);
+  board.cards = original;
+  await expect(service.start({ ...scope, question, confirmed: true, approval: again.approval })).rejects.toThrow(errors.changed);
+  expect(run).toHaveBeenCalledTimes(1);
 });
 
 it('bounds preview data by number, length and UTF-8 bytes and propagates remote truncation', async () => {

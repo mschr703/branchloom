@@ -1,6 +1,7 @@
+import { graphWheel } from '../graph-wheel';
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
+import { Controls, Position, ReactFlow, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Search } from 'lucide-react';
 import { agentCaption } from '../agent-caption';
 import { AgentCaption } from './AgentCaption';
@@ -73,7 +74,7 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
     for (const [runIndex, session] of group.sessions.entries()) {
       const runId = `conversation:${session.id}`;
       const agent = agentsById.get(session.agentId);
-      nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: { label: nodeLabel('conversation', agent?.name ?? 'Agent', new Date(session.endedAt ?? session.startedAt).toLocaleDateString('de-DE'), agent) },
+      nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: { label: nodeLabel('conversation', agent?.name ?? 'Agent', new Date(session.endedAt ?? session.startedAt).toLocaleDateString('de-DE'), arrangement === 'structure' ? agent : undefined) },
         type: 'default', draggable: false, className: `knowledge-map-node conversation${selectedId === runId ? ' selected' : ''}` });
       edges.push({ id: `${taskId}-${runId}`, source: taskId, target: runId, type: 'smoothstep', className: 'knowledge-map-link' });
       const note = noteByRun.get(session.id);
@@ -144,7 +145,7 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
       node.position = positions.get(node.id) ?? node.position;
       node.className = `${node.className ?? ''} network`;
     }
-    for (const edge of edges) edge.type = 'default';
+    for (const edge of edges) edge.type = 'straight';
   }
   return { nodes, edges, shownCodeFiles };
 }
@@ -257,7 +258,24 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
     const targetX = neighborhood.positions.get(edge.target)?.x ?? 0;
     return sourceX <= targetX ? { ...edge, type: 'straight' } : { ...edge, source: edge.target, target: edge.source, type: 'straight' };
   }) : allEdges;
-  const layoutKey = `${snapshot.project.id}:${map.page}:${layer}:${arrangement}:${networkScope}:${focusDepth}:${focusRoot}:${fileQuery}:${viewportWidth <= 860 ? 'narrow' : 'wide'}:${nodes.map((node) => node.id).join('|')}`;
+  const layoutKey = `${snapshot.project.id}:${map.page}:${layer}:${arrangement}:${networkScope}:${focusDepth}:${focusedNetwork ? focusRoot : ''}:${fileQuery}:${viewportWidth <= 860 ? 'narrow' : 'wide'}:${nodes.map((node) => node.id).join('|')}`;
+  const flow = useRef<ReactFlowInstance | null>(null);
+  const canvas = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const surface = canvas.current;
+    if (!surface) return;
+    const scroll = graphWheel(surface, (factor, pointer) => {
+      const api = flow.current;
+      if (!api) return;
+      const rect = surface.getBoundingClientRect();
+      const before = api.getViewport();
+      const zoom = Math.min(2.5, Math.max(.15, before.zoom / factor));
+      const x = pointer.x - rect.left;
+      const y = pointer.y - rect.top;
+      void api.setViewport({ zoom, x: x - (x - before.x) * zoom / before.zoom, y: y - (y - before.y) * zoom / before.zoom });
+    });
+    return scroll.dispose;
+  }, [layoutKey]);
   const narrowNetwork = arrangement === 'network' && viewportWidth <= 860;
   const initialViewport = narrowNetwork
     ? initialKnowledgeNetworkViewport(nodes.map((node) => ({ id: node.id, x: node.position.x, y: node.position.y,
@@ -339,7 +357,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
   }
 
   return <div className="knowledge-map-view">
-    <div className="knowledge-map-summary"><details><summary>Was zeigen die Linien?</summary><p>Wähle eine Quelle, um ihre direkten Verbindungen zu sehen. Linien belegen Kartenbezüge, Dateien im indexierten Git-Stand oder einen im Notizkopf genannten Lauf. Sie zeigen keine Themenähnlichkeit.</p></details><span>{map.totalCards} {map.totalCards === 1 ? 'Aufgabe' : 'Aufgaben'} · {map.totalSessions} {map.totalSessions === 1 ? 'Lauf' : 'Läufe'}{sessionNotes.links.length ? ` · ${sessionNotes.links.length} ${sessionNotes.links.length === 1 ? 'Laufnotiz' : 'Laufnotizen'}` : ''}{indexed?.gitRef ? ` · ${indexed.totalCodeFiles} ${indexed.totalCodeFiles === 1 ? 'indexierte Datei' : 'indexierte Dateien'}` : ''}</span></div>
+    <div className="knowledge-map-summary"><details><summary>Was zeigen die Linien?</summary><p>Klicke auf eine Quelle für Details. Ziehe die Fläche und zoome mit dem Mausrad. Linien belegen Kartenbezüge, Dateien im indexierten Git-Stand oder einen im Notizkopf genannten Lauf. Sie zeigen keine Themenähnlichkeit.</p></details><span>{map.totalCards} {map.totalCards === 1 ? 'Aufgabe' : 'Aufgaben'} · {map.totalSessions} {map.totalSessions === 1 ? 'Lauf' : 'Läufe'}{sessionNotes.links.length ? ` · ${sessionNotes.links.length} ${sessionNotes.links.length === 1 ? 'Laufnotiz' : 'Laufnotizen'}` : ''}{indexed?.gitRef ? ` · ${indexed.totalCodeFiles} ${indexed.totalCodeFiles === 1 ? 'indexierte Datei' : 'indexierte Dateien'}` : ''}</span></div>
     <div className="knowledge-map-toolbar"><div className="knowledge-map-layers" role="group" aria-label="Beziehungen filtern">
       <button type="button" aria-pressed={layer === 'all'} onClick={() => { setLayer('all'); setSelectedId(''); setSelectionHistory([]); }}>Alle</button>
       <button type="button" aria-pressed={layer === 'work'} onClick={() => { setLayer('work'); setSelectedId(''); setSelectionHistory([]); }}>Arbeit</button>
@@ -353,8 +371,9 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
     {revealMessage ? <p className="knowledge-map-source-status" role="status">{revealMessage}</p> : null}
     {reveal?.kind === 'commit' && !indexLoading && !allNodes.some((node) => node.id === `commit:${reveal.sourceId}`) ? <p className="knowledge-map-source-status" role="status">Dieser Git-Stand ist im aktuellen Graph-Ausschnitt nicht mehr vorhanden. Index bitte aktualisieren.</p> : null}
     {nodes.length ? <div className={`knowledge-map-layout ${arrangement}${focusedNetwork ? ' focus-view' : ''}`}>
-      <div className="knowledge-map-canvas" role="region" aria-label="Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen">
-        <ReactFlow key={layoutKey} nodes={nodes} edges={edges} defaultViewport={initialViewport} fitView={arrangement === 'structure' || (focusedNetwork && focusDepth === 1 && nodes.length <= 5 && viewportWidth > 860)} fitViewOptions={{ padding: .14, maxZoom: 1.1 }}
+      <div ref={canvas} className="knowledge-map-canvas" role="region" aria-label="Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen">
+        <ReactFlow key={layoutKey} nodes={nodes} edges={edges} defaultViewport={initialViewport} fitView={!focusedNetwork || (focusDepth === 1 && nodes.length <= 5)} fitViewOptions={{ padding: .14, maxZoom: 1.1 }}
+          onInit={(instance) => { flow.current = instance; }} minZoom={.15} maxZoom={2.5} zoomOnScroll={false} zoomOnDoubleClick={false}
           nodesDraggable={false} nodesConnectable={false} edgesFocusable={false}
           onNodeClick={(_, node) => inspectSource(node.id)} onNodeDoubleClick={(_, node) => {
             if (node.id.startsWith('task:')) onOpenCard?.(node.id.slice(5));
@@ -365,8 +384,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
               if (linkedCard) onOpenCard?.(linkedCard.id);
             }
           }}>
-          {!focusedNetwork ? <Background color="var(--border)" gap={28} size={1} /> : null}
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} orientation="horizontal" position="top-right" fitViewOptions={{ padding: .16, maxZoom: 1.15 }} />
         </ReactFlow>
       </div>
       <aside className="knowledge-map-inspector" aria-label="Beziehungsdetails">

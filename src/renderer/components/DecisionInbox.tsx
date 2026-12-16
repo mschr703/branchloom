@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentCaption } from './AgentCaption';
 import { ArrowRight, Inbox } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
@@ -14,6 +14,7 @@ import { notifyInboxChanged } from '../decision-navigation';
 import '../decision-inbox.css';
 
 interface Props {
+  teamReviews?: ReactNode;
   snapshot: ProjectSnapshot;
   onOpenWorkflow: (id: string) => void;
   onOpenQueue: () => void;
@@ -67,7 +68,7 @@ export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan,
   </section>;
 }
 
-export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest }: Props) {
+export function DecisionInbox({ snapshot, teamReviews, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest }: Props) {
   const [scope, setScope] = useState<'project' | 'all'>('project');
   const [category, setCategory] = useState<DecisionFilter>('all');
   const [query, setQuery] = useState('');
@@ -80,7 +81,9 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
   const [teamRequests, setTeamRequests] = useState<TeamPlanRequest[]>([]);
   const [teamWorkspaceId, setTeamWorkspaceId] = useState('');
   const [teamRequestError, setTeamRequestError] = useState('');
-  const teamRequestEnabled = Boolean(onOpenTeamPlanRequest);
+  // The embedded team view already lists these approvals. Only load a second, searchable
+  // projection when the local filter needs it or no full team view is available.
+  const teamRequestEnabled = Boolean(onOpenTeamPlanRequest && (!teamReviews || query.trim() || category === 'approval'));
   const teamFetchSequence = useRef(0);
   const reviewPolling = useRef(false);
   const activeProject = useRef(snapshot.project.id);
@@ -202,9 +205,17 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
   }
 
   return <div className="standard-page decision-page">
-    <div className="view-header"><div><h2>Offene Entscheidungen</h2><p>{scope === 'all' ? 'Gespeicherte offene Hinweise aller lokalen Projekte. Jede Quelle ist einem Projekt zugeordnet.' : 'Gespeicherte Pausen, unterbrochene Agentenläufe, Reviews, Gastfeedback und Browser-QA aus dem aktiven Projekt. Öffne die Quelle vor einer Entscheidung.'}</p></div></div>
-    {onOpenGlobalItem ? <div className="decision-scope" role="group" aria-label="Projektumfang"><button type="button" className="secondary-button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>Dieses Projekt</button><button type="button" className="secondary-button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>Alle Projekte</button></div> : null}
-    {scope === 'all' && onOpenGlobalItem ? <CrossProjectInbox onOpen={onOpenGlobalItem} onOpenTeamPlanRequest={onOpenTeamPlanRequest} /> : <>
+    <div className="view-header"><div><h2>Entscheidungen</h2>
+      {scope === 'all' && <p>Offene Hinweise aus allen lokalen Projekten.</p>}</div></div>
+    {onOpenGlobalItem ? <div className="decision-scope" role="group" aria-label="Projektumfang">
+      <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>Dieses Projekt</button>
+      <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>Alle Projekte</button>
+    </div> : null}
+    {scope === 'all' && onOpenGlobalItem && <CrossProjectInbox onOpen={onOpenGlobalItem}
+      onOpenTeamPlanRequest={onOpenTeamPlanRequest ? target => { setScope('project'); onOpenTeamPlanRequest(target); } : undefined} />}
+    <div hidden={scope === 'all' && Boolean(onOpenGlobalItem)}>
+    <AgentQuestions key={snapshot.project.id} projectId={snapshot.project.id} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
+    {teamReviews}
     {teamRequestError ? <p className="inline-error" role="alert">Team-Anträge konnten nicht geladen werden: {teamRequestError}</p> : null}
     {visibleTeamRequests.length ? <section className="decision-review-section" aria-label="Team-Planungsanträge">
       <h3>Team-Planungsanträge</h3><p>Ein Projekt-Admin prüft den gespeicherten Whiteboard-Entwurf vor einer neuen Karte. Ein Antrag allein startet keinen Agenten.</p>
@@ -213,13 +224,12 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
           <h4>{request.title}</h4><p>{request.description || 'Keine Beschreibung'}</p><p className="decision-context">Whiteboard-Box · Revision {request.sourceRevision}</p></div>
         <div className="decision-actions"><button type="button" className="secondary-button" onClick={() => onOpenTeamPlanRequest?.({ workspaceId: teamWorkspaceId, projectId: snapshot.project.id, requestId: request.id })}>Antrag prüfen <ArrowRight size={15} aria-hidden="true" /></button></div>
       </article>)}</div></section> : null}
-    <RequirementConflictsPanel projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={onOpenCard} />
-    <AgentQuestions projectId={snapshot.project.id} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
+
     {!reviews && !reviewError ? <p className="section-copy" role="status">Reviews und Feedback werden geladen…</p> : null}
     {reviewError ? <p className="inline-error" role="alert">Reviews und Feedback konnten nicht geladen werden: {reviewError}</p> : null}
     {reviewNotice ? <p className="inline-note" role="status">{reviewNotice}</p> : null}
     {reviewUpdateAvailable && scope === 'project' ? <p className="inline-note" role="status">Die ersten Inbox-Einträge haben sich geändert. <button type="button" className="decision-subaction" onClick={() => void reloadReviews()}>Liste aktualisieren</button></p> : null}
-    {!hasItems && reviews && !query.trim() ? <div className="decision-empty"><Inbox size={24} aria-hidden="true" /><h3>Keine weiteren Pausen oder Reviews</h3><p>Hier erscheinen pausierte Workflows, Team-Freigaben, angehaltene Warteschlangen, unterbrochene Agentenläufe, Review-Kommentare, Gastfeedback und fehlgeschlagene Browser-QA. Anforderungswidersprüche stehen darüber.</p></div>
+    {!hasItems && reviews && !query.trim() ? <div className="decision-empty"><Inbox size={18} aria-hidden="true" />Keine ausstehenden Reviews oder pausierten Abläufe.</div>
       : <>
         {items.length + (reviews?.items.length ?? 0) > 4 || category !== 'all' || query ? <div className="decision-controls">
           <label>Entscheidung suchen<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Workflow, Karte oder Grund" /></label>
@@ -231,7 +241,8 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
           : visible.length ? <div className="decision-list" aria-label="Offene Entscheidungen">{visible.map((item) => <article className="decision-item" key={item.id}>
             <div className="decision-item-body">
               <div className="decision-meta"><span className="decision-kind">{item.kind === 'queue' ? 'Warteschlange' : item.kind === 'session' ? 'Agentenlauf' : 'Workflow'}</span>{pauseTime(item.updatedAt) ? <time dateTime={item.updatedAt ?? undefined}>Aktualisiert {pauseTime(item.updatedAt)}</time> : null}</div>
-              <h3>{item.title}</h3><p>{item.reason}</p>{item.context ? <p className="decision-context">{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context}</p> : null}
+              <h3>{item.title}</h3>{item.context ? <p className="decision-context">{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context}</p> : null}
+              <p>{item.reason}</p>
               <p className="decision-next"><strong>Nächster Schritt:</strong> {item.nextAction}</p>
             </div>
             <div className="decision-actions">
@@ -244,6 +255,7 @@ export function DecisionInbox({ snapshot, onOpenWorkflow, onOpenQueue, onOpenSes
         {visibleReviews.length ? <ReviewInboxList items={visibleReviews} hasMore={Boolean(reviews?.hasMore)} busy={reviewBusy} loadingMore={reviewLoadingMore}
           onOpenPlan={onOpenPlan} onOpenDiffComment={onOpenDiffComment} onOpenQaReport={onOpenQaReport} onOpenCard={onOpenCard} onAcknowledge={(item) => void acknowledge(item)} onLoadMore={() => void loadMore()} /> : null}
       </>}
-    </>}
+    <RequirementConflictsPanel projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={onOpenCard} />
+    </div>
   </div>;
 }

@@ -94,3 +94,16 @@
   .project-chat-compose-actions { width: 100%; justify-content: stretch; }
   .project-chat-compose-actions button { flex: 1; }
 }
+
+.project-chat-compose .ideas-agent-setup { margin: 0 0 8px; padding-top: 0; border-top: 0; }
+.project-chat-recipient { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 0 4px; }
+.project-chat-recipient span, .project-chat-disclosure { color: var(--muted); font-size: 13px; }
+.project-chat-disclosure summary { width: fit-content; cursor: pointer; }
+.project-chat-disclosure .project-chat-idea-disclosure { display: block; margin-top: 8px; font-size: 12px; }
+.project-chat-card-reference { justify-self: start; max-width: 100%; color: var(--text); text-align: left; overflow-wrap: anywhere; font: inherit; font-size: 13px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.project-chat-card-reference:hover { background: var(--surface-2); }
+.project-chat summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .project-chat-compose > div { flex-wrap: wrap; gap: 8px; }
+  .project-chat-compose-actions { margin-left: auto; }
+}

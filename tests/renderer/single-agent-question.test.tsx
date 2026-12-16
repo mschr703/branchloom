@@ -36,11 +36,17 @@ it('lets a user answer one receivable question from the decision view', async ()
     await act(async () => { root.render(<AgentQuestions projectId="project-1" onOpenCard={() => undefined} onOpenSession={() => undefined} />); });
     const choose = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Antworten');
     expect(choose).toBeDefined();
+    expect(host.querySelector('.agent-question-from time')?.getAttribute('datetime')).toBe(question.askedAt);
+    expect(host.querySelector('.agent-question-from .agent-identity__name')?.textContent).toBe(question.agentName);
+    expect(host.querySelector('.agent-question-choice small')?.textContent).toContain('Login · Revision 2');
+    expect(answerAgentQuestions).not.toHaveBeenCalled();
     await act(async () => { choose?.click(); });
     const answer = host.querySelector<HTMLTextAreaElement>('textarea');
     expect(answer).not.toBeNull();
     expect(host.textContent).toContain('Prüfe die ursprüngliche Frage und die betroffene Sitzung.');
     expect(answer?.closest('label')?.textContent).toBe('Antwort');
+    expect(host.querySelector('.agent-question-recipients')?.textContent).toContain('Codex · Sitzung #session-');
+    expect(answerAgentQuestions).not.toHaveBeenCalled();
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
       setter.call(answer, 'Email first.');
@@ -53,5 +59,7 @@ it('lets a user answer one receivable question from the decision view', async ()
       expectedRevisions: { 'question-1': 2 }, answer: 'Email first.' });
     expect(host.textContent).toContain('An diese Sitzung zugestellt');
     expect(host.textContent).toContain('Email first.');
+    expect(host.querySelector('.agent-question-history[open]')).not.toBeNull();
+    expect(host.querySelector('.agent-question-compose')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

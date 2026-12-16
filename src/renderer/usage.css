@@ -1,4 +1,4 @@
-.usage-panel { color: var(--text); }
+.usage-panel { container: usage / inline-size; color: var(--text); }
 .usage-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 6px 0 24px; }
 .usage-toolbar p { margin: 0; color: var(--muted); font-size: 13px; }
 .usage-period { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; }
@@ -25,8 +25,9 @@
 .usage-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .usage-section-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
 .usage-section-head span { color: var(--muted); font-size: 11px; }
-.usage-bars { display: flex; align-items: end; gap: 4px; height: 190px; margin-top: 18px; overflow-x: auto; }
-.usage-day { flex: 1 0 12px; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: end; gap: 8px; color: var(--muted); }
+.usage-history, .usage-agents { min-width: 0; }
+.usage-bars { display: flex; padding-inline: 14px; align-items: end; gap: 4px; height: 190px; margin-top: 18px; overflow-x: auto; }
+.usage-day { flex: 1 1 0; min-width: 5px; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: end; gap: 8px; color: var(--muted); }
 .usage-bar-track { display: flex; align-items: end; width: min(100%, 28px); height: 145px; background: var(--surface-2); border-radius: 3px 3px 0 0; }
 .usage-bar-track > span { display: block; width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; }
 .usage-day small { display: block; height: 20px; font-size: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -41,7 +42,7 @@
 .usage-agent-outcome-meter .is-stopped { background: var(--warning); }
 .usage-agent-outcome-meter .is-unknownOutcome { background: #9c9b9b; }
 .usage-agent-outcome-meter .is-active { background: #5e86a2; }
-.usage-agent-count { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-agent-count { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-agent small { grid-column: 1 / -1; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.4; }
 .usage-agent small.usage-agent-outcomes { color: var(--soft); }
 .usage-origin, .usage-workflows { margin-top: 26px; }
@@ -86,6 +87,18 @@ button.usage-recent-row:focus-visible { outline: 2px solid var(--focus); outline
 .usage-provenance { max-width: 75ch; margin: 30px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .usage-load-state { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; min-height: 100px; }
 .usage-limit { color: var(--warning); background: var(--warning-bg); border-left: 3px solid var(--warning); padding: 10px 12px; font-size: 12px; }
-@media (max-width: 900px) { .usage-numbers { grid-template-columns: repeat(3, 1fr); } .usage-numbers > div:nth-child(4) { border-left: 0; } .usage-analysis, .usage-card-list { grid-template-columns: 1fr; } }
-@media (max-width: 700px) { .usage-recent-row { grid-template-columns: 76px minmax(0, 1fr) auto; } .usage-recent-duration { display: none; } }
-@media (max-width: 600px) { .usage-toolbar { align-items: flex-start; flex-direction: column; } .usage-numbers { grid-template-columns: repeat(2, 1fr); } .usage-numbers > div { padding: 16px 10px; } .usage-numbers > div:nth-child(odd) { border-left: 0; padding-left: 0; } .usage-numbers > div:nth-child(4) { border-left: 1px solid var(--border); } .usage-bars { min-width: 0; } .usage-telemetry { flex-direction: column; gap: 3px; } .usage-recent-row { grid-template-columns: minmax(0, 1fr) auto; } .usage-recent-row time { grid-column: 1 / -1; } }
+@container usage (max-width: 900px) { .usage-numbers { grid-template-columns: repeat(3, 1fr); } .usage-numbers > div:nth-child(4) { border-left: 0; } .usage-analysis, .usage-card-list { grid-template-columns: minmax(0, 1fr); } }
+@container usage (max-width: 700px) {
+  .usage-recent-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .usage-recent-duration { grid-column: 2; grid-row: 1; text-align: right; }
+  .usage-recent-state { text-align: right; }
+  .usage-period button { min-height: 36px; }
+}
+@container usage (max-width: 600px) { .usage-toolbar { align-items: flex-start; flex-direction: column; } .usage-numbers { grid-template-columns: repeat(2, 1fr); } .usage-numbers > div { padding: 16px 10px; } .usage-numbers > div:nth-child(odd) { border-left: 0; padding-left: 0; } .usage-numbers > div:nth-child(4) { border-left: 1px solid var(--border); } .usage-bars { gap: 3px; } .usage-telemetry { flex-direction: column; gap: 3px; } }
+@container usage (max-width: 470px) {
+  .usage-recent-work { grid-column: 1 / -1; }
+  .usage-recent-work strong { white-space: normal; overflow-wrap: anywhere; }
+  .usage-recent-state { text-align: left; }
+  .usage-numbers > div:last-child { grid-column: 1 / -1; }
+  .usage-numbers span { overflow-wrap: anywhere; }
+}

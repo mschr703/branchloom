@@ -81,5 +81,13 @@
     "vite": "8.3.8",
     "vitest": "5.1.0",
     "wait-on": "9.0.3"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver@~7.7.3": "7.8.6"
+    },
+    "app-builder-lib": {
+      "semver@~7.7.3": "7.8.6"
+    }
   }
 }

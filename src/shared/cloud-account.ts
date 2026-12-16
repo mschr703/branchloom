@@ -37,6 +37,8 @@ export interface CloudInvitationPreview {
 }
 
 export interface CloudCapacity {
+  /** Optional registration page on the same origin pinned by this desktop. */
+  joinUrl?: string;
   seats: number;
   used: number;
   endsAt: string;

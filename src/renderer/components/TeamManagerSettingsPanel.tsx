@@ -1,6 +1,6 @@
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, X } from 'lucide-react';
+import { Bot, ChevronDown, X } from 'lucide-react';
 import './team-manager-settings.css';
 import type { TeamManagerSettings, TeamManagerInitiative } from '../../main/team-manager-settings';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
@@ -12,14 +12,16 @@ const initiativeLabels: Record<TeamManagerInitiative, string> = {
 
 interface SettingsProps {
   workspaceId: string;
+  expectedMemberId?: string;
   isOwner: boolean;
   localOwner?: boolean;
   profiles?: AgentPreset[];
+  suggestedAgent?: AgentPreset;
   onSaved?: () => void;
   onBusyChange?: (busy: boolean) => void;
 }
 
-export function TeamManagerSettingsPanel({ workspaceId, isOwner, localOwner = isOwner, profiles,
+export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwner, localOwner = isOwner, profiles, suggestedAgent,
   onSaved, onBusyChange }: SettingsProps) {
   const [saved, setSaved] = useState<TeamManagerSettings | null>(null);
   const [agents, setAgents] = useState<AgentPreset[]>([]);
@@ -54,17 +56,19 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner, localOwner = is
     let active = true;
     viewGeneration.current += 1;
     setSaved(null); setAgents([]); setBusy(false); setError(''); setNotice('');
-    void window.studio.teamManagerSettings(workspaceId).then((value) => {
+    void (expectedMemberId ? window.studio.teamManagerSettings(workspaceId, expectedMemberId) : window.studio.teamManagerSettings(workspaceId)).then((value) => {
       if (!active) return;
-      setSaved(value); setAgentId(value.agentId ?? ''); setModel(value.model ?? '');
-      setEffort(value.effort ?? ''); setInitiative(value.initiative);
-      setMemberQuestionsEnabled(value.memberQuestionsEnabled === true);
+      const suggested = suggestedAgent?.enabled && suggestedAgent.kind === 'codex' && suggestedAgent.id !== value.agentId
+        ? suggestedAgent : null;
+      setSaved(value); setAgentId(suggested?.id ?? value.agentId ?? ''); setModel((suggested ? suggested.model : value.model) ?? '');
+      setEffort(suggested ? '' : value.effort ?? ''); setInitiative(value.initiative);
+      setMemberQuestionsEnabled(!suggested && value.memberQuestionsEnabled === true);
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
     if (isOwner && localOwner && !profiles) void window.studio.agents().then((items) => {
       if (active) setAgents(items.filter((item) => item.enabled));
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
     return () => { active = false; viewGeneration.current += 1; };
-  }, [workspaceId, isOwner, localOwner, Boolean(profiles), refresh]);
+  }, [workspaceId, expectedMemberId, isOwner, localOwner, Boolean(profiles), suggestedAgent?.id, refresh]);
 
   const save = async () => {
     if (!currentSaved || !canEdit || !executableAgent || busy) return;
@@ -72,7 +76,7 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner, localOwner = is
     setBusy(true); onBusyChange?.(true); setError(''); setNotice('');
     try {
       const next = await window.studio.saveTeamManagerSettings({
-        workspaceId, expectedRevision: currentSaved.revision, agentId: agentId || null,
+        workspaceId, expectedMemberId, expectedRevision: currentSaved.revision, agentId: agentId || null,
         model: agentId ? model.trim() || null : null, effort: agentId ? effort || null : null,
         initiative, memberQuestionsEnabled: Boolean(agentId && memberQuestionsEnabled),
       });
@@ -124,18 +128,18 @@ export function TeamManagerSettingsPanel({ workspaceId, isOwner, localOwner = is
     </div>;
   if (onSaved) return content;
   return <details className="team-manager-settings">
-    <summary><span>Team-Manager</span>
+    <summary><span className="manager-picker-title"><Bot size={17} aria-hidden="true" />Team-Manager</span>
       <small>{currentSaved?.agentName ? <><AgentIdentity name={savedProfile?.name ?? currentSaved.agentName}
         kind={savedProfile?.kind ?? currentSaved.agentKind ?? agents.find((item) => item.id === currentSaved.agentId)?.kind} role="management" />
         {(savedProfile?.enabled ?? currentSaved.agentEnabled) === false && ' · deaktiviert'}</>
         : error ? 'Auswahl nicht verfügbar' : !currentSaved ? 'Wird geladen…' : 'Noch kein Agent gewählt'}</small>
-      <span className="team-manager-edit">{canEdit ? currentSaved?.agentId ? 'Ändern' : 'Auswählen' : 'Details'}<ChevronDown size={15} aria-hidden="true" /></span>
+      <span className="team-manager-edit">{canEdit ? currentSaved?.agentId ? 'Profil ändern' : 'Profil wählen' : 'Details'}<ChevronDown size={15} aria-hidden="true" /></span>
     </summary>
     {content}
   </details>;
 }
 
-export function TeamManagerDialog({ workspaceId, onClose }: { workspaceId: string; onClose: () => void }) {
+export function TeamManagerDialog({ workspaceId, expectedMemberId, onClose, suggestedAgent }: { workspaceId: string; expectedMemberId?: string; onClose: () => void; suggestedAgent?: AgentPreset }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
@@ -148,6 +152,6 @@ export function TeamManagerDialog({ workspaceId, onClose }: { workspaceId: strin
     <header><h2>Team-Manager festlegen</h2>
       <button type="button" className="icon-button" disabled={busy} aria-label="Schließen" onClick={onClose}><X size={18} /></button>
     </header>
-    <TeamManagerSettingsPanel workspaceId={workspaceId} isOwner onBusyChange={setBusy} onSaved={onClose} />
+    <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={expectedMemberId} isOwner suggestedAgent={suggestedAgent} onBusyChange={setBusy} onSaved={onClose} />
   </dialog>;
 }

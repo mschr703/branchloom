@@ -179,10 +179,14 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
     </form> : null}
     {pending.map((request) => <article className="team-planning-request" id={`team-planning-request-${request.id}`}
       data-focused={focusRequestId === request.id || undefined} key={request.id}>
-      <div><strong>{request.authorName}</strong><time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString('de-DE')}</time></div>
-      <p>{request.planningArea || 'Ohne Bereich'} · {request.nextStep || 'Ohne nächsten Schritt'}</p>
-      {request.updatesPlannedDueDate ? <p>Vorgeschlagener Termin: {request.plannedDueDate ?? 'Kein Termin'}</p> : null}
-      <p>{request.rationale}</p>
+      <div><strong>{request.authorName}</strong><time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString('de-DE',
+        { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+      <dl className="team-planning-change">
+        <dt>Bereich</dt><dd>{request.planningArea || 'Ohne Bereich'}</dd>
+        <dt>Nächster Schritt</dt><dd>{request.nextStep || 'Ohne nächsten Schritt'}</dd>
+        {request.updatesPlannedDueDate && <><dt>Termin</dt><dd>{request.plannedDueDate ?? 'Kein Termin'}</dd></>}
+        <dt>Grund</dt><dd>{request.rationale}</dd>
+      </dl>
       {request.sourceMessageId ? <p className="inline-note" title={request.sourceMessageId}>
         Quelle: {request.sourceManagerReplyId ? 'Manager-Antwort' : 'Teamnachricht'} · Nachricht #{request.sourceMessageId.slice(0, 8)}
         {request.sourceManagerReplyId ? ` · Antwort #${request.sourceManagerReplyId.slice(0, 8)}` : ''}
@@ -196,11 +200,13 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
           <p>{sourceReview.message!.body}</p>
           {sourceReview.managerReply ? <><strong>Manager-Antwort · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
             <small>{new Date(sourceReview.managerReply.createdAt).toLocaleString('de-DE')}</small>
+            <p className="team-decision-question">{sourceReview.managerReply.question}</p>
             <p>{sourceReview.managerReply.body}</p></> : null}
         </> : <p role="alert">Die verknüpfte Nachricht oder Manager-Antwort ist nicht mehr verfügbar. Nicht übernehmen; bei Bedarf mit Grund ablehnen.</p>}
       </div> : null}
       {request.baseRevision !== card.revision ? <small>Die Karte hat sich seither geändert. Erst den aktuellen Stand prüfen.</small> : null}
       {canDecide ? <div className="team-planning-request-actions">
+        <p>Übernehmen aktualisiert die Kartenplanung. Ablehnen speichert deinen Grund und lässt die Karte unverändert. Kein Agent startet.</p>
         <input aria-label={`Entscheidungsgrund für ${request.authorName}`} placeholder="Grund für Ablehnung" maxLength={500}
           value={decisionReason[request.id] ?? ''} disabled={busy || offline || listState !== 'current'}
           onChange={(event) => { const reason = event.currentTarget.value;
@@ -209,7 +215,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         <button type="button" className="secondary-button small" disabled={busy || offline || listState !== 'current' || request.baseRevision !== card.revision ||
           Boolean(request.sourceMessageId && (sourceReview?.requestId !== request.id || !sourceReview.available))}
           onClick={() => void decide(request, 'accept')}>Übernehmen</button>
-        <button type="button" className="text-button" disabled={busy || offline || listState !== 'current'}
+        <button type="button" className="text-button" disabled={busy || offline || listState !== 'current' || !decisionReason[request.id]?.trim()}
           onClick={() => void decide(request, 'reject')}>Ablehnen</button>
       </div> : null}
     </article>)}

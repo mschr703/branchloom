@@ -1,0 +1,57 @@
+.shared-design { max-width: 1280px; padding: 24px; margin-inline: auto; overflow-wrap: anywhere; }
+.shared-design .shared-design-rules { max-width: 68ch; white-space: pre-wrap; line-height: 1.6; }
+.shared-design .shared-design-rules h2 { font-size: 18px; font-weight: 580; }
+@media (max-width: 650px) { .shared-design { padding: 16px; } }
+.design-guide {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr);
+  gap: 24px 40px;
+  min-width: 0;
+  padding: 8px 0 32px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.design-guide > .inline-error { grid-column: 1 / -1; }
+.design-guide :is(.design-dialogue,.design-rules) { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.design-guide :is(header,.design-guide-actions) { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.design-guide h2 { margin: 0; font-size: 18px; font-weight: 580; }
+.design-guide header { min-height: 36px; }
+.design-guide p { max-width: 68ch; margin: 0; white-space: pre-wrap; }
+.design-guide :is(.design-rules p,details,.design-guide-actions span,header span,.design-opening p) {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.design-guide details p { margin-top: 8px; }
+.design-guide summary { cursor: pointer; }
+.design-guide .design-conversation { overflow: auto; height: clamp(240px, 40vh, 500px); padding: 16px 8px 16px 0; }
+.design-guide article + article { padding-top: 16px; border-top: 1px solid var(--border); }
+.design-guide article strong { font-size: 13px; font-weight: 600; color: var(--muted); }
+.design-guide article p { margin: 4px 0 16px; }
+.design-guide .design-opening { display: grid; align-content: center; height: 100%; gap: 8px; max-width: 48ch; }
+.design-guide .design-opening h3 { font-weight: 550; margin: 0; font-size: 22px; line-height: 1.3; letter-spacing: -.02em; }
+.design-guide form { display: grid; min-width: 0; gap: 8px; }
+.design-guide textarea {
+  width: 100%; resize: vertical; font: inherit; border-radius: 6px; border: 1px solid var(--border);
+  color: var(--text); background: var(--surface); padding: 12px; min-width: 0;
+}
+.design-guide textarea:hover { border-color: var(--muted); }
+.design-guide .design-proof-choice { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.design-guide .design-proof-choice input { margin: 0; accent-color: var(--accent); }
+.design-guide .design-approved { border-top: 1px solid var(--border); padding-top: 12px; }
+.design-guide .design-approved p + p { margin-top: 8px; }
+.design-guide .design-approved strong { font-weight: 550; }
+.design-guide .design-rule-conflict { display: grid; gap: 8px; padding: 12px; border-left: 3px solid var(--accent); background: var(--surface-2); }
+.design-guide :is(textarea,button,input,summary,[tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.design-guide button { min-height: 36px; font-size: 13px; }
+.design-guide button:disabled { cursor: default; opacity: .8; background: var(--bg); border-color: var(--border); color: var(--muted); }
+.design-guide .secondary-button:not(:disabled) { background: var(--surface); color: var(--text); border-color: var(--border); }
+.design-guide .secondary-button:not(:disabled):hover { background: var(--surface-2); }
+.design-guide button:active:not(:disabled) { transform: scale(.97); }
+.design-guide button.text-button:not(:disabled):hover, .design-guide summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 960px) {
+  .design-guide { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .design-guide .design-conversation { height: auto; max-height: 300px; padding: 4px 0 12px; }
+  .design-guide :is(button,summary,.design-proof-choice) { min-height: 44px; }
+}

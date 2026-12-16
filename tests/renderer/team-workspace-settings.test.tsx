@@ -218,6 +218,51 @@ it('labels an interrupted tailnet listener and lets the owner cancel its automat
   expect(disable).toHaveBeenCalledWith('project');
 });
 
+it.each([
+  ['none', 'Projektstandard: kein Zugang'],
+  ['read', 'Projektstandard: nur lesen'],
+  ['edit', 'Projektstandard: Teamrolle übernehmen'],
+] as const)('distinguishes inherited %s access from an individual project override', async (defaultMemberAccess, label) => {
+  const snapshot = { ...workspace, defaultMemberAccess, members: [owner, colleague] };
+  const setTeamProjectAccess = vi.fn().mockResolvedValueOnce({ ...snapshot,
+    members: [owner, { ...colleague, projectAccess: 'edit' }] }).mockResolvedValueOnce(snapshot);
+  const setTeamCapabilityGrant = vi.fn();
+  studio({ ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]), hostedTeamProject: vi.fn().mockResolvedValue(snapshot),
+    setTeamProjectAccess, setTeamCapabilityGrant });
+  await render({ mode: 'rights', projectId: workspace.projectId, workspaceId: workspace.workspaceId });
+  const panel = await expand('.team-workspace-member-rights');
+  const selectAccess = panel.querySelector('select')!;
+  expect(selectAccess.selectedOptions[0]?.textContent).toBe(label);
+  expect(panel.textContent?.includes('erst bei vollem Projektzugang')).toBe(defaultMemberAccess !== 'edit');
+  expect(panel.textContent).toContain('Spaltenwechsel auch deinen lokalen Agenten starten');
+  await click('Agentenstart erlauben');
+  expect(panel.textContent).toContain('Agentenstart bestätigen');
+  await click('Aufgabensteuerung erlauben');
+  expect(panel.textContent).not.toContain('Agentenstart bestätigen');
+  expect(panel.textContent).toContain('Aufgabensteuerung bestätigen');
+  await select(selectAccess, 'edit');
+  expect(panel.textContent).not.toContain('Aufgabensteuerung bestätigen');
+  expect(panel.textContent).not.toContain('Agentenstart bestätigen');
+  expect(selectAccess.selectedOptions[0]?.textContent).toBe('Eigene Freigabe: Teamrolle nutzen');
+  expect(setTeamProjectAccess).toHaveBeenLastCalledWith({ projectId: workspace.projectId, memberId: colleague.id, access: 'edit' });
+  await select(selectAccess, 'inherit');
+  expect(setTeamProjectAccess).toHaveBeenLastCalledWith({ projectId: workspace.projectId, memberId: colleague.id, access: null });
+  expect(selectAccess.selectedOptions[0]?.textContent).toBe(label);
+  expect(setTeamCapabilityGrant).not.toHaveBeenCalled();
+});
+
+it('does not present a retained project override as an inherited choice after demotion to viewer', async () => {
+  const snapshot = { ...workspace, defaultMemberAccess: 'none',
+    members: [owner, { ...colleague, role: 'viewer', roleRevision: 1, projectAccess: 'edit' }] };
+  studio({ ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]), hostedTeamProject: vi.fn().mockResolvedValue(snapshot) });
+  await render({ mode: 'rights', projectId: workspace.projectId, workspaceId: workspace.workspaceId });
+  const panel = await expand('.team-workspace-member-rights');
+  const current = panel.querySelector('select')!.selectedOptions[0]!;
+  expect(current.disabled).toBe(true);
+  expect(current.textContent).toContain('Rolle „Ansicht“');
+  expect(panel.textContent).not.toContain('Ergebnisweitergabe erlauben');
+});
+
 it('keeps local project access and each confirmed capability or revocation in the rights dialog', async () => {
   const hosted = { ...workspace, members: [owner, colleague] };
   const revoke = vi.fn().mockResolvedValue({ ...workspace, members: [owner, { ...colleague, revokedAt: '2026-11-26T12:00:00.000Z' }] });
@@ -406,6 +451,7 @@ it.each(['invite', 'rights'] as const)('rejects missing or mismatched local targ
   studio({ ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]), hostedTeamProject: hosted });
   await render({ mode, projectId: 'project' });
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Wähle zuerst ein Team');
+  expect(host.textContent).not.toContain('Rolle ändern');
   expect(hosted).not.toHaveBeenCalled();
   for (const projectId of ['project', 'another-project', 'missing-project']) {
     await render({ mode, workspaceId: workspace.workspaceId, projectId });
@@ -512,4 +558,23 @@ it('does not re-enable invitations when an update fails after the last seat was 
   expect(issue.disabled).toBe(true);
   await act(async () => issue.click());
   expect(invite).not.toHaveBeenCalled();
+});
+
+it('copies a verified browser destination separately from the one-use invitation', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const url = 'https://team.example.org/cloud';
+  const { invite, teamInvitations } = invitations(url);
+  const capacity = vi.fn().mockResolvedValue({ used: 1, seats: 2, joinUrl: url + '/join',
+    endsAt: new Date(Date.now() + 100_000).toISOString() });
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    inviteHostedMember: invite, teamInvitations, cloudTeamCapacity: capacity });
+  await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
+  await click('Einladung erstellen');
+  const code = host.querySelector<HTMLInputElement>('.team-workspace-invitation input')!.value;
+  expect(writeText).not.toHaveBeenCalled();
+  await click('Einladung kopieren');
+  expect(writeText).toHaveBeenLastCalledWith(url + '/join\n' + code);
+  await click('Code kopieren');
+  expect(writeText).toHaveBeenLastCalledWith(code);
 });

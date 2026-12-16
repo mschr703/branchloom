@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { limitChangelogCommits, parseChangelogLog, projectChangelog } from '../../src/main/changelog';
 import { changelogGitDetails } from '../../src/main/changelog-git';
 import { ensureCardWorktree, worktreeRepositoryKey } from '../../src/main/git-worktree';
+import { CodexJsonlOutput } from '../../src/main/codex-jsonl';
+import { recordCodexObservedEvents } from '../../src/main/codex-observed-events';
 import { recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 
@@ -149,6 +151,85 @@ describe('project changelog', () => {
       expect(result.pushReceipts).toEqual([{ hash, targetRef: 'origin/feature/example', pushedAt: '2026-01-03T11:00:00.000Z' }]);
       expect(result.morePushesAvailable).toBe(false);
     } finally { store.close(); }
+  });
+
+  it('distinguishes a recorded main push from the Git author and from other card runs in the range', async () => {
+    const { repository, store, project } = fixture();
+    try {
+      const first = commit(repository, 1, 'Base', '2026-01-02T09:00:00Z');
+      const remote = join(repository, '..', 'remote.git');
+      git(repository, ['init', '-q', '--bare', remote]);
+      git(repository, ['remote', 'add', 'origin', remote]);
+      const push = ['push', '-q', 'origin', 'HEAD:refs/heads/main'];
+      git(repository, push, '2026-01-02T09:01:00Z');
+      const intermediate = commit(repository, 2, 'Menu', '2026-01-03T08:30:00Z');
+      const tip = commit(repository, 3, 'Layout', '2026-01-03T08:48:00Z');
+      git(repository, push, '2026-01-03T09:00:00Z');
+      const columnId = store.snapshot(project.id).columns[0]!.id;
+      function run(name: string, before: string, after: string) {
+        const card = store.createCard({ projectId: project.id, columnId, title: 'Card ' + name });
+        const agent = store.saveAgent({ name, kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
+        const session = store.createSession({ cardId: card.id, agentId: agent.id });
+        recordSessionLaunch(store, { sessionId: session.id, agentName: name, agentKind: 'codex',
+          mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+          sources: ['card-text'], promptDelivery: 'argv',
+          git: { scope: 'project', head: before, dirty: false, checkedAt: '2026-01-03T08:00:00.000Z' } });
+        store.db.prepare("UPDATE sessions SET state='exited', started_at=?, ended_at=?, exit_code=0 WHERE id=?")
+          .run('2026-01-03T08:00:00.000Z', '2026-01-03T09:00:12.000Z', session.id);
+        store.db.prepare("INSERT INTO session_run_git_result VALUES (?, 'project', ?, 0, ?, '[]', 0, 0, 0)")
+          .run(session.id, after, '2026-01-03T09:00:13.000Z');
+        return { sessionId: session.id, agentId: agent.id, agentName: name, cardId: card.id, cardTitle: card.title };
+      }
+      const menu = run('Atlas', first, intermediate);
+      const layout = run('Brook', intermediate, tip);
+      const noChange = run('Check', tip, tip);
+      const decode = new CodexJsonlOutput();
+      decode.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution',
+        status: 'completed', exit_code: 0, command: 'git push origin HEAD:refs/heads/main',
+        aggregated_output: 'To example.invalid\n   ' + first.slice(0, 9) + '..' + tip.slice(0, 9) + '  HEAD -> main\n' } }) + '\n');
+      const events = decode.drainEvents();
+      recordCodexObservedEvents(store, layout.sessionId, events);
+      const stamp = (id: string, at: string) => store.db.prepare('UPDATE codex_observed_events SET observed_at=? WHERE session_id=?').run(at, id);
+      stamp(layout.sessionId, '2026-01-03T09:00:02.000Z');
+      const read = () => projectChangelog(store, project.id, 'day', new Date('2026-01-03T10:00:00Z'));
+      const result = await read();
+      const update = result.pushReceipts?.[0]?.mainUpdate;
+      expect(update?.baseHash).toBe(first);
+      expect(update?.commits.map(c => c.hash)).toEqual([tip, intermediate]);
+      expect(update?.commits.map(c => c.linkedRuns)).toEqual([[layout], [menu]]);
+      expect(update?.pushedBy).toEqual(layout);
+      expect(result.commits[0]?.authorName).toBe('Studio Test');
+      expect(JSON.stringify(update)).not.toContain('example.invalid');
+      // Duplicate observations and a stale, unrelated session are not enough to name a pusher.
+      recordCodexObservedEvents(store, noChange.sessionId, events);
+      stamp(noChange.sessionId, '2026-01-03T09:00:03.000Z');
+      expect((await read()).pushReceipts?.[0]?.mainUpdate?.pushedBy).toBeUndefined();
+      stamp(layout.sessionId, '2026-01-03T09:02:00.000Z');
+      stamp(noChange.sessionId, '2026-01-03T08:59:59.000Z');
+      expect((await read()).pushReceipts?.[0]?.mainUpdate?.pushedBy).toBeUndefined();
+    } finally { store.close(); }
+  }, 45_000);
+
+  it('retains only the revision pair from a direct successful default branch push', () => {
+    const read = (command: string, output: string, exit = 0) => {
+      const decoder = new CodexJsonlOutput();
+      decoder.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command,
+        status: 'completed', exit_code: exit, aggregated_output: output } }) + '\n');
+      return decoder.drainEvents()[0]!;
+    };
+    const output = 'To example.invalid\n  abc1234..1234abc  main -> main\n';
+    const command = 'git push origin main';
+    const result = read('/bin/bash -lc \'' + command + '\'', output);
+    expect(result.mainUpdate).toEqual({ before: 'abc1234', after: '1234abc' });
+    expect(JSON.stringify(result)).not.toContain('git push');
+    for (const other of ['echo ' + command, 'git push --dry-run origin main', 'git push elsewhere main',
+      command + ' && echo done', 'git push origin feature', 'git push origin main --force']) {
+      expect(read(other, output).mainUpdate).toBeUndefined();
+    }
+    expect(read(command, output, 1).mainUpdate).toBeUndefined();
+    expect(read(command, output + output).mainUpdate).toBeUndefined();
+    expect(read(command, output.replace('-> main', '-> other')).mainUpdate).toBeUndefined();
+    expect(read(command, 'Everything up-to-date')).toEqual({ kind: 'command-finished', result: 'completed', exitCode: 0 });
   });
 
   it('bounds displayed paths and retains binary, empty and first-parent merge statistics', async () => {

@@ -19,7 +19,23 @@ function toolResult(status: unknown): string {
   return status === 'completed' ? 'beendet' : 'mit unklarem Ergebnis';
 }
 
-/** Only schema fields, never command text, output, file paths or error messages. */
+/** A direct update to the default branch. Never retain the command, URL or raw output. */
+function mainUpdate(item: Record<string, unknown>): CodexMachineEvent['mainUpdate'] {
+  if (typeof item.command !== 'string' || typeof item.aggregated_output !== 'string' ||
+      item.command.length > 512 || item.aggregated_output.length > 8192 || item.status !== 'completed') return;
+  const command = item.command.trim();
+  const wrapped = /^(?:(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh -l?c|(?:[A-Za-z]:\\(?:[\w .-]+\\)*)?(?:pwsh|powershell)(?:\.exe)? (?:-NoProfile )?-Command) (['"])([^'"\r\n]+)\1$/i.exec(command);
+  const invocation = wrapped?.[2] ?? command;
+  if (!/^git(?:\.exe)? +push(?: +(?:-u|--set-upstream))? +origin +(?:main|(?:HEAD|main):(?:refs\/heads\/)?main)$/.test(invocation)) return;
+  const lines = item.aggregated_output.split(/\r?\n/);
+  const match = /^\s+([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})\s+(?:HEAD|main) -> main\s*$/;
+  const updates = lines.filter(line => line.includes(' -> '));
+  const parts = updates.length === 1 && match.exec(updates[0]!);
+  if (!parts || parts[1] === parts[2]) return;
+  return { before: parts[1]!, after: parts[2]! };
+}
+
+/** Only bounded metadata, never command text, output, file paths or error messages. */
 function observedEvent(record: Record<string, unknown>): CodexMachineEvent | null {
   if (record.type === 'turn.started') return { kind: 'turn-started' };
   if (record.type === 'turn.completed') {
@@ -39,7 +55,8 @@ function observedEvent(record: Record<string, unknown>): CodexMachineEvent | nul
       && item.exit_code >= -32768 && item.exit_code <= 65535 ? item.exit_code : null;
     const result = record.type === 'item.failed' || item.status === 'failed' || exitCode !== null && exitCode !== 0
       ? 'failed' : exitCode === 0 ? 'completed' : 'unknown';
-    return { kind: 'command-finished', result, exitCode };
+    const update = result === 'completed' ? mainUpdate(item) : undefined;
+    return { kind: 'command-finished', result, exitCode, ...(update && { mainUpdate: update }) };
   }
   if (item.type === 'file_change') {
     const paths = Array.isArray(item.changes) ? item.changes.flatMap((change) =>

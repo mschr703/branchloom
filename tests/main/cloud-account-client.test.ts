@@ -153,6 +153,12 @@ it('uses only an explicit return action to request a new membership, and validat
   const quota = { seats: 2, used: 1, endsAt: issued.expiresAt };
   request.mockResolvedValueOnce(Response.json({ ...quota, extra: true }));
   expect(await client.capacity(workspaceId)).toEqual(quota);
+  for (const joinUrl of ['https://elsewhere.example/cloud/join', origin + '/cloud/join?token=hidden', origin + '/cloud']) {
+    request.mockResolvedValueOnce(Response.json({ ...quota, joinUrl }));
+    expect(await client.capacity(workspaceId)).toEqual(quota);
+  }
+  request.mockResolvedValueOnce(Response.json({ ...quota, joinUrl: origin + '/cloud/join' }));
+  expect(await client.capacity(workspaceId)).toEqual({ ...quota, joinUrl: origin + '/cloud/join' });
   request.mockResolvedValueOnce(Response.json({ ...quota, used: -1 }));
   await expect(client.capacity(workspaceId)).rejects.toThrow('CLOUD_UNAVAILABLE');
 });

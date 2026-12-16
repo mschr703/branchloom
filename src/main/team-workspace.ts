@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { profileNameKey, validProfileName } from '../shared/team-profile';
 import { bindManagerRun, recordMemberManagerResult } from './team-manager-results';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import type { TeamManagerProof } from '../shared/team-manager-coordination';
@@ -10,6 +11,7 @@ import { TEAM_MEMBER_COLORS, memberColor, type TeamMemberColor } from '../shared
 export { TEAM_MEMBER_COLORS, memberColor } from '../shared/team-member-color';
 export type { TeamMemberColor } from '../shared/team-member-color';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
+import { withMemberDesign } from './design-guide';
 import { coordinationForCard } from './team-coordination';
 import type { TeamCoordinationRef } from '../shared/team-coordination';
 import type { StudioStore } from './store';
@@ -40,6 +42,8 @@ export interface TeamMember {
 
 export interface TeamProjectMember {
   id: string;
+  profileRevision?: number;
+  hasProfilePicture?: boolean;
   displayName: string;
   role: TeamRole;
   roleRevision: number;
@@ -65,6 +69,8 @@ export interface TeamMemberRun {
   mutationId: string; cardRevision: number; baseCommit: string; cardTitle: string; cardBrief: string;
   /** Private, revision-bound card data sent only to the member that reserved this run. */
   cardPlanningContext?: string;
+  /** Present only on the private launch response. Images stay on the worker's device. */
+  designProofRevision?: number;
   state: 'reserved' | 'dispatching' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
   createdAt: string; expiresAt: string; updatedAt: string; exitCode: number | null;
   stopRequestedAt: string | null;
@@ -116,7 +122,7 @@ export interface TeamActiveMemberRunPage {
 
 type MemberRow = { id: string; workspace_id: string; display_name: string; role: TeamRole; revoked_at: string | null };
 type InviteRow = { id: string; workspace_id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; expires_at: string;
-  revoked_at: string | null; accepted_member_id: string | null; accepted_request_id: string | null };
+  revoked_at: string | null; accepted_member_id: string | null; accepted_request_id: string | null; accepted_name_hash: string | null };
 export interface ActiveTeamInvitation {
   id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; createdAt: string; expiresAt: string;
   projectId?: string;
@@ -125,10 +131,29 @@ export interface ActiveTeamInvitation {
 const secret = (): string => randomBytes(32).toString('base64url');
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 const validSecret = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+// A legacy label may contain directional controls. Give its owner a safe, editable fallback.
+function memberLabel(row: Pick<MemberRow, 'id' | 'display_name'>) {
+  return validProfileName(row.display_name) ? row.display_name : 'Mitglied ' + row.id.slice(0, 8);
+}
+
+function distinctLabel(db: Database.Database, workspaceId: string, requested: string) {
+  const members = db.prepare('SELECT id, display_name FROM team_members WHERE workspace_id = ? AND revoked_at IS NULL')
+    .all(workspaceId) as MemberRow[];
+  const labels = new Set(members.map(person => profileNameKey(memberLabel(person))));
+  let result = requested;
+  let number = 2;
+  while (labels.has(profileNameKey(result))) {
+    const suffix = ' (' + number++ + ')';
+    const base = requested.slice(0, 80 - suffix.length).replace(/[\ud800-\udbff]$/, '').trim();
+    result = (profileNameKey(base) ? base : 'Mitglied') + suffix;
+  }
+  return result;
+}
+
 const member = (row: MemberRow): TeamMember => ({ id: row.id, workspaceId: row.workspace_id,
-  displayName: row.display_name, role: row.role, revokedAt: row.revoked_at });
+  displayName: memberLabel(row), role: row.role, revokedAt: row.revoked_at });
 const name = (value: unknown): string => {
-  if (typeof value !== 'string' || !value.trim() || value.trim().length > 80 || /[\x00-\x1f\x7f]/.test(value)) {
+  if (typeof value !== 'string' || !validProfileName(value.trim()) || /[\x00-\x1f\x7f]/.test(value)) {
     throw new Error('Name must be 1-80 printable characters.');
   }
   return value.trim();
@@ -146,6 +171,11 @@ export function installTeamWorkspaces(db: Database.Database): void {
     role_revision INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS idx_team_members_workspace ON team_members(workspace_id, revoked_at);
+  CREATE TABLE IF NOT EXISTS team_member_profiles (
+    member_id TEXT PRIMARY KEY REFERENCES team_members(id) ON DELETE CASCADE,
+    picture TEXT CHECK (picture IS NULL OR length(picture) = 36864),
+    revision INTEGER NOT NULL CHECK (revision > 0)
+  );
   CREATE TABLE IF NOT EXISTS team_projects (
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
     workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
@@ -176,7 +206,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK(role IN ('admin','editor','developer','viewer')), secret_hash TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT,
-    accepted_member_id TEXT REFERENCES team_members(id), accepted_request_id TEXT
+    accepted_member_id TEXT REFERENCES team_members(id), accepted_request_id TEXT, accepted_name_hash TEXT
   );
   CREATE TABLE IF NOT EXISTS team_invite_targets (
     invite_id TEXT PRIMARY KEY REFERENCES team_member_invites(id) ON DELETE CASCADE,
@@ -356,6 +386,9 @@ export function installTeamWorkspaces(db: Database.Database): void {
     result_json TEXT NOT NULL,
     PRIMARY KEY (workspace_id, mutation_id)
   );`);
+  const inviteColumns = db.pragma('table_info(team_member_invites)') as Array<{ name: string }>;
+  if (!inviteColumns.some(column => column.name === 'accepted_name_hash'))
+    db.exec('ALTER TABLE team_member_invites ADD COLUMN accepted_name_hash TEXT');
   const memberColumns = db.pragma('table_info(team_members)') as Array<{ name: string }>;
   installTeamMemberReviewRoute(db);
   const planningColumns = db.pragma('table_info(team_card_planning_requests)') as Array<{ name: string }>;
@@ -621,7 +654,8 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
         || store.db.prepare('SELECT 1 FROM team_follow_starts WHERE run_id = ?').get(previous.id))
         throw new Error('Team coordination changed. Reload before retrying.');
       assertSafeMemberPrompt(previous.card_title, previous.card_brief, previous.card_plan_context);
-      return { run: memberRun(previous), repeated: true, ...(previous.state === 'reserved' ? binding() : {}) };
+      return { run: previous.state === 'reserved' ? withMemberDesign(store, memberRun(previous)) : memberRun(previous),
+        repeated: true, ...(previous.state === 'reserved' ? binding() : {}) };
     }
     assertProjectCanStart(store, input.projectId);
     const card = store.card(input.cardId);
@@ -653,7 +687,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       'reserved', timestamp);
     const run = memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow);
     reserveMemberReview(store, run, confirmedBinding.coordination);
-    return { run, repeated: false, ...confirmedBinding };
+    return { run: withMemberDesign(store, run, true), repeated: false, ...confirmedBinding };
   }).immediate();
 }
 
@@ -704,7 +738,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
       .run(now, row.id);
     recordMemberRunEvent(store.db, row, 'dispatching', now);
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
-    return { run: memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow),
+    return { run: withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)),
       claimed: true, ...captureRunHandoff(store, row.id, gate, group) };
   }).immediate();
 }
@@ -1279,14 +1313,16 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
   const projectDefault = db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
     .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
   const rows = db.prepare(`SELECT member.*, permission.access,
+      profile.revision AS profile_revision, profile.picture IS NOT NULL AS has_picture,
       colors.color_key, COALESCE(colors.revision, 0) AS color_revision
     FROM team_members member
     LEFT JOIN team_project_permissions permission ON permission.project_id = ? AND permission.member_id = member.id
     LEFT JOIN team_project_member_colors colors ON colors.project_id = ? AND colors.member_id = member.id
+    LEFT JOIN team_member_profiles profile ON profile.member_id = member.id
     WHERE member.workspace_id = ? AND member.revoked_at IS NULL
     ORDER BY member.display_name COLLATE NOCASE, member.id LIMIT 501`)
     .all(projectId, projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number;
-      color_key: string | null; color_revision: number;
+      color_key: string | null; color_revision: number; profile_revision: number | null; has_picture: number;
       hosted_account_id?: string | null; access: 'none' | 'read' | 'edit' | null }>;
   if (rows.length > 500) throw new Error('Project member roster is too large.');
   type ChangeRow = { card_id: string; changed_at: string; title: string | null };
@@ -1322,7 +1358,8 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
       .map((statement) => statement.get(projectId, row.id) as ChangeRow | undefined)
       .filter((change): change is ChangeRow => Boolean(change?.changed_at))
       .sort((a, b) => b.changed_at.localeCompare(a.changed_at) || b.card_id.localeCompare(a.card_id))[0];
-    return [{ id: row.id, displayName: row.display_name, role: row.role, roleRevision: row.role_revision,
+    return [{ id: row.id, displayName: memberLabel(row), role: row.role, roleRevision: row.role_revision,
+      ...(row.profile_revision ? { profileRevision: row.profile_revision, hasProfilePicture: Boolean(row.has_picture) } : {}),
       projectAccess: canWrite ? 'edit' as const : 'read' as const,
       canEditDraft, canManageTask, canStartAgent,
       ...(actor.role === 'owner' ? { canShareResult: row.role !== 'viewer' && can('share_result') } : {}),
@@ -1617,23 +1654,25 @@ export function claimTeamMemberInvite(db: Database.Database, input: {
       const existing = db.prepare('SELECT id, workspace_id, display_name, role, revoked_at, credential_hash FROM team_members WHERE id = ?')
         .get(invite.accepted_member_id) as (MemberRow & { credential_hash: string }) | undefined;
       if (invite.accepted_request_id !== input.requestId || !existing || existing.revoked_at ||
-        existing.credential_hash !== hash(input.credential) || existing.display_name !== checkedName) {
+        existing.credential_hash !== hash(input.credential) ||
+        (invite.accepted_name_hash ? invite.accepted_name_hash !== hash(checkedName) : existing.display_name !== checkedName)) {
         throw new Error('Team invitation is unavailable.');
       }
       return member(existing);
     }
     const memberId = randomUUID();
+    const label = distinctLabel(db, invite.workspace_id, checkedName);
     db.prepare('INSERT INTO team_members (id, workspace_id, display_name, role, credential_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(memberId, invite.workspace_id, checkedName, invite.role, hash(input.credential), joinedAt);
+      .run(memberId, invite.workspace_id, label, invite.role, hash(input.credential), joinedAt);
     if (invite.target !== null) {
       db.prepare(`INSERT INTO team_project_permissions (project_id, member_id, access)
         SELECT project_id, ?, CASE WHEN project_id = ? THEN ? ELSE 'none' END
         FROM team_projects WHERE workspace_id = ?`)
         .run(memberId, invite.target, invite.role === 'viewer' ? 'read' : 'edit', invite.workspace_id);
     }
-    db.prepare(`UPDATE team_member_invites SET accepted_member_id = ?, accepted_request_id = ?
-      WHERE id = ? AND accepted_member_id IS NULL`).run(memberId, input.requestId, invite.id);
-    return { id: memberId, workspaceId: invite.workspace_id, displayName: checkedName, role: invite.role, revokedAt: null };
+    db.prepare(`UPDATE team_member_invites SET accepted_member_id = ?, accepted_request_id = ?, accepted_name_hash = ?
+      WHERE id = ? AND accepted_member_id IS NULL`).run(memberId, input.requestId, hash(checkedName), invite.id);
+    return { id: memberId, workspaceId: invite.workspace_id, displayName: label, role: invite.role, revokedAt: null };
   }).immediate();
 }
 

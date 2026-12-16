@@ -1,0 +1,62 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Settings2 } from 'lucide-react';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { DeviceTeamManager } from './DeviceTeamManager';
+
+type Props = {
+  workspaceId: string; projectId: string; memberId: string;
+  onBack: () => void;
+  onManage?: () => void;
+  initialQuestion?: string;
+  onPrepareReply?: (answer: string) => void;
+  onOpenCard?: (id: string) => void;
+};
+
+/** A private question is never submitted through the team composer or copied from its draft. */
+export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, onPrepareReply }: Props) {
+  const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
+  const [failed, setFailed] = useState(false);
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    back.current?.focus();
+    let live = true;
+    let pending = false;
+    const load = async () => {
+      if (!live || pending) return;
+      pending = true;
+      try {
+        const [access, next] = await Promise.all([
+          window.studio.teamWorkspace(workspaceId),
+          window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId }),
+        ]);
+        if (!live) return;
+        const project = access.projects.find(item => item.id === projectId);
+        if (!project?.canManageTask || !project.canAcceptPlan || !project.canStartAgent ||
+          access.member.id !== memberId || access.member.workspaceId !== workspaceId ||
+          access.member.role !== 'owner' || access.member.revokedAt !== null) throw Error();
+        setBoard(next); setFailed(false);
+      } catch {
+        if (live) { setBoard(null); setFailed(true); }
+      } finally { pending = false; }
+    };
+    void load();
+    const refresh = () => { if (!document.hidden) void load(); };
+    const timer = setInterval(refresh, 8000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [workspaceId, projectId, memberId]);
+
+  return <section className="manager-in-chat" aria-label="Privates Gespräch mit dem Manager">
+    <nav>
+      <button ref={back} className="text-button" type="button" onClick={onBack}>
+        <ArrowLeft size={16} aria-hidden />Zum Teamchat</button>
+      {onManage && <button className="text-button" type="button" onClick={onManage}>
+        <Settings2 size={15} aria-hidden />Verwalten</button>}
+    </nav>
+    {initialQuestion && <p className="manager-source-line">Aus dem Teamchat übernommen. Prüfe den Text, bevor du ihn an Codex sendest.</p>}
+    {board ? <DeviceTeamManager initialQuestion={initialQuestion} onPrepareReply={onPrepareReply} board={board} workspaceId={workspaceId} projectId={projectId}
+      memberId={memberId} onOpenCard={onOpenCard} />
+      : failed ? <p role="alert">Der Projektzugriff konnte nicht bestätigt werden. Prüfe deine Verbindung.</p>
+        : <p role="status">Projektzugriff prüfen …</p>}
+  </section>;
+}

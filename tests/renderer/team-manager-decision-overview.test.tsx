@@ -97,7 +97,9 @@ it('opens a pending card proposal and re-reads its exact saved source without ap
   const proposal = { requestId: 'proposal', cardId: 'card', cardTitle: 'Review navigation',
     authorName: 'Alex', createdAt: '2026-12-05T05:10:00.000Z', hasSource: true };
   const teamCardPlanningSource = vi.fn().mockResolvedValue({ requestId: proposal.requestId,
-    available: true, message: { body: 'The current navigation is confusing.' }, managerReply: null });
+    available: true, message: { authorName: 'Alex', createdAt: '2026-12-05T05:07:00.000Z',
+      body: 'The current navigation is confusing.' }, managerReply: { agentName: 'Advisor', createdAt: '2026-12-05T05:08:00.000Z',
+      question: 'What should we try?', body: 'Test shorter labels.' } });
   const decideTeamCardPlanning = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' },
@@ -118,6 +120,12 @@ it('opens a pending card proposal and re-reads its exact saved source without ap
     expect(teamCardPlanningSource).toHaveBeenCalledWith({ workspaceId, projectId,
       cardId: proposal.cardId, requestId: proposal.requestId });
     expect(host.textContent).toContain('The current navigation is confusing.');
+    expect(host.querySelector('.team-manager-decision-source .agent-identity__name')?.textContent).toBe('Advisor');
+    expect(host.querySelector('.team-manager-decision-source .team-decision-question')?.textContent).toBe('What should we try?');
+    expect(host.querySelectorAll('.team-manager-decision-source time')).toHaveLength(2);
+    expect(host.textContent).toContain('Test shorter labels.');
+    await act(async () => buttons[1]!.click());
+    expect(host.querySelector('.team-manager-decision-source')).toBeNull();
     await act(async () => { buttons[0]!.click(); });
     expect(onOpenCard).toHaveBeenCalledWith('card', 'proposal');
     expect(decideTeamCardPlanning).not.toHaveBeenCalled();

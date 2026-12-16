@@ -1,3 +1,4 @@
+import { graphWheel } from '../graph-wheel';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Files, Network, Download, Eye, Link2, Pencil, Plus, RotateCcw, Search, Trash2, Upload, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MemoryNote, MemoryVaultImportPreview, ProjectSnapshot } from '../../shared/types';
@@ -301,7 +302,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
         {shown.length || !notes.length ? <MemoryGraph scope={scope} selectedId={selectedId} onSelect={selectNote} />
           : <p className="graph-empty">Keine Notizen für diesen Filter.</p>}
         <p className="graph-caption">{scope.edges.length
-          ? 'Punkt auswählen, um die Notiz zu lesen. Ziehen zum Anordnen, Mausrad zum Zoomen.'
+          ? 'Klick öffnet die Notiz. Ziehe einen Punkt oder die Fläche. Zoome mit dem Mausrad oder + und −.'
           : <>Verbinde Notizen über „Verknüpfen“ oder mit <code>[[Notiztitel]]</code> im Text.</>}</p>
       </section> : null}
       <div className="memory-main" ref={readerRef}>
@@ -367,40 +368,55 @@ export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope
   const [viewport, setViewport] = useState<GraphViewport>({ ...DEFAULT_GRAPH_VIEWPORT });
   const [dragging, setDragging] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
-  const [canvasWidth, setCanvasWidth] = useState(560);
+  const [canvasSize, setCanvasSize] = useState({ width: 560, height: 400 });
+  const wheel = useRef<ReturnType<typeof graphWheel> | null>(null);
+  const pan = useRef<{ frame: number; view: GraphViewport } | null>(null);
   const drag = useRef<{ pointerId: number; clientX: number; clientY: number; viewport: GraphViewport; scale: number } | null>(null);
   const [offsets, setOffsets] = useState<Record<string, { x: number; y: number }>>({});
   const nodeDrag = useRef<{ id: string; pointer: number; left: number; top: number; x: number; y: number; scale: number } | null>(null);
   const moved = useRef(false);
   const [hovered, setHovered] = useState<string | null>(null);
+  function finishPan() {
+    if (pan.current) { cancelAnimationFrame(pan.current.frame); setViewport(pan.current.view); pan.current = null; }
+    drag.current = null;
+    setDragging(false);
+  }
   function reset() {
+    wheel.current?.cancel();
+    finishPan();
     setViewport({ ...DEFAULT_GRAPH_VIEWPORT }); setOffsets({}); setHovered(null);
-    drag.current = null; nodeDrag.current = null; setDragging(false);
+    nodeDrag.current = null;
   }
   useEffect(reset, [scope.focused, scope.focused ? selectedId : null]);
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
-    // A non-passive native listener prevents the whole page scrolling while the graph is zoomed.
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
+    const scroll = graphWheel(svg, (factor, pointer) => {
       const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
       setViewport((current) => {
         const scale = Math.min(rect.width / current.width, rect.height / current.height);
-        if (!Number.isFinite(scale) || scale <= 0) return current;
-        const contentWidth = current.width * scale;
-        const contentHeight = current.height * scale;
-        const anchorX = Math.max(0, Math.min(1, (event.clientX - rect.left - (rect.width - contentWidth) / 2) / contentWidth));
-        const anchorY = Math.max(0, Math.min(1, (event.clientY - rect.top - (rect.height - contentHeight) / 2) / contentHeight));
-        return zoomGraphViewport(current, event.deltaY > 0 ? 1.16 : 1 / 1.16, anchorX, anchorY);
+        // Include the area outside a letterboxed viewBox. Clamping it makes
+        // the cursor drift on narrow and very tall canvases.
+        const x = .5 + (pointer.x - rect.left - rect.width / 2) / (current.width * scale);
+        const y = .5 + (pointer.y - rect.top - rect.height / 2) / (current.height * scale);
+        return zoomGraphViewport(current, factor, x, y);
       });
-    };
-    svg.addEventListener('wheel', onWheel, { passive: false });
+    });
+    wheel.current = scroll;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
-      if (entry?.contentRect.width) setCanvasWidth(entry.contentRect.width);
+      if (entry?.contentRect.width && entry.contentRect.height) {
+        setCanvasSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      }
     });
     observer?.observe(svg);
-    return () => { observer?.disconnect(); svg.removeEventListener('wheel', onWheel); };
+    return () => {
+      observer?.disconnect();
+      scroll.dispose();
+      if (pan.current) cancelAnimationFrame(pan.current.frame);
+      pan.current = null;
+      wheel.current = null;
+    };
   }, [scope.notes.length > 0]);
   const layout = useMemo(() => scope.focused ? layoutFocusedNotes(scope.notes)
     : layoutNetworkNotes(scope.notes, scope.edges), [scope]);
@@ -413,31 +429,34 @@ export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope
   // Fill the most legible label slots first. A hovered node always gets its label.
   const rank = (id: string) => id === focus ? 3 : id === selectedId ? 2 : connected.has(id) ? 1 : 0;
   const labels = new Map<string, { x: number; y: number; text: string }>();
-  const occupied = nodes.map(({ x, y }) => ({ x, y, half: 13, height: 14 }));
-  const font = Math.max(9, Math.min(21, 12.5 * viewport.width / canvasWidth));
+  const scale = Math.min(canvasSize.width / viewport.width, canvasSize.height / viewport.height);
+  const font = Math.min(26, 13 / scale);
+  const hit = Math.min(26, 17 / scale);
+  const clearance = 10 / Math.pow(scale, .7);
+  const occupied = nodes.map(({ x, y }) => ({ x, y, half: clearance, height: clearance }));
   for (const node of [...nodes].sort((a, b) => rank(b.id) - rank(a.id) || (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0))) {
     const text = node.title.length > 21 ? node.title.slice(0, 20) + '…' : node.title;
     const half = text.length * font * .29 + 6;
     const x = Math.max(half, Math.min(640 - half, node.x));
-    const shift = Math.max(26, 17 + font * .65);
+    const shift = clearance + font * .75;
     const options = [node.y + shift, node.y - shift].filter((y) => y >= font && y <= 400 - font);
     const y = options.find((y) => !occupied.some((block) =>
       Math.abs(block.x - x) < half + block.half && Math.abs(block.y - y) < font * .57 + block.height));
     if (y === undefined && rank(node.id) < 2) continue;
-    const resolved = y ?? options[0]!;
+    const resolved = y ?? options[0] ?? node.y + shift;
     occupied.push({ x, y: resolved, half, height: font * .58 });
     labels.set(node.id, { x, y: resolved, text });
   }
   if (nodes.length === 0) return <div className="graph-empty">Lege eine Notiz an, um den ersten Punkt zu sehen.</div>;
   return <div className="memory-graph-wrap">
     <div className="memory-graph-controls" role="group" aria-label="Notizgraph steuern">
-      <button type="button" aria-label="Notizgraph vergrößern" title="Vergrößern" onClick={() => setViewport((current) => zoomGraphViewport(current, 1 / 1.25))}><ZoomIn size={15} /></button>
-      <button type="button" aria-label="Notizgraph verkleinern" title="Verkleinern" onClick={() => setViewport((current) => zoomGraphViewport(current, 1.25))}><ZoomOut size={15} /></button>
+      <button type="button" aria-label="Notizgraph vergrößern" title="Vergrößern" onClick={() => { wheel.current?.cancel(); setViewport((current) => zoomGraphViewport(current, 1 / 1.25)); }}><ZoomIn size={15} /></button>
+      <button type="button" aria-label="Notizgraph verkleinern" title="Verkleinern" onClick={() => { wheel.current?.cancel(); setViewport((current) => zoomGraphViewport(current, 1.25)); }}><ZoomOut size={15} /></button>
       <button type="button" aria-label="Notizgraph einpassen" title="Einpassen" onClick={reset}><RotateCcw size={14} /></button>
     </div>
-    <svg ref={svgRef} className={`memory-graph${dragging ? ' dragging' : ''}`} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} role="group" aria-label={`Wissensgraph mit ${nodes.length} Notizen und ${scope.edges.length} Verweisen. Freie Fläche ziehen oder Mausrad zum Erkunden.`}
+    <svg ref={svgRef} className={`memory-graph${dragging ? ' dragging' : ''}`} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} role="group" tabIndex={0} aria-label={`Wissensgraph mit ${nodes.length} Notizen und ${scope.edges.length} Verweisen. Freie Fläche ziehen oder Mausrad zum Erkunden.`}
       onPointerDown={(event) => {
-        if (event.target !== event.currentTarget || event.button !== 0) return;
+        if (event.target !== event.currentTarget || (event.button !== 0 && event.button !== 1)) return;
         const rect = event.currentTarget.getBoundingClientRect();
         const scale = Math.min(rect.width / viewport.width, rect.height / viewport.height);
         if (!Number.isFinite(scale) || scale <= 0) return;
@@ -448,10 +467,26 @@ export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope
       onPointerMove={(event) => {
         const start = drag.current;
         if (!start || start.pointerId !== event.pointerId) return;
-        setViewport(panGraphViewport(start.viewport, (start.clientX - event.clientX) / start.scale, (start.clientY - event.clientY) / start.scale));
+        const view = panGraphViewport(start.viewport, (start.clientX - event.clientX) / start.scale, (start.clientY - event.clientY) / start.scale);
+        if (pan.current) pan.current.view = view;
+        else pan.current = { view, frame: requestAnimationFrame(() => {
+          if (pan.current) setViewport(pan.current.view);
+          pan.current = null;
+        }) };
       }}
-      onPointerUp={(event) => { if (drag.current?.pointerId === event.pointerId) { drag.current = null; setDragging(false); event.currentTarget.releasePointerCapture(event.pointerId); } }}
-      onPointerCancel={() => { drag.current = null; setDragging(false); }}>
+      onPointerUp={(event) => { if (drag.current?.pointerId === event.pointerId) { finishPan(); event.currentTarget.releasePointerCapture(event.pointerId); } }}
+      onPointerCancel={finishPan} onLostPointerCapture={(event) => { if (drag.current?.pointerId === event.pointerId) finishPan(); }}
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+        const vector = arrows[event.key];
+        if (!vector && !['+', '-', '=', '0', 'Home'].includes(event.key)) return;
+        event.preventDefault();
+        wheel.current?.cancel();
+        if (vector) setViewport((current) => panGraphViewport(current, vector[0] * 44 / scale, vector[1] * 44 / scale));
+        else if (event.key === '0' || event.key === 'Home') reset();
+        else setViewport((current) => zoomGraphViewport(current, event.key === '-' ? 1.25 : .8));
+      }}>
     {scope.edges.map((edge) => {
       const from = positions.get(edge.from)!; const to = positions.get(edge.to)!;
       return <line key={`${edge.from}-${edge.to}`} x1={from.x} y1={from.y} x2={to.x} y2={to.y}
@@ -490,8 +525,8 @@ export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope
         onClick={(event) => { if (!moved.current || event.detail === 0) onSelect(node.id); }}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node.id); } }}>
         <title>{node.title}</title>
-        <circle className="graph-hit" cx={node.x} cy={node.y} r={18} />
-        <circle className="graph-point" cx={node.x} cy={node.y} r={Math.min(14, 6 + Math.sqrt(count) * 2.3)} />
+        <rect className="graph-hit" x={node.x - hit} y={node.y - hit} width={2 * hit} height={2 * hit} />
+        <circle className="graph-point" cx={node.x} cy={node.y} r={(Math.min(8, 4.5 + Math.sqrt(count)) + (selected ? 1.5 : 0)) / Math.pow(scale, .7)} />
         {label && <text x={label.x} y={label.y} dominantBaseline="middle" textAnchor="middle"
           style={{ fontSize: font }}>{label.text}</text>}
       </g>;

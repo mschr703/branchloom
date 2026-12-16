@@ -9,6 +9,9 @@ import { TrelloImportPanel } from './TrelloImportPanel';
 import { IdeaMatchPanel } from './IdeaMatchPanel';
 import { IdeaSelectionDiscussion } from './IdeaSelectionDiscussion';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
+import { ConversationAgentSetup } from './ConversationAgentSetup';
+import { BrainstormConversation, BrainstormDisclosure, useBrainstorm } from './BrainstormConversation';
+import { BRAINSTORM_QUESTION } from '../../shared/brainstorm';
 import { ProjectViewTabs, type PlanningView } from './ProjectViewTabs';
 import { placeIdeaOnWhiteboard } from '../idea-whiteboard';
 import './ideas.css';
@@ -88,6 +91,17 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   const activeProject = useRef(true);
   const handledOpenId = useRef<string | null>(null);
   const dirty = signature(draft) !== baseline;
+  const singleDiscussion = Boolean(discussionIdeaId && draft.id === discussionIdeaId);
+  const contextNote = selectedIdeaIds.length === 1 ? ideas.find(item => item.id === selectedIdeaIds[0]) : undefined;
+  const contextDirty = Boolean(contextNote && contextNote.id === draft.id && dirty);
+  const brainstorm = useBrainstorm({ projectId, ...(contextNote ? { note: { id: contextNote.id, updatedAt: contextNote.updatedAt } } : {}) },
+    setBusy, async feature => {
+      const saved = await window.studio.saveIdea({ projectId, createToken: feature.id, title: feature.title.trim(),
+        body: feature.body.trim(), category: 'backlog', turns: [] });
+      setIdeas(items => [saved, ...items.filter(item => item.id !== saved.id)]);
+      setStage('open'); setFilter('all'); setQuery(''); setPage(1);
+      return saved.id;
+    });
   useLayoutEffect(() => registerLeaveGuard?.(() => !busy && (!(dirty || message.trim() || selectionMessagePending)
     || window.confirm('Nicht gespeicherte Änderungen oder eine ungesendete Nachricht verwerfen?'))),
   [registerLeaveGuard, busy, dirty, message, selectionMessagePending]);
@@ -228,7 +242,8 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
   }
 
   function clearIdeaSelection() {
-    if (selectionMessagePending && !window.confirm('Ungesendete Nachricht verwerfen?')) return;
+    if ((selectionMessagePending || message.trim()) && !window.confirm('Ungesendete Nachricht verwerfen?')) return;
+    setMessage('');
     setSelectedIdeaIds([]);
   }
 
@@ -260,7 +275,12 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
 
   async function ask(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !agentReady || !message.trim() || !draft.id || discussionIdeaId !== draft.id) return;
+    if (busy || !agentReady || !message.trim()) return;
+    if (!singleDiscussion) {
+      if (contextDirty || selectedIdeaIds.length > 1 || selectedIdeaIds.length === 1 && !contextNote) return;
+      if (await brainstorm.ask(message)) setMessage('');
+      return;
+    }
     const next: DraftTurn[] = [...draft.turns.slice(-10), { role: 'user', text: message.trim() }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
     setBusy(true); setError(''); setNotice('');
@@ -360,12 +380,33 @@ export function IdeasView({ snapshot, mutate, onOpenCard, onOpenWhiteboard, open
       </section>
       <section className={`ideas-conversation ${dropActive ? 'drop-active' : ''}`} aria-label="Idee besprechen" onDragOver={(event) => { if (event.dataTransfer.types.includes(IDEA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={dropIdea}>
         <div className="ideas-conversation-head"><MessageCircle size={20} aria-hidden="true" /><h3>Weiterdenken</h3></div>
-        <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} />
+        {singleDiscussion || selectedIdeaIds.length >= 2 ?
+          <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} /> :
+          <ConversationAgentSetup scope={{ role: 'ideas', projectId }} agents={snapshot.agents} onReadyChange={setAgentReady}
+            onOpenAgents={onOpenAgents} disabled={busy} />}
         {selectedIdeaIds.length >= 2 ? <IdeaSelectionDiscussion key={`${projectId}:${selectedIdeaIds.join('|')}`} projectId={projectId}
-          ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} agentReady={agentReady} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft} /> : selectedIdeaIds.length === 1 ? <div><p className="ideas-conversation-subject">Eine Idee ausgewählt. Markiere eine zweite, um beide gemeinsam zu besprechen.</p><button className="text-button" type="button" onClick={clearIdeaSelection}>Auswahl leeren</button></div> : <>
-        {discussionIdeaId && draft.id === discussionIdeaId ? <><p className="ideas-conversation-subject">{draft.title}</p><div className="ideas-turns" aria-live="polite">{draft.turns.length ? draft.turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? 'Du' : 'Codex'}</strong><p>{turn.text}</p></div>) : <p className="ideas-muted">Was soll an dieser Idee genauer werden?</p>}</div></> : <p className="ideas-drop-instruction">Zieh eine Notiz hierher oder nutze bei ihr „Weiterdenken“. Die Diskussion startet erst, wenn du eine Nachricht absendest.</p>}
-        <form className="ideas-ask" onSubmit={(event) => void ask(event)}><label>Nachricht<textarea ref={messageField} rows={3} maxLength={4_000} value={message} disabled={busy || !discussionIdeaId || draft.id !== discussionIdeaId} onChange={(event) => setMessage(event.target.value)} placeholder="Stell eine Frage zur Notiz …" /></label><button className="secondary-button" type="submit" disabled={busy || !agentReady || !message.trim() || !discussionIdeaId || draft.id !== discussionIdeaId}><Send size={16} /> {busy ? 'Bitte warten…' : 'Besprechen'}</button></form>
-        <details className="ideas-disclosure"><summary>Welche Daten gehen an Codex?</summary><p>„Besprechen“ sendet Gespräch, editierbaren Titel, Notizen, Bereich, Projektname, das reguläre Projekt-README (maximal 12 KB) und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an den unter Workflows eingestellten Codex-Agenten. Bei mehr Karten ist die Übersicht unvollständig. Andere Projektdateien werden hier nicht mitgegeben. Antworten ändern nichts automatisch.</p></details>
+          ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} agentReady={agentReady} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft} /> : <>
+        {singleDiscussion ? <>
+          <p className="ideas-conversation-subject">{draft.title}</p>
+          <button type="button" className="text-button" disabled={busy} onClick={() => {
+            if (message.trim() && !window.confirm('Ungesendete Nachricht verwerfen?')) return;
+            setDiscussionIdeaId(null); setMessage(''); setSuggestion(null);
+          }}>Frei weiterdenken</button>
+          <div className="ideas-turns" aria-live="polite">{draft.turns.length ? draft.turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? 'Du' : 'Codex'}</strong><p>{turn.text}</p></div>) : <p className="ideas-muted">Was soll an dieser Idee genauer werden?</p>}</div>
+        </> : <>
+          {contextNote && <button className="text-button" type="button" disabled={busy} onClick={clearIdeaSelection}>Auswahl leeren</button>}
+          {contextDirty && <p className="ideas-muted">Speichere die ausgewählte Notiz zuerst.</p>}
+          <BrainstormConversation chat={brainstorm} noteTitle={contextNote?.title} busy={busy}
+            onOpen={id => { const item = ideas.find(entry => entry.id === id); if (item && switchTo(item)) noteField.current?.focus(); }} />
+        </>}
+        <form className="ideas-ask" onSubmit={(event) => void ask(event)}>
+          <label>Nachricht<textarea ref={messageField} rows={3} maxLength={singleDiscussion ? 4_000 : BRAINSTORM_QUESTION}
+            value={message} disabled={busy} onChange={(event) => setMessage(event.target.value)}
+            placeholder={singleDiscussion ? 'Stell eine Frage zur Notiz …' : 'Welche Funktionen könnten wir noch ergänzen?'} /></label>
+          <button className="secondary-button" type="submit" disabled={busy || !agentReady || !message.trim() || contextDirty}>
+            <Send size={16} /> {busy ? 'Bitte warten…' : 'Besprechen'}</button>
+        </form>
+        {singleDiscussion ? <details className="ideas-disclosure"><summary>Welche Daten gehen an Codex?</summary><p>„Besprechen“ sendet Gespräch, editierbaren Titel, Notizen, Bereich, Projektname, das reguläre Projekt-README (maximal 12 KB) und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an den unter Workflows eingestellten Codex-Agenten. Bei mehr Karten ist die Übersicht unvollständig. Andere Projektdateien werden hier nicht mitgegeben. Antworten ändern nichts automatisch.</p></details> : <BrainstormDisclosure />}
         </>}
       </section>
     </div>

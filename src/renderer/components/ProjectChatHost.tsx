@@ -1,31 +1,67 @@
-import { useEffect, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { LockKeyhole, UsersRound, X } from 'lucide-react';
 
 interface Props {
   page: boolean;
   open: boolean;
   onClose: () => void;
   children: ReactNode;
+  projectName?: string;
+  privateManager?: boolean;
+  scope?: 'team' | 'private';
+  onScope?: (scope: 'team' | 'private') => void;
 }
 
-/** Keep the chat mounted while its dock is closed so an unfinished draft survives. */
-export function ProjectChatHost({ page, open, onClose, children }: Props) {
+/** Keep drafts mounted. The native modal isolates focus from the underlying card editor. */
+export function ProjectChatHost({ page, open, onClose, children, scope, onScope, projectName, privateManager }: Props) {
+  const layer = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = layer.current!;
+    if (page) dialog.show?.();
+    else if (open) dialog.showModal?.();
+    return () => { if (dialog.open) dialog.close(); };
+  }, [page, open]);
+
   useEffect(() => {
     if (page || !open) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.defaultPrevented) onClose();
+      if (event.key === 'Escape' && !event.defaultPrevented && !layer.current?.querySelector('dialog[open]')) {
+        event.preventDefault();
+        onClose();
+      }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [page, open, onClose]);
 
-  return <>
+  return <dialog ref={layer} className={`project-chat-layer ${page ? 'page' : 'dock'}`} aria-label="Projektgespräch"
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !page) {
+        event.stopPropagation();
+        if (!event.defaultPrevented && !layer.current?.querySelector('dialog[open]')) {
+          event.preventDefault(); onClose();
+        }
+      }
+    }}
+    onCancel={event => { event.preventDefault(); if (!page && event.target === layer.current) onClose(); }}>
     {!page && open ? <button className="project-chat-backdrop" type="button" tabIndex={-1}
       aria-label="Projektgespräch durch Klick außerhalb schließen" onClick={onClose} /> : null}
     <div className={`project-chat-host ${page ? 'page' : 'dock'}`} hidden={!page && !open}>
-      {!page && open ? <button type="button" className="project-chat-close icon-button" aria-label="Projektgespräch schließen"
-        title="Projektgespräch schließen" onClick={onClose}><X size={17} aria-hidden="true" /></button> : null}
+      <div className="project-chat-bar">
+        {scope && <nav className="project-chat-scope" aria-label="Projektgespräch Bereich">
+          {onScope ? <>
+            <button type="button" aria-current={scope === 'private' ? 'page' : undefined} onClick={() => onScope('private')}>
+              <LockKeyhole size={15} aria-hidden="true" />Privat</button>
+            <button type="button" aria-current={scope === 'team' ? 'page' : undefined} onClick={() => onScope('team')}>
+              <UsersRound size={16} aria-hidden="true" />Team</button>
+          </> : privateManager ? <strong><LockKeyhole size={15} aria-hidden="true" />Privater Manager</strong>
+            : <strong><UsersRound size={17} aria-hidden="true" />Teamchat</strong>}
+        </nav>}
+        <strong className="project-chat-name" title={projectName}>{projectName}</strong>
+        {!page && open ? <button type="button" className="project-chat-close icon-button" aria-label="Projektgespräch schließen"
+          title="Projektgespräch schließen" onClick={onClose}><X size={17} aria-hidden="true" /></button> : null}
+      </div>
       {children}
     </div>
-  </>;
+  </dialog>;
 }

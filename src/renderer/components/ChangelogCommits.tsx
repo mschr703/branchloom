@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, CloudCheck, GitBranch, Search } from 'lucide-react';
 import type { ChangelogCommit, ProjectChangelog } from '../../shared/changelog';
@@ -35,11 +36,12 @@ function commitRows({ result, gitAuthor, cardLabel }: Props, query: string) {
     // A worktree shares its base history with HEAD. That history is not linked to its card.
     const worktrees = result.scope === 'saved-worktrees' && !commit.sources?.some((source) => source.kind === 'project-head')
       ? commit.sources?.filter((source) => source.kind === 'card-worktree') ?? [] : [];
-    const cards = worktrees.length ? worktrees : result.integrationReceipts.filter((entry) => entry.integratedHead === commit.hash);
+    const attached = worktrees.length ? worktrees : result.integrationReceipts.filter((entry) => entry.integratedHead === commit.hash);
+    const cards = [...attached, ...(commit.linkedRuns ?? [])];
     const labels = [...new Set(cards.map((card) => card.cardId ? cardLabel(card.cardId) : card.cardTitle).filter(Boolean))];
     return { commit, cards, labels, worktree: worktrees.length > 0 };
   }).filter(({ commit, cards, labels }) => !search
-    || [commit.subject, commit.hash, commit.authorName, ...labels, ...cards.flatMap((card) => [card.cardId, card.cardTitle])]
+    || [commit.subject, commit.hash, commit.authorName, ...labels, ...commit.linkedRuns?.map(run => run.agentName) ?? [], ...cards.flatMap((card) => [card.cardId, card.cardTitle])]
       .some((value) => value?.toLowerCase().includes(search))
     || commit.files?.some((file) => file.path.toLowerCase().includes(search)));
 }
@@ -71,7 +73,7 @@ export function ChangelogCommits(props: Props) {
       <label className="changelog-commits-search">
         <Search size={15} aria-hidden="true" />
         <input type="search" aria-label="Commits suchen" placeholder="Commits suchen" value={query}
-          title="Nach Betreff, Git-Autor, Hash, Karte oder Dateipfad suchen"
+          title="Nach Betreff, Git-Autor, Agent, Hash, Karte oder Dateipfad suchen"
           onChange={(event) => { setQuery(event.target.value); setLimit(pageSize); }} />
       </label>
     </header>
@@ -95,7 +97,9 @@ export function ChangelogCommits(props: Props) {
               <strong title={commit.subject}>{commit.subject}</strong>
               <small>
                 {commit.authorName && <span title={commit.authorName}><span className="sr-only">Git-Autor </span>{commit.authorName}</span>}
-                {(worktree || labels.length > 0) && <span>{worktree ? 'Worktree' : 'Übernahme'} {labels.join(', ')}</span>}
+                {(worktree || labels.length > 0) && <span>{worktree ? 'Worktree' : commit.linkedRuns?.length ? 'Karte' : 'Übernahme'} {labels.join(', ')}</span>}
+                {commit.linkedRuns?.slice(0, 2).map(run => <span key={run.sessionId} title="Lauf mit diesem Endstand">
+                  <AgentIdentity agentId={run.agentId} sessionId={run.sessionId} name={run.agentName} /></span>)}
                 {commit.fileCount !== undefined && <span>{commit.fileCount} {commit.fileCount === 1 ? 'Datei' : 'Dateien'}</span>}
                 <LineChanges {...commit} />
               </small>

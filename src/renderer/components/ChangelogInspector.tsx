@@ -1,7 +1,7 @@
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, FileCode2, X } from 'lucide-react';
-import type { ProjectChangelog } from '../../shared/changelog';
+import { ArrowLeft, ArrowUpRight, Check, Copy, FileCode2, X } from 'lucide-react';
+import type { ChangelogRunLink, ProjectChangelog } from '../../shared/changelog';
 import { cardLabel, fullTime, type HistoryDetail } from '../changelog-layout';
 
 type Props = {
@@ -11,6 +11,25 @@ type Props = {
   onOpenCard?: (id: string) => void;
   onOpenSession?: (id: string) => void;
 };
+
+function Revision({ hash }: { hash: string }) {
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  async function copy() {
+    try { await navigator.clipboard.writeText(hash); setNotice('Kopiert'); }
+    catch { setNotice('Kopieren nicht möglich'); }
+  }
+  return <div className="cl-revision">
+    <code title={hash}>{hash}</code>
+    <button type="button" aria-label="Vollständigen Commit-Hash kopieren" title="Commit-Hash kopieren" onClick={() => void copy()}>
+      {notice === 'Kopiert' ? <Check size={15} /> : <Copy size={15} />}</button>
+    <span role="status">{notice}</span>
+  </div>;
+}
 
 export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpenSession }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -30,6 +49,15 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
   function card(id: string, title: string) {
     return <button type="button" className="cl-link" key={id} disabled={!onOpenCard} title={id}
       onClick={() => { onClose(); onOpenCard?.(id); }}>{cardLabel(id)} · {title} <ArrowUpRight size={14} /></button>;
+  }
+  function agent(run: ChangelogRunLink) {
+    return <AgentIdentity agentId={run.agentId} sessionId={run.sessionId} name={run.agentName} />;
+  }
+  function runButton(run: ChangelogRunLink) {
+    return <button type="button" className="cl-link" key={run.sessionId} disabled={!onOpenSession}
+      onClick={() => { onClose(); onOpenSession?.(run.sessionId); }}>
+      {agent(run)} <span>{cardLabel(run.cardId)} · Sitzung <ArrowUpRight size={13} /></span>
+    </button>;
   }
   function content(value: HistoryDetail) {
     if (value.kind === 'run') {
@@ -58,14 +86,40 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
     </>;
     if (value.kind === 'push') {
       const { push } = value;
-      const commit = result.commits.find((c) => c.hash === push.hash);
+      const target = result.commits.find(c => c.hash === push.hash);
+      const change = push.mainUpdate;
+      const commits = change?.commits ?? (target ? [target] : []);
+      const pusher = change?.pushedBy;
+      const cards = new Map<string, string>();
+      const runs = new Map<string, ChangelogRunLink>();
+      for (const commit of commits) {
+        for (const item of result.integrationReceipts) {
+          if (item.integratedHead === commit.hash) cards.set(item.cardId, item.cardTitle);
+        }
+        for (const link of commit.linkedRuns ?? []) {
+          cards.set(link.cardId, link.cardTitle);
+          runs.set(link.sessionId, link);
+        }
+      }
+      if (pusher) cards.set(pusher.cardId, pusher.cardTitle);
       return <>
         <h3 tabIndex={-1}>Push auf {push.targetRef}</h3>
         <dl><dt>Zeitpunkt</dt><dd>{fullTime(push.pushedAt)}</dd>
-          <dt>Zielstand</dt><dd><code>{push.hash}</code></dd></dl>
-        {commit ? <button className="cl-link" type="button" onClick={() => next({ kind: 'commit', commit })}>{commit.subject} <ArrowUpRight size={14} /></button>
-          : <p>Der Zielcommit liegt außerhalb der geladenen Historie.</p>}
-        <p>Der Zeitpunkt stammt aus dem lokalen Git-Reflog. Es zeigt den damaligen Zielstand.</p>
+          <dt>Gepusht von</dt><dd>{pusher ? agent(pusher) : 'Nicht belegt'}</dd>
+          <dt>Zielstand</dt><dd><Revision key={push.hash} hash={push.hash} /></dd></dl>
+        {commits.length ? <>
+          <h4>{change?.baseHash ? 'Änderungen seit ' + change.baseHash.slice(0, 7) : 'Zielcommit'}</h4>
+          {commits.map(commit => <button key={commit.hash} className="cl-link cl-push-change" type="button"
+            onClick={() => next({ kind: 'commit', commit })}>
+            <span>{commit.subject}<small><code>{commit.hash.slice(0, 7)}</code>
+              {commit.authorName ? ' · Git-Autor ' + commit.authorName : ''}</small></span><ArrowUpRight size={14} /></button>)}
+        </> : <p>Der Zielcommit liegt außerhalb der geladenen Historie.</p>}
+        {cards.size ? <><h4>Beteiligte Karten</h4>{[...cards].map(([id, title]) => card(id, title))}</>
+          : <p>Keine verknüpften Karten belegt.</p>}
+        {runs.size > 0 && <><h4>Läufe mit passendem Endstand</h4>{[...runs.values()].map(runButton)}</>}
+        <p>{change?.baseHash ? 'Verglichen mit dem vorherigen lokalen Stand auf der Hauptlinie.' :
+          'Der Zeitpunkt stammt aus dem lokalen Git-Reflog. Es zeigt den damaligen Zielstand.'}
+          {pusher ? ' Der erfolgreiche Push-Befehl der Sitzung passt zu beiden Git-Ständen.' : ''}</p>
       </>;
     }
     const { commit } = value;
@@ -74,19 +128,21 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
     if (branchOnly) for (const source of commit.sources ?? []) {
       if (source.cardId) cards.set(source.cardId, source.cardTitle || source.branch || 'Karte');
     }
+    for (const run of commit.linkedRuns ?? []) cards.set(run.cardId, run.cardTitle);
     for (const item of result.integrationReceipts) if (item.integratedHead === commit.hash) cards.set(item.cardId, item.cardTitle);
     return <>
       <h3 tabIndex={-1}>{commit.subject}</h3>
       <dl>
         {commit.authorName && <><dt>Git-Autor</dt><dd>{commit.authorName}</dd></>}
         <dt>Zeitpunkt</dt><dd>{fullTime(commit.committedAt)}</dd>
-        <dt>Commit</dt><dd><code>{commit.hash}</code></dd>
+        <dt>Commit</dt><dd><Revision key={commit.hash} hash={commit.hash} /></dd>
         <dt>Quelle</dt><dd>{branchOnly ? 'Karten-Worktree' : 'Projekt-HEAD'}</dd>
       </dl>
       {result.pushReceipts?.filter((p) => p.hash === commit.hash).map((push, i) =>
         <button key={i} className="cl-link" type="button" onClick={() => next({ kind: 'push', push })}>
           Push auf {push.targetRef} · {fullTime(push.pushedAt)}</button>)}
       {[...cards].map(([id, title]) => card(id, title))}
+      {commit.linkedRuns?.length ? <><h4>Läufe mit passendem Endstand</h4>{commit.linkedRuns.map(runButton)}</> : null}
       <h4>Geänderte Dateien {commit.fileCount !== undefined && '· ' + commit.fileCount}</h4>
       {commit.files ? commit.files.map((file, i) => <div className="cl-file" key={i}>
         <FileCode2 size={15} aria-hidden="true" /><code>{file.path}</code>

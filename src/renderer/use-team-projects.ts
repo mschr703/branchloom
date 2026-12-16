@@ -5,6 +5,7 @@ export interface SharedProjectTarget {
   projectId: string;
   projectName: string;
   workspaceName?: string;
+  expectedMemberId?: string;
 }
 
 interface TeamProjects {
@@ -55,7 +56,7 @@ export function useTeamProjects(epoch: number): TeamProjects {
             } else {
               for (const project of projects) {
                 targets.set(`${workspaceId}/${project.id}`, { workspaceId, projectId: project.id,
-                  projectName: project.name, ...(workspaceName ? { workspaceName } : {}) });
+                  projectName: project.name, expectedMemberId: memberId, ...(workspaceName ? { workspaceName } : {}) });
               }
             }
           } catch { unavailable++; }

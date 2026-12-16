@@ -60,7 +60,7 @@ export function ApiContractPanel({ projectId, cards }: Props) {
     finally { setPending(false); }
   }
   return <section className="api-contract" aria-label="Gemeinsamer API-Vertrag">
-    <div className="api-contract__head"><div><p className="api-contract__eyebrow">ZUSAMMENARBEIT</p><h3>Gemeinsamer API-Vertrag</h3><p>Ein Endpoint für Frontend- und Backend-Karten. Erst prüfen, dann als Revision speichern und Karten gezielt zuordnen.</p></div>{latest ? <span className="api-contract__revision">Revision {latest.revision}</span> : null}</div>
+    <div className="api-contract__head"><div><h3>Antwortformat festlegen</h3><p>Hier vereinbaren Frontend und Backend, welche Felder eine Antwort enthalten muss. Nach der Vorschau kannst du eine Version speichern und Karten gezielt zuordnen.</p></div>{latest ? <span className="api-contract__revision">Revision {latest.revision}</span> : null}</div>
     <div className="api-contract__editor">
       <label>Pfad <span>GET</span><input value={draft.path} onChange={(event) => change({ ...draft, path: event.target.value })} placeholder="/api/items" /></label>
       <label>Antwort<select value={draft.response} onChange={(event) => change({ ...draft, response: event.target.value as ApiContractDraft['response'] })}><option value="object">Objekt</option><option value="array">Liste von Objekten</option></select></label>

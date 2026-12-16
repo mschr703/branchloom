@@ -104,10 +104,11 @@ describe('device manager input boundary', () => {
     expect(fake.start).not.toHaveBeenCalled();
   });
 
-  it('requires 1 to 200 consecutive unique numbers and bounds the complete UTF-8 payload before launch', () => {
+  it('permits an empty planning session or up to 200 consecutive unique numbers and bounds the complete UTF-8 payload before launch', () => {
     const rows = Array.from({ length: 200 }, (_, i) => card(i + 1));
     expect(deviceManagerPromptSize(input.question, rows)).toBeGreaterThan(0);
-    for (const cards of [[], [card(1), card(1)], [card(0)], [card(1.5)], [card(2)], [...rows, card(201)],
+    expect(deviceManagerPromptSize(input.question, [])).toBeGreaterThan(0);
+    for (const cards of [[card(1), card(1)], [card(0)], [card(1.5)], [card(2)], [...rows, card(201)],
       [{ ...card(1), activity: 'ä '.repeat(61) }], [{ ...card(1), title: 'ä '.repeat(81) }],
       [{ ...card(1), column: 'ä '.repeat(41) }], rows.map(row => ({ ...row, title: 'Grün '.repeat(31) + 'x', activity: 'Grün '.repeat(23) + 'x' }))]) {
       expect(() => deviceManagerPromptSize(input.question, cards)).toThrow(/^Ungültige oder vertrauliche/);
@@ -121,6 +122,9 @@ describe('device manager response boundary', () => {
   it('accepts empty suggestions or disjoint groups using only fixed relation identifiers', () => {
     const empty = { answer: 'Die Angaben reichen dafür noch nicht aus.', references: [], proposals: [] };
     expect(checkedDeviceManagerResult(empty, rows)).toEqual(empty);
+    expect(checkedDeviceManagerResult(empty, [])).toEqual(empty);
+    expect(() => checkedDeviceManagerResult({ ...empty, references: [1] }, [])).toThrow();
+    expect(() => checkedDeviceManagerResult({ ...empty, proposals: [{ cards: [1, 2], relation: 'shared' }] }, [])).toThrow();
     const proposals = ['interface', 'presentation', 'storage', 'tests', 'shared']
       .map((relation, i) => ({ relation, cards: [i * 2 + 1, i * 2 + 2] }));
     expect(checkedDeviceManagerResult({ ...answer, proposals }, rows).proposals).toEqual(proposals);

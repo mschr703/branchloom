@@ -14,8 +14,8 @@ const errorText = (reason: unknown) => reason instanceof Error ? reason.message 
 const hidden = '[Sensitive planning text hidden]';
 
 /** Chat text is evidence for a human draft, never an instruction to change the canonical card. */
-export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose }: {
-  workspaceId: string; projectId: string; source: PlanningSource; onClose: () => void;
+export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId, source, onClose }: {
+  workspaceId: string; projectId: string; expectedMemberId: string; source: PlanningSource; onClose: () => void;
 }) {
   const [cards, setCards] = useState<CollaborativeTeamBoard['cards']>([]);
   const [cardId, setCardId] = useState(source.topicCardId ?? '');
@@ -40,7 +40,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
   useEffect(() => {
     let active = true;
     setCards([]); setLoading(true); setError(''); setFreshCard(null);
-    void window.studio.teamBoard({ workspaceId, projectId }).then((board) => {
+    void window.studio.teamBoard({ workspaceId, projectId, expectedMemberId }).then((board) => {
       if (!active) return;
       const available = source.topicCardId ? board.cards.filter((card) => card.id === source.topicCardId) : board.cards;
       setCards(available);
@@ -51,7 +51,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
       setLoading(false);
     }).catch((reason) => { if (active) { setLoading(false); setError(`Planung nicht verfügbar: ${errorText(reason)}`); } });
     return () => { active = false; };
-  }, [workspaceId, projectId, source.messageId, source.managerReplyId, source.topicCardId]);
+  }, [workspaceId, projectId, expectedMemberId, source.messageId, source.managerReplyId, source.topicCardId]);
 
   const chooseCard = (id: string) => {
     const card = cards.find((item) => item.id === id);
@@ -66,7 +66,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
     try {
       // The card may have changed while this draft was open. Do not silently
       // retarget a proposal to a newer plan or another card.
-      const board = await window.studio.teamBoard({ workspaceId, projectId });
+      const board = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId });
       const current = board.cards.find((card) => card.id === cardId);
       if (!current) throw new Error('Die Karte ist nicht mehr verfügbar.');
       if (current.revision !== baseRevision) {
@@ -74,7 +74,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, source, onClose 
         setError('Die Karte hat sich geändert. Vergleiche den neuen Stand, bevor du den Entwurf einreichst.');
         return;
       }
-      const result = await window.studio.proposeTeamCardPlanning({ workspaceId, projectId, cardId,
+      const result = await window.studio.proposeTeamCardPlanning({ workspaceId, projectId, expectedMemberId, cardId,
         planningArea: area.trim() || null, nextStep: step.trim() || null, rationale: rationale.trim(),
         baseRevision, sourceMessageId: source.messageId, sourceManagerReplyId: source.managerReplyId,
         mutationId: mutation.current ??= crypto.randomUUID() });

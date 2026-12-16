@@ -15,11 +15,28 @@ export interface ChangelogFileChange {
   deletions: number | null;
 }
 
+export interface ChangelogRunLink {
+  sessionId: string;
+  agentId: string;
+  agentName: string;
+  cardId: string;
+  cardTitle: string;
+}
+
+export interface ChangelogMainUpdate {
+  /** First-parent changes from the preceding local tracking ref, newest first. */
+  baseHash?: string;
+  commits: ChangelogCommit[];
+  /** A successful command event corroborated by the same, unambiguous reflog update. */
+  pushedBy?: ChangelogRunLink;
+}
+
 /** Locally recorded remote-tracking ref update, not the current remote state. */
 export interface ChangelogPushReceipt {
   hash: string;
   pushedAt: string;
   targetRef: string;
+  mainUpdate?: ChangelogMainUpdate;
 }
 
 export interface ChangelogCommit {
@@ -29,6 +46,8 @@ export interface ChangelogCommit {
   /** Git commit author name. This is not a verified Branchloom team identity. */
   authorName?: string;
   sources?: ChangelogSource[];
+  /** Changed HEAD observed at session end. Separate from authorship and push attribution. */
+  linkedRuns?: ChangelogRunLink[];
   /** First-parent numstat sample. Absent when Git could not provide details. */
   files?: ChangelogFileChange[];
   fileCount?: number;

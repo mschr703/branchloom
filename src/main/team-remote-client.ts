@@ -1,3 +1,5 @@
+import { checkedProfileChange, profileBodyLimit, profileChanged, profileInvalid, profileTaken, profileUnavailable,
+  validProfileName, validProfilePicture, validProfileRevision, type MemberProfile, type ProfileChange, type ProfileScope } from '../shared/team-profile';
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
 import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
   TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID } from '../shared/team-run-order';
@@ -8,6 +10,11 @@ import { checkedRepairStatus } from './team-repair-client';
 import type { RepairRequest, RepairReservation } from '../shared/team-repair';
 import { jointMessage } from '../shared/team-joint-messages';
 import { checkedTeamHandoffPreview } from '../shared/team-handoff-preview';
+import { checkedTeamDesign } from './team-design-client';
+import { PROOF_BODY_LIMIT, PROOF_DENIED, PROOF_UNAVAILABLE, PROOF_MAX, PROOF_TTL,
+  proofId, validProofPixels, type ProofKey, type ProofScope, type ProofCommand,
+  type ProofList, type ProofImage } from '../shared/team-design-proofs';
+import type { TeamDesignScope, TeamDesignSnapshot, TeamDesignUpdate } from '../shared/design-guide';
 import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '../shared/team-review-base';
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
@@ -168,6 +175,8 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'>
 
 export interface TeamProjectMember {
   id: string;
+  profileRevision?: number;
+  hasProfilePicture?: boolean;
   displayName: string;
   role: TeamRole;
   roleRevision: number;
@@ -1205,30 +1214,45 @@ export class TeamRemoteClient {
     return { request, repeated: value.repeated };
   }
 
-  async listProjectMessages(input: { workspaceId: string; projectId: string;
+  private async discussionSession(scope: { workspaceId: string; expectedMemberId: string }) {
+    if (!UUID.test(scope.workspaceId) || !UUID.test(scope.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
+    const session = await this.checkoutSession(scope.workspaceId);
+    if (session.memberId !== scope.expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    return session;
+  }
+
+  private async discussionRequest(scope: { workspaceId: string; expectedMemberId: string }, path: string,
+    body?: Record<string, unknown>, timeout = 15_000, queuedSession?: { memberId: string; fingerprint: string }) {
+    const session = queuedSession ?? await this.discussionSession(scope);
+    const result = await this.authenticated(scope.workspaceId, path, body, MAX_RESPONSE, scope.expectedMemberId, timeout, session);
+    await this.checkoutSession(scope.workspaceId, session);
+    return result;
+  }
+
+  async listProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     topicCardId?: string | null }): Promise<TeamProjectMessage[]> {
     if (!UUID.test(input.projectId) || (input.topicCardId != null && !UUID.test(input.topicCardId)))
       throw new Error('Invalid team project message.');
     const topic = input.topicCardId === undefined ? '' : `?topic=${encodeURIComponent(input.topicCardId === null ? 'general' : `card:${input.topicCardId}`)}`;
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/messages${topic}`));
     if (!value || !Array.isArray(value.messages) || value.messages.length > 100)
       throw new Error('Coordinator returned invalid team project messages.');
     return value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
   }
 
-  async listTeamTopicMutes(input: { workspaceId: string; projectId: string }): Promise<Array<string | null>> {
+  async listTeamTopicMutes(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<Array<string | null>> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team topic mute.');
-    return checkedTeamTopicMutes(await this.authenticated(input.workspaceId,
+    return checkedTeamTopicMutes(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/mutes`));
   }
 
-  async setTeamTopicMute(input: { workspaceId: string; projectId: string;
+  async setTeamTopicMute(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     topicCardId: string | null; muted: boolean }): Promise<{ topicCardId: string | null; muted: boolean }> {
     if (!UUID.test(input.projectId) || (input.topicCardId !== null &&
       (typeof input.topicCardId !== 'string' || !UUID.test(input.topicCardId))) ||
       typeof input.muted !== 'boolean') throw new Error('Invalid team topic mute.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/mutes`, {
         topicCardId: input.topicCardId, muted: input.muted }));
     if (!value || value.topicCardId !== input.topicCardId || value.muted !== input.muted)
@@ -1236,14 +1260,13 @@ export class TeamRemoteClient {
     return { topicCardId: input.topicCardId, muted: input.muted };
   }
 
-  async postProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string;
+  async postProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string;
     body: string; topicCardId?: string | null }): Promise<TeamProjectMessageResult> {
     if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) ||
       (input.topicCardId != null && !UUID.test(input.topicCardId)) ||
       typeof input.body !== 'string' || !input.body.trim() || input.body.length > 2_000)
       throw new Error('Invalid team project message.');
-    const connection = await this.connections.get(input.workspaceId);
-    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    const session = await this.discussionSession(input);
     if (!this.messageOutbox) throw new Error('Protected team project message storage is unavailable.');
     if (this.messageSending.has(input.mutationId)) throw new Error('Team project message is already being sent.');
     if (this.messageDiscarding.has(input.mutationId)) throw new Error('Team project message is being discarded.');
@@ -1251,39 +1274,41 @@ export class TeamRemoteClient {
     try {
       // In the installed app a failed seal blocks the network request entirely.
       await this.messageOutbox.enqueue({ ...input, topicCardId: input.topicCardId ?? null,
-        body: input.body.trim(), memberId: connection.memberId });
-      const value = record(await this.authenticated(input.workspaceId,
+        body: input.body.trim(), memberId: session.memberId });
+      const value = record(await this.discussionRequest(input,
         `/v1/projects/${input.projectId}/discussion/messages`, {
-          mutationId: input.mutationId, body: input.body, topicCardId: input.topicCardId ?? null }, MAX_RESPONSE, connection.memberId));
+          mutationId: input.mutationId, body: input.body, topicCardId: input.topicCardId ?? null }, 15_000, session));
       if (!value || typeof value.repeated !== 'boolean')
         throw new Error('Coordinator returned an invalid team project message result.');
       const message = checkedTeamProjectMessage(value.message, input.projectId);
-      if (message.mutationId !== input.mutationId || message.authorId !== connection.memberId ||
+      if (message.mutationId !== input.mutationId || message.authorId !== session.memberId ||
         message.body !== input.body.trim() || message.topicCardId !== (input.topicCardId ?? null))
         throw new Error('Coordinator returned an unrelated team project message.');
-      await this.messageOutbox.discard({ ...input, memberId: connection.memberId });
+      await this.messageOutbox.discard({ ...input, memberId: session.memberId });
+      await this.checkoutSession(input.workspaceId, session);
       return { message, repeated: value.repeated };
     } finally { this.messageSending.delete(input.mutationId); }
   }
 
-  async pendingProjectMessages(input: { workspaceId: string; projectId: string }): Promise<PendingTeamProjectMessage[]> {
+  async pendingProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<PendingTeamProjectMessage[]> {
     if (!UUID.test(input.workspaceId) || !UUID.test(input.projectId))
       throw new Error('Invalid team project message outbox target.');
-    const connection = await this.connections.get(input.workspaceId);
-    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    const session = await this.discussionSession(input);
     if (!this.messageOutbox) throw new Error('Protected team project message storage is unavailable.');
-    return this.messageOutbox.list({ ...input, memberId: connection.memberId });
+    const pending = await this.messageOutbox.list({ ...input, memberId: session.memberId });
+    await this.checkoutSession(input.workspaceId, session);
+    return pending;
   }
 
-  async discardProjectMessage(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void> {
+  async discardProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string }): Promise<void> {
     if (this.messageSending.has(input.mutationId)) throw new Error('Team project message is still being sent.');
     if (this.messageDiscarding.has(input.mutationId)) throw new Error('Team project message is already being discarded.');
     this.messageDiscarding.add(input.mutationId);
     try {
       if (!this.messageOutbox) throw new Error('Protected team project message storage is unavailable.');
-      const connection = await this.connections.get(input.workspaceId);
-      if (!connection) throw new Error('This team workspace is not saved on this device.');
-      await this.messageOutbox.discard({ ...input, memberId: connection.memberId });
+      const session = await this.discussionSession(input);
+      await this.messageOutbox.discard({ ...input, memberId: session.memberId });
+      await this.checkoutSession(input.workspaceId, session);
     } finally { this.messageDiscarding.delete(input.mutationId); }
   }
 
@@ -1336,9 +1361,10 @@ export class TeamRemoteClient {
   }
 
   async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
-    operation: TeamWhiteboardOperation }): Promise<TeamWhiteboardMutationResult> {
+    operation: TeamWhiteboardOperation }, expectedSession?: { memberId: string; fingerprint: string }): Promise<TeamWhiteboardMutationResult> {
     if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard command.');
     const memberId = await this.whiteboardMember(input.workspaceId);
+    if (expectedSession) await this.checkoutSession(input.workspaceId, expectedSession);
     if (this.whiteboardSending.has(input.mutationId)) throw new Error('Whiteboard change is already being sent.');
     if (this.whiteboardDiscarding.has(input.mutationId)) throw new Error('Whiteboard change is being discarded.');
     this.whiteboardSending.add(input.mutationId);
@@ -1348,7 +1374,7 @@ export class TeamRemoteClient {
       queued = true;
       const value = record(await this.authenticated(input.workspaceId,
         `/v1/projects/${input.projectId}/whiteboard/mutations`,
-        { mutationId: input.mutationId, operation: input.operation }, MAX_RESPONSE, memberId));
+        { mutationId: input.mutationId, operation: input.operation }, MAX_RESPONSE, memberId, 15_000, expectedSession));
       const referenceId = 'id' in input.operation ? input.operation.id : null;
       const node = record(value?.node);
       const edge = record(value?.edge);
@@ -1546,13 +1572,13 @@ export class TeamRemoteClient {
     after, input.projectId, before);
   }
 
-  async cardRunEvents(input: { workspaceId: string; projectId: string; cardId: string;
+  async cardRunEvents(input: { workspaceId: string; expectedMemberId?: string; projectId: string; cardId: string;
     beforeSequence?: number; runId?: string }): Promise<TeamCardRunEventPage> {
     const before = input.beforeSequence ?? 0;
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId) || !Number.isSafeInteger(before) || before < 0 ||
       (input.runId !== undefined && !UUID.test(input.runId)))
       throw new Error('Invalid card event cursor.');
-    return checkedTeamCardRunEvents(await this.authenticated(input.workspaceId,
+    return checkedTeamCardRunEvents(await this.projectRead(input,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-run-events?before=${before}${input.runId ? `&run=${input.runId}` : ''}`),
     input.projectId, input.cardId, before, input.runId);
   }
@@ -1606,12 +1632,12 @@ export class TeamRemoteClient {
       observedAt: item.observedAt, sources };
   }
 
-  async listTeamManagerReplies(input: { workspaceId: string; projectId: string;
+  async listTeamManagerReplies(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     topicCardId: string | null }): Promise<TeamManagerReply[]> {
     if (!UUID.test(input.projectId) || (input.topicCardId !== null && !UUID.test(input.topicCardId)))
       throw new Error('Invalid team manager reply scope.');
     const topic = input.topicCardId === null ? 'general' : `card:${input.topicCardId}`;
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/manager-replies?topic=${encodeURIComponent(topic)}`));
     if (!value || !Array.isArray(value.replies) || value.replies.length > 100)
       throw new Error('Coordinator returned invalid manager replies.');
@@ -1623,13 +1649,13 @@ export class TeamRemoteClient {
     });
   }
 
-  async teamManagerReplySource(input: { workspaceId: string; projectId: string; replyId: string;
+  async teamManagerReplySource(input: { workspaceId: string; projectId: string; expectedMemberId: string; replyId: string;
     messageId: string; topicCardId: string | null }): Promise<TeamManagerReplySource> {
     if (![input.projectId, input.replyId, input.messageId].every((id) => UUID.test(id)) ||
       (input.topicCardId !== null && !UUID.test(input.topicCardId)))
       throw new Error('Invalid manager reply source request.');
     const topic = input.topicCardId === null ? 'general' : `card:${input.topicCardId}`;
-    return checkedTeamManagerReplySource(await this.authenticated(input.workspaceId,
+    return checkedTeamManagerReplySource(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/manager-replies/${input.replyId}/sources/${input.messageId}` +
       `?topic=${encodeURIComponent(topic)}`), input);
   }
@@ -1639,11 +1665,11 @@ export class TeamRemoteClient {
       !validManagerExpectation(input) ||
       typeof input.question !== 'string' || !input.question.trim() || input.question.length > 600)
       throw new Error('Invalid team manager reply request.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.discussionRequest(input,
       `/v1/projects/${input.projectId}/discussion/manager-replies`, {
         sourceMessageId: input.sourceMessageId, question: input.question, mutationId: input.mutationId,
         expectedManagerRevision: input.expectedManagerRevision, expectedManagerId: input.expectedManagerId,
-      }, MAX_RESPONSE, undefined, 100_000));
+      }, 100_000));
     if (!value || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid manager reply receipt.');
     const reply = checkedTeamManagerReply(value.reply, input.projectId);
@@ -1659,12 +1685,12 @@ export class TeamRemoteClient {
       '/v1/workspace/manager'), workspaceId);
   }
 
-  async saveTeamManagerSettings(input: { workspaceId: string; expectedRevision: number;
+  async saveTeamManagerSettings(input: { workspaceId: string; expectedMemberId?: string; expectedRevision: number;
     agentId: string | null; model: string | null; effort: ColumnEffort | null;
     initiative: TeamManagerInitiative; memberQuestionsEnabled?: boolean }): Promise<TeamManagerSettings> {
     if (!UUID.test(input.workspaceId) || !Number.isSafeInteger(input.expectedRevision) ||
       input.expectedRevision < 0) throw new Error('Invalid team manager settings.');
-    return checkedTeamManagerSettings(await this.authenticated(input.workspaceId,
+    return checkedTeamManagerSettings(await this.projectRead(input,
       '/v1/workspace/manager', { expectedRevision: input.expectedRevision, agentId: input.agentId,
         model: input.model, effort: input.effort, initiative: input.initiative,
         memberQuestionsEnabled: input.memberQuestionsEnabled }), input.workspaceId);
@@ -1894,9 +1920,10 @@ export class TeamRemoteClient {
   }
 
   /** Local guard only. Never return the session fingerprint to the renderer or coordinator. */
-  async checkoutSession(workspaceId: string, expected?: { memberId: string; fingerprint: string }) {
+  async checkoutSession(workspaceId: string, expected?: { memberId: string; fingerprint: string }, localOnly = false) {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new TeamRemoteAccessDeniedError(401);
+    if (localOnly && teamCoordinatorTransport(connection.coordinatorUrl) !== 'loopback') throw new TeamRemoteAccessDeniedError(403);
     const fingerprint = createHash('sha256').update(JSON.stringify([
       connection.workspaceId, connection.memberId, connection.coordinatorUrl, connection.credential,
     ])).digest('hex');
@@ -2034,6 +2061,57 @@ export class TeamRemoteClient {
     return { projectId, entries, truncated: data.truncated };
   }
 
+  async teamDesign(scope: TeamDesignScope, change?: TeamDesignUpdate, expected?: { memberId: string; fingerprint: string }): Promise<TeamDesignSnapshot> {
+    checkSetupScope(scope);
+    const session = await this.checkoutSession(scope.workspaceId, expected);
+    if (scope.expectedMemberId !== undefined && scope.expectedMemberId !== session.memberId ||
+      change && (change.workspaceId !== scope.workspaceId || change.projectId !== scope.projectId ||
+        change.expectedMemberId !== session.memberId)) throw new TeamRemoteAccessDeniedError(403);
+    const response = await this.authenticated(scope.workspaceId, `/v1/projects/${scope.projectId}/design-guide`,
+      change, 160_000, session.memberId, 15_000, session);
+    await this.checkoutSession(scope.workspaceId, session);
+    const result = checkedTeamDesign(response, scope, session.memberId);
+    if (change && result.ownerGuide?.revision !== change.expectedRevision + 1)
+      throw new Error('Der Teamserver hat die neue Version nicht bestätigt.');
+    return result;
+  }
+
+  async sharedProofs(scope: ProofScope, command?: ProofCommand,
+    expected?: { memberId: string; fingerprint: string }): Promise<ProofList> {
+    checkSetupScope(scope);
+    const session = await this.checkoutSession(scope.workspaceId, expected);
+    if (session.memberId !== scope.expectedMemberId || command && (command.projectId !== scope.projectId ||
+      command.workspaceId !== scope.workspaceId || command.expectedMemberId !== scope.expectedMemberId))
+      throw new Error(PROOF_DENIED);
+    const result = await this.authenticated(scope.workspaceId, `/v1/projects/${scope.projectId}/design-proofs`,
+      command, 48_000, session.memberId, 15_000, session) as ProofList;
+    await this.checkoutSession(scope.workspaceId, session);
+    if (!result || result.workspaceId !== scope.workspaceId || result.projectId !== scope.projectId ||
+      result.expectedMemberId !== scope.expectedMemberId || typeof result.canShare !== 'boolean' || typeof result.owner !== 'boolean' ||
+      (result.approvedRevision !== null && (!Number.isSafeInteger(result.approvedRevision) || result.approvedRevision < 1)) ||
+      !Array.isArray(result.items) || result.items.length > PROOF_MAX ||
+      result.items.some(item => !item || !proofId(item.runId) || !proofId(item.cardId) || !proofId(item.memberId) ||
+        (!result.owner && item.memberId !== scope.expectedMemberId) || !item.revision || item.revision !== result.approvedRevision ||
+        typeof item.cardTitle !== 'string' || typeof item.memberName !== 'string' ||
+        !Number.isSafeInteger(item.sharedAt) || !Number.isSafeInteger(item.expiresAt) || item.expiresAt <= item.sharedAt ||
+        item.expiresAt > item.sharedAt + PROOF_TTL)) throw new Error(PROOF_UNAVAILABLE);
+    if (command && result.items.some(item => item.runId === command.runId) !== (command.action === 'share'))
+      throw new Error(PROOF_UNAVAILABLE);
+    return result;
+  }
+
+  async sharedProofImage(key: ProofKey): Promise<ProofImage> {
+    checkSetupScope(key);
+    const session = await this.checkoutSession(key.workspaceId);
+    if (session.memberId !== key.expectedMemberId || !proofId(key.runId)) throw new Error(PROOF_DENIED);
+    const image = await this.authenticated(key.workspaceId, `/v1/projects/${key.projectId}/design-proofs/${key.runId}`,
+      undefined, PROOF_BODY_LIMIT, session.memberId, 15_000, session) as ProofImage;
+    await this.checkoutSession(key.workspaceId, session);
+    if (!image || image.runId !== key.runId || !validProofPixels(image.picture) || !Number.isSafeInteger(image.expiresAt))
+      throw new Error(PROOF_UNAVAILABLE);
+    return image;
+  }
+
   async teamAgentBase(input: TeamAgentScope, expectedMemberId?: string): Promise<TeamAgentBase> {
     checkSetupScope(input);
     return checkedAgentBase(input.projectId, await this.authenticated(input.workspaceId,
@@ -2093,6 +2171,16 @@ export class TeamRemoteClient {
     return { memberId, canStartAgent: grant };
   }
 
+  async memberProfile(input: ProfileScope, change?: ProfileChange): Promise<MemberProfile> {
+    if (![input.workspaceId, input.projectId, input.memberId, input.expectedMemberId].every(v => typeof v === 'string' && UUID.test(v)) ||
+      (change && input.expectedMemberId !== input.memberId)) throw Error(profileInvalid);
+    const value = record(await this.projectRead(input, `/v1/projects/${input.projectId}/members/${input.memberId}/profile`,
+      change && { ...checkedProfileChange({ ...change }) }, 15_000, profileBodyLimit));
+    if (!value || value.memberId !== input.memberId || !validProfileName(value.displayName) ||
+      !validProfilePicture(value.picture) || !validProfileRevision(value.revision)) throw Error(profileInvalid);
+    return { memberId: input.memberId, displayName: value.displayName, picture: value.picture, revision: value.revision };
+  }
+
   async projectMembers(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamProjectMember[]> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     const value = record(await this.projectRead(input, `/v1/projects/${input.projectId}/members`));
@@ -2107,7 +2195,9 @@ export class TeamRemoteClient {
         (member.projectAccess !== 'read' && member.projectAccess !== 'edit') ||
         typeof member.canEditDraft !== 'boolean' || typeof member.canManageTask !== 'boolean' ||
         typeof member.canStartAgent !== 'boolean') throw new Error('Coordinator returned an invalid project roster.');
-      if ((member.canShareResult !== undefined && typeof member.canShareResult !== 'boolean') ||
+      if ((member.profileRevision !== undefined && !validProfileRevision(member.profileRevision)) ||
+        (member.hasProfilePicture !== undefined && typeof member.hasProfilePicture !== 'boolean') ||
+        (member.canShareResult !== undefined && typeof member.canShareResult !== 'boolean') ||
         (member.colorKey !== undefined && !TEAM_MEMBER_COLORS.includes(member.colorKey as TeamMemberColor)) ||
         (member.colorRevision !== undefined && (!Number.isSafeInteger(member.colorRevision) || Number(member.colorRevision) < 0)) ||
         (member.lastCardChangeAt !== undefined && member.lastCardChangeAt !== null &&
@@ -2124,6 +2214,8 @@ export class TeamRemoteClient {
       ids.add(member.id);
       return { id: member.id, displayName: member.displayName, role: member.role as TeamRole,
         roleRevision: member.roleRevision as number,
+        ...(validProfileRevision(member.profileRevision) ? { profileRevision: member.profileRevision,
+          hasProfilePicture: member.hasProfilePicture === true } : {}),
         projectAccess: member.projectAccess, canEditDraft: member.canEditDraft,
         canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
         ...(typeof member.canShareResult === 'boolean' ? { canShareResult: member.canShareResult } : {}),
@@ -2151,22 +2243,41 @@ export class TeamRemoteClient {
       repeated: value.repeated };
   }
 
-  async changeMemberRole(input: { workspaceId: string; memberId: string; role: Exclude<TeamRole, 'owner'>;
-    expectedRevision: number; mutationId: string }): Promise<{ memberId: string; role: Exclude<TeamRole, 'owner'>;
-    revision: number; repeated: boolean }> {
-    if (!UUID.test(input.memberId) || !UUID.test(input.mutationId) ||
+  async changeMemberRole(input: Parameters<StudioAPI['changeTeamMemberRole']>[0]): ReturnType<StudioAPI['changeTeamMemberRole']> {
+    const scope = input.projectScope;
+    if (!UUID.test(input.workspaceId) || !UUID.test(input.memberId) || !UUID.test(input.mutationId) ||
       !['admin', 'editor', 'developer', 'viewer'].includes(input.role) ||
+      (scope !== undefined && (!scope || !UUID.test(scope.projectId) || !UUID.test(scope.expectedMemberId))) ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) {
       throw new Error('Invalid team member role command.');
     }
+    // The local host directory also contains members without project access.
+    // For remote choices, bind the roster read and the write to one saved session.
+    const session = await this.checkoutSession(input.workspaceId, undefined, !scope);
+    let replayOnly = false;
+    if (scope) {
+      if (session.memberId !== scope.expectedMemberId || session.memberId === input.memberId)
+        throw new TeamRemoteAccessDeniedError(403);
+      const roster = await this.projectMembers({ workspaceId: input.workspaceId, projectId: scope.projectId,
+        expectedMemberId: scope.expectedMemberId });
+      const actor = roster.find(row => row.id === session.memberId);
+      const target = roster.find(row => row.id === input.memberId);
+      if (actor?.role !== 'owner' || actor.projectAccess !== 'edit' || !target || target.role === 'owner')
+        throw new TeamRemoteAccessDeniedError(403);
+      replayOnly = target.roleRevision === input.expectedRevision + 1 && target.role === input.role;
+      if (!replayOnly && (target.roleRevision !== input.expectedRevision || target.role === input.role))
+        throw new Error('Die Rolle hat sich geändert. Bitte aktualisiere die Mitgliederliste.');
+    }
     const value = record(await this.authenticated(input.workspaceId, `/v1/workspace/members/${input.memberId}/role`, {
       role: input.role, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
-    }));
+    }, MAX_RESPONSE, session.memberId, 15_000, session));
+    await this.checkoutSession(input.workspaceId, session);
     if (!value || value.memberId !== input.memberId || value.role !== input.role ||
-      !Number.isSafeInteger(value.revision) || Number(value.revision) < 0 || typeof value.repeated !== 'boolean') {
+      !Number.isSafeInteger(value.revision) || value.revision !== input.expectedRevision + 1 ||
+      typeof value.repeated !== 'boolean' || (replayOnly && !value.repeated)) {
       throw new Error('Coordinator returned an invalid member role result.');
     }
-    return { memberId: input.memberId, role: input.role, revision: value.revision as number, repeated: value.repeated };
+    return { memberId: input.memberId, role: input.role, revision: value.revision, repeated: value.repeated };
   }
 
   async setCardTitle(input: { workspaceId: string; projectId: string; cardId: string;
@@ -2267,7 +2378,7 @@ export class TeamRemoteClient {
       input.requestId, input.cardId);
   }
 
-  async proposeCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+  async proposeCardPlanning(input: { workspaceId: string; expectedMemberId?: string; projectId: string; cardId: string;
     planningArea: string | null; nextStep: string | null; plannedDueDate?: string | null; rationale: string;
     baseRevision: number; mutationId: string; sourceMessageId?: string | null;
     sourceManagerReplyId?: string | null }): Promise<{ request: TeamCardPlanningRequest; repeated: boolean }> {
@@ -2283,12 +2394,12 @@ export class TeamRemoteClient {
     if (input.plannedDueDate !== undefined) {
       // Older coordinators silently discard this field but still persist area/step requests.
       // Check a positive protocol capability before the first write to avoid a ghost proposal.
-      const workspace = record(await this.authenticated(input.workspaceId, '/v1/workspace'));
+      const workspace = record(await this.projectRead(input, '/v1/workspace'));
       const capabilities = record(workspace?.protocolCapabilities);
       if (capabilities?.cardPlanningDueDate !== 1)
         throw new Error('The team coordinator must be updated before submitting a planning date. No proposal was sent.');
     }
-    const result = checkedPlanningResult(await this.authenticated(input.workspaceId,
+    const result = checkedPlanningResult(await this.projectRead(input,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/planning-requests`, {
         planningArea: input.planningArea, nextStep: input.nextStep,
         ...(input.plannedDueDate === undefined ? {} : { plannedDueDate: input.plannedDueDate }),
@@ -2611,6 +2722,12 @@ export class TeamRemoteClient {
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
+    if (!response.ok && path.endsWith('/profile')) {
+      if (response.status === 404) throw Error(profileUnavailable);
+      if (response.status === 409) throw Error(profileChanged);
+      if (response.status === 422) throw Error(profileTaken);
+      if (response.status === 400) throw Error(profileInvalid);
+    }
     // Keep polling for remote stop requests through temporary gateway outages.
     if ([429, 502, 503, 504].includes(response.status) && /\/member-runs\/[a-f0-9-]+\/report$/i.test(path)) {
       await response.body?.cancel().catch(() => undefined);
@@ -2636,6 +2753,17 @@ export class TeamRemoteClient {
       if (response.status === 413) throw Error(jointMessage.storage);
       if (response.status === 423) throw Error(PROJECT_PAUSE_MESSAGE);
       throw Error('Der Teamserver konnte die gemeinsame Vorschau nicht bestätigen.');
+    }
+    if (!response.ok && path.includes('/design-proofs')) {
+      if ([401, 403].includes(response.status)) throw new Error(PROOF_DENIED);
+      if ([404, 405, 501].includes(response.status)) throw new Error('Bitte den Teamserver für die Bildfreigabe aktualisieren.');
+      if (response.status === 409) throw new Error(PROOF_UNAVAILABLE);
+      throw new Error('Der Teamserver konnte die Bildfreigabe nicht bestätigen.');
+    }
+    if (!response.ok && path.endsWith('/design-guide')) {
+      if ([404, 405, 501].includes(response.status)) throw new Error('Bitte den Teamserver für Designregeln aktualisieren.');
+      if (response.status === 409) throw new Error('Die Designregeln haben sich geändert. Bitte neu laden.');
+      if (response.status === 400) throw new Error('Designregeln abgelehnt. Bitte Länge und vertrauliche Angaben prüfen.');
     }
     if (!response.ok && (path.endsWith('/agent-base') || path.endsWith('/agent-start'))) {
       if ([404, 405, 501].includes(response.status)) throw new Error('Bitte den Teamserver aktualisieren.');

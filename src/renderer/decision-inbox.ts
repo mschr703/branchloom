@@ -34,15 +34,15 @@ function workflowTitle(workflow: Workflow): string {
 }
 
 function workflowReason(workflow: Workflow): string {
-  if (workflow.pauseReason === 'approval') return 'Der nächste Schritt wartet auf deine ausdrückliche Freigabe.';
+  if (workflow.pauseReason === 'approval') return 'Der nächste Schritt wartet auf deine Freigabe.';
   if (workflow.pauseReason === 'manual') return 'Ein Schritt ohne Agent wartet auf deine Bestätigung.';
   if (workflow.pauseReason === 'review') return 'Ein Agentenlauf muss geprüft werden. Ein erneuter Start kann Arbeit oder externe Aktionen wiederholen.';
   return 'Der Workflow ist pausiert. Prüfe den Verlauf vor dem Fortsetzen.';
 }
 
 function workflowNextAction(workflow: Workflow): string {
-  if (workflow.pauseReason === 'approval') return 'Prüfe den nächsten Schritt im Workflow und gib ihn dort ausdrücklich frei.';
-  if (workflow.pauseReason === 'manual') return 'Erledige oder prüfe die Handarbeit; bestätige den Schritt erst danach im Workflow.';
+  if (workflow.pauseReason === 'approval') return 'Prüfe den Auftrag im Workflow. Ohne Freigabe bleibt er pausiert.';
+  if (workflow.pauseReason === 'manual') return 'Bestätige die Handarbeit erst nach der Prüfung im Workflow.';
   if (workflow.pauseReason === 'review') return 'Prüfe das Agentenergebnis und den Verlauf, bevor du den Schritt erneut startest.';
   return 'Prüfe den bisherigen Verlauf, bevor du den Workflow fortsetzt.';
 }
@@ -80,9 +80,9 @@ export function decisionItems(snapshot: ProjectSnapshot): DecisionItem[] {
     return {
       id: `session:${item.sessionId}`, kind: 'session', category: 'review',
       title: `Unterbrochener Agentenlauf: ${item.cardTitle}`,
-      reason: 'Branchloom wurde während dieses Laufs beendet. Ob eine Datei oder externe Aktion bereits geändert wurde, ist nicht sicher. Der Auftrag wird nicht automatisch wiederholt.',
+      reason: 'Dateien oder externe Dienste können sich bereits geändert haben. Der Auftrag wird nicht automatisch wiederholt.',
       context: caption.text, agentCaption: caption,
-      nextAction: 'Prüfe den gespeicherten Verlauf und die Projektdateien. Öffne bei Codex bei Bedarf bewusst den Gesprächs-Picker. Quittiere die Unterbrechung erst danach.',
+      nextAction: 'Prüfe Verlauf und Dateien. Die Bestätigung schließt den Hinweis.',
       updatedAt: item.interruptedAt, workflowId: null, sessionId: item.sessionId, cardId: item.cardId,
     };
   });

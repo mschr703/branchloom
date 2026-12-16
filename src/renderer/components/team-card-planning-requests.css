@@ -1,5 +1,16 @@
 .team-planning-source { display: grid; gap: 4px; margin: 9px 0; padding: 10px 12px; border-left: 2px solid var(--border); background: var(--surface-2); }
-.team-planning-source strong { font-size: 11px; color: var(--text); }
-.team-planning-source small { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.team-planning-source strong { font-size: 13px; color: var(--text); }
+.team-planning-source small { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .team-planning-source p { margin: 2px 0 7px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .team-planning-source p[role="alert"] { color: var(--danger, var(--text)); }
+
+.team-planning-change {
+  display: grid; grid-template-columns: fit-content(36%) minmax(0, 1fr); gap: 4px 12px; margin: 12px 0;
+  font-size: 13px; line-height: 1.5;
+}
+.team-planning-change dt { color: var(--muted); }
+.team-planning-change dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.team-planning-request-actions > p { flex-basis: 100%; color: var(--muted); font-size: 13px; }
+.team-planning-request .team-planning-request-actions input { min-width: 0; flex: 1 1 200px; }
+.team-planning-request time { font-variant-numeric: tabular-nums; }
+.team-planning-request .team-planning-request-actions button:disabled { opacity: .6; cursor: not-allowed; }

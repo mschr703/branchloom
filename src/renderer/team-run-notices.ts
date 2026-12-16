@@ -31,9 +31,9 @@ export async function loadTeamRunNotices(projectId: string): Promise<{
     if (workspace.member.id !== connection.memberId ||
       !workspace.projects.some((project) => project.id === projectId)) return null;
     const [page, muted, settings] = await Promise.all([
-      window.studio.teamMemberRunEvents({ workspaceId: connection.workspaceId, projectId }),
-      window.studio.listTeamTopicMutes({ workspaceId: connection.workspaceId, projectId }),
-      window.studio.teamManagerSettings(connection.workspaceId),
+      window.studio.teamMemberRunEvents({ workspaceId: connection.workspaceId, expectedMemberId: connection.memberId, projectId }),
+      window.studio.listTeamTopicMutes({ workspaceId: connection.workspaceId, expectedMemberId: connection.memberId, projectId }),
+      window.studio.teamManagerSettings(connection.workspaceId, connection.memberId),
     ]);
     if (settings.workspaceId !== connection.workspaceId) throw new Error('Unrelated team manager settings.');
     const scope = { workspaceId: connection.workspaceId, projectId, memberId: connection.memberId };

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
+import { decideDesignGuide } from '../../src/main/design-guide';
 import { SessionRunner } from '../../src/main/cli';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { projectRunPause, setProjectRunPause } from '../../src/main/project-pause';
@@ -36,6 +37,26 @@ function fixture() {
     deviceId: randomUUID(), expectedRevision: 0, mutationId: randomUUID() };
   return { root, store, project, card, owner, member, request, git };
 }
+
+it('projects only approved team rules into the private member brief and rejects a revoked reservation', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const key = { workspaceId: f.owner.workspaceId, projectId: f.project.id };
+    const draft = { text: 'Large silhouettes.', requestScreenshot: true };
+    decideDesignGuide(f.store, { ...key, expectedRevision: 0, action: 'save', draft });
+    decideDesignGuide(f.store, { ...key, expectedRevision: 1, action: 'approve' });
+    decideDesignGuide(f.store, { ...key, expectedRevision: 2, action: 'save', draft: { ...draft, text: 'Unapproved.' } });
+    const first = reserveTeamMemberRun(f.store, f.request).run;
+    expect(first.cardBrief).toContain(draft.text);
+    expect(first.cardBrief).not.toContain('Unapproved.');
+    expect(f.store.card(f.card.id).description).toBe(f.card.description);
+    expect(reserveTeamMemberRun(f.store, f.request).run.cardBrief).toBe(first.cardBrief);
+    decideDesignGuide(f.store, { ...key, expectedRevision: 3, action: 'revoke' });
+    expect(() => claimTeamMemberRun(f.store, { ...f.request, runId: first.id })).toThrow('Design rules changed');
+    expect(() => reserveTeamMemberRun(f.store, f.request)).toThrow('Design rules changed');
+  } finally { f.store.close(); }
+});
 
 it('reserves one card on an authorized member device, persists it, and never duplicates a retry', () => {
   const f = fixture();

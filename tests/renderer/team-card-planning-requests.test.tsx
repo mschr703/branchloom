@@ -112,7 +112,14 @@ it.each([
     workspaceId={workspaceId} projectId={projectId} card={card} canPropose={false} canDecide
     offline={false} onReload={async () => undefined} focusRequestId={focusRequestId} focusToken={focusToken} />);
   await act(async () => render(pendingRequest.id, 1));
-  if (action === 'Ablehnen') await act(async () => change(input('Entscheidungsgrund für Alex'), 'No longer needed.'));
+  expect(mount!.querySelector('.team-planning-change')?.textContent).toContain(pendingRequest.rationale);
+  expect(mount!.querySelector('.team-planning-request-actions')?.textContent).toContain('lässt die Karte unverändert');
+  const reject = [...mount!.querySelectorAll('button')].find(item => item.textContent === 'Ablehnen')!;
+  expect(reject.disabled).toBe(true);
+  if (action === 'Ablehnen') {
+    await act(async () => change(input('Entscheidungsgrund für Alex'), 'No longer needed.'));
+    expect(reject.disabled).toBe(false);
+  }
   api.teamCardPlanningRequests.mockResolvedValue([]);
   await act(async () => { [...mount!.querySelectorAll('button')].find((item) => item.textContent === action)!.click(); });
   expect(mount?.textContent).toContain(result);

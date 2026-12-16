@@ -14,6 +14,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   onOpenCard: (cardId: string, requestId: string) => boolean;
 }) {
   const [items, setItems] = useState<TeamManagerDecisionItem[]>([]);
+  const [expanded, setExpanded] = useState(false);
   const [limited, setLimited] = useState(false);
   const [observedAt, setObservedAt] = useState('');
   const [loading, setLoading] = useState(true);
@@ -31,7 +32,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
     const generation = ++sequence.current;
     sourceReadSequence.current += 1;
     requestReadSequence.current += 1;
-    setItems([]); setLimited(false); setObservedAt(''); setLoading(true); setError(''); setNotice(''); setSourceReview(null);
+    setExpanded(false); setItems([]); setLimited(false); setObservedAt(''); setLoading(true); setError(''); setNotice(''); setSourceReview(null);
     const load = async () => {
       if (!active || document.hidden) return;
       if (pending) { rerunWhenIdle = true; return; }
@@ -136,7 +137,11 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       }
       const id = item.kind === 'task' ? `team-plan-request-${item.id}` : `team-plan-bundle-request-${item.id}`;
       const target = document.getElementById(id);
-      if (target) { setNotice(''); target.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }
+      if (target) {
+        setNotice('');
+        target.focus({ preventScroll: true });
+        target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      }
       else setNotice('Der Antrag ist nicht mehr in der geladenen Prüfungsliste. Aktualisiere das Teamprojekt.');
     } catch (reason) {
       if (!current()) return;
@@ -183,27 +188,43 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
     }
   };
   return <section className="team-manager-decisions" aria-label="Meine Teamentscheidungen">
-    <header><div><h3>Was braucht meine Entscheidung?</h3>
-      <p>Offene Vorschläge für Whiteboard und Karten. Die Freigabe erfolgt am Originalantrag.</p></div>
+    <header><h3>Offene Anträge</h3>
       {observedAt ? <time dateTime={observedAt}>Stand {new Date(observedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time> : null}
     </header>
     {loading ? <p role="status">Entscheidungen werden geladen …</p> : error ?
       <p className="inline-error" role="alert">Entscheidungen nicht erreichbar: {error}</p> :
-      items.length ? <><ol>{items.slice(0, MAX_VISIBLE).map((item) => <li key={`${item.kind}:${item.id}`}>
-        <div><small>{item.kind === 'card' ? 'Kartenplanung' : item.kind === 'task' ? 'Eine Aufgabenbox' : 'Zwei Aufgabenboxen'} · von {item.requesterName}</small>
-          <strong>{item.title}</strong><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+      items.length ? <><ol>{items.slice(0, expanded ? items.length : MAX_VISIBLE).map((item) => <li key={`${item.kind}:${item.id}`}>
+        <div>
+          <small>{item.kind === 'card' ? 'Kartenplanung' : item.kind === 'task' ? 'Whiteboard-Box' : 'Verknüpfte Aufgaben'} · {item.requesterName}
+            {' · '}<time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+          </small>
+          <strong>{item.title}</strong>
+          <span>{item.kind === 'card' ? item.hasSource ? 'Vorschlag mit Gesprächsquelle' : 'Änderung der Kartenplanung'
+            : item.kind === 'task' ? 'Aufgabe ins Board übernehmen' : 'Zwei Aufgaben im Board verbinden'}</span>
+        </div>
         <div className="team-manager-decision-actions"><button type="button" onClick={() => void openRequest(item)}>Antrag prüfen</button>
-          {item.kind === 'card' ? item.hasSource ? <button type="button" onClick={() => void inspectCardSource(item)}>Quelle prüfen</button> : null
+          {item.kind === 'card' ? item.hasSource ? <button type="button"
+              aria-expanded={sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId}
+              onClick={() => {
+                if (sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId) setSourceReview(null);
+                else void inspectCardSource(item);
+              }}>{sourceReview?.requestId === item.id ? 'Quelle schließen' : 'Quelle prüfen'}</button> : null
             : <button type="button" onClick={() => void openRequest(item, 'source')}>Quelle öffnen</button>}</div>
         {item.kind === 'card' && sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId ? <div className="team-manager-decision-source">
-          <strong>Gespeicherte Teamnachricht</strong><p>{sourceReview.message?.body}</p>
+          {sourceReview.message && <>
+            <strong>Gespeicherte Teamnachricht · {sourceReview.message.authorName}</strong>
+            {sourceReview.message.createdAt && <time dateTime={sourceReview.message.createdAt}>{new Date(sourceReview.message.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>}
+            <p>{sourceReview.message.body}</p>
+          </>}
           {sourceReview.managerReply ? <><strong>Manager-Antwort · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
-            <p>{sourceReview.managerReply.body}</p></> : null}</div> : null}
+            <time dateTime={sourceReview.managerReply.createdAt}>{new Date(sourceReview.managerReply.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+            <p className="team-decision-question">{sourceReview.managerReply.question}</p><p>{sourceReview.managerReply.body}</p></> : null}</div> : null}
       </li>)}</ol>
-        {items.length > MAX_VISIBLE ? <p>{items.length - MAX_VISIBLE} weitere geladene Anträge stehen in den Prüfbereichen.</p> : null}
-        {limited ? <p>Die Koordinatorlisten sind begrenzt; weitere Anträge können fehlen.</p> : null}
-      </> : <p>{limited ? 'In den geladenen Koordinatorlisten liegen keine offenen Anträge; weitere können wegen der Listengrenze fehlen.'
-        : 'Keine offenen Anträge in den geladenen Koordinatorlisten.'}</p>}
+        {items.length > MAX_VISIBLE && <button className="text-button" type="button" aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}>{expanded ? 'Weniger anzeigen' : `Weitere Anträge (${items.length - MAX_VISIBLE})`}</button>}
+        {limited ? <p>Die Liste ist begrenzt. Weitere Anträge können fehlen.</p> : null}
+      </> : <p>{limited ? 'Keine offenen Anträge in diesem Ausschnitt. Die Liste ist begrenzt.'
+        : 'Keine offenen Anträge im Projekt.'}</p>}
     {notice ? <p role="status">{notice}</p> : null}
   </section>;
 }

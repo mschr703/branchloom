@@ -31,7 +31,9 @@ function checked(value: unknown): PendingTeamProjectMessage {
     (item.topicCardId != null && !UUID.test(item.topicCardId)) ||
     item.body.length > 2_000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(item.body))
     throw new Error('Saved team project message is invalid.');
-  return { ...item, topicCardId: item.topicCardId ?? null } as PendingTeamProjectMessage;
+  // Keep old sealed attempts replayable regardless of IPC field order or transient request metadata.
+  return { workspaceId: item.workspaceId!, projectId: item.projectId!, memberId: item.memberId!,
+    mutationId: item.mutationId!, body: item.body, topicCardId: item.topicCardId ?? null };
 }
 
 /** A pending message is sealed before its first network send; no background replay. */

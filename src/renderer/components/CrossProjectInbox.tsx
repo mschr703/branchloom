@@ -3,6 +3,7 @@ import { ArrowRight, Inbox } from 'lucide-react';
 import type { GlobalInboxCategory, GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import { inboxFirstPageChanged, useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
+import { AgentIdentity } from './AgentIdentity';
 import { GlobalTeamPlanRequests } from './GlobalTeamPlanRequests';
 
 const label: Record<GlobalInboxItem['kind'], string> = {
@@ -110,7 +111,7 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
   }
 
   return <section className="cross-project-inbox" aria-label="Entscheidungen aller Projekte">
-    <p className="section-copy">Offene gespeicherte Hinweise aus allen lokalen Projekten. Öffne die Quelle im genannten Projekt; das allein startet oder genehmigt nichts.</p>
+    <p className="section-copy">Öffne die Quelle im jeweiligen Projekt. Dadurch wird keine Arbeit freigegeben oder gestartet.</p>
     <div className="decision-controls">
       <label>Entscheidung oder Projekt suchen<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Projekt, Karte oder Grund" /></label>
       <label>Grund<select value={category} onChange={(event) => setCategory(event.target.value as GlobalInboxCategory)}><option value="all">Alle</option><option value="approval">Freigabe</option><option value="review">Prüfung</option><option value="manual">Manueller Schritt</option><option value="paused">Pausiert</option></select></label>
@@ -120,11 +121,13 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
     {updateAvailable ? <p className="inline-note" role="status">Die ersten Inbox-Einträge haben sich geändert. <button type="button" className="decision-subaction" onClick={() => void reload()}>Liste aktualisieren</button></p> : null}
     {!visiblePage && !error ? <p className="section-copy" role="status">Projektübergreifende Einträge werden geladen…</p> : null}
     {onOpenTeamPlanRequest && (category === 'all' || category === 'approval') ? <GlobalTeamPlanRequests query={query} onOpen={onOpenTeamPlanRequest} /> : null}
-    {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={24} aria-hidden="true" /><h3>Keine weiteren lokalen Einträge</h3><p>Für diese Auswahl gibt es keine gespeicherten Pausen, Unterbrechungen, Review-Kommentare, Gastnachrichten oder fehlgeschlagenen Browser-QA-Berichte in lokalen Projekten.</p></div> : null}
+    {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={18} aria-hidden="true" />Keine weiteren lokalen Einträge.</div> : null}
     {visiblePage?.items.length ? <div className="decision-list" aria-label="Offene Entscheidungen aller Projekte">{visiblePage.items.map((item) => <article className="decision-item" data-global-inbox-id={item.id} key={item.id}>
       <div className="decision-item-body">
         <div className="decision-meta"><span className="decision-kind">{label[item.kind]}</span><span className="decision-project">Projekt: {item.projectName}</span><time dateTime={item.recordedAt}>{new Date(item.recordedAt).toLocaleString('de-DE')}</time></div>
-        <h3>{item.title}</h3><p>{item.detail}</p>
+        <h3>{item.title}</h3>
+        {item.agentId && <p className="decision-context"><AgentIdentity agentId={item.agentId} /></p>}
+        <p>{item.detail}</p>
       </div>
       <div className="decision-actions">
         <button className="secondary-button" type="button" onClick={() => onOpen(item)}>{item.kind === 'design' ? 'Aufnahme ansehen' : item.kind === 'disclosure' ? 'Prüfung ansehen' : 'Quelle öffnen'} <ArrowRight size={15} aria-hidden="true" /></button>

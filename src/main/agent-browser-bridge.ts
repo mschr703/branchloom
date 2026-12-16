@@ -3,8 +3,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AgentBrowserPage } from '../shared/agent-browser';
 import { agentBrowserPolicy, checkedAgentBrowserPath } from './agent-browser-policy';
 import type { StudioStore } from './store';
+import type { DesignProofCollector } from './design-proofs';
 
-type Inspector = (origin: string, path: string, stillAllowed: () => boolean) => Promise<AgentBrowserPage>;
+type Inspector = (origin: string, path: string, stillAllowed: () => boolean, capture?: (png: Buffer) => void) => Promise<AgentBrowserPage>;
 const MAX_READS_PER_SESSION = 20;
 
 function respond(response: ServerResponse, status: number, payload: unknown): void {
@@ -20,6 +21,8 @@ export class AgentBrowserBridge {
   private readonly grants = new Map<string, { sessionId: string; origin: string; used: number; inFlight: boolean }>();
 
   constructor(private readonly store: StudioStore, private readonly inspect: Inspector, private readonly listenPort = 0) {}
+  private proofs?: DesignProofCollector;
+  setProofCollector(proofs: DesignProofCollector) { this.proofs = proofs; }
 
   get available(): boolean { return this.server?.listening === true && this.port > 0; }
 
@@ -91,7 +94,10 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
     if (!grant) { respond(response, 401, { error: 'Invalid or expired browser capability.' }); return; }
     try {
       const route = new URL(request.url ?? '', `http://127.0.0.1:${this.port}`);
-      if (route.pathname !== '/v1/agent-browser' || [...route.searchParams.keys()].some((key) => key !== 'path')) throw new Error('Unsupported browser request.');
+      const proof = route.searchParams.has('proof');
+      if (route.pathname !== '/v1/agent-browser' || [...route.searchParams.keys()].some((key) => key !== 'path' && key !== 'proof')
+        || proof && (route.searchParams.get('proof') !== '1' || route.searchParams.getAll('proof').length !== 1))
+        throw new Error('Unsupported browser request.');
       const path = checkedAgentBrowserPath(route.searchParams.get('path') ?? '/');
       const session = this.store.session(grant.sessionId);
       const policy = agentBrowserPolicy(this.store, session.projectId);
@@ -106,7 +112,9 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
             && currentPolicy.enabled && currentPolicy.origin === policy.origin;
         } catch { return false; }
       };
-      const page = await this.inspect(policy.origin, path, allowed);
+      const capture = proof ? this.proofs?.browserCapture(grant.sessionId, policy.origin) : undefined;
+      if (proof && !capture) throw new Error('No screenshot approval for this session.');
+      const page = await this.inspect(policy.origin, path, allowed, capture);
       if (!allowed()) throw new Error('Browser inspection permission changed.');
       respond(response, 200, page);
     } catch (reason) {

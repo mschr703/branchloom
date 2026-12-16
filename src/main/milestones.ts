@@ -45,7 +45,7 @@ function repoFor(store: StudioStore, projectId: string): string {
   const project = store.project(projectId);
   const path = realpathSync(project.path);
   const root = realpathSync(git(path, 'rev-parse', '--show-toplevel'));
-  if (!sameDirectory(path, root)) throw new Error('Meilensteine benötigen derzeit einen Projektordner am Git-Repository-Stamm.');
+  if (!sameDirectory(path, root)) throw new Error('Die Zeitmaschine benötigt einen Projektordner am Git-Repository-Stamm.');
   return root;
 }
 
@@ -59,7 +59,7 @@ function clean(cwd: string): boolean { return git(cwd, 'status', '--porcelain=v1
 function milestone(store: StudioStore, projectId: string, id: string): ProjectMilestone {
   store.project(projectId);
   const row = store.db.prepare(`SELECT ${rowColumns} FROM project_milestones WHERE id = ? AND project_id = ?`).get(id, projectId) as Row | undefined;
-  if (!row) throw new Error('Meilenstein in diesem Projekt nicht gefunden.');
+  if (!row) throw new Error('Stand in diesem Projekt nicht gefunden.');
   return map(row);
 }
 
@@ -68,8 +68,8 @@ function verifiedRepository(store: StudioStore, item: ProjectMilestone): string 
   if (!sameDirectory(root, item.repository)) throw new Error('Das Projekt zeigt inzwischen auf ein anderes Repository.');
   let storedRef: string;
   try { storedRef = git(root, 'rev-parse', '--verify', refName(item.id)); }
-  catch { throw new Error('Der lokale Meilenstein-Verweis fehlt oder zeigt auf einen anderen Commit.'); }
-  if (storedRef !== item.commit) throw new Error('Der lokale Meilenstein-Verweis fehlt oder zeigt auf einen anderen Commit.');
+  catch { throw new Error('Der lokale Git-Verweis fehlt oder zeigt auf einen anderen Commit.'); }
+  if (storedRef !== item.commit) throw new Error('Der lokale Git-Verweis fehlt oder zeigt auf einen anderen Commit.');
   return root;
 }
 
@@ -92,8 +92,8 @@ export function createMilestone(store: StudioStore, input: { projectId: string; 
   const label = validLabel(input?.label);
   const root = repoFor(store, input.projectId);
   const count = store.db.prepare('SELECT COUNT(*) AS value FROM project_milestones WHERE project_id = ?').get(input.projectId) as { value: number };
-  if (count.value >= 100) throw new Error('Maximal 100 lokale Meilensteine pro Projekt.');
-  if (!clean(root)) throw new Error('Der Git-Arbeitsbaum enthält Änderungen. Bitte zuerst committen oder bereinigen; nur ein Commit kann als Meilenstein markiert werden.');
+  if (count.value >= 100) throw new Error('Maximal 100 lokale Stände pro Projekt.');
+  if (!clean(root)) throw new Error('Der Git-Arbeitsbaum enthält Änderungen. Schließe sie zuerst in Git ab.');
   const commit = head(root);
   if (expectedCommit && commit !== expectedCommit) throw new Error('Der Git-Commit hat sich während der Vorschauaufnahme geändert. Bitte erneut markieren.');
   const id = randomUUID();
@@ -111,13 +111,13 @@ export function createMilestone(store: StudioStore, input: { projectId: string; 
 
 export async function createMilestoneWithPreview(store: StudioStore, input: { projectId: string; label: string; url: string },
   capture: (url: string) => Promise<MilestonePreviewImage> = captureLocalMilestonePreview): Promise<ProjectMilestone> {
-  if (!input || typeof input.projectId !== 'string' || typeof input.label !== 'string') throw new Error('Ungültiger Meilenstein.');
+  if (!input || typeof input.projectId !== 'string' || typeof input.label !== 'string') throw new Error('Ungültiger Stand.');
   validLabel(input.label);
   // Validate before loading a page, and verify the exact clean commit again before saving.
   const url = normalizeMilestonePreviewUrl(input.url);
   const root = repoFor(store, input.projectId);
   const count = store.db.prepare('SELECT COUNT(*) AS value FROM project_milestones WHERE project_id = ?').get(input.projectId) as { value: number };
-  if (count.value >= 100) throw new Error('Maximal 100 lokale Meilensteine pro Projekt.');
+  if (count.value >= 100) throw new Error('Maximal 100 lokale Stände pro Projekt.');
   if (!clean(root)) throw new Error('Der Git-Arbeitsbaum enthält Änderungen. Bitte zuerst committen oder bereinigen.');
   const expectedCommit = head(root);
   const preview = await capture(url);
@@ -135,7 +135,7 @@ export function milestonePreviewImage(store: StudioStore, input: { projectId: st
   milestone(store, input.projectId, input.milestoneId);
   const row = store.db.prepare('SELECT preview_png FROM project_milestones WHERE id = ? AND project_id = ?').get(input.milestoneId, input.projectId) as { preview_png: Buffer | null } | undefined;
   const png = row?.preview_png;
-  if (!Buffer.isBuffer(png) || png.length < 8 || png.length > 1_000_000 || !png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error('Für diesen Meilenstein ist kein gültiges Vorschau-Bild gespeichert.');
+  if (!Buffer.isBuffer(png) || png.length < 8 || png.length > 1_000_000 || !png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error('Für diesen Stand ist kein gültiges Vorschau-Bild gespeichert.');
   return `data:image/png;base64,${png.toString('base64')}`;
 }
 
@@ -161,12 +161,12 @@ export function checkoutMilestone(store: StudioStore, input: { projectId: string
   const base = store.worktreeBase;
   mkdirSync(base, { recursive: true });
   const resolvedBase = realpathSync(base);
-  if (within(root, resolvedBase)) throw new Error('Der Speicherort für Meilenstein-Checkouts liegt im Projekt-Repository.');
+  if (within(root, resolvedBase)) throw new Error('Der Speicherort für separate Checkouts liegt im Projekt-Repository.');
   const path = join(resolvedBase, `milestone-${item.id}`);
   if (existsSync(path)) {
     if (lstatSync(path).isSymbolicLink() || !within(resolvedBase, realpathSync(path))) throw new Error('Der bestehende Checkout-Pfad ist nicht sicher.');
     if (!sameDirectory(git(path, 'rev-parse', '--show-toplevel'), path) || !sameDirectory(commonDir(path), commonDir(root))) throw new Error('Das bestehende Checkout gehört nicht zum Projekt-Repository.');
-    if (head(path) !== item.commit) throw new Error('Das bestehende Meilenstein-Checkout wurde auf einen anderen Commit verschoben.');
+    if (head(path) !== item.commit) throw new Error('Das bestehende separate Checkout wurde auf einen anderen Commit verschoben.');
     return { path, commit: item.commit, reused: true, workingTreeClean: clean(path) };
   }
   git(root, 'worktree', 'add', '--detach', path, item.commit);

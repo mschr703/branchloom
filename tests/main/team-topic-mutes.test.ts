@@ -33,14 +33,14 @@ it('keeps topic mutes personal, persisted and scoped to current project access',
     } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, fetch);
     const admin = client(owner.credential, owner.owner.id);
     const reader = client(viewer.credential, viewer.member.id);
-    const scope = { workspaceId: owner.workspaceId, projectId: project.id };
+    const scope = { workspaceId: owner.workspaceId, projectId: project.id, expectedMemberId: viewer.member.id };
     expect(await reader.listTeamTopicMutes(scope)).toEqual([]);
     expect(await reader.setTeamTopicMute({ ...scope, topicCardId: null, muted: true }))
       .toEqual({ topicCardId: null, muted: true });
     await reader.setTeamTopicMute({ ...scope, topicCardId: card.id, muted: true });
     await reader.setTeamTopicMute({ ...scope, topicCardId: card.id, muted: true });
     expect(new Set(await reader.listTeamTopicMutes(scope))).toEqual(new Set([null, card.id]));
-    expect(await admin.listTeamTopicMutes(scope)).toEqual([]);
+    expect(await admin.listTeamTopicMutes({ ...scope, expectedMemberId: owner.owner.id })).toEqual([]);
     await expect(reader.setTeamTopicMute({ ...scope, topicCardId: foreign.id, muted: true }))
       .rejects.toThrow('HTTP 400');
     await reader.setTeamTopicMute({ ...scope, topicCardId: null, muted: false });

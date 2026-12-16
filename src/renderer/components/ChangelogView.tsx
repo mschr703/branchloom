@@ -239,7 +239,9 @@ function EventRow({ entry, result, onOpenCard, onOpenQaReport, onOpenSession, on
     : entry.cardId && onOpenCard ? { label: 'Karte öffnen', open: () => onOpenCard(entry.cardId!) } : null;
   const explanation = [eventKindLabel(entry.kind), entry.source, entry.detail, action?.label].filter(Boolean).join(' · ');
   const run = entry.kind === 'run' && result.agentRuns.find(({ id }) => id === entry.sessionId);
-  const caption = completed ? 'Karte abgeschlossen'
+  const pusher = entry.push?.mainUpdate?.pushedBy;
+  const caption = pusher ? <><AgentIdentity name={pusher.agentName} sessionId={pusher.sessionId} agentId={pusher.agentId} /> · {entry.detail}</>
+    : completed ? 'Karte abgeschlossen'
     : run ? <><AgentIdentity agentId={run.agentId} sessionId={run.id} name={run.agentName} /> · {run.state === 'running' ? 'Lauf gestartet' : runStatus(run)}</>
       : entry.agentCaption ? <AgentCaption caption={entry.agentCaption} />
         : entry.authorName || entry.detail;

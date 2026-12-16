@@ -1,0 +1,38 @@
+.shared-ideas { max-width: 760px; margin-inline: auto; padding: 32px 24px; font-size: 14px; line-height: 1.5; }
+.shared-ideas h2 { margin: 0 0 8px; font-size: 21px; font-weight: 580; }
+.shared-ideas > p { max-width: 68ch; margin: 0 0 24px; color: var(--muted); }
+.shared-ideas .ideas-ask textarea { font-size: 14px; }
+.shared-ideas .ideas-ask button { min-height: 40px; }
+.shared-ideas .ideas-ask :is(button,textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 650px) {
+  .shared-ideas { padding: 16px; }
+  .shared-ideas .ideas-ask button { min-height: 44px; }
+}
+@media (min-width: 1081px) {
+  .ideas-page .ideas-flow:has(.brainstorm) { grid-template-columns: minmax(0, 1fr) minmax(360px, 44%); gap: 32px; }
+}
+@media (max-width: 1080px) {
+  .ideas-flow:has(.brainstorm) > .ideas-conversation { grid-row: 1; border-top: 0; padding-top: 0; }
+}
+.brainstorm { display: grid; min-width: 0; gap: 12px; margin: 12px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.brainstorm p { margin: 0; max-width: 68ch; white-space: pre-wrap; }
+.brainstorm .brainstorm-context { display: flex; align-items: baseline; gap: 8px; cursor: pointer; color: var(--muted); font-size: 13px; }
+.brainstorm .brainstorm-context input { margin: 0; accent-color: var(--accent); }
+.brainstorm-log { position: relative; max-height: min(460px, 50vh); overflow: auto; padding: 0 8px 8px 0; }
+.brainstorm-log article { display: grid; gap: 8px; }
+.brainstorm-log article + article { padding-top: 16px; }
+.brainstorm-log strong, .brainstorm-note { color: var(--muted); font-size: 13px; }
+.brainstorm-log strong { font-weight: 580; }
+.brainstorm-feature { border-top: 1px solid var(--border); padding-top: 12px; display: grid; gap: 8px; }
+.brainstorm-feature h4 { margin: 0; font-size: 15px; font-weight: 580; }
+.brainstorm-feature > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.brainstorm-feature label { display: grid; font-size: 13px; gap: 4px; }
+.brainstorm-feature :is(textarea,input) { width: 100%; min-width: 0; font-size: 14px; }
+.brainstorm button { min-height: 32px; justify-self: start; font-size: 13px; }
+.brainstorm button:active:not(:disabled) { transform: scale(.97); }
+.brainstorm button.text-button { padding: 4px 0; text-align: left; }
+.brainstorm button.text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.brainstorm :is(button,input,textarea,[tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 650px) {
+  .brainstorm :is(button,.brainstorm-context) { min-height: 44px; }
+}
