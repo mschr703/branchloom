@@ -1,6 +1,6 @@
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Bot, CircleStop, MessageCircle, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, X } from 'lucide-react';
+import { Archive, Bot, CircleStop, LockKeyhole, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
 import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
@@ -73,6 +73,17 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
   if (!Number.isFinite(since)) return null;
   const minutes = Math.floor((nowMs - since) / 60_000);
   return minutes >= 15 ? minutes : null;
+}
+
+export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamChat }:
+  Pick<Props, 'card' | 'onOpenPrivateChat' | 'onOpenTeamChat'>) {
+  if (card.archivedAt) return null;
+  return <>
+    {onOpenPrivateChat && <button className="text-button" type="button" onClick={() => onOpenPrivateChat(card.id)}>
+      <LockKeyhole size={15} aria-hidden="true" /> Privat besprechen</button>}
+    {onOpenTeamChat && <button className="text-button" type="button" onClick={() => onOpenTeamChat(card.id)}>
+      <UsersRound size={15} aria-hidden="true" /> Im Team besprechen</button>}
+  </>;
 }
 
 export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
@@ -443,9 +454,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
-          {!card.archivedAt && (onOpenTeamChat || onOpenPrivateChat) && <button className="text-button" type="button"
-            onClick={() => (onOpenTeamChat ?? onOpenPrivateChat)?.(card.id)}><MessageCircle size={15} aria-hidden="true" />
-            {onOpenTeamChat ? 'Im Team besprechen' : 'Privat besprechen'}</button>}
+          <CardConversationActions card={card} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
             focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}

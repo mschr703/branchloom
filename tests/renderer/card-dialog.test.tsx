@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { CardPanel } from '../../src/renderer/components/CardPanel';
+import { CardConversationActions, CardPanel } from '../../src/renderer/components/CardPanel';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
 const stamp = '2026-01-01T00:00:00.000Z';
@@ -37,6 +38,43 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('aria-label="Integrationswarteschlange"');
     expect(html).toContain('Integrationsliste wird geladen');
     expect(html).not.toContain('Fast-Forward bestätigt übernehmen');
+  });
+
+  it('opens the chosen conversation for the displayed card without sharing a private request', async () => {
+    const onOpenPrivateChat = vi.fn(), onOpenTeamChat = vi.fn();
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => { root.render(<CardConversationActions card={card}
+        onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />); });
+      const open = async (label: string) => {
+        const button = [...host.querySelectorAll<HTMLButtonElement>('button')]
+          .find(item => item.textContent?.trim() === label);
+        expect(button).toBeDefined();
+        await act(async () => { button!.click(); });
+      };
+      await open('Privat besprechen');
+      expect(onOpenPrivateChat).toHaveBeenCalledExactlyOnceWith(card.id);
+      expect(onOpenTeamChat).not.toHaveBeenCalled();
+      await open('Im Team besprechen');
+      expect(onOpenTeamChat).toHaveBeenCalledExactlyOnceWith(card.id);
+      expect(onOpenPrivateChat).toHaveBeenCalledOnce();
+    } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    [false, true, false, ['Privat besprechen']],
+    [false, false, true, ['Im Team besprechen']],
+    [false, true, true, ['Privat besprechen', 'Im Team besprechen']],
+    [true, true, true, []],
+  ] as const)('shows only permitted chat actions (archived %s, private %s, team %s)', (archived, personal, team, expected) => {
+    const area = document.createElement('div');
+    area.innerHTML = renderToStaticMarkup(<CardPanel card={{ ...card, archivedAt: archived ? stamp : null }}
+      snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onClose={vi.fn()} onOpenCard={vi.fn()}
+      onOpenPrivateChat={personal ? vi.fn() : undefined} onOpenTeamChat={team ? vi.fn() : undefined} />);
+    expect([...area.querySelectorAll('.card-header-tools button')].map(button => button.textContent?.trim())
+      .filter(label => label?.includes('besprechen'))).toEqual(expected);
   });
 
   it('orders review and replay before close when local card checks are available', () => {
