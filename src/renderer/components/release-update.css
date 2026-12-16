@@ -1,3 +1,20 @@
+.release-build-info { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.release-build-info > div {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: baseline;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.release-build-info dt { color: var(--muted); }
+.release-build-info dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0; }
+.release-build-info code { overflow-wrap: anywhere; user-select: text; }
+.release-build-info [role="status"] { color: var(--muted); }
+@media (max-width: 600px) {
+  .release-build-info > div { grid-template-columns: minmax(0, 1fr); }
+}
+
 .release-update-notice {
   color: var(--text);
   font-variant-numeric: tabular-nums;

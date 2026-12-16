@@ -7,6 +7,7 @@ import { AgentBrowserSettings } from './AgentBrowserSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
 import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
+import { ReleaseBuildInfo } from './ReleaseBuildInfo';
 import { TeamBoardShare } from './TeamBoardShare';
 import { ThemeSettings } from './ThemeSettings';
 import './app-language-settings.css';
@@ -99,8 +100,8 @@ export function ProjectSettingsView({ project, sharedProject, language = 'de', o
           </section>
         </> : null}
         <section id="settings-panel-updates" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-updates" hidden={active !== 'updates'}>
-          <div className="app-settings-panel-heading"><h3>{sectionLabels.updates[language]}</h3><p>{language === 'en' ? 'The installed Windows app checks published GitHub releases. You choose when to install an available update.' : 'Die installierte Windows-App prüft veröffentlichte GitHub-Releases. Ein verfügbares Update wird erst nach deiner Auswahl installiert.'}</p></div>
-          <p className="app-settings-update-note">{language === 'en' ? 'Portable builds and source checkouts do not update automatically.' : 'Portable Pakete und Quellcode-Starts aktualisieren sich nicht automatisch.'}</p>
+          <div className="app-settings-panel-heading"><h3>{sectionLabels.updates[language]}</h3></div>
+          {active === 'updates' && <ReleaseBuildInfo language={language} />}
         </section>
       </div>
     </div>

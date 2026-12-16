@@ -1,8 +1,20 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { publicCoreRevision } from './scripts/public-core-revision.mjs';
+
+const source = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'branchloom-core-revision',
+    config({ root }, { command }) {
+      // Reusing this config to bundle a different renderer must not label it with this checkout's commit.
+      const ownBuild = command === 'build' && root && resolve(root) === resolve(source, 'src/renderer');
+      return { define: { __BRANCHLOOM_CORE_REVISION__: JSON.stringify(ownBuild ? publicCoreRevision(source) : null) } };
+    },
+  }],
   root: 'src/renderer',
   // Electron opens the production build with file://, so assets must resolve
   // relative to index.html instead of the filesystem root.
