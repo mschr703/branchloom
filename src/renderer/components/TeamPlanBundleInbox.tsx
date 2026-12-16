@@ -83,7 +83,10 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
       {canDecide ? <div className="team-plan-bundle-inbox-decision">
         <p>Übernehmen verbindet beide Aufgaben wie vorgeschlagen. Ablehnen lässt das Board unverändert. Kein Agent startet.</p>
         <label>Begründung bei Ablehnung erforderlich<input value={reason[request.id] ?? ''} maxLength={1000}
-        onChange={(event) => setReason((current) => ({ ...current, [request.id]: event.currentTarget.value }))} /></label>
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setReason((current) => ({ ...current, [request.id]: value }));
+          }} /></label>
         <button type="button" disabled={Boolean(busyId) || Boolean(error)} onClick={() => void decide(request, 'approve')}>Plan übernehmen</button>
         <button type="button" disabled={Boolean(busyId) || Boolean(error) || !(reason[request.id] ?? '').trim()} onClick={() => void decide(request, 'reject')}>Ablehnen</button></div> : <small>Wartet auf Projekt-Admin.</small>}
     </li>)}</ul> : <p className="team-workspace-muted">Keine offenen Vorschläge.</p>}

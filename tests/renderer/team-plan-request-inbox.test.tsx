@@ -60,8 +60,13 @@ it('requires an explicit admin review and a reason for rejection', async () => {
     const buttons = [...view.host.querySelectorAll<HTMLButtonElement>('.team-plan-decision-actions button')];
     expect(buttons[1]!.disabled).toBe(true);
     const textarea = view.host.querySelector<HTMLTextAreaElement>('.team-plan-decision textarea')!;
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Please add a recovery path');
-      textarea.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => {
+      for (const text of ['P', 'Please add a', 'Please add a recovery path']) {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, text);
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    expect(textarea.value).toBe('Please add a recovery path');
     expect(buttons[1]!.disabled).toBe(false);
     await act(async () => buttons[1]!.click());
     expect(view.decide).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'r1', decision: 'reject', reason: 'Please add a recovery path' }));

@@ -147,7 +147,11 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
             <button type="button" className="team-plan-link-refresh" disabled={busy === request.id || linkReview?.busy} onClick={() => void reviewLink(request)}>Hostvorschau erneut prüfen</button>
           </div> : null}
           <label>Begründung für Ablehnung<textarea value={reason[request.id] ?? ''} maxLength={500} disabled={busy === request.id}
-            onChange={(event) => { setReason((current) => ({ ...current, [request.id]: event.currentTarget.value })); mutation.current = null; }} placeholder="Was soll das Mitglied überarbeiten?" /></label>
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setReason((current) => ({ ...current, [request.id]: value }));
+              mutation.current = null;
+            }} placeholder="Was soll das Mitglied überarbeiten?" /></label>
           <div className="team-plan-decision-actions"><button type="button" disabled={Boolean(busy) || Boolean(request.existingCardId && (linkReview?.requestId !== request.id || !linkReview.preview))} onClick={() => void decide(request, 'approve')}>{busy === request.id ? 'Prüft…' : request.existingCardId ? 'Verknüpfung freigeben' : 'Karte freigeben'}</button>
             <button type="button" disabled={Boolean(busy) || !(reason[request.id] ?? '').trim()} onClick={() => void decide(request, 'reject')}>Mit Begründung ablehnen</button></div>
         </details> : null}

@@ -68,6 +68,26 @@ it('focuses the exact bundle row when opened from the global decision inbox', as
   }
 });
 
+it('keeps the most recent rejection reason when input events are batched', async () => {
+  const view = setup(true);
+  try {
+    await view.render();
+    const field = view.host.querySelector<HTMLInputElement>('input')!;
+    const reject = [...view.host.querySelectorAll('button')].find(button => button.textContent === 'Ablehnen')!;
+    expect(reject.disabled).toBe(true);
+    await act(async () => {
+      for (const text of ['A', 'Add tests', 'Add tests first']) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    expect(field.value).toBe('Add tests first');
+    expect(view.decide).not.toHaveBeenCalled();
+    await act(async () => reject.click());
+    expect(view.decide).toHaveBeenCalledWith(expect.objectContaining({ decision: 'reject', reason: 'Add tests first' }));
+  } finally { await view.cleanup(); }
+});
+
 it('requires an explicit admin action to approve and never starts an agent', async () => {
   const view = setup(true);
   try {
