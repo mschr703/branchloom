@@ -73,7 +73,10 @@
   box-shadow: inset 3px 0 var(--focus);
   background: color-mix(in srgb, var(--focus) 6%, transparent);
 }
-.team-discussion-messages > li.team-owner-question .team-message-actions { opacity: 1; pointer-events: auto; }
+.team-discussion-messages > li.team-owner-question .team-message-actions {
+  position: static; padding: 2px 0 0; background: transparent; border: 0; box-shadow: none;
+  opacity: 1; pointer-events: auto; line-height: 1.4;
+}
 .team-chat-jump { position: relative; flex: none; height: 0; align-self: center; z-index: 1; }
 .team-chat-jump button {
   position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: inline-flex; gap: 5px;
