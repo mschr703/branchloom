@@ -32,7 +32,8 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
-  const discussProject = vi.fn().mockResolvedValueOnce(answer('first-card', 'task'))
+  const original = '**Answer** from `first-card`';
+  const discussProject = vi.fn().mockResolvedValueOnce({ ...answer('first-card', 'task'), answer: original })
     .mockResolvedValueOnce(answer('second-card', 'task'));
   const onOpenCard = vi.fn();
   const onSaveTask = vi.fn(async (_title: string, _description: string) => undefined);
@@ -40,7 +41,7 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
   try {
     await act(async () => { root.render(<ProjectChat snapshot={snapshot} onOpenCard={onOpenCard} onSaveTask={onSaveTask} />); });
     const question = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
-    await act(async () => { setValue(question, 'First question'); });
+    await act(async () => { setValue(question, '**First** `question`'); });
     await act(async () => { mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     const draftTitle = mount.querySelector<HTMLInputElement>('.project-chat-draft input')!;
     await act(async () => { setValue(draftTitle, 'My edited draft'); });
@@ -49,9 +50,12 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
 
     expect(discussProject).toHaveBeenCalledTimes(2);
     expect(discussProject.mock.calls[1]![0].turns).toEqual([
-      { role: 'user', text: 'First question' }, { role: 'assistant', text: 'Answer from first-card' },
+      { role: 'user', text: '**First** `question`' }, { role: 'assistant', text: original },
       { role: 'user', text: 'Second question' },
     ]);
+    expect(mount.querySelector('.project-chat-turn.user p')?.textContent).toBe('**First** `question`');
+    expect(mount.querySelector('.project-chat-turn .model-answer-text strong')?.textContent).toBe('Answer');
+    expect(mount.querySelector('.project-chat-turn .model-answer-text code')?.textContent).toBe('first-card');
     expect(draftTitle.value).toBe('My edited draft');
     expect(mount.textContent).toContain('Neuer Vorschlag: Draft second-card');
     const sourceGroups = mount.querySelectorAll<HTMLDetailsElement>('.project-chat-turn-sources');

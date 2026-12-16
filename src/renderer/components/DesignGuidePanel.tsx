@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ModelAnswerText } from './ModelAnswerText';
 import { ArrowUp, RefreshCw } from 'lucide-react';
 import type { AgentPreset } from '../../shared/types';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
@@ -142,7 +143,7 @@ function GuideEditor({ projectId, actions, initial, onOpenAgents, team, onRefres
             <h3>Wie soll sich dein Projekt anfühlen?</h3>
             <p>Beschreibe eine Szene oder Ansicht. Der Agent schlägt eine Richtung vor und entwickelt mit dir passende Regeln.</p>
           </div> : guide.history.map((item, index) => <article key={index}>
-            <strong>Du</strong><p>{item.question}</p><strong>Designagent</strong><p>{item.reply}</p>
+            <strong>Du</strong><p>{item.question}</p><strong>Designagent</strong><p><ModelAnswerText text={item.reply} /></p>
           </article>)}
         </div>
         <ConversationAgentSetup scope={{ projectId, role: 'design', team }} agents={agents}

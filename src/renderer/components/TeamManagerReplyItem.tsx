@@ -1,5 +1,6 @@
 import { Bot } from 'lucide-react';
 import { AgentIdentity } from './AgentIdentity';
+import { ModelAnswerText } from './ModelAnswerText';
 import { useEffect, useRef, useState } from 'react';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
 import type { TeamManagerReplySource } from '../../main/team-manager-replies';
@@ -38,7 +39,7 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
         <time dateTime={reply.createdAt} title={new Date(reply.createdAt).toLocaleString('de-DE')}>
           {new Date(reply.createdAt).toLocaleTimeString('de-DE', { timeStyle: 'short' })}</time></div>
       <p className="team-manager-reply-question">Gefragt: {reply.question}</p>
-      <p>{reply.body}</p>
+      <p><ModelAnswerText text={reply.body} /></p>
       <div className="team-manager-reply-evidence"><span>AI-Vorschlag · keine Planänderung</span>
         <span>Quellen:</span>{reply.citedMessageIds.map((id) => visibleMessageIds.has(id) ?
           <button key={id} type="button" onClick={() => onOpenSource(id)}

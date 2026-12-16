@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ModelAnswerText } from './ModelAnswerText';
 import { BRAINSTORM_HISTORY, BRAINSTORM_LIMIT, FEATURE_BODY, FEATURE_TITLE,
   type BrainstormInput, type BrainstormReply, type FeatureRequest } from '../../shared/brainstorm';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -103,7 +104,7 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
         <div ref={log} className="brainstorm-log" role="log" tabIndex={0} aria-label="Privates Ideengespräch">
           {chat.rounds.map((round, index) => <article key={index}>
             <strong>Du</strong><p>{round.question}</p>
-            <strong>Codex</strong><p>{round.reply}</p>
+            <strong>Codex</strong><p><ModelAnswerText text={round.reply} /></p>
             {round.features.map((feature, number) => <div key={feature.id} className="brainstorm-feature">
               {editing === feature.id && !feature.savedId ? <>
                 <label>Titel<input maxLength={FEATURE_TITLE} value={feature.title} disabled={busy}

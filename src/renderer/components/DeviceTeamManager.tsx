@@ -5,6 +5,7 @@ import { deviceManagerErrors as codes } from '../../shared/device-manager';
 import type { DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerScope, DeviceManagerSettings } from '../../shared/device-manager';
 import { memberRunFreshness } from '../../shared/member-run-freshness';
 import { AgentIdentity } from './AgentIdentity';
+import { ModelAnswerText } from './ModelAnswerText';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
 import './device-team-manager.css';
@@ -276,7 +277,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
           {changed && <p role="status">Der Kartenstand hat sich geändert. Erstelle eine neue Vorschau.</p>}
           {answer && <div className="device-manager-answer">
             <strong>Antwort von {selected.name}</strong>
-            <p role="status">{answer.answer}</p>
+            <p role="status"><ModelAnswerText text={answer.answer} /></p>
             {onPrepareReply && <div>
               <button type="button" className="secondary-button small" disabled={blocked}
                 onClick={() => onPrepareReply(answer.answer)}>Antwort im Teamchat vorbereiten</button>

@@ -177,3 +177,17 @@ it('allows refreshing the rolling limit in place without submitting a question',
   expect(button('Vorschau ansehen').disabled).toBe(false);
   expect(api.startDeviceManager).not.toHaveBeenCalled();
 });
+
+it('formats the private answer without changing or sharing its raw text', async () => {
+  const { api, click, host } = await setup();
+  const raw = '**Vorschlag** für `Inventar`';
+  const result = { ...answer, answer: raw };
+  api.startDeviceManager.mockResolvedValueOnce(result);
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  const content = host.querySelector('.device-manager-answer [role="status"]');
+  expect(content?.querySelector('strong')?.textContent).toBe('Vorschlag');
+  expect(content?.querySelector('code')?.textContent).toBe('Inventar');
+  expect(result.answer).toBe(raw);
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+});

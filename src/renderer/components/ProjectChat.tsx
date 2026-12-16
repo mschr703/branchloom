@@ -8,6 +8,7 @@ import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
 import { parseQueueDeadline } from '../../shared/queue-deadline';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
+import { ModelAnswerText } from './ModelAnswerText';
 import './project-chat.css';
 
 interface Props {
@@ -317,7 +318,7 @@ export function ProjectChat({ snapshot, focusCard, onOpenCard, onOpenSession, on
     <div className="project-chat-layout">
       <div className="project-chat-main">
         <div ref={transcript} className={`project-chat-transcript${turns.length ? '' : ' is-empty'}`} aria-live="polite">
-          {turns.length ? turns.map((turn, index) => <article key={index} className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn'}><small>{turn.role === 'user' ? 'Du' : 'Projektagent'}</small><p>{turn.text}</p>
+          {turns.length ? turns.map((turn, index) => <article key={index} className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn'}><small>{turn.role === 'user' ? 'Du' : 'Projektagent'}</small><p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
             {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? 'Quelle' : 'Quellen'} zu dieser Antwort</summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
               {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession)
                 ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
@@ -354,7 +355,7 @@ export function ProjectChat({ snapshot, focusCard, onOpenCard, onOpenSession, on
       <aside className="project-chat-evidence" aria-label="Belege und Vorschlag">
         {ideaDraft ? <div className="project-chat-idea-draft" aria-label="Ideenvorschau">
           <div className="project-chat-draft-head"><h3>Ideenvorschau</h3><span>{savedIdeaId ? 'Gespeichert' : 'Entwurf'}</span></div>
-          <p role="status">Antwort des gewählten Workflow-Agenten: {ideaDraft.answer.reply}</p>
+          <p role="status">Antwort des gewählten Workflow-Agenten: <ModelAnswerText text={ideaDraft.answer.reply} /></p>
           {proposedPlacement ? <p className="project-chat-idea-placement">{proposedAnchor && proposedColumn && proposedOrderCurrent
             ? `Platzierungsentwurf des Agenten: nach „${proposedAnchor.title}“ in „${proposedColumn.name}“. Im Ideenraum zuerst die aktuelle Übernahmevorschau prüfen.`
             : 'Der Platzierungsentwurf des Agenten passt nicht mehr zum aktuellen Board. Wähle die Position im Ideenraum neu.'}</p> : null}

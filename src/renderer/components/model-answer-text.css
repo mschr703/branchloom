@@ -1,0 +1,13 @@
+.model-answer-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.model-answer-text strong { font-weight: 650; }
+.model-answer-text code {
+  padding: 0.06em 0.25em;
+  border-radius: 3px;
+  background: var(--surface-2);
+  color: inherit;
+  font: 0.94em/1.4 ui-monospace, Consolas, monospace;
+  white-space: inherit;
+}
