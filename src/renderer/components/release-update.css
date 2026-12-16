@@ -15,6 +15,14 @@
   .release-build-info > div { grid-template-columns: minmax(0, 1fr); }
 }
 
+.release-build-info .team-release-download { row-gap: 10px; }
+.team-release-download progress { width: min(100%, 12rem); height: 6px; accent-color: var(--text); }
+.team-release-download small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+.release-build-info :is(button, progress):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+@media (max-width: 650px) {
+  .release-build-info button { min-height: 44px; }
+}
+
 .release-update-notice {
   color: var(--text);
   font-variant-numeric: tabular-nums;

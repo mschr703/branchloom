@@ -471,6 +471,32 @@ function installIpc(): void {
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
   bind('cloudAccountOrigin', () => cloudOrigin);
   bind('previewCloudInvitation', (code: string) => cloudAccounts.previewInvitation(code));
+  bind('cloudCoreInfo', (scope: Parameters<StudioAPI['cloudCoreInfo']>[0]) => cloudAccounts.updates.info(scope));
+  bind('cancelCloudDesktop', (requestId: string) => cloudAccounts.updates.cancel(requestId));
+  bind('saveCloudDesktop', async (input: Parameters<StudioAPI['saveCloudDesktop']>[0]) => {
+    const parent = window;
+    if (!parent || parent.isDestroyed()) throw new Error('CLOUD_UNAVAILABLE');
+    const page = parent.webContents;
+    const cancel = () => cloudAccounts.updates.cancel(input.requestId);
+    parent.once('closed', cancel);
+    page.once('render-process-gone', cancel);
+    page.once('did-start-loading', cancel);
+    try {
+      return await cloudAccounts.updates.save(input, async defaultPath => {
+        if (parent.isDestroyed() || parent !== window) return null;
+        const result = await dialog.showSaveDialog(parent, {
+          defaultPath, filters: [{ name: 'Branchloom ZIP', extensions: ['zip'] }],
+        });
+        return result.canceled || parent.isDestroyed() || parent !== window ? null : result.filePath ?? null;
+      }, progress => {
+        if (!page.isDestroyed() && parent === window) page.send('studio:desktop-transfer', progress);
+      });
+    } finally {
+      parent.removeListener('closed', cancel);
+      page.removeListener('render-process-gone', cancel);
+      page.removeListener('did-start-loading', cancel);
+    }
+  });
   bind('cloudTeamCapacity', (workspaceId: string) => cloudAccounts.capacity(workspaceId));
   bind('cloudDeviceSessions', (workspaceId: string) => cloudAccounts.sessions(workspaceId));
   bind('revokeCloudSession', (input: Parameters<StudioAPI['revokeCloudSession']>[0]) => cloudAccounts.revoke(input));

@@ -37,6 +37,14 @@ const studio: StudioAPI = {
   pendingTeamJoin: () => invoke('pendingTeamJoin'),
   cloudAccountOrigin: () => invoke('cloudAccountOrigin'),
   previewCloudInvitation: (code) => invoke('previewCloudInvitation', code),
+  cloudCoreInfo: (scope) => invoke('cloudCoreInfo', scope),
+  saveCloudDesktop: (input) => invoke('saveCloudDesktop', input),
+  cancelCloudDesktop: (requestId) => invoke('cancelCloudDesktop', requestId),
+  onCloudDesktopProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: import('../shared/cloud-account').CloudDesktopProgress) => callback(progress);
+    ipcRenderer.on('studio:desktop-transfer', listener);
+    return () => ipcRenderer.removeListener('studio:desktop-transfer', listener);
+  },
   cloudTeamCapacity: (workspaceId) => invoke('cloudTeamCapacity', workspaceId),
   cloudDeviceSessions: (workspaceId) => invoke('cloudDeviceSessions', workspaceId),
   revokeCloudSession: (input) => invoke('revokeCloudSession', input),

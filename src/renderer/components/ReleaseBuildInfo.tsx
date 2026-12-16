@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { Copy } from 'lucide-react';
 import type { ReleaseUpdateState } from '../../shared/release-update';
 import type { LanguagePreference } from '../language';
+import type { SharedProjectTarget } from '../use-team-projects';
+import { TeamReleaseInfo } from './TeamReleaseInfo';
 import './release-update.css';
 
 declare const __BRANCHLOOM_CORE_REVISION__: string | null;
 
-export function ReleaseBuildInfo({ language }: { language: LanguagePreference }) {
+export function ReleaseBuildInfo({ language, team }: { language: LanguagePreference; team?: SharedProjectTarget }) {
   const en = language === 'en';
   const [release, setRelease] = useState<ReleaseUpdateState>();
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -43,6 +45,9 @@ export function ReleaseBuildInfo({ language }: { language: LanguagePreference })
             : copy === 'failed' ? en ? 'Select the SHA and copy it manually.' : 'Markiere die SHA und kopiere sie manuell.' : ''}</span>
         </> : en ? 'Public commit could not be verified.' : 'Öffentlicher Commit nicht bestätigt.'}</dd>
       </div>
+      {team?.expectedMemberId && typeof window.studio?.cloudCoreInfo === 'function' && <TeamReleaseInfo
+        key={JSON.stringify([team.workspaceId, team.projectId, team.expectedMemberId])}
+        workspaceId={team.workspaceId} expectedMemberId={team.expectedMemberId} revision={revision} en={en} />}
     </dl>
     {release && release.phase !== 'unsupported' && <p className="app-settings-update-note">{en
       ? 'The installed Windows app checks published GitHub releases. You choose when to install an available update.'

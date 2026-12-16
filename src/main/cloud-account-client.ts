@@ -2,6 +2,8 @@ import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapaci
 import type { SavedTeamConnection } from './team-connection-store';
 import { TeamConnectionStore } from './team-connection-store';
 import { cloudAccountOrigin } from './cloud-account-origin';
+import { CloudDesktopClient } from './cloud-desktop-client';
+import { cloudJson } from './cloud-json';
 
 export { cloudAccountOrigin };
 
@@ -15,28 +17,14 @@ const validPassword = (value: unknown) => typeof value === 'string' && value.tri
 const isoTime = (value: unknown): value is string => typeof value === 'string' &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 
-async function cloudJson(response: Response) {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('CLOUD_UNAVAILABLE');
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.byteLength;
-      if (size > 16_384) { await reader.cancel(); throw new Error('Too large'); }
-      chunks.push(Buffer.from(part.value));
-    }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch { throw new Error('CLOUD_UNAVAILABLE'); }
-}
-
 export class CloudAccountClient {
   private busy = false;
+  readonly updates: CloudDesktopClient;
   constructor(private readonly connections: TeamConnectionStore, private readonly origin: string | null,
     private readonly request: typeof fetch = fetch,
-    private readonly hasWorker: (workspaceId: string) => boolean = () => false) {}
+    private readonly hasWorker: (workspaceId: string) => boolean = () => false) {
+    this.updates = new CloudDesktopClient(connections, origin, request, () => this.busy);
+  }
 
   get changingSession(): boolean { return this.busy; }
 

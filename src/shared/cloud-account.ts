@@ -43,3 +43,27 @@ export interface CloudCapacity {
   used: number;
   endsAt: string;
 }
+
+/** A workspace-bound team server may advertise its approved core and a portable client. */
+export interface CloudUpdateScope {
+  workspaceId: string;
+  expectedMemberId: string;
+}
+
+export interface CloudCoreInfo {
+  coreRevision: string;
+  apiVersion: number;
+  windows?: { size: number; sha256: string };
+}
+
+export interface CloudDesktopDownload extends CloudUpdateScope {
+  requestId: string;
+  coreRevision: string;
+  sha256: string;
+}
+
+export interface CloudDesktopProgress {
+  requestId: string;
+  received: number;
+  size: number;
+}

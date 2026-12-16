@@ -227,6 +227,10 @@ export interface StudioAPI {
   pendingTeamJoin(): Promise<{ coordinatorUrl: string; displayName: string } | null>;
   cloudAccountOrigin(): Promise<string | null>;
   previewCloudInvitation(code: string): Promise<import('./cloud-account').CloudInvitationPreview>;
+  cloudCoreInfo(scope: import('./cloud-account').CloudUpdateScope): Promise<import('./cloud-account').CloudCoreInfo | null>;
+  saveCloudDesktop(input: import('./cloud-account').CloudDesktopDownload): Promise<'saved' | 'cancelled'>;
+  cancelCloudDesktop(requestId: string): Promise<void>;
+  onCloudDesktopProgress(callback: (progress: import('./cloud-account').CloudDesktopProgress) => void): () => void;
   cloudTeamCapacity(workspaceId: string): Promise<import('./cloud-account').CloudCapacity | null>;
   cloudDeviceSessions(workspaceId: string): Promise<import('./cloud-account').CloudSession[]>;
   revokeCloudSession(input: import('./cloud-account').CloudSessionRevoke): Promise<void>;

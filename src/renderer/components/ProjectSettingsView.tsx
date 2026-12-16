@@ -101,7 +101,7 @@ export function ProjectSettingsView({ project, sharedProject, language = 'de', o
         </> : null}
         <section id="settings-panel-updates" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-updates" hidden={active !== 'updates'}>
           <div className="app-settings-panel-heading"><h3>{sectionLabels.updates[language]}</h3></div>
-          {active === 'updates' && <ReleaseBuildInfo language={language} />}
+          {active === 'updates' && <ReleaseBuildInfo language={language} team={sharedProject} />}
         </section>
       </div>
     </div>
