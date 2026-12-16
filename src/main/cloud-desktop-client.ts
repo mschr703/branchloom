@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { link, lstat, open, unlink } from 'node:fs/promises';
+import { link, lstat, open, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, parse } from 'node:path';
 import type { CloudCoreInfo, CloudDesktopDownload, CloudDesktopProgress, CloudUpdateScope } from '../shared/cloud-account';
 import { cloudAccountOrigin } from './cloud-account-origin';
@@ -118,16 +118,14 @@ export class CloudDesktopClient {
         throw Error('CLOUD_SAVE');
       });
       if (occupied) throw Error('CLOUD_EXISTS');
-      await this.session(input, session);
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(15 * 60_000)]);
-      const response = await this.get('desktop', session, signal);
-      await saveVerified(response, output, size, input.sha256, signal,
+      await saveVerified(() => this.get('desktop', session, signal), output, size, input.sha256, signal,
         received => report({ received, size, requestId }),
         async () => {
           // A sign-out during the stream must not dispatch another request with the old session.
           await this.session(input, session);
           if (await check() !== size) throw Error('CLOUD_CHANGED');
-        });
+        }, () => this.session(input, session));
       return 'saved';
     } catch (error) {
       if (abort.signal.aborted) return 'cancelled';
@@ -136,14 +134,12 @@ export class CloudDesktopClient {
   }
 }
 
-async function saveVerified(response: Response, output: string, size: number, sha256: string, signal: AbortSignal,
-  onProgress: (received: number) => void, recheck: () => Promise<void>) {
+async function receive(response: Response, file: FileHandle, size: number, sha256: string, signal: AbortSignal,
+  onProgress: (received: number) => void) {
   const reader = response.body?.getReader();
   if (!reader) throw Error('CLOUD_DAMAGED');
-  const partial = join(dirname(output), '.branchloom-' + randomUUID() + '.part');
   const stop = () => { void reader.cancel().catch(() => undefined); };
   signal.addEventListener('abort', stop, { once: true });
-  let created = false;
   try {
     signal.throwIfAborted();
     if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/zip' ||
@@ -152,35 +148,77 @@ async function saveVerified(response: Response, output: string, size: number, sh
     const hash = createHash('sha256');
     const header = [0x50, 0x4b, 0x03, 0x04];
     let received = 0, last = 0;
-    const file = await open(partial, 'wx', 0o600).catch(() => { throw Error('CLOUD_SAVE'); });
-    created = true;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        signal.throwIfAborted();
-        if (done) break;
-        for (let i = 0; i < value.byteLength && received + i < header.length; i++) {
-          if (value[i] !== header[received + i]) throw Error('CLOUD_DAMAGED');
-        }
-        received += value.byteLength;
-        if (received > size) throw Error('CLOUD_DAMAGED');
-        hash.update(value);
-        await file.writeFile(value).catch(() => { throw Error('CLOUD_SAVE'); });
-        if (received === size || Date.now() - last >= 200) { last = Date.now(); onProgress(received); }
+    while (true) {
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      for (let i = 0; i < value.byteLength && received + i < header.length; i++) {
+        if (value[i] !== header[received + i]) throw Error('CLOUD_DAMAGED');
       }
-      if (received !== size || hash.digest('hex') !== sha256) throw Error('CLOUD_DAMAGED');
-      await file.sync().catch(() => { throw Error('CLOUD_SAVE'); });
-    } finally { await file.close(); }
+      received += value.byteLength;
+      if (received > size) throw Error('CLOUD_DAMAGED');
+      hash.update(value);
+      await file.writeFile(value).catch(() => { throw Error('CLOUD_SAVE'); });
+      if (received === size || Date.now() - last >= 200) { last = Date.now(); onProgress(received); }
+    }
+    if (received !== size || hash.digest('hex') !== sha256) throw Error('CLOUD_DAMAGED');
+    await file.sync().catch(() => { throw Error('CLOUD_SAVE'); });
+  } finally {
+    signal.removeEventListener('abort', stop);
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+async function verifySavedBytes(file: FileHandle, size: number, sha256: string, signal: AbortSignal) {
+  const hash = createHash('sha256');
+  const bytes = Buffer.allocUnsafe(Math.min(512 * 1024, size));
+  let offset = 0;
+  while (offset < size) {
+    signal.throwIfAborted();
+    const length = Math.min(bytes.length, size - offset);
+    const { bytesRead } = await file.read(bytes, 0, length, offset);
+    if (!bytesRead) throw Error('CLOUD_DAMAGED');
+    hash.update(bytes.subarray(0, bytesRead));
+    offset += bytesRead;
+  }
+  if (hash.digest('hex') !== sha256) throw Error('CLOUD_DAMAGED');
+}
+
+async function saveVerified(fetchArchive: () => Promise<Response>, output: string, size: number, sha256: string, signal: AbortSignal,
+  onProgress: (received: number) => void, recheck: () => Promise<void>, confirmAccount: () => Promise<unknown>) {
+  const partial = join(dirname(output), '.branchloom-' + randomUUID() + '.part');
+  const file = await open(partial, 'wx+', 0o600).catch(() => { throw Error('CLOUD_SAVE'); });
+  const identity = await file.stat({ bigint: true }).catch(() => null);
+  const ownPartial = async () => {
+    const current = await lstat(partial, { bigint: true }).catch(() => null);
+    return identity && current?.isFile() && current.ino === identity.ino && current.dev === identity.dev ? current : null;
+  };
+  try {
+    if (!identity) throw Error('CLOUD_SAVE');
+    // Check support for exclusive publication before requesting a large archive. Never use
+    // rename-over-existing or a non-atomic copy as a fallback on removable media.
+    const probe = partial + '.probe';
+    await link(partial, probe).catch(() => { throw Error('CLOUD_SAVE'); });
+    await unlink(probe).catch(() => { throw Error('CLOUD_SAVE'); });
+    signal.throwIfAborted();
+    await confirmAccount();
+    await receive(await fetchArchive(), file, size, sha256, signal, onProgress);
     signal.throwIfAborted();
     await recheck();
+    // A sync tool may have replaced or rewritten the partial while checking the release.
+    // Read back from the original open handle, then check the name still identifies that file.
+    await verifySavedBytes(file, size, sha256, signal);
+    await confirmAccount();
+    const current = await ownPartial();
+    if (!current || current.size !== BigInt(size) || current.nlink !== 1n) throw Error('CLOUD_DAMAGED');
     signal.throwIfAborted();
     // An exclusive hard link publishes only a completed file. It cannot replace a pre-existing archive.
     await link(partial, output).catch((error: NodeJS.ErrnoException) => {
       throw Error(error.code === 'EEXIST' ? 'CLOUD_EXISTS' : 'CLOUD_SAVE');
     });
   } finally {
-    signal.removeEventListener('abort', stop);
-    await reader.cancel().catch(() => undefined);
-    if (created) await unlink(partial).catch(() => undefined);
+    const owned = await ownPartial();
+    await file.close().catch(() => undefined);
+    if (owned) await unlink(partial).catch(() => undefined);
   }
 }

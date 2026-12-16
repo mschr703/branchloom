@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -92,6 +92,29 @@ it('writes exactly the verified bytes, including a split header, and rechecks th
   expect(f.report).toHaveBeenLastCalledWith({ requestId: f.input.requestId, received: bytes.length, size: bytes.length });
   expect(await readdir(f.dir)).toEqual(['archive.zip']);
   expect((await readFile(f.path)).equals(bytes)).toBe(true);
+});
+
+it.each(['rewrite', 'replace'])('avoids publishing an archive after a %s during the release check', async change => {
+  const f = await fixture();
+  f.request.mockResolvedValueOnce(Response.json(info)).mockResolvedValueOnce(stream())
+    .mockImplementationOnce(async () => {
+      const partial = join(f.dir, (await readdir(f.dir)).find(name => name.endsWith('.part'))!);
+      if (change === 'replace') await rename(partial, join(f.dir, 'moved'));
+      await writeFile(partial, change === 'replace' ? bytes : randomBytes(bytes.length));
+      return Response.json(info);
+    });
+  await expect(f.save()).rejects.toThrow('CLOUD_DAMAGED');
+  const result = await readdir(f.dir);
+  expect(result).not.toContain('archive.zip');
+  if (change === 'replace') expect(result).toHaveLength(2);
+  else expect(result).toEqual([]);
+});
+
+it('does not request the archive when the destination directory is missing', async () => {
+  const f = await fixture();
+  f.choose.mockResolvedValueOnce(join(f.dir, 'missing', 'new.zip'));
+  await expect(f.save()).rejects.toThrow('CLOUD_SAVE');
+  expect(f.request).toHaveBeenCalledOnce();
 });
 
 it('keeps an existing destination intact even when another process writes during the transfer', async () => {
