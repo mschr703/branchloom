@@ -69,8 +69,8 @@ it('shows only verified team shares in a linked local overview and clears them o
   const root = createRoot(mount);
   const scope = { workspaceId: 'host-workspace', projectId: 'host-project' };
   const hostedDesignProofs = vi.fn(async () => ({ ...scope, expectedMemberId: 'host-owner', owner: true, canShare: false,
-    approvedRevision: 3, items: [{ runId: 'member-run', cardTitle: 'Reviewed scene', memberName: 'Member', revision: 3,
-      expiresAt: Date.now() + 120_000 }] }));
+    approvedRevision: 3, items: [{ runId: 'member-run', cardId: 'source-card', cardTitle: 'Reviewed scene',
+      memberName: 'Member', memberId: 'author', revision: 3, sharedAt: Date.now(), expiresAt: Date.now() + 120_000 }] }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
     designSelections: async () => [], onDesignSelection: () => () => undefined, hostedDesignProofs,
@@ -78,14 +78,17 @@ it('shows only verified team shares in a linked local overview and clears them o
     designInspectionSetBounds: async () => undefined,
     designInspectionSetVisible: async () => ({ projectId: null, sourceUrl: null, ready: false, armed: false }),
   });
+  const onOpenCard = vi.fn();
   const view = (workspaceId?: string, active = true) => <DesignInspectionView projectId={scope.projectId} workspaceId={workspaceId}
-    active={active} cards={[]} columns={[]} queueState="off" onOpenCard={() => undefined} onCreated={() => undefined} />;
+    active={active} cards={[]} columns={[]} queueState="off" onOpenCard={onOpenCard} onCreated={() => undefined} />;
   try {
     await act(async () => root.render(view()));
     expect(hostedDesignProofs).not.toHaveBeenCalled();
     await act(async () => root.render(view(scope.workspaceId)));
     expect(hostedDesignProofs).toHaveBeenCalledExactlyOnceWith(scope);
     expect(mount.textContent).toContain('Reviewed scene');
+    await act(async () => mount.querySelector<HTMLButtonElement>('.design-proof-card')!.click());
+    expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('source-card');
     await act(async () => root.render(view(scope.workspaceId, false)));
     expect(mount.textContent).not.toContain('Reviewed scene');
   } finally { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); }

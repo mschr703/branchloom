@@ -4,6 +4,15 @@ import type { DesignProof } from '../../shared/design-guide';
 import type { ProofScope } from '../../shared/team-design-proofs';
 import './design-proofs.css';
 
+export function ProofCard({ cardId, title, onOpenCard }: {
+  cardId: string; title: string; onOpenCard?: (id: string) => void | Promise<void>;
+}) {
+  return onOpenCard && cardId ? <button type="button" className="text-button design-proof-card" title="Karte öffnen"
+    aria-label={`Karte „${title}“ öffnen · #${cardId.slice(0, 6)}`} onClick={() => void onOpenCard(cardId)}>
+    <bdi>{title}</bdi> <small>#{cardId.slice(0, 6)}</small> <ArrowUpRight size={14} aria-hidden />
+  </button> : <strong>{title}</strong>;
+}
+
 export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, onQa, refresh = 0, renderActions, onRemoved }: {
   projectId: string; team?: ProofScope; refresh?: number;
   teamRuleRevision?: number | null;
@@ -12,6 +21,7 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
   onOpenCard?: (id: string) => void | Promise<void>; onQa?: (id: string) => void;
 }) {
   const [proofs, setProofs] = useState<DesignProof[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [removeError, setRemoveError] = useState('');
@@ -34,9 +44,10 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
     const load = () => {
       const request = ++version;
       const result = team ? window.studio.teamDesignProofs?.(team) : window.studio.designProofs?.(projectId);
+      if (!result && team) setError('Kartenaufnahmen konnten nicht geladen werden.');
       void result?.then(items => {
         if (!current || request !== version) return;
-        setProofs(items); setError(''); setLocalRuleRevision(undefined);
+        setProofs(items); setLoaded(true); setError(''); setLocalRuleRevision(undefined);
         if (!team && items.length) {
           void window.studio.designGuide?.(projectId).then(guide => {
             if (current && request === version && guide.projectId === projectId)
@@ -49,14 +60,16 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
     };
     load();
     const unsubscribe = team ? window.studio.onTeamMemberWorkerEvent?.(event => {
-      if (event.projectId === projectId && event.workspaceId === team.workspaceId && event.type === 'state') load();
+      if (event.projectId === projectId && event.workspaceId === team.workspaceId &&
+        event.actorId === team.expectedMemberId && event.type === 'state') load();
     }) : window.studio.onSessionEvent?.(event => {
       if (event.type === 'state' && event.state === 'exited') load();
     });
     return () => { current = false; unsubscribe?.(); };
   }, [projectId, team?.workspaceId, team?.expectedMemberId, refresh, deletions]);
   if (error) return <p className="inline-error" role="alert">{error}</p>;
-  if (!proofs.length) return null;
+  if (!proofs.length) return team ? <p className="design-proof-status" role="status">{loaded
+    ? 'Auf diesem Gerät liegen noch keine Aufnahmen aus deinen Kartenläufen vor.' : 'Lokale Aufnahmen laden…'}</p> : null;
   const images = proofs.filter(item => item.image);
   // The store returns newest insertions first, including ties in the capture time. Compare only the same card.
   const latest = new Map<string, DesignProof>();
@@ -69,13 +82,13 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
     return new Date(item.capturedAt).toLocaleString('de-DE') + ' · Regeln v' + item.revision + rule;
   }
   return <section className="design-proofs" aria-label="Aufnahmen aus Kartenläufen">
-    <h3>Aufnahmen aus Kartenläufen</h3>
+    <h3>{team ? 'Deine Aufnahmen auf diesem Gerät' : 'Aufnahmen aus Kartenläufen'}</h3>
     <p>Bis zu acht Aufnahmen bleiben auf diesem Gerät. Jedes Bild zeigt einen einzelnen Lauf. Der aktuelle Kartenstand kann abweichen.</p>
     {removeError && <p role="alert">{removeError}</p>}
     {gaps.length > 0 && <div className="design-proof-gaps" role="status">
       <strong>Zuletzt erfasste Läufe ohne Bild</strong>
       {gaps.map(item => <div key={item.sessionId} className="design-proof-missing">
-        <div><strong>{item.cardTitle}</strong>
+        <div><ProofCard cardId={item.cardId} title={item.cardTitle} onOpenCard={team ? onOpenCard : undefined} />
           <p>{item.source === 'storage' ? 'Bildspeicher voll. Lösche alte Aufnahmen, um Platz zu schaffen.' :
             'Kein Screenshot eingegangen.'} {details(item)}</p>
         </div>
@@ -94,9 +107,7 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
           onClick={() => setExpanded(expanded === item.sessionId ? null : item.sessionId)}>
           <img src={item.image!} alt={'Aufnahme zur Karte ' + item.cardTitle} />
         </button>
-        <figcaption>{onOpenCard
-          ? <button type="button" className="text-button" onClick={() => void onOpenCard(item.cardId)}>{item.cardTitle}<ArrowUpRight size={14} aria-hidden /></button>
-          : <strong>{item.cardTitle}</strong>}
+        <figcaption><ProofCard cardId={item.cardId} title={item.cardTitle} onOpenCard={onOpenCard} />
           {label && <strong>{label}</strong>}
           <span>{item.source === 'browser' ? 'Agentenbrowser' : 'Vom Agenten geliefert'} · {details(item)}</span>
           {renderActions?.(item)}

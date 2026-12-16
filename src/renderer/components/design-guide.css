@@ -1,4 +1,8 @@
-.shared-design { max-width: 1280px; padding: 24px; margin-inline: auto; overflow-wrap: anywhere; }
+.main-area:has(> .view-area > .shared-design) { min-height: 0; }
+.shared-design { max-width: 1280px; padding: 24px; margin-inline: auto; overflow-wrap: anywhere; font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif; }
+.shared-design .design-workspace-modes { margin-bottom: 16px; }
+.shared-design .design-workspace-modes button:not([aria-pressed]) { justify-content: center; margin-left: auto; min-width: 44px; }
+.shared-design .design-proof-status { color: var(--muted); font-size: 14px; line-height: 1.5; max-width: 68ch; margin: 0 0 16px; }
 .shared-design .shared-design-rules { max-width: 68ch; white-space: pre-wrap; line-height: 1.6; }
 .shared-design .shared-design-rules h2 { font-size: 18px; font-weight: 580; }
 @media (max-width: 650px) { .shared-design { padding: 16px; } }

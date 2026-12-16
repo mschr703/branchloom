@@ -13,7 +13,8 @@ const local = { sessionId: runId, source: 'agent', image: 'data:image/png;base64
 async function render(owner = false, draw = true, hosted = false) {
   const node = document.createElement('div'), root = createRoot(node);
   document.body.append(node);
-  const item = { runId, revision, cardTitle: title, cardId: 'card', memberName: 'Member', expiresAt: Date.now() + 120_000 };
+  const item = { runId, revision, cardTitle: title, cardId: 'card', memberId: scope.expectedMemberId, memberName: 'Member',
+    sharedAt: Date.now(), expiresAt: Date.now() + 120_000 };
   const shared = { ...scope, owner, canShare: true, approvedRevision: revision, items: [item] };
   const empty = { ...shared, items: [] };
   let list = owner ? shared : empty;

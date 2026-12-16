@@ -267,10 +267,10 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     {guideOpened && <div hidden={workspaceMode !== 'guide'}><DesignGuidePanel key={projectId} projectId={projectId}
       registerLeaveGuard={registerLeaveGuard} onOpenAgents={onOpenAgents} /></div>}
     <div hidden={workspaceMode !== 'overview'}>
-      {workspaceMode === 'overview' && active && <DesignProofs key={projectId} projectId={projectId}
+      {workspaceMode === 'overview' && active && <DesignProofs key={`proofs-${projectId}`} projectId={projectId}
         onOpenCard={onOpenCard} onQa={onOpenQaSetup} refresh={overviewRevision} />}
       {workspaceMode === 'overview' && active && workspaceId &&
-        <TeamDesignProofs hosted key={[workspaceId, projectId, overviewRevision].join('/')} scope={{ workspaceId, projectId }} />}
+        <TeamDesignProofs hosted key={[workspaceId, projectId, overviewRevision].join('/')} scope={{ workspaceId, projectId }} onOpenCard={onOpenCard} />}
       <DesignProjectOverview key={projectId} cards={cards}
         index={wireframeIndex?.projectId === projectId ? wireframeIndex.index : null}
         captures={qaCaptureIndex?.projectId === projectId ? qaCaptureIndex.index : null}

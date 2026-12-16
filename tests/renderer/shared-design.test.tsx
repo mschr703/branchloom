@@ -67,6 +67,7 @@ it('shows approved team rules to a reader and a separate explicit decision to th
     await act(async () => { [...node.querySelectorAll('button')].find(button => button.textContent === 'Für Team freigeben')!.click(); });
     expect(decideTeamDesign).toHaveBeenCalledWith({ ...scope, action: 'approve', expectedRevision: 2, expectedMemberId: 'o' });
     expect(node.textContent).toContain('Version 3');
+    await act(async () => { [...node.querySelectorAll('button')].find(button => button.textContent === 'Kartenaufnahmen')!.click(); });
     expect(node.querySelector('figure')!.textContent).toContain('Regeln v1 · inzwischen freigegeben v3');
   } finally { await act(async () => { root.unmount(); }); vi.unstubAllGlobals(); }
 });

@@ -1,4 +1,4 @@
-.design-proofs { display: grid; min-width: 0; gap: 8px; padding: 8px 0 16px; overflow-wrap: anywhere; }
+.design-proofs { display: grid; min-width: 0; gap: 8px; padding: 8px 0 16px; overflow-wrap: anywhere; container: design-proofs / inline-size; }
 .design-proofs h3 { margin: 0; font-size: 16px; font-weight: 580; }
 .design-proofs p, .design-proofs figcaption span, .design-proof-missing span { margin: 0; max-width: 68ch; color: var(--muted); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .design-proof-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; padding: 8px 0; }
@@ -11,6 +11,20 @@
 .design-proof-list img { display: block; width: 100%; aspect-ratio: 16/10; object-fit: contain; background: var(--surface-2); }
 .design-proofs figcaption { display: grid; justify-items: start; font-size: 14px; }
 .design-proofs button.text-button { min-height: 32px; padding: 0; text-align: left; }
+.design-proofs button.design-proof-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.design-proofs .design-proof-card bdi { min-width: 0; }
+.design-proofs .design-proof-card small { color: var(--muted); font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
+.design-proofs .design-proof-card :is(small, svg) { flex: none; }
+.design-proofs button:active:not(:disabled) { transform: scale(.98); }
 .design-proofs button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .design-proofs button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .design-proof-gaps { display: grid; gap: 6px; font-size: 14px; padding-block: 8px; }
@@ -25,4 +39,8 @@
 .design-proofs .design-proof-actions button:disabled { opacity: .7; cursor: default; }
 .design-proofs :is(.design-proof-entry,.design-proof-review) strong { font-weight: 580; }
 .design-proofs :is(figcaption,.design-proof-entry,.design-proof-review) { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+@container design-proofs (min-width: 680px) {
+  .design-proofs .design-proof-entry { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 24px; align-items: center; }
+  .design-proof-entry .design-review-image { grid-column: 1 / -1; }
+}
 @media (max-width: 650px) { .design-proofs .design-proof-actions button { min-height: 44px; } }
