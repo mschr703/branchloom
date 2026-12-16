@@ -68,6 +68,15 @@
   flex: 1 0 140px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0;
   padding: 12px 0; list-style: none; scrollbar-width: thin; scrollbar-color: var(--border) transparent;
 }
+.team-discussion-messages:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.team-chat-jump { position: relative; flex: none; height: 0; align-self: center; z-index: 1; }
+.team-chat-jump button {
+  position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: inline-flex; gap: 5px;
+  align-items: center; border: 1px solid var(--border); border-radius: 20px; padding: 7px 12px;
+  font: inherit; font-size: 13px; white-space: nowrap; color: var(--text); background: var(--surface);
+  box-shadow: 0 3px 12px #0001; cursor: pointer;
+}
+.team-chat-jump button:hover { background: var(--surface-2); }
 .team-discussion-messages > li {
   display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; padding: 12px var(--chat-inset);
 }
@@ -188,7 +197,8 @@
 .team-discussion-compose:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 .team-compose-label { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 520; }
 .team-discussion-compose textarea {
-  box-sizing: border-box; width: 100%; min-height: 48px; max-height: 180px; resize: vertical;
+  box-sizing: border-box; width: 100%; min-height: 50px; max-height: clamp(86px, 23vh, 194px);
+  field-sizing: content; resize: vertical; scrollbar-width: thin;
   padding: 4px 0; border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 1.5;
 }
 .team-discussion-compose textarea::placeholder { color: var(--muted); opacity: 1; }

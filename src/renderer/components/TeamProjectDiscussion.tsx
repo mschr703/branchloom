@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
+import { ArrowDown, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import { Portrait } from './TeamProfile';
 import { useChatPortraits } from './use-chat-portraits';
@@ -79,6 +79,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   bodyRef.current = body;
   const listRef = useRef<HTMLOListElement>(null);
   const nearBottom = useRef(true);
+  const [readingEarlier, setReadingEarlier] = useState(false);
   const appliedFocus = useRef(focusTopic);
   const polling = useRef(false);
 
@@ -249,9 +250,23 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     return () => { generation.current += 1; clearInterval(timer); };
   }, [active, load]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    nearBottom.current = true;
+    setReadingEarlier(false);
+  }, [active, topicCardId, loading, readError]);
+
+  useLayoutEffect(() => {
     if (nearBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
-  }, [messages, managerReplies]);
+  }, [messages, managerReplies, body, notice]);
+
+  function jumpToLatest() {
+    const list = listRef.current;
+    if (!list) return;
+    list.scrollTop = list.scrollHeight;
+    nearBottom.current = true;
+    setReadingEarlier(false);
+    list.focus({ preventScroll: true });
+  }
 
   async function send(event?: FormEvent, askAfter = false) {
     event?.preventDefault();
@@ -439,9 +454,13 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         <span>{topicCardId ? 'Hier besprecht ihr diese Karte.' : 'Gemeinsamer Kanal für dieses Projekt'}</span>
         {canPost && <span>{topicCardId ? 'Was ist der nächste Schritt?' : 'Welche Frage möchtest du dem Team stellen?'}</span>}
       </div> : null}
-    {!loading && !readError && entries.length ? <ol className="team-discussion-messages" ref={listRef} aria-label="Nachrichten im Teamprojekt"
+    {!loading && !readError && entries.length ? <ol className="team-discussion-messages" ref={listRef} tabIndex={0} aria-label="Nachrichten im Teamprojekt"
       title={topicCardId ? 'Gespräch zu dieser Karte' : undefined}
-      onScroll={(event) => { const list = event.currentTarget; nearBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48; }}>
+      onScroll={(event) => {
+        const list = event.currentTarget;
+        const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+        if (pinned !== nearBottom.current) { nearBottom.current = pinned; setReadingEarlier(!pinned); }
+      }}>
       {!topicCardId && <li className="team-discussion-intro">Gemeinsamer Kanal für dieses Projekt</li>}
       {entries.map((entry, index) => { const previous = entries[index - 1];
         const image = entry.kind === 'human' && portraits.get(entry.message.authorId)?.picture;
@@ -492,6 +511,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
               messageId: entry.message.id, managerReplyId: null, topicCardId: entry.message.topicCardId,
               author: entry.message.authorName, body: entry.message.body })}>Planung aus Nachricht vorschlagen</button> : null}</div>}
           </div></li>}</Fragment>; })}</ol> : null}
+    {readingEarlier && entries.length > 0 && !readError && !loading && <div className="team-chat-jump">
+      <button type="button" onClick={jumpToLatest}><ArrowDown size={14} aria-hidden />Zum neuesten Beitrag</button>
+    </div>}
     {planningSource && !readError ? <TeamChatPlanningDraft key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
       workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId} source={planningSource} onClose={() => setPlanningSource(null)} /> : null}
     {mayAskManager && managerSelected && !readError ? <div className="team-manager-ask" aria-label="Manager zu einer Teamnachricht fragen">

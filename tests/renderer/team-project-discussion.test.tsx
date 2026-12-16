@@ -109,6 +109,25 @@ function mount(api: Record<string, unknown>, canPost = true,
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+it('keeps the reading position on refresh and jumps to the latest message on demand', async () => {
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([sample()]);
+  const view = mount({ listTeamProjectMessages });
+  try {
+    await act(async () => view.root.render(view.view()));
+    const messages = view.host.querySelector<HTMLOListElement>('.team-discussion-messages')!;
+    Object.defineProperties(messages, { scrollHeight: { value: 800 }, clientHeight: { value: 300 } });
+    messages.scrollTop = 90;
+    await act(async () => messages.dispatchEvent(new Event('scroll')));
+    listTeamProjectMessages.mockResolvedValue([sample(), sample({ id: 'later', createdAt: '2026-11-29T05:10:00.000Z' })]);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click());
+    expect(messages.scrollTop).toBe(90);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-chat-jump button')!.click());
+    expect(messages.scrollTop).toBe(800);
+    expect(document.activeElement).toBe(messages);
+    expect(view.host.querySelector('.team-chat-jump')).toBeNull();
+  } finally { await view.unmount(); }
+});
+
 it('shows one sourced reservation-end notice in the card topic without a second manager projection', async () => {
   const cardId = 'card-run';
   const now = new Date().toISOString();

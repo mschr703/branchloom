@@ -41,7 +41,9 @@
 .project-chat-compose label, .project-chat-draft label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; }
 .project-chat-compose textarea, .project-chat-draft textarea, .project-chat-draft input,
 .project-chat-idea-draft textarea, .project-chat-idea-draft input, .project-chat-idea-draft select { width: 100%; resize: vertical; }
-.project-chat-compose textarea { min-height: 74px; }
+.project-chat-compose textarea {
+  field-sizing: content; min-height: 74px; max-height: clamp(104px, 24vh, 200px); scrollbar-width: thin;
+}
 .project-chat-idea-disclosure { max-width: 76ch; color: var(--muted); line-height: 1.5; }
 .project-chat-compose > div { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; }
 .project-chat-compose > div small { color: var(--muted); line-height: 1.5; }
