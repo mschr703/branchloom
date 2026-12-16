@@ -2,15 +2,34 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
-import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { TeamRemoteAccessDeniedError, TeamRemoteClient } from '../../src/main/team-remote-client';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, changeTeamMemberRole, createTeamMemberInvite,
   createTeamWorkspace, revokeTeamMember, setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { TeamPlanRequestResult, TeamWhiteboardPromotionPreview } from '../../src/shared/team-whiteboard';
+
+it('binds a whiteboard decision read to the original member and rejects a replaced session', async () => {
+  const scope = { workspaceId: randomUUID(), projectId: randomUUID(), expectedMemberId: randomUUID() };
+  const saved = { workspaceId: scope.workspaceId, memberId: scope.expectedMemberId,
+    coordinatorUrl: 'https://test.invalid', credential: randomUUID() };
+  const request = vi.fn<typeof fetch>(async () => Response.json({ requests: [] }));
+  const client = new TeamRemoteClient({ get: async () => ({ ...saved }) } as unknown as TeamConnectionStore,
+    {} as TeamJoinAttemptStore, request);
+  await expect(client.listPlanRequests({ ...scope, expectedMemberId: randomUUID() })).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+  expect(request).not.toHaveBeenCalled();
+  await expect(client.listPlanRequests(scope)).resolves.toEqual([]);
+  expect(request).toHaveBeenCalledWith(saved.coordinatorUrl + '/v1/projects/' + scope.projectId + '/plan-requests',
+    expect.objectContaining({ method: 'GET', body: undefined }));
+  request.mockImplementationOnce(async () => {
+    saved.credential = randomUUID();
+    return Response.json({ requests: [] });
+  });
+  await expect(client.listPlanRequests(scope)).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+});
 
 it('keeps one member plan request pending until a current admin explicitly approves it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-plan-approval-'));

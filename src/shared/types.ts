@@ -353,7 +353,7 @@ export interface StudioAPI {
     Promise<import('./team-whiteboard-ai').TeamWhiteboardAiReply>;
   shareTeamWhiteboardAiDraft(input: import('./team-whiteboard-ai').ShareTeamWhiteboardAiInput):
     Promise<import('./team-whiteboard-ai').ShareTeamWhiteboardAiResult>;
-  listTeamPlanRequests(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamPlanRequest[]>;
+  listTeamPlanRequests(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamPlanRequest[]>;
   previewTeamPlanBundle(input: { workspaceId: string; projectId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundlePreview>;
   listTeamPlanBundles(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamPlanBundleRequest[]>;
   submitTeamPlanBundle(input: { workspaceId: string; projectId: string; previewToken: string;

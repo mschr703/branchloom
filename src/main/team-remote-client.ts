@@ -1134,9 +1134,9 @@ export class TeamRemoteClient {
     return value as unknown as TeamWhiteboardSnapshot;
   }
 
-  async listPlanRequests(input: { workspaceId: string; projectId: string }): Promise<TeamPlanRequest[]> {
+  async listPlanRequests(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamPlanRequest[]> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team plan request.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/plan-requests`));
     if (!value || !Array.isArray(value.requests) || value.requests.length > 100)
       throw new Error('Coordinator returned invalid team plan requests.');

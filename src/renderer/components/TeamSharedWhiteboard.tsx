@@ -25,6 +25,28 @@ type NodeFields = Pick<TeamWhiteboardNode, 'title' | 'description' | 'x' | 'y' |
 type NodeDraft = NodeFields & { id: string; expectedRevision: number; base: NodeFields };
 type Pending = { mutationId: string; operation: TeamWhiteboardOperation };
 type OutboxItem = Awaited<ReturnType<typeof window.studio.pendingTeamWhiteboardMutations>>[number];
+type RequestNotice = { id: string; mutationId: string; preview: TeamWhiteboardPromotionPreview };
+
+function matchesSubmission(request: TeamPlanRequest, memberId: string, mutationId: string, preview: TeamWhiteboardPromotionPreview) {
+  return request.requesterId === memberId && request.projectId === preview.projectId && request.requestMutationId === mutationId &&
+    request.nodeId === preview.nodeId && request.sourceRevision === preview.sourceRevision &&
+    request.targetColumnId === preview.targetColumnId && (request.existingCardId ?? null) === preview.cardId &&
+    (request.previewToken === undefined || request.previewToken === preview.previewToken);
+}
+
+function RequestFeedback({ request, onOpenCard }: { request: TeamPlanRequest; onOpenCard?: (cardId: string) => void }) {
+  const { status, reason, cardId, existingCardId } = request;
+  if (status === 'pending') return <p className="team-wb-notice team-wb-request-feedback" role="status">
+    {existingCardId ? 'Verknüpfung beantragt. Die Prüfung steht noch aus.'
+      : 'Antrag eingereicht. Die Prüfung steht aus – noch keine Karte und kein Agentenstart.'}
+  </p>;
+  return <div className="team-wb-notice team-wb-request-feedback" role="status">
+    <strong>{status === 'approved' ? 'Dein Antrag wurde freigegeben.' : 'Dein Antrag wurde abgelehnt.'}</strong>
+    {reason?.trim() && <bdi tabIndex={0}>{reason}</bdi>}
+    {status === 'approved' && cardId && (!existingCardId || existingCardId === cardId) && onOpenCard &&
+      <button type="button" className="text-button" onClick={() => onOpenCard(cardId)}>Freigegebene Karte öffnen</button>}
+  </div>;
+}
 
 function outboxSummary(operation: TeamWhiteboardOperation): string {
   switch (operation.kind) {
@@ -145,7 +167,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [promotionMutationId, setPromotionMutationId] = useState('');
   const [promotionBusy, setPromotionBusy] = useState(false);
   const [promotionError, setPromotionError] = useState('');
-  const [planRequests, setPlanRequests] = useState<TeamPlanRequest[]>([]);
+  const [planRequests, setPlanRequests] = useState<TeamPlanRequest[] | null>(null);
+  const planGeneration = useRef(0);
+  const submissionVersion = useRef(0);
   const [requestMutationId, setRequestMutationId] = useState('');
   const [requestBusy, setRequestBusy] = useState(false);
   const [requestError, setRequestError] = useState('');
@@ -164,7 +188,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [loading, setLoading] = useState(true);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<string | RequestNotice>('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const [selections, setSelections] = useState<TeamWhiteboardSelectionMember[]>([]);
   const [fallbackMembers, setFallbackMembers] = useState<TeamProjectMember[] | null>(null);
@@ -275,7 +299,6 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setNewShape(null); setEdgeDraft(null); setPending(null); setSelections([]); setError(''); setNotice('');
     setPromotionColumnId(''); setPromotionMode('create'); setPromotionExistingCardId('');
     setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionBusy(false);
-    setPlanRequests([]); setRequestMutationId(''); setRequestBusy(false); setRequestError(''); setRequestPreview(null);
     setBundlePending(false);
     setLoading(true); setStale(false); setConnection('connecting');
     void refresh();
@@ -316,26 +339,34 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   }, [workspaceId, projectId, refreshOutbox]);
 
   useEffect(() => {
+    const scope = ++planGeneration.current;
+    setPlanRequests(null); setRequestMutationId(''); setRequestBusy(false); setRequestError(''); setRequestPreview(null);
+    setNotice(previous => typeof previous === 'string' ? previous : '');
     if (!canProposePlan || canAcceptPlan) return;
-    let active = true;
-    const load = () => { void window.studio.listTeamPlanRequests({ workspaceId, projectId })
-      .then((next) => { if (active) setPlanRequests(next); }).catch(() => undefined); };
-    load();
-    const timer = setInterval(() => { if (!document.hidden) load(); }, 5_000);
-    return () => { active = false; clearInterval(timer); };
-  }, [workspaceId, projectId, canProposePlan, canAcceptPlan]);
+    let reading = false;
+    const load = async () => {
+      if (reading) return;
+      reading = true;
+      const version = submissionVersion.current;
+      try {
+        const next = await window.studio.listTeamPlanRequests({ workspaceId, projectId, expectedMemberId: memberId });
+        if (scope === planGeneration.current && version === submissionVersion.current)
+          setPlanRequests(next.filter(request => request.projectId === projectId && request.requesterId === memberId));
+      } catch {
+        if (scope === planGeneration.current) setPlanRequests(null);
+      } finally { reading = false; }
+    };
+    void load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 5_000);
+    return () => { planGeneration.current++; clearInterval(timer); };
+  }, [workspaceId, projectId, memberId, canProposePlan, canAcceptPlan, refresh]);
 
   useEffect(() => {
-    if (!requestMutationId || !requestPreview) return;
-    const confirmed = planRequests.find((request) => request.requestMutationId === requestMutationId &&
-      request.nodeId === requestPreview.nodeId && request.sourceRevision === requestPreview.sourceRevision &&
-      request.targetColumnId === requestPreview.targetColumnId &&
-      request.existingCardId === requestPreview.cardId);
+    if (requestBusy || !requestMutationId || !requestPreview) return;
+    const confirmed = planRequests?.find(request => matchesSubmission(request, memberId, requestMutationId, requestPreview));
     if (confirmed) { setRequestMutationId(''); setRequestPreview(null); setRequestError('');
-      setNotice(confirmed.status === 'approved' ? 'Der Antrag wurde vom Projekt-Admin freigegeben.'
-        : confirmed.status === 'rejected' ? 'Der Antrag wurde vom Projekt-Admin abgelehnt. Die Begründung steht im Team-Bereich.'
-          : 'Der Koordinator bestätigt den Antrag. Ein Projekt-Admin prüft ihn im Team-Bereich.'); }
-  }, [planRequests, requestMutationId, requestPreview]);
+      setNotice({ id: confirmed.id, mutationId: requestMutationId, preview: requestPreview }); }
+  }, [planRequests, memberId, requestBusy, requestMutationId, requestPreview]);
 
   useEffect(() => {
     if (!snapshot || connection !== 'live') return;
@@ -377,9 +408,16 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   promotionContextRef.current = `${selectedId}:${selected?.revision ?? ''}:${selectedTargetColumnId}:${selectedExistingCardId ?? ''}`;
   const canPromote = Boolean(canAcceptPlan && selected?.planState === 'draft' && !selected.reference &&
     (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length && !stale);
-  const existingRequest = planRequests.find((request) => request.nodeId === selectedId && request.status === 'pending');
-  const canRequestPlan = Boolean(canProposePlan && !canAcceptPlan && selected?.planState === 'draft' && !selected.reference &&
-    (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length && !stale && !existingRequest);
+  const ownRequests = canProposePlan && !canAcceptPlan && !stale && snapshot?.projectId === projectId ? planRequests : null;
+  const existingRequest = ownRequests?.find(request =>
+    selected?.planState === 'draft' && request.nodeId === selected.id && request.status === 'pending');
+  // A bounded list may omit an older request. Only the matching row can establish its decision.
+  const feedback = typeof notice === 'string' ? undefined : ownRequests?.find(request =>
+    request.nodeId === selected?.id && request.id === notice.id &&
+    (existingRequest ? existingRequest.id === request.id : request.status !== 'pending') &&
+    matchesSubmission(request, memberId, notice.mutationId, notice.preview));
+  const canRequestPlan = Boolean(ownRequests && !existingRequest && feedback?.status !== 'approved' &&
+    selected?.planState === 'draft' && !selected.reference && (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length);
   const edgeAppearanceDirty = Boolean(selectedEdge && (edgeAppearance.label !== selectedEdge.label ||
     edgeAppearance.lineStyle !== selectedEdge.lineStyle || edgeAppearance.endMarker !== selectedEdge.endMarker));
   const dirtyDraft = Boolean(draft && selected && (draft.title !== draft.base.title || draft.description !== draft.base.description ||
@@ -470,32 +508,40 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
 
   async function submitPlanRequest() {
     if (!canRequestPlan || !requestPreviewCurrent || !requestPreview || !selected || !selectedTargetColumnId || requestBusy || pending || dirtyDraft) return;
-    const scope = generation.current;
+    const scope = planGeneration.current;
     const nodeId = selected.id;
     const revision = selected.revision;
     const targetColumnId = selectedTargetColumnId;
     const previewToken = requestPreview.previewToken;
     const mutationId = requestMutationId || crypto.randomUUID();
-    setRequestMutationId(mutationId); setRequestBusy(true); setRequestError('');
+    setRequestMutationId(mutationId); setRequestBusy(true); setRequestError(''); setNotice('');
     try {
       const result = await window.studio.submitTeamPlanRequest({ workspaceId, projectId, nodeId,
         targetColumnId, sourceRevision: revision, previewToken, mutationId,
         existingCardId: requestPreview.cardId });
-      if (generation.current !== scope) return;
-      if (result.request.nodeId !== nodeId || result.request.sourceRevision !== revision) throw new Error('Die Antwort gehört zu einem anderen Entwurf.');
-      setRequestMutationId(''); setRequestPreview(null); setPlanRequests((current) => [result.request, ...current.filter((item) => item.id !== result.request.id)]);
-      setNotice('Antrag eingereicht. Ein Projekt-Admin prüft den gespeicherten Entwurf; noch keine Karte und kein Agentenstart.');
+      if (planGeneration.current !== scope) return;
+      const { request } = result;
+      if (!matchesSubmission(request, memberId, mutationId, requestPreview)) throw new Error('Die Antwort gehört zu einem anderen Entwurf.');
+      submissionVersion.current++;
+      setRequestMutationId(''); setRequestPreview(null);
+      setPlanRequests(current => {
+        // A poll can already have lost access or seen a decision while the reply was in flight.
+        if (!current || current.some(item => item.id === request.id && item.status !== 'pending' &&
+          matchesSubmission(item, memberId, mutationId, requestPreview))) return current;
+        return [request, ...current.filter(item => item.id !== request.id)];
+      });
+      setNotice({ id: request.id, mutationId, preview: requestPreview });
     } catch (reason) {
-      if (generation.current !== scope) return;
+      if (planGeneration.current !== scope) return;
       const message = messageOf(reason);
       setRequestError(`${message} ${/changed|stale|409|revision/i.test(message) ? 'Stand neu laden und Antrag erneut prüfen.' : 'Bei unklarer Antwort denselben Antrag erneut senden.'}`);
       if (/changed|stale|409|revision/i.test(message)) { setRequestMutationId(''); setRequestPreview(null); }
-    } finally { if (generation.current === scope) setRequestBusy(false); }
+    } finally { if (planGeneration.current === scope) setRequestBusy(false); }
   }
 
   async function previewPlanRequest() {
     if (!canRequestPlan || !selected || !selectedTargetColumnId || requestBusy || pending || dirtyDraft) return;
-    const scope = generation.current;
+    const scope = planGeneration.current;
     const expectedContext = promotionContextRef.current;
     const nodeId = selected.id;
     const sourceRevision = selected.revision;
@@ -505,16 +551,16 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     try {
       const preview = await window.studio.previewTeamPlanRequest({ workspaceId, projectId,
         nodeId, targetColumnId, existingCardId });
-      if (generation.current !== scope || promotionContextRef.current !== expectedContext) return;
+      if (planGeneration.current !== scope || promotionContextRef.current !== expectedContext) return;
       if (preview.projectId !== projectId || preview.nodeId !== nodeId ||
         preview.targetColumnId !== targetColumnId || preview.sourceRevision !== sourceRevision ||
         preview.cardId !== existingCardId)
         throw new Error('Die Skizze wurde geändert. Bitte neu laden und erneut prüfen.');
       setRequestPreview(preview);
     } catch (reason) {
-      if (generation.current === scope && promotionContextRef.current === expectedContext)
+      if (planGeneration.current === scope && promotionContextRef.current === expectedContext)
         setRequestError(`${messageOf(reason)} Stand neu laden und Vorschau erneut prüfen.`);
-    } finally { if (generation.current === scope) setRequestBusy(false); }
+    } finally { if (planGeneration.current === scope) setRequestBusy(false); }
   }
 
   async function previewPromotion() {
@@ -659,7 +705,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         <button type="button" onClick={() => void refresh()} aria-label="Whiteboard aktualisieren"><RefreshCw size={16} /></button></div></div>
     {error ? <p className="team-wb-error" role="alert">{error}</p> : null}
     {outboxError ? <p className="team-wb-error" role="alert">{outboxError}</p> : null}
-    {notice ? <p className="team-wb-notice" role="status">{notice}</p> : null}
+    {typeof notice === 'string' && notice ? <p className="team-wb-notice" role="status">{notice}</p> : null}
+    {feedback && <RequestFeedback request={feedback} onOpenCard={onOpenCard} />}
     {outboxLoading ? <p className="team-wb-outbox-loading" role="status">Lokale Änderungen werden geprüft…</p> : outbox.length ?
       <section className="team-wb-outbox" aria-label="Ausstehende lokale Whiteboard-Änderungen"><header><h4>Ausstehende Änderungen</h4><p>Diese Entwürfe sind geschützt lokal gespeichert, aber noch nicht vom Host bestätigt. Ein erneuter Versand erfolgt nur nach deinem Klick.</p></header>
         <ul>{outbox.map((item) => <li key={item.mutationId}><div><strong>{outboxSummary(item.operation)}</strong>

@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
-import type { TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../src/shared/team-whiteboard';
+import type { TeamPlanRequest, TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../src/shared/team-whiteboard';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../src/main/team-remote-client';
 
 const fitView = vi.hoisted(() => vi.fn().mockResolvedValue(true));
@@ -51,6 +51,12 @@ afterEach(() => { if (previousApi) Object.defineProperty(window, 'studio', previ
 
 const node = (id: string, planState: 'draft' | 'accepted' = 'draft') => ({ id, projectId: 'p', title: id, description: '', x: 80, y: 70,
   width: null, height: null, shape: 'card' as const, reference: null, createdAt: '', updatedAt: '', revision: 1, planState });
+function submittedRequest(input: { mutationId: string; existingCardId?: string | null }): TeamPlanRequest {
+  return { id: 'r', projectId: 'p', nodeId: 'draft', sourceRevision: 1, requestMutationId: input.mutationId,
+    previewToken: 'request-token', targetColumnId: 'c', existingCardId: input.existingCardId ?? null, title: 'draft', description: '',
+    requesterId: 'owner-member', requesterName: 'Alex', status: 'pending', createdAt: '2026-11-29T00:00:00.000Z',
+    decidedById: null, decidedByName: null, decidedAt: null, reason: null, cardId: null };
+}
 function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1, nodes: [node('draft'), node('accepted', 'accepted')], edges: [] },
   cards: Array<{ id: string; title: string; description: string; columnId: string; archivedAt: string | null }> = []) {
   let listener: ((event: TeamWhiteboardWindowEvent) => void) | null = null;
@@ -68,9 +74,8 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const previewRequest = vi.fn().mockImplementation(async (input: { existingCardId?: string | null }) => ({ ...previewValue(input), previewToken: 'request-token' }));
   const accept = vi.fn().mockResolvedValue({ projectId: 'p', nodeId: 'draft', cardId: '12345678-1234-4234-8234-123456789abc', revision: 2, repeated: false });
   const listRequests = vi.fn().mockResolvedValue([]);
-  const submitRequest = vi.fn().mockResolvedValue({ request: { id: 'r', projectId: 'p', nodeId: 'draft', sourceRevision: 1,
-    targetColumnId: 'c', existingCardId: null, title: 'draft', description: '', requesterId: 'member', requesterName: 'Alex', status: 'pending', createdAt: '2026-11-29T00:00:00.000Z',
-    decidedById: null, decidedByName: null, decidedAt: null, reason: null, cardId: null }, repeated: false });
+  const submitRequest = vi.fn().mockImplementation(async input => ({ request: submittedRequest(input), repeated: false }));
+  const onOpenCard = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamWhiteboard: load, mutateTeamWhiteboard: mutate, setTeamWhiteboardSelection: selection,
     pendingTeamWhiteboardMutations: listOutbox, discardTeamWhiteboardMutation: discardOutbox,
@@ -87,13 +92,13 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member',
     projectMembers?: TeamProjectMember[], projectId = 'p', openNodeId?: string) => { await act(async () => {
     root.render(<TeamSharedWhiteboard workspaceId="w" projectId={projectId} memberId={memberId} board={board} openNodeId={openNodeId}
-      canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} projectMembers={projectMembers} />);
+      canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} projectMembers={projectMembers} onOpenCard={onOpenCard} />);
   }); };
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
   const cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
   return { host, render, emit, cleanup, load, mutate, listOutbox, discardOutbox, selection,
-    preview, previewRequest, accept, listRequests, submitRequest, start };
+    preview, previewRequest, accept, listRequests, submitRequest, onOpenCard, start };
 }
 
 it('shows shared drafts and accepted objects separately, and blocks edits to accepted objects', async () => {
@@ -494,11 +499,133 @@ it('lets a member request admin review without creating a card or starting an ag
   } finally { await view.cleanup(); }
 });
 
+async function submitForReview(view: ReturnType<typeof setup>) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  vi.useFakeTimers();
+  await view.render(true, false, true);
+  await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+  const form = view.host.querySelector<HTMLElement>('[aria-label="Skizze zur Freigabe einreichen"]')!;
+  const target = form.querySelector<HTMLSelectElement>('label:nth-of-type(2) select')!;
+  await act(async () => { target.value = 'c'; target.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => form.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
+  await act(async () => form.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
+  return submittedRequest(view.submitRequest.mock.calls[0]![0]);
+}
+const pollRequests = () => act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+
+it('replaces the submitted notice with the exact rejection and clears it on a fresh proposal', async () => {
+  const view = setup();
+  try {
+    const request = await submitForReview(view);
+    expect(view.listRequests).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'w', projectId: 'p', expectedMemberId: request.requesterId });
+    expect(view.host.textContent).toContain('Antrag eingereicht');
+    const decision = { ...request, status: 'rejected', reason: 'Bitte Umfang eingrenzen.' };
+    view.listRequests.mockResolvedValue([decision]);
+    await pollRequests();
+    expect(view.host.textContent).not.toContain('Antrag eingereicht');
+    expect(view.host.querySelector('.team-wb-request-feedback')?.textContent).toContain('abgelehnt');
+    expect(view.host.textContent).toContain(decision.reason);
+    expect(view.host.querySelector('.team-wb-request-feedback button')).toBeNull();
+    const form = view.host.querySelector<HTMLElement>('[aria-label="Skizze zur Freigabe einreichen"]')!;
+    await act(async () => form.querySelector<HTMLButtonElement>('.team-wb-preview-button')!.click());
+    await act(async () => form.querySelector<HTMLButtonElement>('.team-wb-promotion-preview button')!.click());
+    expect(view.submitRequest.mock.calls[1]![0].mutationId).not.toBe(request.requestMutationId);
+    expect(view.host.textContent).toContain('Antrag eingereicht');
+    expect(view.host.textContent).not.toContain(decision.reason);
+    expect(view.accept).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('shows only a confirmed approval and opens the returned card even after the sketch revision changes', async () => {
+  const view = setup();
+  try {
+    const request = await submitForReview(view);
+    view.listRequests.mockResolvedValue([{ ...request, status: 'approved', cardId: 'result', reason: null }]);
+    await pollRequests();
+    expect(view.host.querySelector('[aria-label="Skizze zur Freigabe einreichen"]')).toBeNull();
+    view.load.mockResolvedValue({ projectId: 'p', revision: 2, nodes: [{ ...node('draft', 'accepted'), revision: 2 }], edges: [] });
+    await pollRequests();
+    const feedback = view.host.querySelector<HTMLElement>('.team-wb-request-feedback')!;
+    expect(feedback.textContent).toContain('freigegeben');
+    expect(view.host.textContent).not.toContain('Antrag eingereicht');
+    expect(view.onOpenCard).not.toHaveBeenCalled();
+    await act(async () => feedback.querySelector('button')!.click());
+    expect(view.onOpenCard).toHaveBeenCalledExactlyOnceWith('result');
+  } finally { await view.cleanup(); }
+});
+
+it('does not infer a decision from missing or unrelated requests for the same sketch', async () => {
+  const view = setup();
+  try {
+    const request = await submitForReview(view);
+    view.listRequests.mockResolvedValue([]);
+    await pollRequests();
+    expect(view.host.querySelector('.team-wb-request-feedback')).toBeNull();
+    const other = [{ id: 'another' }, { requestMutationId: 'earlier' }, { requesterId: 'other' }, { projectId: 'elsewhere' },
+      { nodeId: 'other' }, { sourceRevision: 2 }, { targetColumnId: 'next' }, { existingCardId: 'link' }, { previewToken: 'changed' }];
+    view.listRequests.mockResolvedValue(other.map(change => ({ ...request, ...change, status: 'rejected', reason: 'Unrelated review' })));
+    await pollRequests();
+    expect(view.host.querySelector('.team-wb-request-feedback')).toBeNull();
+    expect(view.host.textContent).not.toContain('Unrelated review');
+  } finally { await view.cleanup(); }
+});
+
+it('recovers the exact uncertain proposal on polling, then hides its decision when access cannot be confirmed', async () => {
+  const view = setup();
+  view.submitRequest.mockRejectedValueOnce(new Error('Network lost'));
+  try {
+    const request = await submitForReview(view);
+    expect(view.host.textContent).toContain('Antrag noch ungeklärt');
+    view.listRequests.mockResolvedValue([{ ...request, status: 'rejected', reason: 'Check the plan' }]);
+    await pollRequests();
+    expect(view.host.textContent).not.toContain('Antrag noch ungeklärt');
+    expect(view.host.textContent).toContain('Check the plan');
+    view.listRequests.mockRejectedValueOnce(new Error('Team access was revoked'));
+    await pollRequests();
+    expect(view.host.textContent).not.toContain('Check the plan');
+    expect(view.host.querySelector('.team-wb-request-feedback')).toBeNull();
+    expect(view.submitRequest).toHaveBeenCalledOnce();
+  } finally { await view.cleanup(); }
+});
+
+it.each(['member', 'project', 'rights'] as const)('drops a late request decision after a %s change', async change => {
+  const view = setup();
+  try {
+    const request = await submitForReview(view);
+    let finish!: (value: TeamPlanRequest[]) => void;
+    view.listRequests.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await pollRequests();
+    await view.render(true, false, change !== 'rights', change === 'member' ? 'other' : request.requesterId,
+      undefined, change === 'project' ? 'elsewhere' : 'p');
+    await act(async () => finish([{ ...request, status: 'rejected', reason: 'Old review' }]));
+    expect(view.host.textContent).not.toContain('Old review');
+    expect(view.host.querySelector('.team-wb-request-feedback')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it.each(['a decision', 'lost access'])('ignores a delayed pending reply after a poll confirms %s', async outcome => {
+  const view = setup();
+  let finish!: (value: { request: TeamPlanRequest; repeated: boolean }) => void;
+  view.submitRequest.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    const request = await submitForReview(view);
+    if (outcome === 'lost access') view.listRequests.mockRejectedValueOnce(new Error('Access revoked'));
+    else view.listRequests.mockResolvedValue([{ ...request, status: 'rejected', reason: 'Please revise' }]);
+    await pollRequests();
+    await act(async () => finish({ request, repeated: false }));
+    if (outcome === 'lost access') expect(view.host.querySelector('.team-wb-request-feedback')).toBeNull();
+    else expect(view.host.textContent).toContain('Please revise');
+    expect(view.host.textContent).not.toContain('Antrag eingereicht');
+  } finally { await view.cleanup(); }
+});
+
 it('shows a sourced existing-card choice and sends its ID only after member confirmation', async () => {
   const cardId = '12345678-1234-4234-8234-123456789abc';
   const view = setup(undefined, [{ id: cardId, title: 'Board source', description: 'Canonical work order',
     columnId: 'c', archivedAt: null }]);
   try {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    vi.useFakeTimers();
     await view.render(true, false, true);
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
     const section = view.host.querySelector<HTMLElement>('[aria-label="Skizze zur Freigabe einreichen"]')!;
@@ -516,6 +643,15 @@ it('shows a sourced existing-card choice and sends its ID only after member conf
     expect(view.submitRequest).toHaveBeenCalledWith(expect.objectContaining({
       existingCardId: cardId, targetColumnId: 'c', previewToken: 'request-token' }));
     expect(view.accept).not.toHaveBeenCalled();
+    expect(view.host.textContent).toContain('Verknüpfung beantragt');
+    const request = submittedRequest(view.submitRequest.mock.calls[0]![0]);
+    view.listRequests.mockResolvedValue([{ ...request, status: 'approved', cardId: 'other' }]);
+    await pollRequests();
+    expect(view.host.querySelector('.team-wb-request-feedback button')).toBeNull();
+    view.listRequests.mockResolvedValue([{ ...request, status: 'approved', cardId }]);
+    await pollRequests();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-request-feedback button')!.click());
+    expect(view.onOpenCard).toHaveBeenCalledExactlyOnceWith(cardId);
   } finally { await view.cleanup(); }
 });
 

@@ -26,6 +26,9 @@
 .team-wb-error, .team-wb-notice, .team-wb-unsaved { margin: 0 0 8px; padding: 8px 10px; font-size: 13px; border-radius: 6px; }
 .team-wb-error { color: var(--danger, #963e38); background: var(--danger-bg, #fff2ef); }
 .team-wb-notice { color: var(--positive, #42644b); background: transparent; padding: 0; }
+.team-wb-request-feedback { color: var(--text); line-height: 1.5; }
+.team-wb-request-feedback bdi { display: block; max-height: 6em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.team-wb-request-feedback button { display: block; padding-inline: 0; min-height: 32px; text-decoration: underline; text-underline-offset: 3px; }
 .team-wb-unsaved { flex-wrap: wrap; background: var(--warning-bg, #fff8ed); color: var(--warning, #75501e); }
 .team-wb-outbox-loading { margin: 0 0 9px; color: var(--muted, #74747d); font-size: 12px; }
 .team-wb-outbox { margin: 0 0 12px; padding: 12px 0; border-top: 1px solid var(--border, #dedcd6); border-bottom: 1px solid var(--border, #dedcd6); }
@@ -156,7 +159,7 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
 .team-plan-bundle-preview p { margin: 2px 0; overflow-wrap: anywhere; }
 .team-plan-bundle-preview button { justify-self: start; background: #353342; border-color: #353342; color: #fff; }
 .team-shared-whiteboard button:focus-visible, .team-shared-whiteboard input:focus-visible, .team-shared-whiteboard select:focus-visible, .team-shared-whiteboard textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-@media (pointer: coarse) { .team-wb-actions button, .team-wb-unsaved button, .team-wb-status button, .team-wb-promotion button, .team-wb-promotion select, .team-wb-outbox-actions button { min-height: 44px; } }
+@media (pointer: coarse) { .team-wb-actions button, .team-wb-unsaved button, .team-wb-status button, .team-wb-request-feedback button, .team-wb-promotion button, .team-wb-promotion select, .team-wb-outbox-actions button { min-height: 44px; } }
 @media (pointer: coarse) { .team-plan-bundle-composer button { min-height: 44px; } }
 
 .team-wb-tool-icon { display: inline-block; flex: none; width: 16px; height: 13px; border: 1.5px solid currentColor; border-radius: 2px; color: var(--muted); }
