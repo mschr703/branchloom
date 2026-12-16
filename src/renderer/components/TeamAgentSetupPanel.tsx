@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamAgentScope, TeamAgentSetup } from '../../shared/team-agent-setup';
 import { reviewBaseMessage } from '../review-base-message';
+import { ChangelogRevision } from './ChangelogInspector';
 import './team-agent-setup.css';
 
 const updateRequired = 'Bitte den Teamserver aktualisieren.';
@@ -19,6 +20,7 @@ interface Props extends TeamAgentScope {
   compact?: boolean;
   disabled?: boolean;
   onCheckoutChange?: (path: string | null) => void;
+  onOpenTeam?: () => void;
   onGrantsAvailable?: (available: boolean) => void;
 }
 
@@ -38,7 +40,7 @@ function folderName(path: string) {
   return <strong title={path}>{path.split(/[\\/]/).at(-1) || path}</strong>;
 }
 
-function checkoutStatus(setup: Checkout, manage: boolean, step: Step) {
+function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: boolean) {
   if (step === 'local' && setup.kind === 'commit') return <>
     Auf diesem Gerät mit <code>{setup.commit?.slice(0, 12)}</code> weiterarbeiten?
     {' '}Branchloom verwendet die vorbereitete Kopie oder den Commit aus deinem lokalen Git in einer eigenen Arbeitskopie.
@@ -54,16 +56,16 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step) {
     : 'Bitte den Team-Owner, den gemeinsamen Projektstand einzurichten.';
   if (setup.kind === 'legacy') return setup.checkoutPath ? <>Lokaler Ordner · {folderName(setup.checkoutPath)}</>
     : 'Wähle deine lokale Kopie des Git-Projekts.';
-  const base = setup.kind === 'empty' ? 'Leerer Start' : <>{setup.kind === 'host' ? 'Host' : 'Commit'}{' '}
-    <code title={setup.commit ?? undefined}>{setup.commit?.slice(0, 10)}</code></>;
+  const prefix = compact && <>{setup.kind === 'host' ? 'Host' : 'Commit'}{' '}
+    <code title={setup.commit ?? undefined}>{setup.commit?.slice(0, 10)}</code> · </>;
   if (setup.ready && setup.checkoutPath) {
     if (setup.kind === 'empty') return <span title={setup.checkoutPath}>Arbeitskopie auf diesem Gerät bereit</span>;
-    return <>{base} · Arbeitskopie bereit in {folderName(setup.checkoutPath)}</>;
+    return <>{prefix}Arbeitskopie bereit in {folderName(setup.checkoutPath)}</>;
   }
   if (setup.kind === 'empty') return 'Leerer Start · Du brauchst eine Arbeitskopie auf diesem Gerät.';
   if (setup.kind === 'commit' && setup.checkoutPath && setup.localCommit && setup.localCommit !== setup.commit)
-    return <>{base} · Auf diesem Gerät steht die Umstellung noch aus.</>;
-  return <>{base} · {setup.checkoutPath ? 'Dein Ordner passt nicht zum Projektstand.' : 'Wähle einen Git-Ordner mit diesem Stand.'}</>;
+    return <>{prefix}Auf diesem Gerät steht die Umstellung noch aus.</>;
+  return <>{prefix}{setup.checkoutPath ? 'Dein Ordner passt nicht zum Projektstand.' : 'Wähle den Stammordner deiner Git-Arbeitskopie mit diesem Commit.'}</>;
 }
 
 export function TeamAgentSetupPanel(props: Props) {
@@ -71,8 +73,9 @@ export function TeamAgentSetupPanel(props: Props) {
   return <ProjectSetup key={`${props.workspaceId}:${props.projectId}:${props.memberId ?? ''}`} {...props} />;
 }
 
-function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner, disabled, onCheckoutChange, onGrantsAvailable }: Props) {
+function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner, disabled, onCheckoutChange, onOpenTeam, onGrantsAvailable }: Props) {
   const scope = { workspaceId, projectId };
+  const localScope = memberId ? { ...scope, expectedMemberId: memberId } : scope;
   const [setup, setSetup] = useState<Checkout | null>(null);
   const [step, setStep] = useState<Step>('overview');
   const [busy, setBusy] = useState('');
@@ -144,7 +147,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
 
   function chooseLocal() {
     void run('Ordner wird geprüft…', async () => {
-      if (setup?.kind !== 'legacy') return window.studio.chooseTeamAgentFolder(scope);
+      if (setup?.kind !== 'legacy') return window.studio.chooseTeamAgentFolder(localScope);
       const checkoutPath = await window.studio.chooseTeamMemberCheckout(scope);
       return checkoutPath ? { kind: 'legacy', checkoutPath } : null;
     });
@@ -161,6 +164,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
 
   const confirming = manage && (step === 'empty' || step === 'commit');
   function actions() {
+    if (setup?.kind === 'unset' && !manage && onOpenTeam)
+      return <button type="button" className="secondary-button" disabled={locked} onClick={onOpenTeam}>Team öffnen</button>;
     if (error || (setup?.kind === 'unset' && !manage)) {
       return <button type="button" className="secondary-button" disabled={locked}
         onClick={() => setRefresh((value) => value + 1)}>{error ? 'Erneut prüfen' : 'Aktualisieren'}</button>;
@@ -202,7 +207,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
         <button type="button" className="secondary-button team-setup-local" disabled={locked}
           onClick={() => setStep('local')}>Neuen Stand verwenden …</button>}
       {setup.kind === 'empty' && !path && <button type="button" className="secondary-button" disabled={locked}
-        onClick={() => void run('Arbeitskopie wird angelegt…', () => window.studio.prepareTeamAgentCheckout(scope))}>
+        onClick={() => void run('Arbeitskopie wird angelegt…', () => window.studio.prepareTeamAgentCheckout(localScope))}>
         Arbeitskopie anlegen</button>}
       {setup.kind !== 'empty' && <button type="button" className={path ? 'text-button' : 'secondary-button'} disabled={locked}
         onClick={chooseLocal}>Ordner wählen</button>}
@@ -215,9 +220,18 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     <div className="team-agent-summary">
       {!compact && <h3>Gemeinsamer Projektstand</h3>}
       {error ? <p className="inline-error" role="alert">{error}</p> :
-        <p role="status">{busy || (setup ? checkoutStatus(setup, manage, step) : 'Projektstand wird geprüft…')}</p>}
+        <p role="status">{busy || (setup ? checkoutStatus(setup, manage, step, compact) : 'Projektstand wird geprüft…')}</p>}
+      {!compact && !busy && step === 'overview' && (setup?.kind === 'commit' || setup?.kind === 'host') && setup.commit && <>
+        <div className="team-agent-commit">
+          {setup.kind === 'host' ? 'Host-Commit' : 'Team-Commit'}
+          <ChangelogRevision key={setup.commit} hash={setup.commit} />
+        </div>
+        {!setup.checkoutPath && <p>Die Einladung enthält keinen Git-Zugang. Frag dein Team nach der Repository-Adresse
+          und den Zugriffsrechten. Klone das Projekt auf dieses Gerät und wechsle zum angegebenen Commit.</p>}
+      </>}
       {confirming && setup?.kind !== 'unset' && <p>Damit ersetzt du den bisherigen Projektstand für das ganze Team.</p>}
-      {canGrant && !confirming && step !== 'local' && <p>Jedes Mitglied gibt den Agentenstart auf seinem Gerät selbst frei.</p>}
+      {canGrant && !confirming && step !== 'local' && <p>Als Team-Owner gibst du „Agentenstart“ in der Mitgliederliste frei.
+        Die eingeladene Person startet ihren Agenten selbst auf ihrem Gerät.</p>}
     </div>
     <div className="team-agent-options">{actions()}</div>
   </section>;

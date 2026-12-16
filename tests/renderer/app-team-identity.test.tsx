@@ -4,7 +4,9 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
 
-vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({ RemoteTeamBoardView: () => null }));
+vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({
+  RemoteTeamBoardView: ({ projectId }: { projectId: string }) => <input data-board={projectId} />,
+}));
 
 const origin = 'https://teams.example.test';
 const own = { workspaceId: 'ws', memberId: 'me', coordinatorUrl: origin + '/cloud' };
@@ -30,6 +32,7 @@ async function setup(connections = [own], local = false, distribution: string | 
     snapshot: () => new Promise(() => {}),
     cloudAccountOrigin: async (scope?: 'distribution') => scope === 'distribution' ? distribution : origin,
     teamConnections: async () => connections,
+    ownedTeamWorkspaces: async () => [],
     teamWorkspace: vi.fn(async (workspaceId: string) => ({
       member: { workspaceId, id: 'me', revokedAt: null },
       projects: [{ id: 'project', name: 'Plan' }],
@@ -57,6 +60,55 @@ it('identifies the configured Cloud welcome screen without inventing a profile',
 it('keeps the standard welcome screen local when the app can accept cloud invitations', async () => {
   const { host } = await setup([], false, null);
   expect(host.querySelector('.brand-cloud, .topbar-profile')).toBeNull();
+});
+
+it('asks for a project after sign-in, opens the second project and clears a revoked selection without jumping to the first', async () => {
+  const connections: typeof own[] = [];
+  const { host, api } = await setup(connections, false, null);
+  const projects = [{ id: 'alpha', name: 'Atlas' }, { id: 'beta', name: 'Birke' }];
+  api.connectCloudAccount.mockImplementation(async () => { connections.push(own); return own; });
+  api.teamWorkspace.mockImplementation(async workspaceId => ({
+    member: { workspaceId, id: 'me', revokedAt: null }, projects: [...projects],
+  }));
+  const click = async (selector: string) => {
+    const button = document.querySelector<HTMLButtonElement>(selector);
+    expect(button?.disabled, selector).toBe(false);
+    await act(async () => button!.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+  };
+  await click('.first-run-actions .secondary-button');
+  await click('button[aria-label="Mit Konto anmelden"]');
+  for (const [name, value] of [['username', 'demo_user'], ['password', crypto.randomUUID()]] as const) {
+    const field = host.querySelector<HTMLInputElement>(`.team-workspace-code-join [name="${name}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  await click('.team-workspace-code-join button[type="submit"]');
+  expect(api.connectCloudAccount).toHaveBeenCalledTimes(1);
+  expect(api.teamWorkspace).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('.empty-intro h2')?.textContent).toBe('Freigegebene Projekte');
+  expect(host.querySelector('[data-board], .topbar-profile')).toBeNull();
+  await click('.project-switcher-trigger');
+  await click('.project-switcher-project[data-project-id="beta"] button');
+  const draft = host.querySelector<HTMLInputElement>('[data-board="beta"]')!;
+  draft.value = 'Entwurf';
+  expect(host.querySelector('.topbar-title')?.textContent).toContain('Birke');
+  expect(api.teamMemberProfile).toHaveBeenCalledWith({ workspaceId: 'ws', projectId: 'beta', memberId: 'me', expectedMemberId: 'me' });
+  api.teamWorkspace.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.querySelector('[data-board="beta"]')).toBe(draft);
+  expect(draft.value).toBe('Entwurf');
+  projects.pop();
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.querySelector('[data-board], .topbar-profile')).toBeNull();
+  expect(host.textContent).not.toContain('Birke');
+  expect(host.querySelector('.empty-intro h2')?.textContent).toBe('Freigegebene Projekte');
+  await click('.project-switcher-trigger');
+  expect(document.querySelector('.project-switcher-panel')?.textContent).not.toContain('Birke');
+  await click('.project-switcher-project[data-project-id="alpha"] button');
+  expect(host.querySelector('[data-board="alpha"]')).not.toBeNull();
 });
 
 it('opens an empty form from an application link and preserves a draft on repeated activation', async () => {
@@ -112,6 +164,17 @@ it('only labels the matching service and removes the profile when the saved memb
   connections[0]!.memberId = 'other';
   await act(async () => host.querySelector<HTMLButtonElement>('.topbar button[title="Aktualisieren"]')!.click());
   expect(host.querySelector('.brand-cloud, .topbar-profile')).toBeNull();
+});
+
+it('drops the previous member’s project when the account changes during a network outage', async () => {
+  const connections = [{ ...own }];
+  const { api, host } = await setup(connections);
+  expect(host.querySelector('[data-board="project"]')).not.toBeNull();
+  connections[0] = { ...own, memberId: 'other' };
+  api.teamWorkspace.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.querySelector('[data-board], .topbar-profile')).toBeNull();
+  expect(host.querySelector('.topbar-title')?.textContent ?? '').not.toContain('Plan');
 });
 
 it('offers a team profile on other coordinators without labelling them as Cloud', async () => {

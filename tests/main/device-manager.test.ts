@@ -381,6 +381,13 @@ const cancellations: Array<[string, (f: Fixture) => void, number, string]> = [
   ['selected profile edit', f => service.cancelReviewer(f.agent.id), 0, errors.changed],
   ['credential rotation', f => { f.connection.credential = 'a'.repeat(43); }, 2_000, errors.changed],
   ['lost connection', f => { f.connections.get.mockResolvedValueOnce(null); }, 2_000, errors.changed],
+  ['remote signout', f => { f.remote.workspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.')); }, 6_000, errors.denied],
+  ['remote ownership loss', f => { f.workspace.member.role = 'admin'; }, 6_000, errors.denied],
+  ['remote project removal', f => { f.workspace.projects = []; }, 6_000, errors.denied],
+  ['remote start permission loss', f => { f.workspace.projects[0]!.canStartAgent = false; }, 6_000, errors.denied],
+  ['remote access check unavailable twice', f => {
+    f.remote.workspace.mockRejectedValueOnce(new Error('timeout')).mockRejectedValueOnce(new Error('offline'));
+  }, 12_000, errors.unavailable],
   ['service timeout', () => {}, 95_000, errors.timeout],
 ];
 it.each(cancellations)('aborts on %s, holds the lock through cleanup and counts one attempt', async (_label, cancel, ms, error) => {
@@ -409,9 +416,64 @@ it.each(cancellations)('aborts on %s, holds the lock through cleanup and counts 
   await expect(service.start(input)).rejects.toThrow(errors.busy);
   finish();
   await expect(outcome).rejects.toThrow(error);
-  await expect(service.settings(f.scope)).resolves.toMatchObject({ attempts: 1 });
+  expect(store.db.prepare('SELECT count(*) FROM device_manager_attempts').pluck().get()).toBe(1);
+  await expect(service.start(input)).rejects.toThrow(errors.changed);
   expect(vi.getTimerCount()).toBe(0);
   expect(f.run).toHaveBeenCalledTimes(1);
+});
+
+it('allows a single missed membership check, never reloading card data until the mandatory final check', async () => {
+  const { enable, approval, run, remote, scope } = fixture();
+  await enable();
+  const input = await approval();
+  vi.useFakeTimers();
+  let finish!: () => void;
+  run.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(result); }));
+  const response = service.start(input);
+  await vi.advanceTimersByTimeAsync(0);
+  const { signal } = run.mock.calls[0]![0];
+  for (const method of Object.values(remote)) method.mockClear();
+  remote.workspace.mockRejectedValueOnce(new Error('temporary outage'));
+  await vi.advanceTimersByTimeAsync(12_000);
+  remote.workspace.mockRejectedValueOnce(new Error('another temporary outage'));
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(signal.aborted).toBe(false);
+  expect(remote.workspace).toHaveBeenCalledTimes(3);
+  expect(remote.workspace).toHaveBeenLastCalledWith(scope.workspaceId);
+  expect(remote.board).not.toHaveBeenCalled();
+  expect(remote.projectMembers).not.toHaveBeenCalled();
+  expect(remote.teamManagerSettings).not.toHaveBeenCalled();
+  expect(remote.teamManagerCoordination).not.toHaveBeenCalled();
+  finish();
+  await expect(response).resolves.toMatchObject({ answer, attempts: 1 });
+  expect(remote.workspace).toHaveBeenCalledTimes(4);
+  expect(remote.board).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps checking the local session while one remote grant check is pending and discards late failures', async () => {
+  const { enable, approval, run, remote, connection } = fixture();
+  await enable();
+  const input = await approval();
+  vi.useFakeTimers();
+  run.mockImplementationOnce(({ signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error(errors.cancelled)), { once: true });
+  }));
+  const response = expect(service.start(input)).rejects.toThrow(errors.changed);
+  await vi.advanceTimersByTimeAsync(0);
+  let deny!: () => void;
+  remote.workspace.mockClear().mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    deny = () => reject(new Error('Team access was revoked or is unavailable.'));
+  }));
+  await vi.advanceTimersByTimeAsync(18_000);
+  expect(remote.workspace).toHaveBeenCalledTimes(1);
+  connection.credential = 'b'.repeat(43);
+  await vi.advanceTimersByTimeAsync(2_000);
+  await response;
+  deny();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
+  await expect(service.start(await approval())).resolves.toMatchObject({ answer, attempts: 2 });
 });
 
 it('reports an unconfirmed stop distinctly and never retries a process', async () => {

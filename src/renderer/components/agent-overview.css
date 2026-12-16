@@ -109,6 +109,9 @@
 .shared-agent-controls { flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 16px; }
 .shared-agent-controls label { display: grid; gap: 6px; min-width: 0; flex: 0 1 420px; font-size: 13px; }
 .shared-agent-controls select { min-width: 0; width: 100%; min-height: 40px; }
+.shared-agent-next { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-block: 16px; }
+.shared-agent-next p { flex: 0 1 60ch; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.shared-agent-next button { display: inline-flex; gap: 8px; align-items: center; min-height: 36px; }
 .shared-agent-scope ul { padding-left: 20px; }
 .shared-agent-scope li { margin-block: 4px; overflow-wrap: anywhere; }
 @container agent-overview (max-width: 740px) {
@@ -127,6 +130,7 @@
   .agent-profile-actions { flex-direction: row; flex-wrap: wrap; align-items: center; }
   .agent-overview .team-manager-settings > summary small { flex-basis: 100%; order: 2; }
   .agent-overview .text-button, .agent-overview .team-manager-edit, .agent-overview .primary-button { min-height: 44px; }
+  .shared-agent-next button, .agent-overview .team-agent-options button { min-height: 44px; }
   .agent-deployments > div { grid-template-columns: 88px minmax(0, 1fr); }
 }
 

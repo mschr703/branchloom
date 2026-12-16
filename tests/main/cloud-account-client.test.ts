@@ -255,6 +255,148 @@ it('uses only an explicit return action to request a new membership, and validat
   await expect(client.capacity(workspaceId)).rejects.toThrow('CLOUD_UNAVAILABLE');
 });
 
+async function projectOwner() {
+  const f = fixture();
+  f.issued.member.role = 'owner';
+  const { workspaceId, memberId } = await f.client.connect(f.identity);
+  f.request.mockClear();
+  const scope = { workspaceId, expectedMemberId: memberId };
+  const editor = { memberId: randomUUID(), displayName: 'Editor', role: 'editor' };
+  const viewer = { memberId: randomUUID(), displayName: 'Reader', role: 'viewer' };
+  const first = { id: randomUUID(), name: 'Documentation', primary: true, access: [] };
+  const second = { id: randomUUID(), name: 'Website', primary: false, access: [
+    { memberId: editor.memberId, access: 'read' }, { memberId: viewer.memberId, access: 'none' },
+  ] };
+  const directory = { workspaceId, memberId, limit: 12, members: [editor, viewer], projects: [first, second] };
+  const change = { ...scope, projectId: second.id, memberId: editor.memberId,
+    access: 'edit' as const, expectedAccess: 'read' as const };
+  return { ...f, scope, editor, viewer, first, second, directory, change };
+}
+
+it('advertises project management only for an owner with explicit support and returns only directory fields', async () => {
+  const { client, request, scope, directory, issued, first, second } = await projectOwner();
+  const capacity = { seats: 8, used: 4, endsAt: issued.expiresAt };
+  for (const projectManagement of [undefined, false, 1, 'true', true]) {
+    request.mockResolvedValueOnce(Response.json({ ...capacity, projectManagement }));
+    expect(await client.capacity(scope.workspaceId)).toEqual(projectManagement === true
+      ? { ...capacity, projectManagement: true } : capacity);
+  }
+  request.mockResolvedValueOnce(Response.json({ ...directory, credential: secret(),
+    members: directory.members.map(member => ({ ...member, hidden: true })),
+    projects: [first, { ...second, path: 'unused', access: second.access.map(row => ({ ...row, hidden: true })) }] }));
+  expect(await client.teamProjectDirectory(scope)).toEqual(directory);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/projects', expect.objectContaining({
+    method: 'GET', redirect: 'error', credentials: 'omit',
+    headers: expect.objectContaining({ Authorization: 'Bearer ' + issued.credential }),
+  }));
+  expect(request.mock.lastCall?.[1]).not.toHaveProperty('body');
+});
+
+it('rejects mismatched project directories and incomplete or ambiguous access lists', async () => {
+  const { client, request, scope, directory, editor, first, second, issued } = await projectOwner();
+  for (const patch of [
+    { workspaceId: randomUUID() }, { memberId: randomUUID() }, { limit: 1 }, { limit: 4.5 }, { projects: [] },
+    { members: [editor, editor] }, { members: [{ ...editor, memberId: directory.memberId }], projects: [first] },
+    { members: [{ ...editor, role: 'owner' }], projects: [first] },
+    { members: [{ ...editor, displayName: issued.credential }], projects: [first] },
+    { projects: [second] }, { projects: [first, { ...first, id: randomUUID() }] },
+    { projects: [first, { ...second, id: first.id }] }, { projects: [{ ...first, access: second.access }] },
+    { projects: [first, { ...second, name: 'a\u202eb' }] },
+    ...[[second.access[0]], [second.access[0], second.access[0]],
+      [{ memberId: randomUUID(), access: 'read' }, second.access[1]],
+      [{ memberId: editor.memberId, access: 'admin' }, second.access[1]]]
+      .map(access => ({ projects: [first, { ...second, access }] })),
+  ]) {
+    request.mockResolvedValueOnce(Response.json({ ...directory, ...patch }));
+    await expect(client.teamProjectDirectory(scope)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  }
+});
+
+it('allows a larger bounded response only for a project directory', async () => {
+  const { client, request, scope, directory, second } = await projectOwner();
+  function padded(value: object, bytes: number) {
+    const row = { ...value, padding: '' };
+    row.padding = 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(row)));
+    return Response.json(row);
+  }
+  request.mockResolvedValueOnce(padded(directory, 256 * 1024));
+  expect(await client.teamProjectDirectory(scope)).toEqual(directory);
+  request.mockResolvedValueOnce(padded(directory, 256 * 1024 + 1));
+  await expect(client.teamProjectDirectory(scope)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  request.mockResolvedValueOnce(padded(second, 16_385));
+  await expect(client.createManagedTeamProject({ ...scope, name: second.name, requestId: randomUUID() }))
+    .rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+});
+
+it('sends only project mutation fields to the configured site and verifies the exact receipts', async () => {
+  const { client, request, scope, change, second } = await projectOwner();
+  const input = { ...scope, requestId: randomUUID(), name: '  Website  ', extra: 'ignored' };
+  const created = { id: second.id, name: second.name };
+  request.mockResolvedValueOnce(Response.json({ ...created, credential: secret() }, { status: 201 }));
+  expect(await client.createManagedTeamProject(input)).toEqual(created);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/projects', expect.objectContaining({
+    method: 'POST', redirect: 'error', credentials: 'omit',
+    body: JSON.stringify({ name: second.name, requestId: input.requestId }),
+  }));
+  const receipt = { projectId: change.projectId, memberId: change.memberId, access: change.access };
+  request.mockResolvedValueOnce(Response.json({ ...receipt, extra: true }));
+  expect(await client.changeManagedProjectAccess(change)).toEqual(receipt);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/projects/' + second.id + '/members/' + change.memberId + '/access',
+    expect.objectContaining({ method: 'POST', redirect: 'error', credentials: 'omit',
+      body: JSON.stringify({ access: 'edit', expectedAccess: 'read' }) }));
+  request.mockResolvedValueOnce(Response.json({ ...created, name: 'Different' }));
+  await expect(client.createManagedTeamProject(input)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  for (const patch of [{ projectId: randomUUID() }, { memberId: randomUUID() }, { access: 'none' }]) {
+    request.mockResolvedValueOnce(Response.json({ ...receipt, ...patch }));
+    await expect(client.changeManagedProjectAccess(change)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  }
+  request.mockResolvedValueOnce(Response.json({}, { status: 409 }));
+  await expect(client.changeManagedProjectAccess(change)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+  request.mockResolvedValueOnce(Response.json({}, { status: 409 }));
+  await expect(client.createManagedTeamProject(input)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+});
+
+it('checks project inputs and the saved owner before sending requests', async () => {
+  const { client, request, scope, change, store, issued } = await projectOwner();
+  const input = { ...scope, name: 'Notes', requestId: randomUUID() };
+  for (const name of ['', '  ', 'a'.repeat(81), 'a\nb', 'a\u2067b', 'a\u061cb', 'a\ud800b'])
+    await expect(client.createManagedTeamProject({ ...input, name })).rejects.toThrow(/^CLOUD_INVALID$/);
+  await expect(client.createManagedTeamProject({ ...input, requestId: 'invalid' })).rejects.toThrow(/^CLOUD_INVALID$/);
+  for (const patch of [{ projectId: '../other' }, { memberId: 'invalid' }, { memberId: scope.expectedMemberId },
+    { access: 'admin' }, { expectedAccess: null }]) {
+    await expect(client.changeManagedProjectAccess({ ...change, ...patch } as typeof change)).rejects.toThrow(/^CLOUD_INVALID$/);
+  }
+  const owner = (await store.get())!;
+  await expect(client.teamProjectDirectory({ ...scope, expectedMemberId: randomUUID() })).rejects.toThrow(/^CLOUD_CONFLICT$/);
+  await store.save({ ...owner, coordinatorUrl: 'https://other.example.org/cloud' });
+  await expect(client.createManagedTeamProject(input)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+  await store.save({ ...owner, role: 'admin' });
+  await expect(client.teamProjectDirectory(scope)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+  await expect(client.createManagedTeamProject(input)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+  await expect(client.changeManagedProjectAccess(change)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+  expect(request).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(Response.json({ seats: 4, used: 2, endsAt: issued.expiresAt, projectManagement: true }));
+  expect(await client.capacity(scope.workspaceId)).not.toHaveProperty('projectManagement');
+});
+
+it('discards late project responses after an owner, role or credential change', async () => {
+  const { client, request, scope, directory, change, second, store } = await projectOwner();
+  const owner = (await store.get())!;
+  const late = (patch: Partial<TeamConnectionSecret>, response: object) => request.mockImplementationOnce(async () => {
+    await store.save({ ...owner, ...patch });
+    return Response.json(response);
+  });
+  late({ credential: secret() }, directory);
+  await expect(client.teamProjectDirectory(scope)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+  await store.save(owner);
+  late({ role: 'admin' }, second);
+  await expect(client.createManagedTeamProject({ ...scope, name: second.name, requestId: randomUUID() }))
+    .rejects.toThrow(/^CLOUD_CONFLICT$/);
+  await store.save(owner);
+  late({ memberId: randomUUID() }, change);
+  await expect(client.changeManagedProjectAccess(change)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+});
+
 it('requires a valid different password, forwards only those two fields and retains the current local session', async () => {
   const { client, store, request, identity } = fixture();
   const { workspaceId } = await client.connect(identity);

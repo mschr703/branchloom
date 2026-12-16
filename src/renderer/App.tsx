@@ -139,8 +139,13 @@ export function App() {
   const [teamEpoch, setTeamEpoch] = useState(0);
   const teamProjects = useTeamProjects(teamEpoch);
   const activeTeamProject = remoteBoard && teamProjects.projects.find(item => item.workspaceId === remoteBoard.workspaceId &&
-    item.projectId === remoteBoard.projectId);
-  const remoteMemberId = activeTeamProject?.expectedMemberId ?? remoteBoard?.expectedMemberId;
+    item.projectId === remoteBoard.projectId && (!remoteBoard.expectedMemberId || item.expectedMemberId === remoteBoard.expectedMemberId));
+  const remoteMemberId = remoteBoard?.expectedMemberId ?? activeTeamProject?.expectedMemberId;
+  const accessLost = Boolean(remoteBoard?.projectId && !activeTeamProject && (
+    teamProjects.checked.has(remoteBoard.workspaceId) ||
+    teamProjects.connections.some(row => row.workspaceId === remoteBoard.workspaceId &&
+      remoteMemberId && row.memberId !== remoteMemberId) || (!teamProjects.loading && !teamProjects.unavailable &&
+      !teamProjects.connections.some(row => row.workspaceId === remoteBoard.workspaceId && row.memberId === remoteMemberId))));
   useLayoutEffect(() => {
     setPrivateManager(false); setChatDockOpen(false); setChatScope('private'); setChatCard(null); setManagerFocus(0);
   }, [projectId, remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId]);
@@ -154,8 +159,10 @@ export function App() {
   const distributionOrigin = useCloudOrigin(!selectedProject, 'distribution');
   const connection = teamProjects.connections.find(row => row.workspaceId === selectedWorkspace &&
     (!remoteBoard || row.memberId === activeTeamProject?.expectedMemberId));
-  const showCloud = !selectedProject ? distributionOrigin : remoteBoard && cloudOrigin && connection?.coordinatorUrl === cloudOrigin + '/cloud';
+  const showCloud = !selectedProject ? !teamProjects.unavailable && distributionOrigin
+    : remoteBoard && cloudOrigin && connection?.coordinatorUrl === cloudOrigin + '/cloud';
   const teamRequest = useRef(0);
+  const joining = useRef<{ workspaceId: string; token: number } | null>(null);
   const navigationProjectId = selectedProject ?? null;
   const navigationWorkspaceId = selectedWorkspace ?? null;
   const navigationPresence = useVisibleTeamPresence(navigationWorkspaceId, navigationProjectId, teamEpoch);
@@ -221,7 +228,7 @@ export function App() {
     setRemoteBoard(null); setProjectId(id); setCalendarTasks(false);
   }
 
-  function chooseSharedProject(target: SharedProjectTarget, destination: View = 'board') {
+  function chooseSharedProject(target: SharedProjectTarget | null, destination: View = 'board') {
     if (!canLeaveCurrentView()) return;
     teamRequest.current++;
     setPendingGlobalItem(null); setTeamReviewFocus(null); setTeamFocusDiscussion(null);
@@ -231,31 +238,52 @@ export function App() {
     return true;
   }
 
-  const sharedSwitcher = { sharedProjects: teamProjects.projects, activeShared: remoteBoard,
+  const sharedSwitcher = { sharedProjects: teamProjects.projects, activeShared: accessLost ? null : activeTeamProject ?? remoteBoard,
+    onRefreshShared: teamProjects.refresh,
     onSelectShared: (target: SharedProjectTarget) => chooseSharedProject(target), unavailableTeams: teamProjects.unavailable,
     loadingTeams: teamProjects.loading };
 
-  async function connectedToTeam(workspaceId: string, linkedProject?: string) {
+  function connectedToTeam(workspaceId: string, linkedProject?: string) {
+    joining.current = linkedProject ? null : { workspaceId, token: ++teamRequest.current };
     setTeamEpoch((value) => value + 1);
     if (linkedProject) {
       setTeamLink({ workspaceId, projectId: linkedProject });
       void refresh().catch((reason) => setError(messageOf(reason)));
-      return;
     }
-    const token = ++teamRequest.current;
-    try {
-      const joined = await window.studio.teamWorkspace(workspaceId);
-      if (teamRequest.current !== token || currentView.current !== 'team') return;
-      const first = joined.projects[0];
-      chooseSharedProject({ workspaceId, expectedMemberId: joined.member?.id, projectId: first?.id ?? '', projectName: first?.name ?? joined.workspaceName ?? 'Team' }, 'team');
-    } catch (reason) { if (teamRequest.current === token) setError(messageOf(reason)); }
   }
 
-  // A member-only installation opens the same project picker and board as a local installation.
+  // Login returns a workspace, not a project. Reuse the picker's verified response for that membership.
   useEffect(() => {
-    if (!loading && !projectId && !projects.length && !remoteBoard && view === 'board' &&
-      !teamProjects.loading && teamProjects.projects.length === 1) setRemoteBoard(teamProjects.projects[0]!);
-  }, [loading, projectId, projects.length, remoteBoard, view, teamProjects]);
+    const request = joining.current;
+    if (!request || (teamProjects.loading && !teamProjects.checked.has(request.workspaceId))) return;
+    joining.current = null;
+    if (request.token !== teamRequest.current || currentView.current !== 'team') return;
+    const { workspaceId } = request;
+    const team = teamProjects.checked.get(workspaceId);
+    if (!team) { setError('Das Team ist nicht verfügbar. Bitte den Projektzugang prüfen.'); return; }
+    const options = teamProjects.projects.filter(item => item.workspaceId === workspaceId);
+    if (options.length > 1) chooseSharedProject(null);
+    else chooseSharedProject(options[0] ?? { workspaceId, expectedMemberId: team.memberId,
+      projectId: '', projectName: team.workspaceName ?? 'Team' }, 'team');
+  }, [teamProjects.checked, teamProjects.loading]);
+
+  useLayoutEffect(() => {
+    if (!accessLost || joining.current) return;
+    if (chooseSharedProject(null)) setNotice('Dieses Projekt ist nicht mehr für dich freigegeben.');
+    else {
+      // Respect the current editor's leave guard. Keep its identity pinned and remove the old label.
+      setRemoteBoard(current => current && { ...current, projectName: 'Projekt nicht verfügbar', workspaceName: undefined });
+    }
+  }, [accessLost]);
+
+  // Only the initial load may auto-open a sole project. A later revocation must not switch projects.
+  const firstProjectLoad = useRef(true);
+  useEffect(() => {
+    if (!firstProjectLoad.current || loading || teamProjects.loading) return;
+    firstProjectLoad.current = false;
+    if (!teamEpoch && !projectId && !projects.length && !remoteBoard && view === 'board' &&
+      !teamProjects.unavailable && teamProjects.projects.length === 1) setRemoteBoard(teamProjects.projects[0]!);
+  }, [loading, projectId, projects.length, remoteBoard, view, teamEpoch, teamProjects]);
 
   const openProjectCard = (cardId: string, requestId?: string) => {
     if (!setView('board')) return false;
@@ -684,7 +712,7 @@ export function App() {
       milestones: () => <TeamMilestonesView {...scope} onOpenCard={openProjectCard} />,
       activity: () => collaboration('activity'),
       changelog: () => <TeamChangelogView {...scope} onOpenCard={openProjectCard} />,
-      agents: () => <SharedAgentView {...scope} onOpenConversation={setView} />,
+      agents: () => <SharedAgentView {...scope} onOpenConversation={setView} onNavigate={setView} />,
       terminal: () => <TeamTerminalView {...scope} onOpenTeam={() => setView('team')} onOpenAgents={openAgents} registerLeaveGuard={register.terminal} />,
       settings: () => <ProjectSettingsView {...settings} sharedProject={{ ...scope, projectName: target.projectName }}
         onOpenAgents={openAgents} onOpenTeam={() => setView('team')} onOpenWorkflows={() => setView('workflows')} />,

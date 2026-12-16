@@ -10,8 +10,10 @@ import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-prefer
 const scope = { workspaceId: 'ws', projectId: 'space' };
 const profiles = ['first', 'second'].map(id => ({ id, kind: 'codex', name: id, enabled: true, model: null }));
 const board = { columns: [{ id: 'todo', name: 'To Do', startsAgent: true }], cards: [], projectPauseState: 'active' };
+const base = { kind: 'commit', commit: 'a1b2'.repeat(10), revision: 3, canManage: false, ready: false,
+  checkoutPath: null, localCommit: null };
 
-async function setup(role: 'viewer' | 'owner' | 'editor', canStart = false) {
+async function setup(role: 'viewer' | 'owner' | 'editor' | 'admin', canStart = false) {
   const member = { role, id: 'member', roleRevision: 1, projectAccess: role === 'viewer' ? 'read' : 'edit',
     canManageTask: role === 'owner', canStartAgent: canStart };
   const project = { id: scope.projectId, canManageTask: true, canStartAgent: canStart, canAcceptPlan: true };
@@ -20,6 +22,11 @@ async function setup(role: 'viewer' | 'owner' | 'editor', canStart = false) {
     teamWorkspace: vi.fn().mockResolvedValue({ member, projects: [project] }),
     teamProjectMembers: vi.fn().mockResolvedValue([member]),
     teamBoard: vi.fn().mockResolvedValue(board),
+    teamAgentSetup: vi.fn().mockResolvedValue(base),
+    chooseTeamAgentFolder: vi.fn().mockResolvedValue(null),
+    publishTeamAgentBase: vi.fn(),
+    setTeamAgentStart: vi.fn(),
+    startTeamMemberAgent: vi.fn(),
     teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: scope.workspaceId, repliesSupported: false }),
     supportsDeviceManager: () => true,
     deviceManagerSettings: vi.fn().mockResolvedValue(settings),
@@ -36,8 +43,14 @@ async function setup(role: 'viewer' | 'owner' | 'editor', canStart = false) {
     localStorage.removeItem(memberAgentPreferenceKey('ws', 'space', 'member'));
     host.remove(); vi.unstubAllGlobals();
   });
-  await act(async () => root.render(<SharedAgentView {...scope} />));
-  return { host, service, root };
+  const onNavigate = vi.fn();
+  await act(async () => root.render(<SharedAgentView {...scope} onNavigate={onNavigate} />));
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+    expect(button?.disabled, label).toBe(false);
+    await act(async () => button!.click());
+  };
+  return { host, service, root, onNavigate, click };
 }
 
 it('keeps the manager read-only and never reads device profiles or a local project for viewers', async () => {
@@ -46,9 +59,70 @@ it('keeps the manager read-only and never reads device profiles or a local proje
   expect(service.teamProjectMembers).toHaveBeenCalledWith({ ...scope, expectedMemberId: 'member' });
   expect(service.snapshot).not.toHaveBeenCalled();
   expect(service.agents).not.toHaveBeenCalled();
+  expect(service.teamAgentSetup).not.toHaveBeenCalled();
   expect(service.deviceManagerSettings).not.toHaveBeenCalled();
   expect(host.querySelector('select, .member-profile-add')).toBeNull();
   expect(host.textContent).toContain('To Do');
+});
+
+it('routes a member without a start grant to the team owner without inspecting a checkout', async () => {
+  const { host, service, click, onNavigate } = await setup('editor');
+  expect(host.textContent).toContain('Team-Owner');
+  expect(host.textContent).toContain('Agentenstart');
+  expect(host.querySelector('.team-agent-setup, .shared-agent-choice')).toBeNull();
+  expect(service.agents).not.toHaveBeenCalled();
+  expect(service.teamAgentSetup).not.toHaveBeenCalled();
+  await click('Team öffnen');
+  expect(onNavigate).toHaveBeenCalledExactlyOnceWith('team');
+  expect(service.setTeamAgentStart).not.toHaveBeenCalled();
+  expect(service.startTeamMemberAgent).not.toHaveBeenCalled();
+});
+
+it('connects a matching local checkout and opens the board without starting an agent or sharing the folder', async () => {
+  const { host, service, click, onNavigate } = await setup('editor', true);
+  const actor = { ...scope, expectedMemberId: 'member' };
+  expect(service.teamAgentSetup).toHaveBeenCalledExactlyOnceWith(actor);
+  expect(host.textContent).toContain('Repository-Adresse');
+  expect(host.textContent).not.toContain('Zum Board');
+  expect(service.chooseTeamAgentFolder).not.toHaveBeenCalled();
+  service.chooseTeamAgentFolder.mockResolvedValueOnce({ ...base, checkoutPath: '/synthetic/work', localCommit: base.commit, ready: true });
+  await click('Ordner wählen');
+  expect(service.chooseTeamAgentFolder).toHaveBeenCalledExactlyOnceWith(actor);
+  expect(host.textContent).toContain('Arbeitskopie bereit in work');
+  expect(host.textContent).not.toContain('Repository-Adresse');
+  expect(host.textContent).toContain('Auf meinem Gerät ausführen');
+  await click('Zum Board');
+  expect(onNavigate).toHaveBeenCalledExactlyOnceWith('board');
+  expect(service.publishTeamAgentBase).not.toHaveBeenCalled();
+  expect(service.setTeamAgentStart).not.toHaveBeenCalled();
+  expect(service.startTeamMemberAgent).not.toHaveBeenCalled();
+});
+
+it('removes checkout controls on grant withdrawal even when a folder selection finishes late', async () => {
+  const { host, service, click } = await setup('editor', true);
+  let finish!: (value: object) => void;
+  service.chooseTeamAgentFolder.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await click('Ordner wählen');
+  service.teamProjectMembers.mockResolvedValue([{ role: 'editor', id: 'member', roleRevision: 1,
+    projectAccess: 'edit', canStartAgent: false }]);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await act(async () => finish({ ...base, ready: true, localCommit: base.commit, checkoutPath: '/synthetic/stale-folder' }));
+  expect(host.textContent).toContain('Team-Owner');
+  expect(host.querySelector('.team-agent-setup, .shared-agent-choice')).toBeNull();
+  expect(host.innerHTML).not.toContain('stale-folder');
+  expect(service.startTeamMemberAgent).not.toHaveBeenCalled();
+});
+
+it('shows the owner route for an unset base without letting an admin publish one', async () => {
+  const { host, service, click, onNavigate } = await setup('admin', true);
+  service.teamAgentSetup.mockResolvedValue({ ...base, kind: 'unset', commit: null, revision: 0 });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.textContent).toContain('Bitte den Team-Owner');
+  expect(host.textContent).not.toContain('Git-Ordner wählen');
+  expect(host.textContent).not.toContain('Zum Board');
+  await click('Team öffnen');
+  expect(onNavigate).toHaveBeenCalledExactlyOnceWith('team');
+  expect(service.publishTeamAgentBase).not.toHaveBeenCalled();
 });
 
 it('limits a card profile to the current workspace, member and project and clears it on denial', async () => {

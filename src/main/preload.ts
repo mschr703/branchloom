@@ -59,6 +59,9 @@ const studio: StudioAPI = {
     return () => ipcRenderer.removeListener('studio:desktop-transfer', listener);
   },
   cloudTeamCapacity: (workspaceId) => invoke('cloudTeamCapacity', workspaceId),
+  teamProjectDirectory: (input) => invoke('teamProjectDirectory', input),
+  createManagedTeamProject: (input) => invoke('createManagedTeamProject', input),
+  changeManagedProjectAccess: (input) => invoke('changeManagedProjectAccess', input),
   cloudDeviceSessions: (workspaceId) => invoke('cloudDeviceSessions', workspaceId),
   revokeCloudSession: (input) => invoke('revokeCloudSession', input),
   issueCloudRecovery: (input) => invoke('issueCloudRecovery', input),

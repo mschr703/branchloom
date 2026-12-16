@@ -19,6 +19,24 @@
 .team-agent-summary p { margin: 0; max-width: 75ch; }
 .team-agent-summary :is(strong, code) { color: var(--text); font-weight: 530; }
 .team-agent-summary code { font-size: 12px; font-variant-numeric: tabular-nums; }
+.team-agent-commit {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block: 4px;
+}
+.team-agent-commit .cl-revision {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  min-width: 0; max-width: 100%; gap: 0 8px; margin: 0;
+}
+.team-agent-commit .cl-revision code {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; user-select: all;
+}
+.team-agent-commit .cl-revision span { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.team-agent-commit button {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted);
+}
+.team-agent-commit button:hover { color: var(--text); background: var(--surface-2); }
+.team-agent-commit button:active { background: var(--surface-3); }
+.team-agent-commit button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .team-agent-setup .inline-error, .team-member-access .inline-error { display: block; color: var(--danger); overflow-wrap: anywhere; }
 .team-agent-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .team-agent-options:empty { display: none; }
@@ -82,4 +100,5 @@
 }
 @media (max-width: 600px), (pointer: coarse) {
   .team-agent-start, .team-agent-options button { min-height: 44px; }
+  .team-agent-commit button { width: 44px; height: 44px; }
 }

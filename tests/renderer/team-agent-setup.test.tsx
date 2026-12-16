@@ -68,6 +68,7 @@ it('requires confirmation for an empty project and keeps subsequent changes behi
   const { api, host, render, click, button } = setup();
   await render();
   expect(host.querySelector('[aria-label="Gemeinsamer Projektstand"]')).not.toBeNull();
+  expect(host.textContent).toContain('Als Team-Owner gibst du „Agentenstart“ in der Mitgliederliste frei');
   await click('Ohne Code beginnen');
   expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
   await click('Abbrechen');
@@ -153,10 +154,28 @@ it('allows a member to create a local working copy without changing the shared b
   const { api, host, render, click } = setup({ ...empty, canManage: false }, { ...developer, canStartAgent: true });
   await render();
   await click('Arbeitskopie anlegen');
-  expect(api.prepareTeamAgentCheckout).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(api.prepareTeamAgentCheckout).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: developer.id });
   expect(host.textContent).toContain('Arbeitskopie auf diesem Gerät bereit');
   expect(host.textContent).not.toContain('Ändern');
   expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it.each(['host', 'commit'] as const)('copies only the complete confirmed %s commit on explicit request', async kind => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('clipboard unavailable'));
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  const hash = kind === 'host' ? 'a1b2'.repeat(10) : '1234'.repeat(16);
+  const { api, host, render } = setup({ ...ready, kind, commit: hash, localCommit: hash, canManage: false },
+    { ...developer, canStartAgent: true });
+  await render();
+  const copy = host.querySelector<HTMLButtonElement>('[aria-label="Vollständigen Commit-Hash kopieren"]')!;
+  expect(writeText).not.toHaveBeenCalled();
+  await act(async () => copy.click());
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(hash);
+  expect(host.textContent).toContain('Kopiert');
+  await act(async () => copy.click());
+  expect(host.textContent).toContain('Kopieren nicht möglich');
+  expect(host.querySelector('.team-agent-commit code')?.textContent).toBe(hash);
   expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
 });
 

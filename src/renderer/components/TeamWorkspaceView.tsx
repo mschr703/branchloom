@@ -10,6 +10,7 @@ import { TeamPeopleActivity, useTeamPeopleActivity, type PeopleSnapshot } from '
 import { TeamAccessDialog, TeamEntry } from './TeamAccess';
 export { TeamAccessDialog } from './TeamAccess';
 import { TeamAccountButton } from './TeamAccountDialog';
+import { ManagedTeamProjects } from './ManagedTeamProjects';
 import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
@@ -602,6 +603,10 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             aria-current={workArea === item ? 'page' : undefined} onClick={() => { if (item !== workArea && allowLeave()) setWorkArea(item); }}>
             <Icon aria-hidden="true" size={16} />{label}</button>)}
         </nav>
+        {owner && !localOwner && (currentMember?.role === 'owner' && currentMember.projectAccess === 'edit' ||
+          !currentMember && Boolean(rosterError)) &&
+          <ManagedTeamProjects {...scoped} expectedMemberId={memberId} visible={membersVisible}
+            offline={managerOffline} onChanged={refreshMembers} />}
         {workArea === 'members' && <TeamMemberOverview {...scoped} hosted={hosted} projectMembers={members}
           rosterError={rosterError} currentMemberId={memberId} fallbackMember={workspace.member}
           onRoleChanged={refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}

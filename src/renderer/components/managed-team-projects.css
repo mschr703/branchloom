@@ -1,0 +1,36 @@
+.managed-team-projects {
+  margin: 0 0 18px; padding: 0 0 8px; border-bottom: 1px solid var(--border);
+  color: var(--text); font-size: 13px; line-height: 1.5;
+}
+.managed-team-projects summary {
+  width: fit-content; max-width: 100%; padding: 7px 0; cursor: pointer;
+  font-size: 14px; font-weight: 540;
+}
+.managed-team-projects summary::marker { color: var(--muted); font-size: 12px; }
+.managed-team-projects summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.managed-team-projects > div {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+  max-width: 720px; margin: 2px 0 14px;
+}
+.managed-team-projects form, .managed-projects-heading {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px;
+}
+.managed-projects-heading { align-items: center; gap: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.managed-team-projects label { display: grid; gap: 4px; min-width: 0; font-weight: 500; flex: 1 1 220px; }
+.managed-team-projects form label + label { flex: 0 1 155px; }
+.managed-team-projects :is(input, select) {
+  min-width: 0; width: 100%; min-height: 36px; border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 9px; font: inherit; font-weight: 400; color: var(--text); background: var(--surface);
+  text-overflow: ellipsis;
+}
+.managed-team-projects .secondary-button { min-height: 36px; font-size: 13px; }
+.managed-team-projects p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.managed-team-projects p[role="alert"] { color: var(--danger); }
+.managed-team-projects p[role="status"] { color: var(--text); }
+@container team (max-width: 570px) {
+  .managed-team-projects form { flex-direction: column; align-items: stretch; }
+  .managed-team-projects form label, .managed-team-projects form label + label { flex: auto; }
+  .managed-team-projects :is(summary, select, input, button) { min-height: 44px; }
+  :root[data-theme] .managed-team-projects form .secondary-button { min-height: 44px; }
+  .managed-team-projects .icon-button { min-width: 44px; }
+}

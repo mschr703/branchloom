@@ -1,3 +1,7 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => { throw new Error('Coordinator imported the desktop browser.'); });
@@ -14,4 +18,58 @@ it('can load the coordinator and open its database without a desktop runtime', a
       { name: 'design_selections' }, { name: 'bug_scenarios' }, { name: 'bug_scenario_runs' },
     ]));
   } finally { store.close(); }
+});
+
+it('grants and withdraws access to a second project without changing the signed-in member', async () => {
+  const { StudioStore, TeamCoordinatorHttp, bootstrapHostedWorkspace, claimHostedTeamInvite,
+    addTeamProject, setTeamProjectAccess, teamMemberHasProjectCapability } = await import('../../src/main/coordinator-runtime');
+  const { createTeamMemberInvite, createTeamWorkspace } = await import('../../src/main/team-workspace');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'branchloom-runtime-')));
+  const store = new StudioStore(join(root, 'team.sqlite'));
+  const server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true);
+  try {
+    const { workspaceId, projectId, credentialFile } = bootstrapHostedWorkspace(store, {
+      dataDirectory: root, workspaceName: 'First team', projectName: 'A', ownerName: 'Owner',
+    });
+    const owner = readFileSync(credentialFile, 'utf8').trim();
+    const invite = createTeamMemberInvite(store.db, owner, workspaceId, 'admin', projectId);
+    const credential = randomBytes(32).toString('base64url');
+    const { member, accountId } = claimHostedTeamInvite(store.db, {
+      inviteSecret: invite.secret, displayName: 'Member', credential, requestId: randomUUID(),
+    });
+    const project = (name: string) => {
+      const path = join(root, name);
+      mkdirSync(path);
+      return store.createProject({ name, path }).id;
+    };
+    const second = project('B');
+    const other = project('C');
+    const foreign = createTeamWorkspace(store.db, { workspaceName: 'Other team', projectId: other, ownerName: 'Owner' });
+    const base = await server.start();
+    const get = (path: string) => fetch(base + path, { headers: { Authorization: 'Bearer ' + credential }, redirect: 'error' });
+    const first = { id: projectId, canEditDraft: true, canStartAgent: true };
+    const check = async (shared: boolean) => {
+      const response = await get('/v1/workspace');
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ accountId, member: { id: member.id, workspaceId, role: 'admin' },
+        projects: shared ? [first, { id: second, canEditDraft: false, canStartAgent: false }] : [first] });
+      expect(teamMemberHasProjectCapability(store.db, member.id, second, 'read')).toBe(shared);
+      expect(teamMemberHasProjectCapability(store.db, member.id, second, 'edit_draft')).toBe(false);
+      expect(teamMemberHasProjectCapability(store.db, member.id, other, 'read')).toBe(false);
+      expect((await get('/v1/projects/' + second + '/board')).status).toBe(shared ? 200 : 403);
+    };
+    expect(() => addTeamProject(store.db, credential, second, true)).toThrow('Only a team owner');
+    addTeamProject(store.db, owner, second, true);
+    expect(() => addTeamProject(store.db, owner, other, true)).toThrow('already belongs to a team');
+    expect(() => setTeamProjectAccess(store.db, foreign.credential, second, member.id, 'read')).toThrow('not permitted');
+    await check(false);
+    setTeamProjectAccess(store.db, owner, second, member.id, 'read');
+    await check(true);
+    setTeamProjectAccess(store.db, owner, second, member.id, 'none');
+    await check(false);
+  } finally {
+    await server.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
 });

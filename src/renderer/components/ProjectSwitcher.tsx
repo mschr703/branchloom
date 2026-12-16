@@ -16,6 +16,7 @@ interface Props {
   sharedProjects?: SharedProjectTarget[];
   activeShared?: SharedProjectTarget | null;
   onSelectShared?(target: SharedProjectTarget): void;
+  onRefreshShared?(): void;
   unavailableTeams?: number;
   loadingTeams?: boolean;
   onSelect(projectId: string): void;
@@ -40,7 +41,7 @@ function sameProject(a: SharedProjectTarget, b: SharedProjectTarget | null) {
 }
 
 export function ProjectSwitcher({ projects, projectId, organization, compact = false, language = 'de',
-  sharedProjects = [], activeShared = null, onSelectShared, unavailableTeams = 0, loadingTeams = false,
+  sharedProjects = [], activeShared = null, onSelectShared, onRefreshShared, unavailableTeams = 0, loadingTeams = false,
   onSelect, onOrganizationChange, onError }: Props) {
   const copy = switcherCopy[language];
   const teams = teamCopy[language];
@@ -89,6 +90,7 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
 
   function toggle() {
     if (open) { close(true); return; }
+    onRefreshShared?.();
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) setPosition({ left: Math.min(rect.left, Math.max(8, window.innerWidth - 360)), top: rect.bottom + 6 });
     setQuery('');

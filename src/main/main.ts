@@ -506,6 +506,9 @@ function installIpc(): void {
     }
   });
   bind('cloudTeamCapacity', (workspaceId: string) => cloudAccounts.capacity(workspaceId));
+  bind('teamProjectDirectory', (input: Parameters<StudioAPI['teamProjectDirectory']>[0]) => cloudAccounts.teamProjectDirectory(input));
+  bind('createManagedTeamProject', (input: Parameters<StudioAPI['createManagedTeamProject']>[0]) => cloudAccounts.createManagedTeamProject(input));
+  bind('changeManagedProjectAccess', (input: Parameters<StudioAPI['changeManagedProjectAccess']>[0]) => cloudAccounts.changeManagedProjectAccess(input));
   bind('cloudDeviceSessions', (workspaceId: string) => cloudAccounts.sessions(workspaceId));
   bind('revokeCloudSession', (input: Parameters<StudioAPI['revokeCloudSession']>[0]) => cloudAccounts.revoke(input));
   bind('issueCloudRecovery', (input: Parameters<StudioAPI['issueCloudRecovery']>[0]) => cloudAccounts.issueRecovery(input));

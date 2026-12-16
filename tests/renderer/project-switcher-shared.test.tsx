@@ -21,6 +21,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => { root.unmount(); });
+  vi.useRealTimers();
   host.remove();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -87,8 +88,53 @@ const workspace = (workspaceId: string, name: string) => ({
 
 function Integrated({ epoch }: { epoch: number }) {
   const teams = useTeamProjects(epoch);
-  return <Switcher sharedProjects={teams.projects} loadingTeams={teams.loading} unavailableTeams={teams.unavailable} />;
+  return <Switcher sharedProjects={teams.projects} onRefreshShared={teams.refresh}
+    loadingTeams={teams.loading} unavailableTeams={teams.unavailable} />;
 }
+
+it('rechecks a connected picker once without blanking it and removes only the revoked project', async () => {
+  vi.useFakeTimers();
+  const team = workspace('orchid', 'Orchids');
+  const both = { ...team, projects: [...team.projects, { id: 'two', name: 'Birke' }] };
+  let release!: (value: typeof team) => void;
+  const waiting = new Promise<typeof team>(resolve => { release = resolve; });
+  const teamWorkspace = vi.fn().mockResolvedValueOnce(both).mockReturnValueOnce(waiting)
+    .mockRejectedValueOnce(new Error('Coordinator is unavailable.'))
+    .mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  vi.stubGlobal('studio', { teamConnections: async () => [connection('orchid')], teamWorkspace });
+  await act(async () => root.render(<Integrated epoch={0} />));
+  await click(trigger());
+  const titles = () => buttons().map(button => button.title);
+  expect(titles()).toEqual(['/local', 'Atlas · Orchids', 'Birke · Orchids']);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(teamWorkspace).toHaveBeenCalledTimes(2);
+  expect(panel().textContent).not.toContain('Teamprojekte werden geladen');
+  await act(async () => { release(team); });
+  expect(titles()).toEqual(['/local', 'Atlas · Orchids']);
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(titles()).toEqual(['/local', 'Atlas · Orchids']);
+  expect(panel().textContent).toContain('Ein Team ist nicht verfügbar');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(titles()).toEqual(['/local']);
+});
+
+it('does not poll or request a team when the project picker is local only', async () => {
+  vi.useFakeTimers();
+  const teamConnections = vi.fn().mockResolvedValue([]);
+  const teamWorkspace = vi.fn();
+  vi.stubGlobal('studio', { teamConnections, teamWorkspace });
+  await act(async () => root.render(<Integrated epoch={0} />));
+  await click(trigger());
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(teamConnections).toHaveBeenCalledTimes(1);
+  expect(teamWorkspace).not.toHaveBeenCalled();
+});
 
 it('loads only authenticated remote projects, skips local owners and keeps local selection responsive', async () => {
   let release!: () => void;
@@ -122,6 +168,7 @@ it('clears remote results immediately on refresh and ignores late replies from p
   let finish!: (value: ReturnType<typeof workspace>) => void;
   const late = new Promise<ReturnType<typeof workspace>>((resolve) => { finish = resolve; });
   const teamWorkspace = vi.fn().mockResolvedValueOnce(workspace('orchid', 'Orchids'))
+    .mockResolvedValueOnce(workspace('orchid', 'Orchids')) // picker open
     .mockReturnValueOnce(late).mockRejectedValueOnce(new Error('access revoked'));
   vi.stubGlobal('studio', { teamConnections: async () => [connection('orchid')], teamWorkspace });
   await act(async () => { root.render(<Integrated epoch={0} />); });
@@ -135,5 +182,5 @@ it('clears remote results immediately on refresh and ignores late replies from p
   expect(buttons()).toHaveLength(1);
   expect(panel().textContent).toContain('Ein Team ist nicht verfügbar');
   expect(panel().textContent).not.toContain('Orchids');
-  expect(teamWorkspace).toHaveBeenCalledTimes(3);
+  expect(teamWorkspace).toHaveBeenCalledTimes(4);
 });

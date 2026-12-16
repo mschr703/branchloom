@@ -1,5 +1,7 @@
-import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapacity, CloudInvitationPreview, CloudRecoveryIssue, CloudRecoveryReset } from '../shared/cloud-account';
-import type { SavedTeamConnection } from './team-connection-store';
+import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapacity, CloudInvitationPreview,
+  CloudRecoveryIssue, CloudRecoveryReset, CloudUpdateScope, ManagedProjectAccess, ManagedProjectAccessChange,
+  ManagedTeamProjectCreate, TeamProjectAccessLevel, TeamProjectDirectory } from '../shared/cloud-account';
+import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore } from './team-connection-store';
 import { cloudAccountOrigin } from './cloud-account-origin';
 import { CloudDesktopClient } from './cloud-desktop-client';
@@ -24,6 +26,47 @@ function echoesInvitation(name: string, code: string): boolean {
   return name.includes(code.slice('BLC1.'.length));
 }
 
+type ProjectRoute = 'projects' | `projects/${string}/members/${string}/access`;
+const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const isAccess = (value: unknown): value is TeamProjectAccessLevel =>
+  value === 'none' || value === 'read' || value === 'edit';
+const isName = (value: unknown): value is string => typeof value === 'string' &&
+  value.trim().length > 0 && value.trim().length <= 80 && !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(value);
+
+function projectDirectory(value: unknown, owner: TeamConnectionSecret): TeamProjectDirectory {
+  if (!isRecord(value) || value.workspaceId !== owner.workspaceId || value.memberId !== owner.memberId ||
+      typeof value.limit !== 'number' || !Number.isSafeInteger(value.limit) || !Array.isArray(value.members) ||
+      !Array.isArray(value.projects) || !value.projects.length || value.projects.length > value.limit)
+    throw new Error('CLOUD_UNAVAILABLE');
+  const memberIds = new Set<string>();
+  const members = value.members.map((row: unknown): TeamProjectDirectory['members'][number] => {
+    if (!isRecord(row) || !isId(row.memberId) || row.memberId === owner.memberId || memberIds.has(row.memberId) ||
+        !isName(row.displayName) || row.displayName.includes(owner.credential) ||
+        (row.role !== 'admin' && row.role !== 'editor' && row.role !== 'developer' && row.role !== 'viewer'))
+      throw new Error('CLOUD_UNAVAILABLE');
+    memberIds.add(row.memberId);
+    return { memberId: row.memberId, displayName: row.displayName, role: row.role };
+  });
+  const projectIds = new Set<string>();
+  const projects = value.projects.map((row: unknown) => {
+    if (!isRecord(row) || !isId(row.id) || projectIds.has(row.id) || !isName(row.name) ||
+        row.name.includes(owner.credential) || typeof row.primary !== 'boolean' || !Array.isArray(row.access) ||
+        row.access.length !== (row.primary ? 0 : memberIds.size)) throw new Error('CLOUD_UNAVAILABLE');
+    projectIds.add(row.id);
+    const remaining = new Set(memberIds);
+    const access = row.access.map((item: unknown) => {
+      if (!isRecord(item) || !isId(item.memberId) || !remaining.delete(item.memberId) || !isAccess(item.access))
+        throw new Error('CLOUD_UNAVAILABLE');
+      return { memberId: item.memberId, access: item.access };
+    });
+    return { id: row.id, name: row.name, primary: row.primary, access };
+  });
+  if (projects.filter(project => project.primary).length !== 1) throw new Error('CLOUD_UNAVAILABLE');
+  return { workspaceId: owner.workspaceId, memberId: owner.memberId, limit: value.limit, projects, members };
+}
+
 export class CloudAccountClient {
   private busy = false;
   readonly updates: CloudDesktopClient;
@@ -35,7 +78,8 @@ export class CloudAccountClient {
 
   get changingSession(): boolean { return this.busy; }
 
-  private async call(route: 'invitations/preview' | 'register' | 'rejoin' | 'capacity' | 'login' | 'logout' | 'sessions' | 'password' | 'sessions/revoke' | 'recovery/issue' | 'recovery/reset', body: object | null, bearer?: string): Promise<Response> {
+  private async call(route: 'invitations/preview' | 'register' | 'rejoin' | 'capacity' | 'login' | 'logout' | 'sessions' |
+    'password' | 'sessions/revoke' | 'recovery/issue' | 'recovery/reset' | ProjectRoute, body: object | null, bearer?: string): Promise<Response> {
     if (!this.origin || this.origin !== cloudAccountOrigin(this.origin)) throw new Error('CLOUD_UNAVAILABLE');
     let response: Response;
     try {
@@ -45,9 +89,13 @@ export class CloudAccountClient {
         ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
     } catch { throw new Error('CLOUD_UNAVAILABLE'); }
-    if (!response.ok) {
+    if (!response.ok || response.redirected) {
       await response.body?.cancel().catch(() => undefined);
       if (response.status === 401 && bearer) throw new Error('CLOUD_EXPIRED');
+      if (route === 'projects' || route.startsWith('projects/')) {
+        if (response.status === 409) throw new Error('CLOUD_CONFLICT');
+        if (response.status === 404) throw new Error('CLOUD_UPDATE');
+      }
       if (response.status === 422 && (route === 'password' || route === 'recovery/issue')) throw new Error('CLOUD_PASSWORD');
       if (route === 'recovery/issue' && response.status === 409) throw new Error('CLOUD_RECOVERY_CHANGED');
       if (route === 'sessions/revoke' && [404, 409].includes(response.status)) throw new Error('CLOUD_DEVICE');
@@ -126,11 +174,57 @@ export class CloudAccountClient {
     const value = await cloudJson(await this.call('capacity', null, entry.credential));
     if (!Number.isSafeInteger(value?.seats) || value.seats < 1 || !Number.isSafeInteger(value.used) || value.used < 1 ||
       !isoTime(value.endsAt)) throw new Error('CLOUD_UNAVAILABLE');
-    if ((await this.connection(workspaceId)).credential !== entry.credential) throw new Error('CLOUD_CONFLICT');
+    const current = await this.connection(workspaceId);
+    if (current.credential !== entry.credential || current.memberId !== entry.memberId || current.role !== entry.role ||
+        current.workspaceId !== workspaceId) throw new Error('CLOUD_CONFLICT');
     // Never let an invitation or a gateway response choose a different site for account creation.
     const joinUrl = this.origin + '/cloud/join';
     return { seats: value.seats, used: value.used, endsAt: value.endsAt,
+      ...(value.projectManagement === true && current.role === 'owner' ? { projectManagement: true as const } : {}),
       ...(value.joinUrl === joinUrl ? { joinUrl } : {}) };
+  }
+
+  private async projectRequest<T>(scope: CloudUpdateScope, route: ProjectRoute, body: object | null,
+    validate: (value: unknown, owner: TeamConnectionSecret) => T): Promise<T> {
+    if (!isId(scope?.workspaceId) || !isId(scope.expectedMemberId)) throw new Error('CLOUD_INVALID');
+    const { workspaceId, expectedMemberId } = scope;
+    const owner = async () => {
+      if (this.busy) throw new Error('CLOUD_CONFLICT');
+      const current = await this.connection(workspaceId);
+      if (this.busy || current.workspaceId !== workspaceId || current.memberId !== expectedMemberId ||
+          current.role !== 'owner') throw new Error('CLOUD_CONFLICT');
+      return current;
+    };
+    const initial = await owner();
+    const response = await this.call(route, body, initial.credential);
+    // The full membership list and access matrix can exceed an ordinary account response.
+    const value: unknown = await cloudJson(response, route === 'projects' && body === null ? 256 * 1024 : undefined);
+    if ((await owner()).credential !== initial.credential) throw new Error('CLOUD_CONFLICT');
+    return validate(value, initial);
+  }
+
+  teamProjectDirectory(scope: CloudUpdateScope): Promise<TeamProjectDirectory> {
+    return this.projectRequest(scope, 'projects', null, projectDirectory);
+  }
+
+  async createManagedTeamProject(input: ManagedTeamProjectCreate): Promise<{ id: string; name: string }> {
+    if (!isName(input?.name) || !isId(input.requestId)) throw new Error('CLOUD_INVALID');
+    const name = input.name.trim();
+    return this.projectRequest(input, 'projects', { name, requestId: input.requestId }, value => {
+      if (!isRecord(value) || !isId(value.id) || value.name !== name) throw new Error('CLOUD_UNAVAILABLE');
+      return { id: value.id, name };
+    });
+  }
+
+  async changeManagedProjectAccess(input: ManagedProjectAccessChange): Promise<ManagedProjectAccess> {
+    if (!isId(input?.projectId) || !isId(input.memberId) || input.memberId === input.expectedMemberId ||
+        !isAccess(input.access) || !isAccess(input.expectedAccess)) throw new Error('CLOUD_INVALID');
+    const { projectId, memberId, access, expectedAccess } = input;
+    return this.projectRequest(input, `projects/${projectId}/members/${memberId}/access`, { access, expectedAccess }, value => {
+      if (!isRecord(value) || value.projectId !== projectId || value.memberId !== memberId || value.access !== access)
+        throw new Error('CLOUD_UNAVAILABLE');
+      return { projectId, memberId, access };
+    });
   }
 
   async sessions(workspaceId: string): Promise<CloudSession[]> {

@@ -46,6 +46,15 @@ function scopeOf(input: DeviceManagerScope): DeviceManagerScope {
 const matches = (a: DeviceManagerScope, b: DeviceManagerScope) =>
   a.workspaceId === b.workspaceId && a.projectId === b.projectId && a.memberId === b.memberId;
 
+function authorizedProject(scope: DeviceManagerScope, workspace: Awaited<ReturnType<Remote['workspace']>>) {
+  const { member, projects } = workspace;
+  const matches = projects.filter(project => project.id === scope.projectId);
+  const project = matches[0];
+  if (member.workspaceId !== scope.workspaceId || member.id !== scope.memberId || member.role !== 'owner'
+    || member.revokedAt !== null || matches.length !== 1 || !project || project.canAcceptPlan !== true
+    || project.canStartAgent !== true || project.canManageTask !== true) fail(errors.denied);
+  return project;
+}
 
 function proposals(result: DeviceManagerResult, targets: Target[]): TeamManagerProposal[] {
   return result.proposals.flatMap(({ cards, relation }) => {
@@ -167,22 +176,19 @@ export class DeviceManagerService {
       this.remote.teamManagerSettings(workspaceId), this.remote.teamManagerCoordination(target),
     ]);
     if (await this.connection(scope) !== connection || generation !== this.generation) fail(errors.changed);
-    const project = workspace.projects.filter(p => p.id === projectId);
+    const project = authorizedProject(scope, workspace);
     const actor = roster.find(m => m.id === memberId);
-    if (workspace.member.workspaceId !== workspaceId || workspace.member.id !== memberId || workspace.member.role !== 'owner'
-      || workspace.member.revokedAt !== null || project.length !== 1 || project[0]!.canAcceptPlan !== true
-      || project[0]!.canStartAgent !== true || project[0]!.canManageTask !== true
-      || !actor || actor.role !== 'owner' || actor.projectAccess !== 'edit' || !actor.canManageTask || !actor.canStartAgent
+    if (!actor || actor.role !== 'owner' || actor.projectAccess !== 'edit' || !actor.canManageTask || !actor.canStartAgent
       || overview.workspaceId !== workspaceId || overview.projectId !== projectId || overview.canManage !== true
       || overview.canAnalyze !== false || manager.workspaceId !== workspaceId || manager.repliesSupported !== false
-      || board.projectName !== sharedTeamTitle(project[0]!.name) || board.projectPauseState !== 'active'
+      || board.projectName !== sharedTeamTitle(project.name) || board.projectPauseState !== 'active'
       || projectPauseRequested(this.store, projectId)) fail(errors.denied);
     const names = [workspace.member.displayName, workspace.workspaceName ?? '', board.projectName,
       ...workspace.projects.map(p => p.name), ...roster.map(m => m.displayName),
       ...board.cards.flatMap(c => c.memberRun ? [c.memberRun.actorName] : []), ...board.recentMemberRuns.map(r => r.actorName)];
     const members = roster.map(m => [m.id, m.role, m.roleRevision, m.projectAccess, m.canManageTask, m.canStartAgent])
       .sort(([a], [b]) => String(a).localeCompare(String(b)));
-    return { connection, board, overview, names, membership: hash([scope, connection, project[0], members, manager.revision]) };
+    return { connection, board, overview, names, membership: hash([scope, connection, project, members, manager.revision]) };
   }
 
   async settings(input: DeviceManagerScope): Promise<DeviceManagerSettings> {
@@ -257,16 +263,33 @@ export class DeviceManagerService {
   private async invoke(active: Active, agent: AgentPreset, connection: string, question: string, cards: DeviceManagerCard[]) {
     const { controller, scope } = active;
     const { signal } = controller;
+    let finished = false;
     let checking = false;
     const monitor = setInterval(async () => {
       if (checking || signal.aborted) return;
       checking = true;
       try {
         if (projectPauseRequested(this.store, scope.projectId)) controller.abort(errors.cancelled);
-        else if (await this.connection(scope) !== connection) controller.abort(errors.changed);
-      } catch { controller.abort(errors.changed); }
+        else if (await this.connection(scope) !== connection && !finished) controller.abort(errors.changed);
+      } catch { if (!finished) controller.abort(errors.changed); }
       finally { checking = false; }
     }, 2_000);
+    // Keep slow network reads off the local pause/sign-out path. Only fetch membership
+    // and grants here. A fresh full snapshot is still mandatory before returning results.
+    let probing = false;
+    let missed = 0;
+    const accessMonitor = setInterval(async () => {
+      if (probing || signal.aborted) return;
+      probing = true;
+      try {
+        authorizedProject(scope, await this.remote.workspace(scope.workspaceId));
+        missed = 0;
+      } catch (reason) {
+        if (finished || signal.aborted) return;
+        if (safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
+        else if (++missed >= 2) controller.abort(errors.unavailable);
+      } finally { probing = false; }
+    }, 6_000);
     // The CLI has its own 90 s deadline. Retain the lock until process cleanup or a reported unconfirmed stop.
     const timeout = setTimeout(() => controller.abort(errors.timeout), 95_000);
     let grace: ReturnType<typeof setTimeout> | undefined;
@@ -277,8 +300,9 @@ export class DeviceManagerService {
     try {
       return await Promise.race([this.run({ agent, question, cards, signal }), stopped]);
     } finally {
+      finished = true;
       signal.removeEventListener('abort', onAbort);
-      clearInterval(monitor); clearTimeout(timeout); clearTimeout(grace);
+      clearInterval(accessMonitor); clearInterval(monitor); clearTimeout(timeout); clearTimeout(grace);
     }
   }
 

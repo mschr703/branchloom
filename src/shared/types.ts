@@ -232,6 +232,9 @@ export interface StudioAPI {
   cancelCloudDesktop(requestId: string): Promise<void>;
   onCloudDesktopProgress(callback: (progress: import('./cloud-account').CloudDesktopProgress) => void): () => void;
   cloudTeamCapacity(workspaceId: string): Promise<import('./cloud-account').CloudCapacity | null>;
+  teamProjectDirectory(input: import('./cloud-account').CloudUpdateScope): Promise<import('./cloud-account').TeamProjectDirectory>;
+  createManagedTeamProject(input: import('./cloud-account').ManagedTeamProjectCreate): Promise<{ id: string; name: string }>;
+  changeManagedProjectAccess(input: import('./cloud-account').ManagedProjectAccessChange): Promise<import('./cloud-account').ManagedProjectAccess>;
   cloudDeviceSessions(workspaceId: string): Promise<import('./cloud-account').CloudSession[]>;
   revokeCloudSession(input: import('./cloud-account').CloudSessionRevoke): Promise<void>;
   issueCloudRecovery(input: import('./cloud-account').CloudRecoveryIssue): Promise<{ code: string }>;

@@ -9,5 +9,5 @@ export { default as DatabaseSync } from 'better-sqlite3';
 export { StudioStore } from './store';
 export { TeamCoordinatorHttp } from './team-coordinator-http';
 export { bootstrapHostedWorkspace, claimHostedTeamInvite } from './team-hosted-accounts';
-export { claimTeamMemberInvite } from './team-workspace';
+export { addTeamProject, claimTeamMemberInvite, setTeamProjectAccess, teamMemberHasProjectCapability } from './team-workspace';
 export { assertHostedOwnerSecret } from './team-hosted-owner-secret';

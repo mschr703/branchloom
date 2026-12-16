@@ -39,6 +39,7 @@ export interface CloudInvitationPreview {
 export interface CloudCapacity {
   /** Optional registration page on the same origin pinned by this desktop. */
   joinUrl?: string;
+  projectManagement?: true;
   seats: number;
   used: number;
   endsAt: string;
@@ -48,6 +49,36 @@ export interface CloudCapacity {
 export interface CloudUpdateScope {
   workspaceId: string;
   expectedMemberId: string;
+}
+
+export type TeamProjectAccessLevel = 'none' | 'read' | 'edit';
+
+export interface TeamProjectDirectory {
+  workspaceId: string;
+  memberId: string;
+  limit: number;
+  projects: Array<{
+    id: string;
+    name: string;
+    primary: boolean;
+    access: Array<{ memberId: string; access: TeamProjectAccessLevel }>;
+  }>;
+  members: Array<{ memberId: string; displayName: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }>;
+}
+
+export interface ManagedTeamProjectCreate extends CloudUpdateScope {
+  name: string;
+  requestId: string;
+}
+
+export interface ManagedProjectAccess {
+  projectId: string;
+  memberId: string;
+  access: TeamProjectAccessLevel;
+}
+
+export interface ManagedProjectAccessChange extends CloudUpdateScope, ManagedProjectAccess {
+  expectedAccess: TeamProjectAccessLevel;
 }
 
 export interface CloudCoreInfo {
