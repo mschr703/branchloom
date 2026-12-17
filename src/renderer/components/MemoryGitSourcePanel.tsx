@@ -1,3 +1,4 @@
+import { useWorkspaceText } from '../workspace-language';
 import { useEffect, useRef, useState } from 'react';
 import { GitCommitHorizontal, RefreshCw, Trash2 } from 'lucide-react';
 import type { MemoryGitCommit, MemoryGitSource } from '../../shared/memory-git-source';
@@ -13,6 +14,7 @@ const stateText: Record<MemoryGitSource['state'], string> = {
 };
 
 export function MemoryGitSourcePanel({ projectId, noteId }: Props) {
+  const tx = useWorkspaceText();
   const [source, setSource] = useState<MemoryGitSource | null>(null);
   const [candidates, setCandidates] = useState<MemoryGitCommit[] | null>(null);
   const [selectedHash, setSelectedHash] = useState('');
@@ -83,17 +85,17 @@ export function MemoryGitSourcePanel({ projectId, noteId }: Props) {
     }
   }
 
-  return <section className="memory-git-source" aria-label="Git-Quelle der Notiz">
+  return <section className="memory-git-source" aria-label={tx('Git-Quelle der Notiz')}>
     <div className="memory-git-source-head">
-      <h3><GitCommitHorizontal size={16} /> Git-Quelle</h3>
+      <h3><GitCommitHorizontal size={16} /> {tx('Git-Quelle')}</h3>
       <div>
         {source ? <button className="secondary-button small" type="button" disabled={busy || loading} onClick={() => void refresh()}><RefreshCw size={14} /> Erneut prüfen</button> : null}
-        <button className="secondary-button small" type="button" disabled={busy || loading} onClick={() => void choose()}>{source ? 'Quelle ersetzen' : 'Commit auswählen'}</button>
-        {source ? <button className="icon-button danger-icon" type="button" disabled={busy} aria-label="Git-Quelle entfernen" onClick={() => void remove()}><Trash2 size={15} /></button> : null}
+        <button className="secondary-button small" type="button" disabled={busy || loading} onClick={() => void choose()}>{source ? tx('Quelle ersetzen') : tx('Commit auswählen')}</button>
+        {source ? <button className="icon-button danger-icon" type="button" disabled={busy} aria-label={tx('Git-Quelle entfernen')} onClick={() => void remove()}><Trash2 size={15} /></button> : null}
       </div>
     </div>
-    {loading ? <p role="status">Git-Quelle wird geprüft…</p> : null}
-    {!loading && !source ? <p>Noch kein Commit als Quelle verknüpft.</p> : null}
+    {loading ? <p role="status">{tx('Git-Quelle wird geprüft…')}</p> : null}
+    {!loading && !source ? <p>{tx('Noch kein Commit als Quelle verknüpft.')}</p> : null}
     {source ? <div className="memory-git-source-record">
       <strong>{source.subject}</strong>
       <code title={source.hash}>{source.hash}</code>
@@ -107,7 +109,7 @@ export function MemoryGitSourcePanel({ projectId, noteId }: Props) {
       <p>Nur Commits aus der aktuellen HEAD-Historie. Die Auswahl wird vor dem Speichern erneut geprüft.</p>
       {candidates.length ? <><fieldset disabled={busy}><legend>Commit für diese Notiz</legend>
         {candidates.map((item) => <label key={item.hash}><input type="radio" name={`memory-commit-${noteId}`} checked={selectedHash === item.hash} onChange={() => setSelectedHash(item.hash)} /><span><strong>{item.subject}</strong><small>{item.hash.slice(0, 12)} · {new Date(item.committedAt).toLocaleString('de-DE')}</small></span></label>)}
-      </fieldset><div className="memory-git-source-actions"><button className="secondary-button small" type="button" onClick={() => setCandidates(null)}>Abbrechen</button><button className="primary-button small" type="button" disabled={!selectedHash || busy} onClick={() => void attach()}>{busy ? 'Speichern…' : 'Quelle verknüpfen'}</button></div></> : <p>In diesem Repository sind keine Commits vorhanden.</p>}
+      </fieldset><div className="memory-git-source-actions"><button className="secondary-button small" type="button" onClick={() => setCandidates(null)}>{tx('Abbrechen')}</button><button className="primary-button small" type="button" disabled={!selectedHash || busy} onClick={() => void attach()}>{busy ? tx('Speichern…') : tx('Quelle verknüpfen')}</button></div></> : <p>{tx('In diesem Repository sind keine Commits vorhanden.')}</p>}
     </div> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
   </section>;

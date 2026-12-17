@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { previewLabels } from './design-preview-language';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Camera, ExternalLink, Globe2, Plus, RotateCw, X } from 'lucide-react';
 import type { BrowserDiagnostic, BrowserState, ProjectSnapshot } from '../../shared/types';
@@ -8,6 +10,7 @@ const EMPTY: BrowserState = { tabs: [], activeTabId: null, url: '', title: '', l
 const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
 export function BrowserView({ active, shared = false, snapshot = null, onOpenCard, onOpenSettings }: { active: boolean; shared?: boolean; snapshot?: ProjectSnapshot | null; onOpenCard?: (cardId: string) => Promise<void> | void; onOpenSettings?: () => void }) {
+  const t = previewLabels(useUiLanguage());
   const [state, setState] = useState<BrowserState>(EMPTY);
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
@@ -111,7 +114,7 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
     setNotice('');
     try {
       const result = await window.studio.browserCapture();
-      setNotice(`Screenshot (${result.width} × ${result.height}) in die Zwischenablage kopiert.`);
+      setNotice(t('copied', result.width, result.height));
     } catch (reason) { setError(messageOf(reason)); }
   }
 
@@ -120,7 +123,7 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
     setNotice('');
     try {
       await window.studio.browserOpenExternal();
-      setNotice('Seite im Standardbrowser geöffnet.');
+      setNotice(t('externalOpened'));
     } catch (reason) { setError(messageOf(reason)); }
   }
 
@@ -132,7 +135,7 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
     setSavingDiagnostic(true);
     try {
       const card = await window.studio.browserCreateDiagnosticCard({ projectId: snapshot.project.id, columnId, diagnosticId: selectedDiagnosticId, reproduction });
-      setNotice('Karte angelegt. Ein Agent wurde dadurch nicht gestartet.');
+      setNotice(t('created'));
       await onOpenCard?.(card.id);
     } catch (reason) { setError(messageOf(reason)); }
     finally { setSavingDiagnostic(false); }
@@ -145,11 +148,11 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
       if (bugRecording) {
         const draft = await window.studio.stopBugCapture();
         setBugDraft(draft); setBugRecording(false);
-        setNotice(`${draft.actions.length} Schritte aufgenommen. Prüfe sie und lege die Erwartung fest.`);
+        setNotice(t('recorded', draft.actions.length));
       } else {
         await window.studio.startBugCapture(snapshot.project.id);
         setBugDraft(null); setBugRecording(true);
-        setNotice('Aufnahme läuft. Bediene die lokale Vorschau und stoppe dann die Aufnahme.');
+        setNotice(t('recording'));
       }
     } catch (reason) { setBugRecording(false); setError(messageOf(reason)); }
     finally { setBugBusy(false); }
@@ -163,7 +166,7 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
       const scenario = await window.studio.saveBugScenario({ token: bugDraft.token, cardId: bugCardId, actions: bugDraft.actions,
         expectation: { target: { kind: bugTargetKind, value: bugTargetValue.trim() }, state: bugExpected } });
       setBugDraft(null);
-      setNotice('Ablauf an der Karte gespeichert. Kein Test und kein Agent wurde automatisch gestartet.');
+      setNotice(t('savedScenario'));
       await onOpenCard?.(scenario.cardId);
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBugBusy(false); }
@@ -171,55 +174,55 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
 
   async function markBugResize() {
     setError(''); setNotice('');
-    try { await window.studio.markBugResize(); setNotice('Die aktuelle Vorschaugröße wurde als Schritt notiert.'); }
+    try { await window.studio.markBugResize(); setNotice(t('sizeStep')); }
     catch (reason) { setError(messageOf(reason)); }
   }
 
-  return <section className="browser-page" aria-label="Browser">
-    <div className="browser-tabbar" role="tablist" aria-label="Browser-Tabs">
+  return <section className="browser-page" aria-label={t('browser')}>
+    <div className="browser-tabbar" role="tablist" aria-label={t('tabs')}>
       {state.tabs.map((tab, index) => <div className={tab.id === state.activeTabId ? 'browser-tab active' : 'browser-tab'} key={tab.id}>
-        <button type="button" role="tab" aria-selected={tab.id === state.activeTabId} aria-label={`${tab.title || tab.url || `Neuer Tab ${index + 1}`} auswählen`} className="browser-tab-select" onClick={() => void command(() => window.studio.browserSelectTab(tab.id))}>
-          <Globe2 size={14} aria-hidden="true" /><span>{tab.title || tab.url || 'Neuer Tab'}</span>{tab.loading ? <RotateCw size={12} className="spin" aria-label="Lädt" /> : null}
+        <button type="button" role="tab" aria-selected={tab.id === state.activeTabId} aria-label={t('selectTab', tab.title || tab.url || t('newTab') + ' ' + (index + 1))} className="browser-tab-select" onClick={() => void command(() => window.studio.browserSelectTab(tab.id))}>
+          <Globe2 size={14} aria-hidden="true" /><span>{tab.title || tab.url || t('newTab')}</span>{tab.loading ? <RotateCw size={12} className="spin" aria-label={t('tabLoading')} /> : null}
         </button>
-        <button type="button" className="browser-tab-close" title="Tab schließen" aria-label={`${tab.title || tab.url || `Tab ${index + 1}`} schließen`} onClick={() => void command(() => window.studio.browserCloseTab(tab.id))}><X size={13} /></button>
+        <button type="button" className="browser-tab-close" title={t('closeTab')} aria-label={t('closeNamed', tab.title || tab.url || t('tab') + ' ' + (index + 1))} onClick={() => void command(() => window.studio.browserCloseTab(tab.id))}><X size={13} /></button>
       </div>)}
-      <button type="button" className="browser-tab-add" aria-label="Neuer Tab" title="Neuer Tab" onClick={() => void command(() => window.studio.browserNewTab())}><Plus size={17} /></button>
+      <button type="button" className="browser-tab-add" aria-label={t('newTab')} title={t('newTab')} onClick={() => void command(() => window.studio.browserNewTab())}><Plus size={17} /></button>
     </div>
     <div className="browser-toolbar">
       <div className="browser-nav-buttons">
-        <button type="button" className="icon-button" aria-label="Zurück" title="Zurück" disabled={!state.canGoBack} onClick={() => void command(() => window.studio.browserBack())}><ArrowLeft size={17} /></button>
-        <button type="button" className="icon-button" aria-label="Vorwärts" title="Vorwärts" disabled={!state.canGoForward} onClick={() => void command(() => window.studio.browserForward())}><ArrowRight size={17} /></button>
-        <button type="button" className="icon-button" aria-label="Neu laden" title="Neu laden" disabled={!state.url} onClick={() => void command(() => window.studio.browserReload())}><RotateCw size={17} className={state.loading ? 'spin' : undefined} /></button>
-        <button type="button" className="icon-button" aria-label="Screenshot in Zwischenablage kopieren" title="Sichtbaren Tab als Screenshot kopieren" disabled={!active || !state.url || state.loading} onClick={() => void capture()}><Camera size={17} /></button>
-        <button type="button" className="icon-button" aria-label="Im Standardbrowser öffnen" title="Seite im Standardbrowser öffnen" disabled={!active || !state.url || state.loading} onClick={() => void openExternal()}><ExternalLink size={17} /></button>
+        <button type="button" className="icon-button" aria-label={t('back')} title={t('back')} disabled={!state.canGoBack} onClick={() => void command(() => window.studio.browserBack())}><ArrowLeft size={17} /></button>
+        <button type="button" className="icon-button" aria-label={t('forward')} title={t('forward')} disabled={!state.canGoForward} onClick={() => void command(() => window.studio.browserForward())}><ArrowRight size={17} /></button>
+        <button type="button" className="icon-button" aria-label={t('reload')} title={t('reload')} disabled={!state.url} onClick={() => void command(() => window.studio.browserReload())}><RotateCw size={17} className={state.loading ? 'spin' : undefined} /></button>
+        <button type="button" className="icon-button" aria-label={t('copy')} title={t('copyTab')} disabled={!active || !state.url || state.loading} onClick={() => void capture()}><Camera size={17} /></button>
+        <button type="button" className="icon-button" aria-label={t('external')} title={t('externalPage')} disabled={!active || !state.url || state.loading} onClick={() => void openExternal()}><ExternalLink size={17} /></button>
       </div>
       <form className="browser-address" onSubmit={(event) => void navigate(event)}>
         <Globe2 size={17} aria-hidden="true" />
-        <label className="sr-only" htmlFor="browser-url">Webadresse</label>
+        <label className="sr-only" htmlFor="browser-url">{t('address')}</label>
         <input id="browser-url" type="text" inputMode="url" autoComplete="url" spellCheck={false} value={address} onChange={(event) => setAddress(event.target.value)} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} placeholder="https://example.com" />
-        <button type="submit" className="secondary-button">Öffnen</button>
+        <button type="submit" className="secondary-button">{t('navigate')}</button>
       </form>
     </div>
     {error || state.error ? <div className="browser-error" role="alert">{error || state.error}</div> : null}
     {notice ? <div className="browser-notice" role="status">{notice}</div> : null}
-    {shared ? <small className="browser-device-note">Tabs und Fehlerberichte bleiben auf diesem Gerät.</small> : <details className="browser-bug-recording" onToggle={() => requestAnimationFrame(syncBounds)}>
-      <summary>Fehlerablauf aufnehmen</summary>
-      {!bugRecording && !bugDraft ? <p>Nur lokale Vorschauen. Bis zu fünf Klicks auf Elemente mit <code>data-testid</code> oder ID und ausdrücklich markierte Größenwechsel. Eingaben, Seitentext und Cookies werden nicht übernommen.</p> : null}
-      <button className="secondary-button small" type="button" disabled={!active || !snapshot || !state.url || bugBusy} onClick={() => void toggleBugRecording()}>{bugBusy ? 'Bitte warten…' : bugRecording ? 'Aufnahme stoppen' : 'Aufnahme starten'}</button>
-      {bugRecording ? <button className="text-button" type="button" disabled={bugBusy} onClick={() => void markBugResize()}>Aktuelle Größe als Schritt</button> : null}
+    {shared ? <small className="browser-device-note">{t('device')}</small> : <details className="browser-bug-recording" onToggle={() => requestAnimationFrame(syncBounds)}>
+      <summary>{t('recordBug')}</summary>
+      {!bugRecording && !bugDraft ? <p>{t('localOnly')} <code>data-testid</code> {t('recordLimit')}</p> : null}
+      <button className="secondary-button small" type="button" disabled={!active || !snapshot || !state.url || bugBusy} onClick={() => void toggleBugRecording()}>{bugBusy ? t('busy') : bugRecording ? t('stop') : t('start')}</button>
+      {bugRecording ? <button className="text-button" type="button" disabled={bugBusy} onClick={() => void markBugResize()}>{t('mark')}</button> : null}
       {bugDraft ? <form onSubmit={(event) => void saveBugRecording(event)}>
-        <p className="browser-bug-source">{bugDraft.url} · Startgröße {bugDraft.width} × {bugDraft.height} px</p>
-        <p className="browser-bug-source">{bugDraft.diagnostics.length ? `Fehlerhinweise während der Aufnahme: ${bugDraft.diagnostics.map((item) => `${item.category}${item.line ? ` · Zeile ${item.line}` : ''}`).join(', ')}` : 'Keine zusätzlichen Konsolen- oder Ladefehler während der Aufnahme.'} Originalmeldungen werden nicht gespeichert.</p>
-        <ol>{bugDraft.actions.map((step, index) => <li key={`${index}-${step.kind}`}><span>{step.kind === 'click' ? `Klick auf ${step.target.kind === 'test-id' ? 'data-testid' : 'ID'} „${step.target.value}“` : `Fenster ${step.width} × ${step.height} px`}</span>{step.kind === 'click' ? <button className="text-button" type="button" disabled={bugBusy} onClick={() => { setBugTargetKind(step.target.kind); setBugTargetValue(step.target.value); }}>Als Prüfziel nutzen</button> : null}<button className="text-button" type="button" disabled={bugBusy} onClick={() => setBugDraft((current) => current ? { ...current, actions: current.actions.filter((_item, at) => at !== index) } : null)}>Entfernen</button></li>)}</ol>
-        <label>Zu dieser Karte speichern<select value={bugCardId} required disabled={bugBusy} onChange={(event) => setBugCardId(event.target.value)}><option value="">Karte wählen</option>{snapshot?.cards.filter((card) => !card.archivedAt).map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
-        <div className="browser-bug-expectation"><label>Element<select value={bugTargetKind} disabled={bugBusy} onChange={(event) => setBugTargetKind(event.target.value as BugReplayTarget['kind'])}><option value="test-id">data-testid</option><option value="id">ID</option></select></label><label>Bezeichner<input value={bugTargetValue} required maxLength={80} disabled={bugBusy} onChange={(event) => setBugTargetValue(event.target.value)} placeholder="filter-button" /></label><label>Erwartung<select value={bugExpected} disabled={bugBusy} onChange={(event) => setBugExpected(event.target.value as 'visible' | 'hidden')}><option value="visible">bleibt sichtbar</option><option value="hidden">ist verborgen</option></select></label></div>
-        <button className="secondary-button" type="submit" disabled={bugBusy || !bugCardId || !bugTargetValue.trim() || !bugDraft.actions.length}>An Karte speichern</button>
+        <p className="browser-bug-source">{bugDraft.url} {t('startSize')} {bugDraft.width} × {bugDraft.height} px</p>
+        <p className="browser-bug-source">{bugDraft.diagnostics.length ? t('diagnostics', bugDraft.diagnostics.map((item) => item.category + (item.line ? t('line', item.line) : '')).join(', ')) : t('noErrors')} {t('noMessages')}</p>
+        <ol>{bugDraft.actions.map((step, index) => <li key={`${index}-${step.kind}`}><span>{step.kind === 'click' ? t('clickTarget', step.target.kind === 'test-id' ? 'data-testid' : 'ID', step.target.value) : t('window', step.width, step.height)}</span>{step.kind === 'click' ? <button className="text-button" type="button" disabled={bugBusy} onClick={() => { setBugTargetKind(step.target.kind); setBugTargetValue(step.target.value); }}>{t('useTarget')}</button> : null}<button className="text-button" type="button" disabled={bugBusy} onClick={() => setBugDraft((current) => current ? { ...current, actions: current.actions.filter((_item, at) => at !== index) } : null)}>{t('remove')}</button></li>)}</ol>
+        <label>{t('saveTo')}<select value={bugCardId} required disabled={bugBusy} onChange={(event) => setBugCardId(event.target.value)}><option value="">{t('pickCard')}</option>{snapshot?.cards.filter((card) => !card.archivedAt).map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
+        <div className="browser-bug-expectation"><label>{t('element')}<select value={bugTargetKind} disabled={bugBusy} onChange={(event) => setBugTargetKind(event.target.value as BugReplayTarget['kind'])}><option value="test-id">data-testid</option><option value="id">ID</option></select></label><label>{t('identifier')}<input value={bugTargetValue} required maxLength={80} disabled={bugBusy} onChange={(event) => setBugTargetValue(event.target.value)} placeholder="filter-button" /></label><label>{t('expectation')}<select value={bugExpected} disabled={bugBusy} onChange={(event) => setBugExpected(event.target.value as 'visible' | 'hidden')}><option value="visible">{t('visible')}</option><option value="hidden">{t('hidden')}</option></select></label></div>
+        <button className="secondary-button" type="submit" disabled={bugBusy || !bugCardId || !bugTargetValue.trim() || !bugDraft.actions.length}>{t('saveCard')}</button>
       </form> : null}
-      {!snapshot ? <small>Wähle zuerst ein Projekt.</small> : null}
+      {!snapshot ? <small>{t('chooseProject')}</small> : null}
     </details>}
     {state.diagnostics.length ? <BrowserDiagnostics readOnly={shared} diagnostics={state.diagnostics} selectedId={selectedDiagnosticId} snapshot={snapshot} columnId={columnId} reproduction={reproduction} saving={savingDiagnostic} onSelect={setSelectedDiagnosticId} onColumn={setColumnId} onReproduction={setReproduction} onCreate={(event) => void createDiagnosticCard(event)} onToggle={() => requestAnimationFrame(syncBounds)} /> : null}
     <div className="browser-viewport" ref={viewport}>
-      {!state.url ? <div className="browser-empty"><Globe2 size={30} /><h2>Webvorschau</h2><p>Öffne hier eine Seite von Hand. Kartenagenten erhalten keinen Zugriff auf diese Tabs.{!shared && ' Ihre lesende lokale Browserprüfung stellst du unter Einstellungen ein.'}</p>{onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>Browser-Einstellungen öffnen</button> : null}</div> : null}
+      {!state.url ? <div className="browser-empty"><Globe2 size={30} /><h2>{t('preview')}</h2><p>{t('manualOpen')}{!shared && t('accessHint')}</p>{onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>{t('settings')}</button> : null}</div> : null}
     </div>
   </section>;
 }
@@ -229,15 +232,16 @@ export function BrowserDiagnostics({ readOnly = false, diagnostics, selectedId, 
   diagnostics: BrowserDiagnostic[]; selectedId: string | null; snapshot: ProjectSnapshot | null; columnId: string; reproduction: string; saving: boolean;
   onSelect: (id: string) => void; onColumn: (id: string) => void; onReproduction: (value: string) => void; onCreate: (event: React.FormEvent<HTMLFormElement>) => void; onToggle?: () => void;
 }) {
-  return <details className="browser-diagnostics" onToggle={onToggle}><summary>{diagnostics.length} Fehler im lokalen Dev-Server erfasst</summary>
-      <p>Nur Konsolenfehler und Ladefehler von localhost werden erfasst. Der Verlauf bleibt bis zum Schließen des Tabs oder App-Neustart im Arbeitsspeicher.{!readOnly && ' Eine Karte wird erst auf deinen Klick gespeichert.'}</p>
+  const t = previewLabels(useUiLanguage());
+  return <details className="browser-diagnostics" onToggle={onToggle}><summary>{t('errorCount', diagnostics.length)}</summary>
+      <p>{t('errorScope')}{!readOnly && t('cardConsent')}</p>
       <form onSubmit={readOnly ? (event) => event.preventDefault() : onCreate}>
-        <label>Fehler auswählen<select value={selectedId ?? ''} onChange={(event) => onSelect(event.target.value)}>{diagnostics.map((item) => <option key={item.id} value={item.id}>{item.kind === 'console' ? 'Konsole' : 'Laden'} · {item.message.slice(0, 100)}</option>)}</select></label>
+        <label>{t('pickError')}<select value={selectedId ?? ''} onChange={(event) => onSelect(event.target.value)}>{diagnostics.map((item) => <option key={item.id} value={item.id}>{item.kind === 'console' ? t('console') : t('load')} · {item.message.slice(0, 100)}</option>)}</select></label>
         {diagnostics.filter((item) => item.id === selectedId).map((item) => <div className="browser-diagnostic-source" key={item.id}><strong>{item.message}</strong><small>{item.pageUrl}{item.sourceUrl ? ` · ${item.sourceUrl}${item.line ? `:${item.line}` : ''}` : ''}</small></div>)}
         {!readOnly && <>
-          <label>Reproduktionsschritte<textarea rows={2} maxLength={2_000} value={reproduction} onChange={(event) => onReproduction(event.target.value)} placeholder="Was hast du vor dem Fehler getan?" /></label>
-          <div className="browser-diagnostic-action"><label>Spalte<select value={columnId} disabled={!snapshot || saving} onChange={(event) => onColumn(event.target.value)}>{snapshot?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="secondary-button" type="submit" disabled={!snapshot || !columnId || saving}>{saving ? 'Speichere…' : 'Als Karte anlegen'}</button></div>
-          {!snapshot ? <small>Wähle zuerst ein Projekt, um eine Karte anzulegen.</small> : null}
+          <label>{t('reproduce')}<textarea rows={2} maxLength={2_000} value={reproduction} onChange={(event) => onReproduction(event.target.value)} placeholder={t('reproductionHint')} /></label>
+          <div className="browser-diagnostic-action"><label>{t('column')}<select value={columnId} disabled={!snapshot || saving} onChange={(event) => onColumn(event.target.value)}>{snapshot?.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="secondary-button" type="submit" disabled={!snapshot || !columnId || saving}>{saving ? t('saving') : t('create')}</button></div>
+          {!snapshot ? <small>{t('projectForCard')}</small> : null}
         </>}
       </form>
     </details>;

@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { workflowLabels } from './workflow-language';
 import { useCallback, useLayoutEffect, useState } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
@@ -29,6 +31,7 @@ export function TeamWorkflowView(props: Props) {
 }
 
 function Workflows(props: Props) {
+  const t = workflowLabels(useUiLanguage());
   const [denied, setDenied] = useState(false);
   const deny = useCallback(() => setDenied(true), []);
   const [revision, setRevision] = useState(0);
@@ -51,16 +54,16 @@ function Workflows(props: Props) {
 
   return <div className="standard-page team-workflows">
     <div className="view-header">
-      <h2>Workflows</h2>
-      <button type="button" className="text-button" onClick={props.onOpenAgents}>Agenten</button>
-      <button type="button" className="text-button" onClick={props.onOpenDecisions}>Entscheidungen</button>
-      <button type="button" className="icon-button" aria-label="Workflows aktualisieren" onClick={reload}>
+      <h2>{t('workflows')}</h2>
+      <button type="button" className="text-button" onClick={props.onOpenAgents}>{t('agents')}</button>
+      <button type="button" className="text-button" onClick={props.onOpenDecisions}>{t('decisions')}</button>
+      <button type="button" className="icon-button" aria-label={t('refresh')} onClick={reload}>
         <RefreshCw size={15} aria-hidden="true" />
       </button>
     </div>
-    {offline && <p role="status">Verbindung unterbrochen. Deine Eingaben bleiben bis zur erneuten Zugriffsprüfung in dieser Ansicht.</p>}
-    {denied || (error && !offline) ? <p role="alert">{error ?? 'Zugriff auf die Teamabsprachen konnte nicht bestätigt werden.'}</p>
-      : !plan ? <p role="status">Reihenfolge wird geladen…</p>
+    {offline && <p role="status">{t('offline')}</p>}
+    {denied || (error && !offline) ? <p role="alert">{error ?? t('denied')}</p>
+      : !plan ? <p role="status">{t('loadingOrder')}</p>
       : <div hidden={offline} inert={offline}>
           <PlanEditor key={[plan.memberId, plan.coordinate, plan.reorder].join('/')} {...props} {...plan}
             offline={offline} onAccessDenied={deny} revision={revision} reload={reload} />
@@ -72,6 +75,8 @@ function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, boa
   registerLeaveGuard, onAccessDenied, revision, reload, offline }: Props & Plan & {
     offline: boolean; onAccessDenied: () => void; revision: number; reload: () => void;
   }) {
+  const language = useUiLanguage();
+  const t = workflowLabels(language);
   const [selected, setSelected] = useState('');
   const [managerEditing, setManagerEditing] = useState(false);
   const [orderEditing, setOrderEditing] = useState(false);
@@ -79,41 +84,41 @@ function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, boa
   const [saving, setSaving] = useState(false);
   const editing = orderEditing || agreementEditing || managerEditing;
   useLayoutEffect(() => registerLeaveGuard?.(() => !saving &&
-    (!editing || window.confirm('Ungespeicherte Änderung am Ablauf verwerfen?'))),
-  [editing, saving, registerLeaveGuard]);
+    (!editing || window.confirm(t('discard')))),
+  [editing, saving, registerLeaveGuard, language]);
 
   const scope = { workspaceId, projectId, memberId };
   const card = board.cards.find(item => item.id === selected);
   const hasLinks = board.cards.some(item => !item.completedAt && item.runGate?.dependencies.length);
-  const paused = board.projectPauseState === 'requested' ? 'Projekt wird angehalten'
-    : board.projectPauseState === 'paused' ? 'Projekt pausiert' : '';
+  const paused = board.projectPauseState === 'requested' ? t('stopping')
+    : board.projectPauseState === 'paused' ? t('projectPaused') : '';
   return <>
     {paused && <p role="status">{paused}</p>}
-    {board.truncated && <p role="status">Die Übersicht enthält den geladenen Ausschnitt des Boards.</p>}
+    {board.truncated && <p role="status">{t('partial')}</p>}
     {!offline && <TeamFollowNotice {...scope} cards={board.cards} onOpenCard={onOpenCard} />}
-    {!board.cards.length ? <p>Lege im Board die erste Aufgabe an, um eine Reihenfolge zu planen.</p> : <>
-      {hasLinks && <ManagerRunOrder cards={board.cards} onOpenCard={onOpenCard} initiallyOpen />}
+    {!board.cards.length ? <p>{t('startPlanning')}</p> : <>
+      {hasLinks && <ManagerRunOrder language={language} cards={board.cards} onOpenCard={onOpenCard} initiallyOpen />}
       <TeamManagerCoordination {...scope} workflow canReorder={reorder} board={board} offline={offline}
         refresh={revision} canManage={coordinate} onAccessDenied={onAccessDenied} onOpenCard={onOpenCard}
         onSelect={setSelected} onEditing={setManagerEditing} onSaving={setSaving}
         cardEditing={agreementEditing || orderEditing || saving} onSaved={id => { setSelected(id); reload(); }} />
-      {!managerEditing && <section className="workflow-plan" aria-label="Karten verknüpfen">
-        <h3>{coordinate ? 'Karten verknüpfen' : 'Absprachen der Karten'}</h3>
-        <p>{coordinate ? 'Wähle die Aufgabe, die auf eine andere warten oder sich mit ihr abstimmen soll.'
-          : 'Wähle eine Aufgabe, um ihre Absprachen und offenen Fragen zu sehen.'}</p>
+      {!managerEditing && <section className="workflow-plan" aria-label={t('linkCards')}>
+        <h3>{coordinate ? t('linkCards') : t('agreements')}</h3>
+        <p>{coordinate ? t('chooseWaiting')
+          : t('chooseRead')}</p>
         <div className="workflow-select">
-          <select aria-label="Aufgabe für den Ablauf" value={card?.id ?? ''} disabled={editing || saving}
+          <select aria-label={t('task')} value={card?.id ?? ''} disabled={editing || saving}
             onChange={event => setSelected(event.target.value)}>
-            <option value="">Aufgabe auswählen …</option>
+            <option value="">{t('choose')}</option>
             {board.cards.map(item => <option key={item.id} value={item.id}>
-              {item.title} · #{item.id.slice(0, 6)}{item.completedAt ? ' · Erledigt' : ''}
+              {item.title} · #{item.id.slice(0, 6)}{item.completedAt ? t('completed') : ''}
             </option>)}
           </select>
           {card && <button className="text-button" type="button" onClick={() => onOpenCard(card.id)}>
-            Zur Karte <ArrowUpRight size={14} aria-hidden="true" />
+            {t('goToCard')} <ArrowUpRight size={14} aria-hidden="true" />
           </button>}
         </div>
-        {selected && !card && <p role="status">Die gewählte Karte ist nicht mehr in dieser Ansicht.</p>}
+        {selected && !card && <p role="status">{t('gone')}</p>}
         {card && <>
           {reorder && !agreementEditing && board.cards.length > 1 && !card.completedAt && <TeamRunOrderEditor {...scope} initiallyOpen offline={offline}
             onEditing={setOrderEditing} onSaving={setSaving} card={card} board={board} onReload={async () => reload()} />}

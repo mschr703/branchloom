@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { chatAgentText } from './chat-agent-language';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus } from 'lucide-react';
 import type { AgentPreset } from '../../shared/types';
@@ -10,35 +12,37 @@ interface Props {
   onSaved: (profile: AgentPreset) => void;
 }
 
-function problemFor(input: ReturnType<typeof agentProfileInput>) {
-  if (!input.name) return 'Gib dem Profil einen Namen.';
+function problemFor(input: ReturnType<typeof agentProfileInput>, t: typeof chatAgentText.de) {
+  if (!input.name) return t.needName;
   if (input.model && (input.model.length > 200 || /^-|\s/.test(input.model)))
-    return 'Gib eine einzelne Modellkennung ohne Leerzeichen und ohne führenden Bindestrich ein.';
+    return t.modelHint;
   if (input.kind !== 'custom') return '';
   if (!/^(?:[\w.-]+|[A-Za-z]:[\\/].+|\/.+)$/.test(input.command) || input.command.length > 1000)
-    return 'Gib einen Programmnamen oder einen absoluten Pfad an. Argumente gehören ins nächste Feld.';
+    return t.commandHint;
   if (!input.args.some(arg => arg.includes('{prompt}')))
-    return 'Ergänze {prompt} in den Argumenten, damit das Programm die Aufgabe erhält.';
+    return t.promptHint;
   if (input.args.length > 40 || input.args.some(arg => arg.length > 1000))
-    return 'Verwende höchstens 40 Argumente mit jeweils bis zu 1.000 Zeichen.';
+    return t.length;
   if (input.args.some(arg => /(?:^|[\s-])(?:api[_.-]?key|token|password|secret|authorization)(?:$|[=\s:])/i.test(arg)))
-    return 'Entferne Zugangsdaten aus den Argumenten und melde dich direkt im Programm an.';
+    return t.secret;
   return '';
 }
 
 // Only create a new device profile. Editing an existing launcher here could
 // change other projects that already depend on it.
 export function MemberAgentProfile({ disabled, onSaved, forManager = false }: Props) {
+  const t = chatAgentText[useUiLanguage()];
   const [open, setOpen] = useState(false);
   return <>
     <button className="text-button member-profile-add" type="button" disabled={disabled}
       aria-haspopup="dialog" onClick={() => setOpen(true)}><Plus size={16} aria-hidden="true" />
-      {forManager ? 'Codex-Profil anlegen' : 'Agent anlegen'}</button>
+      {forManager ? t.codex : t.agent}</button>
     {open && <NewProfileDialog disabled={disabled} onSaved={onSaved} forManager={forManager} close={() => setOpen(false)} />}
   </>;
 }
 
 function NewProfileDialog({ disabled, onSaved, close, forManager }: Props & { close: () => void }) {
+  const t = chatAgentText[useUiLanguage()];
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState({ ...emptyAgentDraft, command: memberPrograms.codex });
@@ -57,10 +61,10 @@ function NewProfileDialog({ disabled, onSaved, close, forManager }: Props & { cl
     // The device manager only accepts a standard Codex profile, never a custom launcher.
     const input = agentProfileInput(forManager ? { ...emptyAgentDraft, name: draft.name, role: 'management',
       command: memberPrograms.codex, model: draft.model } : draft);
-    const invalid = problemFor(input);
+    const invalid = problemFor(input, t);
     if (invalid) { setProblem(invalid); return; }
     if (forManager && input.model && !/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(input.model)) {
-      setProblem('Verwende eine Modellkennung mit bis zu 128 Buchstaben, Ziffern, Punkten, Bindestrichen oder Unterstrichen.');
+      setProblem(t.managerModelHint);
       return;
     }
     pending.current = true;
@@ -76,33 +80,32 @@ function NewProfileDialog({ disabled, onSaved, close, forManager }: Props & { cl
       onSaved(saved);
       close();
     } catch {
-      setProblem('Speichern nicht bestätigt. Prüfe die lokalen Profile, bevor du es erneut versuchst.');
+      setProblem(t.saveError);
     } finally { pending.current = false; setSaving(false); }
   }
   return <dialog className="member-profile-dialog" ref={dialog} aria-labelledby={title}
     onCancel={event => { event.preventDefault(); if (!pending.current) close(); }}
     onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <form onSubmit={event => void save(event)} autoComplete="off">
-      <header><h2 id={title}>{forManager ? 'Lokales Codex-Profil anlegen' : 'Lokalen Agenten anlegen'}</h2>
-        <p>Das Profil steht auf diesem Gerät in allen Projekten zur Verfügung. {forManager
-          ? 'Du legst es anschließend separat als Manager fest.' : 'Die Auswahl gilt nur für dich in diesem Teamprojekt.'}</p>
+      <header><h2 id={title}>{forManager ? t.createCodex : t.createAgent}</h2>
+        <p>{t.scope} {forManager
+          ? t.setLater : t.teamScope}</p>
       </header>
       <fieldset disabled={disabled || saving}>
         {forManager ? <>
-          <label>Name<input name="name" autoFocus required maxLength={80} value={draft.name} placeholder="Codex"
+          <label>{t.name}<input name="name" autoFocus required maxLength={80} value={draft.name} placeholder="Codex"
             onChange={event => { setDraft({ ...draft, name: event.target.value }); setProblem(''); }} /></label>
-          <label>Modell (optional)<input name="model" maxLength={128} value={draft.model ?? ''} placeholder="CLI-Standard"
+          <label>{t.model}<input name="model" maxLength={128} value={draft.model ?? ''} placeholder={t.default}
             onChange={event => { setDraft({ ...draft, model: event.target.value }); setProblem(''); }} /></label>
         </> : <AgentProfileFields draft={draft} member onChange={next => { setDraft(next); setProblem(''); }} />}
       </fieldset>
-      {draft.kind !== 'custom' && <p>Das Programm <code>{draft.command}</code> muss auf diesem Gerät installiert sein.
-        Prüfe vor dem Start, ob du dort angemeldet bist.</p>}
-      {disabled && <p role="status">Die Einrichtung ist im Moment gesperrt.</p>}
+      {draft.kind !== 'custom' && <p>{t.program} <code>{draft.command}</code> {t.install}</p>}
+      {disabled && <p role="status">{t.locked}</p>}
       {problem && <div className="inline-error" role="alert">{problem}</div>}
       <footer>
-        <button className="secondary-button" type="button" onClick={close} disabled={saving}>Abbrechen</button>
+        <button className="secondary-button" type="button" onClick={close} disabled={saving}>{t.cancel}</button>
         <button className="primary-button" type="submit" disabled={disabled || saving}>
-          {saving ? 'Speichert…' : forManager ? 'Profil speichern' : 'Speichern und auswählen'}
+          {saving ? t.saving : forManager ? t.save : t.saveAndSelect}
         </button>
       </footer>
     </form>

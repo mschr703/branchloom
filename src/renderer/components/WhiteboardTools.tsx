@@ -1,3 +1,4 @@
+import { useWorkspaceText } from '../workspace-language';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { CheckSquare2, Diamond, Image, Link2, Minus, Plus, Square, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
 import type { WhiteboardNodeShape } from '../../shared/types';
@@ -15,6 +16,7 @@ type ToolProps = Common & ({
 });
 
 export function WhiteboardTools(props: ToolProps) {
+  const tx = useWorkspaceText();
   const { team, open, onOpenChange, disabled, dragType, onShape } = props;
   const trigger = useRef<HTMLButtonElement>(null);
   const palette = useRef<HTMLDivElement>(null);
@@ -37,12 +39,12 @@ export function WhiteboardTools(props: ToolProps) {
   }
   function tool(id: Tool, name: string, label: string, icon: ReactNode, onClick: () => void, enabled = adding) {
     return <button key={id} type="button" className={prefix + '-tool-shortcut'} data-tool={id} disabled={!enabled}
-      title={name + ' · klicken oder ziehen'} aria-label={name} aria-pressed={id === 'line' && !team ? props.drawing : undefined}
+      title={name + tx(' · klicken oder ziehen')} aria-label={name} aria-pressed={id === 'line' && !team ? props.drawing : undefined}
       draggable={enabled} onDragStart={(event) => { event.dataTransfer.setData(dragType, id); event.dataTransfer.effectAllowed = 'copy'; }}
       onClick={onClick}>{icon}<span>{label}</span></button>;
   }
   return <div className={team ? 'sketch-tools team-wb-toolbar' : 'sketch-tools wb-shape-rail'} role="group"
-    aria-label={team ? 'Whiteboard-Werkzeuge' : 'Formenbibliothek'}
+    aria-label={team ? tx('Whiteboard-Werkzeuge') : tx('Formenbibliothek')}
     onKeyDown={(event) => {
       if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
       if (event.target === trigger.current && event.key === 'ArrowDown' && open) {
@@ -50,26 +52,26 @@ export function WhiteboardTools(props: ToolProps) {
       }
     }}>
     <div className="sketch-shortcuts">
-      {tool('note', 'Notiz hinzufügen', 'Notiz', <StickyNote />, () => onShape('note'))}
-      {tool('text', 'Text hinzufügen', 'Text', <TextCursorInput />, () => onShape('text'))}
-      {team ? tool('card', 'Bereich hinzufügen', 'Bereich', <Square />, () => onShape('card'))
-        : tool('checklist', 'Aufgabenliste hinzufügen', 'Liste', <CheckSquare2 />, props.onChecklist)}
-      {team ? tool('step', 'Schritt hinzufügen', 'Schritt', <Workflow />, () => onShape('step'))
-        : tool('image', 'Bild hinzufügen', 'Bild', <Image />, props.onImage)}
+      {tool('note', tx('Notiz hinzufügen'), tx('Notiz'), <StickyNote />, () => onShape('note'))}
+      {tool('text', tx('Text hinzufügen'), tx('Text'), <TextCursorInput />, () => onShape('text'))}
+      {team ? tool('card', tx('Bereich hinzufügen'), tx('Bereich'), <Square />, () => onShape('card'))
+        : tool('checklist', tx('Aufgabenliste hinzufügen'), tx('Liste'), <CheckSquare2 />, props.onChecklist)}
+      {team ? tool('step', tx('Schritt hinzufügen'), tx('Schritt'), <Workflow />, () => onShape('step'))
+        : tool('image', tx('Bild hinzufügen'), tx('Bild'), <Image />, props.onImage)}
       <hr />
-      {tool('decision', 'Entscheidung hinzufügen', 'Raute', <Diamond />, () => onShape('decision'))}
+      {tool('decision', tx('Entscheidung hinzufügen'), tx('Raute'), <Diamond />, () => onShape('decision'))}
       {team ? <button className="team-wb-tool-connect" type="button" disabled={props.connectDisabled} onClick={props.onConnect}
-        title="Zwei Elemente verbinden"><Link2 /><span>Verbinden</span></button>
-        : tool('line', 'Linie zeichnen', 'Linie', <Minus />, props.onLine, !props.lineDisabled)}
+        title={tx('Zwei Elemente verbinden')}><Link2 /><span>{tx('Verbinden')}</span></button>
+        : tool('line', tx('Linie zeichnen'), tx('Linie'), <Minus />, props.onLine, !props.lineDisabled)}
       <hr />
-      <button ref={trigger} className={prefix + '-tool-add'} type="button" disabled={!adding} aria-label="Elemente hinzufügen"
-        aria-expanded={open} aria-controls={paletteId} title="Alle Elemente" onClick={() => onOpenChange(!open)}><Plus /><span>Mehr</span></button>
+      <button ref={trigger} className={prefix + '-tool-add'} type="button" disabled={!adding} aria-label={tx('Elemente hinzufügen')}
+        aria-expanded={open} aria-controls={paletteId} title={tx('Alle Elemente')} onClick={() => onOpenChange(!open)}><Plus /><span>{tx('Mehr')}</span></button>
     </div>
-    {open && <div ref={palette} id={paletteId} className={'sketch-palette ' + paletteId} role="group" aria-label="Weitere Whiteboard-Elemente"
+    {open && <div ref={palette} id={paletteId} className={'sketch-palette ' + paletteId} role="group" aria-label={tx('Weitere Whiteboard-Elemente')}
       onDragStart={(event) => { event.currentTarget.classList.add('is-dragging'); }}
       onDragEnd={(event) => { event.currentTarget.classList.remove('is-dragging'); }}>
-      <div className="sketch-palette-heading"><strong>Elemente</strong><button type="button" aria-label="Elementauswahl schließen" onClick={close}><X size={16} /></button></div>
-      <p>Per Klick in die Mitte setzen oder direkt auf die Fläche ziehen.</p>
+      <div className="sketch-palette-heading"><strong>{tx('Elemente')}</strong><button type="button" aria-label={tx('Elementauswahl schließen')} onClick={close}><X size={16} /></button></div>
+      <p>{tx('Per Klick in die Mitte setzen oder direkt auf die Fläche ziehen.')}</p>
       {props.children}
     </div>}
   </div>;

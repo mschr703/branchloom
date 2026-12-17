@@ -528,7 +528,9 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     let distance = { x: Infinity, y: Infinity };
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const canvas = document.querySelector('.wb-canvas .react-flow__pane').getBoundingClientRect();
-      const shape = document.querySelector('.wb-unsaved-node.wb-shape-data').getBoundingClientRect();
+      const dataShape = document.querySelector('.wb-unsaved-node.wb-shape-data');
+      if (getComputedStyle(dataShape).position !== 'absolute') throw new Error('Data shape participates in document flow.');
+      const shape = dataShape.getBoundingClientRect();
       distance = { x: Math.abs(shape.left + shape.width / 2 - canvas.left - 120),
         y: Math.abs(shape.top + shape.height / 2 - canvas.top - 120) };
       if (distance.x <= 40 && distance.y <= 40) return distance;
@@ -912,6 +914,8 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     };
     const button = (label) => [...document.querySelectorAll('.wb-inspector button')].find((item) => item.textContent?.includes(label));
     await wait(() => document.querySelector('.wb-node-draft')?.textContent?.includes('Release outline') && button('In Plan übernehmen'), 'persisted planning draft');
+    if (getComputedStyle(document.querySelector('.wb-node-draft')).position !== 'absolute')
+      throw new Error('A note can offset the next node from its connection handles.');
     if (button('Als Aufgabe ins Board')) throw new Error('An unaccepted planning draft became promotable.');
     return true;
   })()`);

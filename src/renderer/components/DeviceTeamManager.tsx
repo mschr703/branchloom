@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { teamManagerText } from './team-manager-language';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, LockKeyhole, Square } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
@@ -20,21 +22,6 @@ interface Props extends DeviceManagerScope {
   onOpenCard?: (id: string) => void;
 }
 
-const messages: Record<typeof codes[keyof typeof codes], string> = {
-  [codes.denied]: 'Prüfe, ob du noch als Owner mit diesem Projekt verbunden bist.',
-  [codes.changed]: 'Die Vorschau ist abgelaufen oder der Projektstand hat sich geändert. Prüfe die Daten erneut.',
-  [codes.input]: 'Prüfe Frage, Kartentitel und Spalten auf Namen, Links oder vertrauliche Angaben.',
-  [codes.limit]: 'Dein Limit für die letzten 24 Stunden ist erreicht.',
-  [codes.cancelled]: 'Anfrage abgebrochen. Bereits übertragene Daten können Kosten verursachen.',
-  [codes.timeout]: 'Codex hat nicht rechtzeitig geantwortet. Es wurde keine Absprache übernommen.',
-  [codes.busy]: 'Auf diesem Gerät läuft bereits eine Anfrage.',
-  [codes.empty]: 'Lege zuerst eine Karte in diesem Projekt an.',
-  [codes.profile]: 'Wähle ein aktives Codex-Standardprofil auf diesem Gerät.',
-  [codes.invalidAnswer]: 'Die Antwort enthielt unzulässigen Text oder unklare Kartenverweise. Sie wurde verworfen. Du kannst die Karten in Memory selbst verbinden.',
-  [codes.unavailable]: 'Keine bestätigte Antwort. Prüfe die Verbindung und deine Anmeldung in der Codex CLI.',
-  [codes.stop]: 'Der Stopp konnte nicht bestätigt werden. Prüfe den lokalen Prozess.',
-  [codes.cleanup]: 'Temporäre Daten konnten nicht vollständig entfernt werden. Prüfe den Gerätespeicher.',
-};
 function safeCode(reason: unknown) {
   return Object.values(codes).find(code => String(reason).includes(code)) ?? codes.unavailable;
 }
@@ -50,28 +37,46 @@ function same(scope: DeviceManagerScope, value: DeviceManagerScope) {
   return value.workspaceId === scope.workspaceId && value.projectId === scope.projectId && value.memberId === scope.memberId;
 }
 function Projection({ preview }: { preview: DeviceManagerPreview }) {
+  const t = teamManagerText[useUiLanguage()];
   return <div className="device-manager-preview">
-    <strong>Vorschau · {!preview.cards.length ? 'Nur deine Frage' : preview.cards.length === 1 ? '1 Karte' : preview.cards.length + ' Karten'}</strong>
+    <strong>{t.preview} {!preview.cards.length ? t.questionOnly : preview.cards.length === 1 ? t.oneCard : preview.cards.length + ' ' + t.cards}</strong>
     <p className="device-manager-question">{preview.question}</p>
-    {preview.truncated && <p role="status">Die Auswahl enthält nur einen Teil des Projekts.</p>}
-    {preview.cards.length > 0 && <ol tabIndex={0} aria-label="Karten für Codex">
+    {preview.truncated && <p role="status">{t.partial}</p>}
+    {preview.cards.length > 0 && <ol tabIndex={0} aria-label={t.cardsFor}>
       {preview.cards.map(card => <li key={card.number}>
         <span>#{card.number}</span><bdi>{card.title}</bdi>
-        <span>{card.column} · {card.activity} · {card.linked ? 'Verbunden' : 'Ohne Absprache'}</span>
+        <span>{card.column} · {card.activity} · {card.linked ? t.linked : t.noLink}</span>
       </li>)}
     </ol>}
-    <p>{preview.cards.length ? 'Codex erhält diese Frage und Kartenübersicht.' : 'Codex erhält nur deine Frage.'} Prüfe die Angaben auf vertrauliche Inhalte. Die Anfrage kann Kosten verursachen.</p>
+    <p>{preview.cards.length ? t.payload : t.payloadQuestion} {t.warning}</p>
   </div>;
 }
 
 export function DeviceTeamManager(props: Props) {
+  const t = teamManagerText[useUiLanguage()];
   if (props.board.projectPauseState !== 'active') return <p className="team-workspace-muted" role="status">
-    Die Projektpause gilt auch für den Manager. Eine laufende Anfrage wird angehalten.
+    {t.paused}
   </p>;
   return <Manager key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
 }
 
 function Manager({ workspaceId, projectId, memberId, board, profileOnly, initialQuestion, onPrepareReply, onOpenCard, onEditing, offline = false }: Props) {
+  const t = teamManagerText[useUiLanguage()];
+  const messages: Record<typeof codes[keyof typeof codes], string> = {
+    [codes.denied]: t.denied,
+    [codes.changed]: t.changed,
+    [codes.input]: t.input,
+    [codes.limit]: t.limit,
+    [codes.cancelled]: t.cancelled,
+    [codes.timeout]: t.timeout,
+    [codes.busy]: t.busy,
+    [codes.empty]: t.empty,
+    [codes.profile]: t.profile,
+    [codes.invalidAnswer]: t.invalidAnswer,
+    [codes.unavailable]: t.unavailable,
+    [codes.stop]: t.stopError,
+    [codes.cleanup]: t.cleanup,
+  };
   const scope = useMemo(() => ({ workspaceId, projectId, memberId }), [workspaceId, projectId, memberId]);
   const [settings, setSettings] = useState<DeviceManagerSettings | null>(null);
   const [agentId, setAgentId] = useState('');
@@ -142,9 +147,9 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
       // Saving a local profile neither grants manager access nor assigns it to a team.
       if (!created) return;
       if (next.revision !== created.revision) {
-        setNotice('Die Managerauswahl hat sich geändert. Prüfe das aktuelle Profil.');
+        setNotice(t.selectionChanged);
       } else if (!next.profiles.some(p => p.id === created.id && p.name === created.name && p.model === created.model)) {
-        setNotice('Das Profil wurde lokal gespeichert. Es ist für den Manager nicht verfügbar.');
+        setNotice(t.profileLocal);
       } else {
         focusProfile.current = true;
         setAgentId(created.id);
@@ -203,10 +208,10 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
   const inFlight = busy === 'run' || busy === 'stop';
   const answers = answer?.references.map(id => board.cards.find(c => c.id === id)).filter(c => c !== undefined) ?? [];
   return <>
-    <section className="device-manager" aria-label="Manager auf diesem Gerät">
+    <section className="device-manager" aria-label={t.device}>
       <header>
-        <h3>{profileOnly ? 'Privater Team-Manager' : 'Manager auf diesem Gerät'}</h3>
-        <span><LockKeyhole size={13} aria-hidden="true" /> Nur für dich</span>
+        <h3>{profileOnly ? t.privateTeam : t.device}</h3>
+        <span><LockKeyhole size={13} aria-hidden="true" /> {t.onlyYou}</span>
       </header>
       {settings ? <>
         {(settings.profiles.length > 0 || settings.agentId) && <div className="device-manager-profile">
@@ -214,86 +219,86 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
             <AgentIdentity agentId={selected.id} name={selected.name} kind="codex" role="management" />
             {selected.model && <span>{selected.model}</span>}
             {!projection && <button type="button" className="text-button" disabled={blocked}
-              onClick={() => setChoosing(true)}>Profil ändern</button>}
+              onClick={() => setChoosing(true)}>{t.changeProfile}</button>}
           </> : <>
-          <label>Festes Profil
+          <label>{t.fixedProfile}
             <select ref={profileChoice} value={agentId} disabled={blocked || Boolean(projection)} onChange={event => {
               clear(); setAgentId(event.currentTarget.value);
             }}>
-              <option value="">Kein Agent</option>
-              {agentId && !selected && <option value={agentId} disabled>Profil nicht verfügbar</option>}
+              <option value="">{t.noAgent}</option>
+              {agentId && !selected && <option value={agentId} disabled>{t.missingProfile}</option>}
               {settings.profiles.map(p => <option key={p.id} value={p.id}>{p.name}{/\bcodex\b/i.test(p.name) ? '' : ' · Codex'}{p.model ? ' · ' + p.model : ''}</option>)}
             </select>
           </label>
           {dirty ? <button className="secondary-button small" type="button" disabled={blocked}
-            onClick={() => void act('save')}>{agentId ? 'Als Manager festlegen' : 'Manager entfernen'}</button>
+            onClick={() => void act('save')}>{agentId ? t.selectManager : t.removeManager}</button>
             : null}
           {choosing && <button type="button" className="text-button" disabled={blocked} onClick={() => {
             setChoosing(false); setAgentId(settings.agentId ?? '');
-          }}>Abbrechen</button>}
+          }}>{t.cancel}</button>}
           </>}
         </div>}
         {!settings.profiles.length ? <div className="device-manager-create">
-          <p role="status">{busy === 'load' ? 'Profil wird geprüft …'
-            : 'Für den Manager brauchst du ein aktives Codex-CLI-Standardprofil auf diesem Gerät.'}</p>
+          <p role="status">{busy === 'load' ? t.checking
+            : t.needProfile}</p>
           {!offline && typeof window.studio.saveAgent === 'function' && <MemberAgentProfile forManager disabled={blocked}
             onSaved={({ id, name, model }) => {
               pendingProfile.current = { id, name, model, revision: settings.revision };
               clear(); setRetry(value => value + 1);
             }} />}
-        </div> : !available && <p>Wähle dein Profil für dieses Team. Die Antwort ist privat. Absprachen teilst du separat.</p>}
-        {profileOnly && available && <p>Öffne die Sprechblase und wähle „{selected.name} privat fragen“.</p>}
-        {!board.cards.length && available && <p>Auch ohne Karten kannst du die ersten Schritte privat besprechen.</p>}
+        </div> : !available && <p>{t.privacy}</p>}
+        {profileOnly && available && <p>{t.openChat}{t.privateAction.replace('{name}', () => selected.name)}{t.privateSuffix}</p>}
+        {!board.cards.length && available && <p>{t.firstSteps}</p>}
         {!profileOnly && available && <>
-          {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>Frage zum Projekt
+          {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>{t.projectQuestion}
             <textarea rows={2} ref={questionBox} maxLength={600} disabled={blocked}
-              placeholder={board.cards.length ? 'Frage zu den Karten' : 'Was planst du und wobei brauchst du Hilfe?'}
+              placeholder={board.cards.length ? t.cardQuestion : t.help}
               value={question} onChange={event => { clear(); setQuestion(event.currentTarget.value); }} />
           </label>}
           <div className="device-manager-actions">
             {inFlight ? <>
               <button type="button" className="secondary-button small" onClick={() => void stop()} disabled={busy === 'stop'}>
-                <Square size={13} aria-hidden="true" />Anhalten</button>
-              <span role="status">{busy === 'stop' ? 'Anfrage wird angehalten …' : board.cards.length ? 'Codex prüft die Karten …' : 'Codex beantwortet deine Frage …'}</span>
+                <Square size={13} aria-hidden="true" />{t.stop}</button>
+              <span role="status">{busy === 'stop' ? t.stopping : board.cards.length ? t.reviewing : t.answering}</span>
             </> : <>
               {projection ? <>
                 <button type="button" className="primary-button small" disabled={blocked || Boolean(quota)}
-                  onClick={() => void act('run')}>An Codex senden</button>
+                  onClick={() => void act('run')}>{t.send}</button>
                 <button type="button" className="text-button" disabled={blocked} onClick={() => {
                   clear(); requestAnimationFrame(() => questionBox.current?.focus());
-                }}>Frage ändern</button>
+                }}>{t.editQuestion}</button>
               </> : <button type="button" className="secondary-button small"
                 disabled={blocked || Boolean(quota) || !question.trim()}
-                onClick={() => void act('preview')}>{busy === 'preview' ? 'Daten werden geladen …' : 'Vorschau ansehen'}</button>}
-              <span>{settings.attempts} von {settings.limit} Anfragen in den letzten 24 Std.</span>
+                onClick={() => void act('preview')}>{busy === 'preview' ? t.loadingData : t.previewAction}</button>}
+              <span>{settings.attempts} {t.of} {settings.limit} {t.requests}</span>
             </>}
           </div>
           {quota && <div>
-            <p role="status">Das Limit ist erreicht. Eine neue Anfrage ist möglich, wenn die älteste 24 Stunden zurückliegt.</p>
+            <p role="status">{t.limitHint}</p>
             <button type="button" className="text-button" disabled={blocked} onClick={() => {
               setNotice(''); setRetry(r => r + 1);
-            }}>Limit aktualisieren</button>
+            }}>{t.refreshLimit}</button>
           </div>}
-          {changed && <p role="status">Der Kartenstand hat sich geändert. Erstelle eine neue Vorschau.</p>}
+          {changed && <p role="status">{t.cardsChanged}</p>}
           {answer && <div className="device-manager-answer">
-            <strong>Antwort von {selected.name}</strong>
+            <strong>{t.replyFrom} {selected.name}</strong>
             <p role="status"><ModelAnswerText text={answer.answer} /></p>
             {onPrepareReply && <div>
               <button type="button" className="secondary-button small" disabled={blocked}
-                onClick={() => onPrepareReply(answer.answer)}>Antwort im Teamchat vorbereiten</button>
-              <p>Nur der Antworttext wird als Entwurf eingefügt. Du sendest ihn selbst.</p>
+                onClick={() => onPrepareReply(answer.answer)}>{t.draftReply}</button>
+              <p>{t.draftHint}</p>
             </div>}
             {answers.length > 0 && <div className="device-manager-sources">
               {answers.map(card => onOpenCard ? <button key={card.id} type="button" className="text-button"
                   disabled={editing} onClick={() => onOpenCard(card.id)}>{card.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
                 : <span key={card.id}>{card.title}</span>)}
             </div>}
-            {board.cards.length > 0 && <p>{answer.proposals.length ? 'Prüfe die Vorschläge unter Kartenabsprachen. Erst deine Bestätigung teilt eine Absprache mit dem Team.'
-              : 'Keine neue Absprache vorgeschlagen.'}</p>}
+            {board.cards.length > 0 && <p>{answer.proposals.length ? t.review
+              : t.noProposal}</p>}
           </div>}
         </>}
-      </> : busy ? <p role="status">Verfügbare Profile werden geladen …</p>
-        : <button type="button" className="text-button" onClick={() => { clear(); setRetry(r => r + 1); }}>Erneut laden</button>}
+      </> : busy ? <p role="status">{t.loadingProfiles}</p>
+        : <button type="button" className="text-button" onClick={() => { clear(); setRetry(r => r + 1); }}>{t.reload}</button>}
       {notice && <p role="alert">{notice}</p>}
     </section>
     {!profileOnly && settings && board.cards.length > 0 && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} memberId={memberId} standalone

@@ -1,12 +1,15 @@
+import { languageLocale, type LanguagePreference } from '../language';
+import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
 import type { ProjectSnapshot } from '../../shared/types';
-
-const workflowState = { draft: 'Entwurf', running: 'läuft', paused: 'pausiert', done: 'beendet' };
-const sessionState = { running: 'läuft', exited: 'beendet', stopped: 'gestoppt', failed: 'fehlgeschlagen' };
 
 type Placement = { kind: string; detail: string };
 
 /** Saved column configuration, workflow steps and recorded sessions have different meanings. */
-export function projectAgentAssignments(snapshot: ProjectSnapshot): Map<string, Placement[]> {
+export function projectAgentAssignments(snapshot: ProjectSnapshot, language: LanguagePreference = 'de'): Map<string, Placement[]> {
+  const t = agentLabels(language);
+  const workflowState = { draft: t('draft'), running: t('running'), paused: t('paused'), done: t('finished') };
+  const sessionState = { running: t('running'), exited: t('finished'), stopped: t('stoppedState'), failed: t('failedState') };
   const result = new Map<string, Placement[]>();
   const add = (agentId: string, kind: string, detail: string) => {
     const rows = result.get(agentId) ?? [];
@@ -21,10 +24,10 @@ export function projectAgentAssignments(snapshot: ProjectSnapshot): Map<string, 
     if (session.projectId !== id) continue;
     const previous = latest.get(session.agentId);
     if (!previous || session.startedAt > previous.startedAt) latest.set(session.agentId, session);
-    if (session.state === 'running') add(session.agentId, 'Laufende Sitzung', cards.get(session.cardId) ?? 'Karte nicht verfügbar');
+    if (session.state === 'running') add(session.agentId, t('runningSession'), cards.get(session.cardId) ?? t('cardUnavailable'));
   }
   for (const column of columns.values()) {
-    if (column.agentId) add(column.agentId, 'Spalte', [column.name, column.autoStart ? 'Autostart' : 'manueller Start',
+    if (column.agentId) add(column.agentId, t('column'), [column.name, column.autoStart ? t('autoStart') : t('manualStart'),
       column.model, column.effort].filter(Boolean).join(' · '));
   }
   for (const workflow of snapshot.workflows) {
@@ -32,25 +35,26 @@ export function projectAgentAssignments(snapshot: ProjectSnapshot): Map<string, 
     workflow.steps.forEach((step, index) => {
       if (!step.agentId) return;
       const label = columns.get(step.columnId)?.name;
-      add(step.agentId, 'Workflow', [workflow.name, workflowState[workflow.state], `Schritt ${index + 1}`,
-        label, step.model, step.effort, step.requireApproval ? 'Freigabe nötig' : null].filter(Boolean).join(' · '));
+      add(step.agentId, t('workflow'), [workflow.name, workflowState[workflow.state], t('step', index + 1),
+        label, step.model, step.effort, step.requireApproval ? t('approval') : null].filter(Boolean).join(' · '));
     });
   }
   for (const session of latest.values()) {
-    if (session.state !== 'running') add(session.agentId, 'Letzte Sitzung',
-      [cards.get(session.cardId) ?? 'Karte nicht verfügbar', sessionState[session.state],
-        new Date(session.startedAt).toLocaleDateString('de-DE')].join(' · '));
+    if (session.state !== 'running') add(session.agentId, t('lastSession'),
+      [cards.get(session.cardId) ?? t('cardUnavailable'), sessionState[session.state],
+        new Date(session.startedAt).toLocaleDateString(languageLocale(language))].join(' · '));
   }
   return result;
 }
 
 export function AgentAssignments({ rows = [] }: { rows?: Placement[] }) {
-  if (!rows.length) return <p className="agent-deployment-empty">Keine Zuordnung oder Sitzung in diesem Projekt.</p>;
+  const t = agentLabels(useUiLanguage());
+  if (!rows.length) return <p className="agent-deployment-empty">{t('noAssignment')}</p>;
   const list = (items: Placement[]) => <dl className="agent-deployments">
     {items.map(({ kind, detail }, index) => <div key={index}><dt>{kind}</dt><dd>{detail}</dd></div>)}
   </dl>;
   return <div className="agent-deployment-list">
     {list(rows.slice(0, 3))}
-    {rows.length > 3 && <details><summary>Weitere Einträge ({rows.length - 3})</summary>{list(rows.slice(3))}</details>}
+    {rows.length > 3 && <details><summary>{t('more', rows.length - 3)}</summary>{list(rows.slice(3))}</details>}
   </div>;
 }

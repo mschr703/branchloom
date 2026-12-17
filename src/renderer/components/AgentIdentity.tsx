@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
+import type { LanguagePreference } from '../language';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { Bot, CircleDashed, CodeXml, Eye, FlaskConical, ListTodo, Network, PenTool, Search, SquareTerminal, type LucideIcon } from 'lucide-react';
 import type { AgentPreset, AgentRole, Session } from '../../shared/types';
@@ -6,36 +9,40 @@ import './agent-identity.css';
 type AgentKind = AgentPreset['kind'];
 
 export const AGENT_KIND_NAMES: Record<AgentKind, string> = {
-  codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini CLI', antigravity: 'Antigravity CLI', custom: 'Eigener CLI-Agent',
+  codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini CLI', antigravity: 'Antigravity CLI', custom: agentLabels('de')('custom'),
 };
 
-const roles: Record<AgentRole | 'unknown', { label: string; Icon: LucideIcon }> = {
-  coding: { label: 'Programmierung', Icon: CodeXml },
-  planning: { label: 'Planung', Icon: ListTodo },
-  design: { label: 'Design', Icon: PenTool },
-  review: { label: 'Review', Icon: Eye },
-  management: { label: 'Management', Icon: Network },
-  testing: { label: 'Tests', Icon: FlaskConical },
-  research: { label: 'Recherche', Icon: Search },
-  unknown: { label: 'Ohne feste Rolle', Icon: CircleDashed },
+export function agentKindName(kind: AgentKind, language: LanguagePreference): string {
+  return kind === 'custom' ? agentLabels(language)('custom') : AGENT_KIND_NAMES[kind];
+}
+
+const roles: Record<AgentRole | 'unknown', LucideIcon> = {
+  coding: CodeXml,
+  planning: ListTodo,
+  design: PenTool,
+  review: Eye,
+  management: Network,
+  testing: FlaskConical,
+  research: Search,
+  unknown: CircleDashed,
 };
 
 function roleKey(role?: AgentRole | null) {
   return role && Object.hasOwn(roles, role) ? role : 'unknown';
 }
 
-export function agentRoleName(role?: AgentRole | null) {
-  return roles[roleKey(role)].label;
+export function agentRoleName(role?: AgentRole | null, language: LanguagePreference = 'de') {
+  return agentLabels(language)(roleKey(role));
 }
 
-function identityLabel(name: string, kind?: AgentKind | null, role?: AgentRole | null) {
-  const provider = kind && Object.hasOwn(AGENT_KIND_NAMES, kind) ? AGENT_KIND_NAMES[kind] : 'Anbieter unbekannt';
-  return [name, name === provider ? null : provider, agentRoleName(role)].filter(Boolean).join(' · ');
+function identityLabel(name: string, kind?: AgentKind | null, role?: AgentRole | null, language: LanguagePreference = 'de') {
+  const provider = kind && Object.hasOwn(AGENT_KIND_NAMES, kind) ? agentKindName(kind, language) : agentLabels(language)('unknownProvider');
+  return [name, name === provider ? null : provider, agentRoleName(role, language)].filter(Boolean).join(' · ');
 }
 
 /** Native select options support text only. Keep the profile name first for keyboard search. */
-export function agentOptionLabel(agent: AgentPreset, role: AgentRole | null | undefined = agent.role) {
-  return identityLabel(agent.name, agent.kind, role);
+export function agentOptionLabel(agent: AgentPreset, role: AgentRole | null | undefined = agent.role, language: LanguagePreference = 'de') {
+  return identityLabel(agent.name, agent.kind, role, language);
 }
 
 // Small, self-contained silhouettes so identities also work offline and in isolated previews.
@@ -65,7 +72,7 @@ export function AgentProviderMark({ kind }: { kind?: AgentKind | null }) {
 }
 
 export function AgentRoleMark({ role }: { role?: AgentRole | null }) {
-  const { Icon } = roles[roleKey(role)];
+  const Icon = roles[roleKey(role)];
   return <Icon className="agent-identity__role" size={14} aria-hidden="true" />;
 }
 
@@ -98,14 +105,15 @@ interface AgentIdentityProps {
 }
 
 export function AgentIdentity({ agent, agentId, sessionId, name, kind, role, className }: AgentIdentityProps) {
+  const language = useUiLanguage();
   const directory = useContext(AgentDirectory);
   const id = agentId ?? (sessionId ? directory?.sessionAgents.get(sessionId) : null);
   const profile = agent ?? (id ? directory?.agents.get(id) : null);
   // Recorded display names can differ from current profiles. Never guess a provider or role from a name.
-  const displayName = name?.trim() || profile?.name || 'Agent';
+  const displayName = name?.trim() || profile?.name || agentLabels(language)('agent');
   const provider = kind === undefined ? profile?.kind : kind;
   const purpose = role === undefined ? profile?.role : role;
-  const label = identityLabel(displayName, provider, purpose);
+  const label = identityLabel(displayName, provider, purpose, language);
   return <bdi dir="ltr" className={className ? `agent-identity ${className}` : 'agent-identity'}
     data-kind={provider ?? 'unknown'} data-role={roleKey(purpose)} role="img" aria-label={label} title={label}>
     <AgentProviderMark kind={provider} />

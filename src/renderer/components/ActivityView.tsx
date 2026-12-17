@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { languageLocale, type LanguagePreference } from '../language';
+import { activityFormats, activityLabel, activityText, countLabel, displayActivity, displayDuration, groupTitle } from './activity-language';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentCaption } from './AgentCaption';
 import { AGENT_KIND_NAMES, AgentIdentity, agentRoleName } from './AgentIdentity';
@@ -13,33 +16,31 @@ import '../activity.css';
 
 interface Props { snapshot: ProjectSnapshot; openSession?: { id: string; token: number } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void> }
 
-const fullTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
 
-function dateTime(value: string): string {
+function dateTime(value: string, language: LanguagePreference): string {
+  const { fullTime } = activityFormats[language];
+  const t = activityText[language];
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? fullTime.format(date) : 'nicht erfasst';
+  return Number.isFinite(date.getTime()) ? fullTime.format(date) : t.notRecorded;
 }
 
-const statusNames: Record<ActivityStatusFilter, string> = {
-  all: 'Alle', running: 'Läuft', attention: 'Zu prüfen', finished: 'Beendet',
-  stopped: 'Gestoppt', paused: 'Pausiert', idle: 'Ohne Lauf',
-};
-const shortTime = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
-const shortDay = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' });
 
-function activityMatches(item: ActivityItem, query: string) {
+function activityMatches(item: ActivityItem, query: string, language: LanguagePreference) {
   if (!query) return true;
   const identity = item.agentCaption?.identity;
   return [item.title, item.subtitle, item.detail, item.statusLabel, `#${item.targetId}`, item.sessionId,
-    identity?.kind && AGENT_KIND_NAMES[identity.kind], identity && agentRoleName(identity.role)]
-    .some((value) => value?.toLocaleLowerCase('de-DE').includes(query));
+    identity?.kind && AGENT_KIND_NAMES[identity.kind], identity && agentRoleName(identity.role, language)]
+    .some((value) => value?.toLocaleLowerCase(languageLocale(language)).includes(query));
 }
 
 function ActivityTime({ value, label, reference }: { value: string; label: string; reference?: number }) {
   const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return <span>Zeit unbekannt</span>;
+  const language = useUiLanguage();
+  const t = activityText[language];
+  const { shortDay, shortTime } = activityFormats[language];
+  if (!Number.isFinite(date.getTime())) return <span>{t.unknownTime}</span>;
   const showDate = reference !== undefined && new Date(reference).toDateString() !== date.toDateString();
-  const description = `${label} · ${dateTime(value)}`;
+  const description = `${label} · ${dateTime(value, language)}`;
   return <time dateTime={value} title={description} aria-label={description}>
     {showDate && `${shortDay.format(date)} `}{shortTime.format(date)}
   </time>;
@@ -47,16 +48,19 @@ function ActivityTime({ value, label, reference }: { value: string; label: strin
 
 /** Tick only the live clock. Keep the searchable list and the terminal outside the one-second update. */
 function RunningDuration({ start }: { start: number }) {
+  const language = useUiLanguage();
+  const t = activityText[language];
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1_000);
     return () => window.clearInterval(timer);
   }, []);
-  return <>{Number.isFinite(start) && start <= now ? formatDuration(now - start) : 'Dauer fehlt'}</>;
+  return <>{Number.isFinite(start) && start <= now ? displayDuration(formatDuration(now - start), language) : t.missingDuration}</>;
 }
 
 // Compare parallel runs on one time axis per visible group. Durations are elapsed time, never estimates.
-function timeAxis(items: ActivityItem[]) {
+function timeAxis(items: ActivityItem[], language: LanguagePreference) {
+  const { shortDay, shortTime } = activityFormats[language];
   const runs = items.flatMap((item) => {
     const start = Date.parse(item.timestamp);
     if (!item.sessionId || !Number.isFinite(start) || item.durationMs === null) return [];
@@ -67,7 +71,7 @@ function timeAxis(items: ActivityItem[]) {
   const last = Math.max(...runs.map((run) => run.end));
   if (last <= first) return null;
   const format = (at: number) => new Date(first).toDateString() === new Date(last).toDateString()
-    ? new Date(at).toLocaleTimeString('de-DE', { timeStyle: last - first < 120_000 ? 'medium' : 'short' })
+    ? new Date(at).toLocaleTimeString(languageLocale(language), { timeStyle: last - first < 120_000 ? 'medium' : 'short' })
     : shortDay.format(at) + ' ' + shortTime.format(at);
   return { first, last, from: format(first), to: format(last) };
 }
@@ -76,6 +80,8 @@ function ActivityRow({ item, axis, now, openTranscript, onOpenCard, onOpenWorkfl
   axis: ReturnType<typeof timeAxis>;
   item: ActivityItem; now: number; openTranscript: (id: string, opener: HTMLElement) => void;
 }) {
+  const language = useUiLanguage();
+  const t = activityText[language];
   const { sessionId } = item;
   const running = item.status === 'running';
   const workflow = item.kind === 'workflow';
@@ -86,22 +92,22 @@ function ActivityRow({ item, axis, now, openTranscript, onOpenCard, onOpenWorkfl
   const shortId = `#${item.targetId.slice(0, 6)}`;
   return <article className="activity-item" data-status={item.status} data-kind={item.kind}>
     <div className="activity-time">
-      <ActivityTime value={item.timestamp} label={sessionId ? 'Gestartet' : 'Aktualisiert'}
+      <ActivityTime value={item.timestamp} label={sessionId ? t.started : t.updated}
         reference={running || (!workflow && !sessionId) ? now : undefined} />
-      {sessionId ? <small>{running ? <RunningDuration start={start} /> : item.durationMs === null ? 'Dauer fehlt' : formatDuration(item.durationMs)}</small>
-        : <small>Aktualisiert</small>}
+      {sessionId ? <small>{running ? <RunningDuration start={start} /> : item.durationMs === null ? t.missingDuration : displayDuration(formatDuration(item.durationMs), language)}</small>
+        : <small>{t.updated}</small>}
     </div>
     <div className="activity-task">
       <h3>{item.title}</h3>
       <div className="activity-source">
         {workflow ? <><GitBranch size={14} aria-hidden="true" />{item.subtitle}</> : <>
           <span className="activity-card-number" title={item.targetId}>{shortId}</span>
-          {item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : sessionId ? 'Entfernter Agent' : item.detail}
+          {item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : sessionId ? t.removedAgent : item.detail}
         </>}
       </div>
     </div>
     {axis && sessionId && item.durationMs !== null && Number.isFinite(start) && <div className="activity-interval" aria-hidden="true"
-      title={`${dateTime(item.timestamp)} – ${running ? 'jetzt' : dateTime(item.endedAt!)} · ${formatDuration(item.durationMs)}`}>
+      title={`${dateTime(item.timestamp, language)} – ${running ? t.now : dateTime(item.endedAt!, language)} · ${displayDuration(formatDuration(item.durationMs), language)}`}>
       <span style={{ left: `${(start - axis.first) / (axis.last - axis.first) * 100}%`,
         width: `${item.durationMs / (axis.last - axis.first) * 100}%` }} />
     </div>}
@@ -109,23 +115,29 @@ function ActivityRow({ item, axis, now, openTranscript, onOpenCard, onOpenWorkfl
       <strong>{item.statusLabel}</strong>
       {workflow ? <small>{item.detail}</small> : null}
       {sessionId && (eventTime || item.exitCode !== null) ? <small>
-        {eventTime ? <>{running ? 'Letzte Ausgabe' : 'Ende'} <ActivityTime value={eventTime} label={running ? 'Letzte Ausgabe' : 'Beendet'} reference={start} /></> : null}
-        {item.exitCode !== null ? <>{eventTime ? ' · ' : ''}Exit {item.exitCode}</> : null}
+        {eventTime ? <>{running ? t.lastOutput : t.end} <ActivityTime value={eventTime} label={running ? t.lastOutput : t.finished} reference={start} /></> : null}
+        {item.exitCode !== null ? <>{eventTime ? ' · ' : ''}{t.exit} {item.exitCode}</> : null}
       </small> : null}
     </div>
     <div className="activity-row-actions">
       {sessionId ? <button type="button" onClick={(event) => openTranscript(sessionId, event.currentTarget)}
-        aria-label={`Verlauf ansehen · ${item.title} · ${dateTime(item.timestamp)}`}>Verlauf ansehen</button> : null}
+        aria-label={`${t.viewHistory} · ${item.title} · ${dateTime(item.timestamp, language)}`}>{t.viewHistory}</button> : null}
       {!item.missingTarget ? <button type="button" className="activity-target"
-        aria-label={`${workflow ? 'Zum Workflow' : 'Zur Karte'} · ${item.title}`}
+        aria-label={`${workflow ? t.openWorkflow : t.openCard} · ${item.title}`}
         onClick={() => workflow ? onOpenWorkflow(item.targetId) : onOpenCard(item.targetId)}>
-        {workflow ? 'Zum Workflow' : 'Zur Karte'}<ArrowUpRight size={14} aria-hidden="true" />
+        {workflow ? t.openWorkflow : t.openCard}<ArrowUpRight size={14} aria-hidden="true" />
       </button> : null}
     </div>
   </article>;
 }
 
 export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCard, onOpenWorkflow, onSaveSessionAsNote }: Props) {
+  const language = useUiLanguage();
+  const t = activityText[language];
+  const statusNames: Record<ActivityStatusFilter, string> = {
+    all: t.all, running: t.running, attention: t.attention, finished: t.finished,
+    stopped: t.stopped, paused: t.paused, idle: t.idle,
+  };
   const [section, setSection] = useState<'activity' | 'usage'>('activity');
   const [kind, setKind] = useState<ActivityKindFilter>('all');
   const [status, setStatus] = useState<ActivityStatusFilter>('all');
@@ -169,7 +181,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
     setSessionError('');
     void window.studio.sessionForProject({ projectId: snapshot.project.id, sessionId: selectedSessionId })
       .then((value) => { if (active) setExternalSession(value); })
-      .catch(() => { if (active) setSessionError('Dieser gespeicherte Verlauf konnte nicht geladen werden.'); })
+      .catch(() => { if (active) setSessionError(t.historyError); })
       .finally(() => { if (active) setSessionLoading(false); });
     return () => { active = false; };
   }, [selectedSessionId, snapshot.project.id, selectedInSnapshot]);
@@ -213,8 +225,8 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedSessionId, onSessionClosed]);
 
-  const rows = useMemo(() => section === 'activity' ? activityItems(snapshot, now, kind) : [], [section, snapshot, now, kind]);
-  const search = query.trim().toLocaleLowerCase('de-DE');
+  const rows = useMemo(() => section === 'activity' ? activityItems(snapshot, now, kind).map(item => displayActivity(item, language)) : [], [section, snapshot, now, kind, language]);
+  const search = query.trim().toLocaleLowerCase(languageLocale(language));
   const profile = agentFilter && snapshot.agents.find((agent) => agent.id === agentFilter.id);
   const matches = useMemo(() => {
     const since = agentFilter ? usageStart(now, agentFilter.period).getTime() : 0;
@@ -223,9 +235,9 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
         const started = Date.parse(item.timestamp);
         if (item.agentId !== agentFilter.id || !Number.isFinite(started) || started < since || started > now) return false;
       }
-      return activityMatches(item, search);
+      return activityMatches(item, search, language);
     });
-  }, [rows, agentFilter, now, search]);
+  }, [rows, agentFilter, now, search, language]);
   const filtered = status === 'all' ? matches : matches.filter((item) => item.status === status);
   const groups = activityGroups(filtered.slice(0, limit), now);
   const counts: Record<ActivityStatusFilter, number> = { all: matches.length, running: 0, attention: 0, finished: 0, stopped: 0, paused: 0, idle: 0 };
@@ -247,7 +259,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
     setRawError('');
     void window.studio.sessionRawLog({ projectId: snapshot.project.id, cardId: selectedSession.cardId, sessionId: selectedSession.id })
       .then((value) => { if (active) setRawLog(value); })
-      .catch(() => { if (active) setRawError('Rohprotokoll konnte nicht geladen werden.'); })
+      .catch(() => { if (active) setRawError(t.rawError); })
       .finally(() => { if (active) setRawLoading(false); });
     return () => { active = false; };
   }, [transcriptMode, selectedSession?.id, selectedSession?.cardId, snapshot.project.id, rawEligible, rawRequest, rawRequestTarget, selectedRawTarget]);
@@ -297,20 +309,20 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
   }
 
   return <div className="standard-page activity-page">
-    <h2 className="sr-only">{section === 'activity' ? 'Projektaktivität' : 'Nutzung im Projekt'}</h2>
+    <h2 className="sr-only">{section === 'activity' ? t.projectActivity : t.projectUsage}</h2>
     <div className="activity-toolbar">
-      <div className="activity-section-switch" role="group" aria-label="Aktivitätsbereich">
-        <button type="button" aria-pressed={section === 'activity'} onClick={() => setSection('activity')}>Aktivität</button>
-        <button type="button" aria-pressed={section === 'usage'} onClick={() => setSection('usage')}>Nutzung</button>
+      <div className="activity-section-switch" role="group" aria-label={t.area}>
+        <button type="button" aria-pressed={section === 'activity'} onClick={() => setSection('activity')}>{t.activity}</button>
+        <button type="button" aria-pressed={section === 'usage'} onClick={() => setSection('usage')}>{t.usage}</button>
       </div>
       {section === 'activity' ? <div className="activity-tools">
         <label className="activity-query"><Search size={16} aria-hidden="true" />
           <input type="search" ref={activitySearch} value={query} onChange={(event) => setQuery(event.target.value)}
-            placeholder="Aufgabe, #ID oder Agent" aria-label="Aktivität durchsuchen" />
+            placeholder={t.placeholder} aria-label={t.search} />
         </label>
-        <select aria-label="Art der Aktivität" value={kind} onChange={(event) => { setAgentFilter(null); setKind(event.target.value as ActivityKindFilter); }}>
-          <option value="all">Alle Aktivitäten</option><option value="session">Agentenläufe</option>
-          <option value="workflow">Workflows</option><option value="card">Letzter Lauf je Karte</option>
+        <select aria-label={t.kind} value={kind} onChange={(event) => { setAgentFilter(null); setKind(event.target.value as ActivityKindFilter); }}>
+          <option value="all">{t.allKinds}</option><option value="session">{t.agentRuns}</option>
+          <option value="workflow">{t.workflows}</option><option value="card">{t.latestByCard}</option>
         </select>
       </div> : null}
     </div>
@@ -320,12 +332,12 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
         setKind('session'); setStatus('all'); setQuery(''); setAgentFilter({ id, period }); setSection('activity');
       }}
       onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} /> : <div className="activity-browser">
-      <div className="activity-status-filters" role="group" aria-label="Nach Status filtern">
+      <div className="activity-status-filters" role="group" aria-label={t.filterStatus}>
         {agentFilter && <button className="activity-agent-filter" type="button" autoFocus
           onClick={() => { setAgentFilter(null); activitySearch.current?.focus(); }}>
-          <span className="sr-only">Filter entfernen </span>
-          {profile ? <AgentIdentity agent={profile} /> : 'Entfernter Agent'}
-          <span>{agentFilter.period} Tage</span><X size={14} aria-hidden="true" />
+          <span className="sr-only">{t.removeFilter} </span>
+          {profile ? <AgentIdentity agent={profile} /> : t.removedAgent}
+          <span>{agentFilter.period} {t.days}</span><X size={14} aria-hidden="true" />
         </button>}
         {(Object.keys(statusNames) as ActivityStatusFilter[]).map((value) =>
           value === 'all' || value === status || counts[value] ? <button key={value} type="button"
@@ -333,52 +345,53 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
             {statusNames[value]} <span>{counts[value]}</span>
           </button> : null)}
         {filtering ? <button type="button" className="activity-reset" onClick={resetFilters}>
-          <X size={14} aria-hidden="true" />Filter zurücksetzen</button> : null}
+          <X size={14} aria-hidden="true" />{t.reset}</button> : null}
       </div>
-      <span className="sr-only" role="status">{filtered.length} {filtered.length === 1 ? 'Eintrag' : 'Einträge'}</span>
+      <span className="sr-only" role="status">{filtered.length} {countLabel(language, filtered.length, 'entry')}</span>
       <div className="activity-list">
-        {groups.map(([label, items]) => {
-          const axis = timeAxis(items);
-          return <section key={label} aria-label={label} className={axis ? 'activity-group with-scale' : 'activity-group'}>
+        {groups.map(([group, items]) => {
+          const label = groupTitle(language, group, items[0]!);
+          const axis = timeAxis(items, language);
+          return <section key={group} aria-label={label} className={axis ? 'activity-group with-scale' : 'activity-group'}>
             <h2><span>{label}</span>{axis && <span className="activity-scale" aria-hidden="true">
-              <span>{axis.from}</span><span>Laufzeit</span><span>{axis.to}</span>
+              <span>{axis.from}</span><span>{t.duration}</span><span>{axis.to}</span>
             </span>}</h2>
             {items.map((item) => <ActivityRow key={`${item.kind}:${item.id}`} item={item} axis={axis} now={now}
               openTranscript={openTranscript} onOpenCard={onOpenCard} onOpenWorkflow={onOpenWorkflow} />)}
           </section>;
         })}
         {!groups.length ? <div className="activity-empty"><Clock3 size={24} aria-hidden="true" />
-          <h3>{filtering ? 'Keine Treffer' : 'Noch keine Aktivität'}</h3>
-          <p>{filtering ? 'Ändere den Filter oder suche nach einem anderen Titel, einer Karten-ID oder einem Agenten.'
-            : 'Sobald du einen Agenten startest oder einen Workflow anlegst, erscheint der Verlauf hier.'}</p>
+          <h3>{filtering ? t.noneFound : t.noActivity}</h3>
+          <p>{filtering ? t.filterHint
+            : t.startHint}</p>
         </div> : null}
       </div>
       {filtered.length > limit ? <button className="activity-load-more" type="button" onClick={() => setLimit((value) => value + 100)}>
-        Weitere Einträge anzeigen ({filtered.length - limit})</button> : null}
-      {snapshot.sessions.length >= 200 ? <p className="activity-coverage">Die Ansicht enthält die letzten 200 Sitzungen und offene Unterbrechungen. Ältere Läufe können fehlen.</p> : null}
+        {t.showMore}{filtered.length - limit})</button> : null}
+      {snapshot.sessions.length >= 200 ? <p className="activity-coverage">{t.coverage}</p> : null}
     </div>}
     {selectedSessionId ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeTranscript(); }}>
       <section ref={transcriptDialog} className="dialog wide activity-transcript-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-transcript-title" tabIndex={-1} onKeyDown={keepFocusInTranscript}>
-        <div className="dialog-heading"><div><small>Agentenlauf</small><h2 id="activity-transcript-title">{selectedSession ? snapshot.cards.find((card) => card.id === selectedSession.cardId)?.title ?? 'Entfernte Karte' : 'Agentenverlauf'}</h2></div><button className="icon-button" type="button" autoFocus aria-label="Verlauf schließen" onClick={closeTranscript}><X size={18} /></button></div>
+        <div className="dialog-heading"><div><small>{t.agentRun}</small><h2 id="activity-transcript-title">{selectedSession ? snapshot.cards.find((card) => card.id === selectedSession.cardId)?.title ?? t.removedCard : t.agentHistory}</h2></div><button className="icon-button" type="button" autoFocus aria-label={t.closeHistory} onClick={closeTranscript}><X size={18} /></button></div>
         {selectedSession ? <div className="activity-transcript-meta">
-          {selectedAgent ? <AgentIdentity agent={selectedAgent} /> : 'Entfernter Agent'}
+          {selectedAgent ? <AgentIdentity agent={selectedAgent} /> : t.removedAgent}
           <span>#{selectedSession.cardId.slice(0, 6)}</span>
-          <span>Beginn: {dateTime(selectedSession.startedAt)}</span>
-          {selectedSession.state !== 'running' ? <span>Ende: {selectedSession.endedAt ? dateTime(selectedSession.endedAt) : 'nicht erfasst'}</span> : null}
-          <span>Dauer: {selectedSession.state === 'running' ? <RunningDuration start={Date.parse(selectedSession.startedAt)} /> : formatDuration(sessionDuration(selectedSession, now))}</span>
-          <span>Status: {sessionStatus(selectedSession, snapshot.interruptedSessions?.some((item) => item.sessionId === selectedSession.id)).label}</span>
-          {selectedSession.exitCode !== null ? <span>Exit-Code: {selectedSession.exitCode}</span> : null}
+          <span>{t.startTime} {dateTime(selectedSession.startedAt, language)}</span>
+          {selectedSession.state !== 'running' ? <span>{t.endTime} {selectedSession.endedAt ? dateTime(selectedSession.endedAt, language) : t.notRecorded}</span> : null}
+          <span>{t.elapsed} {selectedSession.state === 'running' ? <RunningDuration start={Date.parse(selectedSession.startedAt)} /> : displayDuration(formatDuration(sessionDuration(selectedSession, now)), language)}</span>
+          <span>{t.status} {activityLabel(language, sessionStatus(selectedSession, snapshot.interruptedSessions?.some((item) => item.sessionId === selectedSession.id)).label)}</span>
+          {selectedSession.exitCode !== null ? <span>{t.exitCode} {selectedSession.exitCode}</span> : null}
         </div> : null}
-        {selectedSession && rawEligible ? <div className="activity-transcript-switch" role="group" aria-label="Ausgabeansicht">
-          <button type="button" aria-pressed={transcriptMode === 'readable'} onClick={() => setTranscriptMode('readable')}>Lesbare Ausgabe</button>
-          <button type="button" aria-pressed={transcriptMode === 'raw'} onClick={() => { setRawRequestTarget(selectedRawTarget); setTranscriptMode('raw'); }}>Codex-Rohereignisse</button>
+        {selectedSession && rawEligible ? <div className="activity-transcript-switch" role="group" aria-label={t.outputView}>
+          <button type="button" aria-pressed={transcriptMode === 'readable'} onClick={() => setTranscriptMode('readable')}>{t.readable}</button>
+          <button type="button" aria-pressed={transcriptMode === 'raw'} onClick={() => { setRawRequestTarget(selectedRawTarget); setTranscriptMode('raw'); }}>{t.raw}</button>
         </div> : null}
-        {transcriptMode === 'raw' && selectedSession && rawEligible ? <><p className="activity-raw-notice">Lokales Codex-JSONL-Protokoll. Kann Prompts und Werkzeugdaten enthalten; Export nur über die Schaltfläche unten. {visibleRawLog?.truncatedCharacters ? `${visibleRawLog.truncatedCharacters.toLocaleString('de-DE')} ältere Zeichen wurden wegen der Speichergrenze entfernt.` : ''}</p><pre className="activity-transcript-output" role="log">{rawLoading ? 'Rohprotokoll wird geladen…' : rawError || visibleRawLog?.text || 'Für diesen Lauf ist kein Codex-JSONL gespeichert.'}</pre></> : terminalScreen && selectedSession ? <div className="activity-terminal-output"><p>Interaktiver Terminalstand. Der Export enthält den aufgezeichneten Ausschnitt. Frühere Anzeigen können überschrieben sein.</p>
-          <Suspense fallback={<p role="status">Terminal wird geladen…</p>}>
-            <SessionTerminal key={selectedSession.id} session={selectedSession} allowInput={false} autoFocus={false} fontSize={13} ariaLabel="Aufgezeichneter Agententerminalstand" onRenderedText={(text) => setTerminalSnapshot((old) => old?.sessionId === selectedSession.id && old.text === text ? old : { sessionId: selectedSession.id, text })} />
+        {transcriptMode === 'raw' && selectedSession && rawEligible ? <><p className="activity-raw-notice">{t.rawHint} {visibleRawLog?.truncatedCharacters ? `${activityFormats[language].numbers.format(visibleRawLog.truncatedCharacters)} ${t.truncated}` : ''}</p><pre className="activity-transcript-output" role="log">{rawLoading ? t.rawLoading : rawError || visibleRawLog?.text || t.noRaw}</pre></> : terminalScreen && selectedSession ? <div className="activity-terminal-output"><p>{t.terminalHint}</p>
+          <Suspense fallback={<p role="status">{t.terminalLoading}</p>}>
+            <SessionTerminal key={selectedSession.id} session={selectedSession} allowInput={false} autoFocus={false} fontSize={13} ariaLabel={t.terminal} onRenderedText={(text) => setTerminalSnapshot((old) => old?.sessionId === selectedSession.id && old.text === text ? old : { sessionId: selectedSession.id, text })} />
           </Suspense>
-        </div> : <pre className="activity-transcript-output" role="log">{selectedSession ? readableSessionOutput(selectedSession.output) || 'Noch keine Ausgabe gespeichert.' : sessionLoading ? 'Verlauf wird geladen…' : sessionError || 'Verlauf nicht gefunden.'}</pre>}
-        <div className="dialog-actions">{selectedSession && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={terminalScreen && !terminalCopyReady} onClick={() => exportTranscript(selectedSession)}><Download size={15} /> {terminalScreen ? 'Ausschnitt als Text speichern' : 'Als Text speichern'}</button> : null}{selectedSession && transcriptMode === 'raw' && rawEligible ? <><button className="secondary-button" type="button" onClick={() => setRawRequest((value) => value + 1)}>Aktualisieren</button><button className="secondary-button" type="button" disabled={!visibleRawLog || rawLoading || Boolean(rawError)} onClick={() => { if (visibleRawLog) exportRawLog(visibleRawLog); }}><Download size={15} /> Rohprotokoll exportieren</button></> : null}{selectedSession && onSaveSessionAsNote && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={savingNote || selectedSession.state === 'running' || (terminalScreen && !terminalCopyReady)} onClick={() => void saveAsNote(selectedSession)}><BrainCircuit size={15} /> {savingNote ? 'Speichert…' : 'In Memory speichern'}</button> : null}<button className="primary-button" type="button" onClick={closeTranscript}>Schließen</button></div>
+        </div> : <pre className="activity-transcript-output" role="log">{selectedSession ? readableSessionOutput(selectedSession.output) || t.noOutput : sessionLoading ? t.historyLoading : sessionError || t.notFound}</pre>}
+        <div className="dialog-actions">{selectedSession && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={terminalScreen && !terminalCopyReady} onClick={() => exportTranscript(selectedSession)}><Download size={15} /> {terminalScreen ? t.saveExcerpt : t.saveText}</button> : null}{selectedSession && transcriptMode === 'raw' && rawEligible ? <><button className="secondary-button" type="button" onClick={() => setRawRequest((value) => value + 1)}>{t.refresh}</button><button className="secondary-button" type="button" disabled={!visibleRawLog || rawLoading || Boolean(rawError)} onClick={() => { if (visibleRawLog) exportRawLog(visibleRawLog); }}><Download size={15} /> {t.export}</button></> : null}{selectedSession && onSaveSessionAsNote && transcriptMode === 'readable' ? <button className="secondary-button" type="button" disabled={savingNote || selectedSession.state === 'running' || (terminalScreen && !terminalCopyReady)} onClick={() => void saveAsNote(selectedSession)}><BrainCircuit size={15} /> {savingNote ? t.saving : t.saveMemory}</button> : null}<button className="primary-button" type="button" onClick={closeTranscript}>{t.close}</button></div>
       </section>
     </div> : null}
   </div>;

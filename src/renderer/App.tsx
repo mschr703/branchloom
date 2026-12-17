@@ -25,7 +25,8 @@ import { TopbarProfile } from './components/TeamProfile';
 import { sessionMemoryDraft } from './activity-transcript';
 import { viewForSearchKind, type ProjectSearchResult, type SearchKind } from './project-search';
 import { currentTheme, persistTheme, themeColorScheme, type ThemePreference } from './theme';
-import { currentLanguage, languageText, persistLanguage, type LanguageKey, type LanguagePreference } from './language';
+import { UiLanguageContext } from './ui-language';
+import { currentLanguage, languageText, persistLanguage, shellText, type LanguageKey, type LanguagePreference } from './language';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { ProjectConflictRadarResult } from '../shared/conflict-radar';
 import type { GlobalInboxItem } from '../shared/global-inbox';
@@ -185,6 +186,7 @@ export function App() {
   const [queueCommand, setQueueCommand] = useState<{ projectId: string; text: string; token: number } | null>(null);
   const [theme, setTheme] = useState<ThemePreference>(currentTheme);
   const [language, setLanguage] = useState<LanguagePreference>(currentLanguage);
+  const text = shellText[language];
   const [projectRadar, setProjectRadar] = useState<ProjectConflictRadarResult | null>(null);
   const [projectRadarBusy, setProjectRadarBusy] = useState(false);
   const radarGeneration = useRef(0);
@@ -260,19 +262,19 @@ export function App() {
     if (request.token !== teamRequest.current || currentView.current !== 'team') return;
     const { workspaceId } = request;
     const team = teamProjects.checked.get(workspaceId);
-    if (!team) { setError('Das Team ist nicht verfügbar. Bitte den Projektzugang prüfen.'); return; }
+    if (!team) { setError(text.teamUnavailable); return; }
     const options = teamProjects.projects.filter(item => item.workspaceId === workspaceId);
     if (options.length > 1) chooseSharedProject(null);
     else chooseSharedProject(options[0] ?? { workspaceId, expectedMemberId: team.memberId,
-      projectId: '', projectName: team.workspaceName ?? 'Team' }, 'team');
+      projectId: '', projectName: team.workspaceName ?? viewName('team', language) }, 'team');
   }, [teamProjects.checked, teamProjects.loading]);
 
   useLayoutEffect(() => {
     if (!accessLost || joining.current) return;
-    if (chooseSharedProject(null)) setNotice('Dieses Projekt ist nicht mehr für dich freigegeben.');
+    if (chooseSharedProject(null)) setNotice(text.accessRevoked);
     else {
       // Respect the current editor's leave guard. Keep its identity pinned and remove the old label.
-      setRemoteBoard(current => current && { ...current, projectName: 'Projekt nicht verfügbar', workspaceName: undefined });
+      setRemoteBoard(current => current && { ...current, projectName: text.projectUnavailable, workspaceName: undefined });
     }
   }, [accessLost]);
 
@@ -327,7 +329,7 @@ export function App() {
     if (request !== teamRequest.current || here !== currentView.current || projectId !== activeProjectId.current ||
         remoteBoard !== activeRemoteBoard.current) return false;
     if (link?.workspaceId !== target.workspaceId) {
-      setNotice('Das Teamprojekt ist nicht verfügbar. Bitte den Projektzugang prüfen.');
+      setNotice(text.teamProjectUnavailable);
       return false;
     }
     if (!canLeaveCurrentView()) return false;
@@ -356,12 +358,12 @@ export function App() {
 
   useEffect(() => {
     if (view !== 'workflows' || queueNavigationToken === 0) return;
-    document.querySelector('[aria-label="Automatische Warteschlange"]')?.scrollIntoView({ block: 'center' });
+    document.getElementById('workflow-queue')?.scrollIntoView({ block: 'center' });
     setQueueNavigationToken(0);
   }, [view, queueNavigationToken]);
 
   const loadProjects = useCallback(async () => {
-    if (!window.studio) throw new Error('Die Desktop-Verbindung ist nicht verfügbar. Bitte Branchloom als App starten.');
+    if (!window.studio) throw new Error(text.desktopOffline);
     const [items, organization] = await Promise.all([window.studio.projects(), window.studio.projectOrganization()]);
     setProjects(items);
     setProjectOrganization(organization);
@@ -511,7 +513,7 @@ export function App() {
 
   function openGlobalItem(item: GlobalInboxItem) {
     if (!projects.some((project) => project.id === item.projectId)) {
-      setError('Das Projekt dieses Inbox-Eintrags ist nicht mehr vorhanden.');
+      setError(text.missingProject);
       return;
     }
     if (projectId !== item.projectId && !canLeaveCurrentView()) return;
@@ -554,13 +556,13 @@ export function App() {
         ? { ...old, sessions: [found, ...old.sessions] } : old);
       return navigateToEntity('session', sessionId);
     } catch {
-      if (activeProjectId.current === snapshot.project.id) setError('Der Quellverlauf ist in diesem Projekt nicht mehr vorhanden.');
+      if (activeProjectId.current === snapshot.project.id) setError(text.missingSession);
       return false;
     }
   }
 
   async function acknowledgeInterruptedSession(sessionId: string) {
-    if (!snapshot || !window.confirm('Hast du den gespeicherten Verlauf und die betroffenen Projektdateien geprüft? Das Quittieren startet keinen Agenten und löst einen pausierten Workflow nicht auf.')) return;
+    if (!snapshot || !window.confirm(text.acknowledgeSession)) return;
     await mutate(() => window.studio.acknowledgeInterruptedSession({ projectId: snapshot.project.id, sessionId }));
   }
 
@@ -614,7 +616,7 @@ export function App() {
     try {
       setError('');
       const result = await window.studio.exportProjectPackage(projectId);
-      if (result && teamRequest.current === token) setNotice(`Projektpaket gespeichert: ${result.file}`);
+      if (result && teamRequest.current === token) setNotice(text.packageSaved(result.file));
     } catch (reason) { if (teamRequest.current === token) setError(messageOf(reason)); }
   }
 
@@ -637,7 +639,7 @@ export function App() {
     await loadProjects();
     setRemoteBoard(null); setProjectId(created.id);
     setImportPreview(null);
-    setNotice(`Projekt „${created.name}“ wurde importiert. Agenten und Warteschlange bleiben ausgeschaltet.`);
+    setNotice(text.imported(created.name));
   }
 
   const ui = (key: LanguageKey) => languageText(language, key);
@@ -646,7 +648,7 @@ export function App() {
   const teammates = navigationPresence?.workspaceId === selectedWorkspace && navigationPresence?.projectId === selectedProject
     ? navigationPresence?.members ?? [] : [];
   const collaboration = (area: 'team' | 'calendar' | 'whiteboard' | 'reviews' | 'activity') =>
-    <Suspense fallback={<div className="content-message" role="status">Projekt wird geladen…</div>}>
+    <Suspense fallback={<div className="content-message" role="status">{text.loadingProject}</div>}>
       <TeamWorkspaceView key={`${selectedWorkspace}/${selectedProject}/${area}`} area={area}
         workspaceId={selectedWorkspace} projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? undefined}
         expectedMemberId={remoteMemberId ?? undefined} localOwner={Boolean(projectId && selectedWorkspace)} onEntryBusyChange={onTeamEntryBusyChange}
@@ -681,9 +683,9 @@ export function App() {
       onOpenCard={localSnapshot ? async (id) => { await refresh(); navigateToEntity('card', id); } : undefined}
       onOpenSettings={localSnapshot ? () => openSettings('browser') : undefined} />,
     calendar: () => localLink?.error ? <p className="inline-error" role="alert">{localLink.error}</p> : <>
-      {selectedProject && selectedWorkspace && <nav className="calendar-mode" aria-label="Kalenderansicht">
-        <button type="button" aria-pressed={!calendarTasks} onClick={() => setCalendarTasks(false)}>Termine</button>
-        <button type="button" aria-pressed={calendarTasks} onClick={() => { if (!calendarTasks && canLeaveCurrentView()) setCalendarTasks(true); }}>Aufgaben und Läufe</button>
+      {selectedProject && selectedWorkspace && <nav className="calendar-mode" aria-label={text.calendarView}>
+        <button type="button" aria-pressed={!calendarTasks} onClick={() => setCalendarTasks(false)}>{text.events}</button>
+        <button type="button" aria-pressed={calendarTasks} onClick={() => { if (!calendarTasks && canLeaveCurrentView()) setCalendarTasks(true); }}>{text.tasksAndRuns}</button>
       </nav>}
       {selectedWorkspace && !calendarTasks ? collaboration('calendar')
         : shared ? <TeamProjectCalendarView {...shared} onOpenCard={openProjectCard} />
@@ -696,7 +698,7 @@ export function App() {
     const openAgents = () => setView('agents');
     return {
       ...common,
-      board: () => <RemoteTeamBoardView {...target} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
+      board: () => <RemoteTeamBoardView {...target} language={language} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
         onOpenChat={(id) => openCardChat(id, 'team')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
       ideas: () => <SharedIdeasView {...scope} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} />,
@@ -704,7 +706,7 @@ export function App() {
       workflows: () => <TeamWorkflowView {...scope} onOpenCard={openProjectCard} registerLeaveGuard={register.workflows}
         onOpenAgents={openAgents} onOpenDecisions={() => setView('decisions')} />,
       decisions: () => collaboration('reviews'),
-      memory: () => <div className="standard-page"><div className="view-header"><h2>Team-Memory</h2></div>
+      memory: () => <div className="standard-page"><div className="view-header"><h2>{text.teamMemory}</h2></div>
         <TeamMemoryView {...scope} onOpenCard={openProjectCard}
           registerLeaveGuard={register.memory} />
       </div>,
@@ -738,7 +740,7 @@ export function App() {
       whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} registerLeaveGuard={register.whiteboard} />,
       memory: () => <MemoryView key={snapshot.project.id} workspaceId={localLink?.workspaceId} registerLeaveGuard={register.memory} snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} />,
       milestones: () => <MilestonesView key={snapshot.project.id} projectId={snapshot.project.id} />,
-      agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>Zur Aufgabenklärung zurück</button></div> : null}<AgentView snapshot={snapshot} mutate={mutate} onOpenConversation={setView} onOpenBrowserSettings={() => openSettings('browser')} /></>,
+      agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView snapshot={snapshot} mutate={mutate} onOpenConversation={setView} onOpenBrowserSettings={() => openSettings('browser')} /></>,
       settings: () => <ProjectSettingsView project={snapshot.project} language={language} onLanguageChange={setLanguage} initialSection={settingsSection} onOpenAgents={() => setView('agents')} theme={theme} onThemeChange={setTheme} />,
       terminal: () => <CommandTerminalView key={snapshot.project.id} projectId={snapshot.project.id} projectPath={snapshot.project.path} columns={snapshot.columns} onOpenCard={async (card) => { await refresh(); navigateToEntity('card', card.id); }} />,
       design: () => <DesignInspectionView key={snapshot.project.id} projectId={snapshot.project.id} workspaceId={localLink?.workspaceId}
@@ -760,15 +762,15 @@ export function App() {
     if (render) {
       const title = shared ? sharedViewName(view, language) : viewName(view, language);
       return <div className="view-area" ref={viewAreaRef} key={pageKey}>
-        <Suspense fallback={<div className="content-message" role="status">{title} {language === 'en' ? 'is loading…' : 'wird geladen…'}</div>}>
+        <Suspense fallback={<div className="content-message" role="status">{text.loadingView(title)}</div>}>
           {render()}
         </Suspense>
       </div>;
     }
     if (projectId) return <div className="content-message">{ui('loadingWorkspace')}</div>;
     return teamProjects.projects.length ? <div className="empty-intro">
-      <h2>{language === 'en' ? 'Shared projects' : 'Freigegebene Projekte'}</h2>
-      <p>{language === 'en' ? 'Choose a project from the project menu to open its board.' : 'Wähle oben ein Projekt aus, um sein Board zu öffnen.'}</p>
+      <h2>{text.sharedProjects}</h2>
+      <p>{text.selectShared}</p>
     </div> : <div className="empty-intro first-run">
       <h2>{ui('firstRunTitle')}</h2>
       <p>{ui('firstRunText')}</p>
@@ -785,7 +787,8 @@ export function App() {
     </div>;
   }
 
-  return <AgentIdentityProvider agents={localSnapshot?.agents ?? []} sessions={localSnapshot?.sessions}>
+  return <UiLanguageContext.Provider value={language}>
+  <AgentIdentityProvider agents={localSnapshot?.agents ?? []} sessions={localSnapshot?.sessions}>
   <div className="app-shell">
     <TeamPresenceReporter projectId={selectedWorkspace ? selectedProject ?? null : null}
       workspaceId={selectedWorkspace ?? null} view={view} />
@@ -817,12 +820,12 @@ export function App() {
 
     <main className="main-area">
       <header className={projectId || remoteBoard ? view === 'board' ? 'topbar topbar-board' : 'topbar topbar-context' : 'topbar'}>
-        <div className="topbar-title"><h1>{remoteBoard ? <><span>{remoteBoard.projectName}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{sharedViewName(view, language)}</> : projectId && view === 'board' ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>Board</> : projectId ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span><span className="topbar-project-name">{currentProjectName}</span></> : view === 'team' ? 'Team' : view === 'settings' ? ui('settings') : ui('start')}</h1></div>
+        <div className="topbar-title"><h1>{remoteBoard ? <><span>{remoteBoard.projectName}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{sharedViewName(view, language)}</> : projectId && view === 'board' ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{viewName('board', language)}</> : projectId ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span><span className="topbar-project-name">{currentProjectName}</span></> : view === 'team' ? viewName('team', language) : view === 'settings' ? ui('settings') : ui('start')}</h1></div>
         <div className="topbar-actions">
           {selectedProject && <div className={searchOpen ? 'topbar-search-slot is-open' : 'topbar-search-slot'}>
-            <button ref={searchButtonRef} className="search-trigger" type="button" title={`${ui('searchProject')} (Strg+K)`}
+            <button ref={searchButtonRef} className="search-trigger" type="button" title={`${ui('searchProject')} (${text.ctrl}+K)`}
               aria-label={ui('searchProject')} aria-expanded={searchOpen} disabled={!searchable} onClick={openSearch}>
-              <Search size={16} /><span>{ui('searchPlaceholder')}</span><kbd>Strg K</kbd>
+              <Search size={16} /><span>{ui('searchPlaceholder')}</span><kbd>{text.ctrl} K</kbd>
             </button>
             {searchOpen && (shared ? <TeamSearchPalette {...shared} onClose={closeSearch}
               onOpenCard={openProjectCard} onOpenWhiteboard={showWhiteboard} onOpenCalendar={showCalendar} />
@@ -867,20 +870,20 @@ export function App() {
       </div> : null}
 
       {snapshot?.project.id === projectId && snapshot.runPause.state !== 'active' ? <div className="project-pause-status" role="status">
-        <strong>{snapshot.runPause.state === 'requested' ? 'Anhalten angefordert' : 'Projekt angehalten'}</strong>
-        {snapshot.runPause.state === 'requested' ? <details><summary>{snapshot.runPause.running.length} laufende {snapshot.runPause.running.length === 1 ? 'Arbeit' : 'Arbeiten'} beenden sich noch</summary><ul>{snapshot.runPause.running.map((item) => <li key={`${item.kind}:${item.id}`}><button type="button" onClick={() => navigateToEntity('card', item.cardId)}>{item.kind === 'agent' ? 'Agent' : item.kind === 'team-agent' ? 'Mitglieder-Agent' : item.kind === 'integration-test' ? 'Integrationstest' : 'Integration'} · {item.title}</button></li>)}</ul></details> : <span>Queue und Workflows bleiben pausiert. Fortsetzen startet keinen Lauf automatisch.</span>}
+        <strong>{snapshot.runPause.state === 'requested' ? ui('pauseRequested') : text.paused}</strong>
+        {snapshot.runPause.state === 'requested' ? <details><summary>{text.finishing(snapshot.runPause.running.length)}</summary><ul>{snapshot.runPause.running.map((item) => <li key={`${item.kind}:${item.id}`}><button type="button" onClick={() => navigateToEntity('card', item.cardId)}>{item.kind === 'agent' ? text.agent : item.kind === 'team-agent' ? text.memberAgent : item.kind === 'integration-test' ? text.integrationTest : text.integration} · {item.title}</button></li>)}</ul></details> : <span>{text.resumeHint}</span>}
       </div> : null}
 
       {projectRadar?.projectId === projectId ? <ProjectConflictBanner result={projectRadar} busy={projectRadarBusy}
         onRefresh={() => void checkProjectRadar()} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
-      {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label="Fehler schließen">×</button></div> : null}
-      {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label="Hinweis schließen">×</button></div> : null}
+      {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={text.dismissError}>×</button></div> : null}
+      {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       {projectPage()}
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat'} open={chatDockOpen} onClose={() => setChatDockOpen(false)}
         projectName={remoteBoard?.projectName ?? currentProjectName ?? ''} scope={chatScope}
         privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard ? undefined : setChatScope}>
-        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">Projektgespräch wird geladen…</div>}><ProjectChat key={snapshot.project.id} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
+        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
           if (showWhiteboard(nodeId)) setChatDockOpen(false);
         }} focusCard={chatCard} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')}
         onOpenAgents={() => { if (setView('agents')) setChatDockOpen(false); }}
@@ -898,7 +901,7 @@ export function App() {
         }} onSaveTask={async (title, description) => {
           const sourceProjectId = snapshot.project.id;
           const column = snapshot.columns.find((item) => item.name.trim().toLocaleLowerCase() === 'to do') ?? snapshot.columns[0];
-          if (!column) throw new Error('Dieses Projekt hat keine Boardspalte.');
+          if (!column) throw new Error(text.noColumn);
           const card = await window.studio.createCard({ projectId: sourceProjectId, columnId: column.id, title, description });
           if (activeProjectId.current !== sourceProjectId) return;
           await refresh();
@@ -908,7 +911,7 @@ export function App() {
           const sourceProjectId = snapshot.project.id;
           const linked = await window.studio.teamProjectLink(sourceProjectId);
           if (linked) {
-            throw new Error('Das Projekt wird jetzt geteilt. Öffne das Projekt erneut, um die Vorschau fürs Team zu prüfen.');
+            throw new Error(text.becameShared);
           }
           const node = await savePreparedChatCanvasNode(window.studio, sourceProjectId, title, description,
             () => activeProjectId.current === sourceProjectId);
@@ -916,7 +919,7 @@ export function App() {
           if (showWhiteboard(node.id)) setChatDockOpen(false);
         }} /></Suspense></div>}
         <div className="project-chat-team" hidden={chatScope !== 'team'}>
-          <Suspense fallback={<div className="content-message" role="status">Teamgespräch wird geladen…</div>}>
+          <Suspense fallback={<div className="content-message" role="status">{text.loadingTeamChat}</div>}>
             <TeamProjectChatPane projectId={selectedProject}
               remoteWorkspaceId={remoteBoard?.workspaceId} expectedMemberId={remoteMemberId ?? undefined} focusTopic={chatCard}
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
@@ -941,7 +944,8 @@ export function App() {
     {creatingProject ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreatingProject(false); }}><form className="dialog" onSubmit={(event) => void createProject(event)}><div className="dialog-heading"><div><small>{ui('project')}</small><h2>{ui('addFolder')}</h2></div><button type="button" className="icon-button" onClick={() => setCreatingProject(false)} aria-label={ui('close')}>×</button></div><p className="field-help">{ui('folderHelp')}</p><label>{ui('projectName')}<input autoFocus required maxLength={80} value={newProject.name} onChange={(event) => setNewProject((old) => ({ ...old, name: event.target.value }))} placeholder={ui('projectNamePlaceholder')} /></label><ProjectFolderField id="new-project-folder" value={newProject.path} onChange={(path) => setNewProject((old) => ({ ...old, path }))} onSelected={(path) => setNewProject((old) => ({ path, name: old.name || path.split(/[\\/]/).filter(Boolean).at(-1)?.slice(0, 80) || '' }))} onError={setError} /><p className="field-help">{ui('agentFolderHelp')}</p><div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => setCreatingProject(false)}>{ui('cancel')}</button><button type="submit" className="primary-button">{ui('connectProject')}</button></div></form></div> : null}
     {importPreview ? <ProjectPackageDialog preview={importPreview} target={importTarget} onTarget={setImportTarget} onClose={() => setImportPreview(null)} onImport={(event) => void importProjectPackage(event)} onError={setError} /> : null}
   </div>
-  </AgentIdentityProvider>;
+  </AgentIdentityProvider>
+  </UiLanguageContext.Provider>;
 }
 
 export function messageOf(error: unknown): string {

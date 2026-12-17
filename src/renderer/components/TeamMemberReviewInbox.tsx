@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { decisionCopy } from './decision-language';
+import { languageLocale } from '../language';
 import { useEffect, useRef, useState } from 'react';
 import type { MemberTransferReceipt } from '../../main/team-member-transfer-store';
 import type { TeamMemberReviewImport } from '../../main/team-member-review-import';
@@ -31,6 +34,9 @@ export function TeamMemberReviewInbox({ hosted, board }: {
   hosted: HostedTeamWorkspace;
   board: CollaborativeTeamBoard | null;
 }) {
+  const language = useUiLanguage();
+  const t = decisionCopy[language];
+  const locale = languageLocale(language);
   const [receipts, setReceipts] = useState<MemberTransferReceipt[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -257,9 +263,9 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     } finally { if (request.current === currentRequest) setIntegrationBusy(false); }
   }
 
-  return <section className="team-member-review-inbox" aria-label="Eingegangene Mitgliederergebnisse" data-empty={!loading && !receipts.length && !error || undefined}>
-    <div className="team-section-heading"><div><h3>Eingegangene Ergebnisse</h3>
-      <p>Geteilte Git-Pakete warten getrennt vom Projekt-Checkout auf deine Prüfung.</p></div>
+  return <section className="team-member-review-inbox" aria-label={t.results} data-empty={!loading && !receipts.length && !error || undefined}>
+    <div className="team-section-heading"><div><h3>{t.received}</h3>
+      <p>{t.packageHint}</p></div>
       <button type="button" className="text-button" onClick={() => {
         const generation = receiptGeneration.current;
         const sequence = ++receiptSequence.current;
@@ -269,10 +275,10 @@ export function TeamMemberReviewInbox({ hosted, board }: {
           if (current()) setReceipts(next.filter((receipt) => receipt.manifest.workspaceId === workspaceId));
         }).catch((reason: unknown) => { if (current()) { setReceipts([]); setError(messageOf(reason)); } })
           .finally(() => { if (current()) setLoading(false); });
-      }}>Aktualisieren</button></div>
-    {error ? <p className="inline-error" role="alert">Ergebnisse nicht verfügbar: {error}</p> : null}
-    {loading && !receipts.length ? <p className="team-workspace-muted">Ergebnisse werden geladen…</p> : null}
-    {!loading && !error && !receipts.length ? <p className="team-workspace-muted">Noch kein Ergebnis wurde ausdrücklich geteilt.</p> : null}
+      }}>{t.refresh}</button></div>
+    {error ? <p className="inline-error" role="alert">{t.resultsError}: {error}</p> : null}
+    {loading && !receipts.length ? <p className="team-workspace-muted">{t.resultsLoading}</p> : null}
+    {!loading && !error && !receipts.length ? <p className="team-workspace-muted">{t.resultsEmpty}</p> : null}
     {receipts.length ? <ul className="team-member-review-list">{receipts.map((receipt) => {
       const item = receipt.manifest;
       const integration = integrationItems.find((entry) => entry.sourceKind === 'member-transfer' && entry.transferId === item.transferId);
@@ -287,17 +293,17 @@ export function TeamMemberReviewInbox({ hosted, board }: {
         && integrationEvidence.test.sourceHead === integration.sourceHead
         && integrationEvidence.test.targetHead === integration.targetHead
         && scriptPreview?.scriptHash === integrationEvidence.test.scriptHash;
-      const memberName = hosted.members.find((member) => member.id === item.memberId)?.displayName ?? 'Ehemaliges Mitglied';
-      const cardTitle = board?.cards.find((card) => card.id === item.cardId)?.title ?? `Karte ${item.cardId.slice(0, 8)}`;
+      const memberName = hosted.members.find((member) => member.id === item.memberId)?.displayName ?? t.former;
+      const cardTitle = board?.cards.find((card) => card.id === item.cardId)?.title ?? `${t.card} ${item.cardId.slice(0, 8)}`;
       return <li key={item.transferId}>
-        <div className="team-member-review-main"><div><strong>{cardTitle}</strong><span>{memberName} · {new Date(receipt.receivedAt).toLocaleString('de-DE')}</span></div>
+        <div className="team-member-review-main"><div><strong>{cardTitle}</strong><span>{memberName} · {new Date(receipt.receivedAt).toLocaleString(locale)}</span></div>
           <button type="button" className="secondary-button" disabled={busyId !== null}
-            onClick={() => void openReview(receipt)}>{busyId === item.transferId ? 'Prüfe Paket…' : opened?.transferId === item.transferId ? 'Erneut prüfen' : 'Isoliert prüfen'}</button></div>
-        <div className="team-member-review-meta"><span>{item.changedPaths.length} Dateien</span>
+            onClick={() => void openReview(receipt)}>{busyId === item.transferId ? t.checkingPackage : opened?.transferId === item.transferId ? t.recheckPackage : t.isolated}</button></div>
+        <div className="team-member-review-meta"><span>{item.changedPaths.length} {t.files}</span>
           <span>{Math.ceil(item.bundleBytes / 1024)} KiB</span>
           <span>{item.baseCommit.slice(0, 8)} → {item.headCommit.slice(0, 8)}</span>
-          <span>{integration?.state === 'integrated' ? `In ${integration.targetBranch} übernommen` : 'Empfangen, noch nicht integriert'}</span></div>
-        <details><summary>Übertragene Dateipfade</summary><ul>{item.changedPaths.map((path) => <li key={path}>{path}</li>)}</ul></details>
+          <span>{integration?.state === 'integrated' ? t.integrated.replace('{branch}', () => integration.targetBranch) : t.pendingIntegration}</span></div>
+        <details><summary>{t.paths}</summary><ul>{item.changedPaths.map((path) => <li key={path}>{path}</li>)}</ul></details>
         {opened?.transferId === item.transferId ? <div className="team-member-review-preview" role="region" aria-label="Isolierter Ergebnis-Diff">
           <p className="team-member-review-opened" role="status">{integration?.state === 'integrated'
             ? `Ergebnis in ${integration.targetBranch} übernommen.` : 'Review-Checkout geprüft. Der Projektstand wurde nicht geändert.'}</p>

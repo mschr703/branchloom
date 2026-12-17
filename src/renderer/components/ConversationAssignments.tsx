@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Lightbulb, Palette, Workflow } from 'lucide-react';
 import type { ConversationProfile, ConversationScope } from '../../shared/conversation-agent';
@@ -14,14 +16,14 @@ type Props = {
 };
 type Item = { role: Role; agent?: AgentPreset; fallback?: boolean; unavailable?: boolean };
 
-const rows = {
-  ideas: { name: 'Freie Ideen', icon: Lightbulb },
-  design: { name: 'Design', icon: Palette },
-  workflows: { name: 'Workflow-Standard', icon: Workflow },
-};
-
 /** Device choices only. Never list another member's local profiles. */
 export function ConversationAssignments({ projectId, agents, team, onOpen }: Props) {
+  const t = agentLabels(useUiLanguage());
+  const rows = {
+    ideas: { name: t('ideas'), icon: Lightbulb },
+    design: { name: t('design'), icon: Palette },
+    workflows: { name: t('defaultWorkflow'), icon: Workflow },
+  };
   const workspaceId = team?.workspaceId, memberId = team?.memberId, owner = team?.owner;
   const key = JSON.stringify([projectId, workspaceId, memberId, owner]);
   const [results, setResults] = useState<{ key: string; items: Item[] }>();
@@ -51,14 +53,14 @@ export function ConversationAssignments({ projectId, agents, team, onOpen }: Pro
   }, [key, projectId, inventory, workspaceId, memberId, owner]);
 
   if (!results || results.key !== key) return null;
-  return <section className="conversation-assignments" aria-label="Gesprächsprofile auf diesem Gerät">
+  return <section className="conversation-assignments" aria-label={t('conversations')}>
     {results.items.map(({ role, agent, fallback, unavailable }) => {
       const { name, icon: Icon } = rows[role];
       return <button key={role} type="button" disabled={!onOpen} onClick={() => onOpen?.(role)}>
         <span><Icon size={15} aria-hidden />{name}</span>
         {agent ? <AgentIdentity agent={agent} role={role === 'design' ? 'design' : 'planning'} /> :
-          <span>{unavailable ? 'Nicht verfügbar' : 'Profil wählen'}</span>}
-        <small>{unavailable && agent ? 'Inaktiv' : !agent ? '' : fallback ? 'Workflow-Standard' : role === 'workflows' ? 'Gerät' : 'Projekt'}</small>
+          <span>{unavailable ? t('unavailable') : t('choose')}</span>}
+        <small>{unavailable && agent ? t('inactive') : !agent ? '' : fallback ? t('defaultWorkflow') : role === 'workflows' ? t('device') : t('project')}</small>
         <ArrowUpRight size={14} aria-hidden />
       </button>;
     })}

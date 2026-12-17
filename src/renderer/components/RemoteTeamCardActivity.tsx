@@ -1,3 +1,5 @@
+import type { LanguagePreference } from '../language';
+import { boardLabels, boardCount } from '../board-language';
 import { useId, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, ChevronDown } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -43,20 +45,17 @@ function Face({ person, members }: { person: TeamPresenceMember; members: Roster
     data-color={projectMemberColor(person.memberId, members)}>{initials.toLocaleUpperCase()}</span>;
 }
 
-function activity(editing: boolean, plural: boolean, english = false) {
-  if (english) {
-    if (editing) return plural ? 'are editing the draft' : 'is editing the draft';
-    return plural ? 'have the card open' : 'has the card open';
-  }
-  if (editing) return plural ? 'bearbeiten den Entwurf' : 'bearbeitet den Entwurf';
-  return plural ? 'haben die Karte offen' : 'hat die Karte offen';
+function activity(editing: boolean, plural: boolean, language: LanguagePreference) {
+  const t = boardLabels(language);
+  return editing ? t(plural ? 'editDrafts' : 'editDraft') : t(plural ? 'viewCards' : 'viewCard');
 }
 
-function PeerNames({ people, members }: { people: TeamPresenceMember[]; members: Roster }) {
+function PeerNames({ people, members, language }: { language: LanguagePreference; people: TeamPresenceMember[]; members: Roster }) {
   const first = people[0];
   if (!first) return null;
+  const t = boardLabels(language);
   const editing = first.editing === true;
-  const action = editing && people.length > 1 ? 'bearbeiten gemeinsam den Entwurf' : activity(editing, people.length > 1);
+  const action = editing && people.length > 1 ? t('editTogether') : activity(editing, people.length > 1, language);
   return <span className="remote-board-peer-names" data-editing={editing}>
     {people.map((person, index) => <span key={person.memberId}>
       <Face person={person} members={members} /><bdi>{person.displayName}</bdi>{index < people.length - 1 ? ', ' : ''}
@@ -65,10 +64,12 @@ function PeerNames({ people, members }: { people: TeamPresenceMember[]; members:
 }
 
 /** Only the authorized board resolves names of cards. Filters are personal and do not limit this list. */
-export function BoardPresenceJump({ board, presence, members, onOpenCard }: {
+export function BoardPresenceJump({ board, presence, members, onOpenCard, language = 'de' }: {
+  language?: LanguagePreference;
   board: CollaborativeTeamBoard; presence: ReadonlyMap<string, TeamPresenceMember[]>; members: Roster;
   onOpenCard: (cardId: string) => void;
 }) {
+  const t = boardLabels(language);
   const [open, setOpen] = useState(false);
   const listId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -79,34 +80,34 @@ export function BoardPresenceJump({ board, presence, members, onOpenCard }: {
   if (!groups.length) return null;
   const people = groups.flatMap(({ editors, viewers }) => [...editors, ...viewers]);
   const together = groups.some(({ editors }) => editors.length > 1);
-  const label = `${people.length} ${people.length === 1 ? 'Person' : 'Personen'} auf ${groups.length === 1 ? 'einer Karte' : groups.length + ' Karten'}`;
+  const label = t('peerCards', boardCount(language, 'people', people.length), language === 'de' && groups.length === 1 ? 'einer Karte' : boardCount(language, 'cards', groups.length));
   return <div className="remote-board-peers" onKeyDown={(event) => {
     if (open && event.key === 'Escape') { event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
   }}>
     <button type="button" ref={trigger} className="text-button remote-board-peers-toggle" aria-expanded={open}
-      aria-controls={open ? listId : undefined} title="Zu den offenen Karten anderer Teammitglieder"
+      aria-controls={open ? listId : undefined} title={t('jump')}
       onClick={() => setOpen(!open)}>
       <span className="remote-card-faces">{people.slice(0, 2).map((person) =>
         <Face key={person.memberId} person={person} members={members} />)}</span>
-      {label}{together && <strong>Gemeinsame Bearbeitung</strong>}
+      {label}{together && <strong>{t('together')}</strong>}
       <ChevronDown size={14} aria-hidden="true" />
     </button>
-    {open && <div id={listId} className="remote-board-peers-list" role="group" aria-label="Offene Karten im Team">
+    {open && <div id={listId} className="remote-board-peers-list" role="group" aria-label={t('teamOpen')}>
       {groups.map(({ id, editors, viewers }) => <button key={id} type="button" data-card-id={id}
         onClick={() => { setOpen(false); onOpenCard(id); }}>
-        <span className="remote-board-peer-title">{titles.get(id) ?? `Karte #${id.slice(0, 6)} laden`}</span>
-        <PeerNames people={editors} members={members} />
-        <PeerNames people={viewers} members={members} />
+        <span className="remote-board-peer-title">{titles.get(id) ?? t('loadCard', id.slice(0, 6))}</span>
+        <PeerNames language={language} people={editors} members={members} />
+        <PeerNames language={language} people={viewers} members={members} />
         <ArrowUpRight size={16} aria-hidden="true" />
       </button>)}
     </div>}
   </div>;
 }
 
-function PeopleLine({ people, members, english }: { people: TeamPresenceMember[]; members: Roster; english: boolean }) {
+function PeopleLine({ people, members, language }: { people: TeamPresenceMember[]; members: Roster; language: LanguagePreference }) {
   const first = people[0];
   if (!first) return null;
-  const action = activity(first.editing === true, people.length > 1, english);
+  const action = activity(first.editing === true, people.length > 1, language);
   const name = people.length > 1 ? first.displayName.trim().split(/\s+/)[0] : first.displayName;
   const label = people.map((item) => item.displayName).join(', ') + ' ' + action;
   return <span className="remote-card-people" title={label} role="group" aria-label={label} data-editing={first.editing === true}>
@@ -118,49 +119,53 @@ function PeopleLine({ people, members, english }: { people: TeamPresenceMember[]
   </span>;
 }
 
-export function CardPresenceLines({ cardId, people, members, english = false }: {
-  cardId: string; people?: TeamPresenceMember[]; members: Roster; english?: boolean;
+export function CardPresenceLines({ cardId, people, members, english = false, language = english ? 'en' : 'de' }: {
+  cardId: string; people?: TeamPresenceMember[]; members: Roster; english?: boolean; language?: LanguagePreference;
 }) {
   if (!people?.length) return null;
   return <span className="remote-card-presence" id={'team-card-presence-' + cardId}>
-    <PeopleLine people={people.filter((item) => item.editing === true)} members={members} english={english} />
-    <PeopleLine people={people.filter((item) => !item.editing)} members={members} english={english} />
+    <PeopleLine people={people.filter((item) => item.editing === true)} members={members} language={language} />
+    <PeopleLine people={people.filter((item) => !item.editing)} members={members} language={language} />
   </span>;
 }
 
-export function CardRunReport({ card, observedAt, offline, members }: {
+export function CardRunReport({ card, observedAt, offline, members, language = 'de' }: {
+  language?: LanguagePreference;
   card: Card; observedAt: string; offline: boolean; members: Roster;
 }) {
+  const t = boardLabels(language);
   const run = card.memberRun;
-  if (!run && !card.runningSince) return <>{card.completedAt ? 'Abgeschlossen' : 'Kein aktiver Lauf gemeldet'}</>;
-  const report = run ? 'Agent von ' + run.actorName + ' · ' + memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt)
-    : 'Hostlauf gemeldet';
+  if (!run && !card.runningSince) return <>{card.completedAt ? t('done') : t('noRun')}</>;
+  const report = run ? t('memberAgent', run.actorName) + ' · ' + memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt, language)
+    : t('hostReport');
   return <>
     <span className="team-member-avatar remote-card-bot" aria-hidden="true"
       data-color={run ? projectMemberColor(run.actorId, members) : undefined}><Bot size={14} /></span>
-    <span title={report}>{offline ? 'Letzter Stand · ' : ''}{report}</span>
+    <span title={report}>{offline ? t('last') + ' · ' : ''}{report}</span>
   </>;
 }
 
-export function OpenCardActivity({ card, observedAt, members, people = [] }: {
+export function OpenCardActivity({ card, observedAt, members, people = [], language = 'de' }: {
+  language?: LanguagePreference;
   card: Card; observedAt: string; members: Roster; people?: TeamPresenceMember[];
 }) {
   if (!card.memberRun && !card.runningSince && !people.length) return null;
+  const t = boardLabels(language);
   const ordered = [...people].sort((a, b) => Number(Boolean(b.editing)) - Number(Boolean(a.editing)));
   const personRow = (person: TeamPresenceMember) => <div key={person.memberId} className="remote-card-people"
     data-editing={person.editing === true}>
     <Face person={person} members={members} />
-    <span><bdi>{person.displayName}</bdi> {activity(person.editing === true, false)}</span>
+    <span><bdi>{person.displayName}</bdi> {activity(person.editing === true, false, language)}</span>
   </div>;
-  return <div className="remote-open-card-activity" role="group" aria-label="Aktivität auf dieser Karte">
+  return <div className="remote-open-card-activity" role="group" aria-label={t('activity')}>
     {ordered.slice(0, 3).map(personRow)}
     {ordered.length > 3 && <details>
-      <summary>{ordered.length - 3} weitere {ordered.length === 4 ? 'Person' : 'Personen'}</summary>
+      <summary>{boardCount(language, 'morePeople', ordered.length - 3)}</summary>
       {ordered.slice(3).map(personRow)}
     </details>}
     {(card.memberRun || card.runningSince) && <div className="remote-open-card-run"
       data-report={reportedCardState(card, observedAt, false)}>
-      <CardRunReport card={card} observedAt={observedAt} offline={false} members={members} />
+      <CardRunReport language={language} card={card} observedAt={observedAt} offline={false} members={members} />
     </div>}
   </div>;
 }

@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { teamAccessText } from './team-access-language';
+import { languageLocale } from '../language';
 import { useEffect, useState } from 'react';
 import { Check, Copy, RefreshCw, UsersRound } from 'lucide-react';
 import type { CloudCapacity } from '../../shared/cloud-account';
@@ -9,7 +12,7 @@ type InviteRole = ActiveTeamInvitation['role'];
 export function useInvitationCapacity(workspaceId: string | undefined, remote: boolean) {
   const [state, setState] = useState<{ id: string; value: CloudCapacity | null; failed?: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const supported = remote && Boolean(workspaceId && window.studio.cloudTeamCapacity);
+  const supported = remote && typeof window !== 'undefined' && Boolean(workspaceId && window.studio?.cloudTeamCapacity);
   useEffect(() => {
     if (!supported || !workspaceId) { setState(null); return; }
     let live = true;
@@ -38,50 +41,53 @@ export function useInvitationCapacity(workspaceId: string | undefined, remote: b
 }
 
 export function InvitationCapacity({ state }: { state: ReturnType<typeof useInvitationCapacity> }) {
+  const language = useUiLanguage();
+  const t = teamAccessText[language];
   const { capacity, checking, failed, full } = state;
-  if (checking) return <p role="status" className="team-workspace-muted">Teamzugang wird geprüft…</p>;
+  if (checking) return <p role="status" className="team-workspace-muted">{t.checkingAccess}</p>;
   if (failed) return <div className="team-invite-capacity">
-    <span>Freie Plätze konnten nicht geprüft werden.
-      {capacity && <small>Zuletzt bestätigt · {capacity.used} von {capacity.seats} Plätzen belegt</small>}</span><button type="button" className="text-button"
-      onClick={state.retry}>Erneut prüfen</button>
+    <span>{t.seatsUnknown}
+      {capacity && <small>{t.lastKnown} {capacity.used} {t.of} {capacity.seats} {t.seatsUsed}</small>}</span><button type="button" className="text-button"
+      onClick={state.retry}>{t.retry}</button>
   </div>;
   if (!capacity) return null;
   return <div className="team-invite-capacity" role="status">
     <UsersRound size={17} aria-hidden="true" />
-    <div><strong>{capacity.used} von {capacity.seats} Plätzen belegt</strong>
-      <small>{full ? 'Alle Plätze sind belegt. Verwalte den Teamzugriff, um einen Platz freizugeben.'
-        : 'Ein Platz wird erst beim Beitritt belegt.'}</small>
-      <small>Teamzugang bis {new Date(capacity.endsAt).toLocaleString('de-DE', {
+    <div><strong>{capacity.used} {t.of} {capacity.seats} {t.seatsUsed}</strong>
+      <small>{full ? t.seatsFull
+        : t.seatHint}</small>
+      <small>{t.accessUntil} {new Date(capacity.endsAt).toLocaleString(languageLocale(language), {
         dateStyle: 'medium', timeStyle: 'short',
-      })} Uhr (Ortszeit)</small>
+      })} {t.localTime}</small>
     </div>
-    <button className="icon-button" type="button" title="Aktualisieren" aria-label="Freie Plätze aktualisieren"
+    <button className="icon-button" type="button" title={t.refresh} aria-label={t.refreshSeats}
       onClick={state.retry}><RefreshCw size={15} /></button>
   </div>;
 }
 
-const descriptions: Record<InviteRole, string> = {
-  viewer: 'Kann das Projekt ansehen. Keine Bearbeitung oder Agentenstarts.',
-  editor: 'Kann Entwürfe bearbeiten und Pläne vorschlagen. Für eigene Agenten ist eine Freigabe nötig.',
-  developer: 'Kann Entwürfe und Vorschläge beitragen. Den eigenen Agenten kannst du nach dem Beitritt freigeben.',
-  admin: 'Kann Pläne bestätigen, Aufgaben verwalten, Agenten starten und Ergebnisse teilen.',
-};
-
 export function InviteRoleHint({ role }: { role: InviteRole }) {
+  const t = teamAccessText[useUiLanguage()];
+  const descriptions: Record<InviteRole, string> = {
+    viewer: t.viewerRole,
+    editor: t.editorRole,
+    developer: t.developerRole,
+    admin: t.adminRole,
+  };
   return <small className="team-invite-role-hint" id="team-invite-role-hint">{descriptions[role]}</small>;
 }
 
 export function CopyInvite({ code, copy, joinUrl }: { code: string; copy: (code: string) => Promise<boolean>; joinUrl?: string }) {
+  const t = teamAccessText[useUiLanguage()];
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 3500);
     return () => clearTimeout(timer);
   }, [copied]);
-  const label = joinUrl ? 'Einladung kopieren' : 'Code kopieren';
+  const label = joinUrl ? t.copyInvite : t.copyCode;
   return <button type="button" className={joinUrl ? 'primary-button team-copy-invitation' : 'secondary-button team-copy-invitation'}
     aria-label={label} onClick={async () => setCopied(await copy(joinUrl ? joinUrl + '\n' + code : code))}>
     {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-    {copied ? 'Kopiert' : label}
+    {copied ? t.copied : label}
   </button>;
 }

@@ -1,9 +1,12 @@
+import { languageLocale, type LanguagePreference } from '../language';
+import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Check, FileCode2, Pencil, Plus, Radar, RefreshCw, Settings2, Terminal } from 'lucide-react';
 import type { AgentCapability, AgentCapabilityEvidence, AgentDetection, AgentPreset, ProjectSnapshot } from '../../shared/types';
 import type { AgentCardMetadataAudit } from '../../shared/agent-card-metadata';
-import { CARD_PRIORITIES } from '../../shared/card-metadata';
-import { AGENT_KIND_NAMES, AgentIdentity, AgentProviderMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
+import { boardLabels } from '../board-language';
+import { AGENT_KIND_NAMES, agentKindName, AgentIdentity, AgentProviderMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
 import { AgentProfileFields, agentProfileInput, emptyAgentDraft as emptyDraft, type AgentProfileDraft as Draft } from './AgentProfileFields';
 import { ApiContractPanel } from './ApiContractPanel';
 import './agent-overview.css';
@@ -13,49 +16,53 @@ import { TeamManagerDialog, TeamManagerSettingsPanel } from './TeamManagerSettin
 import type { Mutate } from './shared';
 
 interface Props { snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void; onOpenConversation?: OpenConversation }
-const CAPABILITIES: Array<{ id: AgentCapability; label: string; evidence: string; empty: string }> = [
-  { id: 'start', label: 'Start', evidence: 'Lokaler PTY-Prozess gestartet', empty: 'Noch kein Kartenlauf belegt' },
-  { id: 'input', label: 'Eingabe', evidence: 'Eingabe an laufendes PTY geschrieben', empty: 'Noch keine manuelle Eingabe belegt' },
-  { id: 'stop', label: 'Stopp', evidence: 'Prozessende nach Stopp beobachtet', empty: 'Noch kein beendeter Stopp belegt' },
-  { id: 'resume', label: 'Resume', evidence: 'Codex-Resume-Aufruf gestartet', empty: 'Noch kein Resume-Aufruf belegt' },
-];
-
 export function AgentCapabilityRows({ agent, evidence }: { agent: AgentPreset; evidence: AgentCapabilityEvidence[] }) {
-  return <div className="agent-capability-list" aria-label={`Fähigkeitsbelege für ${agent.name}`}>
-    {CAPABILITIES.map(({ id, label, evidence: proven, empty }) => {
+  const language = useUiLanguage();
+  const t = agentLabels(language);
+  const capabilities: Array<{ id: AgentCapability; label: string; evidence: string; empty: string }> = [
+    { id: 'start', label: t('launch'), evidence: t('started'), empty: t('noStart') },
+    { id: 'input', label: t('input'), evidence: t('inputSent'), empty: t('noInput') },
+    { id: 'stop', label: t('stop'), evidence: t('stopped'), empty: t('noStop') },
+    { id: 'resume', label: t('resume'), evidence: t('resumed'), empty: t('noResume') },
+  ];
+  return <div className="agent-capability-list" aria-label={t('evidenceFor', agent.name)}>
+    {capabilities.map(({ id, label, evidence: proven, empty }) => {
       const item = evidence.find((entry) => entry.agentId === agent.id && entry.capability === id);
       const unsupported = id === 'resume' && agent.kind !== 'codex';
       return <div className="agent-capability-row" key={id}>
         <strong>{label}</strong>
-        <span>{unsupported ? 'Für diesen Adapter derzeit nicht implementiert' : item ? proven : empty}</span>
-        <small>{unsupported ? '—' : item ? <time dateTime={item.observedAt} title={`Sitzung ${item.sessionId}`}>{new Date(item.observedAt).toLocaleString('de-DE')}</time> : 'Offen'}</small>
+        <span>{unsupported ? t('unsupported') : item ? proven : empty}</span>
+        <small>{unsupported ? '—' : item ? <time dateTime={item.observedAt} title={`${t('session')} ${item.sessionId}`}>{new Date(item.observedAt).toLocaleString(languageLocale(language))}</time> : t('pending')}</small>
       </div>;
     })}
   </div>;
 }
 
-export function diagnosticHint(item: AgentDetection): string {
+export function diagnosticHint(item: AgentDetection, language: LanguagePreference = 'de'): string {
+  const t = agentLabels(language);
   switch (item.status) {
-    case 'missing': return `„${item.command}“ wurde nicht gefunden. CLI installieren oder den Programmpfad im Agentenprofil korrigieren; danach erneut prüfen.`;
-    case 'timeout': return `Die lokale Versionsprüfung wurde nach ${item.kind === 'antigravity' ? '20' : '8'} Sekunden beendet. Prüfe die CLI im Terminal und starte die Erkennung erneut.`;
-    case 'error': return 'Die lokale Versionsprüfung schlug fehl. Prüfe die CLI im Terminal und starte die Erkennung erneut.';
-    case 'found': return 'Programm gefunden. Eigene CLIs werden aus Sicherheitsgründen erst beim bewussten Kartenstart ausgeführt.';
-    case 'ready': return 'CLI-Version geprüft. Die Anmeldung und ein Modellaufruf wurden nicht geprüft.';
+    case 'missing': return t('missingHint', item.command);
+    case 'timeout': return t('timeoutHint', item.kind === 'antigravity' ? '20' : '8');
+    case 'error': return t('errorHint');
+    case 'found': return t('foundHint');
+    case 'ready': return t('readyHint');
   }
 }
 
 export function DiagnosticStatus({ item }: { item: AgentDetection }) {
-  const label = item.status === 'ready' ? 'CLI geprüft' : item.status === 'found' ? 'CLI gefunden' : item.status === 'missing' ? 'CLI fehlt' : item.status === 'timeout' ? 'Zeitlimit' : 'Prüfung fehlgeschlagen';
+  const t = agentLabels(useUiLanguage());
+  const label = item.status === 'ready' ? t('checked') : item.status === 'found' ? t('found') : item.status === 'missing' ? t('missing') : item.status === 'timeout' ? t('timeout') : t('failure');
   return <span className={item.available ? 'available-badge' : 'unavailable-badge'}>{item.available && <Check size={12} />}{label}</span>;
 }
 
-export function agentProfileSummary(agent: AgentPreset, check?: AgentDetection): string {
-  if (!agent.enabled) return 'Profil deaktiviert';
-  if (!check) return 'Profil aktiviert · CLI noch nicht geprüft';
-  if (check.status === 'missing') return 'Profil aktiviert · CLI fehlt · Start derzeit unmöglich';
-  if (!check.available) return 'Profil aktiviert · CLI-Prüfung fehlgeschlagen · Start derzeit unmöglich';
-  if (check.status === 'found') return 'Profil aktiviert · CLI gefunden · Anmeldung ungeprüft';
-  return 'Profil aktiviert · CLI-Version geprüft · Anmeldung ungeprüft';
+export function agentProfileSummary(agent: AgentPreset, check?: AgentDetection, language: LanguagePreference = 'de'): string {
+  const t = agentLabels(language);
+  if (!agent.enabled) return t('disabledProfile');
+  if (!check) return t('uncheckedProfile');
+  if (check.status === 'missing') return t('missingProfile');
+  if (!check.available) return t('failedProfile');
+  if (check.status === 'found') return t('foundProfile');
+  return t('readyProfile');
 }
 
 export function AgentView(props: Props) {
@@ -63,7 +70,10 @@ export function AgentView(props: Props) {
 }
 
 function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConversation }: Props) {
-  const assignments = useMemo(() => projectAgentAssignments(snapshot), [snapshot]);
+  const language = useUiLanguage();
+  const t = agentLabels(language);
+  const board = boardLabels(language);
+  const assignments = useMemo(() => projectAgentAssignments(snapshot, language), [snapshot, language]);
   const proof = useRef<HTMLDetailsElement>(null);
   const [managerChoice, setManagerChoice] = useState('');
   const proposedManager = snapshot.agents.find(item => item.id === managerChoice && item.kind === 'codex' && item.enabled);
@@ -137,19 +147,19 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
 
   return <div className="standard-page agent-overview">
     <header className="view-header agent-overview-heading">
-      <div><h2>Agenten</h2><p>Profile auf diesem Gerät und ihre Aufgaben in <strong>{snapshot.project.name}</strong></p></div>
+      <div><h2>{t('agents')}</h2><p>{t('projectProfiles')} <strong>{snapshot.project.name}</strong></p></div>
       <button className="primary-button" type="button" onClick={() => setDraft({ ...emptyDraft })}>
-        <Plus size={16} aria-hidden="true" /> Agent anlegen</button>
+        <Plus size={16} aria-hidden="true" /> {t('add')}</button>
     </header>
     {snapshot.team && <TeamManagerSettingsPanel key={snapshot.team.workspaceId}
       workspaceId={snapshot.team.workspaceId} isOwner profiles={snapshot.agents} />}
     <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} onOpen={onOpenConversation} />
-    <section className="agent-project-profiles" aria-label="Profile und Projekteinsatz">
-      <div className="agent-profiles-head"><h3>Gespeicherte Profile</h3>
-        <button className="text-button" type="button" aria-label="Erkennung erneut starten"
+    <section className="agent-project-profiles" aria-label={t('profiles')}>
+      <div className="agent-profiles-head"><h3>{t('saved')}</h3>
+        <button className="text-button" type="button" aria-label={t('detect')}
           disabled={detecting} onClick={() => void detect()}>
           <RefreshCw size={15} aria-hidden="true" className={detecting ? 'spin' : ''} />
-          {detecting ? 'Prüfe Programme …' : 'Programme prüfen'}
+          {detecting ? t('checking') : t('check')}
         </button>
       </div>
       {detectError && <p className="inline-error" role="alert">{detectError}</p>}
@@ -158,20 +168,20 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
         return <li key={agent.id}>
           <div className="agent-profile-description">
             <button type="button" className="preset-item" onClick={() => edit(agent)}
-              aria-label={`Profil „${agent.name}“ bearbeiten`}>
+              aria-label={t('editProfile', agent.name)}>
               <AgentIdentity agent={agent} /><Pencil size={14} aria-hidden="true" />
             </button>
-            <p>{AGENT_KIND_NAMES[agent.kind]} · {agentRoleName(agent.role)}{agent.model && ` · ${agent.model}`}</p>
-            <span className="agent-profile-state" title={agentProfileSummary(agent, check)}>
-              {!agent.enabled ? 'Deaktiviert' : check ? <DiagnosticStatus item={check} /> : 'Programm ungeprüft'}
+            <p>{agentKindName(agent.kind, language)} · {agentRoleName(agent.role, language)}{agent.model && ` · ${agent.model}`}</p>
+            <span className="agent-profile-state" title={agentProfileSummary(agent, check, language)}>
+              {!agent.enabled ? t('disabled') : check ? <DiagnosticStatus item={check} /> : t('unchecked')}
             </span>
-            {agent.enabled && check && !check.available && <small>{diagnosticHint(check)}</small>}
+            {agent.enabled && check && !check.available && <small>{diagnosticHint(check, language)}</small>}
           </div>
           <AgentAssignments rows={assignments.get(agent.id)} />
           <div className="agent-profile-actions">
             {snapshot.team && agent.enabled && agent.kind === 'codex' && <button className="text-button" type="button"
               aria-haspopup="dialog" onClick={() => setManagerChoice(agent.id)}>
-              <Bot size={15} aria-hidden="true" /> Als Manager wählen</button>}
+              <Bot size={15} aria-hidden="true" /> {t('manager')}</button>}
             <button className="text-button" type="button" onClick={() => {
               setSelectedAgentId(agent.id);
               if (proof.current) {
@@ -179,64 +189,62 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
                 proof.current.querySelector('select')?.focus();
                 proof.current.scrollIntoView?.({ block: 'nearest' });
               }
-            }}>Nachweise ansehen</button>
+            }}>{t('viewEvidence')}</button>
           </div>
         </li>;
-      })}</ul> : <p className="agent-empty">Noch kein Profil gespeichert. Wähle unten ein erkanntes Programm oder lege einen Agenten an.</p>}
-      <p className="agent-local-hint">Die Programmprüfung bestätigt weder eine Anmeldung noch den Zugriff auf ein Modell.</p>
+      })}</ul> : <p className="agent-empty">{t('empty')}</p>}
+      <p className="agent-local-hint">{t('boundary')} {t('signIn')}</p>
     </section>
     <details className="agent-disclosure" open={!snapshot.agents.length}>
-      <summary><Radar size={17} aria-hidden="true" /><span>Programme auf diesem Gerät</span>
-        <small>Erkannte CLIs einrichten</small></summary>
+      <summary><Radar size={17} aria-hidden="true" /><span>{t('programs')}</span>
+        <small>{t('setupDetected')}</small></summary>
       <div className="agent-detected-programs">
-        {detecting && !detections.length && <p role="status">Suche nach CLIs …</p>}
-        {!detecting && !detectError && !detections.length && <p>Keine Programme erkannt.</p>}
+        {detecting && !detections.length && <p role="status">{t('looking')}</p>}
+        {!detecting && !detectError && !detections.length && <p>{t('notFound')}</p>}
         {detections.filter(item => !item.profileId).map(item => <div key={item.kind}>
           <AgentProviderMark kind={item.kind} />
-          <div><strong>{AGENT_KIND_NAMES[item.kind]}</strong>
-            <p>{item.version || item.command}</p><small>{diagnosticHint(item)}</small>
+          <div><strong>{agentKindName(item.kind, language)}</strong>
+            <p>{item.version || item.command}</p><small>{diagnosticHint(item, language)}</small>
           </div>
           <DiagnosticStatus item={item} />
-          {item.available && <button className="text-button" type="button" onClick={() => fromDetection(item)}>Einrichten</button>}
+          {item.available && <button className="text-button" type="button" onClick={() => fromDetection(item)}>{t('setup')}</button>}
         </div>)}
       </div>
     </details>
     <details className="agent-disclosure">
-      <summary><Settings2 size={17} aria-hidden="true" /><span>Projektrechte</span>
-        <small>Priorität, Labels und Browserzugriff</small></summary>
-    <section className="agent-metadata-policy" aria-label="Agentenrechte für Kartenmetadaten">
-      <div className="agent-metadata-policy-head"><div><h3>Priorität und Labels durch Agenten</h3><p>Nur für dieses Projekt. Ein laufender Kartenagent erhält bei erlaubter Einstellung einen lokalen, auf seine Karte begrenzten Schreibweg. Änderungen bleiben mit Sitzung und Begründung nachvollziehbar.</p></div><label className="agent-metadata-toggle"><input type="checkbox" checked={metadataEnabled === true} disabled={metadataEnabled === null || metadataPending} onChange={(event) => void setMetadataPermission(event.target.checked)} /><span>Agenten dürfen ändern</span></label></div>
+      <summary><Settings2 size={17} aria-hidden="true" /><span>{t('rights')}</span>
+        <small>{t('rightsNote')}</small></summary>
+    <section className="agent-metadata-policy" aria-label={t('metadataRights')}>
+      <div className="agent-metadata-policy-head"><div><h3>{t('metadata')}</h3><p>{t('metadataHint')}</p></div><label className="agent-metadata-toggle"><input type="checkbox" checked={metadataEnabled === true} disabled={metadataEnabled === null || metadataPending} onChange={(event) => void setMetadataPermission(event.target.checked)} /><span>{t('allow')}</span></label></div>
       {metadataError ? <p className="inline-error" role="alert">{metadataError}</p> : null}
-      {metadataAvailable === false ? <p className="agent-metadata-unavailable" role="status">Der lokale Metadaten-Dienst ist gerade nicht verfügbar. Die Projektfreigabe bleibt gespeichert; Agenten können damit erst nach einem erfolgreichen Neustart Kartenwerte ändern.</p> : null}
-      {metadataAudit.length > 0 ? <details className="agent-metadata-history"><summary>Agentenänderungen · {metadataAudit.length}</summary><ol>{metadataAudit.slice(0, 10).map((item) => <li key={item.id}><time dateTime={item.changedAt}>{new Date(item.changedAt).toLocaleString('de-DE')}</time><strong><AgentIdentity agentId={item.agentId} name={item.agentName} /></strong><span>{snapshot.cards.find((card) => card.id === item.cardId)?.title ?? 'Karte'}</span><small>Priorität: {CARD_PRIORITIES.find((entry) => entry.value === item.beforePriority)?.label} → {CARD_PRIORITIES.find((entry) => entry.value === item.afterPriority)?.label}; Labels: {item.beforeLabels.join(', ') || 'keine'} → {item.afterLabels.join(', ') || 'keine'}</small><p>{item.reason}</p><small>Sitzung {item.sessionId}</small></li>)}</ol></details> : <p className="agent-metadata-empty">Noch keine Agentenänderungen an Priorität oder Labels.</p>}
+      {metadataAvailable === false ? <p className="agent-metadata-unavailable" role="status">{t('metadataUnavailable')}</p> : null}
+      {metadataAudit.length > 0 ? <details className="agent-metadata-history"><summary>{t('history')} {metadataAudit.length}</summary><ol>{metadataAudit.slice(0, 10).map((item) => <li key={item.id}><time dateTime={item.changedAt}>{new Date(item.changedAt).toLocaleString(languageLocale(language))}</time><strong><AgentIdentity agentId={item.agentId} name={item.agentName} /></strong><span>{snapshot.cards.find((card) => card.id === item.cardId)?.title ?? t('card')}</span><small>{t('priority')} {board(item.beforePriority)} → {board(item.afterPriority)}{t('labels')} {item.beforeLabels.join(', ') || t('none')} → {item.afterLabels.join(', ') || t('none')}</small><p>{item.reason}</p><small>{t('session')} {item.sessionId}</small></li>)}</ol></details> : <p className="agent-metadata-empty">{t('noChanges')}</p>}
     </section>
-    <p className="panel-subtitle">Lesende lokale Browserprüfungen werden pro Projekt unter Einstellungen freigegeben. <button className="text-button" type="button" onClick={onOpenBrowserSettings} disabled={!onOpenBrowserSettings}>Browser-Einstellungen öffnen</button></p>
+    <p className="panel-subtitle">{t('browserHint')} <button className="text-button" type="button" onClick={onOpenBrowserSettings} disabled={!onOpenBrowserSettings}>{t('browser')}</button></p>
     </details>
     <details className="agent-disclosure" ref={proof}>
-      <summary><Terminal size={17} aria-hidden="true" /><span>Fähigkeitsbelege</span>
-        <small>Was hat Branchloom bei Kartenläufen beobachtet?</small></summary>
+      <summary><Terminal size={17} aria-hidden="true" /><span>{t('evidence')}</span>
+        <small>{t('observed')}</small></summary>
       <div className="agent-capability-panel">
-      <p className="panel-subtitle">Hier siehst du die protokollierten Aktionen eines Profils auf diesem Gerät.
-        Ein gestarteter Terminalprozess (PTY) sagt nichts darüber aus, ob das Modell geantwortet hat.
-        „Resume“ protokolliert den Versuch, eine frühere Sitzung fortzusetzen.</p>
+      <p className="panel-subtitle">{t('evidenceNote')}</p>
       {evidenceError ? <p className="inline-error" role="alert">{evidenceError}</p> : null}
-      {snapshot.agents.length ? <><label className="agent-capability-select">Fähigkeitsbelege anzeigen für<select value={selectedAgentId} onChange={(event) => setSelectedAgentId(event.target.value)}>{snapshot.agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent)}</option>)}</select></label>
-        {snapshot.agents.filter((agent) => agent.id === selectedAgentId).map((agent) => <AgentCapabilityRows key={agent.id} agent={agent} evidence={evidence} />)}</> : <p className="list-empty">Erst ein Agentenprofil anlegen.</p>}
+      {snapshot.agents.length ? <><label className="agent-capability-select">{t('showFor')}<select value={selectedAgentId} onChange={(event) => setSelectedAgentId(event.target.value)}>{snapshot.agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, agent.role, language)}</option>)}</select></label>
+        {snapshot.agents.filter((agent) => agent.id === selectedAgentId).map((agent) => <AgentCapabilityRows key={agent.id} agent={agent} evidence={evidence} />)}</> : <p className="list-empty">{t('createProfile')}</p>}
       </div>
     </details>
     <details className="agent-disclosure">
-      <summary><FileCode2 size={17} aria-hidden="true" /><span>Gemeinsamer API-Vertrag</span>
-        <small>Datenformat vereinbaren und Beispielantworten prüfen</small></summary>
+      <summary><FileCode2 size={17} aria-hidden="true" /><span>{t('api')}</span>
+        <small>{t('apiHint')}</small></summary>
       <ApiContractPanel projectId={snapshot.project.id} cards={snapshot.cards} />
     </details>
-    <p className="agent-local-hint">CLI-Agenten können Dateien im Projektordner ändern und das Netzwerk nutzen. Verwende nur vertrauenswürdige Programme und Modelle.</p>
+    <p className="agent-local-hint">{t('trust')}</p>
     {snapshot.team && proposedManager && <TeamManagerDialog key={snapshot.team.workspaceId}
       workspaceId={snapshot.team.workspaceId} suggestedAgent={proposedManager} onClose={() => setManagerChoice('')} />}
     {draft ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDraft(null); }}>
       <form className="dialog" onSubmit={(event) => void save(event)}>
-        <div className="dialog-heading"><div><small>Agentenprofil</small><h2>{draft.id ? 'Agent bearbeiten' : 'Agent anlegen'}</h2></div><button className="icon-button" type="button" onClick={() => setDraft(null)} aria-label="Schließen">×</button></div>
+        <div className="dialog-heading"><div><small>{t('profile')}</small><h2>{draft.id ? t('edit') : t('add')}</h2></div><button className="icon-button" type="button" onClick={() => setDraft(null)} aria-label={t('close')}>×</button></div>
         <AgentProfileFields draft={draft} onChange={setDraft} />
-        <div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDraft(null)}>Abbrechen</button><button className="primary-button" type="submit">Speichern</button></div>
+        <div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDraft(null)}>{t('cancel')}</button><button className="primary-button" type="submit">{t('save')}</button></div>
       </form>
     </div> : null}
   </div>;

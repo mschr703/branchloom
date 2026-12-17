@@ -5,6 +5,8 @@ import { calendarMonthDays, localDateKey } from '../calendar-model';
 import { teamCardCompletions, type TeamCalendarCard } from '../team-calendar-progress';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
+import { useUiLanguage } from '../ui-language';
+import { calendarCopy, calendarFormat } from './calendar-language';
 import './team-member-color.css';
 import './team-calendar-view.css';
 
@@ -14,7 +16,8 @@ const emptyForm = (day?: string): Form => ({ kind: 'meeting', title: '', startLo
   startInstant: null, endInstant: null, agenda: '', participantIds: [], cardId: null });
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const accessLost = (reason: unknown) => /access was revoked|not permitted|account changed|not saved on this device/i.test(messageOf(reason));
-const STALE_FOCUS_ERROR = 'Der verknüpfte Termin wurde geändert oder ist nicht mehr verfügbar.';
+type CalendarError = string | { key: 'staleLink' | 'reloadFailed' | 'required' | 'gap' | 'repeated' | 'order' | 'invalidParticipants' | 'eventChanged' };
+const STALE_FOCUS_ERROR = { key: 'staleLink' } as const;
 const localInput = (iso: string): string => {
   const date = new Date(iso);
   return `${localDateKey(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
@@ -42,11 +45,11 @@ export function localTimeInstants(value: string): string[] {
     .map((date) => date.toISOString()).sort();
 }
 
-function occurrenceLabel(iso: string, index: number): string {
+function occurrenceLabel(iso: string, index: number, t: typeof calendarCopy.de): string {
   const offset = -new Date(iso).getTimezoneOffset();
   const sign = offset >= 0 ? '+' : '-';
   const absolute = Math.abs(offset);
-  return `${index === 0 ? 'Erste' : 'Zweite'} Stunde · UTC${sign}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(absolute % 60).padStart(2, '0')}`;
+  return `${index === 0 ? t.first : t.second} · UTC${sign}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(absolute % 60).padStart(2, '0')}`;
 }
 const fromEvent = (event: TeamCalendarEvent): Form => ({ kind: event.kind, title: event.title,
   startLocal: localInput(event.startsAt), endLocal: localInput(event.endsAt), agenda: event.agenda,
@@ -56,35 +59,35 @@ const eventDay = (event: TeamCalendarEvent): string => localDateKey(new Date(eve
 
 type TimeField = 'start' | 'end';
 type TimePart = 'date' | 'time';
-const roleNames: Record<TeamProjectMember['role'], string> = {
-  owner: 'Inhaber', admin: 'Admin', editor: 'Bearbeitung', developer: 'Entwicklung', viewer: 'Lesezugriff',
-};
 function CalendarTime({ label, value, instants, instant, onChange, onOccurrence }: {
   label: string; value: string; instants: string[]; instant: string | null;
   onChange: (part: TimePart, value: string) => void; onOccurrence: (value: string | null) => void;
 }) {
+  const language = useUiLanguage();
+  const t = calendarCopy[language];
   const [day = '', time = ''] = value.split('T');
   return <div className="calendar-time-row" role="group" aria-label={label}>
     <span>{label}</span>
     <label><CalendarDays size={16} aria-hidden="true" />
-      <input type="date" aria-label={label + ' – Datum'} value={day} onChange={(event) => onChange('date', event.currentTarget.value)} />
+      <input type="date" lang={language} aria-label={label + ' – ' + t.date} value={day} onChange={(event) => onChange('date', event.currentTarget.value)} />
     </label>
     <label><Clock3 size={16} aria-hidden="true" />
-      <input type="time" aria-label={label + ' – Uhrzeit'} value={time} onChange={(event) => onChange('time', event.currentTarget.value)} />
+      <input type="time" lang={language} aria-label={label + ' – ' + t.time} value={time} onChange={(event) => onChange('time', event.currentTarget.value)} />
     </label>
-    {instants.length > 1 && <select aria-label={label + ' bei doppelter Stunde'} value={instant ?? ''} onChange={(event) => onOccurrence(event.currentTarget.value || null)}>
-      <option value="">Stunde wählen</option>{instants.map((iso, index) => <option key={iso} value={iso}>{occurrenceLabel(iso, index)}</option>)}
+    {instants.length > 1 && <select aria-label={label + t.overlap} value={instant ?? ''} onChange={(event) => onOccurrence(event.currentTarget.value || null)}>
+      <option value="">{t.chooseHour}</option>{instants.map((iso, index) => <option key={iso} value={iso}>{occurrenceLabel(iso, index, t)}</option>)}
     </select>}
-    {day && time && !instants.length && <small role="alert">Diese Ortszeit gibt es hier nicht. Wähle eine andere Uhrzeit.</small>}
+    {day && time && !instants.length && <small role="alert">{t.invalidTime}</small>}
   </div>;
 }
 
 function MemberName({ member, current }: { member: TeamProjectMember; current: boolean }) {
+  const t = calendarCopy[useUiLanguage()];
   const initials = member.displayName.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join('');
   return <>
     <span className="team-member-avatar" aria-hidden="true" data-color={memberColor(member.id, member.colorKey)}>{initials.toLocaleUpperCase()}</span>
     <span className="calendar-member-name"><bdi>{member.displayName}</bdi>
-      <small>{current ? 'Du auf diesem Gerät · ' : ''}{roleNames[member.role]}</small></span>
+      <small>{current ? t.current : ''}{t[member.role]}</small></span>
   </>;
 }
 
@@ -98,18 +101,22 @@ interface TeamCalendarProps {
 }
 
 export function TeamCalendarView(props: TeamCalendarProps) {
-  if (!props.currentMemberId) return <p role="alert">Das Teamkonto für den Kalender konnte nicht bestätigt werden.</p>;
+  const t = calendarCopy[useUiLanguage()];
+  if (!props.currentMemberId) return <p role="alert">{t.accountError}</p>;
   // Drafts, mutation IDs and pending responses belong to the member who opened the editor.
   return <MemberCalendar key={JSON.stringify([props.workspaceId, props.projectId, props.currentMemberId])} {...props} />;
 }
 
 function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, members, cards,
   boardObservedAt, boardTruncated, focusEvent, onOpenCard, registerLeaveGuard }: TeamCalendarProps) {
+  const language = useUiLanguage();
+  const t = calendarCopy[language];
+  const format = useMemo(() => calendarFormat(language), [language]);
   const scope = useMemo(() => ({ workspaceId, projectId, expectedMemberId: currentMemberId }),
     [workspaceId, projectId, currentMemberId]);
   const [snapshot, setSnapshot] = useState<TeamCalendarSnapshot | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<CalendarError>('');
+  const [notice, setNotice] = useState<'' | 'opened' | 'saved' | 'cancelledEvent' | 'alreadySaved'>('');
   const [stale, setStale] = useState(false);
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -158,7 +165,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       if (!current()) return;
       if (accessLost(reason)) { clearAccess(); setError(messageOf(reason)); return; }
       setStale(true);
-      setError(source === 'saved' ? 'Termin gespeichert. Die aktuelle Teamagenda konnte noch nicht neu geladen werden.' : messageOf(reason));
+      setError(source === 'saved' ? { key: 'reloadFailed' } : messageOf(reason));
     }
   }, [scope, clearAccess]);
 
@@ -189,7 +196,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
     setSelectedDay(eventDay(target));
     resetEditor(target);
-    setNotice('Verknüpften Termin geöffnet.'); setError('');
+    setNotice('opened'); setError('');
   });
   useEffect(() => {
     if (!focusEvent || busy) return;
@@ -271,9 +278,9 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   }
   const dirty = canManage && hasEdits();
   function mayLeave() {
-    return !busy && (!dirty || window.confirm('Ungespeicherte Eingaben für diesen Termin verwerfen?'));
+    return !busy && (!dirty || window.confirm(t.leave));
   }
-  useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, dirty, busy]);
+  useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, dirty, busy, t]);
   function selectDay(day: string) {
     setSelectedDay(day);
     if (!day.startsWith(monthPrefix)) setMonth(new Date(day + 'T12:00:00'));
@@ -300,18 +307,18 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     if (!snapshot || !canManage || busy || stale) return;
     const epoch = editorEpoch.current;
     if (!form.title.trim() || [form.startLocal, form.endLocal].some((value) => !value.split('T')[0] || !value.split('T')[1])) {
-      setError('Titel, Anfang und Ende sind erforderlich.'); return;
+      setError({ key: 'required' }); return;
     }
     if (!startInstants.length || !endInstants.length) {
-      setError('Eine Uhrzeit liegt in einer Zeitumstellungslücke oder ist ungültig. Bitte eine andere Uhrzeit wählen.'); return;
+      setError({ key: 'gap' }); return;
     }
     const startIso = startInstants.length === 1 ? startInstants[0] : form.startInstant;
     const endIso = endInstants.length === 1 ? endInstants[0] : form.endInstant;
     if (!startIso || !endIso || !startInstants.includes(startIso) || !endInstants.includes(endIso)) {
-      setError('Diese Uhrzeit kommt zweimal vor. Bitte für Anfang und Ende die erste oder zweite Stunde wählen.'); return;
+      setError({ key: 'repeated' }); return;
     }
     const start = new Date(startIso); const end = new Date(endIso);
-    if (end <= start) { setError('Das Ende muss nach dem Anfang liegen.'); return; }
+    if (end <= start) { setError({ key: 'order' }); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       mutationId.current ??= crypto.randomUUID();
@@ -325,7 +332,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       const day = new Date(result.event.startsAt);
       setMonth(new Date(day.getFullYear(), day.getMonth(), 1));
       setSelectedDay((current) => current ? localDateKey(day) : null);
-      setNotice(cancelled ? 'Termin abgesagt.' : result.repeated ? 'Termin bereits gespeichert.' : 'Termin gespeichert.');
+      setNotice(cancelled ? 'cancelledEvent' : result.repeated ? 'alreadySaved' : 'saved');
       setSnapshot((current) => current ? { ...current, events: [
         ...current.events.filter((item) => item.id !== result.event.id), result.event,
       ].sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id)) } : current);
@@ -336,9 +343,9 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       if (accessLost(reason)) { clearAccess(); setError(message); return; }
       if (message.includes('Coordinator is unavailable')) setStale(true);
       setError(message.includes('Calendar details or participants are invalid')
-        ? 'Termindaten oder Teilnehmende sind nicht mehr gültig. Mitglieder aktualisieren und den Termin erneut auswählen. Deine nicht gesendeten Eingaben bleiben hier erhalten.'
+        ? { key: 'invalidParticipants' }
         : message.includes('Team data changed')
-          ? 'Der Termin wurde inzwischen geändert. Kalender aktualisieren und den Termin erneut auswählen. Deine nicht gesendeten Eingaben bleiben hier erhalten.'
+          ? { key: 'eventChanged' }
           : message);
     }
     finally { if (epoch === editorEpoch.current) setBusy(false); }
@@ -348,78 +355,80 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     setSelectedDay(null);
   }
 
-  return <section className="team-calendar" aria-label="Teamkalender">
-    <header className="team-calendar-header"><div><h3>Teamkalender</h3><p>Gemeinsame Meetings und Reviews für dieses Projekt.</p></div>
+  return <section className="team-calendar" aria-label={t.teamCalendar}>
+    <header className="team-calendar-header"><div><h3>{t.teamCalendar}</h3><p>{t.meetings}</p></div>
       <div className="team-calendar-top-actions">
-        <button type="button" className="icon-button" aria-label="Aktualisieren" title="Aktualisieren" onClick={() => void refresh('manual')}><RefreshCw size={16} /><span className="sr-only">Aktualisieren</span></button>
-        {canManage && snapshot && <button type="button" className="primary-button" aria-label="Neuer Termin" disabled={busy} onClick={startNew}><Plus size={16} />Neu</button>}
+        <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh} onClick={() => void refresh('manual')}><RefreshCw size={16} /><span className="sr-only">{t.refresh}</span></button>
+        {canManage && snapshot && <button type="button" className="primary-button" aria-label={t.newEvent} disabled={busy} onClick={startNew}><Plus size={16} />{t.newItem}</button>}
       </div></header>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
-    {stale && snapshot ? <p className="team-calendar-stale" role="status">Zuletzt bestätigter Stand von {new Date(snapshot.observedAt).toLocaleTimeString('de-DE')}. Neue Änderungen sind möglicherweise noch nicht sichtbar; Speichern nach Aktualisierung.</p> : null}
-    {notice ? <p className="inline-note" role="status">{notice}</p> : null}
-    {snapshot?.truncated ? <p className="inline-note">Mehr als 500 Termine gespeichert. Diese Ansicht zeigt nur die ersten 500.</p> : null}
+    {error ? <p className="inline-error" role="alert">{typeof error === 'string' ? error : t[error.key]}</p> : null}
+    {stale && snapshot ? <p className="team-calendar-stale" role="status">{t.stale.replace('{time}', new Date(snapshot.observedAt).toLocaleTimeString(format.locale))}</p> : null}
+    {notice ? <p className="inline-note" role="status">{t[notice]}</p> : null}
+    {snapshot?.truncated ? <p className="inline-note">{t.truncated}</p> : null}
     <div className="team-calendar-layout">
       <div className="team-calendar-main">
-        <div className="team-calendar-month"><button type="button" aria-label="Vorheriger Monat" onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button>
-          <strong>{month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })}</strong>
-          <button type="button" aria-label="Nächster Monat" onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button>
-          <button type="button" className="team-calendar-today" onClick={() => selectDay(localDateKey(new Date()))}>Heute</button>
-          {selectedDay ? <button type="button" className="team-calendar-month-all" onClick={() => setSelectedDay(null)}>Ganzer Monat</button> : null}</div>
-        <div className="team-calendar-grid" role="group" aria-label="Kalendertage">
-          {['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((day) => <span key={day}>{day}</span>)}
+        <div className="team-calendar-month"><button type="button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button>
+          <strong>{format.month(month)}</strong>
+          <button type="button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button>
+          <button type="button" className="team-calendar-today" onClick={() => selectDay(localDateKey(new Date()))}>{t.today}</button>
+          {selectedDay ? <button type="button" className="team-calendar-month-all" onClick={() => setSelectedDay(null)}>{t.wholeMonth}</button> : null}</div>
+        <div className="team-calendar-grid" role="group" aria-label={t.days}>
+          {format.weekdays.map((day) => <span key={day}>{day}</span>)}
           {calendarMonthDays(month.getFullYear(), month.getMonth()).map((day) =>
             <button type="button" key={day.date} className={`${day.inMonth ? '' : 'outside'}${selectedDay === day.date ? ' selected' : ''}`}
-              aria-current={day.date === todayKey ? 'date' : undefined} aria-pressed={selectedDay === day.date} aria-label={`${day.date}, ${counts.get(day.date) ?? 0} Termine, ${completionCounts.get(day.date) ?? 0} Kartenabschlüsse`}
+              aria-current={day.date === todayKey ? 'date' : undefined} aria-pressed={selectedDay === day.date} aria-label={language === 'de'
+                ? `${day.date}, ${counts.get(day.date) ?? 0} Termine, ${completionCounts.get(day.date) ?? 0} Kartenabschlüsse`
+                : `${format.day(day.date)}, ${format.count('events', counts.get(day.date) ?? 0)}, ${format.count('completions', completionCounts.get(day.date) ?? 0)}`}
               onClick={() => selectDay(day.date)}>
               <span>{day.day}</span><span className="team-calendar-day-signals">{counts.get(day.date) ? <i aria-hidden="true" /> : null}{completionCounts.get(day.date) ? <small aria-hidden="true"><Check size={10} />{completionCounts.get(day.date)}</small> : null}</span></button>)}
         </div>
-        <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>Agenda</h4><small>{selectedDay ? new Date(selectedDay + 'T12:00:00').toLocaleDateString('de-DE', { dateStyle: 'medium' }) : month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })} · {visible.length} {visible.length === 1 ? 'Termin' : 'Termine'} · {visibleCompletions.length} {visibleCompletions.length === 1 ? 'Abschluss' : 'Abschlüsse'}</small></div>
+        <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>{t.agenda}</h4><small>{selectedDay ? new Date(selectedDay + 'T12:00:00').toLocaleDateString(format.locale, { dateStyle: 'medium' }) : format.month(month)} · {format.count('events', visible.length)} · {format.count('completions', visibleCompletions.length)}</small></div>
           {snapshot ? visible.length ? <ol>{visible.map((event) => <li key={event.id} className={event.cancelledAt ? 'cancelled' : ''}>
-            <time dateTime={event.startsAt}>{new Date(event.startsAt).toLocaleDateString('de-DE', { day: '2-digit', month: 'short' })}<br />{new Date(event.startsAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}–{new Date(event.endsAt).toLocaleString('de-DE', { ...(eventDay(event) !== localDateKey(new Date(event.endsAt)) ? { day: '2-digit', month: 'short' } : {}), hour: '2-digit', minute: '2-digit' })}</time>
-            <div><small>{event.kind === 'review' ? 'Review' : 'Meeting'}{event.cancelledAt ? ' · abgesagt' : ''}</small>
+            <time dateTime={event.startsAt}>{new Date(event.startsAt).toLocaleDateString(format.locale, { day: '2-digit', month: 'short' })}<br />{new Date(event.startsAt).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' })}–{new Date(event.endsAt).toLocaleString(format.locale, { ...(eventDay(event) !== localDateKey(new Date(event.endsAt)) ? { day: '2-digit', month: 'short' } : {}), hour: '2-digit', minute: '2-digit' })}</time>
+            <div><small>{event.kind === 'review' ? t.review : t.meeting}{event.cancelledAt ? t.cancelled : ''}</small>
               <button type="button" onClick={() => selectEvent(event)}>{event.title}</button>
-              {event.cardId ? cardNames.has(event.cardId) ? <button type="button" className="team-calendar-card-link" onClick={() => onOpenCard(event.cardId!)}>{cardNames.get(event.cardId)}</button> : <span>Karte nicht im aktuellen Board</span> : null}
-              {event.participantIds.length ? <div className="calendar-guests" aria-label="Teilnehmende">{event.participantIds.map((id) => {
+              {event.cardId ? cardNames.has(event.cardId) ? <button type="button" className="team-calendar-card-link" onClick={() => onOpenCard(event.cardId!)}>{cardNames.get(event.cardId)}</button> : <span>{t.cardUnavailable}</span> : null}
+              {event.participantIds.length ? <div className="calendar-guests" aria-label={t.people}>{event.participantIds.map((id) => {
                 const member = roster.get(id);
-                return member ? <span key={id}><bdi>{member.displayName}</bdi>{id === currentMemberId ? ' (du)' : ''}</span> : null;
+                return member ? <span key={id}><bdi>{member.displayName}</bdi>{id === currentMemberId ? t.you : ''}</span> : null;
               })}</div> : null}</div>
-          </li>)}</ol> : !visibleCompletions.length ? <p>Für diesen Zeitraum sind keine Teamtermine oder markierten Kartenabschlüsse gespeichert.</p> : null
-            : <p>{error ? 'Kalender derzeit nicht zugänglich.' : 'Kalender wird geladen…'}</p>}
-          {snapshot && visibleCompletions.length ? <section className="team-calendar-completions" aria-label="Kartenabschlüsse"><h5>Kartenabschlüsse <small>aus dem Teamboard · ausdrücklich markiert{boardObservedAt && Number.isFinite(Date.parse(boardObservedAt)) ? ` · Stand ${new Date(boardObservedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}{boardTruncated ? ' · nur erste 200 Karten' : ''}</small></h5>
+          </li>)}</ol> : !visibleCompletions.length ? <p>{t.noTeamEvents}</p> : null
+            : <p>{error ? t.unavailable : t.loadingCalendar}</p>}
+          {snapshot && visibleCompletions.length ? <section className="team-calendar-completions" aria-label={t.completions}><h5>{t.completions} <small>{t.fromBoard}{boardObservedAt && Number.isFinite(Date.parse(boardObservedAt)) ? ` · ${t.asOf} ${new Date(boardObservedAt).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' })}` : ''}{boardTruncated ? t.boardLimit : ''}</small></h5>
             <ol>{visibleCompletions.map((item) => <li key={item.cardId}>
-              <time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleDateString('de-DE', { day: '2-digit', month: 'short' })}<br />{new Date(item.completedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time>
-              <div><small>Erledigt</small><button type="button" onClick={() => onOpenCard(item.cardId)}>{item.title}</button></div>
+              <time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleDateString(format.locale, { day: '2-digit', month: 'short' })}<br />{new Date(item.completedAt).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' })}</time>
+              <div><small>{t.done}</small><button type="button" onClick={() => onOpenCard(item.cardId)}>{item.title}</button></div>
             </li>)}</ol></section> : null}
         </div>
       </div>
-      {snapshot && <aside ref={detail} className="team-calendar-detail" aria-label="Termindetails">
-        <div className="team-calendar-detail-head"><h4>{editing ? 'Termin' : canManage ? 'Neuer Termin' : 'Termindetails'}</h4></div>
-        {!canManage && !editing ? <p>Wähle einen Termin in der Agenda, um seine Details zu lesen.</p> : <>
-          <fieldset disabled={!canManage || busy || Boolean(editing?.cancelledAt)}><div className="calendar-title-row"><label>Art<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">Meeting</option><option value="review">Review</option></select></label>
-            <label>Titel<input value={form.title} maxLength={160} onChange={(event) => change({ title: event.currentTarget.value })} /></label></div>
+      {snapshot && <aside ref={detail} className="team-calendar-detail" aria-label={t.details}>
+        <div className="team-calendar-detail-head"><h4>{editing ? t.event : canManage ? t.newEvent : t.details}</h4></div>
+        {!canManage && !editing ? <p>{t.selectEvent}</p> : <>
+          <fieldset disabled={!canManage || busy || Boolean(editing?.cancelledAt)}><div className="calendar-title-row"><label>{t.kind}<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">{t.meeting}</option><option value="review">{t.review}</option></select></label>
+            <label>{t.title}<input value={form.title} maxLength={160} onChange={(event) => change({ title: event.currentTarget.value })} /></label></div>
             <div className="team-calendar-time">
-              <CalendarTime label="Anfang" value={form.startLocal} instants={startInstants} instant={form.startInstant}
+              <CalendarTime label={t.start} value={form.startLocal} instants={startInstants} instant={form.startInstant}
                 onChange={(part, value) => changeTime('start', part, value)} onOccurrence={(startInstant) => change({ startInstant })} />
-              <CalendarTime label="Ende" value={form.endLocal} instants={endInstants} instant={form.endInstant}
+              <CalendarTime label={t.end} value={form.endLocal} instants={endInstants} instant={form.endInstant}
                 onChange={(part, value) => changeTime('end', part, value)} onOccurrence={(endInstant) => change({ endInstant })} />
             </div>
-            <small>Ortszeit auf diesem Gerät · {zone}</small>
-            <label>Agenda<textarea value={form.agenda} maxLength={4_000} rows={3} onChange={(event) => change({ agenda: event.currentTarget.value })} /></label>
-            <label>Karte<select value={form.cardId ?? ''} onChange={(event) => change({ cardId: event.currentTarget.value || null })}><option value="">Keine Karte</option>{form.cardId && !cardNames.has(form.cardId) ? <option value={form.cardId}>Karte nicht im aktuellen Board</option> : null}{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
-            <fieldset className="team-calendar-participants"><legend>Teilnehmende · {form.participantIds.length} ausgewählt</legend>
-              {!members ? <p>Mitglieder werden geladen…</p> : !members.length ? <p>Keine Projektmitglieder verfügbar.</p> : null}
+            <small>{t.zone} · {zone}</small>
+            <label>{t.agenda}<textarea value={form.agenda} maxLength={4_000} rows={3} onChange={(event) => change({ agenda: event.currentTarget.value })} /></label>
+            <label>{t.card}<select value={form.cardId ?? ''} onChange={(event) => change({ cardId: event.currentTarget.value || null })}><option value="">{t.noCard}</option>{form.cardId && !cardNames.has(form.cardId) ? <option value={form.cardId}>{t.cardUnavailable}</option> : null}{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
+            <fieldset className="team-calendar-participants"><legend>{t.people} · {form.participantIds.length} {t.selected}</legend>
+              {!members ? <p>{t.membersLoading}</p> : !members.length ? <p>{t.noMembers}</p> : null}
               {members?.map((member) => <label key={member.id}>
                 <MemberName member={member} current={member.id === currentMemberId} />
                 <input type="checkbox" checked={form.participantIds.includes(member.id)}
                   onChange={(event) => change({ participantIds: event.currentTarget.checked ? [...form.participantIds, member.id] : form.participantIds.filter((id) => id !== member.id) })} />
               </label>)}
-              {unavailable.map((id) => <label key={id}><span>Mitglied nicht mehr verfügbar</span>
+              {unavailable.map((id) => <label key={id}><span>{t.memberGone}</span>
                 <input type="checkbox" checked onChange={() => change({ participantIds: form.participantIds.filter((value) => value !== id) })} /></label>)}
-              {members && members.length > 1 && <p>Du wählst Teamkonten aus. Ein Konto kann mehrere Geräte nutzen.</p>}
+              {members && members.length > 1 && <p>{t.accounts}</p>}
             </fieldset>
           </fieldset>
-          {canManage && !editing?.cancelledAt ? <div className="team-calendar-actions"><button type="button" className="primary-button small" disabled={busy || stale} onClick={() => void save()}>{busy ? 'Speichert…' : editing ? 'Änderungen speichern' : 'Termin anlegen'}</button>
-            {editing ? <button type="button" className="text-button" disabled={busy || stale} onClick={() => { if (confirmCancel) void save(true); else setConfirmCancel(true); }}>{confirmCancel ? 'Absage bestätigen' : 'Absagen'}</button> : null}</div> : null}
+          {canManage && !editing?.cancelledAt ? <div className="team-calendar-actions"><button type="button" className="primary-button small" disabled={busy || stale} onClick={() => void save()}>{busy ? t.saving : editing ? t.save : t.create}</button>
+            {editing ? <button type="button" className="text-button" disabled={busy || stale} onClick={() => { if (confirmCancel) void save(true); else setConfirmCancel(true); }}>{confirmCancel ? t.confirmCancel : t.cancel}</button> : null}</div> : null}
         </>}
       </aside>}
     </div>

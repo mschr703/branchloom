@@ -1,3 +1,5 @@
+import type { LanguagePreference } from './language';
+import { boardLabels } from './board-language';
 import type { Card, Session, Workflow } from '../shared/types';
 import type { BoardWorkflowSignal } from './board-workflow-signals';
 import type { WorkflowRunEvidence, WorkflowRunEvidenceRow } from '../shared/workflow-evidence';
@@ -10,33 +12,35 @@ export interface SessionAttention {
 }
 
 /** A stored run or workflow state is required before the dock claims a blocker. */
-export function sessionAttention(session: Session, signal: BoardWorkflowSignal | null, linkedToRun = false): SessionAttention | null {
+export function sessionAttention(session: Session, signal: BoardWorkflowSignal | null, linkedToRun = false, language: LanguagePreference = 'de'): SessionAttention | null {
+  const t = boardLabels(language);
   if (session.state === 'running') return null;
   if (session.state === 'failed') return {
-    kind: 'failed', title: 'Lauf fehlgeschlagen',
-    detail: session.exitCode === null ? 'Der Prozess endete mit einem Fehler; ein Exit-Code wurde nicht gespeichert.' : `Der Prozess endete mit Exit-Code ${session.exitCode}.`,
-    next: 'Sitzungsausgabe öffnen und Fehler prüfen',
+    kind: 'failed', title: t('failed'),
+    detail: session.exitCode === null ? t('exitUnknown') : t('exitCode', session.exitCode),
+    next: t('checkOutput'),
   };
   if (session.state === 'stopped') return {
-    kind: 'stopped', title: 'Lauf gestoppt', detail: 'Der gespeicherte Laufzustand ist gestoppt.',
-    next: 'Karte öffnen und über einen Neustart entscheiden',
+    kind: 'stopped', title: t('stopped'), detail: t('stoppedInfo'),
+    next: t('restart'),
   };
   if (linkedToRun && signal?.states.includes('needs_review')) return {
-    kind: 'review', title: 'Review nötig',
-    detail: 'Ein Workflowschritt wartet laut gespeichertem Zustand auf Review. Das belegt keine fertige Karte.',
-    next: 'Karte öffnen und Ergebnis prüfen',
+    kind: 'review', title: t('reviewNeeded'),
+    detail: t('reviewInfo'),
+    next: t('checkResult'),
   };
   if (linkedToRun && signal?.states.includes('manual_wait')) return {
-    kind: 'manual', title: 'Manueller Schritt offen',
-    detail: 'Der Workflow hat einen manuellen Warteschritt für diese Karte gespeichert.',
-    next: 'Karte öffnen und angefragten Schritt prüfen',
+    kind: 'manual', title: t('manualPending'),
+    detail: t('manualInfo'),
+    next: t('checkStep'),
   };
   return null;
 }
 
 /** Review and manual waits must belong to this exact saved run, even when another workflow is newer on the card. */
 export function workflowAttentionForSession(session: Session, workflows: Workflow[],
-  evidence: Record<string, WorkflowRunEvidence>): SessionAttention | null {
+  evidence: Record<string, WorkflowRunEvidence>, language: LanguagePreference = 'de'): SessionAttention | null {
+  const t = boardLabels(language);
   if (session.state !== 'exited') return null;
   const matches: Array<{ workflow: Workflow; row: WorkflowRunEvidenceRow }> = [];
   for (const workflow of workflows) {
@@ -54,14 +58,14 @@ export function workflowAttentionForSession(session: Session, workflows: Workflo
     || b.workflow.updatedAt.localeCompare(a.workflow.updatedAt) || a.row.stepIndex - b.row.stepIndex);
   const match = matches[0];
   if (!match) return null;
-  const context = `Workflow „${match.workflow.name}", Schritt ${match.row.stepIndex + 1}`;
+  const context = t('stepContext', match.workflow.name, match.row.stepIndex + 1);
   return match.row.state === 'needs_review'
-    ? { kind: 'review', title: 'Review nötig',
-      detail: `${context} wartet laut gespeichertem Laufbeleg auf Review. Das belegt keine fertige Karte.`,
-      next: 'Karte öffnen und Review-Beleg prüfen' }
-    : { kind: 'manual', title: 'Manueller Schritt offen',
-      detail: `${context} wartet laut gespeichertem Laufbeleg auf einen manuellen Schritt.`,
-      next: 'Karte öffnen und angefragten Schritt prüfen' };
+    ? { kind: 'review', title: t('reviewNeeded'),
+      detail: t('needsCheck', context),
+      next: t('checkReview') }
+    : { kind: 'manual', title: t('manualPending'),
+      detail: t('needsManual', context),
+      next: t('checkStep') };
 }
 
 /** One entry per card, ordered by the latest saved run for this agent. */

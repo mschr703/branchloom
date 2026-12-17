@@ -1,4 +1,8 @@
-import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { AgentIdentity } from './AgentIdentity';
+import { boardCount, boardLabels } from '../board-language';
+import { languageLocale } from '../language';
+import { useUiLanguage } from '../ui-language';
+import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
 import { SessionTerminal } from './LazySessionTerminal';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Bot, CircleStop, LockKeyhole, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
@@ -77,16 +81,22 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
 
 export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamChat }:
   Pick<Props, 'card' | 'onOpenPrivateChat' | 'onOpenTeamChat'>) {
+  const t = cardPanelCopy[useUiLanguage()];
   if (card.archivedAt) return null;
   return <>
     {onOpenPrivateChat && <button className="text-button" type="button" onClick={() => onOpenPrivateChat(card.id)}>
-      <LockKeyhole size={15} aria-hidden="true" /> Privat besprechen</button>}
+      <LockKeyhole size={15} aria-hidden="true" /> {t.privateChat}</button>}
     {onOpenTeamChat && <button className="text-button" type="button" onClick={() => onOpenTeamChat(card.id)}>
-      <UsersRound size={15} aria-hidden="true" /> Im Team besprechen</button>}
+      <UsersRound size={15} aria-hidden="true" /> {t.teamChat}</button>}
   </>;
 }
 
 export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+  const language = useUiLanguage();
+  const t = cardPanelCopy[language];
+  const board = boardLabels(language);
+  const locale = languageLocale(language);
+  const diagnostic = (message: string) => cardDiagnostic(language, message);
   const [title, setTitle] = useState(card.title);
   const [host, setHost] = useState<{ cardId: string; workspaceId: string | null } | null>(null);
   const [teamRevision, setTeamRevision] = useState<{ cardId: string; revision: number | null } | null>(null);
@@ -105,11 +115,11 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }, [workspaceId, revision, card.archivedAt, card.projectId, snapshot.cards, snapshot.sessions, snapshot.team, coordinationByCard]);
   const [teamEditing, setTeamEditing] = useState(false);
   function closePanel() {
-    if (teamEditing && !window.confirm('Ungespeicherte Team-Absprache verwerfen?')) return false;
+    if (teamEditing && !window.confirm(t.discardTeam)) return false;
     onClose();
     return true;
   }
-  const [teamNotice, setTeamNotice] = useState<{ cardId: string; text: string } | null>(null);
+  const [teamNotice, setTeamNotice] = useState<{ cardId: string; text: 'prioritySaved' | 'columnStarted' | 'columnFailed' | 'columnPending' | 'columnSaved' } | null>(null);
   const refreshTeamCard = async () => { await onTeamCardChanged?.(); };
   const [description, setDescription] = useState(card.description);
   const [priority, setPriority] = useState<CardPriority>(card.priority);
@@ -122,7 +132,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   const [checkFocus, setCheckFocus] = useState<{ cardId: string; field: 'prompt' | 'qa' } | null>(null);
   const [memoryChoice, setMemoryChoice] = useState<{ key: string; selection: CardMemorySelection } | null>(null);
   const [memoryRevision, setMemoryRevision] = useState(0);
-  const [memoryNotice, setMemoryNotice] = useState('');
+  const [memoryNotice, setMemoryNotice] = useState<'' | 'memoryChanged' | 'memoryStale' | 'memoryUnknown'>('');
   const [starting, setStarting] = useState(false);
   const [codexStartMode, setCodexStartMode] = useState<'one-shot' | 'interactive'>('one-shot');
   const [useWorktree, setUseWorktree] = useState(false);
@@ -264,7 +274,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   useEffect(() => {
     if (memoryChoice && !memory) {
       setMemoryChoice(null);
-      setMemoryNotice('Die Startbedingungen haben sich geändert. Bitte Memory erneut auswählen.');
+      setMemoryNotice('memoryChanged');
     }
   }, [memoryChoice, memory]);
   useEffect(() => { setMemoryNotice(''); }, [card.id]);
@@ -285,9 +295,9 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       }));
       if (lastCard.current.id !== card.id) return;
       if (session === 'stale') {
-        setMemoryNotice('Kein Agent gestartet. Auftrag oder Quellen haben sich geändert. Prüfe die neuen Vorschläge und wähle deine Quellen erneut aus.');
+        setMemoryNotice('memoryStale');
       } else if (!session && memory) {
-        setMemoryNotice('Start nicht bestätigt. Bitte vor einem neuen Versuch den Lauf und die Memory-Auswahl prüfen.');
+        setMemoryNotice('memoryUnknown');
       }
     } finally { setMemoryRevision((n) => n + 1); setStarting(false); }
   }
@@ -369,7 +379,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }
 
   async function changeArchive(archived: boolean) {
-    if (archived && !window.confirm(`„${card.title}“ archivieren? Die Karte bleibt erhalten und kann wiederhergestellt werden.`)) return;
+    if (archived && !window.confirm(t.archiveQuestion.replace('{title}', () => card.title))) return;
     setArchiveBusy(true); setArchiveError('');
     const changed = await mutate(async () => {
       try { return await window.studio.setCardArchived({ id: card.id, archived }); }
@@ -385,7 +395,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       const current = await window.studio.previewCardDeletion(card.id);
       setDeletionPreview(current);
       if (!current.canDelete) return;
-      if (!window.confirm(`„${card.title}“ endgültig löschen? Diese Karte hat noch keinen verknüpften Verlauf. Der Schritt lässt sich nicht rückgängig machen.`)) return;
+      if (!window.confirm(t.deleteQuestion.replace('{title}', () => card.title))) return;
       const deleted = await mutate(async () => {
         try { await window.studio.deleteCard(card.id); return true; }
         catch (reason) { setDeleteError(reason instanceof Error ? reason.message : String(reason)); throw reason; }
@@ -408,7 +418,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   async function startRecording() {
     setVoiceError('');
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setVoiceError('Dieses System unterstützt die Mikrofonaufnahme nicht.');
+      setVoiceError(cardPanelCopy.de.noMic);
       return;
     }
     try {
@@ -419,12 +429,12 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       recorderRef.current = recorder;
       const chunks: Blob[] = [];
       recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-      recorder.onerror = () => setVoiceError('Die Aufnahme ist fehlgeschlagen.');
+      recorder.onerror = () => setVoiceError(cardPanelCopy.de.recordFailed);
       recorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
         setRecording(false);
-        if (chunks.length === 0) { setVoiceError('Die Aufnahme ist leer.'); return; }
+        if (chunks.length === 0) { setVoiceError(cardPanelCopy.de.recordEmpty); return; }
         setTranscribing(true);
         try {
           const audio = new Uint8Array(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
@@ -453,7 +463,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       if (!first || !last) return;
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    }}><header className="drawer-header"><div><small title={card.id}>Karte #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ' · ARCHIVIERT' : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
+    }}><header className="drawer-header"><div><small title={card.id}>{t.card} #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ` · ${t.archived}` : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
           <CardConversationActions card={card} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
@@ -467,7 +477,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
               setPrompt(old => old.includes(question) ? old : [old, question].filter(Boolean).join('\n\n'));
               setCheckFocus({ cardId: card.id, field: 'prompt' });
             }} />
-          <button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>Fehlerabläufe ansehen</button></div></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label="Karte schließen" onClick={closePanel}><X size={19} /></button></header>
+          <button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>{t.replays}</button></div></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label={t.close} onClick={closePanel}><X size={19} /></button></header>
       <div className="drawer-content">
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
@@ -478,53 +488,53 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         <CardGuestFeedback projectId={card.projectId} cardId={card.id} />
         {!card.archivedAt ? <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title}
           updatedAt={card.updatedAt} onWorkspace={recordWorkspace} teamReviewFocus={teamReviewFocus} onTeamCardChanged={onTeamCardChanged} />
-          : teamReviewFocus?.cardId === card.id ? <p role="status">Die Karte ist archiviert. Stelle sie wieder her, um den Vorschlag zu prüfen.</p> : null}
+          : teamReviewFocus?.cardId === card.id ? <p role="status">{t.archivedReview}</p> : null}
         {workspaceId && !card.archivedAt && revision !== null ? <TeamCoordinationPanel
           workspaceId={workspaceId} projectId={card.projectId} cardId={card.id} cards={teamCards}
           initiallyOpen={Boolean(coordinationByCard?.[card.id]?.openQuestions)} onEditing={setTeamEditing}
           onOpenCard={(id) => {
-            if (description === card.description || window.confirm('Ungespeicherte Kartenbeschreibung verwerfen?')) onOpenCard(id);
+            if (description === card.description || window.confirm(t.discardDescription)) onOpenCard(id);
           }} /> : null}
         <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} />
         {workspaceId && !card.archivedAt && revision !== null ? <TeamCardTitleControl key={`team-title-${card.id}`}
           workspaceId={workspaceId} projectId={card.projectId} card={{ id: card.id, title: card.title, revision }}
           onReload={refreshTeamCard} /> : null}
         <form className="stacked-form card-content-editor" onSubmit={(event) => void saveCard(event)}><fieldset className="archive-fieldset" disabled={Boolean(card.archivedAt)}>
-          {!workspaceId ? <label>Titel<input value={title} disabled={workspaceId === undefined} required maxLength={160} onChange={(event) => setTitle(event.target.value)} /></label> : null}
-          <label>Beschreibung<textarea rows={5} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Ziel, Kontext und gewünschtes Ergebnis…" /></label>
+          {!workspaceId ? <label>{t.title}<input value={title} disabled={workspaceId === undefined} required maxLength={160} onChange={(event) => setTitle(event.target.value)} /></label> : null}
+          <label>{t.description}<textarea rows={5} value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t.descriptionHint} /></label>
           <details className="card-detail-group card-metadata-group" data-team-revision={workspaceId ? revision : undefined}>
-            <summary>Priorität, Labels und Spalte</summary>
+            <summary>{t.metadata}</summary>
             <div className="card-detail-group-content">
               {workspaceId && revision !== null ? <>
                 <TeamCardPriorityControl workspaceId={workspaceId} projectId={card.projectId}
                   card={{ id: card.id, priority: card.priority, revision }} onReload={refreshTeamCard}
-                  onSaved={() => setTeamNotice({ cardId: card.id, text: 'Priorität gespeichert.' })} />
+                  onSaved={() => setTeamNotice({ cardId: card.id, text: 'prioritySaved' })} />
                 <TeamCardColumnControl key={`${card.id}:${card.columnId}`} workspaceId={workspaceId} projectId={card.projectId}
                   card={{ id: card.id, columnId: card.columnId, revision }}
                   columns={snapshot.columns.map((item) => ({ id: item.id, name: item.name, startsAgent: item.autoStart }))}
                   onReload={refreshTeamCard} onSaved={(state) => setTeamNotice({ cardId: card.id, text: state === 'started'
-                    ? 'Spalte gespeichert. Agent im eigenen Worktree gestartet.' : state === 'failed'
-                      ? 'Spalte gespeichert. Agentenstart auf dem Host fehlgeschlagen.' : state
-                        ? 'Spalte gespeichert. Agentenstart noch ungeklärt.' : 'Spalte gespeichert. Kein Agent wurde gestartet.' })} />
-                {teamNotice?.cardId === card.id ? <p className="inline-note" role="status">{teamNotice.text}</p> : null}
+                    ? 'columnStarted' : state === 'failed'
+                      ? 'columnFailed' : state
+                        ? 'columnPending' : 'columnSaved' })} />
+                {teamNotice?.cardId === card.id ? <p className="inline-note" role="status">{t[teamNotice.text]}</p> : null}
               </> : null}
               <div className="card-metadata-fields">
-                {!workspaceId ? <label>Priorität<select value={priority} disabled={workspaceId === undefined} onChange={(event) => setPriority(event.target.value as CardPriority)}>{CARD_PRIORITIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label> : null}
-            <div className="card-label-editor"><label htmlFor={`card-label-input-${card.id}`}>Labels</label><div className="card-label-editor-list">{labels.map((label) => <span className="card-label-editor-chip" key={label}>{label}<button type="button" aria-label={`Label ${label} entfernen`} onClick={() => setLabels((current) => current.filter((item) => item !== label))}><X size={12} aria-hidden="true" /></button></span>)}</div><div className="card-label-editor-add"><input id={`card-label-input-${card.id}`} aria-label="Neues Label" list={`card-label-suggestions-${card.id}`} value={labelDraft} maxLength={32} onChange={(event) => { setLabelDraft(event.target.value); setMetadataError(''); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addLabel(); } }} placeholder="Label anlegen oder auswählen" /><button className="secondary-button small" type="button" disabled={!labelDraft.trim() || labels.length >= 12 && !labels.some((item) => item.toLocaleLowerCase('de-DE') === labelDraft.trim().toLocaleLowerCase('de-DE'))} onClick={addLabel}><Plus size={14} /> Hinzufügen</button></div><datalist id={`card-label-suggestions-${card.id}`}>{labelSuggestions(snapshot.cards, labels).map((label) => <option key={label} value={label} />)}</datalist><small>Bis zu 12 Labels pro Karte. Vorhandene Labels im Projekt werden vorgeschlagen.</small>{metadataError ? <small role="alert" className="card-label-error">{metadataError}</small> : null}</div>
+                {!workspaceId ? <label>{board('priority')}<select value={priority} disabled={workspaceId === undefined} onChange={(event) => setPriority(event.target.value as CardPriority)}>{CARD_PRIORITIES.map((item) => <option key={item.value} value={item.value}>{board(item.value)}</option>)}</select></label> : null}
+            <div className="card-label-editor"><label htmlFor={`card-label-input-${card.id}`}>{t.labels}</label><div className="card-label-editor-list">{labels.map((label) => <span className="card-label-editor-chip" key={label}>{label}<button type="button" aria-label={t.removeLabel.replace('{label}', () => label)} onClick={() => setLabels((current) => current.filter((item) => item !== label))}><X size={12} aria-hidden="true" /></button></span>)}</div><div className="card-label-editor-add"><input id={`card-label-input-${card.id}`} aria-label={t.newLabel} list={`card-label-suggestions-${card.id}`} value={labelDraft} maxLength={32} onChange={(event) => { setLabelDraft(event.target.value); setMetadataError(''); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addLabel(); } }} placeholder={t.addOrSelect} /><button className="secondary-button small" type="button" disabled={!labelDraft.trim() || labels.length >= 12 && !labels.some((item) => item.toLocaleLowerCase('de-DE') === labelDraft.trim().toLocaleLowerCase('de-DE'))} onClick={addLabel}><Plus size={14} /> {t.add}</button></div><datalist id={`card-label-suggestions-${card.id}`}>{labelSuggestions(snapshot.cards, labels).map((label) => <option key={label} value={label} />)}</datalist><small>{t.labelLimit}</small>{metadataError ? <small role="alert" className="card-label-error">{diagnostic(metadataError)}</small> : null}</div>
           </div>
-              {!workspaceId ? <label>Spalte<select value={card.columnId} disabled={workspaceId === undefined} onChange={(event) => void mutate(() => window.studio.moveCard({ id: card.id, columnId: event.target.value }))}>{[...snapshot.columns].sort((a, b) => a.position - b.position).map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label> : null}
+              {!workspaceId ? <label>{board('column')}<select value={card.columnId} disabled={workspaceId === undefined} onChange={(event) => void mutate(() => window.studio.moveCard({ id: card.id, columnId: event.target.value }))}>{[...snapshot.columns].sort((a, b) => a.position - b.position).map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label> : null}
             </div>
           </details>
-          <div className="form-row"><button className="secondary-button" type="submit">Karte speichern</button></div>
+          <div className="form-row"><button className="secondary-button" type="submit">{t.save}</button></div>
         </fieldset></form>
-        <div className="archive-controls">{card.archivedAt ? <><p>Archiviert am {new Date(card.archivedAt).toLocaleString('de-DE')}. Verlauf und Daten bleiben erhalten.</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> Wiederherstellen</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> Karte archivieren</button>}<button className="text-button card-delete-action" type="button" disabled={deleteBusy || deletionPreview?.canDelete === false} onClick={() => void deleteUnusedCard()}><Trash2 size={15} /> Karte löschen</button>{deletionPreview && !deletionPreview.canDelete ? <p className="card-delete-reason" role="status">{deletionPreview.reason}</p> : null}</div>
+        <div className="archive-controls">{card.archivedAt ? <><p>{t.archiveDate.replace('{date}', new Date(card.archivedAt).toLocaleString(locale))}</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> {t.restore}</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> {t.archive}</button>}<button className="text-button card-delete-action" type="button" disabled={deleteBusy || deletionPreview?.canDelete === false} onClick={() => void deleteUnusedCard()}><Trash2 size={15} /> {t.deleteCard}</button>{deletionPreview && !deletionPreview.canDelete ? <p className="card-delete-reason" role="status">{deletionPreview.reason && diagnostic(deletionPreview.reason)}</p> : null}</div>
         {archiveError ? <p className="inline-error" role="alert">{archiveError}</p> : null}
         {deleteError ? <p className="inline-error" role="alert">{deleteError}</p> : null}
-        <details className="card-detail-group"><summary>Planung, Kontext und Nachweise</summary><div className="card-detail-group-content">
+        <details className="card-detail-group"><summary>{t.planning}</summary><div className="card-detail-group-content">
         <CardSchedulePanel card={card} mutate={mutate} />
-        <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={card.wireframeRequired} disabled={Boolean(card.archivedAt) || session?.state === 'running'} onChange={(event) => void mutate(() => window.studio.updateCard({ id: card.id, wireframeRequired: event.target.checked }))} /> Wireframe vor Agentenstart prüfen</span></label>
-        <p className="field-help">Wenn aktiviert, starten Karten-Agenten und Workflow-Schritte erst mit einem gespeicherten, aktuell freigegebenen Entwurf. Die Freigabe startet keinen Agenten.</p>
-        {onOpenDesign ? <button type="button" className="secondary-button" onClick={() => { if (closePanel()) onOpenDesign(card.id); }}>Wireframe in Design öffnen</button> : null}
+        <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={card.wireframeRequired} disabled={Boolean(card.archivedAt) || session?.state === 'running'} onChange={(event) => void mutate(() => window.studio.updateCard({ id: card.id, wireframeRequired: event.target.checked }))} /> {t.wireframe}</span></label>
+        <p className="field-help">{t.wireframeHint}</p>
+        {onOpenDesign ? <button type="button" className="secondary-button" onClick={() => { if (closePanel()) onOpenDesign(card.id); }}>{t.openWireframe}</button> : null}
         <div className="drawer-divider" />
         <CardAttachments key={`attachments-${card.id}`} card={card} onPrepareContext={(attachmentId) => setContextAttachmentRequest((previous) => ({ cardId: card.id, attachmentId, token: (previous?.token ?? 0) + 1 }))} />
         <div className="drawer-divider" />
@@ -537,54 +547,54 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         <div className="drawer-divider" />
         <CardSplitPanel key={`split-${card.id}`} card={card} columns={snapshot.columns} queue={snapshot.queue} mutate={mutate} onOpenCard={onOpenCard} />
         </div></details>
-        <div className="section-heading"><Bot size={19} /><h3>Agent</h3></div>
-        <p className="section-copy">{card.archivedAt ? 'Diese Karte ist archiviert. Stelle sie wieder her, bevor ein Agent weiterarbeitet.' : columnAgent ? <>Für „{cardColumn?.name}“ ist <AgentIdentity agent={columnAgent} /> eingestellt. Dieser Start verwendet den Spaltenagenten, sofern du ihn hier nicht wechselst.</> : cardColumn?.agentId ? 'Der Spaltenagent ist deaktiviert oder nicht mehr verfügbar. Wähle einen anderen Agenten für diesen Start.' : 'Für diese Spalte ist kein Agent eingestellt. Wähle einen Agenten nur, wenn du diese Karte bewusst starten möchtest.'}</p>
-        {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>Agent für diesen Start: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : 'Agent wechseln'}</> : <>Agent wechseln · aktuell <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">Agent nur für diesen Start<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label></details> : <label className="field-label">Agent für diesen Start<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">Agent wählen</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label>}
-        <label className="field-label">Auftrag<textarea ref={promptField} rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder="Was soll der Agent an dieser Karte tun?" /></label>
-        {chosenAgent?.kind === 'codex' ? <><label className="field-label">Codex-Laufmodus<select aria-label="Codex-Laufmodus" value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">Einzellauf · ohne gespeicherten Codex-Chat</option><option value="interactive">Interaktiv · als Codex-Chat gespeichert</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? 'Der Lauf endet nach einer Antwort. Branchloom speichert die Ausgabe und prüft danach den Git-Stand; währenddessen kannst du keine Nachricht senden.' : 'Du kannst während des Laufs schreiben und das Codex-Gespräch später fortsetzen. Es erscheint auch in deiner Codex-Chatliste.'}</p></> : null}
-        <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> Isolierten Git-Worktree für diese Sitzung verwenden</span></label>
+        <div className="section-heading"><Bot size={19} /><h3>{board('agent')}</h3></div>
+        <p className="section-copy">{card.archivedAt ? t.archivedAgent : columnAgent ? <>{t.columnPrefix.replace('{column}', () => cardColumn?.name ?? '')}<AgentIdentity agent={columnAgent} />{t.columnSuffix}</> : cardColumn?.agentId ? t.columnUnavailable : t.noAgent}</p>
+        {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{cardAgentLabel(language, item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{cardAgentLabel(language, item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label>}
+        <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
+        {chosenAgent?.kind === 'codex' ? <><label className="field-label">{t.codexMode}<select aria-label={t.codexMode} value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">{t.oneShot}</option><option value="interactive">{t.interactive}</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? t.oneShotHint : t.interactiveHint}</p></> : null}
+        <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> {t.useWorktree}</span></label>
         <ParallelRunPanel key={card.id} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
-        {parallelWarning ? <p className="inline-note">{parallelWarning}</p> : null}
+        {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}
         {memoryAvailable && !starting && (unsavedCard
-          ? <p className="field-help">Speichere die Karte für passende Memory-Vorschläge.</p>
+          ? <p className="field-help">{t.saveForMemory}</p>
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
-        {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{memoryNotice}</p>}
-        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || hasRunningSession || startBlocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? 'Startet…' : 'Agent starten'}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? 'Aufnahme beenden' : 'Spracheingabe'}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? 'Transkribiere…' : recording ? 'Aufnahme beenden' : 'Sprechen'}</button></div>
+        {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
+        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || hasRunningSession || startBlocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? t.stopRecording : t.voice}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? t.transcribing : recording ? t.stopRecording : t.speak}</button></div>
         <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />
-        {voiceError ? <p className="inline-error" role="alert">{voiceError}</p> : null}
-        {enabledAgents.length === 0 ? <p className="inline-note">Noch kein Agent eingerichtet. Unter „Agenten“ kannst du installierte CLIs erkennen und einen Startbefehl speichern.</p> : null}
+        {voiceError ? <p className="inline-error" role="alert">{diagnostic(voiceError)}</p> : null}
+        {enabledAgents.length === 0 ? <p className="inline-note">{t.noProfiles}</p> : null}
         <div className="drawer-divider" />
-        <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>Terminal</h3><span className={session?.state === 'running' ? 'session-state running' : 'session-state'}>{session?.state === 'running' ? 'Läuft' : session?.state === 'failed' ? 'Fehlgeschlagen' : session?.state === 'exited' ? 'Beendet' : session?.state === 'stopped' ? 'Stoppen angefordert' : 'Kein Lauf'}</span></div>
+        <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' ? 'session-state running' : 'session-state'}>{session?.state === 'running' ? t.running : session?.state === 'failed' ? t.failed : session?.state === 'exited' ? t.ended : session?.state === 'stopped' ? t.requested : t.noRun}</span></div>
         <TaskRevisionPanel card={card} session={session} inputMode={sessionInputMode} mutate={mutate} />
-        {session && observedSessionActivity(session.output) ? <p className="card-observed-activity">Zuletzt ausgegeben: {observedSessionActivity(session.output)}</p> : null}
-        {sessions.length > 1 ? <label className="field-label">Sitzung auswählen<select aria-label="Sitzung auswählen" value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => {
+        {session && observedSessionActivity(session.output) ? <p className="card-observed-activity">{t.lastOutput}: {observedSessionActivity(session.output)}</p> : null}
+        {sessions.length > 1 ? <label className="field-label">{t.selectSession}<select aria-label={t.selectSession} value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => {
           const agent = snapshot.agents.find((preset) => preset.id === item.agentId);
-          return <option key={item.id} value={item.id}>{agent ? agentOptionLabel(agent) : 'Agent unbekannt'} · {new Date(item.startedAt).toLocaleString('de-DE')} · {item.state === 'running' ? 'Läuft' : item.state === 'failed' ? 'Fehlgeschlagen' : item.state === 'stopped' ? 'Stoppen angefordert' : 'Beendet'}</option>;
+          return <option key={item.id} value={item.id}>{agent ? cardAgentLabel(language, agent) : t.unknownAgent} · {new Date(item.startedAt).toLocaleString(locale)} · {item.state === 'running' ? t.running : item.state === 'failed' ? t.failed : item.state === 'stopped' ? t.requested : t.ended}</option>;
         })}</select></label> : null}
-        {workflowHaltpoints.map((flow) => <p className="section-copy" role="status" key={flow.id}><strong>{flow.name}:</strong> Haltepunkt nach Schritt {flow.haltpoint!.afterStepIndex + 1} {flow.haltpoint!.state === 'reached' ? 'erreicht. Der nächste Agentenlauf wartet auf Fortsetzung.' : 'angefordert. Dieser Schritt kann noch laufen.'}</p>)}
+        {workflowHaltpoints.map((flow) => <p className="section-copy" role="status" key={flow.id}><strong>{flow.name}:</strong> {(flow.haltpoint!.state === 'reached' ? t.haltReached : t.haltRequested).replace('{step}', String(flow.haltpoint!.afterStepIndex + 1))}</p>)}
         {session ? <>
-          <Suspense fallback={<div className="terminal-empty">Terminal wird geladen…</div>}><SessionTerminal key={session.id} session={session} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? 'Interaktives Agententerminal' : 'Agentenausgabe ohne Eingabe'} /></Suspense>
-          {inactiveMinutes !== null ? <div className="card-session-inactivity" role="status"><div><strong>Seit {inactiveMinutes} Min. keine neue lesbare Ausgabe</strong><p>Der Lauf gilt weiter als laufend. Stoppen fordert sein Ende an; prüfe danach den gespeicherten Verlauf und die Änderungen.</p></div><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> Stoppen</button></div> : null}
+          <Suspense fallback={<div className="terminal-empty">{t.terminalLoading}</div>}><SessionTerminal key={session.id} session={session} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? t.terminalInteractive : t.terminalReadonly} /></Suspense>
+          {inactiveMinutes !== null ? <div className="card-session-inactivity" role="status"><div><strong>{t.inactive.replace('{minutes}', String(inactiveMinutes))}</strong><p>{t.inactiveHint}</p></div><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button></div> : null}
           <SessionRecoveryPanel key={`recovery-${session.id}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
           {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'
-            ? <form onSubmit={(event) => void send(event)}><input aria-label="Nachricht an Agent" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Nachricht an Agent senden…" /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label="Senden"><Send size={17} /></button></form>
-            : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? 'Dieser Codex-Lauf nimmt keine direkte Terminaleingabe an. Über „Zweitmeinung“ kannst du bei unterstützten Läufen eine Designfrage zum Abruf bereitstellen.' : 'Die Eingabeart dieses Codex-Laufs ist noch nicht bestätigt. Seine Ausgabe bleibt lesbar.'}</p>}
-            {inactiveMinutes === null ? <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> Stoppen</button> : null}</div> : null}
+            ? <form onSubmit={(event) => void send(event)}><input aria-label={t.message} value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t.messageHint} /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label={t.send}><Send size={17} /></button></form>
+            : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? t.readOnlyHint : t.modeUnknown}</p>}
+            {inactiveMinutes === null ? <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button> : null}</div> : null}
           {sessionAgent?.kind === 'codex' && session.state !== 'running' && !hasRunningSession && !card.archivedAt ? <div className="resume-controls">
-            {session.codexEphemeral ? <p className="section-copy">Dieser Einzellauf bleibt mit seiner Ausgabe in Branchloom. Codex hat dafür kein fortsetzbares Gespräch gespeichert. Für weitere Arbeit starte oben einen neuen Lauf auf dieser Karte.</p> : <>
-              {session.codexThreadId ? <p className="section-copy">Codex hat dieses Gespräch als <code>{session.codexThreadId}</code> gemeldet. Prüfe vorher den Kartenverlauf und mögliche Dateiänderungen. Der alte Auftrag wird nicht erneut gesendet.</p>
-                : <p className="section-copy">Für diesen Lauf wurde keine Codex-Gesprächs-ID zuverlässig erfasst. Wähle das passende Gespräch im Codex-Terminal selbst aus; der alte Auftrag wird nicht erneut gesendet.</p>}
+            {session.codexEphemeral ? <p className="section-copy">{t.ephemeral}</p> : <>
+              {session.codexThreadId ? <p className="section-copy">{t.threadPrefix}<code>{session.codexThreadId}</code>{t.threadSuffix}</p>
+                : <p className="section-copy">{t.threadUnknown}</p>}
               <div className="agent-actions">
-                {session.codexThreadId ? <button className="primary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id }))}><RotateCcw size={15} /> Dieses Gespräch fortsetzen</button> : null}
-                <button className="secondary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id, picker: true }))}><RotateCcw size={15} /> {session.codexThreadId ? 'Anderes Gespräch auswählen' : 'Codex-Gespräch auswählen'}</button>
+                {session.codexThreadId ? <button className="primary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id }))}><RotateCcw size={15} /> {t.resume}</button> : null}
+                <button className="secondary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id, picker: true }))}><RotateCcw size={15} /> {session.codexThreadId ? t.otherThread : t.chooseThread}</button>
               </div>
-              {snapshot.queue.state === 'running' ? <p className="inline-note">Projektwarteschlange zuerst pausieren.</p> : null}
+              {snapshot.queue.state === 'running' ? <p className="inline-note">{t.pauseQueue}</p> : null}
             </>}
           </div> : null}
-          {session.worktreePath ? <p className="run-meta">Git-Worktree: <code>{session.worktreePath}</code>. Änderungen bleiben dort nach dem Stoppen erhalten.</p> : null}<p className="run-meta">Gestartet {new Date(session.startedAt).toLocaleString('de-DE')} · {sessions.length} Lauf{sessions.length === 1 ? '' : 'e'}</p>
+          {session.worktreePath ? <p className="run-meta">{t.gitWorktree}: <code>{session.worktreePath}</code>. {t.kept}</p> : null}<p className="run-meta">{t.started} {new Date(session.startedAt).toLocaleString(locale)} · {boardCount(language, 'runs', sessions.length)}</p>
           <SessionEvidencePanel key={`run-evidence-${card.id}`} sessions={sessions} archived={Boolean(card.archivedAt)} onOpenQa={(reportId) => setCriterionQaFocus((old) => ({ id: reportId, token: (old?.token ?? 0) + 1 }))} />
           {session.state !== 'running' ? <OutputErrorPanel key={session.id} projectId={card.projectId} sourceKind="session" sourceId={session.id} columns={snapshot.columns} onCreated={async (created) => { await mutate(async () => created); onOpenCard(created.id); }} /> : null}
-        </> : <div className="terminal-empty">Noch kein Agentenlauf für diese Karte.</div>}
+        </> : <div className="terminal-empty">{t.noRuns}</div>}
         <div className="drawer-divider" />
         <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onOpenBrowser={() => { if (closePanel()) onOpenBrowser?.(); }} />
         <DevAccountPanel key={`dev-account-${card.id}`} cardId={card.id} projectId={card.projectId} />
@@ -593,21 +603,21 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
           onCheckDesign={id => setDirectDesign({ id, cardId: card.id, token: Date.now() })} focusReport={criterionQaFocus ?? focusQaReport} />
         <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef} />
         <div className="drawer-divider" />
-        <div className="section-heading"><h3>Git-Worktree prüfen</h3></div>
-        <p className="section-copy">Status und Änderungsumfang lokal prüfen. Die App übernimmt nur committete Änderungen per Fast-Forward; bei divergierten Branches bleibt alles unangetastet.</p>
-        <div className="agent-actions"><button className="secondary-button" type="button" disabled={worktreeBusy} onClick={() => void reviewWorktree()}>{worktreeBusy ? 'Prüfe…' : 'Git-Stand prüfen'}</button><button className="secondary-button" type="button" aria-expanded={showDiffReview} onClick={() => setShowDiffReview((open) => !open)}>{showDiffReview ? 'Diff schließen' : 'Diff und Kommentare'}</button><button className="secondary-button" type="button" disabled={conflictBusy || worktreeBusy} onClick={() => void reviewConflicts()}>{conflictBusy ? 'Prüfe…' : 'Karten-Worktrees vergleichen'}</button></div>
-        {session?.state === 'running' ? <p className="run-meta">Bei geöffneter Karte wird das Konflikt-Radar etwa alle 30 Sekunden automatisch aktualisiert.</p> : null}
+        <div className="section-heading"><h3>{t.review}</h3></div>
+        <p className="section-copy">{t.reviewHint}</p>
+        <div className="agent-actions"><button className="secondary-button" type="button" disabled={worktreeBusy} onClick={() => void reviewWorktree()}>{worktreeBusy ? t.checking : t.checkGit}</button><button className="secondary-button" type="button" aria-expanded={showDiffReview} onClick={() => setShowDiffReview((open) => !open)}>{showDiffReview ? t.closeDiff : t.diff}</button><button className="secondary-button" type="button" disabled={conflictBusy || worktreeBusy} onClick={() => void reviewConflicts()}>{conflictBusy ? t.checking : t.compare}</button></div>
+        {session?.state === 'running' ? <p className="run-meta">{t.refreshHint}</p> : null}
         {worktreeError ? <p className="inline-error" role="alert">{worktreeError}</p> : null}
-        {conflictError ? <p className="inline-error" role="alert">Konflikt-Radar: {conflictError}</p> : null}
+        {conflictError ? <p className="inline-error" role="alert">{t.conflict}: {conflictError}</p> : null}
         {conflictRadar ? <ConflictRadarNotice result={conflictRadar} /> : null}
-        {worktreeReview === null ? <p className="inline-note">Für diese Karte gibt es noch keinen Git-Worktree.</p> : null}
-        {worktreeReview ? <div className="stacked-form"><p className="section-copy"><strong>{worktreeReview.branch}</strong><br />Worktree: <code>{worktreeReview.path}</code><br />Ziel: <code>{worktreeReview.targetPath}</code> ({worktreeReview.targetBranch ?? 'detached'})<br />Commits: {worktreeReview.ahead} voraus, {worktreeReview.behind} zurück.</p>
-          {worktreeReview.sourceStatus.length ? <><strong>Nicht committiert im Worktree</strong><pre className="terminal-output">{worktreeReview.sourceStatus.join('\n')}</pre></> : <p className="section-copy">Worktree-Arbeitsbaum sauber.</p>}
-          {worktreeReview.targetStatus.length ? <><strong>Nicht committiert im Ziel</strong><pre className="terminal-output">{worktreeReview.targetStatus.join('\n')}</pre></> : null}
-          {worktreeReview.uncommittedStat ? <><strong>Uncommitteter Diff-Stat</strong><pre className="terminal-output">{worktreeReview.uncommittedStat}</pre></> : null}
-          {worktreeReview.committedStat ? <><strong>Committeter Diff-Stat</strong><pre className="terminal-output">{worktreeReview.committedStat}</pre></> : null}
-          {worktreeReview.blockers.length ? <p className="inline-note">Merge gesperrt: {worktreeReview.blockers.join(' ')}</p> : null}
-          <button className="text-button" type="button" disabled={worktreeBusy} onClick={() => void checkCleanup()}>Aufräumbarkeit prüfen</button>
+        {worktreeReview === null ? <p className="inline-note">{t.noWorktree}</p> : null}
+        {worktreeReview ? <div className="stacked-form"><p className="section-copy"><strong>{worktreeReview.branch}</strong><br />{t.worktree}: <code>{worktreeReview.path}</code><br />{t.target}: <code>{worktreeReview.targetPath}</code> ({worktreeReview.targetBranch ?? t.detached})<br />{t.commits.replace('{ahead}', String(worktreeReview.ahead)).replace('{behind}', String(worktreeReview.behind))}</p>
+          {worktreeReview.sourceStatus.length ? <><strong>{t.sourceChanges}</strong><pre className="terminal-output">{worktreeReview.sourceStatus.join('\n')}</pre></> : <p className="section-copy">{t.sourceClean}</p>}
+          {worktreeReview.targetStatus.length ? <><strong>{t.targetChanges}</strong><pre className="terminal-output">{worktreeReview.targetStatus.join('\n')}</pre></> : null}
+          {worktreeReview.uncommittedStat ? <><strong>{t.uncommitted}</strong><pre className="terminal-output">{worktreeReview.uncommittedStat}</pre></> : null}
+          {worktreeReview.committedStat ? <><strong>{t.committed}</strong><pre className="terminal-output">{worktreeReview.committedStat}</pre></> : null}
+          {worktreeReview.blockers.length ? <p className="inline-note">{t.mergeBlocked}: {worktreeReview.blockers.map(diagnostic).join(' ')}</p> : null}
+          <button className="text-button" type="button" disabled={worktreeBusy} onClick={() => void checkCleanup()}>{t.checkCleanup}</button>
         </div> : null}
         <ManualRevisionPanel key={`manual-${card.id}`} cardId={card.id} />
         <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} onIntegrated={() => void reviewWorktree()} onOpenDiff={() => {
@@ -620,15 +630,15 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
           };
           window.setTimeout(scrollToDiff, 0);
         }} />
-        {cleanupPreview === null ? <p className="inline-note">Für diese Karte gibt es keinen gespeicherten Worktree.</p> : null}
-        {cleanupPreview ? <section className="stacked-form" aria-label="Lesende Worktree-Aufräumprüfung">
-          <h4>Worktree-Aufräumprüfung</h4>
-          <p className="section-copy">Geprüft {new Date(cleanupPreview.checkedAt).toLocaleString('de-DE')}. Dieser Stand ist eine Momentaufnahme; Branchloom entfernt hier weder Dateien noch Git-Branches.</p>
-          <p className="run-meta">Repository: <code>{cleanupPreview.targetPath}</code><br />Worktree: <code>{cleanupPreview.path}</code><br />Branch: <code>{cleanupPreview.branch}</code> → <code>{cleanupPreview.targetBranch ?? 'detached'}</code><br />Worktree-HEAD: <code>{cleanupPreview.sourceHead}</code><br />Ziel-HEAD: <code>{cleanupPreview.targetHead}</code></p>
-          <p className="section-copy">Arbeitsbaum: {cleanupPreview.sourceClean ? 'sauber' : 'Änderungen vorhanden'} · Ignorierte Dateien: {cleanupPreview.ignoredFilesPresent ? 'vorhanden' : 'keine gefunden'} · Ziel: {cleanupPreview.targetClean ? 'sauber' : 'Änderungen vorhanden'} · Commit im Ziel: {cleanupPreview.mergedIntoTarget ? 'belegt' : 'nicht belegt'} · Laufender Agent: {cleanupPreview.activeSession ? 'ja' : 'nein'}</p>
-          {cleanupPreview.blockers.length ? <p className="inline-note">Offene Punkte: {cleanupPreview.blockers.join(' ')}</p> : <p className="inline-note">Für diesen Zeitpunkt wurden keine der geprüften Blocker gefunden. Die Entfernung ist in dieser Stufe noch nicht verfügbar.</p>}
+        {cleanupPreview === null ? <p className="inline-note">{t.noSavedWorktree}</p> : null}
+        {cleanupPreview ? <section className="stacked-form" aria-label={t.readOnlyCleanup}>
+          <h4>{t.cleanup}</h4>
+          <p className="section-copy">{t.cleanupHint.replace('{date}', new Date(cleanupPreview.checkedAt).toLocaleString(locale))}</p>
+          <p className="run-meta">{t.repository}: <code>{cleanupPreview.targetPath}</code><br />{t.worktree}: <code>{cleanupPreview.path}</code><br />{t.branch}: <code>{cleanupPreview.branch}</code> → <code>{cleanupPreview.targetBranch ?? t.detached}</code><br />{t.sourceHead}: <code>{cleanupPreview.sourceHead}</code><br />{t.targetHead}: <code>{cleanupPreview.targetHead}</code></p>
+          <p className="section-copy">{t.workingTree}: {cleanupPreview.sourceClean ? t.clean : t.dirty} · {t.ignored}: {cleanupPreview.ignoredFilesPresent ? t.present : t.notFound} · {t.target}: {cleanupPreview.targetClean ? t.clean : t.dirty} · {t.merged}: {cleanupPreview.mergedIntoTarget ? t.confirmed : t.unconfirmed} · {t.activeAgent}: {cleanupPreview.activeSession ? t.yes : t.no}</p>
+          {cleanupPreview.blockers.length ? <p className="inline-note">{t.blockers}: {cleanupPreview.blockers.map(diagnostic).join(' ')}</p> : <p className="inline-note">{t.clear}</p>}
         </section> : null}
-        {showDiffReview ? <Suspense fallback={<p role="status">Diff-Ansicht wird geladen…</p>}><ReviewDiffPanel key={`diff-${card.id}`} cardId={card.id} projectId={card.projectId} focusComment={criterionReviewFocus ?? focusReviewComment} /></Suspense> : null}
+        {showDiffReview ? <Suspense fallback={<p role="status">{t.loadingDiff}</p>}><ReviewDiffPanel key={`diff-${card.id}`} cardId={card.id} projectId={card.projectId} focusComment={criterionReviewFocus ?? focusReviewComment} /></Suspense> : null}
         <div className="drawer-divider" />
         <PrDraftPanel key={`pr-${card.id}`} cardId={card.id} />
       </div>

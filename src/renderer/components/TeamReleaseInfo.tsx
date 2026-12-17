@@ -1,35 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, X } from 'lucide-react';
 import type { CloudCoreInfo, CloudDesktopProgress, CloudUpdateScope } from '../../shared/cloud-account';
+import { languageLocale, type LanguagePreference } from '../language';
+import { releaseCopy } from './release-language';
 
-function message(error: unknown, en: boolean): string {
+function message(error: unknown, language: LanguagePreference): string {
+  const t = releaseCopy[language];
   const code = error instanceof Error ? error.message : '';
-  if (code.includes('CLOUD_UPDATE')) return en ? 'This server does not report its version yet.' : 'Dieser Server meldet seinen Stand noch nicht.';
-  if (/CLOUD_(EXPIRED|LOCKED|CONFLICT)/.test(code)) return en
-    ? 'Check your team account and sign in again.' : 'Prüfe dein Teamkonto und melde dich erneut an.';
-  if (code.includes('CLOUD_CHANGED')) return en
-    ? 'The package has changed. Check again.' : 'Das Paket hat sich geändert. Prüfe den Stand erneut.';
-  if (code.includes('CLOUD_DAMAGED')) return en
-    ? 'The ZIP failed verification and was discarded.' : 'Die ZIP hat die Prüfung nicht bestanden und wurde verworfen.';
-  if (code.includes('CLOUD_EXISTS')) return en
-    ? 'Choose a new file name. The existing file is unchanged.' : 'Wähle einen neuen Dateinamen. Die vorhandene Datei bleibt erhalten.';
-  if (code.includes('CLOUD_SAVE')) return en
-    ? 'Choose another folder on your PC.' : 'Wähle einen anderen Ordner auf diesem PC.';
-  if (code.includes('CLOUD_LIMIT')) return en ? 'Too many requests. Try again later.' : 'Zu viele Anfragen. Versuche es später erneut.';
-  if (code.includes('CLOUD_BUSY')) return en ? 'A download is still in progress.' : 'Ein Download läuft bereits.';
-  return en ? 'Unable to reach the team server. Check your connection.' : 'Teamserver nicht erreichbar. Prüfe deine Verbindung.';
+  if (code.includes('CLOUD_UPDATE')) return t.noVersion;
+  if (/CLOUD_(EXPIRED|LOCKED|CONFLICT)/.test(code)) return t.accountError;
+  if (code.includes('CLOUD_CHANGED')) return t.changed;
+  if (code.includes('CLOUD_DAMAGED')) return t.damaged;
+  if (code.includes('CLOUD_EXISTS')) return t.exists;
+  if (code.includes('CLOUD_SAVE')) return t.saveError;
+  if (code.includes('CLOUD_LIMIT')) return t.limit;
+  if (code.includes('CLOUD_BUSY')) return t.busy;
+  return t.serverError;
 }
 
-function sizeLabel(bytes: number, en: boolean) {
+function sizeLabel(bytes: number, language: LanguagePreference) {
   const [unit, scale] = bytes < 1000 ? ['byte', 1] as const
     : bytes < 1_000_000 ? ['kilobyte', 1000] as const : ['megabyte', 1_000_000] as const;
-  return new Intl.NumberFormat(en ? 'en' : 'de', { maximumFractionDigits: 1, style: 'unit', unit }).format(bytes / scale);
+  return new Intl.NumberFormat(languageLocale(language), { maximumFractionDigits: 1, style: 'unit', unit }).format(bytes / scale);
 }
 
-interface Props extends CloudUpdateScope { revision: string | null; en: boolean }
+interface Props extends CloudUpdateScope { revision: string | null; language: LanguagePreference }
 
 /** Compare the configured service with this build. Different hashes alone cannot tell which is newer. */
-export function TeamReleaseInfo({ workspaceId, expectedMemberId, revision, en }: Props) {
+export function TeamReleaseInfo({ workspaceId, expectedMemberId, revision, language }: Props) {
+  const t = releaseCopy[language];
   const [attempt, setAttempt] = useState(0);
   const [info, setInfo] = useState<CloudCoreInfo | null>();
   const [error, setError] = useState<unknown>();
@@ -80,41 +79,41 @@ export function TeamReleaseInfo({ workspaceId, expectedMemberId, revision, en }:
   const saving = status === 'saving';
   const matching = revision === info?.coreRevision;
   return <>
-    <div><dt>{en ? 'Team server' : 'Teamserver'}</dt>
+    <div><dt>{t.server}</dt>
       <dd>
         {info && <><code title={info.coreRevision}>{info.coreRevision.slice(0, 12)}…</code>
           {revision && <span>{matching
-            ? en ? 'Matches this app' : 'Gleicher Kernstand'
-            : en ? 'Different core revision' : 'Abweichender Kernstand'}</span>}
+            ? t.matches
+            : t.differs}</span>}
         </>}
-        {!info && !error && <span role="status">{en ? 'Checking…' : 'Wird geprüft…'}</span>}
+        {!info && !error && <span role="status">{t.checking}</span>}
         {(info || !!error) && <button className="text-button" type="button" disabled={saving} onClick={() => setAttempt(n => n + 1)}>
-          <RefreshCw size={14} aria-hidden />{en ? 'Check again' : 'Erneut prüfen'}
+          <RefreshCw size={14} aria-hidden />{t.checkAgain}
         </button>}
       </dd>
     </div>
-    {!!error && !info?.windows && <div><dt>{en ? 'Notice' : 'Hinweis'}</dt><dd role="alert">{message(error, en)}</dd></div>}
-    {info?.windows && <div><dt>{en ? 'Windows package' : 'Windows-Paket'}</dt>
+    {!!error && !info?.windows && <div><dt>{t.notice}</dt><dd role="alert">{message(error, language)}</dd></div>}
+    {info?.windows && <div><dt>{t.package}</dt>
       <dd className="team-release-download">
         {saving ? <>
           {progress ? <>
-            <progress aria-label="Download" value={progress.received} max={progress.size} />
+            <progress aria-label={t.download} value={progress.received} max={progress.size} />
             <span>{progress.received === progress.size
-              ? en ? 'Verifying file…' : 'Datei wird geprüft…'
-              : sizeLabel(progress.received, en) + ' / ' + sizeLabel(progress.size, en)}</span>
-          </> : <span>{en ? 'Preparing download…' : 'Download wird vorbereitet…'}</span>}
+              ? t.verify
+              : sizeLabel(progress.received, language) + ' / ' + sizeLabel(progress.size, language)}</span>
+          </> : <span>{t.prepare}</span>}
           <button type="button" className="text-button" onClick={() => {
             if (active.current) void window.studio.cancelCloudDesktop(active.current).catch(() => undefined);
-          }}><X size={14} aria-hidden />{en ? 'Cancel' : 'Abbrechen'}</button>
-          <small>{en ? 'Leaving this view cancels the download.' : 'Beim Verlassen dieser Ansicht bricht der Download ab.'}</small>
+          }}><X size={14} aria-hidden />{t.cancel}</button>
+          <small>{t.leave}</small>
         </> : <>
           <button type="button" className="secondary-button" onClick={() => void save()}>
-            <Download size={15} aria-hidden />{en ? 'Save ZIP' : 'ZIP speichern'}
+            <Download size={15} aria-hidden />{t.saveZip}
           </button>
-          <span>{sizeLabel(info.windows.size, en)}</span>
-          {!!error && <span role="alert">{message(error, en)}</span>}
-          {status === 'saved' && <span role="status">{en ? 'ZIP verified and saved.' : 'ZIP geprüft und gespeichert.'}</span>}
-          {status === 'cancelled' && <span role="status">{en ? 'Download cancelled.' : 'Download abgebrochen.'}</span>}
+          <span>{sizeLabel(info.windows.size, language)}</span>
+          {!!error && <span role="alert">{message(error, language)}</span>}
+          {status === 'saved' && <span role="status">{t.saved}</span>}
+          {status === 'cancelled' && <span role="status">{t.cancelled}</span>}
         </>}
       </dd>
     </div>}

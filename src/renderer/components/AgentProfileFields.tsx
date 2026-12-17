@@ -1,5 +1,7 @@
+import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
 import { AGENT_ROLES, type AgentPreset } from '../../shared/types';
-import { AGENT_KIND_NAMES, AgentProviderMark, AgentRoleMark, agentRoleName } from './AgentIdentity';
+import { AGENT_KIND_NAMES, agentKindName, AgentProviderMark, AgentRoleMark, agentRoleName } from './AgentIdentity';
 
 export type AgentProfileDraft = Omit<AgentPreset, 'id' | 'args'> & { id?: string; argumentsText: string };
 export const emptyAgentDraft: AgentProfileDraft = {
@@ -18,41 +20,42 @@ export function agentProfileInput({ argumentsText, ...draft }: AgentProfileDraft
 export function AgentProfileFields({ draft, onChange, member = false }: {
   draft: AgentProfileDraft; onChange: (draft: AgentProfileDraft) => void; member?: boolean;
 }) {
+  const language = useUiLanguage();
+  const t = agentLabels(language);
   const patch = (change: Partial<AgentProfileDraft>) => onChange({ ...draft, ...change });
   const custom = member && draft.kind === 'custom';
   return <>
-    <label>Name<input name="name" autoFocus required maxLength={80} value={draft.name}
-      onChange={event => patch({ name: event.target.value })} placeholder={AGENT_KIND_NAMES[draft.kind]} /></label>
+    <label>{t('name')}<input name="name" autoFocus required maxLength={80} value={draft.name}
+      onChange={event => patch({ name: event.target.value })} placeholder={agentKindName(draft.kind, language)} /></label>
     <div className="agent-profile-fields">
-      <label><span><AgentProviderMark kind={draft.kind} />Typ</span>
+      <label><span><AgentProviderMark kind={draft.kind} />{t('type')}</span>
         <select name="kind" value={draft.kind} onChange={event => {
           const kind = event.target.value as AgentPreset['kind'];
           patch(member ? { kind, command: memberPrograms[kind], argumentsText: '', model: null } : { kind });
         }}>
           {Object.entries(AGENT_KIND_NAMES).map(([kind, label]) => member && kind === 'custom'
-            ? <optgroup key={kind} label="Erweitert"><option value={kind}>Eigene CLI</option></optgroup>
-            : <option value={kind} key={kind}>{label}</option>)}
+            ? <optgroup key={kind} label={t('advanced')}><option value={kind}>{t('customCLI')}</option></optgroup>
+            : <option value={kind} key={kind}>{kind === 'custom' ? t('custom') : label}</option>)}
         </select>
       </label>
-      <label><span><AgentRoleMark role={draft.role} />{member ? 'Profilrolle' : 'Rolle'} (optional)</span>
+      <label><span><AgentRoleMark role={draft.role} />{member ? t('profileRole') : t('role')} {t('optional')}</span>
         <select name="role" value={draft.role ?? ''} onChange={event =>
           patch({ role: AGENT_ROLES.find(item => item === event.target.value) ?? null })}>
-          <option value="">{agentRoleName(null)}</option>
-          {AGENT_ROLES.map(role => <option value={role} key={role}>{agentRoleName(role)}</option>)}
+          <option value="">{agentRoleName(null, language)}</option>
+          {AGENT_ROLES.map(role => <option value={role} key={role}>{agentRoleName(role, language)}</option>)}
         </select>
       </label>
     </div>
-    {custom && <p>Verwende nur ein vertrautes lokales Programm. Trage keine Passwörter oder Schlüssel ein.
-      Der Platzhalter <code>{'{prompt}'}</code> übergibt die Aufgabe als Argument.</p>}
+    {custom && <p>{t('trustLocal')} <code>{'{prompt}'}</code> {t('passTask')}</p>}
     {(!member || custom) && <>
-      <label>Programm<input name="command" required value={draft.command}
-        onChange={event => patch({ command: event.target.value })} placeholder="codex, agy oder C:\Pfad\agent.exe" /></label>
-      <label>Argumente – eine Zeile pro Argument<textarea name="arguments" rows={4} value={draft.argumentsText}
-        onChange={event => patch({ argumentsText: event.target.value })} placeholder={custom ? '{prompt}' : '--agent\nmein-agent'} /></label>
+      <label>{t('program')}<input name="command" required value={draft.command}
+        onChange={event => patch({ command: event.target.value })} placeholder={t('commandHint')} /></label>
+      <label>{t('arguments')}<textarea name="arguments" rows={4} value={draft.argumentsText}
+        onChange={event => patch({ argumentsText: event.target.value })} placeholder={custom ? '{prompt}' : '--agent\n' + t('example')} /></label>
     </>}
-    {!custom && <label>Modell (optional)<input name="model" value={draft.model ?? ''}
-      onChange={event => patch({ model: event.target.value })} placeholder="Modellkennung" /></label>}
+    {!custom && <label>{t('model')}<input name="model" value={draft.model ?? ''}
+      onChange={event => patch({ model: event.target.value })} placeholder={t('modelId')} /></label>}
     {!member && <label className="check-option"><input type="checkbox" checked={draft.enabled}
-      onChange={event => patch({ enabled: event.target.checked })} /> Profil aktivieren</label>}
+      onChange={event => patch({ enabled: event.target.checked })} /> {t('enable')}</label>}
   </>;
 }

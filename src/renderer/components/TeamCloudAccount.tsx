@@ -1,9 +1,10 @@
+import { useUiLanguage } from '../ui-language';
+import { teamAccessText } from './team-access-language';
+import type { LanguagePreference } from '../language';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import './team-cloud-account.css';
 
 const usernamePattern = /^[A-Za-z][A-Za-z0-9_-]{2,31}$/;
-const usernameHint = '3 bis 32 Zeichen. Beginne mit einem Buchstaben und nutze A–Z, a–z, Ziffern, Bindestrich oder Unterstrich.';
-const passwordHint = '15 bis 128 Zeichen. Leerzeichen zählen mit.';
 
 export function useCloudOrigin(active: boolean, scope?: 'distribution') {
   const [origin, setOrigin] = useState<string | null>();
@@ -20,41 +21,43 @@ export function useCloudOrigin(active: boolean, scope?: 'distribution') {
   return origin;
 }
 
-export function cloudAccountError(reason: unknown, signingIn: boolean, rejoin = false) {
+export function cloudAccountError(reason: unknown, signingIn: boolean, rejoin = false, language: LanguagePreference = 'de') {
+  const t = teamAccessText[language];
   // Never render a raw IPC error. It may contain submitted values or internal server details.
   const message = reason instanceof Error ? reason.message : String(reason);
   const code = message.match(/\bCLOUD_[A-Z]+\b/)?.[0];
-  const retryLogin = signingIn ? '' : ' Falls das Konto schon angelegt wurde, versuche „Anmelden“.';
+  const retryLogin = signingIn ? '' : ' ' + t.retryLogin;
   switch (code) {
-    case 'CLOUD_UPDATE': return 'Bitte aktualisiere den Cloud-Server.';
-    case 'CLOUD_INVALID': return rejoin ? 'Prüfe deine bisherigen Zugangsdaten und verwende die neue Einladung des Owners.' : signingIn ? 'Anmeldung fehlgeschlagen. Prüfe deinen Benutzernamen und dein Passwort.'
-      : 'Der Code ist ungültig oder verbraucht, oder der Benutzername ist bereits vergeben.' + retryLogin;
-    case 'CLOUD_FULL': return 'Im Team ist kein Platz mehr frei. Wende dich an den Team-Owner.';
-    case 'CLOUD_UNAVAILABLE': return 'Der Cloud-Server ist gerade nicht erreichbar.' + retryLogin;
-    case 'CLOUD_LOCKED': return 'Dein Zugang ist abgelaufen oder inaktiv. Wende dich an den Team-Owner.';
-    case 'CLOUD_LIMIT': return 'Zu viele Versuche. Bitte warte etwas, bevor du es erneut versuchst.';
-    case 'CLOUD_ACTIVE': return 'Beende zuerst deinen laufenden Team-Agenten.';
-    case 'CLOUD_CONFLICT': return 'Auf diesem Gerät ist für das Team bereits ein anderer Zugang gespeichert. Öffne „Konto“ und melde dich zuerst ab.';
-    default: return signingIn ? 'Anmeldung fehlgeschlagen. Bitte versuche es später erneut.'
-      : 'Die Kontoanlage konnte nicht bestätigt werden.' + retryLogin;
+    case 'CLOUD_UPDATE': return t.update;
+    case 'CLOUD_INVALID': return rejoin ? t.rejoinError : signingIn ? t.loginFailed
+      : t.invalid + retryLogin;
+    case 'CLOUD_FULL': return t.full;
+    case 'CLOUD_UNAVAILABLE': return t.offline + retryLogin;
+    case 'CLOUD_LOCKED': return t.locked;
+    case 'CLOUD_LIMIT': return t.limited;
+    case 'CLOUD_ACTIVE': return t.stopAgent;
+    case 'CLOUD_CONFLICT': return t.conflict;
+    default: return signingIn ? t.loginUnavailable
+      : t.accountUnknown + retryLogin;
   }
 }
 
-export function readCloudCredentials(form: HTMLFormElement): { error: string } | { username: string; password: string } {
+export function readCloudCredentials(form: HTMLFormElement, language: LanguagePreference = 'de'): { error: string } | { username: string; password: string } {
+  const t = teamAccessText[language];
   const username = form.querySelector<HTMLInputElement>('input[name="username"]')!;
   const password = form.querySelector<HTMLInputElement>('input[name="password"]')!;
   if (!usernamePattern.test(username.value)) {
     username.focus();
-    return { error: 'Prüfe deinen Benutzernamen. ' + usernameHint };
+    return { error: t.checkUsername + ' ' + t.usernameHint };
   }
   if (!password.value.trim() || [...password.value].length < 15 || [...password.value].length > 128) {
     password.focus();
-    return { error: 'Prüfe dein Passwort. ' + passwordHint };
+    return { error: t.checkPassword + ' ' + t.passwordHint };
   }
   const confirmation = form.querySelector<HTMLInputElement>('input[name="confirmPassword"]');
   if (confirmation && confirmation.value !== password.value) {
     confirmation.focus();
-    return { error: 'Die Passwörter stimmen nicht überein.' };
+    return { error: t.mismatch };
   }
   return { username: username.value, password: password.value };
 }
@@ -68,6 +71,7 @@ export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, 
   busy: boolean;
   problem: string | null;
 }) {
+  const t = teamAccessText[useUiLanguage()];
   const id = useId();
   const username = useRef<HTMLInputElement>(null);
   const password = useRef<HTMLInputElement>(null);
@@ -85,29 +89,29 @@ export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, 
     };
   }, [origin, signingIn]);
 
-  if (origin === undefined) return <p className="team-workspace-muted" role="status">Cloud-Adresse wird geprüft…</p>;
-  if (!origin) return <p className="team-workspace-code-error" role="alert">Die Cloud-Anmeldung ist in dieser App nicht eingerichtet.</p>;
+  if (origin === undefined) return <p className="team-workspace-muted" role="status">{t.checkingCloud}</p>;
+  if (!origin) return <p className="team-workspace-code-error" role="alert">{t.cloudMissing}</p>;
   const disabled = busy || Boolean(problem);
   return <>
-    <p className="team-workspace-code-destination">Cloud-Konto bei <strong>{origin}</strong></p>
+    <p className="team-workspace-code-destination">{t.accountAt} <strong>{origin}</strong></p>
     {problem && <p className="team-workspace-muted" role="status">{problem}</p>}
     {!signingIn && !activation && <label className="team-rejoin"><input type="checkbox" checked={rejoin}
-      disabled={disabled} onChange={(event) => onRejoin(event.currentTarget.checked)} />Ich war schon in diesem Team</label>}
-    {rejoin && <small className="team-return-hint">Verwende dein bisheriges Passwort. Deine neue Einladung bestimmt die Rolle und den Projektzugriff.</small>}
-    <label>Benutzername<input ref={username} name="username" required autoComplete="username"
+      disabled={disabled} onChange={(event) => onRejoin(event.currentTarget.checked)} />{t.former}</label>}
+    {rejoin && <small className="team-return-hint">{t.rejoinHint}</small>}
+    <label>{t.username}<input ref={username} name="username" required autoComplete="username"
       minLength={3} maxLength={32} disabled={disabled} spellCheck={false} autoCapitalize="none"
-      aria-label="Benutzername" aria-describedby={signingIn || rejoin ? undefined : id + '-user'} />
-      {!signingIn && !rejoin && <small id={id + '-user'}>{usernameHint}</small>}
+      aria-label={t.username} aria-describedby={signingIn || rejoin ? undefined : id + '-user'} />
+      {!signingIn && !rejoin && <small id={id + '-user'}>{t.usernameHint}</small>}
     </label>
-    <label>Passwort<input ref={password} name="password" type="password" required
+    <label>{t.password}<input ref={password} name="password" type="password" required
       autoComplete={signingIn || rejoin ? 'current-password' : 'new-password'} minLength={15} maxLength={256}
-      disabled={disabled} aria-label="Passwort" aria-describedby={signingIn || rejoin ? undefined : id + '-password'} />
-      {!signingIn && !rejoin && <small id={id + '-password'}>{passwordHint}</small>}
+      disabled={disabled} aria-label={t.password} aria-describedby={signingIn || rejoin ? undefined : id + '-password'} />
+      {!signingIn && !rejoin && <small id={id + '-password'}>{t.passwordHint}</small>}
     </label>
-    {!signingIn && !rejoin && <label>Passwort wiederholen<input ref={confirm} name="confirmPassword"
+    {!signingIn && !rejoin && <label>{t.repeat}<input ref={confirm} name="confirmPassword"
       type="password" autoComplete="new-password" maxLength={256} required disabled={disabled} /></label>}
     <button type="submit" className="primary-button" disabled={disabled}>
-      {busy ? 'Verbindung wird hergestellt…' : signingIn ? 'Anmelden' : rejoin ? 'Erneut beitreten' : activation ? 'Teamkonto einrichten' : 'Konto anlegen und beitreten'}
+      {busy ? t.connecting : signingIn ? t.login : rejoin ? t.rejoin : activation ? t.activate : t.register}
     </button>
   </>;
 }

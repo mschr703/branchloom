@@ -1,3 +1,4 @@
+import { boardLabels, boardCount } from '../board-language';
 import { TeamRunBlocker } from './TeamRunDependencies';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { CardPresenceLines } from './RemoteTeamCardActivity';
@@ -5,7 +6,7 @@ import type { TeamPresenceMember } from '../../shared/team-presence';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { CardPriority } from '../../shared/types';
 import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
-import type { LanguagePreference } from '../language';
+import { languageLocale, type LanguagePreference } from '../language';
 import { validCalendarDate } from '../../shared/card-schedule';
 import type { BoardTableSort } from '../board-view-preference';
 import { projectMemberColor, type TeamMemberColor } from '../../shared/team-member-color';
@@ -33,11 +34,6 @@ interface Props {
 }
 
 interface Group { key: string; label: string; cards: TeamCard[] }
-
-const priorityLabels: Record<LanguagePreference, Record<CardPriority, string>> = {
-  de: { none: 'Keine', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', urgent: 'Dringend' },
-  en: { none: 'None', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' },
-};
 
 /** A remote table is a read-only projection of the board, never an independent plan. */
 export function groupTeamPlannerCards(board: CollaborativeTeamBoard, groupBy: TeamPlannerGrouping, sortBy: BoardTableSort = 'board'): Group[] {
@@ -73,19 +69,21 @@ export function groupTeamPlannerCards(board: CollaborativeTeamBoard, groupBy: Te
   return [...groups.values()].sort((a, b) => !a.key ? 1 : !b.key ? -1 : a.label.localeCompare(b.label));
 }
 
-function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, en: boolean): { name: string; initials: string | null; color?: TeamMemberColor } {
-  if (!card.assigneeMemberId) return { name: en ? 'Unassigned' : 'Nicht zugewiesen', initials: null };
-  if (!members) return { name: en ? 'Loading members' : 'Mitglieder werden geladen', initials: null };
+function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, language: LanguagePreference): { name: string; initials: string | null; color?: TeamMemberColor } {
+  const t = boardLabels(language);
+  if (!card.assigneeMemberId) return { name: t('unassigned'), initials: null };
+  if (!members) return { name: t('membersLoading'), initials: null };
   const member = members.find((item) => item.id === card.assigneeMemberId);
-  if (!member) return { name: en ? 'Member unavailable' : 'Mitglied nicht verfügbar', initials: null };
+  if (!member) return { name: t('memberUnavailable'), initials: null };
   const name = member.displayName.trim();
   return { name, initials: name.split(/\s+/).slice(0, 2).map((part) => part[0]?.toLocaleUpperCase()).join(''),
     color: projectMemberColor(member.id, members) };
 }
 
 function plannedDayLabel(value: string | null, language: LanguagePreference): string {
-  if (!value || !validCalendarDate(value)) return language === 'en' ? 'Not planned' : 'Nicht geplant';
-  return new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'de-DE', {
+  const t = boardLabels(language);
+  if (!value || !validCalendarDate(value)) return t('notPlanned');
+  return new Intl.DateTimeFormat(languageLocale(language), {
     day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC',
   }).format(new Date(`${value}T00:00:00Z`));
 }
@@ -93,25 +91,25 @@ function plannedDayLabel(value: string | null, language: LanguagePreference): st
 export function TeamPlannerTableView({ board, allCards = board.cards, members, presence, groupBy, sortBy = 'board', language, onOpenCard,
   canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
   onOpenProposal, onReviewRequest }: Props) {
-  const en = language === 'en';
+  const t = boardLabels(language);
   const groups = groupTeamPlannerCards(board, groupBy, sortBy);
-  return <section className="team-planner-table" aria-label={en ? 'Team tasks as a table' : 'Teamaufgaben als Tabelle'}>
-    {groups.length === 0 ? <p className="team-planner-table-empty">{en ? 'No tasks on this board.' : 'Keine Aufgaben auf diesem Board.'}</p> : null}
+  return <section className="team-planner-table" aria-label={t('teamTasksTable')}>
+    {groups.length === 0 ? <p className="team-planner-table-empty">{t('emptyBoard')}</p> : null}
     {groups.map((group) => {
-      const label = group.label || (groupBy === 'stage' ? (en ? 'Other stage' : 'Andere Stufe') : (en ? 'No area' : 'Ohne Bereich'));
+      const label = group.label || (groupBy === 'stage' ? (t('otherStage')) : (t('noArea')));
       return <section className="team-planner-table-group" key={group.key}>
-        <h3><span>{label}</span><small>{group.cards.length} {en ? (group.cards.length === 1 ? 'task' : 'tasks') : (group.cards.length === 1 ? 'Aufgabe' : 'Aufgaben')}</small></h3>
-        <div className="team-planner-table-scroll" role="region" tabIndex={0} aria-label={`${label}: ${en ? 'task table' : 'Aufgabentabelle'}`}>
+        <h3><span>{label}</span><small>{boardCount(language, 'tasks', group.cards.length)}</small></h3>
+        <div className="team-planner-table-scroll" role="region" tabIndex={0} aria-label={`${label}: ${t('tableRegion')}`}>
           <table><thead><tr>
-            <th scope="col">{en ? 'Task' : 'Aufgabe'}</th>
-            <th scope="col">{en ? 'Responsibility' : 'Verantwortung'}</th>
-            <th scope="col">{en ? 'Next step' : 'Nächster Schritt'}</th>
-            <th scope="col">{en ? 'Planned day' : 'Termin'}</th>
-            <th scope="col">{en ? 'Priority' : 'Priorität'}</th>
-            <th scope="col">{en ? 'Planning' : 'Planung'}</th>
+            <th scope="col">{t('task')}</th>
+            <th scope="col">{t('responsibility')}</th>
+            <th scope="col">{t('nextStep')}</th>
+            <th scope="col">{t('plannedDay')}</th>
+            <th scope="col">{t('priority')}</th>
+            <th scope="col">{t('planning')}</th>
           </tr></thead><tbody>
             {group.cards.map((card) => {
-              const owner = memberLabel(card, members, en);
+              const owner = memberLabel(card, members, language);
               const people = presence?.get(card.id);
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
               return <tr key={card.id} data-card-id={card.id}>
@@ -119,22 +117,22 @@ export function TeamPlannerTableView({ board, allCards = board.cards, members, p
                   card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
                   people?.length ? 'team-card-presence-' + card.id : null,
-                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${en ? 'open task details' : 'Aufgabendetails öffnen'}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
-                  <TeamRunBlocker card={card} cards={allCards} english={en} />
-                  <TeamQuestionHint cardId={card.id} link={card.coordination} english={en} />
-                  <CardPresenceLines cardId={card.id} people={people} members={members} english={en} />
+                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+                  <TeamRunBlocker card={card} cards={allCards} language={language} />
+                  <TeamQuestionHint cardId={card.id} link={card.coordination} language={language} />
+                  <CardPresenceLines cardId={card.id} people={people} members={members} language={language} />
                 </button></td>
-                <td data-label={en ? 'Responsibility' : 'Verantwortung'}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
-                <td data-label={en ? 'Next step' : 'Nächster Schritt'} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>{card.nextStep?.trim() || (en ? 'Not set' : 'Nicht festgelegt')}</td>
-                <td data-label={en ? 'Planned day' : 'Termin'} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>{plannedDayLabel(card.plannedDueDate, language)}</td>
-                <td data-label={en ? 'Priority' : 'Priorität'}><span className={`team-planner-table-priority is-${card.priority}`}>{priorityLabels[language][card.priority]}</span></td>
-                <td data-label={en ? 'Planning' : 'Planung'} className="team-planner-table-action">
+                <td data-label={t('responsibility')}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
+                <td data-label={t('nextStep')} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>{card.nextStep?.trim() || (t('notSet'))}</td>
+                <td data-label={t('plannedDay')} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>{plannedDayLabel(card.plannedDueDate, language)}</td>
+                <td data-label={t('priority')}><span className={`team-planner-table-priority is-${card.priority}`}>{t(card.priority)}</span></td>
+                <td data-label={t('planning')} className="team-planner-table-action">
                   {canReview && reviewCoverage !== 'complete' ? <button type="button" onClick={() => onOpenCard(card.id)}>
-                    {en ? 'Check proposals in task' : 'Anträge in Karte prüfen'}
+                    {t('checkTask')}
                   </button> : pending.length && onReviewRequest ? <button type="button" onClick={() => onReviewRequest(card.id, pending[0]!.requestId)}>
-                    {pending.length} {en ? (pending.length === 1 ? 'proposal' : 'proposals') : (pending.length === 1 ? 'Vorschlag' : 'Vorschläge')} {en ? 'review' : 'prüfen'}
+                    {t('reviewCount', boardCount(language, 'proposals', pending.length))}
                   </button> : canPropose && onOpenProposal ? <button type="button" onClick={() => onOpenProposal(card.id)}>
-                    {en ? 'Propose change' : 'Änderung vorschlagen'}
+                    {t('propose')}
                   </button> : <span className="team-planner-table-muted">—</span>}
                 </td>
               </tr>;
@@ -144,11 +142,11 @@ export function TeamPlannerTableView({ board, allCards = board.cards, members, p
       </section>;
     })}
     {canReview && reviewCoverage !== 'complete' ? <p className="team-planner-table-note" role="status">{reviewCoverage === 'loading'
-      ? en ? 'Loading the proposal overview. Check a task for its current requests.' : 'Antragsübersicht wird geladen. Die Karte zeigt ihre aktuellen Anträge.'
+      ? t('overviewLoading')
       : reviewCoverage === 'truncated'
-        ? en ? 'More than 100 requests are pending. Open a task to review its complete request list.' : 'Mehr als 100 Anträge sind offen. Öffne eine Karte für ihre vollständige Antragsliste.'
-        : en ? 'The proposal overview is unavailable. Try opening a task to check its requests.' : 'Antragsübersicht nicht erreichbar. Versuche die Anträge über die Karte zu prüfen.'}</p> : null}
-    {board.truncated ? <p className="team-planner-table-note">{en ? 'This board is truncated. Some tasks may not be shown.' : 'Dieses Board ist gekürzt. Einige Aufgaben werden möglicherweise nicht angezeigt.'}</p> : null}
-    {sortBy === 'due' ? <p className="team-planner-table-note">{en ? 'View only: tasks without a valid date appear last in each group. Board and agent order stay unchanged.' : 'Nur Ansicht: Karten ohne gültigen Termin stehen je Gruppe zuletzt. Board- und Agentenreihenfolge bleiben unverändert.'}</p> : null}
+        ? t('overviewTruncated')
+        : t('overviewError')}</p> : null}
+    {board.truncated ? <p className="team-planner-table-note">{t('truncated')}</p> : null}
+    {sortBy === 'due' ? <p className="team-planner-table-note">{t('teamDateHint')}</p> : null}
   </section>;
 }

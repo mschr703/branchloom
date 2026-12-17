@@ -1,15 +1,8 @@
+import { useUiLanguage } from '../ui-language';
+import { teamProjectText } from './team-project-language';
 import type { HostedTeamMember, HostedTeamWorkspace } from '../../main/team-local-service';
 
-const accessLabel = { none: 'kein Zugang', read: 'nur lesen', edit: 'Teamrolle übernehmen' };
-const grants = [
-  { id: 'manage_task', label: 'Aufgabensteuerung', remove: 'Zusatzrecht entfernen', confirm: 'Aufgabensteuerung bestätigen',
-    description: 'Erlaubt, Karten zu verschieben und die Priorität zu ändern. Planfreigaben und das Übernehmen von Code bleiben getrennt.' },
-  { id: 'start_agent', label: 'Agentenstart', remove: 'Agentenstartrecht entfernen', confirm: 'Agentenstart bestätigen',
-    description: 'Das Mitglied kann Agenten auf dem eigenen Gerät starten. Mit Aufgabensteuerung kann ein Spaltenwechsel auch deinen lokalen Agenten starten.' },
-  { id: 'share_result', label: 'Ergebnisweitergabe', remove: 'Weitergaberecht entfernen', confirm: 'Weitergabe bestätigen',
-    description: 'Das Mitglied kann einen geprüften Git-Commit nach Bestätigung an deinen Rechner senden. Du prüfst die Änderungen vor der Übernahme.' },
-] as const;
-export type ProjectGrant = typeof grants[number]['id'];
+export type ProjectGrant = 'manage_task' | 'start_agent' | 'share_result';
 export type GrantReview = { memberId: string; roleRevision: number; right: ProjectGrant };
 
 interface Props {
@@ -23,6 +16,17 @@ interface Props {
 }
 
 export function TeamProjectRights({ member, defaultAccess, busy, onAccess, onGrant, review, onReview }: Props) {
+  const language = useUiLanguage();
+  const t = teamProjectText[language];
+  const accessLabel = { none: t.noEntry, read: t.readOnlyLabel, edit: t.inherit };
+  const grants = [
+    { id: 'manage_task', label: t.taskManagement, remove: t.removeGrant, confirm: t.confirmTasks,
+      description: t.tasksHint },
+    { id: 'start_agent', label: t.agentStart, remove: t.removeAgent, confirm: t.confirmAgent,
+      description: t.agentHint },
+    { id: 'share_result', label: t.shareResults, remove: t.removeShare, confirm: t.confirmShare,
+      description: t.shareHint },
+  ] as const;
   const { id, displayName, role, roleRevision, projectAccess } = member;
   const access = projectAccess ?? defaultAccess;
   const active = access === 'edit';
@@ -30,37 +34,37 @@ export function TeamProjectRights({ member, defaultAccess, busy, onAccess, onGra
   return <details className="team-workspace-member-rights" onToggle={event => {
     if (!event.currentTarget.open && reviewing) onReview(null);
   }}>
-    <summary aria-label={`Projektrechte für ${displayName}`}>Projektrechte</summary>
-    <label>Projektzugang
+    <summary aria-label={`${t.rightsFor} ${displayName}`}>{t.rights}</summary>
+    <label>{t.projectAccess}
       <select value={projectAccess ?? 'inherit'} disabled={busy} onChange={event => {
         onReview(null);
         const choice = event.currentTarget.value;
         onAccess(choice === 'inherit' ? null : choice as HostedTeamWorkspace['defaultMemberAccess']);
       }}>
-        <option value="inherit">Projektstandard: {accessLabel[defaultAccess]}</option>
-        <option value="read">Eigene Freigabe: nur lesen</option>
-        {role !== 'viewer' ? <option value="edit">Eigene Freigabe: Teamrolle nutzen</option>
-          : projectAccess === 'edit' && <option value="edit" disabled>Eigene Freigabe: Rolle „Ansicht“</option>}
-        <option value="none">Kein Zugang</option>
+        <option value="inherit">{t.defaultAccess} {accessLabel[defaultAccess]}</option>
+        <option value="read">{t.readGrant}</option>
+        {role !== 'viewer' ? <option value="edit">{t.roleGrant}</option>
+          : projectAccess === 'edit' && <option value="edit" disabled>{t.viewerGrant}</option>}
+        <option value="none">{t.deny}</option>
       </select>
     </label>
-    <p className="team-access-rule">Die Auswahl gilt sofort für dieses Projekt.
-      {!active && ' Zusatzrechte wirken erst bei vollem Projektzugang.'}</p>
+    <p className="team-access-rule">{t.immediate}
+      {!active && ' ' + t.grantHelp}</p>
     {grants.map(({ id: right, label, description, remove, confirm }) => {
       if (right === 'share_result' && role === 'viewer') return null;
       return <div key={right} className="team-workspace-extra-right">
         <strong>{label}</strong>
         <p>{description}</p>
-        {role === 'admin' ? <small>In der Admin-Rolle enthalten.</small>
+        {role === 'admin' ? <small>{t.included}</small>
           : member.extraCapabilities.includes(right)
-            ? <button type="button" className="text-button" disabled={busy} aria-label={`${remove} für ${displayName} · ${label}`}
+            ? <button type="button" className="text-button" disabled={busy} aria-label={`${remove} ${t.forMember} ${displayName} · ${label}`}
               onClick={() => onGrant(right, false)}>{remove}</button>
             : reviewing === right ? <span className="team-workspace-confirm">
               <button type="button" disabled={busy} onClick={() => onGrant(right, true)}>{confirm}</button>
-              <button type="button" disabled={busy} onClick={() => onReview(null)}>Abbrechen</button>
+              <button type="button" disabled={busy} onClick={() => onReview(null)}>{t.cancel}</button>
             </span>
               : <button type="button" className="text-button" disabled={busy}
-                onClick={() => onReview({ memberId: id, roleRevision, right })}>{label} erlauben</button>}
+                onClick={() => onReview({ memberId: id, roleRevision, right })}>{language === 'de' ? `${label} ${t.allow}` : `${t.allow} · ${label}`}</button>}
       </div>;
     })}
   </details>;

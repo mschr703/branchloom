@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { decisionCopy } from './decision-language';
+import { languageLocale } from '../language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
@@ -10,6 +13,9 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
   workspaceId: string; projectId: string; board: CollaborativeTeamBoard | null; canDecide: boolean;
   focusRequestId?: string | null; onOpenNode: (nodeId: string) => void;
 }) {
+  const language = useUiLanguage();
+  const t = decisionCopy[language];
+  const locale = languageLocale(language);
   const [requests, setRequests] = useState<TeamPlanRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -38,7 +44,7 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
         ? current : null);
     } catch (failure) {
       if (generation.current !== scope || fetchSequence.current !== sequence) return;
-      setRequests([]); setLinkReview(null); setLoading(false); setError(`Anträge nicht erreichbar: ${messageOf(failure)}`);
+      setRequests([]); setLinkReview(null); setLoading(false); setError(`${t.requestsError}: ${messageOf(failure)}`);
     }
   }
 
@@ -71,19 +77,19 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
       if (scope !== generation.current || sequence !== reviewSequence.current) return;
       if (preview.previewToken !== request.previewToken || preview.sourceRevision !== request.sourceRevision ||
         preview.cardId !== request.existingCardId || preview.mode !== 'link')
-        throw new Error('Der Antrag ist seit der Einreichung veraltet. Neu prüfen oder ablehnen.');
+        throw new Error(t.outdatedRequest);
       setLinkReview({ requestId: request.id, preview, busy: false, error: '' });
     } catch (failure) {
       if (scope === generation.current && sequence === reviewSequence.current)
         setLinkReview({ requestId: request.id, preview: null, busy: false,
-          error: `Keine aktuelle Hostvorschau: ${messageOf(failure)}` });
+          error: `${t.noPreview}: ${messageOf(failure)}` });
     }
   }
 
   async function decide(request: TeamPlanRequest, decision: 'approve' | 'reject') {
     if (!canDecide || request.status !== 'pending' || busy) return;
     const explanation = decision === 'reject' ? reason[request.id]?.trim() ?? '' : '';
-    if (decision === 'reject' && !explanation) { setError('Für eine Ablehnung ist eine Begründung nötig.'); return; }
+    if (decision === 'reject' && !explanation) { setError(t.needReason); return; }
     const previous = mutation.current;
     const attempt = previous?.requestId === request.id && previous.decision === decision && previous.reason === explanation
       ? previous : { requestId: request.id, decision, reason: explanation, id: crypto.randomUUID() };
@@ -91,46 +97,46 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
     try {
       if (decision === 'approve' && request.existingCardId) {
         if (linkReview?.requestId !== request.id || !linkReview.preview)
-          throw new Error('Die Verknüpfung braucht eine aktuelle Hostvorschau.');
+          throw new Error(t.needPreview);
         const fresh = await window.studio.previewTeamWhiteboardPromotion({ workspaceId, projectId,
           nodeId: request.nodeId, targetColumnId: request.targetColumnId,
           existingCardId: request.existingCardId });
         if (fresh.previewToken !== request.previewToken || fresh.cardId !== request.existingCardId)
-          throw new Error('Der Antrag ist seit der Vorschau veraltet.');
+          throw new Error(t.oldPreview);
       }
       const result = await window.studio.decideTeamPlanRequest({ workspaceId, projectId, requestId: request.id,
         decision, reason: explanation, mutationId: attempt.id });
-      if (result.request.id !== request.id) throw new Error('Die Antwort gehört zu einem anderen Antrag.');
+      if (result.request.id !== request.id) throw new Error(t.wrongRequest);
       mutation.current = null; setConfirmId('');
-      setNotice(decision === 'approve' ? `Antrag freigegeben. Karte #${result.request.cardId?.slice(0, 8) ?? 'unbekannt'} wurde ${result.request.existingCardId ? 'verknüpft' : 'angelegt'}; kein Agent startete.` : 'Antrag mit Begründung abgelehnt.');
+      setNotice(decision === 'approve' ? (result.request.existingCardId ? t.approvedLink : t.approvedNew).replace('{id}', result.request.cardId?.slice(0, 8) ?? t.unknown) : t.rejectedReason);
       await reload();
     } catch (failure) {
       if (decision === 'approve' && request.existingCardId) {
         setLinkReview({ requestId: request.id, preview: null, busy: false,
-          error: `Hostvorschau erneut prüfen: ${messageOf(failure)}` });
+          error: `${t.recheck}: ${messageOf(failure)}` });
       }
-      setError(`${messageOf(failure)} Der Antrag wurde nicht als entschieden markiert. Aktuellen Stand laden oder dieselbe Entscheidung erneut senden.`);
+      setError(`${messageOf(failure)} ${t.unconfirmed}`);
     } finally { setBusy(''); }
   }
 
   const pending = requests.filter((request) => request.status === 'pending');
   const recent = requests.filter((request) => request.status !== 'pending').slice(0, 8);
   const visibleCard = (cardId: string | null | undefined) => board?.cards.find((card) => card.id === cardId);
-  return <section className="team-plan-requests" aria-label="Planungsanträge" data-empty={!loading && !pending.length && !error || undefined}>
-    <header><h3>{canDecide ? 'Whiteboard-Anträge' : 'Deine Whiteboard-Anträge'}</h3>
-      <button type="button" className="team-plan-reload" onClick={() => void reload()} aria-label="Planungsanträge aktualisieren"><RefreshCw size={16} /></button></header>
+  return <section className="team-plan-requests" aria-label={t.planRequests} data-empty={!loading && !pending.length && !error || undefined}>
+    <header><h3>{canDecide ? t.whiteboard : t.myWhiteboard}</h3>
+      <button type="button" className="team-plan-reload" onClick={() => void reload()} aria-label={t.refreshRequests}><RefreshCw size={16} /></button></header>
     {error ? <p className="team-plan-error" role="alert">{error}</p> : null}
     {notice ? <p className="team-plan-notice" role="status">{notice}</p> : null}
-    {loading ? <p className="team-plan-muted" role="status">Anträge werden geladen…</p> : pending.length === 0 && recent.length === 0 ?
-      <p className="team-plan-muted">Keine offenen Anträge.</p> : <>
+    {loading ? <p className="team-plan-muted" role="status">{t.loadingRequests}</p> : pending.length === 0 && recent.length === 0 ?
+      <p className="team-plan-muted">{t.noPending}</p> : <>
       {pending.length ? <ul className="team-plan-list">{pending.map((request) => <li key={request.id} tabIndex={-1} id={`team-plan-request-${request.id}`}>
-        <div className="team-plan-row"><div><span className="team-plan-meta">{request.requesterName} · <time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString('de-DE',
+        <div className="team-plan-row"><div><span className="team-plan-meta">{request.requesterName} · <time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString(locale,
           { dateStyle: 'short', timeStyle: 'short' })}</time></span><strong>{request.title}</strong>
-          <p>Whiteboard-Plantext: {request.description || 'Kein Plantext'}</p><small>Revision {request.sourceRevision} · {request.existingCardId ? `Karte #${request.existingCardId.slice(0, 8)} · ` : 'Neue Karte · '}Ziel: {board?.columns.find((column) => column.id === request.targetColumnId)?.name ?? 'Zielspalte nicht mehr verfügbar'}</small>
+          <p>{t.whiteboardText}: {request.description || t.noText}</p><small>{t.revision} {request.sourceRevision} · {request.existingCardId ? `${t.card} #${request.existingCardId.slice(0, 8)} · ` : `${t.new} · `}{t.target}: {board?.columns.find((column) => column.id === request.targetColumnId)?.name ?? t.targetGone}</small>
           {request.existingCardId ? <p>{visibleCard(request.existingCardId)
-            ? `Zuletzt gelesener Board-Ausschnitt: ${visibleCard(request.existingCardId)!.title} · ${board?.columns.find((column) => column.id === visibleCard(request.existingCardId)!.columnId)?.name ?? 'Spalte unbekannt'} · im Board sichtbar.`
-            : 'Karte im Board-Ausschnitt nicht sichtbar; Archivstatus ungeklärt. Skizze öffnen und Hostprüfung bei Entscheidung abwarten.'}</p> : null}</div>
-          <button type="button" className="team-plan-open" onClick={() => onOpenNode(request.nodeId)}>Skizze öffnen <ArrowRight size={15} /></button></div>
+            ? `${t.lastBoard}: ${visibleCard(request.existingCardId)!.title} · ${board?.columns.find((column) => column.id === visibleCard(request.existingCardId)!.columnId)?.name ?? t.unknownColumn} · ${t.onBoard}`
+            : t.unseen}</p> : null}</div>
+          <button type="button" className="team-plan-open" onClick={() => onOpenNode(request.nodeId)}>{t.sketch} <ArrowRight size={15} /></button></div>
         {canDecide ? <details className="team-plan-decision" open={confirmId === request.id} onToggle={(event) => { if (event.currentTarget.open) {
           setConfirmId(request.id);
           if (request.existingCardId && openedReview.current !== request.id) {
@@ -140,24 +146,24 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
           if (openedReview.current === request.id) openedReview.current = '';
           if (confirmId === request.id) setConfirmId('');
         } }}>
-          <summary>Vorschau und Entscheidung</summary><p>{request.existingCardId ? <>Bestehende Board-Karte <strong>#{request.existingCardId.slice(0, 8)}</strong> verknüpfen. Ihr Kartentext wird nicht durch den Whiteboard-Plantext ersetzt.</> : <>Neue Board-Karte: <strong>{request.title}</strong>.</>} Die Freigabe prüft die gespeicherte Box und deine Rechte erneut. Ablehnen lässt das Board unverändert. Kein Agent startet.</p>
+          <summary>{t.preview}</summary><p>{request.existingCardId ? <>{t.existingBoard} <strong>#{request.existingCardId.slice(0, 8)}</strong>{t.linkSuffix}</> : <>{t.newCard}: <strong>{request.title}</strong>.</>} {t.approveHint}</p>
           {request.existingCardId ? <div className="team-plan-link-review">
-            {linkReview?.requestId === request.id && linkReview.preview ? <p>Frische Hostvorschau: <strong>{linkReview.preview.cardTitle}</strong> · Karte #{linkReview.preview.cardId?.slice(0, 8)} · {linkReview.preview.columnName}{linkReview.preview.archived ? ' · archiviert' : ' · aktiv'}. Whiteboard-Plantext bleibt getrennt.</p>
-              : <p role={linkReview?.requestId === request.id && linkReview.error ? 'alert' : 'status'}>{linkReview?.requestId === request.id && linkReview.error ? linkReview.error : 'Hostvorschau wird geprüft…'}</p>}
-            <button type="button" className="team-plan-link-refresh" disabled={busy === request.id || linkReview?.busy} onClick={() => void reviewLink(request)}>Hostvorschau erneut prüfen</button>
+            {linkReview?.requestId === request.id && linkReview.preview ? <p>{t.fresh}: <strong>{linkReview.preview.cardTitle}</strong> · {t.card} #{linkReview.preview.cardId?.slice(0, 8)} · {linkReview.preview.columnName}{linkReview.preview.archived ? t.archived : t.active}. {t.separate}</p>
+              : <p role={linkReview?.requestId === request.id && linkReview.error ? 'alert' : 'status'}>{linkReview?.requestId === request.id && linkReview.error ? linkReview.error : t.previewing}</p>}
+            <button type="button" className="team-plan-link-refresh" disabled={busy === request.id || linkReview?.busy} onClick={() => void reviewLink(request)}>{t.recheck}</button>
           </div> : null}
-          <label>Begründung für Ablehnung<textarea value={reason[request.id] ?? ''} maxLength={500} disabled={busy === request.id}
+          <label>{t.rejectReason}<textarea value={reason[request.id] ?? ''} maxLength={500} disabled={busy === request.id}
             onChange={(event) => {
               const value = event.currentTarget.value;
               setReason((current) => ({ ...current, [request.id]: value }));
               mutation.current = null;
-            }} placeholder="Was soll das Mitglied überarbeiten?" /></label>
-          <div className="team-plan-decision-actions"><button type="button" disabled={Boolean(busy) || Boolean(request.existingCardId && (linkReview?.requestId !== request.id || !linkReview.preview))} onClick={() => void decide(request, 'approve')}>{busy === request.id ? 'Prüft…' : request.existingCardId ? 'Verknüpfung freigeben' : 'Karte freigeben'}</button>
-            <button type="button" disabled={Boolean(busy) || !(reason[request.id] ?? '').trim()} onClick={() => void decide(request, 'reject')}>Mit Begründung ablehnen</button></div>
+            }} placeholder={t.revisionHint} /></label>
+          <div className="team-plan-decision-actions"><button type="button" disabled={Boolean(busy) || Boolean(request.existingCardId && (linkReview?.requestId !== request.id || !linkReview.preview))} onClick={() => void decide(request, 'approve')}>{busy === request.id ? t.verifying : request.existingCardId ? t.approveLink : t.approveCard}</button>
+            <button type="button" disabled={Boolean(busy) || !(reason[request.id] ?? '').trim()} onClick={() => void decide(request, 'reject')}>{t.reasonedReject}</button></div>
         </details> : null}
-      </li>)}</ul> : <p className="team-plan-muted">Keine offenen Anträge.</p>}
-      {recent.length ? <details className="team-plan-history"><summary>Letzte Entscheidungen ({recent.length})</summary><ul>{recent.map((request) => <li key={request.id}>
-        <strong>{request.title}</strong><span>{request.status === 'approved' ? 'Freigegeben' : 'Abgelehnt'}{request.decidedByName ? ` von ${request.decidedByName}` : ''}</span>
+      </li>)}</ul> : <p className="team-plan-muted">{t.noPending}</p>}
+      {recent.length ? <details className="team-plan-history"><summary>{t.latest} ({recent.length})</summary><ul>{recent.map((request) => <li key={request.id}>
+        <strong>{request.title}</strong><span>{request.status === 'approved' ? t.approved : t.rejected}{request.decidedByName ? ` ${t.by} ${request.decidedByName}` : ''}</span>
         {request.reason ? <small>{request.reason}</small> : null}</li>)}</ul></details> : null}
     </>}
   </section>;

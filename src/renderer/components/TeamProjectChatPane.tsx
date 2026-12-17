@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { projectChatText } from './project-chat-language';
 import { requireProjectMember } from '../project-member';
 import { useLayoutEffect, useState } from 'react';
 import { TeamChatChannel } from './TeamChatChannel';
@@ -18,6 +20,7 @@ interface Props {
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
 export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard }: Props) {
+  const t = projectChatText[useUiLanguage()];
   const [access, setAccess] = useState<Access | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -37,7 +40,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
         const project = workspace.projects.find((item) => item.id === projectId);
         requireProjectMember(workspace.member, workspaceId, expectedMemberId);
         const memberId = workspace.member.id;
-        if (!project || !memberId) throw new Error('Das Teamprojekt ist für dieses Mitglied nicht erreichbar.');
+        if (!project || !memberId) throw new Error(t.unavailable);
         const board = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId,
           ...(focusTopic ? { focusCardId: focusTopic.cardId } : {}) });
         if (!current) return;
@@ -67,7 +70,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
         const project = workspace.projects.find(item => item.id === projectId);
         if (!project || workspace.member.revokedAt || workspace.member.id !== memberId) {
           setAccess(null);
-          setError('Das Teamkonto oder der Projektzugriff hat sich geändert. Prüfe den Zugang erneut.');
+          setError(t.accessChanged);
           return;
         }
         const owner = workspace.member.role === 'owner' && !project.archived;
@@ -83,11 +86,11 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
     return () => { current = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [active, loading, workspaceId, projectId, memberId]);
 
-  return <section className="project-chat-team-pane" aria-label="Teamprojektgespräch">
-    {loading && active ? <p role="status">Prüfe Teamzugriff …</p> : null}
+  return <section className="project-chat-team-pane" aria-label={t.teamProjectChat}>
+    {loading && active ? <p role="status">{t.checkAccess}</p> : null}
     {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button"
-      onClick={() => setRetry(value => value + 1)}>Erneut versuchen</button></p> : null}
-    {!loading && !error && !access ? <p>Dieses lokale Projekt ist noch keinem Team-Workspace zugeordnet. Teile es im Team-Bereich, um hier gemeinsam zu schreiben.</p> : null}
+      onClick={() => setRetry(value => value + 1)}>{t.retry}</button></p> : null}
+    {!loading && !error && !access ? <p>{t.localHint}</p> : null}
     {access && <div hidden={!active || loading} className="project-chat-authorized">
       <TeamChatChannel workspaceId={access.workspaceId} projectId={projectId} memberId={access.memberId}
         canPost={access.canPost} canPropose={access.canPropose} canAskManager={access.canAskManager}

@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { previewLabels } from './design-preview-language';
+import { languageLocale } from '../language';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MousePointer2 } from 'lucide-react';
 import type { DesignInspectionState, DesignSelection } from '../../shared/design-inspection';
@@ -39,6 +42,8 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   workspaceId?: string;
   onCreated: () => void | Promise<void>;
 }) {
+  const language = useUiLanguage();
+  const t = previewLabels(language);
   const [url, setUrl] = useState('');
   const [selector, setSelector] = useState('');
   const [state, setState] = useState<DesignInspectionState>(emptyState);
@@ -211,7 +216,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   }
 
   async function openStateRoute(route: DesignStateRoute) {
-    if (busy || a11yBusyId || !active) throw new Error('Warte, bis die Design-Vorschau bereit ist.');
+    if (busy || a11yBusyId || !active) throw new Error(t('wait'));
     setBusy(true); setError(''); setA11yCheck(null); setA11yError(null);
     try {
       const opened = await window.studio.openDesignStateRoute({ projectId, kind: route.kind });
@@ -230,7 +235,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
       viewport.current?.scrollIntoView({ block: 'nearest' });
       await nextFrameOrTimeout();
       const rect = viewport.current?.getBoundingClientRect();
-      if (!rect) throw new Error('Die Vorschau ist nicht sichtbar.');
+      if (!rect) throw new Error(t('invisible'));
       await window.studio.designInspectionSetBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
       setState(await window.studio.designInspectionArm(projectId));
     }
@@ -257,12 +262,12 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   }
 
   const previewActive = active && !wireframeFocus && workspaceMode === 'preview';
-  return <section className={`design-inspection${wireframeFocus ? ' wireframe-focus' : ''}`} aria-label="Design-Arbeitsbereich">
-    {!wireframeFocus ? <nav className="design-workspace-modes" aria-label="Design-Ansicht wählen">
-      <button type="button" aria-pressed={workspaceMode === 'overview'} onClick={() => setWorkspaceMode('overview')}>Übersicht</button>
-      <button type="button" aria-pressed={workspaceMode === 'guide'} onClick={() => { setGuideOpened(true); setWorkspaceMode('guide'); }}>Designagent</button>
-      <button type="button" aria-pressed={workspaceMode === 'draft'} onClick={() => setWorkspaceMode('draft')}>Entwurf</button>
-      <button type="button" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}>Laufende App prüfen{state.ready ? <span aria-label="Vorschau geöffnet" className="design-workspace-preview-indicator" /> : null}</button>
+  return <section className={`design-inspection${wireframeFocus ? ' wireframe-focus' : ''}`} aria-label={t('workspace')}>
+    {!wireframeFocus ? <nav className="design-workspace-modes" aria-label={t('choose')}>
+      <button type="button" aria-pressed={workspaceMode === 'overview'} onClick={() => setWorkspaceMode('overview')}>{t('overview')}</button>
+      <button type="button" aria-pressed={workspaceMode === 'guide'} onClick={() => { setGuideOpened(true); setWorkspaceMode('guide'); }}>{t('agent')}</button>
+      <button type="button" aria-pressed={workspaceMode === 'draft'} onClick={() => setWorkspaceMode('draft')}>{t('draft')}</button>
+      <button type="button" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}>{t('inspect')}{state.ready ? <span aria-label={t('opened')} className="design-workspace-preview-indicator" /> : null}</button>
     </nav> : null}
     {guideOpened && <div hidden={workspaceMode !== 'guide'}><DesignGuidePanel key={projectId} projectId={projectId}
       registerLeaveGuard={registerLeaveGuard} onOpenAgents={onOpenAgents} /></div>}
@@ -294,46 +299,46 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     </div>
     <div className="design-workspace-draft" hidden={workspaceMode !== 'draft'}><TaskWireframeEditor key={`${projectId}:${openedCardId ?? 'last'}:${editorOpenRevision}`} projectId={projectId} cards={cards} startCardId={openedCardId} referenceCapture={referenceCapture} focusMode={wireframeFocus} focusPending={focusPending} canEnterFocus={active && !busy && !state.armed} onFocusModeChange={(next) => void changeWireframeFocus(next)} /></div>
     <div className="design-inspection-tools" hidden={!previewActive}>
-    <div className="design-inspection-intro"><div><h2>Design-Inspektion</h2><p>Öffne eine laufende lokale Vorschau. Wähle anschließend genau ein Element; Branchloom speichert dessen begrenzte CSS-Belege nur in diesem Projekt.</p></div></div>
+    <div className="design-inspection-intro"><div><h2>{t('inspection')}</h2><p>{t('inspectionHint')}</p></div></div>
     <form className="design-inspection-toolbar" onSubmit={(event) => void start(event)}>
-      <label>Lokale Vorschau-URL<input type="url" required maxLength={2048} value={url} onChange={(event) => setUrl(event.target.value)} placeholder="http://127.0.0.1:5173/" /></label>
-      <button className="secondary-button" type="submit" disabled={busy || !url.trim()}>{busy ? 'Öffne…' : 'Vorschau öffnen'}</button>
-      <button className="primary-button" type="button" disabled={!state.ready || busy || state.armed || !active || Boolean(state.elementPreview)} onClick={() => void arm()}><MousePointer2 size={15} aria-hidden="true" />{state.armed ? 'Element anklicken…' : 'Element auswählen'}</button>
+      <label>{t('url')}<input type="url" required maxLength={2048} value={url} onChange={(event) => setUrl(event.target.value)} placeholder="http://127.0.0.1:5173/" /></label>
+      <button className="secondary-button" type="submit" disabled={busy || !url.trim()}>{busy ? t('opening') : t('open')}</button>
+      <button className="primary-button" type="button" disabled={!state.ready || busy || state.armed || !active || Boolean(state.elementPreview)} onClick={() => void arm()}><MousePointer2 size={15} aria-hidden="true" />{state.armed ? t('click') : t('select')}</button>
     </form>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
-    <p className="design-inspection-state" role="status">{state.armed ? 'Auswahl aktiv: Klicke ein Element in der Vorschau. Der Seitenklick wird abgefangen.' : state.ready ? `Vorschau geladen: ${state.sourceUrl}` : 'Noch keine Vorschau geöffnet.'}</p>
+    <p className="design-inspection-state" role="status">{state.armed ? t('selectHint') : state.ready ? t('loaded', state.sourceUrl) : t('noPreview')}</p>
     <DesignStateRoutes key={projectId} projectId={projectId} active={previewActive} previewBusy={busy || Boolean(a11yBusyId)} themePreviewActive={Boolean(state.themePreview || state.elementPreview)} onOpen={openStateRoute} />
-    <details className="design-inspection-selector"><summary>Mit Tastatur oder CSS-Selektor auswählen</summary><form onSubmit={(event) => void selectBySelector(event)}><label>CSS-Selektor<input value={selector} maxLength={320} disabled={!state.ready || busy} onChange={(event) => setSelector(event.target.value)} placeholder="#header oder main button" /></label><button className="secondary-button" type="submit" disabled={!state.ready || busy || !selector.trim()}>Element prüfen</button></form></details>
+    <details className="design-inspection-selector"><summary>{t('keyboard')}</summary><form onSubmit={(event) => void selectBySelector(event)}><label>{t('selector')}<input value={selector} maxLength={320} disabled={!state.ready || busy} onChange={(event) => setSelector(event.target.value)} placeholder={t('selectorHint')} /></label><button className="secondary-button" type="submit" disabled={!state.ready || busy || !selector.trim()}>{t('inspectElement')}</button></form></details>
     <div className="design-inspection-live-layout">
-      <div className="design-inspection-viewport" ref={viewport} aria-label="Lokale Design-Vorschau">{!state.ready ? <p>Die laufende Seite erscheint hier nach „Vorschau öffnen“.</p> : null}</div>
+      <div className="design-inspection-viewport" ref={viewport} aria-label={t('localDesign')}>{!state.ready ? <p>{t('liveHint')}</p> : null}</div>
       <DesignElementStyleEditor projectId={projectId} selections={selections} state={state} onPreviewState={(next) => { setState(next); setA11yCheck(null); }} onPrepare={(selectionId, description) => { setStyleRequest({ selectionId, description }); setVoiceSelectionId(selectionId); }} />
     </div>
     <DesignViewportCanvas projectId={projectId} ready={state.ready && previewActive} themePreviewActive={Boolean(state.themePreview || state.elementPreview)} revision={previewRevision} />
-    <div className="design-inspection-evidence"><h3>Ausgewählte Elemente</h3>
-      {selections.length === 0 ? <p>Für dieses Projekt ist noch kein Element gespeichert.</p> : <ol>{selections.map((item) => <li key={item.id}>
-        <div className="design-inspection-item-head"><strong><code>{item.selector}</code></strong><time dateTime={item.capturedAt}>{new Date(item.capturedAt).toLocaleString('de-DE')}</time></div>
-        <p><span>Tag: <code>{item.tag}</code></span><span>Quelle: {item.sourceUrl}</span>{item.text ? <span>Text: {item.text}</span> : null}</p>
+    <div className="design-inspection-evidence"><h3>{t('elements')}</h3>
+      {selections.length === 0 ? <p>{t('noElements')}</p> : <ol>{selections.map((item) => <li key={item.id}>
+        <div className="design-inspection-item-head"><strong><code>{item.selector}</code></strong><time dateTime={item.capturedAt}>{new Date(item.capturedAt).toLocaleString(languageLocale(language))}</time></div>
+        <p><span>{t('tag')} <code>{item.tag}</code></span><span>{t('source')} {item.sourceUrl}</span>{item.text ? <span>{t('text')} {item.text}</span> : null}</p>
         <dl>{Object.entries(item.styles).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
         <div className="design-a11y-check">
-          <button type="button" className="secondary-button" disabled={!active || !state.ready || busy || Boolean(a11yBusyId)} onClick={() => void checkA11y(item)}>{a11yBusyId === item.id ? 'Prüfe…' : 'Kontrast und Zielgröße prüfen'}</button>
+          <button type="button" className="secondary-button" disabled={!active || !state.ready || busy || Boolean(a11yBusyId)} onClick={() => void checkA11y(item)}>{a11yBusyId === item.id ? t('checking') : t('check')}</button>
           {a11yError?.id === item.id ? <p className="inline-error" role="alert">{a11yError.message}</p> : null}
           {a11yCheck?.selectionId === item.id ? <div className="design-a11y-result" role="status">
-            <p>Aktuelle lokale Vorschau · <time dateTime={a11yCheck.checkedAt}>{new Date(a11yCheck.checkedAt).toLocaleString('de-DE')}</time></p>
+            <p>{t('current')} <time dateTime={a11yCheck.checkedAt}>{new Date(a11yCheck.checkedAt).toLocaleString(languageLocale(language))}</time></p>
             <dl>
-              <div><dt>Textkontrast</dt><dd>{a11yCheck.contrast.ratio === null ? a11yCheck.contrast.reason : `${(Math.floor(a11yCheck.contrast.ratio * 1000) / 1000).toFixed(3)}:1 · ${a11yCheck.contrast.belowBodyTextReference ? 'unter' : 'ab'} 4,5:1 Referenz für normalen Text`}</dd></div>
-              <div><dt>Interaktives Ziel</dt><dd>{!a11yCheck.target.interactive ? 'Kein erkanntes interaktives Element.' : a11yCheck.target.width === null || a11yCheck.target.height === null ? 'Größe nicht messbar.' : `${a11yCheck.target.width} × ${a11yCheck.target.height} CSS-px · ${a11yCheck.target.belowSizeReference ? 'unter' : 'ab'} 24 × 24 px Referenz`}</dd></div>
+              <div><dt>{t('contrast')}</dt><dd>{a11yCheck.contrast.ratio === null ? a11yCheck.contrast.reason : t('contrastValue', (Math.floor(a11yCheck.contrast.ratio * 1000) / 1000).toFixed(3), t(a11yCheck.contrast.belowBodyTextReference ? 'below' : 'above'))}</dd></div>
+              <div><dt>{t('target')}</dt><dd>{!a11yCheck.target.interactive ? t('noTarget') : a11yCheck.target.width === null || a11yCheck.target.height === null ? t('noSize') : t('sizeValue', a11yCheck.target.width, a11yCheck.target.height, t(a11yCheck.target.belowSizeReference ? 'below' : 'above'))}</dd></div>
             </dl>
-            <p className="design-a11y-limit">Einzelmessung mit vereinfachten Grenzwerten; kein vollständiger Barrierefreiheitstest.</p>
+            <p className="design-a11y-limit">{t('limit')}</p>
           </div> : null}
         </div>
-        {item.tokens.length ? <details><summary>{item.tokens.length} CSS-Variablen am Element</summary><dl>{item.tokens.map((token) => <div key={token.name}><dt>{token.name}</dt><dd>{token.value}</dd></div>)}</dl></details> : <small>Keine berechneten CSS-Variablen erfasst.</small>}
-        <div className="design-voice-entry"><button type="button" className="secondary-button" disabled={!active || busy || Boolean(a11yBusyId)} aria-expanded={voiceSelectionId === item.id} onClick={() => { setStyleRequest(null); setVoiceSelectionId((current) => current === item.id ? null : item.id); }}>{voiceSelectionId === item.id ? 'Wunsch schließen' : 'Wunsch als Karte vorbereiten'}</button></div>
+        {item.tokens.length ? <details><summary>{item.tokens.length} {t('css')}</summary><dl>{item.tokens.map((token) => <div key={token.name}><dt>{token.name}</dt><dd>{token.value}</dd></div>)}</dl></details> : <small>{t('noCss')}</small>}
+        <div className="design-voice-entry"><button type="button" className="secondary-button" disabled={!active || busy || Boolean(a11yBusyId)} aria-expanded={voiceSelectionId === item.id} onClick={() => { setStyleRequest(null); setVoiceSelectionId((current) => current === item.id ? null : item.id); }}>{voiceSelectionId === item.id ? t('closeRequest') : t('request')}</button></div>
         {active && voiceSelectionId === item.id ? <DesignVoiceTask key={item.id + (styleRequest?.selectionId === item.id ? styleRequest.description : '')} projectId={projectId} selection={item} prefillDescription={styleRequest?.selectionId === item.id ? styleRequest.description : ''} columns={columns} queueState={queueState} onOpenCard={onOpenCard} onCreated={onCreated} onCancel={() => { setVoiceSelectionId(null); setStyleRequest(null); }} /> : null}
       </li>)}</ol>}
     </div>
     <ComponentCatalogPanel projectId={projectId} />
     <ThemeTokensPanel projectId={projectId} previewState={active ? state : emptyState} onPreviewState={(next) => { setState(next); setA11yCheck(null); setA11yError(null); }} />
-    <p className="design-inspection-limit">Die Auswahl und die freiwillige Einzelprüfung lesen berechnete Werte aus einer lokalen Seite. Sie ändern keine Projektdateien und starten keinen Agenten. Die Seite führt beim Laden weiterhin eigenes JavaScript aus.</p>
+    <p className="design-inspection-limit">{t('privacy')}</p>
     </div>
   </section>;
 }

@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
 import type { CodexWorkflowAccessMode } from '../../shared/project-agent-rights';
+import type { LanguagePreference } from '../language';
+import { projectSettingsCopy } from './project-settings-language';
 import './project-agent-rights.css';
 
 const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
-export function ProjectAgentRights({ projectId }: { projectId: string }) {
+export function ProjectAgentRights({ projectId, language = 'de' }: { projectId: string; language?: LanguagePreference }) {
+  const t = projectSettingsCopy[language];
   const [savedMode, setSavedMode] = useState<CodexWorkflowAccessMode>('workspace');
   const [mode, setMode] = useState<CodexWorkflowAccessMode>('workspace');
   const [acknowledged, setAcknowledged] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<'' | 'fullSaved' | 'modeSaved'>('');
 
   useEffect(() => {
     let active = true;
@@ -32,25 +35,23 @@ export function ProjectAgentRights({ projectId }: { projectId: string }) {
       setSavedMode(saved.mode);
       setMode(saved.mode);
       setAcknowledged(false);
-      setNotice(saved.mode === 'full'
-        ? 'Voller Codex-Zugriff ist für neu gestartete Workflow-Schritte dieses Projekts gespeichert.'
-        : 'Codex-Workflow-Schritte verwenden wieder die automatische Prüfung im Projektmodus.');
+      setNotice(saved.mode === 'full' ? 'fullSaved' : 'modeSaved');
     } catch (reason) { setError(messageOf(reason)); }
     finally { setSaving(false); }
   }
 
-  return <section className="project-agent-rights" aria-label="Codex-Rechte für Workflow-Schritte">
-    <header><div><h3>Codex-Rechte für Workflow-Schritte</h3><p>Gilt für neu gestartete Codex-Schritte in Workflows und der Projekt-Queue. Andere Agenten behalten ihre eigenen CLI-Einstellungen.</p></div><span>{mode === savedMode ? savedMode === 'full' ? 'Voller Zugriff' : 'Projektmodus' : 'Ungespeichert'}</span></header>
+  return <section className="project-agent-rights" aria-label={t.codexRights}>
+    <header><div><h3>{t.codexRights}</h3><p>{t.codexHint}</p></div><span>{mode === savedMode ? savedMode === 'full' ? t.fullAccess : t.projectMode : t.unsaved}</span></header>
     <form onSubmit={(event) => void save(event)}>
-      <label className="project-agent-rights-choice"><input type="radio" name={`codex-access-${projectId}`} checked={mode === 'workspace'} disabled={loading || saving} onChange={() => { setMode('workspace'); setAcknowledged(false); }} /><span><strong>Projektmodus</strong><small>Codex prüft Aktionen automatisch in seiner Workspace-Sandbox.</small></span></label>
-      <label className="project-agent-rights-choice"><input type="radio" name={`codex-access-${projectId}`} checked={mode === 'full'} disabled={loading || saving} onChange={() => { setMode('full'); setAcknowledged(false); }} /><span><strong>Voller CLI-Zugriff</strong><small>Codex startet ohne Sandbox und ohne Bestätigungsdialoge.</small></span></label>
+      <label className="project-agent-rights-choice"><input type="radio" name={`codex-access-${projectId}`} checked={mode === 'workspace'} disabled={loading || saving} onChange={() => { setMode('workspace'); setAcknowledged(false); }} /><span><strong>{t.projectMode}</strong><small>{t.projectModeHint}</small></span></label>
+      <label className="project-agent-rights-choice"><input type="radio" name={`codex-access-${projectId}`} checked={mode === 'full'} disabled={loading || saving} onChange={() => { setMode('full'); setAcknowledged(false); }} /><span><strong>{t.fullCli}</strong><small>{t.fullCliHint}</small></span></label>
       {mode === 'full' ? <div className="project-agent-rights-warning">
-        <p>Der Codex-Prozess läuft mit deinen Benutzerrechten. Er kann auch außerhalb des Projektordners Dateien, Netzwerkdienste und angemeldete Konten erreichen. Ein Git-Worktree begrenzt diesen Zugriff nicht.</p>
-        {savedMode !== 'full' ? <label><input type="checkbox" checked={acknowledged} disabled={loading || saving} onChange={(event) => setAcknowledged(event.currentTarget.checked)} /><span>Ich möchte diesen Zugriff für neu gestartete Codex-Workflow-Schritte dieses Projekts aktivieren.</span></label> : null}
+        <p>{t.fullWarning}</p>
+        {savedMode !== 'full' ? <label><input type="checkbox" checked={acknowledged} disabled={loading || saving} onChange={(event) => setAcknowledged(event.currentTarget.checked)} /><span>{t.acknowledge}</span></label> : null}
       </div> : null}
-      <div className="project-agent-rights-actions"><button type="submit" className="secondary-button" disabled={loading || saving || mode === savedMode || (mode === 'full' && !acknowledged)}>{saving ? 'Speichere…' : 'Rechte speichern'}</button><small>Eine laufende Queue muss zum Ändern pausiert sein.</small></div>
+      <div className="project-agent-rights-actions"><button type="submit" className="secondary-button" disabled={loading || saving || mode === savedMode || (mode === 'full' && !acknowledged)}>{saving ? t.saving : t.saveRights}</button><small>{t.pauseQueue}</small></div>
     </form>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
-    {notice ? <p className="inline-note" role="status">{notice}</p> : null}
+    {notice ? <p className="inline-note" role="status">{t[notice]}</p> : null}
   </section>;
 }

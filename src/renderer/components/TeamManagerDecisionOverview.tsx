@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { decisionCopy } from './decision-language';
+import { languageLocale } from '../language';
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import { teamManagerDecisionItems, type TeamManagerDecisionItem } from '../team-manager-decisions';
@@ -13,6 +16,9 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
   workspaceId: string; projectId: string; onOpenNode: (nodeId: string) => void;
   onOpenCard: (cardId: string, requestId: string) => boolean;
 }) {
+  const language = useUiLanguage();
+  const t = decisionCopy[language];
+  const locale = languageLocale(language);
   const [items, setItems] = useState<TeamManagerDecisionItem[]>([]);
   const [expanded, setExpanded] = useState(false);
   const [limited, setLimited] = useState(false);
@@ -95,7 +101,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
     let request = ++requestReadSequence.current;
     sourceReadSequence.current += 1;
     setSourceReview(null);
-    setNotice('Prüfe den aktuellen Antrag …');
+    setNotice(t.current);
     const current = () => sequence.current === generation && requestReadSequence.current === request && !document.hidden;
     try {
       const workspace = await window.studio.teamWorkspace(workspaceId);
@@ -123,11 +129,11 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       request = ++requestReadSequence.current;
       if (!pending) {
         setItems((previous) => previous.filter((entry) => entry.kind !== item.kind || entry.id !== item.id));
-        setNotice('Der Antrag ist nicht mehr offen oder nicht mehr in der aktuellen Koordinatorliste. Lade die Entscheidungen erneut.');
+        setNotice(t.gone);
         return;
       }
       if (item.kind === 'card') {
-        setNotice(onOpenCard(item.cardId, item.id) ? '' : 'Die Karte ist nicht im geladenen Board-Ausschnitt. Aktualisiere das Teamprojekt.');
+        setNotice(onOpenCard(item.cardId, item.id) ? '' : t.missingCard);
         return;
       }
       if (destination === 'source') {
@@ -142,7 +148,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
         target.focus({ preventScroll: true });
         target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
       }
-      else setNotice('Der Antrag ist nicht mehr in der geladenen Prüfungsliste. Aktualisiere das Teamprojekt.');
+      else setNotice(t.missingReview);
     } catch (reason) {
       if (!current()) return;
       requestReadSequence.current += 1;
@@ -173,58 +179,58 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       requestRead = ++requestReadSequence.current;
       if (!pending.items.some((entry) => entry.requestId === item.id && entry.cardId === item.cardId)) {
         setItems((previous) => previous.filter((entry) => entry.kind !== 'card' || entry.id !== item.id));
-        setNotice('Der Antrag ist nicht mehr offen oder nicht mehr in der aktuellen Koordinatorliste. Lade die Entscheidungen erneut.');
+        setNotice(t.gone);
         return;
       }
       if (source.requestId !== item.id || !source.available)
-        throw new Error('Die verknüpfte Nachricht ist nicht mehr verfügbar.');
+        throw new Error(t.missingMessage);
       setSourceReview({ ...source, cardId: item.cardId });
     } catch (reason) {
       if (current()) {
         if (messageOf(reason) === RIGHTS_ERROR) {
           setItems([]); setLimited(false); setObservedAt(''); setError(messageOf(reason));
-        } else setNotice(`Quelle nicht abrufbar: ${messageOf(reason)}`);
+        } else setNotice(`${t.sourceError}: ${messageOf(reason)}`);
       }
     }
   };
-  return <section className="team-manager-decisions" aria-label="Meine Teamentscheidungen">
-    <header><h3>Offene Anträge</h3>
-      {observedAt ? <time dateTime={observedAt}>Stand {new Date(observedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</time> : null}
+  return <section className="team-manager-decisions" aria-label={t.myDecisions}>
+    <header><h3>{t.pending}</h3>
+      {observedAt ? <time dateTime={observedAt}>{t.asOf} {new Date(observedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</time> : null}
     </header>
-    {loading ? <p role="status">Entscheidungen werden geladen …</p> : error ?
-      <p className="inline-error" role="alert">Entscheidungen nicht erreichbar: {error}</p> :
+    {loading ? <p role="status">{t.loadingDecisions}</p> : error ?
+      <p className="inline-error" role="alert">{t.unavailable}: {error}</p> :
       items.length ? <><ol>{items.slice(0, expanded ? items.length : MAX_VISIBLE).map((item) => <li key={`${item.kind}:${item.id}`}>
         <div>
-          <small>{item.kind === 'card' ? 'Kartenplanung' : item.kind === 'task' ? 'Whiteboard-Box' : 'Verknüpfte Aufgaben'} · {item.requesterName}
-            {' · '}<time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+          <small>{item.kind === 'card' ? t.cardPlanning : item.kind === 'task' ? t.box : t.linkedTasks} · {item.requesterName}
+            {' · '}<time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>
           </small>
           <strong>{item.title}</strong>
-          <span>{item.kind === 'card' ? item.hasSource ? 'Vorschlag mit Gesprächsquelle' : 'Änderung der Kartenplanung'
-            : item.kind === 'task' ? 'Aufgabe ins Board übernehmen' : 'Zwei Aufgaben im Board verbinden'}</span>
+          <span>{item.kind === 'card' ? item.hasSource ? t.withSource : t.cardChange
+            : item.kind === 'task' ? t.addTask : t.connect}</span>
         </div>
-        <div className="team-manager-decision-actions"><button type="button" onClick={() => void openRequest(item)}>Antrag prüfen</button>
+        <div className="team-manager-decision-actions"><button type="button" onClick={() => void openRequest(item)}>{t.reviewRequest}</button>
           {item.kind === 'card' ? item.hasSource ? <button type="button"
               aria-expanded={sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId}
               onClick={() => {
                 if (sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId) setSourceReview(null);
                 else void inspectCardSource(item);
-              }}>{sourceReview?.requestId === item.id ? 'Quelle schließen' : 'Quelle prüfen'}</button> : null
-            : <button type="button" onClick={() => void openRequest(item, 'source')}>Quelle öffnen</button>}</div>
+              }}>{sourceReview?.requestId === item.id ? t.closeSource : t.checkSource}</button> : null
+            : <button type="button" onClick={() => void openRequest(item, 'source')}>{t.openSource}</button>}</div>
         {item.kind === 'card' && sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId ? <div className="team-manager-decision-source">
           {sourceReview.message && <>
-            <strong>Gespeicherte Teamnachricht · {sourceReview.message.authorName}</strong>
-            {sourceReview.message.createdAt && <time dateTime={sourceReview.message.createdAt}>{new Date(sourceReview.message.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>}
+            <strong>{t.savedMessage} · {sourceReview.message.authorName}</strong>
+            {sourceReview.message.createdAt && <time dateTime={sourceReview.message.createdAt}>{new Date(sourceReview.message.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>}
             <p>{sourceReview.message.body}</p>
           </>}
           {sourceReview.managerReply ? <><strong>Manager-Antwort · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
-            <time dateTime={sourceReview.managerReply.createdAt}>{new Date(sourceReview.managerReply.createdAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+            <time dateTime={sourceReview.managerReply.createdAt}>{new Date(sourceReview.managerReply.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>
             <p className="team-decision-question">{sourceReview.managerReply.question}</p><p>{sourceReview.managerReply.body}</p></> : null}</div> : null}
       </li>)}</ol>
         {items.length > MAX_VISIBLE && <button className="text-button" type="button" aria-expanded={expanded}
-          onClick={() => setExpanded(value => !value)}>{expanded ? 'Weniger anzeigen' : `Weitere Anträge (${items.length - MAX_VISIBLE})`}</button>}
-        {limited ? <p>Die Liste ist begrenzt. Weitere Anträge können fehlen.</p> : null}
-      </> : <p>{limited ? 'Keine offenen Anträge in diesem Ausschnitt. Die Liste ist begrenzt.'
-        : 'Keine offenen Anträge im Projekt.'}</p>}
+          onClick={() => setExpanded(value => !value)}>{expanded ? t.less : `${t.moreRequests} (${items.length - MAX_VISIBLE})`}</button>}
+        {limited ? <p>{t.limited}</p> : null}
+      </> : <p>{limited ? t.noLimited
+        : t.noProject}</p>}
     {notice ? <p role="status">{notice}</p> : null}
   </section>;
 }

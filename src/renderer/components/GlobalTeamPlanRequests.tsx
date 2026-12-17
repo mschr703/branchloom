@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { decisionCopy } from './decision-language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import type { TeamPlanBundleRequest, TeamPlanRequest } from '../../shared/team-whiteboard';
@@ -90,6 +92,7 @@ async function loadTeamRequests(deadlineMs: number): Promise<{ result: Result | 
 export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000, maxDrainWaitMs = 16_000 }: { query: string;
   onOpen: (target: { workspaceId: string; projectId: string; requestId: string }) => void;
   scanDeadlineMs?: number; maxDrainWaitMs?: number }) {
+  const t = decisionCopy[useUiLanguage()];
   const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -115,7 +118,7 @@ export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000,
       drained = loaded.drained;
       if (generation.current === current) { setResult(loaded.result); setLoading(false); }
     } catch {
-      if (generation.current === current) setError('Team-Verbindungen konnten nicht geprüft werden.');
+      if (generation.current === current) setError(t.failedTeam);
     } finally {
       // Real coordinator reads have a 15-second timeout. This second bound also keeps
       // a defective IPC promise from holding the refresh gate forever.
@@ -145,21 +148,21 @@ export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000,
   const normalized = query.trim().toLocaleLowerCase();
   const rows = result?.rows.filter((row) => `${row.projectName} ${row.workspaceId} ${row.kind === 'single' ? `${row.request.title} ${row.request.description}` : `${row.request.preview.source.title} ${row.request.preview.target.title}`} ${row.request.requesterName}`
     .toLocaleLowerCase().includes(normalized)) ?? [];
-  return <section className="global-team-requests" aria-label="Offene Team-Planungsanträge">
-    <div className="global-team-requests-head"><div><h3>Team-Planungsanträge{result ? ` · ${result.rows.length} angezeigt` : ''}</h3>
-      <p>Offene Anträge aus verbundenen Team-Projekten mit Admin-Zugriff.</p></div>
-      <button type="button" className="decision-subaction" disabled={loading} onClick={() => void refresh(true)} aria-label="Team-Anträge aktualisieren"><RefreshCw size={15} aria-hidden="true" /> Aktualisieren</button></div>
-    {loading ? <p className="section-copy" role="status">Team-Anträge werden geprüft…</p> : null}
+  return <section className="global-team-requests" aria-label={t.teamOpen}>
+    <div className="global-team-requests-head"><div><h3>{t.teamPlans}{result ? ` · ${result.rows.length} ${t.displayed}` : ''}</h3>
+      <p>{t.teamIntro}</p></div>
+      <button type="button" className="decision-subaction" disabled={loading} onClick={() => void refresh(true)} aria-label={t.reloadTeam}><RefreshCw size={15} aria-hidden="true" /> {t.refresh}</button></div>
+    {loading ? <p className="section-copy" role="status">{t.checking}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {result && (result.workspaceOmissions > 0 || result.projectOmissions > 0 || result.rowLimit || result.timedOut) ?
-      <p className="inline-note" role="status">Die Übersicht ist unvollständig{result.timedOut ? ' (Zeitlimit erreicht)' : ''}: {result.workspaceOmissions} Workspaces und {result.projectOmissions} Projekte konnten nicht vollständig geprüft werden oder lagen außerhalb des Limits{result.rowLimit ? '; weitere Anträge sind vorhanden' : ''}. Im Team-Bereich kannst du einzelne Projekte prüfen.</p> : null}
-    {result && rows.length === 0 ? <p className="section-copy">{normalized ? 'Keine Team-Anträge passen zur Suche.' : 'Keine offenen Team-Anträge in den geprüften Projekten.'}</p> : null}
+      <p className="inline-note" role="status">{t.partial}{result.timedOut ? t.timeout : ''}: {t.omissions.replace('{workspaces}', String(result.workspaceOmissions)).replace('{projects}', String(result.projectOmissions))}{result.rowLimit ? t.rowLimit : ''}{t.teamCheck}</p> : null}
+    {result && rows.length === 0 ? <p className="section-copy">{normalized ? t.noneTeam : t.noneOpen}</p> : null}
     {rows.length ? <ol className="global-team-request-rows">{rows.map((row) =>
       <li key={`${row.workspaceId}:${row.projectId}:${row.kind}:${row.request.id}`}>
-        <div><span className="decision-meta">{row.projectName} · Workspace {row.workspaceId.slice(0, 8)} · {row.request.requesterName}</span>
-          {row.kind === 'single' ? <><strong>{row.request.title}</strong><small>Gespeicherte Whiteboard-Box · Revision {row.request.sourceRevision}</small></> :
-            <><strong>{row.request.preview.source.title} → {row.request.preview.target.title}</strong><small>Zwei Boxen · Revisionen {row.request.preview.source.revision} und {row.request.preview.target.revision}</small></>}</div>
-        <button type="button" className="secondary-button" disabled={loading} onClick={() => onOpen({ workspaceId: row.workspaceId, projectId: row.projectId, requestId: row.request.id })}>Antrag prüfen <ArrowRight size={15} aria-hidden="true" /></button>
+        <div><span className="decision-meta">{row.projectName} · {t.workspace} {row.workspaceId.slice(0, 8)} · {row.request.requesterName}</span>
+          {row.kind === 'single' ? <><strong>{row.request.title}</strong><small>{t.savedBox} {row.request.sourceRevision}</small></> :
+            <><strong>{row.request.preview.source.title} → {row.request.preview.target.title}</strong><small>{t.boxes} {row.request.preview.source.revision} {t.and} {row.request.preview.target.revision}</small></>}</div>
+        <button type="button" className="secondary-button" disabled={loading} onClick={() => onOpen({ workspaceId: row.workspaceId, projectId: row.projectId, requestId: row.request.id })}>{t.reviewRequest} <ArrowRight size={15} aria-hidden="true" /></button>
       </li>)}</ol> : null}
   </section>;
 }

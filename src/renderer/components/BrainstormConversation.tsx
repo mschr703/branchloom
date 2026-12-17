@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ModelAnswerText } from './ModelAnswerText';
 import { BRAINSTORM_HISTORY, BRAINSTORM_LIMIT, FEATURE_BODY, FEATURE_TITLE,
@@ -26,6 +28,7 @@ function transcript(rounds: Exchange[], question: string): DraftTurn[] {
 }
 
 export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, save: Save) {
+  const t = ideasCopy[useUiLanguage()];
   const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.note?.id, scope.note?.updatedAt]);
   const [, repaint] = useState(0);
   const [failure, setFailure] = useState<{ key: string; message: string }>();
@@ -78,10 +81,10 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
   }
   return { ...current, ask, accept, changeFeature, team: Boolean(scope.team),
     error: failure?.key === key ? failure.message : '',
-    reset: () => { if (window.confirm('Privates Gespräch und ungespeicherte Vorschläge verwerfen?')) { invalidate(); update(blank()); setFailure(undefined); } },
+    reset: () => { if (window.confirm(t.discardChat)) { invalidate(); update(blank()); setFailure(undefined); } },
     include: (includeProject: boolean) => {
       if (!includeProject && current.rounds.length &&
-        !window.confirm('Damit Projektdaten im Verlauf nicht erneut mitgesendet werden, beginnt ein neues Gespräch. Bisherige Vorschläge verwerfen?')) return;
+        !window.confirm(t.reset)) return;
       invalidate();
       update({ includeProject, rounds: includeProject ? current.rounds : [] });
     } };
@@ -90,6 +93,7 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
 export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave = true }: {
   chat: ReturnType<typeof useBrainstorm>; busy: boolean; noteTitle?: string; onOpen?: (id: string) => void; canSave?: boolean;
 }) {
+  const t = ideasCopy[useUiLanguage()];
   const log = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string>();
   useEffect(() => {
@@ -97,48 +101,47 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
     if (node) node.scrollTop = node.lastElementChild instanceof HTMLElement ? node.lastElementChild.offsetTop : node.scrollHeight;
   }, [chat.rounds.length, chat.rounds.at(-1)?.question]);
   return <div className="brainstorm">
-    {noteTitle && <p className="brainstorm-note">Mit Notiz „{noteTitle}“ · bis 2.000 Zeichen</p>}
+    {noteTitle && <p className="brainstorm-note">{t.withNote.replace('{title}', () => noteTitle)}</p>}
     {chat.rounds.length === 0
-      ? <p>{chat.team ? 'Besprich deine Ideen privat mit deinem lokalen Agenten.' : 'Frag direkt nach neuen Funktionen. Du kannst auch eine Notiz auswählen oder hierher ziehen.'}</p>
+      ? <p>{chat.team ? t.teamHint : t.localHint}</p>
       : <>
-        <div ref={log} className="brainstorm-log" role="log" tabIndex={0} aria-label="Privates Ideengespräch">
+        <div ref={log} className="brainstorm-log" role="log" tabIndex={0} aria-label={t.private}>
           {chat.rounds.map((round, index) => <article key={index}>
-            <strong>Du</strong><p>{round.question}</p>
+            <strong>{t.you}</strong><p>{round.question}</p>
             <strong>Codex</strong><p><ModelAnswerText text={round.reply} /></p>
             {round.features.map((feature, number) => <div key={feature.id} className="brainstorm-feature">
               {editing === feature.id && !feature.savedId ? <>
-                <label>Titel<input maxLength={FEATURE_TITLE} value={feature.title} disabled={busy}
+                <label>{t.title}<input maxLength={FEATURE_TITLE} value={feature.title} disabled={busy}
                   onChange={event => chat.changeFeature({ ...feature, title: event.currentTarget.value })} /></label>
-                <label>Wunsch und Abnahme<textarea rows={4} maxLength={FEATURE_BODY} value={feature.body} disabled={busy}
+                <label>{t.criteria}<textarea rows={4} maxLength={FEATURE_BODY} value={feature.body} disabled={busy}
                   onChange={event => chat.changeFeature({ ...feature, body: event.currentTarget.value })} /></label>
                 <div><button type="button" className="secondary-button" disabled={busy || !feature.title.trim() || !feature.body.trim()}
-                  onClick={() => void chat.accept(feature)}>{chat.team ? 'Im Team-Whiteboard teilen' : 'Als Backlog-Notiz speichern'}</button>
-                  <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(undefined)}>Zurück</button></div>
-                <small>{chat.team ? 'Nur Titel und Text werden als gemeinsamer Entwurf sichtbar.' : 'Die Notiz bleibt offen. Eine Karte legst du separat an.'}</small>
+                  onClick={() => void chat.accept(feature)}>{chat.team ? t.share : t.saveBacklog}</button>
+                  <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(undefined)}>{t.back}</button></div>
+                <small>{chat.team ? t.shareHint : t.saveHint}</small>
               </> : <>
                 <h4>{number + 1}. {feature.title}</h4>
                 <p>{feature.body}</p>
                 {feature.savedId ? <button type="button" className="text-button" disabled={busy || !onOpen}
-                  onClick={() => onOpen?.(feature.savedId!)}>{chat.team ? 'Entwurf im Whiteboard öffnen' : 'Gespeicherte Notiz öffnen'}</button>
-                  : canSave && <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(feature.id)}>Vorschlag prüfen</button>}
+                  onClick={() => onOpen?.(feature.savedId!)}>{chat.team ? t.openDraft : t.openSaved}</button>
+                  : canSave && <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(feature.id)}>{t.review}</button>}
               </>}
             </div>)}
           </article>)}
         </div>
-        <button type="button" className="text-button" disabled={busy} onClick={chat.reset}>Gespräch löschen</button>
+        <button type="button" className="text-button" disabled={busy} onClick={chat.reset}>{t.deleteChat}</button>
       </>}
     <label className="brainstorm-context"><input type="checkbox" checked={chat.includeProject} disabled={busy}
       onChange={event => chat.include(event.currentTarget.checked)} />
-      {chat.team ? 'Teamprojektname und bis zu 20 Kartentitel mitsenden' : 'Projektname, README-Auszug und bis zu 20 Kartentitel mitsenden'}</label>
+      {chat.team ? t.teamContext : t.localContext}</label>
     {chat.error && <p role="alert" className="inline-error">{chat.error}</p>}
   </div>;
 }
 
 export function BrainstormDisclosure({ team = false }: { team?: boolean }) {
+  const t = ideasCopy[useUiLanguage()];
   return <details className="ideas-disclosure">
-    <summary>Welche Daten gehen an Codex?</summary>
-    <p>Deine Frage, bis zu drei vorherige Runden mit Vorschlägen{team ? '' : ' und die ausdrücklich ausgewählte Notiz'}.
-      Mit aktiviertem Projektkontext kommen der Name{team ? '' : ', bis zu 3.000 Zeichen der README'} und bis zu 20 Kartentitel mit jeweils maximal 100 Zeichen hinzu.
-      Die letzten sechs Runden bleiben in diesem Fenster. Nur bestätigte Vorschläge werden übernommen.</p>
+    <summary>{t.disclosure}</summary>
+    <p>{t.questionData}{team ? '' : t.selectedData}{t.contextData}{team ? '' : t.readmeData}{t.retained}</p>
   </details>;
 }

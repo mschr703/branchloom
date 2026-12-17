@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { teamManagerText } from './team-manager-language';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, ChevronDown, X } from 'lucide-react';
@@ -6,10 +8,6 @@ import type { TeamManagerSettings, TeamManagerInitiative } from '../../main/team
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-const initiativeLabels: Record<TeamManagerInitiative, string> = {
-  attentive: 'Aufmerksam', balanced: 'Ausgewogen', quiet: 'Zurückhaltend',
-};
-
 interface SettingsProps {
   workspaceId: string;
   expectedMemberId?: string;
@@ -23,6 +21,11 @@ interface SettingsProps {
 
 export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwner, localOwner = isOwner, profiles, suggestedAgent,
   onSaved, onBusyChange }: SettingsProps) {
+  const language = useUiLanguage();
+  const t = teamManagerText[language];
+  const initiativeLabels: Record<TeamManagerInitiative, string> = {
+    attentive: t.attentive, balanced: t.balanced, quiet: t.quiet,
+  };
   const [saved, setSaved] = useState<TeamManagerSettings | null>(null);
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [agentId, setAgentId] = useState('');
@@ -85,7 +88,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
       setSaved(next); setAgentId(next.agentId ?? ''); setModel(next.model ?? '');
       setEffort(next.effort ?? ''); setInitiative(next.initiative);
       setMemberQuestionsEnabled(next.memberQuestionsEnabled === true);
-      setNotice('Auswahl gespeichert. Der Manager startet dadurch noch nicht.');
+      setNotice(t.savedChoice);
       onSaved?.();
     } catch (reason) { if (generation === viewGeneration.current) setError(messageOf(reason)); }
     finally { if (generation === viewGeneration.current) setBusy(false); onBusyChange?.(false); }
@@ -93,53 +96,54 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
 
   const unavailable = currentSaved?.repliesSupported === false;
   const content = <div className="team-manager-settings-body">
-      {unavailable ? <p>Auf diesem Teamserver ist kein Agent für Antworten eingerichtet. Das Teamgespräch funktioniert weiterhin.</p>
-        : isOwner && !localOwner ? <p>Die Auswahl erfolgt auf dem Gerät, das dieses Team hostet.</p>
-        : <p>Dieses Profil beantwortet Fragen in allen Projekten des Teams. Nur „Manager fragen“ fordert eine Antwort an. „Senden“ schreibt ins Teamgespräch.</p>}
-      {!currentSaved && !error ? <p>Lade Einstellung …</p> : null}
+      {unavailable ? <p>{t.noReplies}</p>
+        : isOwner && !localOwner ? <p>{t.host}</p>
+        : <p>{t.scope}</p>}
+      {!currentSaved && !error ? <p>{t.loadingSettings}</p> : null}
       {currentSaved && canEdit ? <>
         <div className="team-manager-fields">
-          <label>Festes Agentenprofil<select value={agentId} disabled={busy} onChange={(event) => {
+          <label>{t.assigned}<select value={agentId} disabled={busy} onChange={(event) => {
             const id = event.currentTarget.value;
             setAgentId(id); setModel(choices.find((item) => item.id === id)?.model ?? ''); setEffort('');
             if (id !== agentId) setMemberQuestionsEnabled(false);
-          }}><option value="">Kein Agent</option>{agentId && !choices.some((item) => item.id === agentId) ?
-            <option value={agentId} disabled>{currentSaved.agentName ?? 'Nicht verfügbar'} (nicht ausführbar)</option> : null}{choices.map((item) =>
-            <option key={item.id} value={item.id} disabled={item.kind !== 'codex'}>{agentOptionLabel(item)}{item.kind !== 'codex' ? ' · nur Codex ausführbar' : ''}</option>)}</select></label>
-          <label>Modell<input value={model} disabled={!agentId || busy} maxLength={200} onChange={(event) => setModel(event.currentTarget.value)} placeholder="CLI-Standard" /></label>
-          <label>Denkaufwand<select value={effort} disabled={!agentId || busy} onChange={(event) => setEffort(event.currentTarget.value as ColumnEffort | '')}>
-            <option value="">CLI-Standard</option>{(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const).map((value) =>
-              <option key={value} value={value}>{value}</option>)}</select></label>
-          <label>Aufmerksamkeit<select disabled={busy} value={initiative} onChange={(event) => setInitiative(event.currentTarget.value as TeamManagerInitiative)}>
+          }}><option value="">{t.noAgent}</option>{agentId && !choices.some((item) => item.id === agentId) ?
+            <option value={agentId} disabled>{currentSaved.agentName ?? t.missing} {t.notRunnable}</option> : null}{choices.map((item) =>
+            <option key={item.id} value={item.id} disabled={item.kind !== 'codex'}>{agentOptionLabel(item, item.role, language)}{item.kind !== 'codex' ? ' ' + t.codexOnly : ''}</option>)}</select></label>
+          <label>{t.model}<input value={model} disabled={!agentId || busy} maxLength={200} onChange={(event) => setModel(event.currentTarget.value)} placeholder={t.default} /></label>
+          <label>{t.effort}<select value={effort} disabled={!agentId || busy} onChange={(event) => setEffort(event.currentTarget.value as ColumnEffort | '')}>
+            <option value="">{t.default}</option>{(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const).map((value) =>
+              <option key={value} value={value}>{t[value]}</option>)}</select></label>
+          <label>{t.initiative}<select disabled={busy} value={initiative} onChange={(event) => setInitiative(event.currentTarget.value as TeamManagerInitiative)}>
             {Object.entries(initiativeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         </div>
-        {!hasCodex ? <p role="status">Unter „Agenten“ kannst du ein Codex-CLI-Profil anlegen oder aktivieren. Nur aktivierte Codex-Profile können im Team antworten.</p> : null}
+        {!hasCodex ? <p role="status">{t.enableProfile}</p> : null}
         <label className="team-manager-member-questions"><input type="checkbox" checked={memberQuestionsEnabled}
           disabled={!agentId || !executableAgent || busy}
           onChange={(event) => setMemberQuestionsEnabled(event.currentTarget.checked)} />
-          <span><strong>Fragen von Mitgliedern erlauben</strong>
-            <small>Mit Planungsrecht sind höchstens 20 gestartete Versuche je 24 Stunden und Mitglied möglich. Bitte beachte, dass auch fehlgeschlagene Versuche zählen.</small></span></label>
-        <p>Die Codex CLI des Hosts kann lokale Dateien lesen und Modellkosten verursachen. Die Frage und die Antwort sehen alle Projektmitglieder.</p>
-        {!executableAgent ? <p role="status">Dieses Manager-Profil kann nicht starten. Wähle Codex CLI oder deaktiviere den Manager.</p> : null}
-        <button type="button" className="primary-button" disabled={busy || !executableAgent || (!hasCodex && !currentSaved.agentId)} onClick={() => void save()}>{busy ? 'Speichert …' : 'Auswahl speichern'}</button>
-      </> : currentSaved && !unavailable && !isOwner ? <p>{currentSaved.agentId && currentSaved.memberQuestionsEnabled ? 'Mitglieder mit Planungsrecht dürfen den Manager befragen.' : 'Mitgliederfragen sind nicht freigegeben.'} Nur der Team-Owner kann die Auswahl ändern.</p> : null}
+          <span><strong>{t.allowQuestions}</strong>
+            <small>{t.attempts}</small></span></label>
+        <p>{t.hostWarning}</p>
+        {!executableAgent ? <p role="status">{t.cannotRun}</p> : null}
+        <button type="button" className="primary-button" disabled={busy || !executableAgent || (!hasCodex && !currentSaved.agentId)} onClick={() => void save()}>{busy ? t.saving : t.save}</button>
+      </> : currentSaved && !unavailable && !isOwner ? <p>{currentSaved.agentId && currentSaved.memberQuestionsEnabled ? t.allowed : t.notAllowed} {t.ownerOnly}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </div>;
   if (onSaved) return content;
   return <details className="team-manager-settings">
-    <summary><span className="manager-picker-title"><Bot size={17} aria-hidden="true" />Team-Manager</span>
+    <summary><span className="manager-picker-title"><Bot size={17} aria-hidden="true" />{t.teamManager}</span>
       <small>{currentSaved?.agentName ? <><AgentIdentity name={savedProfile?.name ?? currentSaved.agentName}
         kind={savedProfile?.kind ?? currentSaved.agentKind ?? agents.find((item) => item.id === currentSaved.agentId)?.kind} role="management" />
-        {(savedProfile?.enabled ?? currentSaved.agentEnabled) === false && ' · deaktiviert'}</>
-        : error ? 'Auswahl nicht verfügbar' : !currentSaved ? 'Wird geladen…' : 'Noch kein Agent gewählt'}</small>
-      <span className="team-manager-edit">{canEdit ? currentSaved?.agentId ? 'Profil ändern' : 'Profil wählen' : 'Details'}<ChevronDown size={15} aria-hidden="true" /></span>
+        {(savedProfile?.enabled ?? currentSaved.agentEnabled) === false && ' ' + t.disabled}</>
+        : error ? t.noChoice : !currentSaved ? t.loading : t.notSelected}</small>
+      <span className="team-manager-edit">{canEdit ? currentSaved?.agentId ? t.changeProfile : t.choose : t.details}<ChevronDown size={15} aria-hidden="true" /></span>
     </summary>
     {content}
   </details>;
 }
 
 export function TeamManagerDialog({ workspaceId, expectedMemberId, onClose, suggestedAgent }: { workspaceId: string; expectedMemberId?: string; onClose: () => void; suggestedAgent?: AgentPreset }) {
+  const t = teamManagerText[useUiLanguage()];
   const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
@@ -147,10 +151,10 @@ export function TeamManagerDialog({ workspaceId, expectedMemberId, onClose, sugg
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} className="team-manager-dialog" aria-label="Team-Manager festlegen"
+  return <dialog ref={ref} className="team-manager-dialog" aria-label={t.configure}
     onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
-    <header><h2>Team-Manager festlegen</h2>
-      <button type="button" className="icon-button" disabled={busy} aria-label="Schließen" onClick={onClose}><X size={18} /></button>
+    <header><h2>{t.configure}</h2>
+      <button type="button" className="icon-button" disabled={busy} aria-label={t.close} onClick={onClose}><X size={18} /></button>
     </header>
     <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={expectedMemberId} isOwner suggestedAgent={suggestedAgent} onBusyChange={setBusy} onSaved={onClose} />
   </dialog>;

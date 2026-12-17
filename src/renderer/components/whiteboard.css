@@ -194,10 +194,10 @@
 .wb-view .react-flow__node-default.wb-shape-terminator { border-radius: 100px !important; }
 .wb-view .react-flow__node-default.wb-shape-document { border-radius: 8px 8px 44px 13px / 8px 8px 19px 8px !important; }
 .wb-view .react-flow__node-default.wb-shape-document .wb-node-content { padding-bottom: 22px; }
-.wb-view .react-flow__node-default.wb-shape-data { position: relative; border-color: transparent !important; overflow: visible; }
+.wb-view .react-flow__node-default.wb-shape-data { border-color: transparent !important; overflow: visible; }
 .wb-view .react-flow__node-default.wb-shape-data::before { content: ''; position: absolute; inset: 0; clip-path: polygon(10% 0, 100% 0, 90% 100%, 0 100%); background: color-mix(in srgb, var(--wb-node-tone) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--wb-node-tone) 34%, var(--border)); border-radius: 4px; pointer-events: none; }
 .wb-view .react-flow__node-default.wb-shape-data .wb-node-content { position: relative; padding-left: 30px; padding-right: 30px; }
-.wb-view .react-flow__node-default.wb-shape-note { position: relative; border-radius: 3px !important; overflow: visible; }
+.wb-view .react-flow__node-default.wb-shape-note { border-radius: 3px !important; overflow: visible; }
 .wb-view .react-flow__node-default.wb-shape-note::after { content: ''; position: absolute; top: 0; right: 0; width: 20px; height: 20px; background: color-mix(in srgb, var(--wb-node-tone) 35%, var(--surface)); border-left: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .wb-view .react-flow__node-default.wb-shape-text { border-color: transparent !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
 .wb-view .react-flow__node-default.wb-shape-text .wb-node-content { padding: 8px 10px; }

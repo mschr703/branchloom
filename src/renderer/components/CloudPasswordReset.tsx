@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { teamAccessText } from './team-access-language';
+import type { LanguagePreference } from '../language';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useCloudOrigin } from './TeamCloudAccount';
 import './cloud-password-reset.css';
@@ -8,21 +11,24 @@ interface Props {
   onDone: () => void;
   onBack: () => void;
 }
-const failMessage = (reason: unknown) => {
+const failMessage = (reason: unknown, language: LanguagePreference) => {
+  const t = teamAccessText[language];
   const code = String(reason).match(/\bCLOUD_[A-Z]+\b/)?.[0];
   switch (code) {
-    case 'CLOUD_INVALID': return 'Prüfe deinen Benutzernamen und den neuesten unbenutzten Notfallcode.';
-    case 'CLOUD_CONFLICT': return 'Ein anderer Kontovorgang läuft. Versuche es danach erneut.';
-    case 'CLOUD_LIMIT': return 'Zu viele Versuche. Warte vor dem nächsten Versuch eine Minute.';
-    case 'CLOUD_ACTIVE': return 'Beende zuerst deinen laufenden Team-Agenten.';
-    case 'CLOUD_LOCKED': return 'Das Team ist zurzeit nicht aktiv. Wende dich an den Team-Owner.';
-    case 'CLOUD_UPDATE': return 'Dieser Server unterstützt noch keine Notfallcodes.';
-    default: return 'Die Änderung konnte nicht bestätigt werden. Versuche, dich mit dem neuen Passwort anzumelden.';
+    case 'CLOUD_INVALID': return t.invalidRecovery;
+    case 'CLOUD_CONFLICT': return t.accountBusy;
+    case 'CLOUD_LIMIT': return t.tryLater;
+    case 'CLOUD_ACTIVE': return t.stopAgent;
+    case 'CLOUD_LOCKED': return t.teamInactive;
+    case 'CLOUD_UPDATE': return t.recoveryUnavailable;
+    default: return t.resetUnknown;
   }
 };
 
 /** Single-use recovery is never a sign-in. No password, recovery code or login session in React state. */
 export function CloudPasswordReset({ username, onBusy, onDone, onBack }: Props) {
+  const language = useUiLanguage();
+  const t = teamAccessText[language];
   const origin = useCloudOrigin(true);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
@@ -49,17 +55,17 @@ export function CloudPasswordReset({ username, onBusy, onDone, onBack }: Props) 
     const proof = code.current!.value.trim();
     const password = first.current!.value;
     if (!/^[a-zA-Z][a-zA-Z0-9_-]{2,31}$/.test(name)) {
-      setProblem('Prüfe deinen Benutzernamen.'); member.current?.focus(); return;
+      setProblem(t.checkUsername); member.current?.focus(); return;
     }
     if (!/^BLS1\.[a-zA-Z0-9_-]{43}$/.test(proof)) {
-      setProblem('Verwende den vollständigen Notfallcode aus deinem Konto. Ein Einladungscode ist dafür ungeeignet.');
+      setProblem(t.recoveryHint);
       code.current?.focus(); return;
     }
     if (!password.trim() || [...password].length < 15 || [...password].length > 128 || password === proof) {
-      setProblem('Wähle ein eigenes Passwort mit 15 bis 128 Zeichen.'); first.current?.focus(); return;
+      setProblem(t.choosePassword); first.current?.focus(); return;
     }
     if (password !== repeat.current?.value) {
-      setProblem('Die Passwörter stimmen nicht überein.'); repeat.current?.focus(); return;
+      setProblem(t.mismatch); repeat.current?.focus(); return;
     }
     const key = ++generation.current;
     setBusy(true); onBusy(true); setProblem('');
@@ -68,7 +74,7 @@ export function CloudPasswordReset({ username, onBusy, onDone, onBack }: Props) 
       await window.studio.recoverCloudPassword({ username: name, code: proof, newPassword: password });
       if (key === generation.current) onDone();
     } catch (reason) {
-      if (key === generation.current) setProblem(failMessage(reason));
+      if (key === generation.current) setProblem(failMessage(reason, language));
     } finally {
       if (key === generation.current) { setBusy(false); onBusy(false); }
     }
@@ -76,23 +82,23 @@ export function CloudPasswordReset({ username, onBusy, onDone, onBack }: Props) 
 
   return <form className="cloud-password-reset" method="post" noValidate onSubmit={event => void submit(event)}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!busy) onBack(); } }}>
-    <h3>Mit Notfallcode zurücksetzen</h3>
+    <h3>{t.resetByCode}</h3>
     {origin ? <p>{username && <><strong>{username}</strong> · </>}{origin}</p>
-      : <p role="status">{origin === null ? 'Kein Cloud-Server eingerichtet.' : 'Server wird geprüft …'}</p>}
-    <p>Du brauchst den Code, den du unter „Mein Konto“ erstellt hast. Er ist einmal gültig.</p>
-    {!username && <label>Benutzername<input ref={member} name="username" autoComplete="username"
+      : <p role="status">{origin === null ? t.noServer : t.checking}</p>}
+    <p>{t.whereToFind}</p>
+    {!username && <label>{t.username}<input ref={member} name="username" autoComplete="username"
       maxLength={32} spellCheck={false} autoCapitalize="none" disabled={busy} /></label>}
-    <label>Notfallcode<input ref={code} type="password" name="recoveryCode" autoComplete="off"
+    <label>{t.recoveryCode}<input ref={code} type="password" name="recoveryCode" autoComplete="off"
       maxLength={64} spellCheck={false} autoCapitalize="none" disabled={busy} /></label>
-    <label>Neues Passwort<input ref={first} type="password" name="newPassword" autoComplete="new-password" disabled={busy} />
-      <small>15 bis 128 Zeichen</small></label>
-    <label>Neues Passwort wiederholen<input ref={repeat} type="password" name="confirmation" autoComplete="new-password" disabled={busy} /></label>
-    <p>Alle Geräte werden abgemeldet. Laufende Team-Agenten können anhalten.</p>
+    <label>{t.newPassword}<input ref={first} type="password" name="newPassword" autoComplete="new-password" disabled={busy} />
+      <small>{t.passwordLength}</small></label>
+    <label>{t.repeatNew}<input ref={repeat} type="password" name="confirmation" autoComplete="new-password" disabled={busy} /></label>
+    <p>{t.resetWarning}</p>
     {problem && <p role="alert">{problem}</p>}
     <div>
       <button type="submit" className="primary-button" disabled={busy || !origin}>
-        {busy ? 'Wird geändert …' : 'Passwort zurücksetzen'}</button>
-      <button type="button" className="text-button" disabled={busy} onClick={onBack}>Zurück zur Anmeldung</button>
+        {busy ? t.resetting : t.reset}</button>
+      <button type="button" className="text-button" disabled={busy} onClick={onBack}>{t.backLogin}</button>
     </div>
   </form>;
 }

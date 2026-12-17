@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { teamAccountText } from './team-account-language';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 
@@ -11,6 +13,7 @@ interface Props {
 }
 
 export function TeamRecoveryCode({ displayName, busy, issue, onBack }: Props) {
+  const t = teamAccountText[useUiLanguage()];
   const password = useRef<HTMLInputElement>(null);
   const output = useRef<HTMLTextAreaElement>(null);
   const reveal = useRef<HTMLButtonElement>(null);
@@ -82,25 +85,25 @@ export function TeamRecoveryCode({ displayName, busy, issue, onBack }: Props) {
   }
 
   if (!issued) return <form className="team-password-form" onSubmit={event => void submit(event)} method="post">
-    {stage === 'timeout' && <p role="status">Die Anzeige ist beendet. Falls du den Code nicht gesichert hast, erstelle einen neuen.</p>}
-    <p>Mit dem Notfallcode kannst du dein Passwort einmal zurücksetzen. Bewahre ihn offline an einem sicheren Ort auf.</p>
-    <p>Ein neuer Code ersetzt den bisherigen sofort. Auch eine Passwortänderung oder ein erneuter Teambeitritt macht den bisherigen Code ungültig.</p>
+    {stage === 'timeout' && <p role="status">{t.timeout}</p>}
+    <p>{t.codeHint}</p>
+    <p>{t.replaceHint}</p>
     <input type="hidden" name="username" value={displayName} autoComplete="username" />
-    <label>Aktuelles Passwort<input name="currentPassword" type="password" autoComplete="current-password"
+    <label>{t.currentPassword}<input name="currentPassword" type="password" autoComplete="current-password"
       ref={password} maxLength={256} required disabled={busy} /></label>
-    <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Erstellt…' : 'Notfallcode erstellen'}</button>
+    <button className="primary-button" type="submit" disabled={busy}>{busy ? t.creating : t.createCode}</button>
   </form>;
 
   return <section className="team-password-form team-recovery-code">
-    <p role="status">Notfallcode erstellt. Du kannst ihn hier zwei Minuten lang anzeigen. Beim Verlassen dieser Ansicht verschwindet er.</p>
-    <p>Wer deinen Benutzernamen und den Code kennt, kann dein Passwort zurücksetzen. Sichere den Code offline und gib ihn nicht weiter.</p>
-    {stage === 'visible' && <label>Dein Notfallcode<textarea ref={output} readOnly rows={2}
+    <p role="status">{t.codeCreated}</p>
+    <p>{t.codeWarning}</p>
+    {stage === 'visible' && <label>{t.yourCode}<textarea ref={output} readOnly rows={2}
       dir="ltr" spellCheck={false} autoComplete="off" autoCapitalize="none" translate="no" /></label>}
     <button className="secondary-button" ref={reveal} type="button" onClick={() => {
       if (Date.now() >= deadline.current) setStage('timeout');
       else setStage(stage === 'visible' ? 'hidden' : 'visible');
-    }}>{stage === 'visible' ? <><EyeOff size={16} aria-hidden="true" />Code ausblenden</>
-        : <><Eye size={16} aria-hidden="true" />Code anzeigen</>}</button>
-    <button className="primary-button" type="button" onClick={onBack}>Fertig</button>
+    }}>{stage === 'visible' ? <><EyeOff size={16} aria-hidden="true" />{t.hide}</>
+        : <><Eye size={16} aria-hidden="true" />{t.show}</>}</button>
+    <button className="primary-button" type="button" onClick={onBack}>{t.done}</button>
   </section>;
 }

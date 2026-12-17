@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Folder, Pencil, Plus, Search, Trash2, UsersRound } from 'lucide-react';
 import type { Project, ProjectOrganization } from '../../shared/types';
-import type { LanguagePreference } from '../language';
+import { russianCountForm, type LanguagePreference } from '../language';
 import { projectSections } from '../project-organization';
 import type { SharedProjectTarget } from '../use-team-projects';
 import '../project-switcher.css';
@@ -25,15 +25,76 @@ interface Props {
 }
 
 const switcherCopy = {
-  de: { select: 'Projekt auswählen', none: 'Kein Projekt', search: 'Projekte suchen', project: 'Projekt', projects: 'Projekte', done: 'Fertig', organize: 'Organisieren', sort: 'Sortieren', newest: 'Neueste', newGroup: 'Neue Gruppe', createGroup: 'Gruppe erstellen', noMatches: 'Keine passenden Projekte.', noProjects: 'Noch keine Projekte.', ungrouped: 'Ohne Gruppe', groupName: 'Gruppenname', renameGroup: 'Gruppe umbenennen', removeGroup: 'Gruppe entfernen', selectProject: 'auswählen', placeProject: 'einer Gruppe zuordnen' },
-  en: { select: 'Select project', none: 'No project', search: 'Search projects', project: 'project', projects: 'projects', done: 'Done', organize: 'Organize', sort: 'Sort', newest: 'Newest', newGroup: 'New group', createGroup: 'Create group', noMatches: 'No matching projects.', noProjects: 'No projects yet.', ungrouped: 'Ungrouped', groupName: 'Group name', renameGroup: 'Rename group', removeGroup: 'Remove group', selectProject: 'select', placeProject: 'assign to a group' },
-} as const;
-
-const teamCopy = {
-  de: { local: 'Auf diesem Gerät', projects: 'Teamprojekte', shared: 'Freigegeben', loading: 'Teamprojekte werden geladen…',
-    unavailable: (n: number) => n === 1 ? 'Ein Team ist nicht verfügbar.' : `${n} Teams sind nicht verfügbar.` },
-  en: { local: 'On this device', projects: 'Team projects', shared: 'Shared', loading: 'Loading team projects…',
-    unavailable: (n: number) => n === 1 ? 'One team is unavailable.' : `${n} teams are unavailable.` },
+  de: {
+    select: 'Projekt auswählen', none: 'Kein Projekt', search: 'Projekte suchen',
+    count: (n: number) => `${n} ${n === 1 ? 'Projekt' : 'Projekte'}`,
+    done: 'Fertig', organize: 'Organisieren', sort: 'Sortieren', newest: 'Neueste', newGroup: 'Neue Gruppe',
+    createGroup: 'Gruppe erstellen', noMatches: 'Keine passenden Projekte.', noProjects: 'Noch keine Projekte.',
+    ungrouped: 'Ohne Gruppe', groupName: 'Gruppenname', renameGroup: 'Gruppe umbenennen', removeGroup: 'Gruppe entfernen',
+    placeProject: 'einer Gruppe zuordnen', archived: 'Archiv',
+    selectProject: (name: string) => `${name} auswählen`, groupFor: (name: string) => `Gruppe für ${name}`,
+    assign: (name: string) => `${name} einer Gruppe zuordnen`,
+    rename: (name: string) => `${name} umbenennen`, remove: (name: string) => `${name} entfernen`,
+    confirm: (name: string) => `Gruppe „${name}“ entfernen? Die Projekte bleiben erhalten und erscheinen ohne Gruppe.`,
+    local: 'Auf diesem Gerät', projects: 'Teamprojekte', shared: 'Freigegeben', loading: 'Teamprojekte werden geladen…',
+    unavailable: (n: number) => n === 1 ? 'Ein Team ist nicht verfügbar.' : `${n} Teams sind nicht verfügbar.`,
+  },
+  en: {
+    select: 'Select project', none: 'No project', search: 'Search projects',
+    count: (n: number) => `${n} ${n === 1 ? 'project' : 'projects'}`,
+    done: 'Done', organize: 'Organize', sort: 'Sort', newest: 'Newest', newGroup: 'New group',
+    createGroup: 'Create group', noMatches: 'No matching projects.', noProjects: 'No projects yet.',
+    ungrouped: 'Ungrouped', groupName: 'Group name', renameGroup: 'Rename group', removeGroup: 'Remove group',
+    placeProject: 'Assign to a group', archived: 'Archived',
+    selectProject: (name: string) => `Select ${name}`, groupFor: (name: string) => `Group for ${name}`,
+    assign: (name: string) => `Assign ${name} to a group`,
+    rename: (name: string) => `Rename ${name}`, remove: (name: string) => `Remove ${name}`,
+    confirm: (name: string) => `Remove group “${name}”? Its projects will remain under Ungrouped.`,
+    local: 'On this device', projects: 'Team projects', shared: 'Shared', loading: 'Loading team projects…',
+    unavailable: (n: number) => n === 1 ? 'One team is unavailable.' : `${n} teams are unavailable.`,
+  },
+  fr: {
+    select: 'Choisir un projet', none: 'Aucun projet', search: 'Rechercher des projets',
+    count: (n: number) => `${n} ${n > 1 ? 'projets' : 'projet'}`,
+    done: 'Terminé', organize: 'Organiser', sort: 'Trier', newest: 'Plus récents', newGroup: 'Nouveau groupe',
+    createGroup: 'Créer un groupe', noMatches: 'Aucun projet trouvé.', noProjects: 'Aucun projet pour le moment.',
+    ungrouped: 'Sans groupe', groupName: 'Nom du groupe', renameGroup: 'Renommer le groupe', removeGroup: 'Supprimer le groupe',
+    placeProject: 'Affecter à un groupe', archived: 'Archivé',
+    selectProject: (name: string) => `Choisir ${name}`, groupFor: (name: string) => `Groupe de ${name}`,
+    assign: (name: string) => `Affecter ${name} à un groupe`,
+    rename: (name: string) => `Renommer ${name}`, remove: (name: string) => `Supprimer ${name}`,
+    confirm: (name: string) => `Supprimer le groupe « ${name} » ? Ses projets resteront disponibles dans « Sans groupe ».`,
+    local: 'Sur cet appareil', projects: 'Projets d’équipe', shared: 'Partagé', loading: 'Chargement des projets d’équipe…',
+    unavailable: (n: number) => n === 1 ? 'Une équipe est indisponible.' : `${n} équipes sont indisponibles.`,
+  },
+  'zh-CN': {
+    select: '选择项目', none: '无项目', search: '搜索项目',
+    count: (n: number) => `${n} 个项目`,
+    done: '完成', organize: '整理', sort: '排序', newest: '最新优先', newGroup: '新建分组',
+    createGroup: '创建分组', noMatches: '没有匹配的项目。', noProjects: '暂无项目。',
+    ungrouped: '未分组', groupName: '分组名称', renameGroup: '重命名分组', removeGroup: '删除分组',
+    placeProject: '分配到分组', archived: '已归档',
+    selectProject: (name: string) => `选择“${name}”`, groupFor: (name: string) => `“${name}”的分组`,
+    assign: (name: string) => `将“${name}”分配到分组`,
+    rename: (name: string) => `重命名“${name}”`, remove: (name: string) => `删除“${name}”`,
+    confirm: (name: string) => `要删除分组“${name}”吗？其中的项目会保留并显示在“未分组”下。`,
+    local: '此设备上的项目', projects: '团队项目', shared: '已共享', loading: '正在加载团队项目…',
+    unavailable: (n: number) => `${n} 个团队不可用。`,
+  },
+  ru: {
+    select: 'Выбрать проект', none: 'Нет проекта', search: 'Поиск проектов',
+    count: (n: number) => `${n} ${russianCountForm(n, 'проект', 'проекта', 'проектов')}`,
+    done: 'Готово', organize: 'Упорядочить', sort: 'Сортировка', newest: 'Сначала новые', newGroup: 'Новая группа',
+    createGroup: 'Создать группу', noMatches: 'Подходящих проектов нет.', noProjects: 'Проектов пока нет.',
+    ungrouped: 'Без группы', groupName: 'Название группы', renameGroup: 'Переименовать группу', removeGroup: 'Удалить группу',
+    placeProject: 'Добавить в группу', archived: 'В архиве',
+    selectProject: (name: string) => `Выбрать «${name}»`, groupFor: (name: string) => `Группа для «${name}»`,
+    assign: (name: string) => `Добавить «${name}» в группу`,
+    rename: (name: string) => `Переименовать «${name}»`, remove: (name: string) => `Удалить «${name}»`,
+    confirm: (name: string) => `Удалить группу «${name}»? Проекты сохранятся в разделе «Без группы».`,
+    local: 'На этом устройстве', projects: 'Проекты команд', shared: 'Общий доступ', loading: 'Загрузка проектов команд…',
+    unavailable: (n: number) => `Недоступно команд — ${n}.`,
+  },
 };
 
 function sameProject(a: SharedProjectTarget, b: SharedProjectTarget | null) {
@@ -44,7 +105,6 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
   sharedProjects = [], activeShared = null, onSelectShared, onRefreshShared, unavailableTeams = 0, loadingTeams = false,
   onSelect, onOrganizationChange, onError }: Props) {
   const copy = switcherCopy[language];
-  const teams = teamCopy[language];
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [organizing, setOrganizing] = useState(false);
@@ -59,19 +119,19 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
   const localId = activeShared ? null : projectId;
   const selectedName = activeShared?.projectName ?? projects.find((project) => project.id === localId)?.name;
   const total = projects.length + sharedProjects.length;
-  const ungrouped = sharedProjects.length && !organization.groups.length && !organizing ? teams.local : copy.ungrouped;
+  const ungrouped = sharedProjects.length && !organization.groups.length && !organizing ? copy.local : copy.ungrouped;
   const sharedRows = useMemo(() => {
     const labels = new Map<string, number>();
     const key = (item: SharedProjectTarget) => JSON.stringify([item.projectName, item.workspaceName]);
     for (const item of sharedProjects) labels.set(key(item), (labels.get(key(item)) ?? 0) + 1);
     return sharedProjects.map((item) => {
-      const team = item.workspaceName || teams.shared;
+      const team = item.workspaceName || copy.shared;
       const label = (labels.get(key(item)) ?? 0) > 1 ? `${team} · ${item.workspaceId.slice(0, 6)}` : team;
-      return { item, label: item.archived ? label + (language === 'de' ? ' · Archiv' : ' · Archived') : label };
+      return { item, label: item.archived ? label + ' · ' + copy.archived : label };
     });
-  }, [sharedProjects, teams, language]);
+  }, [sharedProjects, copy]);
   const activeTeam = activeShared ? sharedRows.find(({ item }) => sameProject(item, activeShared))?.label
-    ?? activeShared.workspaceName ?? teams.shared : null;
+    ?? activeShared.workspaceName ?? copy.shared : null;
   const search = query.trim().toLocaleLowerCase();
   const visibleShared = open ? sharedRows.filter(({ item, label }) =>
     `${item.projectName} ${label}`.toLocaleLowerCase().includes(search)) : [];
@@ -136,7 +196,7 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
   }
 
   async function removeGroup(groupId: string, name: string) {
-    if (!window.confirm(language === 'en' ? `Remove group “${name}”? Its projects will remain under Ungrouped.` : `Gruppe „${name}“ entfernen? Die Projekte bleiben erhalten und erscheinen ohne Gruppe.`)) return;
+    if (!window.confirm(copy.confirm(name))) return;
     await update(() => window.studio.deleteProjectGroup(groupId));
   }
 
@@ -153,7 +213,7 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
     {open && createPortal(<div ref={panelRef} className="project-switcher-panel" role="dialog" aria-label={copy.select} style={{ left: position.left, top: position.top }}>
       <label className="project-switcher-search"><Search size={16} aria-hidden="true" /><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={copy.search} aria-label={copy.search} /></label>
       <div className="project-switcher-toolbar">
-        <span>{total} {total === 1 ? copy.project : copy.projects}</span>
+        <span>{copy.count(total)}</span>
         {projects.length > 0 && <button type="button" onClick={() => setOrganizing((value) => !value)} aria-expanded={organizing}>{organizing ? copy.done : copy.organize}</button>}
       </div>
       {organizing && <div className="project-switcher-organize">
@@ -166,23 +226,23 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
         {visibleSections.map((section) => <section key={section.group?.id ?? 'ungrouped'} aria-label={section.group?.name ?? ungrouped}>
           <div className="project-switcher-heading">
             {editingGroup === section.group?.id && section.group ? <form onSubmit={(event) => void renameGroup(event)}><input autoFocus aria-label={copy.groupName} value={editName} maxLength={60} onChange={(event) => setEditName(event.target.value)} /><button type="submit" aria-label={copy.renameGroup}><Check size={15} /></button></form> : <span>{section.group?.name ?? ungrouped}</span>}
-            {organizing && section.group && editingGroup !== section.group.id && <div className="project-switcher-heading-actions"><button type="button" title={copy.renameGroup} aria-label={language === 'en' ? `Rename ${section.group.name}` : `${section.group.name} umbenennen`} onClick={() => { setEditingGroup(section.group!.id); setEditName(section.group!.name); }}><Pencil size={14} /></button><button type="button" title={copy.removeGroup} aria-label={language === 'en' ? `Remove ${section.group.name}` : `${section.group.name} entfernen`} onClick={() => void removeGroup(section.group!.id, section.group!.name)}><Trash2 size={14} /></button></div>}
+            {organizing && section.group && editingGroup !== section.group.id && <div className="project-switcher-heading-actions"><button type="button" title={copy.renameGroup} aria-label={copy.rename(section.group.name)} onClick={() => { setEditingGroup(section.group!.id); setEditName(section.group!.name); }}><Pencil size={14} /></button><button type="button" title={copy.removeGroup} aria-label={copy.remove(section.group.name)} onClick={() => void removeGroup(section.group!.id, section.group!.name)}><Trash2 size={14} /></button></div>}
           </div>
           {section.projects.map((project) => <div className="project-switcher-project" key={project.id} data-project-id={project.id}>
-            <button type="button" className={project.id === localId ? 'is-active' : ''} onClick={() => { onSelect(project.id); close(true); }} title={project.path} aria-label={language === 'en' ? `Select ${project.name}` : `${project.name} auswählen`} aria-current={project.id === localId ? 'true' : undefined}><span className="project-monogram" aria-hidden="true">{project.name.trim().charAt(0).toLocaleUpperCase() || '·'}</span><span>{project.name}</span>{project.id === localId && <Check size={15} aria-hidden="true" />}</button>
-            {organizing && <button type="button" className="project-switcher-place-trigger" title={copy.placeProject} aria-label={language === 'en' ? `Assign ${project.name} to a group` : `${project.name} einer Gruppe zuordnen`} aria-expanded={placement === project.id} onClick={() => setPlacement((value) => value === project.id ? null : project.id)}><Folder size={15} /></button>}
-            {organizing && placement === project.id && <div className="project-switcher-place" aria-label={language === 'en' ? `Group for ${project.name}` : `Gruppe für ${project.name}`}><button type="button" onClick={() => { void update(() => window.studio.assignProjectGroup({ projectId: project.id, groupId: null })); setPlacement(null); }}>{copy.ungrouped}</button>{organization.groups.map((group) => <button key={group.id} type="button" onClick={() => { void update(() => window.studio.assignProjectGroup({ projectId: project.id, groupId: group.id })); setPlacement(null); }}>{group.name}</button>)}</div>}
+            <button type="button" className={project.id === localId ? 'is-active' : ''} onClick={() => { onSelect(project.id); close(true); }} title={project.path} aria-label={copy.selectProject(project.name)} aria-current={project.id === localId ? 'true' : undefined}><span className="project-monogram" aria-hidden="true">{project.name.trim().charAt(0).toLocaleUpperCase() || '·'}</span><span>{project.name}</span>{project.id === localId && <Check size={15} aria-hidden="true" />}</button>
+            {organizing && <button type="button" className="project-switcher-place-trigger" title={copy.placeProject} aria-label={copy.assign(project.name)} aria-expanded={placement === project.id} onClick={() => setPlacement((value) => value === project.id ? null : project.id)}><Folder size={15} /></button>}
+            {organizing && placement === project.id && <div className="project-switcher-place" aria-label={copy.groupFor(project.name)}><button type="button" onClick={() => { void update(() => window.studio.assignProjectGroup({ projectId: project.id, groupId: null })); setPlacement(null); }}>{copy.ungrouped}</button>{organization.groups.map((group) => <button key={group.id} type="button" onClick={() => { void update(() => window.studio.assignProjectGroup({ projectId: project.id, groupId: group.id })); setPlacement(null); }}>{group.name}</button>)}</div>}
           </div>)}
         </section>)}
-        {visibleShared.length > 0 && <section aria-label={teams.projects}>
-          <div className="project-switcher-heading"><span>{teams.projects}</span></div>
+        {visibleShared.length > 0 && <section aria-label={copy.projects}>
+          <div className="project-switcher-heading"><span>{copy.projects}</span></div>
           {visibleShared.map(({ item, label }) => {
             const current = sameProject(item, activeShared);
             const title = `${item.projectName} · ${label}`;
             return <div className="project-switcher-project" key={`${item.workspaceId}/${item.projectId}`}
               data-project-id={item.projectId} data-workspace-id={item.workspaceId}>
               <button type="button" className={current ? 'is-active' : ''} aria-current={current ? 'true' : undefined}
-                title={title} aria-label={language === 'en' ? `Select ${title}` : `${title} auswählen`}
+                title={title} aria-label={copy.selectProject(title)}
                 disabled={!onSelectShared} onClick={() => { onSelectShared?.(item); close(true); }}>
                 <span className="project-monogram" aria-hidden="true"><UsersRound size={15} /></span>
                 <span>{item.projectName}<small className="project-switcher-team">{label}</small></span>
@@ -191,8 +251,8 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
             </div>;
           })}
         </section>}
-        {loadingTeams && <p className="project-switcher-status" role="status">{teams.loading}</p>}
-        {unavailableTeams > 0 && <p className="project-switcher-status" role="status">{teams.unavailable(unavailableTeams)}</p>}
+        {loadingTeams && <p className="project-switcher-status" role="status">{copy.loading}</p>}
+        {unavailableTeams > 0 && <p className="project-switcher-status" role="status">{copy.unavailable(unavailableTeams)}</p>}
       </div>
     </div>, document.body)}
   </>;

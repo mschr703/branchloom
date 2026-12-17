@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { teamAccessText } from './team-access-language';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { X } from 'lucide-react';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
@@ -30,12 +32,13 @@ function SharedBoardIllustration() {
 }
 
 export function TeamEntry({ onBusyChange, onConnectionChange, ...props }: AccessProps) {
+  const t = teamAccessText[useUiLanguage()];
   useEffect(() => () => { onBusyChange?.(false); }, [onBusyChange]);
   return <div className="team-entry">
     <div className="team-entry-intro">
       <SharedBoardIllustration />
-      <h2>Im Team arbeiten</h2>
-      <p>Teilt Karten, plant am Whiteboard und besprecht eure Ideen im Teamchat.</p>
+      <h2>{t.teamwork}</h2>
+      <p>{t.intro}</p>
     </div>
     <TeamWorkspaceSettings {...props} onBusyChange={onBusyChange} onConnectionChange={(...args) => {
       // The completed join can open its own workspace before the form's final render.
@@ -48,6 +51,7 @@ export function TeamEntry({ onBusyChange, onConnectionChange, ...props }: Access
 export function TeamAccessDialog({ onDismiss, teamName, ...props }: AccessProps & {
   teamName: string; onDismiss: () => void;
 }) {
+  const t = teamAccessText[useUiLanguage()];
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -59,11 +63,11 @@ export function TeamAccessDialog({ onDismiss, teamName, ...props }: AccessProps 
     onCancel={(event) => { event.preventDefault(); if (!busy) onDismiss(); }}>
     <header>
       <div>
-        <h2 id="team-access-heading">{props.mode === 'invite' ? 'Mitglied einladen'
-          : props.mode === 'rights' ? 'Zugriff verwalten' : 'Einladung einlösen'}</h2>
+        <h2 id="team-access-heading">{props.mode === 'invite' ? t.inviteMember
+          : props.mode === 'rights' ? t.manageAccess : t.redeem}</h2>
         {props.mode !== 'start' && <p>{teamName}{props.projectName && props.projectName !== teamName ? ` · ${props.projectName}` : ''}</p>}
       </div>
-      <button type="button" className="icon-button" disabled={busy} onClick={onDismiss} aria-label="Schließen"><X size={18} /></button>
+      <button type="button" className="icon-button" disabled={busy} onClick={onDismiss} aria-label={t.close}><X size={18} /></button>
     </header>
     <TeamWorkspaceSettings {...props} joinOnly={props.mode === 'start'} onBusyChange={setBusy} />
   </dialog>;

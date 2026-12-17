@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { projectChatText } from './project-chat-language';
+import { languageLocale } from '../language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CornerDownLeft, Send } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
@@ -27,11 +30,9 @@ interface Props {
   focusCard?: { cardId: string; token: number } | null;
 }
 
-const kindName = { task: 'Aufgabe', conversation: 'Agentenlauf', commit: 'Commit', code: 'Code' } as const;
 interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
-const ideaCategories: Record<IdeaCategory, string> = { idea: 'Idee', backlog: 'Backlog', roadmap: 'Roadmap' };
 const chatError = (reason: unknown): string => {
   const detail = reason instanceof Error ? reason.message : String(reason);
   return detail.startsWith('Error invoking remote method') && detail.includes('Error: ')
@@ -39,6 +40,11 @@ const chatError = (reason: unknown): string => {
 };
 
 export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, active = true }: Props) {
+  const language = useUiLanguage();
+  const t = projectChatText[language];
+  const locale = languageLocale(language);
+  const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code } as const;
+  const ideaCategories: Record<IdeaCategory, string> = { idea: t.idea, backlog: t.backlog, roadmap: t.roadmap };
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [message, setMessage] = useState('');
@@ -95,7 +101,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
           const latest = available[0] ? await window.studio.getProjectChatThread({ projectId, id: available[0].id }) : null;
           if (epoch !== projectEpoch.current) return;
           setThreads(available);
-          if (latest) { setThreadId(latest.id); setTurns(latest.turns.map((turn) => ({ ...turn, restored: true }))); setHistoryNote('Gespeicherter Verlauf'); }
+          if (latest) { setThreadId(latest.id); setTurns(latest.turns.map((turn) => ({ ...turn, restored: true }))); setHistoryNote(t.savedHistory); }
         } catch (reason) {
           if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason));
         } finally { if (epoch === projectEpoch.current) setBusy(false); }
@@ -111,7 +117,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
     setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     savingIdea.current = null;
-    setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('Neues Gespräch · nach der ersten Antwort lokal gespeichert');
+    setConfirmDelete(false); setPendingNavigation(null); setHistoryNote(t.newHint);
   }
 
   function navigateConversation(target: { kind: 'new' } | { kind: 'open'; id: string }) {
@@ -129,7 +135,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
       const loaded = await window.studio.getProjectChatThread({ projectId, id });
       if (epoch !== projectEpoch.current) return;
       setThreadId(loaded.id); setTurns(loaded.turns.map((turn) => ({ ...turn, restored: true }))); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
-      setDraftEdited(false); setPendingSuggestion(null); setSaved(false); setPendingNavigation(null); setHistoryNote('Gespeicherter Verlauf');
+      setDraftEdited(false); setPendingSuggestion(null); setSaved(false); setPendingNavigation(null); setHistoryNote(t.savedHistory);
       setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
@@ -148,7 +154,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
       setMessage(''); setReply(null); setDraft(null); setDraftReply(null); setDraftEdited(false);
       setPendingSuggestion(null); setSaved(false); setConfirmDelete(false); setPendingNavigation(null);
       setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
-      setHistoryNote(latest ? 'Gespeicherter Verlauf' : 'Kein gespeicherter Verlauf');
+      setHistoryNote(latest ? t.savedHistory : t.noHistory);
     } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -165,7 +171,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
       return;
     }
     if (!agentReady) return;
-    if (turns.length >= 200) { setError('Dieses Gespräch ist voll. Starte ein neues Gespräch.'); return; }
+    if (turns.length >= 200) { setError(t.full); return; }
     const next: ConversationTurn[] = [...turns.slice(-10), { role: 'user', text: message.trim() }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
     const epoch = projectEpoch.current;
@@ -191,11 +197,11 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
           const available = await window.studio.listProjectChatThreads(projectId);
           if (epoch !== projectEpoch.current) return;
           setThreads(available);
-          setHistoryNote('Lokal gespeichert');
+          setHistoryNote(t.local);
         } catch (reason) {
           if (epoch === projectEpoch.current) {
-            setHistoryNote('Verlauf nur in dieser Sitzung');
-            setError(`Antwort sichtbar, Verlauf nicht gespeichert: ${reason instanceof Error ? reason.message : String(reason)}`);
+            setHistoryNote(t.temporary);
+            setError(`${t.saveError}: ${reason instanceof Error ? reason.message : String(reason)}`);
           }
         }
       }
@@ -217,7 +223,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
 
   async function discussCurrentIdea() {
     if (busy || !agentReady || !message.trim()) return;
-    if (ideaDraft && !savedIdeaId) { setError('Prüfe oder verwerfe zuerst die offene Ideenvorschau.'); return; }
+    if (ideaDraft && !savedIdeaId) { setError(t.reviewFirst); return; }
     const input = message.trim();
     const turns: DraftTurn[] = [{ role: 'user', text: input }];
     const epoch = projectEpoch.current;
@@ -255,14 +261,14 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
         createToken: ideaDraft.createToken, placementDraft });
       if (epoch !== projectEpoch.current) return;
       if (savedIdea.projectId !== projectId || savedIdea.cardId || !savedIdea.id)
-        throw new Error('Der lokale Speicher bestätigte keine offene Idee in diesem Projekt.');
+        throw new Error(t.missing);
       setIdeaDraft((current) => current && current.createToken === ideaDraft.createToken
         ? { ...current, answer: { ...current.answer, suggestedPlacement: savedIdea.placementDraft ?? null } } : current);
       setPlacementSaveNotice(placementDraft && !savedIdea.placementDraft
-        ? 'Notiz gespeichert. Der Platzierungsentwurf war beim Speichern veraltet und wurde nicht übernommen. Wähle die Position im Ideenraum neu.' : '');
+        ? t.stale : '');
       setSavedIdeaId(savedIdea.id);
     } catch (reason) { if (epoch === projectEpoch.current) setError(
-      `${reason instanceof Error ? reason.message : String(reason)} Speicherstand unklar; mit denselben Daten erneut prüfen.`); }
+      `${reason instanceof Error ? reason.message : String(reason)} ${t.uncertain}`); }
     finally { if (savingIdea.current === epoch) savingIdea.current = null;
       if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -296,45 +302,45 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     && card.columnId === proposedPlacement.columnId && !card.archivedAt) : null;
   const proposedColumn = proposedPlacement ? snapshot.columns.find((column) => column.id === proposedPlacement.columnId && !column.autoStart) : null;
   const proposedOrderCurrent = currentIdeaPlacement(proposedPlacement, snapshot);
-  return <section className="project-chat" aria-label="Projektgespräch">
+  return <section className="project-chat" aria-label={t.chat}>
     <header className="project-chat-heading">
-      <div><h2>Privates Projektgespräch</h2><p>Nur für dich. Dein Team sieht diese Nachrichten nicht.</p></div>
+      <div><h2>{t.privateChat}</h2><p>{t.privateHint}</p></div>
       <div className="project-chat-heading-actions">
-        <span className="project-chat-project" title={snapshot.project.name}>Projekt <strong>{snapshot.project.name}</strong></span>
+        <span className="project-chat-project" title={snapshot.project.name}>{t.project} <strong>{snapshot.project.name}</strong></span>
         {historyAvailable ? <div className="project-chat-history-controls">
-          <label>Verlauf <select aria-label="Gespräch öffnen" value={threadId ?? ''} disabled={busy} onChange={(event) => navigateConversation(event.target.value ? { kind: 'open', id: event.target.value } : { kind: 'new' })}>
-            <option value="">Neues Gespräch</option>
+          <label>{t.history} <select aria-label={t.open} value={threadId ?? ''} disabled={busy} onChange={(event) => navigateConversation(event.target.value ? { kind: 'open', id: event.target.value } : { kind: 'new' })}>
+            <option value="">{t.newChat}</option>
             {threads.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select></label>
-          <button type="button" disabled={busy} onClick={() => navigateConversation({ kind: 'new' })}>Neu</button>
+          <button type="button" disabled={busy} onClick={() => navigateConversation({ kind: 'new' })}>{t.newAction}</button>
           {threadId ? <button type="button" disabled={busy || Boolean(ideaDraft && !savedIdeaId)}
-            title={ideaDraft && !savedIdeaId ? 'Ideenvorschau zuerst bewusst verwerfen oder speichern' : undefined}
-            onClick={() => { if (confirmDelete) void deleteConversation(); else setConfirmDelete(true); }}>{confirmDelete ? 'Löschen bestätigen' : 'Löschen'}</button> : null}
-          {confirmDelete ? <button type="button" onClick={() => setConfirmDelete(false)}>Abbrechen</button> : null}
+            title={ideaDraft && !savedIdeaId ? t.saveFirst : undefined}
+            onClick={() => { if (confirmDelete) void deleteConversation(); else setConfirmDelete(true); }}>{confirmDelete ? t.confirmDelete : t.delete}</button> : null}
+          {confirmDelete ? <button type="button" onClick={() => setConfirmDelete(false)}>{t.cancel}</button> : null}
         </div> : null}
-        {pendingNavigation ? <div className="project-chat-navigation-warning" role="alert"><span>{ideaDraft && !savedIdeaId ? 'Deine Ideenvorschau ist noch nicht gespeichert.' : 'Dein bearbeiteter Entwurf ist noch nicht übernommen.'}</span><button type="button" onClick={() => {
+        {pendingNavigation ? <div className="project-chat-navigation-warning" role="alert"><span>{ideaDraft && !savedIdeaId ? t.unsaved : t.notApplied}</span><button type="button" onClick={() => {
           const target = pendingNavigation; setPendingNavigation(null);
           if (target.kind === 'new') newConversation(); else void openConversation(target.id);
-        }}>Entwurf verwerfen und wechseln</button><button type="button" onClick={() => setPendingNavigation(null)}>Zurück</button></div> : null}
+        }}>{t.discardSwitch}</button><button type="button" onClick={() => setPendingNavigation(null)}>{t.back}</button></div> : null}
         {historyNote ? <small className="project-chat-history-note" role="status">{historyNote}</small> : null}
-        {threads.length === 50 ? <small className="project-chat-history-note">Es werden die 50 zuletzt bearbeiteten Gespräche gezeigt.</small> : null}
+        {threads.length === 50 ? <small className="project-chat-history-note">{t.latest}</small> : null}
       </div>
     </header>
     <div className="project-chat-layout">
       <div className="project-chat-main">
         <div ref={transcript} className={`project-chat-transcript${turns.length ? '' : ' is-empty'}`} aria-live="polite">
-          {turns.length ? turns.map((turn, index) => <article key={index} className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn'}><small>{turn.role === 'user' ? 'Du' : 'Projektagent'}</small><p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
-            {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? 'Quelle' : 'Quellen'} zu dieser Antwort</summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
+          {turns.length ? turns.map((turn, index) => <article key={index} className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn'}><small>{turn.role === 'user' ? t.you : t.projectAgent}</small><p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
+            {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? t.source : t.sources} {t.forAnswer}</summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
               {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession)
                 ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
                 : <span>{kindName[hit.kind]} · {hit.title}</span>}
-              <code title="Quellen-ID">{hit.sourceId}</code>
-            </li>)}</ul>{turn.indexedAt || turn.restored ? <small>{turn.indexedAt ? `Index vom ${new Date(turn.indexedAt).toLocaleString('de-DE')} · ` : ''}{turn.restored ? 'Gespeicherter Verweis, nicht neu geprüft' : 'Quellenstand der Antwort'}</small> : null}</details> : null}
+              <code title={t.sourceId}>{hit.sourceId}</code>
+            </li>)}</ul>{turn.indexedAt || turn.restored ? <small>{turn.indexedAt ? `${t.index} ${new Date(turn.indexedAt).toLocaleString(locale)} · ` : ''}{turn.restored ? t.restored : t.atReply}</small> : null}</details> : null}
           </article>) : <div className="project-chat-empty">
-            <p>Was möchtest du über dieses Projekt wissen?</p>
-            <div className="project-chat-prompts" aria-label="Beispielfragen">
-              <button type="button" onClick={() => suggestQuestion('Welche offenen Karten brauchen meine Entscheidung?')}>Offene Entscheidungen</button>
-              <button type="button" onClick={() => suggestQuestion('Was ist zu den letzten Änderungen belegt?')}>Letzte Änderungen</button>
+            <p>{t.empty}</p>
+            <div className="project-chat-prompts" aria-label={t.examples}>
+              <button type="button" onClick={() => suggestQuestion('Welche offenen Karten brauchen meine Entscheidung?')}>{t.decisions}</button>
+              <button type="button" onClick={() => suggestQuestion('Was ist zu den letzten Änderungen belegt?')}>{t.recent}</button>
             </div>
           </div>}
         </div>
@@ -343,75 +349,75 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
           {card && focusCard && <button className="project-chat-card-reference" type="button"
             disabled={busy || cardIntro.length + message.length > 4_000} onClick={() => {
               setMessage(cardIntro + message); setUsedFocus(focusCard.token); messageField.current?.focus();
-            }}>Kartenbezug einfügen · {card.title}</button>}
-          <label htmlFor="project-chat-message">Deine Frage</label>
+            }}>{t.reference} {card.title}</button>}
+          <label htmlFor="project-chat-message">{t.question}</label>
           <textarea ref={messageField} id="project-chat-message" rows={3} maxLength={4_000} disabled={busy} value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.currentTarget.form?.requestSubmit();
             }
-          }} placeholder="Frag nach einem Arbeitsstand oder besprich den nächsten Schritt …" />
-          <details className="project-chat-disclosure"><summary>Welche Daten erhält Codex?</summary>
-          <small className="project-chat-idea-disclosure">Für Projektfragen erhält Codex deine Nachricht mit Gesprächsverlauf und passenden Projektquellen. „Als Idee besprechen“ übergibt deine aktuelle Nachricht, den Projektnamen, das README (maximal 12 KB) und bis zu 80 aktive Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position an die gewählte Codex CLI. Bei mehr Karten ist diese Übersicht unvollständig. Es wird dadurch keine Idee oder Karte gespeichert.</small></details>
-          <div><small>{queueRequest && '„Arbeite bis 20 Uhr“ öffnet die Queue-Freigabe.'}<span><CornerDownLeft size={12} aria-hidden="true" /> Strg/⌘ + Enter zum Fragen</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !agentReady || !message.trim()} onClick={() => void discussCurrentIdea()}>Als Idee besprechen</button><button type="submit" className="primary-button" disabled={busy || !message.trim() || !agentReady && !queueRequest}><Send size={15} aria-hidden="true" /> {busy ? 'Prüfe Quellen…' : 'Fragen'}</button></div></div>
+          }} placeholder={t.placeholder} />
+          <details className="project-chat-disclosure"><summary>{t.disclosure}</summary>
+          <small className="project-chat-idea-disclosure">{t.disclosureText}</small></details>
+          <div><small>{queueRequest && t.queue}<span><CornerDownLeft size={12} aria-hidden="true" /> {t.shortcut}</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !agentReady || !message.trim()} onClick={() => void discussCurrentIdea()}>{t.discuss}</button><button type="submit" className="primary-button" disabled={busy || !message.trim() || !agentReady && !queueRequest}><Send size={15} aria-hidden="true" /> {busy ? t.checking : t.ask}</button></div></div>
         </form>
         {error ? <p className="inline-error" role="alert">{error}</p> : null}
       </div>
-      <aside className="project-chat-evidence" aria-label="Belege und Vorschlag">
-        {ideaDraft ? <div className="project-chat-idea-draft" aria-label="Ideenvorschau">
-          <div className="project-chat-draft-head"><h3>Ideenvorschau</h3><span>{savedIdeaId ? 'Gespeichert' : 'Entwurf'}</span></div>
-          <p role="status">Antwort des gewählten Workflow-Agenten: <ModelAnswerText text={ideaDraft.answer.reply} /></p>
+      <aside className="project-chat-evidence" aria-label={t.evidence}>
+        {ideaDraft ? <div className="project-chat-idea-draft" aria-label={t.ideaPreview}>
+          <div className="project-chat-draft-head"><h3>{t.ideaPreview}</h3><span>{savedIdeaId ? t.saved : t.draft}</span></div>
+          <p role="status">{t.workflowReply} <ModelAnswerText text={ideaDraft.answer.reply} /></p>
           {proposedPlacement ? <p className="project-chat-idea-placement">{proposedAnchor && proposedColumn && proposedOrderCurrent
-            ? `Platzierungsentwurf des Agenten: nach „${proposedAnchor.title}“ in „${proposedColumn.name}“. Im Ideenraum zuerst die aktuelle Übernahmevorschau prüfen.`
-            : 'Der Platzierungsentwurf des Agenten passt nicht mehr zum aktuellen Board. Wähle die Position im Ideenraum neu.'}</p> : null}
+            ? t.placement.replace(/\{(card|column)\}/g, (_, key) => key === 'card' ? proposedAnchor.title : proposedColumn.name)
+            : t.placementOld}</p> : null}
           {placementSaveNotice ? <p className="project-chat-idea-placement" role="status">{placementSaveNotice}</p> : null}
-          <small>Dein Text, begrenzter README-Kontext und eine geordnete Übersicht der ersten 80 aktiven Board-Karten mit Titel, Spaltenname, Spalten- und Karten-ID sowie Position gehen an den gewählten Codex-Anbieter. Bei mehr Karten ist die Übersicht unvollständig. Die Antwort hat keinen geprüften Quellenverweis; prüfe die genannte Karten-ID und Position vor einer späteren Übernahme im Ideenraum. Deine aktuelle Nachricht und diese Antwort werden mit der Notiz gespeichert, ältere Projektgesprächsbeiträge nicht. Der Entwurf bleibt lokal und ist nicht im Team geteilt.</small>
-          <label>Titel<input value={ideaDraft.title} maxLength={160} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, title: event.target.value })} /></label>
-          <label>Notiz<textarea value={ideaDraft.body} maxLength={8_000} rows={5} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, body: event.target.value })} /></label>
-          <label>Bereich<select value={ideaDraft.category} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, category: event.target.value as IdeaCategory })}>
+          <small>{t.ideaDisclosure}</small>
+          <label>{t.title}<input value={ideaDraft.title} maxLength={160} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, title: event.target.value })} /></label>
+          <label>{t.note}<textarea value={ideaDraft.body} maxLength={8_000} rows={5} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, body: event.target.value })} /></label>
+          <label>{t.category}<select value={ideaDraft.category} disabled={busy || Boolean(savedIdeaId) || ideaDraft.saveAttempted} onChange={(event) => setIdeaDraft({ ...ideaDraft, category: event.target.value as IdeaCategory })}>
             {(Object.keys(ideaCategories) as IdeaCategory[]).map((value) => <option key={value} value={value}>{ideaCategories[value]}</option>)}</select></label>
-          <small>Bereich und Backlog ordnen nur die Notiz ein. Keine Karte, Arbeitsreihenfolge oder Queue wird dadurch geändert.</small>
-          {savedIdeaId ? <><p role="status">Als offene Eingangsnotiz gespeichert. Keine Karte und kein Agentenlauf gestartet.</p>
+          <small>{t.categoryHint}</small>
+          {savedIdeaId ? <><p role="status">{t.noteSaved}</p>
             {onOpenIdea ? <><button type="button" className="text-button" onClick={() => {
               if (proposedAnchor && proposedColumn && proposedPlacement && proposedOrderCurrent) onOpenIdea(savedIdeaId, proposedPlacement);
               else onOpenIdea(savedIdeaId);
-            }}>Gespeicherte Idee öffnen <ArrowUpRight size={14} aria-hidden="true" /></button><small>Dort kannst du ähnliche Einträge und eine frische Übernahmevorschau prüfen.</small></> : null}</>
-            : <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || !ideaDraft.title.trim()} onClick={() => void saveCurrentIdea()}>{ideaDraft.saveAttempted ? 'Speicherung prüfen' : 'Im Eingang speichern'}</button>
-              <button type="button" className="text-button" disabled={busy || ideaDraft.saveAttempted} onClick={() => { setIdeaDraft(null); setError(''); }}>Entwurf verwerfen</button></div>}
+            }}>{t.openIdea} <ArrowUpRight size={14} aria-hidden="true" /></button><small>{t.reviewSimilar}</small></> : null}</>
+            : <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || !ideaDraft.title.trim()} onClick={() => void saveCurrentIdea()}>{ideaDraft.saveAttempted ? t.checkSave : t.saveInbox}</button>
+              <button type="button" className="text-button" disabled={busy || ideaDraft.saveAttempted} onClick={() => { setIdeaDraft(null); setError(''); }}>{t.discardDraft}</button></div>}
         </div> : null}
         {draft ? <div className="project-chat-draft">
-          <div className="project-chat-draft-head"><h3>{draft.kind === 'task' ? 'Kartenvorschlag' : 'Canvas-Skizze'}</h3><span>Entwurf</span></div>
-          {pendingSuggestion ? <div className="project-chat-new-proposal" role="status"><p>Neuer Vorschlag: <strong>{pendingSuggestion.draft.title}</strong>. Dein bearbeiteter Entwurf bleibt erhalten.</p><div><button type="button" className="text-button" onClick={() => {
+          <div className="project-chat-draft-head"><h3>{draft.kind === 'task' ? t.cardProposal : t.canvas}</h3><span>{t.draft}</span></div>
+          {pendingSuggestion ? <div className="project-chat-new-proposal" role="status"><p>{t.proposal} <strong>{pendingSuggestion.draft.title}</strong>{t.retained}</p><div><button type="button" className="text-button" onClick={() => {
             setDraft(pendingSuggestion.draft); setDraftReply(pendingSuggestion.reply); setDraftEdited(false); setPendingSuggestion(null); setSaved(false);
-          }}>Neue Fassung übernehmen</button><button type="button" className="text-button" onClick={() => setPendingSuggestion(null)}>Verwerfen</button></div></div> : null}
-          <p>Bearbeiten und anschließend bewusst übernehmen.</p>
-          {draftReply?.sources.length ? <p className="project-chat-draft-origin">Aus der Antwort mit {draftReply.sources.map((source) => `${source.kind}:${source.sourceId}`).join(', ')}</p> : null}
-          <label>Titel<input value={draft.title} disabled={busy} maxLength={draft.kind === 'canvas' ? 120 : 160}
+          }}>{t.accept}</button><button type="button" className="text-button" onClick={() => setPendingSuggestion(null)}>{t.discard}</button></div></div> : null}
+          <p>{t.editHint}</p>
+          {draftReply?.sources.length ? <p className="project-chat-draft-origin">{t.from} {draftReply.sources.map((source) => `${source.kind}:${source.sourceId}`).join(', ')}</p> : null}
+          <label>{t.title}<input value={draft.title} disabled={busy} maxLength={draft.kind === 'canvas' ? 120 : 160}
             onChange={(event) => { setDraft({ ...draft, title: event.target.value }); setDraftEdited(true); setSaved(false); }} /></label>
-          <label>Beschreibung<textarea rows={5} maxLength={8_000} disabled={busy} value={draft.body}
+          <label>{t.description}<textarea rows={5} maxLength={8_000} disabled={busy} value={draft.body}
             onChange={(event) => { setDraft({ ...draft, body: event.target.value }); setDraftEdited(true); setSaved(false); }} /></label>
-          <label>Schritte<textarea rows={4} disabled={busy} value={draft.steps.join('\n')}
+          <label>{t.steps}<textarea rows={4} disabled={busy} value={draft.steps.join('\n')}
             onChange={(event) => { setDraft({ ...draft, steps: event.target.value.split('\n').slice(0, 8) }); setDraftEdited(true); setSaved(false); }} /></label>
-          {draft.kind === 'task' && onSaveTask ? <button type="button" className="secondary-button" disabled={busy || saved || !draft.title.trim() || !draft.body.trim()} onClick={() => void saveTask()}>{saved ? 'Karte erstellt' : 'Karte bewusst erstellen'}</button> : null}
+          {draft.kind === 'task' && onSaveTask ? <button type="button" className="secondary-button" disabled={busy || saved || !draft.title.trim() || !draft.body.trim()} onClick={() => void saveTask()}>{saved ? t.cardCreated : t.createCard}</button> : null}
           {draft.kind === 'canvas' && workspaceId && onSharedDraft ? <>
-            <p className="project-chat-canvas-note">Prüfe zuerst, was im gemeinsamen Whiteboard sichtbar werden soll.</p>
+            <p className="project-chat-canvas-note">{t.reviewWhiteboard}</p>
             {canvasProblem ? <p className="project-chat-canvas-problem" role="status">{canvasProblem}</p> : null}
             <button type="button" className="secondary-button" disabled={busy || saved || Boolean(canvasProblem)}
-              onClick={() => setReviewScope(workspaceId)}>{saved ? 'Im Team-Whiteboard geteilt' : 'Fürs Team-Whiteboard prüfen'}</button>
+              onClick={() => setReviewScope(workspaceId)}>{saved ? t.shared : t.checkWhiteboard}</button>
             {active && reviewScope === workspaceId && !canvasProblem && <HostedDraftPreview workspaceId={workspaceId}
               projectId={projectId} title={draft.title} body={[draft.body, ...draft.steps.filter(step => step.trim()).map(step => '- ' + step)].join('\n')}
               onDismiss={() => setReviewScope(null)}
               onShared={id => { setSaved(true); setReviewScope(null); onSharedDraft(id); }} />}
           </> : draft.kind === 'canvas' && onSaveCanvas ? <>
-            <p className="project-chat-canvas-note">Eine Box im Whiteboard speichern. Angezeigte Gesprächsbelege und deren Indexzeit werden als Text übernommen; sie bestätigen Änderungen am Entwurf nicht automatisch.</p>
+            <p className="project-chat-canvas-note">{t.whiteboardHint}</p>
             {canvasProblem ? <p className="project-chat-canvas-problem" role="status">{canvasProblem}</p> : null}
-            <button type="button" className="secondary-button" disabled={busy || saved || Boolean(canvasProblem)} onClick={() => void saveCanvas()}>{saved ? 'Im Whiteboard gespeichert' : 'Im Whiteboard speichern'}</button>
+            <button type="button" className="secondary-button" disabled={busy || saved || Boolean(canvasProblem)} onClick={() => void saveCanvas()}>{saved ? t.savedBoard : t.saveBoard}</button>
           </> : null}
         </div> : null}
         <div className="project-chat-sources">
-          <div className="project-chat-evidence-head"><h3>Quellen zur letzten Antwort{reply ? ` · ${reply.sources.length}` : ''}</h3><small>{reply?.index.indexedAt ? `Index vom ${new Date(reply.index.indexedAt).toLocaleString('de-DE')}` : 'Noch kein Indexstand'}</small></div>
+          <div className="project-chat-evidence-head"><h3>{t.lastSources}{reply ? ` · ${reply.sources.length}` : ''}</h3><small>{reply?.index.indexedAt ? `${t.index} ${new Date(reply.index.indexedAt).toLocaleString(locale)}` : t.noIndex}</small></div>
           {reply?.index.warning ? <p className="project-chat-warning">{reply.index.warning}</p> : null}
-          {reply?.sources.length ? <ol>{reply.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}><span>{kindName[hit.kind]} · {new Date(hit.updatedAt).toLocaleDateString('de-DE')}{hit.gitRef ? ` · ${hit.gitRef.slice(0, 8)}` : ''}</span><code className="project-chat-source-id">{hit.kind}:{hit.sourceId}</code><strong>{hit.title}</strong><p>{hit.snippet}</p>{(hit.kind === 'task' && onOpenCard || hit.kind === 'conversation' && onOpenSession) ? <button type="button" className="text-button" onClick={() => openSource(hit)}>Quelle öffnen <ArrowUpRight size={14} aria-hidden="true" /></button> : null}</li>)}</ol> : <p className="project-chat-muted">Nach einer Antwort stehen hier die tatsächlich verwendeten lokalen Quellen.</p>}
+          {reply?.sources.length ? <ol>{reply.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}><span>{kindName[hit.kind]} · {new Date(hit.updatedAt).toLocaleDateString(locale)}{hit.gitRef ? ` · ${hit.gitRef.slice(0, 8)}` : ''}</span><code className="project-chat-source-id">{hit.kind}:{hit.sourceId}</code><strong>{hit.title}</strong><p>{hit.snippet}</p>{(hit.kind === 'task' && onOpenCard || hit.kind === 'conversation' && onOpenSession) ? <button type="button" className="text-button" onClick={() => openSource(hit)}>{t.openSource} <ArrowUpRight size={14} aria-hidden="true" /></button> : null}</li>)}</ol> : <p className="project-chat-muted">{t.emptySources}</p>}
         </div>
       </aside>
     </div>

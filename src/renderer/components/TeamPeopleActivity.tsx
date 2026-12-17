@@ -1,15 +1,18 @@
+import { useUiLanguage } from '../ui-language';
+import { teamPeopleText } from './team-people-language';
+import { languageLocale, type LanguagePreference } from '../language';
+import { boardLabels } from '../board-language';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Bot, Eye, PencilLine } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamPresenceMember } from '../../shared/team-presence';
-import { MEMBER_RUN_STALE_AFTER_MS, memberRunReportLabel, UNCERTAIN_MEMBER_RUN_LABEL } from '../member-run-freshness';
+import { MEMBER_RUN_STALE_AFTER_MS, memberRunReportLabel } from '../member-run-freshness';
 import { viewName } from './WorkspaceNavigation';
 
 type Card = Pick<CollaborativeTeamBoard['cards'][number], 'id' | 'title'>;
 type RunReport = { id: string; card: Card; label: string; updatedAt: string; uncertain?: boolean };
 type PresenceState = 'loading' | 'live' | 'unavailable';
 const presenceTtl = 15_000; // Same lease as TeamCoordinatorHttp. A stalled poll cannot keep a person online.
-const timestamp = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' });
 
 export interface PeopleSnapshot {
   cards?: CollaborativeTeamBoard['cards'];
@@ -24,6 +27,8 @@ export interface PeopleSnapshot {
 /** Match by authenticated IDs, never by display name, assignee, or a card's local runningSince. */
 export function useTeamPeopleActivity({ cards = [], recentMemberRuns = [], observedAt, readStartedAt,
   boardUnavailable, presence = [], presenceState = 'loading' }: PeopleSnapshot) {
+  const language = useUiLanguage();
+  const t = teamPeopleText[language];
   const [tick, setTick] = useState(0);
   const byId = new Map(cards.map((card) => [card.id, card]));
   const locations = new Map<string, TeamPresenceMember>();
@@ -56,8 +61,8 @@ export function useTeamPeopleActivity({ cards = [], recentMemberRuns = [], obser
     const age = observed - Date.parse(run.updatedAt);
     const fresh = !boardUnavailable && age >= 0 && current(age, MEMBER_RUN_STALE_AFTER_MS);
     const label = fresh || run.stopRequestedAt
-      ? memberRunReportLabel(run.state, run.updatedAt, observedAt ?? '', run.stopRequestedAt)
-      : UNCERTAIN_MEMBER_RUN_LABEL;
+      ? memberRunReportLabel(run.state, run.updatedAt, observedAt ?? '', run.stopRequestedAt, language)
+      : boardLabels(language)('reportUncertain');
     const reports = runs.get(run.actorId) ?? [];
     reports.push({ id: run.runId, card, label, updatedAt: run.updatedAt, uncertain: !fresh });
     runs.set(run.actorId, reports);
@@ -67,7 +72,7 @@ export function useTeamPeopleActivity({ cards = [], recentMemberRuns = [], obser
     const card = byId.get(run.cardId);
     if (!card || runs.has(run.actorId) || !Number.isFinite(Date.parse(run.updatedAt))) continue;
     runs.set(run.actorId, [{ id: run.runId, card, updatedAt: run.updatedAt,
-      label: run.state === 'succeeded' ? 'Erfolg gemeldet' : 'Fehler gemeldet' }]);
+      label: run.state === 'succeeded' ? t.success : t.failed }]);
   }
   useEffect(() => {
     if (readStartedAt === undefined || !Number.isFinite(nextExpiry)) return;
@@ -77,10 +82,11 @@ export function useTeamPeopleActivity({ cards = [], recentMemberRuns = [], obser
   return { status, byId, locations, runs };
 }
 
-function reportedTime(value: string) {
+function reportedTime(value: string, language: LanguagePreference) {
+  const timestamp = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' });
   const when = new Date(value);
   return Number.isFinite(when.getTime())
-    ? <time dateTime={value} title={when.toLocaleString('de-DE')}>{timestamp.format(when)}</time> : null;
+    ? <time dateTime={value} title={when.toLocaleString(languageLocale(language))}>{timestamp.format(when)}</time> : null;
 }
 
 export function TeamPeopleActivity({ member, activity, onOpenCard }: {
@@ -88,14 +94,16 @@ export function TeamPeopleActivity({ member, activity, onOpenCard }: {
   activity: ReturnType<typeof useTeamPeopleActivity>;
   onOpenCard?: (cardId: string) => void;
 }) {
+  const language = useUiLanguage();
+  const t = teamPeopleText[language];
   const location = activity.locations.get(member.id);
   const openId = location?.view === 'board' ? location.cardId : undefined;
   const opened = openId ? activity.byId.get(openId) : undefined;
   const editing = Boolean(openId && location?.editing === true);
-  const lastChange = member.lastCardChangeAt && reportedTime(member.lastCardChangeAt);
+  const lastChange = member.lastCardChangeAt && reportedTime(member.lastCardChangeAt, language);
   const changed = member.lastCardChangeCard;
   const reports = activity.runs.get(member.id) ?? [];
-  const status = location ? `Online · ${viewName(location.view, 'de')}` : 'Keine aktuelle Ansicht gemeldet';
+  const status = location ? `${t.online} · ${viewName(location.view, language)}` : t.unknown;
 
   function link(card: Card, label: string, last = false) {
     if (!onOpenCard) return <span>{card.title}</span>;
@@ -106,29 +114,29 @@ export function TeamPeopleActivity({ member, activity, onOpenCard }: {
   }
   function report(run: RunReport) {
     return <div key={run.id} className="team-people-report" data-uncertain={run.uncertain}>
-      <span><Bot size={15} aria-hidden="true" />Agent · {run.label}</span>
-      {reportedTime(run.updatedAt)}
-      {link(run.card, `Karte ${run.card.title} zum Agentenlauf von ${member.displayName} öffnen`)}
+      <span><Bot size={15} aria-hidden="true" />{t.agent} {run.label}</span>
+      {reportedTime(run.updatedAt, language)}
+      {link(run.card, t.runCard.replace(/\{(card|name)\}/g, (_, key) => key === 'card' ? run.card.title : member.displayName))}
     </div>;
   }
   return <div className="team-member-evidence">
     {activity.status === 'live' && <div className="team-people-location" data-live={Boolean(location)}>
       <span>{status}</span>
       {openId && <span className="team-people-view" data-editing={editing}>
-        {editing ? <><PencilLine size={14} aria-hidden="true" />Entwurf gerade bearbeitet</> :
-          <><Eye size={14} aria-hidden="true" />Karte geöffnet</>}
+        {editing ? <><PencilLine size={14} aria-hidden="true" />{t.editing}</> :
+          <><Eye size={14} aria-hidden="true" />{t.opened}</>}
       </span>}
-      {opened ? link(opened, `${opened.title} öffnen`) :
-        openId && onOpenCard ? link({ id: openId, title: 'Karte laden' }, 'Geöffnete Karte laden') : null}
+      {opened ? link(opened, t.openCard.replace('{card}', () => opened.title)) :
+        openId && onOpenCard ? link({ id: openId, title: t.loadCard }, t.loadOpen) : null}
     </div>}
-    {member.lastCardChangeAt === undefined ? <span>Kartenänderungen nicht verfügbar</span>
+    {member.lastCardChangeAt === undefined ? <span>{t.unavailable}</span>
       : lastChange ? <div className="team-people-change">
-        <span>Letzte Kartenänderung: {lastChange}</span>
-        {changed && changed.id !== opened?.id && link(changed, `Zuletzt geänderte Karte ${changed.title} öffnen`, true)}
+        <span>{t.lastChange} {lastChange}</span>
+        {changed && changed.id !== opened?.id && link(changed, t.openLast.replace('{card}', () => changed.title), true)}
       </div> : null}
     {reports[0] && report(reports[0])}
     {reports.length > 1 && <details className="team-people-more-runs">
-      <summary>{reports.length === 2 ? 'Ein weiterer Lauf' : `${reports.length - 1} weitere Läufe`}</summary>
+      <summary>{reports.length === 2 ? t.oneMore : `${reports.length - 1} ${t.more}`}</summary>
       {reports.slice(1).map(report)}
     </details>}
   </div>;

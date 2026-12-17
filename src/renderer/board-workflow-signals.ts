@@ -1,3 +1,5 @@
+import type { LanguagePreference } from './language';
+import { boardLabels } from './board-language';
 import type { Workflow } from '../shared/types';
 import type { WorkflowRunEvidence, WorkflowProgressState } from '../shared/workflow-evidence';
 
@@ -10,17 +12,8 @@ export interface BoardWorkflowSignal {
   summary: string;
 }
 
-const stateText: Record<BoardStepState, string> = {
-  'not-recorded': 'noch ohne Laufbeleg',
-  pending: 'vorgemerkt',
-  running: 'läuft',
-  complete: 'abgeschlossen',
-  needs_review: 'Review nötig',
-  manual_wait: 'wartet auf manuellen Schritt',
-};
-
 /** Show only persisted progress rows for a card; never derive completion from the route index. */
-export function cardWorkflowSignal(cardId: string, workflows: Workflow[], evidence: Record<string, WorkflowRunEvidence>): BoardWorkflowSignal | null {
+export function cardWorkflowSignal(cardId: string, workflows: Workflow[], evidence: Record<string, WorkflowRunEvidence>, language: LanguagePreference = 'de'): BoardWorkflowSignal | null {
   const workflow = workflows
     .filter((item) => (item.state === 'running' || item.state === 'paused') && item.cardIds.includes(cardId)
       && evidence[item.id] && !evidence[item.id]!.moreAvailable && evidence[item.id]!.rows.some((row) => row.cardId === cardId))
@@ -30,6 +23,12 @@ export function cardWorkflowSignal(cardId: string, workflows: Workflow[], eviden
   const rows = recorded.rows.filter((item) => item.cardId === cardId);
   const states = workflow.steps.map((_, index) => rows.find((row) => row.stepIndex === index)?.state ?? 'not-recorded');
   const complete = states.filter((state) => state === 'complete').length;
-  const summary = `${workflow.name}: ${complete} von ${states.length} Schritten als abgeschlossen gespeichert. ${states.map((state, index) => `Schritt ${index + 1} ${stateText[state]}`).join('; ')}`;
+  const t = boardLabels(language);
+  const stateText: Record<BoardStepState, string> = {
+    'not-recorded': t('unrecorded'), pending: t('pending'), running: t('workflowRunning'),
+    complete: t('workflowDone'), needs_review: t('reviewNeeded'), manual_wait: t('workflowWait'),
+  };
+  const summary = t('progress', workflow.name, complete, states.length,
+    states.map((state, index) => t('workflowStep', index + 1, stateText[state])).join(language === 'de' ? '; ' : ' · '));
   return { workflowId: workflow.id, workflowName: workflow.name, states, summary };
 }

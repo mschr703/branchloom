@@ -1,3 +1,4 @@
+import { useWorkspaceText } from '../workspace-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
@@ -93,6 +94,7 @@ export function TeamHistoryPage(props: PageProps) {
 }
 
 function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, children }: PageProps) {
+  const tx = useWorkspaceText();
   const milestones = view === 'milestones';
   const account = useRef(expectedMemberId);
   const [history, setHistory] = useState<TeamHistory | null>();
@@ -136,16 +138,16 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, c
     };
   }, [workspaceId, projectId, view, refresh]);
 
-  return <section className="standard-page changelog-page team-history" data-view={view} aria-label={milestones ? 'Zeitmaschine' : 'Changelog'}>
+  return <section className="standard-page changelog-page team-history" data-view={view} aria-label={milestones ? tx('Zeitmaschine') : 'Changelog'}>
     <div className="cl-heading">
-      <div className="cl-title"><h2>{milestones ? 'Zeitmaschine' : 'Changelog'}</h2></div>
+      <div className="cl-title"><h2>{milestones ? tx('Zeitmaschine') : 'Changelog'}</h2></div>
       <div className="changelog-controls"><div className="changelog-controls-primary">
-        {!milestones && <label><select aria-label="Zeitraum" value={hours} onChange={event => setHours(Number(event.target.value))}>
-          <option value="0">Alle Nachweise</option>
-          <option value="24">Letzte 24 Stunden</option>
-          <option value="168">Letzte 7 Tage</option>
+        {!milestones && <label><select aria-label={tx('Zeitraum')} value={hours} onChange={event => setHours(Number(event.target.value))}>
+          <option value="0">{tx('Alle Nachweise')}</option>
+          <option value="24">{tx('Letzte 24 Stunden')}</option>
+          <option value="168">{tx('Letzte 7 Tage')}</option>
         </select></label>}
-        <button type="button" title="Aktualisieren" aria-label="Aktualisieren" className="secondary-button"
+        <button type="button" title={tx('Aktualisieren')} aria-label={tx('Aktualisieren')} className="secondary-button"
           disabled={busy} onClick={reload}><RefreshCw size={15} aria-hidden="true" /></button>
       </div></div>
     </div>
@@ -163,7 +165,7 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, c
         {runs.length > 0 && <TeamChangelogRuns runs={runs} scope={history.scope} onOpenCard={onOpenCard}
           onDenied={() => { setHistory(null); reload(); }} />}
       </div>
-    </> : busy ? <p role="status">Projektverlauf wird gelesen…</p>
-      : <p className="changelog-error" role="alert">Projektzugriff nicht bestätigt. Prüfe die Teamverbindung und aktualisiere die Ansicht.</p>}
+    </> : busy ? <p role="status">{tx('Projektverlauf wird gelesen…')}</p>
+      : <p className="changelog-error" role="alert">{tx('Projektzugriff nicht bestätigt. Prüfe die Teamverbindung und aktualisiere die Ansicht.')}</p>}
   </section>;
 }

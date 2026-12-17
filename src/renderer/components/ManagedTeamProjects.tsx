@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { teamProjectText } from './team-project-language';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { MAX_TEAM_DIRECTORY_PROJECTS, type ManagedProjectAccessChange, type TeamProjectAccessLevel as Access,
@@ -16,12 +18,11 @@ type Props = {
   onChanged: () => void;
 };
 
-const accessLabel = { none: 'Kein Zugriff', read: 'Nur lesen', edit: 'Bearbeiten' };
-const actionLabel = { none: 'Zugriff entziehen', read: 'Zum Lesen freigeben', edit: 'Bearbeitung erlauben' };
-
 function ProjectArchive({ project, disabled, full, onBegin, onConfirm }: {
   project: Project; disabled: boolean; full: boolean; onBegin: () => void; onConfirm: () => void;
 }) {
+  const language = useUiLanguage();
+  const t = teamProjectText[language];
   const [confirming, setConfirming] = useState(false);
   const description = useId();
   const toggle = useRef<HTMLButtonElement>(null);
@@ -32,22 +33,23 @@ function ProjectArchive({ project, disabled, full, onBegin, onConfirm }: {
     }
   }}>
     {confirming ? <p id={description} role="status">
-      <strong>„{project.name}“ {project.archived ? 'wiederherstellen' : 'archivieren'}?</strong>{' '}
+      <strong>{language === 'de' ? `„${project.name}“ ${project.archived ? 'wiederherstellen' : 'archivieren'}?`
+        : `${project.archived ? t.restore : t.archive} ${project.name}${language === 'zh-CN' ? '？' : '?'}`}</strong>{' '}
       {project.archived
-        ? 'Die bisherigen Zugriffsrechte gelten wieder. Verfallene Einladungen bleiben ungültig.'
-        : 'Wer Zugriff hat, kann das Projekt nur noch lesen. Offene Projekteinladungen verfallen dauerhaft.'}
+        ? t.restoreHint
+        : t.archiveHint}
     </p> : project.archived && <p id={description}>
-      Das Projekt ist schreibgeschützt.{blocked && ' Zum Wiederherstellen muss ein Projektplatz frei sein.'}
+      {t.readOnly}{blocked && ' ' + t.needSlot}
     </p>}
     <div>
       <button ref={toggle} type="button" className="text-button" disabled={disabled || blocked}
         aria-expanded={confirming} aria-describedby={confirming || project.archived ? description : undefined}
         onClick={() => { if (!confirming) onBegin(); setConfirming(!confirming); }}>
-        {confirming ? 'Abbrechen' : project.archived ? 'Wiederherstellen' : 'Archivieren'}
+        {confirming ? t.cancel : project.archived ? t.restore : t.archive}
       </button>
       {confirming && <button type="button" className="secondary-button" disabled={disabled || blocked}
         aria-describedby={description} onClick={onConfirm}>
-        {project.archived ? 'Projekt wiederherstellen' : 'Projekt archivieren'}
+        {project.archived ? t.restoreProject : t.archiveProject}
       </button>}
     </div>
   </div>;
@@ -56,10 +58,13 @@ function ProjectArchive({ project, disabled, full, onBegin, onConfirm }: {
 function ProjectAccess({ project, members, disabled, onSave }: {
   project: Project; members: TeamProjectDirectory['members']; disabled: boolean; onSave: (grant: Grant) => void;
 }) {
+  const t = teamProjectText[useUiLanguage()];
+  const accessLabel = { none: t.noAccess, read: t.read, edit: t.edit };
+  const actionLabel = { none: t.withdraw, read: t.allowRead, edit: t.allowEdit };
   const [memberId, setMemberId] = useState('');
   const [choice, setChoice] = useState<Access | null>(null);
-  if (project.primary) return <p>Der Zugriff auf das Hauptprojekt lässt sich hier nicht ändern.</p>;
-  if (!members.length) return <p>Noch keine weiteren Teammitglieder.</p>;
+  if (project.primary) return <p>{t.primaryHint}</p>;
+  if (!members.length) return <p>{t.noMembers}</p>;
   const member = members.find(item => item.memberId === memberId);
   const permissions = new Map(project.access.map(item => [item.memberId, item.access]));
   const expectedAccess = permissions.get(memberId) ?? 'none';
@@ -70,33 +75,33 @@ function ProjectAccess({ project, members, disabled, onSave }: {
     event.preventDefault();
     if (canSave) onSave({ memberId, access, expectedAccess });
   }}>
-    <label>Mitglied
+    <label>{t.member}
       <select value={memberId} disabled={disabled} onChange={event => {
         setMemberId(event.currentTarget.value); setChoice(null);
       }}>
-        <option value="">Person wählen</option>
+        <option value="">{t.choosePerson}</option>
         {members.map(item => <option key={item.memberId} value={item.memberId}>
           {item.displayName} · {accessLabel[permissions.get(item.memberId) ?? 'none']}
         </option>)}
       </select>
     </label>
     {member && <>
-      <label>Projektzugriff
+      <label>{t.access}
         <select value={access} disabled={disabled} onChange={event => setChoice(event.currentTarget.value as Access)}>
-          <option value="none">Kein Zugriff</option>
-          <option value="read">Nur lesen</option>
-          {member.role !== 'viewer' && <option value="edit">Bearbeiten</option>}
+          <option value="none">{t.noAccess}</option>
+          <option value="read">{t.read}</option>
+          {member.role !== 'viewer' && <option value="edit">{t.edit}</option>}
         </select>
       </label>
       <button className="secondary-button" type="submit" disabled={!canSave}>
-        {access === expectedAccess ? 'Zugriff ändern' : actionLabel[access]}
+        {access === expectedAccess ? t.modify : actionLabel[access]}
       </button>
     </>}
   </form>;
 }
 
 export function ManagedTeamProjects(props: Props) {
-  const available = typeof window.studio.teamProjectDirectory === 'function' &&
+  const available = typeof window !== 'undefined' && typeof window.studio?.teamProjectDirectory === 'function' &&
     typeof window.studio.createManagedTeamProject === 'function' && typeof window.studio.changeManagedProjectAccess === 'function';
   const { capacity, failed } = useInvitationCapacity(props.workspaceId, available);
   if (capacity?.projectManagement !== true) return null;
@@ -105,6 +110,7 @@ export function ManagedTeamProjects(props: Props) {
 }
 
 function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, offline, onChanged }: Props) {
+  const t = teamProjectText[useUiLanguage()];
   const scope = { workspaceId, expectedMemberId };
   const [open, setOpen] = useState(false);
   const [directory, setDirectory] = useState<TeamProjectDirectory | null>(null);
@@ -173,20 +179,20 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
         if (!live.current) return;
         if (updated.projectId !== selected.id || updated.archived !== archived || updated.revision !== expectedRevision + 1)
           throw new Error('CLOUD_CONFLICT');
-        setFeedback({ text: archived ? 'Projekt archiviert.' : 'Projekt wiederhergestellt.' });
+        setFeedback({ text: archived ? t.archived : t.restored });
       } else if (selected && typeof change === 'object') {
         const updated = await window.studio.changeManagedProjectAccess({ ...scope, projectId: selected.id, ...change });
         if (!live.current) return;
         if (updated.projectId !== selected.id || updated.memberId !== change.memberId || updated.access !== change.access)
           throw new Error('CLOUD_CONFLICT');
-        setFeedback({ text: change.access === 'none' ? 'Projektzugriff entzogen.' : 'Projektzugriff aktualisiert.' });
+        setFeedback({ text: change.access === 'none' ? t.revoked : t.accessUpdated });
       } else {
         const request = repeat && retry ? retry : { name, requestId: crypto.randomUUID() };
         setRetry(request);
         const created = await window.studio.createManagedTeamProject({ ...scope, ...request });
         if (!live.current) return;
         setRetry(null); setDraft(''); setSelectedId(created.id);
-        setFeedback({ text: 'Projekt angelegt. Du kannst es im Projektmenü öffnen.' });
+        setFeedback({ text: t.created });
       }
       onChanged();
     } catch (reason) {
@@ -194,16 +200,16 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
       const conflict = /CLOUD_CONFLICT/.test(String(reason));
       if (change === 'archive') {
         const text = selected?.archived
-          ? 'Wiederherstellung nicht bestätigt. Prüfe den Projektstatus und ob ein Projektplatz frei ist.'
+          ? t.restoreUnknown
           : conflict
-            ? 'Archivierung nicht bestätigt. Prüfe den Projektstand und ob ein Agentenauftrag läuft oder reserviert ist.'
-            : 'Archivierung nicht bestätigt. Prüfe den aktuellen Projektstatus.';
+            ? t.archiveBusy
+            : t.archiveUnknown;
         setFeedback({ error: true, text });
         onChanged();
       } else setFeedback({ error: true, text: conflict
-        ? 'Der Stand hat sich geändert. Prüfe die aktualisierte Projektliste und die Rechte.'
-        : change ? 'Änderung nicht bestätigt. Prüfe den aktuellen Zugriff.'
-          : 'Anlage nicht bestätigt. Wiederhole die Anfrage mit demselben Namen.' });
+        ? t.changed
+        : change ? t.accessUnknown
+          : t.createUnknown });
     } finally {
       writing.current = false;
       if (live.current) { setSaving(false); setReload(value => value + 1); }
@@ -211,40 +217,40 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
   }
 
   return <details className="managed-team-projects" hidden={!visible} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Teamprojekte verwalten</summary>
+    <summary>{t.manage}</summary>
     {open && visible && <div>
-      {offline ? <p role="status">Bitte warte, bis die Verbindung wiederhergestellt ist.</p>
-        : readFailed ? <p role="alert">Projektliste nicht verfügbar. <button type="button" className="text-button"
-          onClick={() => setReload(value => value + 1)}>Erneut laden</button></p>
-        : !directory ? <p role="status">Projektliste wird geladen …</p> : <>
+      {offline ? <p role="status">{t.wait}</p>
+        : readFailed ? <p role="alert">{t.unavailable} <button type="button" className="text-button"
+          onClick={() => setReload(value => value + 1)}>{t.reload}</button></p>
+        : !directory ? <p role="status">{t.loading}</p> : <>
           <div className="managed-projects-heading">
-            <span>{directory.limit === 1 ? '1 Projekt aktiv' : `${activeCount} von ${directory.limit} Projekten aktiv`}
-              {directory.projects.length > activeCount && ` · ${directory.projects.length - activeCount} archiviert`}</span>
-            <button type="button" className="icon-button" disabled={locked} aria-label="Projektliste aktualisieren"
-              title="Projektliste aktualisieren" onClick={() => { setFeedback(null); setReload(value => value + 1); }}>
+            <span>{directory.limit === 1 ? t.oneProject : `${activeCount} ${t.of} ${directory.limit} ${t.activeProjects}`}
+              {directory.projects.length > activeCount && ` · ${directory.projects.length - activeCount} ${t.archivedCount}`}</span>
+            <button type="button" className="icon-button" disabled={locked} aria-label={t.refresh}
+              title={t.refresh} onClick={() => { setFeedback(null); setReload(value => value + 1); }}>
               <RefreshCw size={15} aria-hidden="true" />
             </button>
           </div>
           {full && !repeat ? <p>{directoryFull
-            ? 'Das Projektverzeichnis ist einschließlich Archiv voll.' : 'Das Projektlimit ist erreicht.'}</p> : <>
+            ? t.directoryFull : t.limit}</p> : <>
             <form onSubmit={event => { event.preventDefault(); void save(); }}>
-              <label>Neues Projekt
+              <label>{t.newProject}
                 <input value={draft} maxLength={80} autoComplete="off" disabled={locked} readOnly={full}
                   onChange={event => setDraft(event.currentTarget.value)} />
               </label>
               <button type="submit" className="secondary-button" disabled={!canCreate}>
-                {repeat ? 'Anfrage wiederholen' : 'Projekt anlegen'}
+                {repeat ? t.repeat : t.create}
               </button>
             </form>
-            <p>{draft && !valid ? 'Verwende einen Namen ohne Steuerzeichen.' : 'Neue Projekte sind zunächst nur für dich sichtbar.'}</p>
+            <p>{draft && !valid ? t.invalidName : t.privateHint}</p>
           </>}
-          <label>Projekt
+          <label>{t.project}
             <select ref={projectPicker} value={selected?.id ?? ''} disabled={locked} onChange={event => {
               setSelectedId(event.currentTarget.value); setFeedback(null);
             }}>
-              {!selected && <option value="">Projekt wählen</option>}
+              {!selected && <option value="">{t.chooseProject}</option>}
               {directory.projects.map(item => <option value={item.id} key={item.id}>
-                {item.archived && 'Archiv · '}{item.name}{item.primary ? ' (Hauptprojekt)' : ''}
+                {item.archived && t.archiveTag + ' '}{item.name}{item.primary ? ' ' + t.primary : ''}
               </option>)}
             </select>
           </label>
@@ -254,7 +260,7 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
           {archiving && selected && !selected.primary && <ProjectArchive key={'archive-' + selected.id} project={selected}
             full={activeFull} disabled={locked} onBegin={() => setFeedback(null)} onConfirm={() => void save('archive')} />}
         </>}
-      {saving ? <p role="status">Wird gespeichert …</p> : feedback &&
+      {saving ? <p role="status">{t.saving}</p> : feedback &&
         <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
     </div>}
   </details>;

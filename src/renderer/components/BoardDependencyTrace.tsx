@@ -1,3 +1,5 @@
+import type { LanguagePreference } from '../language';
+import { boardLabels } from '../board-language';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Card } from '../../shared/types';
@@ -41,7 +43,8 @@ function tracePath(source: DOMRect, target: DOMRect): string {
   return `M ${x1} ${y1} C ${gutter} ${y1}, ${gutter} ${y2}, ${x2 - 4} ${y2}`;
 }
 
-export function BoardDependencyTrace({ projectId, cards, onOpenCard }: { projectId: string; cards: Card[]; onOpenCard: (id: string) => void }) {
+export function BoardDependencyTrace({ language = 'de', projectId, cards, onOpenCard }: { language?: LanguagePreference; projectId: string; cards: Card[]; onOpenCard: (id: string) => void }) {
+  const t = boardLabels(language);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [dependencies, setDependencies] = useState<RunDependency[]>([]);
   const [dependencyIndex, setDependencyIndex] = useState(0);
@@ -118,9 +121,9 @@ export function BoardDependencyTrace({ projectId, cards, onOpenCard }: { project
   return <>
     {layout.lines.length ? createPortal(<svg className="board-dependency-overlay" aria-hidden="true" width="100%" height="100%">
       <defs><marker id="board-dependency-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" /></marker></defs>
-      {layout.lines.map((line) => <g key={line.id}><path className="board-dependency-line" d={line.path} markerEnd="url(#board-dependency-arrow)" /><text x={line.labelX} y={line.labelY} className="board-dependency-label">vorher</text></g>)}
+      {layout.lines.map((line) => <g key={line.id}><path className="board-dependency-line" d={line.path} markerEnd="url(#board-dependency-arrow)" /><text x={line.labelX} y={line.labelY} className="board-dependency-label">{t('first')}</text></g>)}
     </svg>, document.body) : null}
-    {targetWrap && layout.hidden.length ? createPortal(<div className="board-dependency-hidden" role="note"><span>Vorher nötig:</span>{layout.hidden.map((dependency) => <button key={dependency.prerequisiteCardId} type="button" onClick={() => onOpenCard(dependency.prerequisiteCardId)}>{dependency.prerequisiteTitle} ↗</button>)}</div>, targetWrap) : null}
-    {targetWrap && dependencies.length > 1 ? createPortal(<div className="board-dependency-nav" role="group" aria-label="Vorgängerkarte auswählen"><span>Vorgänger {dependencyIndex + 1} von {dependencies.length}</span><button type="button" aria-label="Vorherigen Vorgänger zeigen" onClick={() => setDependencyIndex((index) => (index - 1 + dependencies.length) % dependencies.length)}>‹</button><button type="button" aria-label="Nächsten Vorgänger zeigen" onClick={() => setDependencyIndex((index) => (index + 1) % dependencies.length)}>›</button></div>, targetWrap) : null}
+    {targetWrap && layout.hidden.length ? createPortal(<div className="board-dependency-hidden" role="note"><span>{t('needed')}</span>{layout.hidden.map((dependency) => <button key={dependency.prerequisiteCardId} type="button" onClick={() => onOpenCard(dependency.prerequisiteCardId)}>{dependency.prerequisiteTitle} ↗</button>)}</div>, targetWrap) : null}
+    {targetWrap && dependencies.length > 1 ? createPortal(<div className="board-dependency-nav" role="group" aria-label={t('choosePredecessor')}><span>{t('predecessor', dependencyIndex + 1, dependencies.length)}</span><button type="button" aria-label={t('previous')} onClick={() => setDependencyIndex((index) => (index - 1 + dependencies.length) % dependencies.length)}>‹</button><button type="button" aria-label={t('next')} onClick={() => setDependencyIndex((index) => (index + 1) % dependencies.length)}>›</button></div>, targetWrap) : null}
   </>;
 }

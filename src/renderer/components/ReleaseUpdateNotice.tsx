@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import { ArrowDownToLine, Check, LoaderCircle } from 'lucide-react';
 import type { ReleaseUpdateState } from '../../shared/release-update';
+import type { LanguagePreference } from '../language';
+import { releaseCopy } from './release-language';
 import './release-update.css';
 
-export function ReleaseUpdateNotice({ state, onState, floating = false }: { state: ReleaseUpdateState;
-  onState: (state: ReleaseUpdateState) => void; floating?: boolean }) {
+// The updater sends fixed German messages over IPC. Preserve unknown diagnostics verbatim.
+const updateMessages = ['rateLimit', 'offline', 'invalid', 'checkFailed', 'installFailed', 'downloadFailed', 'closeWork'] as const;
+
+export function ReleaseUpdateNotice({ state, onState, language = 'de', floating = false }: { state: ReleaseUpdateState;
+  onState: (state: ReleaseUpdateState) => void; floating?: boolean; language?: LanguagePreference }) {
+  const t = releaseCopy[language];
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<'startError' | 'laterError' | null>(null);
 
   if (state.phase === 'unsupported' || state.phase === 'current' || (!state.availableVersion && state.phase !== 'error')) return null;
 
@@ -14,16 +20,17 @@ export function ReleaseUpdateNotice({ state, onState, floating = false }: { stat
   const installing = state.phase === 'installing';
   const working = downloading || installing;
   const downloaded = state.phase === 'blocked' || installing;
-  const title = downloading ? 'Update wird geladen'
-    : installing ? 'Branchloom startet neu'
-    : state.phase === 'blocked' ? 'Download abgeschlossen'
-    : !state.availableVersion ? 'Updateprüfung nicht möglich'
-    : `Update ${state.availableVersion} verfügbar`;
-  const detail = actionError ?? state.message ?? (downloading
-    ? 'Du kannst während des Downloads weiterarbeiten.'
-    : installing ? 'Die Installation läuft ohne weiteres Fenster. Danach öffnet sich die neue Version.'
-    : state.phase === 'blocked' ? 'Laufende Arbeit zuerst abschließen. Das Update bleibt bereit.'
-    : state.availableVersion ? 'Entscheide selbst, wann die neue Version installiert wird.' : 'Es wurde nichts heruntergeladen.');
+  const title = downloading ? t.downloading
+    : installing ? t.restarting
+    : state.phase === 'blocked' ? t.complete
+    : !state.availableVersion ? t.checkUnavailable
+    : t.available.replace('{version}', state.availableVersion);
+  const message = state.message && updateMessages.find(key => releaseCopy.de[key] === state.message);
+  const detail = actionError ? t[actionError] : message ? t[message] : state.message ?? (downloading
+    ? t.downloadingHint
+    : installing ? t.installingHint
+    : state.phase === 'blocked' ? t.blockedHint
+    : state.availableVersion ? t.availableHint : t.noDownload);
   const version = state.availableVersion ? `${state.currentVersion} → ${state.availableVersion}` : state.currentVersion;
   const percent = downloading ? state.percent : downloaded ? 100 : null;
 
@@ -31,7 +38,7 @@ export function ReleaseUpdateNotice({ state, onState, floating = false }: { stat
     setBusy(true);
     setActionError(null);
     try { onState(await window.studio.installReleaseUpdate()); }
-    catch { setActionError('Das Update konnte nicht gestartet werden. Versuche es erneut.'); }
+    catch { setActionError('startError'); }
     finally { setBusy(false); }
   }
 
@@ -39,24 +46,24 @@ export function ReleaseUpdateNotice({ state, onState, floating = false }: { stat
     setBusy(true);
     setActionError(null);
     try { onState(await window.studio.laterReleaseUpdate()); }
-    catch { setActionError('Die Auswahl konnte nicht gespeichert werden. Versuche es erneut.'); }
+    catch { setActionError('laterError'); }
     finally { setBusy(false); }
   }
 
   return <aside className={`release-update-notice${floating ? ' release-update-floating' : ''}`}
-    role="status" aria-live="polite" aria-label="Branchloom Update">
+    role="status" aria-live="polite" aria-label={t.updateLabel}>
     <div className="release-update-heading">
       <span className="release-update-icon" aria-hidden="true">{working ? <LoaderCircle size={17} className="release-update-spin" /> : downloaded ? <Check size={17} /> : <ArrowDownToLine size={17} />}</span>
       <div className="release-update-copy"><strong>{title}</strong><span>{version}</span></div>
     </div>
     <p className="release-update-detail">{detail}</p>
     {downloading || downloaded ? <div className="release-update-transfer" aria-live="off">
-      <div className="release-update-transfer-label"><span>{downloading ? 'Download' : 'Paket geladen'}</span><strong>{percent === null ? '—' : `${percent} %`}</strong></div>
-      <progress aria-label="Update-Download" max={100} value={percent ?? undefined} />
+      <div className="release-update-transfer-label"><span>{downloading ? t.download : t.downloaded}</span><strong>{percent === null ? '—' : `${percent} %`}</strong></div>
+      <progress aria-label={t.downloadLabel} max={100} value={percent ?? undefined} />
     </div> : null}
     {!working ? <div className="release-update-actions">
-      <button type="button" className="release-update-later" disabled={busy} onClick={() => void later()}>Später</button>
-      <button type="button" className="release-update-now" disabled={busy} onClick={() => void update()}>{state.phase === 'blocked' ? 'Jetzt installieren' : state.phase === 'error' ? state.availableVersion ? 'Erneut versuchen' : 'Erneut prüfen' : 'Aktualisieren'}</button>
+      <button type="button" className="release-update-later" disabled={busy} onClick={() => void later()}>{t.later}</button>
+      <button type="button" className="release-update-now" disabled={busy} onClick={() => void update()}>{state.phase === 'blocked' ? t.install : state.phase === 'error' ? state.availableVersion ? t.retry : t.checkAgain : t.update}</button>
     </div> : null}
   </aside>;
 }

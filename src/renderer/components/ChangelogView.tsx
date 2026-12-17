@@ -1,3 +1,4 @@
+import { useWorkspaceText } from '../workspace-language';
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import { AgentCaption } from './AgentCaption';
@@ -419,6 +420,7 @@ export function ChangelogReport({ result, preview, integrationItems = null, inte
 export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQaReport, onOpenSession }: { projectId: string;
   cardTitles?: Array<{ id: string; title: string }>;
   onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void; onOpenSession?: (sessionId: string) => void }) {
+  const tx = useWorkspaceText();
   const filterPanel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     function closeOutside(event: PointerEvent) {
@@ -512,32 +514,32 @@ export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQa
 
   const running = currentResult?.agentRuns.filter((run) => run.state === 'running' && (!effectiveAgent || run.agentName === effectiveAgent));
   const preview = <details className="changelog-preview">
-    <summary><Monitor size={15} aria-hidden="true" /> Projektvorschau</summary>
+    <summary><Monitor size={15} aria-hidden="true" /> {tx('Projektvorschau')}</summary>
     <ProjectStaticPreviewPanel key={projectId} projectId={projectId} head={currentResult?.head ?? null} />
   </details>;
   return <section className="standard-page changelog-page" aria-label="Changelog">
     <div className="cl-heading">
       <div className="cl-title"><h2>Changelog</h2>
-        {running?.length ? <span title={'Stand ' + fullTime(currentResult!.checkedAt)}>{currentResult!.agentRunTotal > currentResult!.agentRuns.length ? 'Mindestens ' : ''}{running.length} {running.length === 1 ? 'aktiver Lauf' : 'aktive Läufe'}</span> : null}
+        {running?.length ? <span title={tx('Stand ') + fullTime(currentResult!.checkedAt)}>{currentResult!.agentRunTotal > currentResult!.agentRuns.length ? tx('Mindestens ') : ''}{running.length} {running.length === 1 ? tx('aktiver Lauf') : tx('aktive Läufe')}</span> : null}
       </div>
       <div className="changelog-controls">
         <div className="changelog-controls-primary">
-          {agentNames.length ? <label><select aria-label="Agenten filtern" value={effectiveAgent} onChange={(event) => { setAgentName(event.target.value); if (event.target.value) { setGitAuthor(''); setEventFilter('all'); } }}><option value="">Alle Agenten</option>{agentNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label> : null}
-          <label><select aria-label="Zeitraum" value={period} onChange={(event) => setPeriod(event.target.value as ChangelogPeriod)}><option value="day">Letzte 24 Stunden</option><option value="week">Letzte 7 Tage</option></select></label>
-          <button type="button" title="Aktualisieren" aria-label="Aktualisieren" className="secondary-button" onClick={() => setRefresh((value) => value + 1)} disabled={loading}><RefreshCw size={15} aria-hidden="true" /></button>
+          {agentNames.length ? <label><select aria-label={tx('Agenten filtern')} value={effectiveAgent} onChange={(event) => { setAgentName(event.target.value); if (event.target.value) { setGitAuthor(''); setEventFilter('all'); } }}><option value="">{tx('Alle Agenten')}</option>{agentNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label> : null}
+          <label><select aria-label={tx('Zeitraum')} value={period} onChange={(event) => setPeriod(event.target.value as ChangelogPeriod)}><option value="day">{tx('Letzte 24 Stunden')}</option><option value="week">{tx('Letzte 7 Tage')}</option></select></label>
+          <button type="button" title={tx('Aktualisieren')} aria-label={tx('Aktualisieren')} className="secondary-button" onClick={() => setRefresh((value) => value + 1)} disabled={loading}><RefreshCw size={15} aria-hidden="true" /></button>
         </div>
         <details ref={filterPanel} className="changelog-controls-extra">
-          <summary title="Filter und Export" aria-label="Filter und Export"><SlidersHorizontal size={15} />{eventFilter !== 'all' || scope !== 'head' ? ' Filter aktiv' : null}</summary>
+          <summary title={tx('Filter und Export')} aria-label={tx('Filter und Export')}><SlidersHorizontal size={15} />{eventFilter !== 'all' || scope !== 'head' ? tx(' Filter aktiv') : null}</summary>
           <div>
-            <label>Quellen<select value={scope} onChange={(event) => setScope(event.target.value as ChangelogScope)}><option value="head">Nur Projekt-HEAD</option><option value="saved-worktrees">Projekt-HEAD + Karten-Worktrees</option></select></label>
-            <label>Verlauf · Ereignisse<select aria-label="Ereignisse" value={eventFilter} onChange={(event) => { const kind = event.target.value as ChangelogEventFilter; setEventFilter(kind); if (kind !== 'run' && kind !== 'codex' && kind !== 'all') setAgentName(''); if (kind !== 'code') setGitAuthor(''); }}><option value="all">Alle Ereignisse</option><option value="run">Agentenläufe</option><option value="codex">Codex-Ereignisse</option><option value="card">Kartenwechsel</option><option value="code">Git-Commits</option><option value="push">Git-Pushes</option><option value="integration">Karten-Übernahmen</option><option value="qa">Browser-QA</option><option value="review">Diff-Reviews</option></select></label>
-            {gitAuthors.length ? <label>Verlauf · Git-Autor<select aria-label="Git-Autor" value={effectiveAuthor} onChange={(event) => { setGitAuthor(event.target.value); if (event.target.value) { setAgentName(''); setEventFilter('code'); } }}><option value="">Alle Git-Autoren</option>{gitAuthors.map((author) => <option key={author} value={author}>{author}</option>)}</select></label> : null}
-            <button type="button" className="secondary-button" onClick={() => void copy()} disabled={!currentResult || loading}><Clipboard size={15} aria-hidden="true" /> {copied ? 'Gesamter Bericht kopiert' : 'Gesamten Bericht kopieren'}</button>
+            <label>{tx('Quellen')}<select value={scope} onChange={(event) => setScope(event.target.value as ChangelogScope)}><option value="head">{tx('Nur Projekt-HEAD')}</option><option value="saved-worktrees">{tx('Projekt-HEAD + Karten-Worktrees')}</option></select></label>
+            <label>{tx('Verlauf · Ereignisse')}<select aria-label={tx('Ereignisse')} value={eventFilter} onChange={(event) => { const kind = event.target.value as ChangelogEventFilter; setEventFilter(kind); if (kind !== 'run' && kind !== 'codex' && kind !== 'all') setAgentName(''); if (kind !== 'code') setGitAuthor(''); }}><option value="all">{tx('Alle Ereignisse')}</option><option value="run">{tx('Agentenläufe')}</option><option value="codex">{tx('Codex-Ereignisse')}</option><option value="card">{tx('Kartenwechsel')}</option><option value="code">Git-Commits</option><option value="push">Git-Pushes</option><option value="integration">{tx('Karten-Übernahmen')}</option><option value="qa">{tx('Browser-QA')}</option><option value="review">{tx('Diff-Reviews')}</option></select></label>
+            {gitAuthors.length ? <label>{tx('Verlauf · Git-Autor')}<select aria-label={tx('Git-Autor')} value={effectiveAuthor} onChange={(event) => { setGitAuthor(event.target.value); if (event.target.value) { setAgentName(''); setEventFilter('code'); } }}><option value="">{tx('Alle Git-Autoren')}</option>{gitAuthors.map((author) => <option key={author} value={author}>{author}</option>)}</select></label> : null}
+            <button type="button" className="secondary-button" onClick={() => void copy()} disabled={!currentResult || loading}><Clipboard size={15} aria-hidden="true" /> {copied ? tx('Gesamter Bericht kopiert') : tx('Gesamten Bericht kopieren')}</button>
           </div>
         </details>
       </div>
     </div>
-    {error ? <p className="changelog-error" role="alert">{error}{currentResult ? ' Der letzte geprüfte Stand bleibt sichtbar.' : ''}</p> : null}
-    {currentResult && currentResult.period === period && currentResult.scope === scope ? <ChangelogReport key={projectId} preview={preview} result={currentResult} integrationItems={currentIntegration?.items ?? null} integrationError={currentIntegration?.error ?? ''} cardTitles={cardTitles} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent} /> : loading ? <p role="status">Projektverlauf wird gelesen…</p> : null}
+    {error ? <p className="changelog-error" role="alert">{error}{currentResult ? tx(' Der letzte geprüfte Stand bleibt sichtbar.') : ''}</p> : null}
+    {currentResult && currentResult.period === period && currentResult.scope === scope ? <ChangelogReport key={projectId} preview={preview} result={currentResult} integrationItems={currentIntegration?.items ?? null} integrationError={currentIntegration?.error ?? ''} cardTitles={cardTitles} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent} /> : loading ? <p role="status">{tx('Projektverlauf wird gelesen…')}</p> : null}
   </section>;
 }

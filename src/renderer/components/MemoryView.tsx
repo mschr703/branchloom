@@ -1,3 +1,6 @@
+import { languageLocale } from '../language';
+import { useUiLanguage } from '../ui-language';
+import { noteCounts, useWorkspaceText } from '../workspace-language';
 import { graphWheel } from '../graph-wheel';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Files, Network, Download, Eye, Link2, Pencil, Plus, RotateCcw, Search, Trash2, Upload, ZoomIn, ZoomOut } from 'lucide-react';
@@ -25,6 +28,9 @@ const blankDraft = { title: '', body: '', tags: '' };
 const draftFor = (note: MemoryNote | null) => note ? { title: note.title, body: note.body, tags: note.tags.join(', ') } : blankDraft;
 
 export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSession, onOpenCard, registerLeaveGuard }: Props & { workspaceId?: string }) {
+  const tx = useWorkspaceText();
+  const language = useUiLanguage();
+  const locale = languageLocale(language);
   const [area, setArea] = useState<MemoryArea>(() => openNote ? 'notes' : snapshot.notes.length ? 'graph' : 'sources');
   const [teamEditing, setTeamEditing] = useState(false);
   const [query, setQuery] = useState('');
@@ -65,8 +71,8 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
   const tags = useMemo(() => [...new Set(notes.flatMap((note) => note.tags))].sort((a, b) => a.localeCompare(b, 'de-DE')), [notes]);
   const original = draftFor(selected);
   const dirty = Boolean(newNote || selected) && (draft.body !== original.body || draft.title !== original.title || draft.tags !== original.tags);
-  const mayLeaveTeam = () => !teamEditing || window.confirm('Ungespeicherte Team-Absprache verwerfen?');
-  const mayLeave = () => !saving && mayLeaveTeam() && (!dirty || window.confirm('Ungespeicherte Änderungen an der Notiz verwerfen?'));
+  const mayLeaveTeam = () => !teamEditing || window.confirm(tx('Ungespeicherte Team-Absprache verwerfen?'));
+  const mayLeave = () => !saving && mayLeaveTeam() && (!dirty || window.confirm(tx('Ungespeicherte Änderungen an der Notiz verwerfen?')));
   useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, dirty, saving, teamEditing]);
 
   function selectNote(id: string) {
@@ -170,7 +176,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
   }
 
   async function remove() {
-    if (saving || !selected || !window.confirm(`„${selected.title}“ löschen?`)) return;
+    if (saving || !selected || !window.confirm(tx('„{title}“ löschen?').replace('{title}', () => selected.title))) return;
     setSaving(true);
     try {
       const removed = await mutate(() => window.studio.deleteNote(selected.id));
@@ -184,7 +190,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     if (!file || !mayLeave()) return;
     setSaving(true);
     try {
-      if (!/\.md$/i.test(file.name) || file.size > 500_000) throw new Error('Bitte eine Markdown-Datei bis 500 KB auswählen.');
+      if (!/\.md$/i.test(file.name) || file.size > 500_000) throw new Error(tx('Bitte eine Markdown-Datei bis 500 KB auswählen.'));
       const parsed = parseMemoryMarkdownFile(file.name, await file.text());
       if (!newNote) beforeNew.current = { navigation, area };
       setNavigation(emptyNoteNavigation()); setArea('notes'); setLinkAt(null);
@@ -260,22 +266,22 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     <div className="view-header" ref={notesAreaRef}>
       <div><h2>Memory</h2></div>
       {area !== 'team' && <div className="memory-header-actions">
-        <details className="memory-transfer"><summary>Import &amp; Export</summary><div>
-          <input ref={fileInputRef} className="sr-only" type="file" accept=".md,text/markdown" aria-label="Markdown-Datei auswählen" onChange={(event) => void importMarkdown(event)} />
-          <button className="secondary-button" type="button" onClick={() => fileInputRef.current?.click()}><Upload size={16} /> Markdown importieren</button>
-          <button className="secondary-button" type="button" disabled={vaultPending} onClick={() => void previewVaultImport()}><Upload size={16} /> Vault-Ordner importieren</button>
-          <button className="secondary-button" type="button" disabled={!notes.length || exportPending} onClick={() => void exportVault()}><Download size={16} /> {exportPending ? 'Export läuft…' : 'Alle Notizen exportieren'}</button>
+        <details className="memory-transfer"><summary>{tx('Import & Export')}</summary><div>
+          <input ref={fileInputRef} className="sr-only" type="file" accept=".md,text/markdown" aria-label={tx('Markdown-Datei auswählen')} onChange={(event) => void importMarkdown(event)} />
+          <button className="secondary-button" type="button" onClick={() => fileInputRef.current?.click()}><Upload size={16} /> {tx('Markdown importieren')}</button>
+          <button className="secondary-button" type="button" disabled={vaultPending} onClick={() => void previewVaultImport()}><Upload size={16} /> {tx('Vault-Ordner importieren')}</button>
+          <button className="secondary-button" type="button" disabled={!notes.length || exportPending} onClick={() => void exportVault()}><Download size={16} /> {exportPending ? tx('Export läuft…') : tx('Alle Notizen exportieren')}</button>
         </div></details>
-        <button className="primary-button" type="button" disabled={saving} onClick={() => beginNew()}><Plus size={17} /> Neue Notiz</button>
+        <button className="primary-button" type="button" disabled={saving} onClick={() => beginNew()}><Plus size={17} /> {tx('Neue Notiz')}</button>
       </div>}
     </div>
     <nav className="memory-areas" aria-label="Memory">
       {areas.map(([id, name, Icon]) => <button key={id} type="button" data-area={id}
         aria-current={area === id ? 'page' : undefined} onClick={() => { if (mayLeaveTeam()) setArea(id); }}>
-        <Icon size={16} aria-hidden="true" />{name}{id === 'notes' && dirty && <small>Ungespeichert</small>}
+        <Icon size={16} aria-hidden="true" />{tx(name)}{id === 'notes' && dirty && <small>{tx('Ungespeichert')}</small>}
       </button>)}
       {workspaceId && <button type="button" data-area="team" aria-current={area === 'team' ? 'page' : undefined}
-        onClick={() => setArea('team')}><UsersRound size={16} aria-hidden="true" />Team-Memory</button>}
+        onClick={() => setArea('team')}><UsersRound size={16} aria-hidden="true" />{tx('Team-Memory')}</button>}
     </nav>
     {linkAt && <NoteLinkPicker notes={notes} source={selectedId} onClose={() => setLinkAt(null)} onInsert={insertLink}
       initial={draft.body.slice(linkAt.start, linkAt.end).replace(/^\[\[/, '').replace(/\]\]$/, '')} />}
@@ -283,80 +289,80 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     {exportMessage ? <p className="memory-vault-feedback" role="status">{exportMessage}</p> : null}
     {vaultPreview ? <MemoryVaultImportDialog preview={vaultPreview} selected={vaultSelection} busy={vaultPending} onToggle={(key) => setVaultSelection((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onAll={(all) => setVaultSelection(new Set(all ? vaultPreview.files.filter((file) => file.eligible).map((file) => file.key) : []))} onClose={() => setVaultPreview(null)} onImport={() => void acceptVaultImport()} /> : null}
     {area === 'team' ? (workspaceId ? <TeamMemoryView workspaceId={workspaceId} projectId={snapshot.project.id} onOpenCard={onOpenCard} onEditing={setTeamEditing} />
-      : <p role="status">Das Teamprojekt ist nicht verfügbar.</p>)
+      : <p role="status">{tx('Das Teamprojekt ist nicht verfügbar.')}</p>)
       : area === 'sources' ? <ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={openNoteFromMap} /> : <>
-    {tags.length ? <div className="memory-tag-filter" aria-label="Notizen nach Tag filtern"><button className={activeTag ? '' : 'active'} type="button" aria-pressed={!activeTag} onClick={() => setActiveTag('')}>Alle</button>{tags.map((tag) => <button className={activeTag === tag ? 'active' : ''} key={tag} type="button" aria-pressed={activeTag === tag} onClick={() => setActiveTag(tag)}>#{tag}</button>)}</div> : null}
+    {tags.length ? <div className="memory-tag-filter" aria-label={tx('Notizen nach Tag filtern')}><button className={activeTag ? '' : 'active'} type="button" aria-pressed={!activeTag} onClick={() => setActiveTag('')}>{tx('Alle')}</button>{tags.map((tag) => <button className={activeTag === tag ? 'active' : ''} key={tag} type="button" aria-pressed={activeTag === tag} onClick={() => setActiveTag(tag)}>#{tag}</button>)}</div> : null}
     <div className={showNoteGraph ? 'memory-layout' : 'memory-layout without-note-graph'}>
       <aside className="memory-list">
-        <label className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Memory durchsuchen…" aria-label="Memory durchsuchen" /></label>
+        <label className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={tx('Memory durchsuchen…')} aria-label={tx('Memory durchsuchen')} /></label>
         <div className="memory-list-items">
-          {shown.map((note) => <button key={note.id} type="button" className={selectedId === note.id ? 'memory-item selected' : 'memory-item'} aria-current={selectedId === note.id ? 'true' : undefined} onClick={() => selectNote(note.id)}><strong>{note.title}</strong><span>{note.body.slice(0, 92) || 'Keine Beschreibung'}</span><small>{note.tags.slice(0, 3).join(' · ') || new Date(note.updatedAt).toLocaleDateString('de-DE')}</small></button>)}
-          {shown.length === 0 ? <p className="list-empty">{notes.length === 0 ? 'Noch keine Notizen.' : 'Keine Treffer.'}</p> : null}
+          {shown.map((note) => <button key={note.id} type="button" className={selectedId === note.id ? 'memory-item selected' : 'memory-item'} aria-current={selectedId === note.id ? 'true' : undefined} onClick={() => selectNote(note.id)}><strong>{note.title}</strong><span>{note.body.slice(0, 92) || tx('Keine Beschreibung')}</span><small>{note.tags.slice(0, 3).join(' · ') || new Date(note.updatedAt).toLocaleDateString(locale)}</small></button>)}
+          {shown.length === 0 ? <p className="list-empty">{notes.length === 0 ? tx('Noch keine Notizen.') : tx('Keine Treffer.')}</p> : null}
         </div>
       </aside>
-      {showNoteGraph ? <section className="graph-panel" aria-label="Manuelle Notizverknüpfungen">
-        <div className="graph-header"><div><h3>Verknüpfungen</h3>
-          <span>{scope.notes.length} {scope.notes.length === 1 ? 'Notiz' : 'Notizen'} · {scope.edges.length} {scope.edges.length === 1 ? 'Verweis' : 'Verweise'}{scope.hiddenCount ? ` · ${scope.hiddenCount} weitere` : ''}</span></div>
-          <div className="graph-modes" role="group" aria-label="Graphansicht"><button type="button" aria-pressed={!scope.focused} onClick={() => setGraphMode('all')}>Alle</button><button type="button" aria-pressed={scope.focused} disabled={!canFocus} onClick={() => setGraphMode('focus')}>Umgebung</button></div>
+      {showNoteGraph ? <section className="graph-panel" aria-label={tx('Manuelle Notizverknüpfungen')}>
+        <div className="graph-header"><div><h3>{tx('Verknüpfungen')}</h3>
+          <span>{noteCounts(language, scope.notes.length, scope.edges.length)}{scope.hiddenCount ? ` · ${scope.hiddenCount} ${tx('weitere')}` : ''}</span></div>
+          <div className="graph-modes" role="group" aria-label={tx('Graphansicht')}><button type="button" aria-pressed={!scope.focused} onClick={() => setGraphMode('all')}>{tx('Alle')}</button><button type="button" aria-pressed={scope.focused} disabled={!canFocus} onClick={() => setGraphMode('focus')}>{tx('Umgebung')}</button></div>
         </div>
         {shown.length || !notes.length ? <MemoryGraph scope={scope} selectedId={selectedId} onSelect={selectNote} />
-          : <p className="graph-empty">Keine Notizen für diesen Filter.</p>}
+          : <p className="graph-empty">{tx('Keine Notizen für diesen Filter.')}</p>}
         <p className="graph-caption">{scope.edges.length
-          ? 'Klick öffnet die Notiz. Ziehe einen Punkt oder die Fläche. Zoome mit dem Mausrad oder + und −.'
-          : <>Verbinde Notizen über „Verknüpfen“ oder mit <code>[[Notiztitel]]</code> im Text.</>}</p>
+          ? tx('Klick öffnet die Notiz. Ziehe einen Punkt oder die Fläche. Zoome mit dem Mausrad oder + und −.')
+          : tx('Verbinde Notizen über „Verknüpfen“ oder mit [[Notiztitel]] im Text.')}</p>
       </section> : null}
       <div className="memory-main" ref={readerRef}>
         {newNote || selected ? <>
           <div className="memory-modebar">
-            {dirty && <span>Ungespeichert</span>}
+            {dirty && <span>{tx('Ungespeichert')}</span>}
             <div>
-              <button className="icon-button" type="button" disabled={!navigation.back.length} aria-label="Vorherige Notiz" title="Vorherige Notiz" onClick={() => mayLeave() && setNavigation(previousMemoryNote)}><ArrowLeft size={16} /></button>
-              <button className="icon-button" type="button" disabled={!navigation.forward.length} aria-label="Nächste Notiz" title="Nächste Notiz" onClick={() => mayLeave() && setNavigation(nextMemoryNote)}><ArrowRight size={16} /></button>
+              <button className="icon-button" type="button" disabled={!navigation.back.length} aria-label={tx('Vorherige Notiz')} title={tx('Vorherige Notiz')} onClick={() => mayLeave() && setNavigation(previousMemoryNote)}><ArrowLeft size={16} /></button>
+              <button className="icon-button" type="button" disabled={!navigation.forward.length} aria-label={tx('Nächste Notiz')} title={tx('Nächste Notiz')} onClick={() => mayLeave() && setNavigation(nextMemoryNote)}><ArrowRight size={16} /></button>
               {selected ? <button className="secondary-button small" type="button" disabled={saving} onClick={() => {
                 if (mode === 'preview') { setArea('notes'); setMode('edit'); }
                 else setMode('preview');
-              }}>{mode === 'preview' ? <Pencil size={14} /> : <Eye size={14} />}{mode === 'preview' ? 'Bearbeiten' : 'Vorschau'}</button> : null}
-              {selected && mode === 'preview' && !dirty ? <button className="icon-button" aria-label="Markdown exportieren" title="Markdown exportieren" type="button" onClick={exportMarkdown}><Download size={15} /></button> : null}
-              {sourceSessionId && onOpenSession ? <button className="secondary-button small" type="button" onClick={() => onOpenSession(sourceSessionId)}><ArrowUpRight size={14} /> Quellverlauf öffnen</button> : null}
-              {selected ? <button className="icon-button danger-icon" type="button" aria-label="Notiz löschen" disabled={saving} onClick={() => void remove()}><Trash2 size={17} /></button> : null}
+              }}>{mode === 'preview' ? <Pencil size={14} /> : <Eye size={14} />}{mode === 'preview' ? tx('Bearbeiten') : tx('Vorschau')}</button> : null}
+              {selected && mode === 'preview' && !dirty ? <button className="icon-button" aria-label={tx('Markdown exportieren')} title={tx('Markdown exportieren')} type="button" onClick={exportMarkdown}><Download size={15} /></button> : null}
+              {sourceSessionId && onOpenSession ? <button className="secondary-button small" type="button" onClick={() => onOpenSession(sourceSessionId)}><ArrowUpRight size={14} /> {tx('Quellverlauf öffnen')}</button> : null}
+              {selected ? <button className="icon-button danger-icon" type="button" aria-label={tx('Notiz löschen')} disabled={saving} onClick={() => void remove()}><Trash2 size={17} /></button> : null}
             </div>
           </div>
           {mode === 'preview' && selected ? <div className="memory-preview">
             <h2>{draft.title}</h2>
             <MemoryMarkdown body={draft.body} notes={notes} onOpenNote={selectNote} onCreateNote={beginNew} />
             {selected.tags.length ? <div className="memory-preview-tags">{selected.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div> : null}
-            {dirty && <button className="text-button" type="button" onClick={() => { setArea('notes'); setMode('edit'); }}>Zum Speichern bearbeiten</button>}
+            {dirty && <button className="text-button" type="button" onClick={() => { setArea('notes'); setMode('edit'); }}>{tx('Zum Speichern bearbeiten')}</button>}
           </div> : <form className="memory-editor" onSubmit={(event) => void save(event)}>
-            <input ref={titleRef} disabled={saving} className="memory-title" value={draft.title} onChange={(event) => setDraft((old) => ({ ...old, title: event.target.value }))} placeholder="Titel der Notiz" aria-label="Titel der Notiz" required maxLength={120} />
-            {titleTaken && <p className="inline-note" role="status">Dieser Titel ist bereits vergeben. Verweise auf doppelte Titel sind nicht eindeutig.</p>}
+            <input ref={titleRef} disabled={saving} className="memory-title" value={draft.title} onChange={(event) => setDraft((old) => ({ ...old, title: event.target.value }))} placeholder={tx('Titel der Notiz')} aria-label={tx('Titel der Notiz')} required maxLength={120} />
+            {titleTaken && <p className="inline-note" role="status">{tx('Dieser Titel ist bereits vergeben. Verweise auf doppelte Titel sind nicht eindeutig.')}</p>}
             {selected && incoming.length > 0 && noteTitleKey(selected.title) !== noteTitleKey(draft.title) &&
-              <p className="inline-note" role="status">Beim Umbenennen bleiben Verweise mit dem alten Titel in anderen Notizen unverändert.</p>}
-            <label className="field-label">Text<textarea ref={bodyRef} disabled={saving} className="memory-body" value={draft.body}
+              <p className="inline-note" role="status">{tx('Beim Umbenennen bleiben Verweise mit dem alten Titel in anderen Notizen unverändert.')}</p>}
+            <label className="field-label">{tx('Text')}<textarea ref={bodyRef} disabled={saving} className="memory-body" value={draft.body}
               onChange={(event) => setDraft((old) => ({ ...old, body: event.target.value }))}
               onKeyDown={(event) => {
                 if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
                   event.stopPropagation(); event.preventDefault(); setLinkAt(linkInsertion(draft.body, bodyRef.current));
                 }
-              }} placeholder="Verweise mit [[Notiztitel]] oder wähle „Verknüpfen“." rows={10} /></label>
-            <label className="field-label">Tags (Komma getrennt)<input disabled={saving} value={draft.tags} onChange={(event) => setDraft((old) => ({ ...old, tags: event.target.value }))} placeholder="Projekt, Idee, Entscheidung" /></label>
+              }} placeholder={tx('Verweise mit [[Notiztitel]] oder wähle „Verknüpfen“.')} rows={10} /></label>
+            <label className="field-label">{tx('Tags (Komma getrennt)')}<input disabled={saving} value={draft.tags} onChange={(event) => setDraft((old) => ({ ...old, tags: event.target.value }))} placeholder={tx('Projekt, Idee, Entscheidung')} /></label>
             <div className="memory-editor-actions">
-              <button type="button" className="secondary-button" disabled={saving} onClick={() => setLinkAt(linkInsertion(draft.body, bodyRef.current))}><Link2 size={15} /> Verknüpfen</button>
-              <button className="text-button" type="button" disabled={saving} onClick={cancelEdit}>Abbrechen</button>
-              <button className="primary-button" type="submit" disabled={saving || !draft.title.trim()}>{saving ? 'Speichert…' : 'Notiz speichern'}</button>
+              <button type="button" className="secondary-button" disabled={saving} onClick={() => setLinkAt(linkInsertion(draft.body, bodyRef.current))}><Link2 size={15} /> {tx('Verknüpfen')}</button>
+              <button className="text-button" type="button" disabled={saving} onClick={cancelEdit}>{tx('Abbrechen')}</button>
+              <button className="primary-button" type="submit" disabled={saving || !draft.title.trim()}>{saving ? tx('Speichert…') : tx('Notiz speichern')}</button>
             </div>
           </form>}
           {selected && mode === 'preview' && <><div className="note-connections">
-            <section><h3>Verweist auf</h3>
+            <section><h3>{tx('Verweist auf')}</h3>
               {outgoing.map((note) => <button key={note.id} type="button" onClick={() => selectNote(note.id)}>{note.title}</button>)}
-              <button type="button" className="connect-note" disabled={saving} onClick={() => setLinkAt(linkInsertion(draft.body, null))}><Link2 size={14} /> Verknüpfen</button>
+              <button type="button" className="connect-note" disabled={saving} onClick={() => setLinkAt(linkInsertion(draft.body, null))}><Link2 size={14} /> {tx('Verknüpfen')}</button>
             </section>
-            <section><h3>Verknüpft von</h3>
-              {incoming.length ? incoming.map((note) => <button key={note.id} type="button" onClick={() => selectNote(note.id)}>{note.title}</button>) : <p>Noch keine Rückverweise.</p>}
+            <section><h3>{tx('Verknüpft von')}</h3>
+              {incoming.length ? incoming.map((note) => <button key={note.id} type="button" onClick={() => selectNote(note.id)}>{note.title}</button>) : <p>{tx('Noch keine Rückverweise.')}</p>}
             </section>
           </div>
           <MemoryGitSourcePanel projectId={snapshot.project.id} noteId={selected.id} /></>}
-        </> : <div className="feature-empty memory-empty"><BookOpen size={24} /><h3>{notes.length ? 'Wähle eine Notiz' : 'Deine erste Notiz'}</h3>
-          <p>{notes.length ? 'Wähle einen Titel, um die Notiz und ihre Verknüpfungen zu öffnen.' : 'Halte eine Idee fest. Mit [[Notiztitel]] kannst du weitere Notizen verknüpfen.'}</p>
+        </> : <div className="feature-empty memory-empty"><BookOpen size={24} /><h3>{notes.length ? tx('Wähle eine Notiz') : tx('Deine erste Notiz')}</h3>
+          <p>{notes.length ? tx('Wähle einen Titel, um die Notiz und ihre Verknüpfungen zu öffnen.') : tx('Halte eine Idee fest. Mit [[Notiztitel]] kannst du weitere Notizen verknüpfen.')}</p>
           <button className="secondary-button" type="button" onClick={() => beginNew()}>Notiz anlegen</button></div>}
       </div>
     </div>
@@ -365,6 +371,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
 }
 
 export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope; selectedId: string | null; onSelect: (id: string) => void }) {
+  const tx = useWorkspaceText();
   const [viewport, setViewport] = useState<GraphViewport>({ ...DEFAULT_GRAPH_VIEWPORT });
   const [dragging, setDragging] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -449,12 +456,12 @@ export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope
   }
   if (nodes.length === 0) return <div className="graph-empty">Lege eine Notiz an, um den ersten Punkt zu sehen.</div>;
   return <div className="memory-graph-wrap">
-    <div className="memory-graph-controls" role="group" aria-label="Notizgraph steuern">
-      <button type="button" aria-label="Notizgraph vergrößern" title="Vergrößern" onClick={() => { wheel.current?.cancel(); setViewport((current) => zoomGraphViewport(current, 1 / 1.25)); }}><ZoomIn size={15} /></button>
-      <button type="button" aria-label="Notizgraph verkleinern" title="Verkleinern" onClick={() => { wheel.current?.cancel(); setViewport((current) => zoomGraphViewport(current, 1.25)); }}><ZoomOut size={15} /></button>
-      <button type="button" aria-label="Notizgraph einpassen" title="Einpassen" onClick={reset}><RotateCcw size={14} /></button>
+    <div className="memory-graph-controls" role="group" aria-label={tx('Notizgraph steuern')}>
+      <button type="button" aria-label={tx('Notizgraph vergrößern')} title={tx('Vergrößern')} onClick={() => { wheel.current?.cancel(); setViewport((current) => zoomGraphViewport(current, 1 / 1.25)); }}><ZoomIn size={15} /></button>
+      <button type="button" aria-label={tx('Notizgraph verkleinern')} title={tx('Verkleinern')} onClick={() => { wheel.current?.cancel(); setViewport((current) => zoomGraphViewport(current, 1.25)); }}><ZoomOut size={15} /></button>
+      <button type="button" aria-label={tx('Notizgraph einpassen')} title={tx('Einpassen')} onClick={reset}><RotateCcw size={14} /></button>
     </div>
-    <svg ref={svgRef} className={`memory-graph${dragging ? ' dragging' : ''}`} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} role="group" tabIndex={0} aria-label={`Wissensgraph mit ${nodes.length} Notizen und ${scope.edges.length} Verweisen. Freie Fläche ziehen oder Mausrad zum Erkunden.`}
+    <svg ref={svgRef} className={`memory-graph${dragging ? ' dragging' : ''}`} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} role="group" tabIndex={0} aria-label={tx('Wissensgraph mit {notes} Notizen und {links} Verweisen. Freie Fläche ziehen oder Mausrad zum Erkunden.').replace('{notes}', String(nodes.length)).replace('{links}', String(scope.edges.length))}
       onPointerDown={(event) => {
         if (event.target !== event.currentTarget || (event.button !== 0 && event.button !== 1)) return;
         const rect = event.currentTarget.getBoundingClientRect();
@@ -497,7 +504,7 @@ export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope
       const label = labels.get(node.id);
       const selected = selectedId === node.id;
       return <g key={node.id} className={`graph-node${selected ? ' selected' : ''}${connected.has(node.id) ? ' related' : ''}`}
-        role="button" tabIndex={0} aria-pressed={selected} aria-label={`Notiz ${node.title} öffnen`}
+        role="button" tabIndex={0} aria-pressed={selected} aria-label={tx('Notiz {title} öffnen').replace('{title}', () => node.title)}
         onPointerEnter={() => setHovered(node.id)} onPointerLeave={() => setHovered(null)}
         onFocus={() => setHovered(node.id)} onBlur={() => setHovered(null)}
         onPointerDown={(event) => {

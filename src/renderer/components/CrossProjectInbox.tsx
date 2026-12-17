@@ -1,3 +1,7 @@
+import { useUiLanguage } from '../ui-language';
+import { decisionCopy } from './decision-language';
+import { languageLocale } from '../language';
+import { notificationCopy } from './notification-language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Inbox } from 'lucide-react';
 import type { GlobalInboxCategory, GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
@@ -6,11 +10,6 @@ import { notifyInboxChanged } from '../decision-navigation';
 import { AgentIdentity } from './AgentIdentity';
 import { GlobalTeamPlanRequests } from './GlobalTeamPlanRequests';
 
-const label: Record<GlobalInboxItem['kind'], string> = {
-  workflow: 'Workflow', queue: 'Warteschlange', session: 'Agentenlauf',
-  plan: 'Plan-Review', diff: 'Code-Review', qa: 'Browser-QA', guest: 'Gastfeedback', design: 'Designprüfung möglich',
-  disclosure: 'Lokaler Datenschutzcheck',
-};
 const reviewKind = (kind: GlobalInboxItem['kind']): kind is 'plan' | 'diff' | 'qa' | 'guest' | 'design' | 'disclosure' =>
   kind === 'plan' || kind === 'diff' || kind === 'qa' || kind === 'guest' || kind === 'design' || kind === 'disclosure';
 const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
@@ -18,6 +17,10 @@ const errorText = (reason: unknown): string => reason instanceof Error ? reason.
 /** A separate, explicitly selected view. Every row carries its actual project identity. */
 export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (item: GlobalInboxItem) => void;
   onOpenTeamPlanRequest?: (target: { workspaceId: string; projectId: string; requestId: string }) => void }) {
+  const language = useUiLanguage();
+  const t = decisionCopy[language];
+  const locale = languageLocale(language);
+  const labels = notificationCopy[language];
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<GlobalInboxCategory>('all');
   const [page, setPage] = useState<GlobalInboxPage | null>(null);
@@ -101,42 +104,42 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
       if (generation.current === current) {
         setPage(next); setResultKey(currentKey);
         setUpdateAvailable(false);
-        setNotice(item.kind === 'design' ? 'Hinweis ausgeblendet. Die Aufnahme bleibt auf der Karte.'
-          : item.kind === 'disclosure' ? 'Hinweis ausgeblendet. Das Prüfergebnis bleibt auf der Karte.'
-          : item.kind === 'guest' ? 'Gastfeedback als gelesen markiert. Der Kommentar bleibt an der Karte.' : 'Eintrag lokal als geprüft markiert. Quelle und Workflow bleiben erhalten.');
+        setNotice(item.kind === 'design' ? t.designDone
+          : item.kind === 'disclosure' ? t.checkDone
+          : item.kind === 'guest' ? t.globalGuestDone : t.globalDone);
         notifyInboxChanged();
       }
     } catch (reason) { if (generation.current === current) setError(errorText(reason)); }
     finally { if (generation.current === current) setBusy(null); }
   }
 
-  return <section className="cross-project-inbox" aria-label="Entscheidungen aller Projekte">
-    <p className="section-copy">Öffne die Quelle im jeweiligen Projekt. Dadurch wird keine Arbeit freigegeben oder gestartet.</p>
+  return <section className="cross-project-inbox" aria-label={t.across}>
+    <p className="section-copy">{t.sourceHint}</p>
     <div className="decision-controls">
-      <label>Entscheidung oder Projekt suchen<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Projekt, Karte oder Grund" /></label>
-      <label>Grund<select value={category} onChange={(event) => setCategory(event.target.value as GlobalInboxCategory)}><option value="all">Alle</option><option value="approval">Freigabe</option><option value="review">Prüfung</option><option value="manual">Manueller Schritt</option><option value="paused">Pausiert</option></select></label>
+      <label>{t.searchAll}<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.searchProjects} /></label>
+      <label>{t.reason}<select value={category} onChange={(event) => setCategory(event.target.value as GlobalInboxCategory)}><option value="all">{t.all}</option><option value="approval">{t.approval}</option><option value="review">{t.review}</option><option value="manual">{t.manual}</option><option value="paused">{t.paused}</option></select></label>
     </div>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
-    {updateAvailable ? <p className="inline-note" role="status">Die ersten Inbox-Einträge haben sich geändert. <button type="button" className="decision-subaction" onClick={() => void reload()}>Liste aktualisieren</button></p> : null}
-    {!visiblePage && !error ? <p className="section-copy" role="status">Projektübergreifende Einträge werden geladen…</p> : null}
+    {updateAvailable ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reload()}>{t.reload}</button></p> : null}
+    {!visiblePage && !error ? <p className="section-copy" role="status">{t.loadingAll}</p> : null}
     {onOpenTeamPlanRequest && (category === 'all' || category === 'approval') ? <GlobalTeamPlanRequests query={query} onOpen={onOpenTeamPlanRequest} /> : null}
-    {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={18} aria-hidden="true" />Keine weiteren lokalen Einträge.</div> : null}
-    {visiblePage?.items.length ? <div className="decision-list" aria-label="Offene Entscheidungen aller Projekte">{visiblePage.items.map((item) => <article className="decision-item" data-global-inbox-id={item.id} key={item.id}>
+    {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={18} aria-hidden="true" />{t.noMore}</div> : null}
+    {visiblePage?.items.length ? <div className="decision-list" aria-label={t.openAll}>{visiblePage.items.map((item) => <article className="decision-item" data-global-inbox-id={item.id} key={item.id}>
       <div className="decision-item-body">
-        <div className="decision-meta"><span className="decision-kind">{label[item.kind]}</span><span className="decision-project">Projekt: {item.projectName}</span><time dateTime={item.recordedAt}>{new Date(item.recordedAt).toLocaleString('de-DE')}</time></div>
+        <div className="decision-meta"><span className="decision-kind">{labels[item.kind]}</span><span className="decision-project">{t.projectLabel}: {item.projectName}</span><time dateTime={item.recordedAt}>{new Date(item.recordedAt).toLocaleString(locale)}</time></div>
         <h3>{item.title}</h3>
         {item.agentId && <p className="decision-context"><AgentIdentity agentId={item.agentId} /></p>}
         <p>{item.detail}</p>
       </div>
       <div className="decision-actions">
-        <button className="secondary-button" type="button" onClick={() => onOpen(item)}>{item.kind === 'design' ? 'Aufnahme ansehen' : item.kind === 'disclosure' ? 'Prüfung ansehen' : 'Quelle öffnen'} <ArrowRight size={15} aria-hidden="true" /></button>
+        <button className="secondary-button" type="button" onClick={() => onOpen(item)}>{item.kind === 'design' ? t.capture : item.kind === 'disclosure' ? t.check : t.openSource} <ArrowRight size={15} aria-hidden="true" /></button>
         {reviewKind(item.kind) ? <button className="decision-subaction" type="button" disabled={Boolean(busy)} onClick={() => void acknowledge(item)}>
-          {busy === item.id ? 'Speichert…' : item.kind === 'design' || item.kind === 'disclosure' ? 'Hinweis ausblenden' : item.kind === 'guest' ? 'Als gelesen markieren' : 'Als geprüft markieren'}
+          {busy === item.id ? t.saving : item.kind === 'design' || item.kind === 'disclosure' ? t.dismiss : item.kind === 'guest' ? t.read : t.reviewed}
         </button> : null}
       </div>
     </article>)}</div> : null}
-    {visiblePage?.hasMore ? <div className="decision-review-more"><p>Weitere passende Einträge sind vorhanden.</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'Lade…' : 'Ältere Einträge laden'}</button></div> : null}
-    {visiblePage?.limitReached ? <p className="inline-note" role="status">Mehr als 10.000 Einträge passen zur Suche. Schränke sie nach Projekt oder Grund ein.</p> : null}
+    {visiblePage?.hasMore ? <div className="decision-review-more"><p>{t.more}</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? t.loading : t.older}</button></div> : null}
+    {visiblePage?.limitReached ? <p className="inline-note" role="status">{t.limit}</p> : null}
   </section>;
 }

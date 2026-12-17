@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { ArrowUpRight, PenLine, Send } from 'lucide-react';
 import { BRAINSTORM_QUESTION } from '../../shared/brainstorm';
@@ -16,6 +18,7 @@ interface Access { memberId: string; writable: boolean }
 const questions = new Map<string, string>();
 
 function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, access, registerLeaveGuard }: Props & { access: Access }) {
+  const t = ideasCopy[useUiLanguage()];
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
   const [message, setMessage] = useState(questions.get(key) ?? '');
   const [agents, setAgents] = useState<AgentPreset[] | null>();
@@ -41,8 +44,8 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, acc
     if (!access.writable) { setWriting(false); setShared(undefined); }
   }, [access.writable]);
   useLayoutEffect(() => registerLeaveGuard?.(() => !busy && !writing && (!message.trim() ||
-    window.confirm('Ideenraum verlassen? Die ungesendete Nachricht bleibt vorerst in diesem Fenster.'))),
-  [registerLeaveGuard, busy, writing, message]);
+    window.confirm(t.leave))),
+  [registerLeaveGuard, busy, writing, message, t]);
   const team = { workspaceId, expectedMemberId: access.memberId };
   const chat = useBrainstorm({ projectId, team }, setBusy, feature =>
     window.studio.shareBrainstormFeature({ ...team, projectId, title: feature.title.trim(), body: feature.body.trim(), mutationId: feature.id }));
@@ -56,30 +59,30 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, acc
     if (!ready || busy || !message.trim()) return;
     if (await chat.ask(message)) remember('');
   }
-  return <section className="shared-ideas" aria-label="Ideenraum">
+  return <section className="shared-ideas" aria-label={t.ideas}>
     {access.writable && <div className="shared-idea-entry">
       <button type="button" className="secondary-button shared-idea-new" aria-haspopup="dialog" disabled={busy}
-        onClick={() => setWriting(true)}><PenLine size={16} aria-hidden />Eigene Idee schreiben</button>
+        onClick={() => setWriting(true)}><PenLine size={16} aria-hidden />{t.write}</button>
       {shared ? <div className="shared-idea-saved" role="status" data-node-id={shared.id}>
-        <span>„<bdi>{shared.title}</bdi>“ als Entwurf geteilt.</span>
+        <span><bdi>{shared.title}</bdi> {t.shared}</span>
         {onOpenWhiteboard && <button type="button" className="text-button" disabled={busy}
-          onClick={() => onOpenWhiteboard(shared.id)}>Entwurf im Whiteboard öffnen<ArrowUpRight size={14} aria-hidden /></button>}
-      </div> : <span>Für Entwürfe im Team-Whiteboard brauchst du keinen Agenten.</span>}
+          onClick={() => onOpenWhiteboard(shared.id)}>{t.openDraft}<ArrowUpRight size={14} aria-hidden /></button>}
+      </div> : <span>{t.noAgent}</span>}
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
         onDismiss={() => setWriting(false)} onShared={(id, title) => { setShared({ id, title }); setWriting(false); }} />}
     </div>}
-    <h2>Privates Ideengespräch</h2>
-    <p>{access.writable ? 'Dein Team sieht nur Vorschläge, die du im Whiteboard teilst.' :
-      'Du kannst Ideen privat besprechen. Für einen gemeinsamen Entwurf brauchst du Schreibrechte im Whiteboard.'}</p>
+    <h2>{t.private}</h2>
+    <p>{access.writable ? t.privacy :
+      t.readOnly}</p>
     {agents ? <ConversationAgentSetup scope={{ role: 'ideas', projectId, team }} agents={agents} onReadyChange={setReady}
       onOpenAgents={onOpenAgents} disabled={busy} /> : <p role="status">{agents === null
-        ? 'Agentenprofile konnten nicht geladen werden.' : 'Agentenprofile laden…'}</p>}
+        ? t.agentError : t.loadingAgents}</p>}
     <BrainstormConversation chat={chat} busy={busy} onOpen={onOpenWhiteboard} canSave={access.writable} />
     <form className="ideas-ask" onSubmit={event => { event.preventDefault(); void send(); }}>
-      <label>Nachricht<textarea rows={3} value={message} maxLength={BRAINSTORM_QUESTION} onChange={event => remember(event.target.value)}
-        placeholder="Welche Funktionen könnten wir noch ergänzen?" disabled={busy} /></label>
+      <label>{t.message}<textarea rows={3} value={message} maxLength={BRAINSTORM_QUESTION} onChange={event => remember(event.target.value)}
+        placeholder={t.brainstorm} disabled={busy} /></label>
       <button type="submit" className="secondary-button" disabled={!ready || busy || !message.trim()}>
-        <Send size={16} aria-hidden />{busy ? 'Bitte warten…' : 'Privat besprechen'}
+        <Send size={16} aria-hidden />{busy ? t.wait : t.askPrivate}
       </button>
     </form>
     <BrainstormDisclosure team />
@@ -87,6 +90,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, acc
 }
 
 export function SharedIdeasView(props: Props) {
+  const t = ideasCopy[useUiLanguage()];
   const { workspaceId, projectId } = props;
   const { value: access, error, refresh } = useTeamConversationAccess(props, async () => {
     const workspace = await window.studio.teamWorkspace(workspaceId);
@@ -95,8 +99,8 @@ export function SharedIdeasView(props: Props) {
     return { memberId: workspace.member.id, writable: project.canEditDraft };
   });
   if (error) return <div className="shared-ideas" role="alert">{error}
-    <button type="button" className="text-button" onClick={refresh}>Erneut prüfen</button>
+    <button type="button" className="text-button" onClick={refresh}>{t.retry}</button>
   </div>;
-  if (!access) return <p className="shared-ideas" role="status">Projektzugriff prüfen…</p>;
+  if (!access) return <p className="shared-ideas" role="status">{t.access}</p>;
   return <TeamIdeas key={JSON.stringify([workspaceId, projectId, access.memberId])} {...props} access={access} />;
 }

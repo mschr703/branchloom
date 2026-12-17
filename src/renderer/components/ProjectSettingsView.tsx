@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from 'react';
 import type { Project } from '../../shared/types';
-import { languageText, type LanguagePreference } from '../language';
+import { LANGUAGE_OPTIONS, languageText, type LanguagePreference } from '../language';
+import { settingsCopy } from './settings-language';
 import type { ThemePreference } from '../theme';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
@@ -13,13 +14,6 @@ import { ThemeSettings } from './ThemeSettings';
 import './app-language-settings.css';
 
 export type SettingsSection = 'app' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
-
-const sectionLabels: Record<SettingsSection, Record<LanguagePreference, string>> = {
-  app: { de: 'App', en: 'App' }, project: { de: 'Projekt', en: 'Project' },
-  agents: { de: 'Agenten', en: 'Agents' }, browser: { de: 'Browser', en: 'Browser' },
-  team: { de: 'Team', en: 'Team' }, workflows: { de: 'Workflows', en: 'Workflows' },
-  updates: { de: 'Updates', en: 'Updates' },
-};
 
 export function ProjectSettingsView({ project, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onOpenTeam,
   onOpenWorkflows, initialSection, theme = 'light', onThemeChange }: {
@@ -34,6 +28,7 @@ export function ProjectSettingsView({ project, sharedProject, language = 'de', o
   theme?: ThemePreference;
   onThemeChange?: (theme: ThemePreference) => void;
 }) {
+  const t = settingsCopy[language];
   const first = sharedProject ? 'team' : 'app';
   const [selected, setSelected] = useState<SettingsSection>(initialSection ?? first);
   const sections: SettingsSection[] = sharedProject ? ['app', ...sharedSettingsSections, 'updates']
@@ -55,22 +50,23 @@ export function ProjectSettingsView({ project, sharedProject, language = 'de', o
 
   return <div className="standard-page app-settings-page" data-shared={sharedProject ? 'true' : undefined}>
     <div className="view-header"><div>
-      <h2>{name ? (language === 'en' ? 'App & project' : 'App & Projekt') : 'App'}</h2>
-      <p>{name ? (language === 'en' ? `Device preferences and permissions for ${name}.` : `Geräteeinstellungen und Freigaben für ${name}.`)
-        : (language === 'en' ? 'Choose how this app works on your device.' : 'Lege fest, wie Branchloom auf diesem Gerät arbeitet.')}</p>
+      <h2>{name ? t.appAndProject : t.app}</h2>
+      <p>{name ? t.projectSettings.replace('{name}', () => name) : t.device}</p>
     </div></div>
     <div className="app-settings-layout">
-      <div className="app-settings-navigation" role="tablist" aria-label={language === 'en' ? 'Settings sections' : 'Einstellungsbereiche'} onKeyDown={moveSection}>
-        {sections.map((section) => <button key={section} id={`settings-tab-${section}`} role="tab" type="button" aria-selected={active === section} aria-controls={`settings-panel-${section}`} tabIndex={active === section ? 0 : -1} onClick={() => setSelected(section)}>{sectionLabels[section][language]}</button>)}
+      <div className="app-settings-navigation" role="tablist" aria-label={t.sections} onKeyDown={moveSection}>
+        {sections.map((section) => <button key={section} id={`settings-tab-${section}`} role="tab" type="button" aria-selected={active === section} aria-controls={`settings-panel-${section}`} tabIndex={active === section ? 0 : -1} onClick={() => setSelected(section)}>{t[section]}</button>)}
       </div>
       <div className="app-settings-content">
         <section id="settings-panel-app" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-app" hidden={active !== 'app'}>
-          <div className="app-settings-panel-heading"><h3>{language === 'en' ? 'Appearance & language' : 'Darstellung & Sprache'}</h3><p>{language === 'en' ? 'Preferences for this Branchloom installation.' : 'Diese Einstellungen gelten für deine Branchloom-Installation.'}</p></div>
+          <div className="app-settings-panel-heading"><h3>{t.appearance}</h3><p>{t.preferences}</p></div>
           {onThemeChange ? <ThemeSettings theme={theme} language={language} onChange={onThemeChange} /> : null}
           <div className="app-language-settings"><div><h4 id="app-language-heading">{languageText(language, 'language')}</h4><p>{languageText(language, 'languageHint')}</p></div>
             <fieldset aria-labelledby="app-language-heading"><legend className="sr-only">{languageText(language, 'language')}</legend>
-              <label><input type="radio" name="app-language" value="de" checked={language === 'de'} onChange={() => onLanguageChange?.('de')} />Deutsch</label>
-              <label><input type="radio" name="app-language" value="en" checked={language === 'en'} onChange={() => onLanguageChange?.('en')} />English</label>
+              {LANGUAGE_OPTIONS.map(({ value, label }) => <label key={value} lang={value}>
+                <input type="radio" name="app-language" value={value} checked={language === value} onChange={() => onLanguageChange?.(value)} />
+                {label}
+              </label>)}
             </fieldset>
           </div>
         </section>
@@ -82,25 +78,25 @@ export function ProjectSettingsView({ project, sharedProject, language = 'de', o
               project={sharedProject} section={section} language={language} onOpen={destinations[section]} />}
           </section>) : project ? <>
           <section id="settings-panel-project" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-project" hidden={active !== 'project'}>
-            <div className="app-settings-panel-heading"><h3>{languageText(language, 'projectPermissionsTitle')}</h3><p>{language === 'en' ? 'Controls for new agent runs in this project.' : 'Freigaben für neue Agentenläufe in diesem Projekt.'}</p></div>
-            <ProjectAgentRights key={`rights-${project.id}`} projectId={project.id} />
+            <div className="app-settings-panel-heading"><h3>{languageText(language, 'projectPermissionsTitle')}</h3><p>{t.permissionsHint}</p></div>
+            <ProjectAgentRights key={`rights-${project.id}`} projectId={project.id} language={language} />
             <ProjectDirectReviewRoute key={`direct-review-${project.id}`} projectId={project.id} language={language} />
           </section>
           <section id="settings-panel-agents" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-agents" hidden={active !== 'agents'}>
-            <div className="app-settings-panel-heading"><h3>{sectionLabels.agents[language]}</h3><p>{language === 'en' ? 'Agent profiles, local CLI checks, and model access are managed in the Agents view.' : 'Agentenprofile, lokale CLI-Prüfung und Modellzugang verwaltest du in der Agentenansicht.'}</p></div>
-            <button type="button" className="secondary-button" onClick={onOpenAgents} disabled={!onOpenAgents}>{language === 'en' ? 'Open Agents' : 'Agenten öffnen'}</button>
+            <div className="app-settings-panel-heading"><h3>{t.agents}</h3><p>{t.agentSettingsHint}</p></div>
+            <button type="button" className="secondary-button" onClick={onOpenAgents} disabled={!onOpenAgents}>{t.openAgents}</button>
           </section>
           <section id="settings-panel-browser" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-browser" hidden={active !== 'browser'}>
-            <div className="app-settings-panel-heading"><h3>{language === 'en' ? 'Agent browser access' : 'Browserzugriff für Agenten'}</h3><p>{language === 'en' ? 'Read-only checks are limited to one approved local development address.' : 'Lesende Prüfungen sind auf eine freigegebene lokale Entwicklungsadresse begrenzt.'}</p></div>
-            <AgentBrowserSettings key={project.id} projectId={project.id} />
+            <div className="app-settings-panel-heading"><h3>{t.browserAccess}</h3><p>{t.browserAccessHint}</p></div>
+            <AgentBrowserSettings key={project.id} projectId={project.id} language={language} />
           </section>
           <section id="settings-panel-team" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-team" hidden={active !== 'team'}>
-            <div className="app-settings-panel-heading"><h3>{language === 'en' ? 'Project sharing' : 'Projekt teilen'}</h3><p>{language === 'en' ? 'Create and revoke guest links for this project.' : 'Gastlinks für dieses Projekt erstellen und widerrufen.'}</p></div>
-            <TeamBoardShare key={`team-board-${project.id}`} projectId={project.id} />
+            <div className="app-settings-panel-heading"><h3>{t.sharing}</h3><p>{t.sharingHint}</p></div>
+            <TeamBoardShare key={`team-board-${project.id}`} projectId={project.id} language={language} />
           </section>
         </> : null}
         <section id="settings-panel-updates" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-updates" hidden={active !== 'updates'}>
-          <div className="app-settings-panel-heading"><h3>{sectionLabels.updates[language]}</h3></div>
+          <div className="app-settings-panel-heading"><h3>{t.updates}</h3></div>
           {active === 'updates' && <ReleaseBuildInfo language={language} team={sharedProject} />}
         </section>
       </div>

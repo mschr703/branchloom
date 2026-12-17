@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { teamPeopleText } from './team-people-language';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Pencil, Trash2, X } from 'lucide-react';
@@ -95,22 +97,26 @@ export function TopbarProfile({ workspaceId, projectId, memberId, disabled }: Om
     scope={{ workspaceId, projectId, memberId, expectedMemberId: memberId }} />;
 }
 
-function profileError(e: unknown) {
+function profileError(e: unknown, t: typeof teamPeopleText.de) {
   const text = e instanceof Error ? e.message : '';
-  return [profileChanged, profileTaken, profileInvalid, profileUnavailable].find(label => text.includes(label)) ??
-    'Das Profil ist gerade nicht erreichbar. Prüfe deine Verbindung und öffne es erneut.';
+  if (text.includes(profileChanged)) return t.profileChanged;
+  if (text.includes(profileTaken)) return t.profileTaken;
+  if (text.includes(profileInvalid)) return t.profileInvalid;
+  if (text.includes(profileUnavailable)) return t.profileUnavailable;
+  return t.profileOffline;
 }
 
 export function ProfileButton({ scope, onSaved, disabled, compact, avatar }: Props) {
+  const t = teamPeopleText[useUiLanguage()];
   const [open, setOpen] = useState(false);
   return <>
     {avatar ? <button type="button" className="icon-button topbar-profile" aria-haspopup="dialog"
-      disabled={disabled} onClick={() => setOpen(true)} aria-label={'Teamprofil bearbeiten, ' + avatar.displayName}
-      title={avatar.displayName + ' · Profil bearbeiten'}>
+      disabled={disabled} onClick={() => setOpen(true)} aria-label={t.profileLabel + ' ' + avatar.displayName}
+      title={avatar.displayName + ' ' + t.profileSubtitle}>
       <span aria-hidden="true">{avatar.picture ? <Portrait value={avatar.picture} /> : memberMonogram(avatar.displayName)}</span>
     </button> : <button type="button" className={compact ? 'text-button profile-edit-link' : 'profile-action'}
-      disabled={disabled} onClick={() => setOpen(true)} aria-label="Mein Profil bearbeiten" title="Name und Profilbild ändern" aria-haspopup="dialog">
-      <Pencil size={compact ? 13 : 16} aria-hidden="true" />{compact ? 'Profil' : 'Profil bearbeiten'}
+      disabled={disabled} onClick={() => setOpen(true)} aria-label={t.editMine} title={t.editName} aria-haspopup="dialog">
+      <Pencil size={compact ? 13 : 16} aria-hidden="true" />{compact ? t.profile : t.editProfile}
     </button>}
     {open && createPortal(<ProfileDialog key={[scope.workspaceId, scope.projectId, scope.expectedMemberId].join('/')}
       scope={scope} onSaved={onSaved} close={() => setOpen(false)} />, document.body)}
@@ -118,6 +124,7 @@ export function ProfileButton({ scope, onSaved, disabled, compact, avatar }: Pro
 }
 
 function ProfileDialog({ scope, onSaved, close }: Props & { close: () => void }) {
+  const t = teamPeopleText[useUiLanguage()];
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -135,7 +142,7 @@ function ProfileDialog({ scope, onSaved, close }: Props & { close: () => void })
     void window.studio.teamMemberProfile({ workspaceId, projectId, expectedMemberId, memberId }).then(row => {
       if (turn !== generation.current) return;
       setSaved(row); setName(row.displayName); setPicture(row.picture);
-    }).catch(reason => { if (turn === generation.current) setError(profileError(reason)); });
+    }).catch(reason => { if (turn === generation.current) setError(profileError(reason, t)); });
     return () => { generation.current++; node.close(); };
   }, [workspaceId, projectId, expectedMemberId, memberId]);
 
@@ -146,7 +153,7 @@ function ProfileDialog({ scope, onSaved, close }: Props & { close: () => void })
       const result = await makePortrait(file);
       if (turn === generation.current) setPicture(result);
     } catch {
-      if (turn === generation.current) setError('Wähle ein PNG-, JPEG- oder WebP-Bild mit maximal 5 MB und 25 Megapixeln.');
+      if (turn === generation.current) setError(t.photoHint);
     } finally { if (turn === generation.current) setBusy(false); }
   }
 
@@ -155,7 +162,7 @@ function ProfileDialog({ scope, onSaved, close }: Props & { close: () => void })
   async function save(e: FormEvent) {
     e.preventDefault();
     if (busy || !saved || !dirty || memberId !== expectedMemberId) return;
-    if (!validProfileName(next)) { setError(profileInvalid); return; }
+    if (!validProfileName(next)) { setError(t.profileInvalid); return; }
     const turn = ++generation.current;
     setBusy(true); setError('');
     try {
@@ -164,13 +171,13 @@ function ProfileDialog({ scope, onSaved, close }: Props & { close: () => void })
         profileUpdates.dispatchEvent(new CustomEvent(workspaceId + '/' + memberId, { detail: updated }));
         onSaved?.(); close();
       }
-    } catch (reason) { if (turn === generation.current) setError(profileError(reason)); }
+    } catch (reason) { if (turn === generation.current) setError(profileError(reason, t)); }
     finally { if (turn === generation.current) setBusy(false); }
   }
   return <dialog ref={dialog} className="team-profile-dialog" aria-labelledby={title}
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
-    <header><h2 id={title}>Mein Teamprofil</h2>
-      <button type="button" className="icon-button" aria-label="Profil schließen" disabled={busy} onClick={close}><X size={18} /></button>
+    <header><h2 id={title}>{t.myProfile}</h2>
+      <button type="button" className="icon-button" aria-label={t.closeProfile} disabled={busy} onClick={close}><X size={18} /></button>
     </header>
     {saved ? <form onSubmit={e => void save(e)}>
       <div className="profile-picture">
@@ -181,20 +188,20 @@ function ProfileDialog({ scope, onSaved, close }: Props & { close: () => void })
             if (file) void choose(file);
           }} />
           <button type="button" disabled={busy} className="secondary-button" onClick={() => input.current?.click()}>
-            <Camera size={16} aria-hidden="true" />{picture ? 'Bild ändern' : 'Bild auswählen'}
+            <Camera size={16} aria-hidden="true" />{picture ? t.changePhoto : t.choosePhoto}
           </button>
           {picture && <button type="button" className="text-button" disabled={busy}
-            onClick={() => { setPicture(null); setError(''); }}><Trash2 size={15} aria-hidden="true" />Entfernen</button>}
+            onClick={() => { setPicture(null); setError(''); }}><Trash2 size={15} aria-hidden="true" />{t.remove}</button>}
         </div>
       </div>
-      <label>Anzeigename<input autoComplete="nickname" value={name} onChange={e => { setName(e.currentTarget.value); setError(''); }}
+      <label>{t.displayName}<input autoComplete="nickname" value={name} onChange={e => { setName(e.currentTarget.value); setError(''); }}
         required maxLength={80} disabled={busy} /></label>
-      <p>So sieht dich dein Team in allen gemeinsamen Projekten. Deine Anmeldung bleibt gleich.</p>
+      <p>{t.displayHint}</p>
       {error && <div role="alert" className="inline-error">{error}</div>}
       <footer>
-        <button type="button" className="text-button" disabled={busy} onClick={close}>Abbrechen</button>
-        <button type="submit" className="primary-button" disabled={!dirty || !next || busy}>Profil speichern</button>
+        <button type="button" className="text-button" disabled={busy} onClick={close}>{t.cancel}</button>
+        <button type="submit" className="primary-button" disabled={!dirty || !next || busy}>{t.saveProfile}</button>
       </footer>
-    </form> : error ? <p className="inline-error" role="alert">{error}</p> : <p role="status">Profil wird geladen…</p>}
+    </form> : error ? <p className="inline-error" role="alert">{error}</p> : <p role="status">{t.loadingProfile}</p>}
   </dialog>;
 }

@@ -2,15 +2,23 @@ import { useEffect, useState } from 'react';
 import type { Card } from '../../shared/types';
 import type { CardScheduleEvent } from '../../shared/card-schedule';
 import type { Mutate } from './shared';
+import { languageLocale, type LanguagePreference } from '../language';
+import { useUiLanguage } from '../ui-language';
+import { cardPanelCopy } from './card-panel-language';
 import './card-schedule-panel.css';
 
-function eventDescription(event: CardScheduleEvent): string {
-  if (event.kind === 'completion') return event.after ? 'Als erledigt markiert' : 'Abschluss zurückgenommen';
-  if (!event.after) return `Geplantes Datum ${event.before} entfernt`;
-  return event.before ? `Geplantes Datum von ${event.before} auf ${event.after} geändert` : `Geplant für ${event.after}`;
+function eventDescription(event: CardScheduleEvent, language: LanguagePreference): string {
+  const t = cardPanelCopy[language];
+  if (event.kind === 'completion') return event.after ? t.marked : t.undone;
+  if (!event.after) return t.removedDate.replace('{before}', event.before ?? '');
+  return event.before ? t.changedDate.replace('{before}', event.before).replace('{after}', event.after)
+    : t.planned.replace('{after}', event.after);
 }
 
 export function CardSchedulePanel({ card, mutate }: { card: Card; mutate: Mutate }) {
+  const language = useUiLanguage();
+  const t = cardPanelCopy[language];
+  const locale = languageLocale(language);
   const [draft, setDraft] = useState(card.plannedDueDate ?? '');
   const [events, setEvents] = useState<CardScheduleEvent[]>([]);
   const [error, setError] = useState('');
@@ -50,18 +58,18 @@ export function CardSchedulePanel({ card, mutate }: { card: Card; mutate: Mutate
   }
 
   return <details className="card-detail-group card-schedule-panel" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-    <summary>Termin und Abschluss{card.completedAt ? ' · Erledigt' : card.plannedDueDate ? ` · ${card.plannedDueDate}` : ''}</summary>
+    <summary>{t.schedule}{card.completedAt ? ` · ${t.done}` : card.plannedDueDate ? ` · ${card.plannedDueDate}` : ''}</summary>
     <div className="card-detail-group-content">
-      <p className="field-help">Geplantes Datum und tatsächlicher Abschluss sind getrennt. Das Verschieben in eine Spalte markiert die Karte nicht automatisch als erledigt.</p>
+      <p className="field-help">{t.scheduleHint}</p>
       <div className="card-schedule-controls">
-        <label>Geplant bis<input type="date" value={draft} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setDraft(event.target.value)} /></label>
-        <button type="button" className="secondary-button small" disabled={busy || Boolean(card.archivedAt) || draft === (card.plannedDueDate ?? '')} onClick={() => void saveDate()}>Termin speichern</button>
+        <label>{t.due}<input type="date" value={draft} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setDraft(event.target.value)} /></label>
+        <button type="button" className="secondary-button small" disabled={busy || Boolean(card.archivedAt) || draft === (card.plannedDueDate ?? '')} onClick={() => void saveDate()}>{t.saveDate}</button>
       </div>
       <div className="card-schedule-completion">
-        <span>{card.completedAt ? `Erledigt am ${new Date(card.completedAt).toLocaleString('de-DE')}` : 'Noch nicht als erledigt markiert'}</span>
-        <button type="button" className="secondary-button small" disabled={busy || Boolean(card.archivedAt)} onClick={() => void changeCompletion()}>{card.completedAt ? 'Abschluss zurücknehmen' : 'Als erledigt markieren'}</button>
+        <span>{card.completedAt ? t.completedAt.replace('{date}', new Date(card.completedAt).toLocaleString(locale)) : t.open}</span>
+        <button type="button" className="secondary-button small" disabled={busy || Boolean(card.archivedAt)} onClick={() => void changeCompletion()}>{card.completedAt ? t.reopen : t.mark}</button>
       </div>
-      {events.length ? <details className="card-schedule-history"><summary>Änderungen ansehen · {events.length}{events.length === 100 ? '+' : ''}</summary><ol>{events.map((event) => <li key={event.id}><time dateTime={event.recordedAt}>{new Date(event.recordedAt).toLocaleString('de-DE')}</time><span>{eventDescription(event)}</span></li>)}</ol></details> : null}
+      {events.length ? <details className="card-schedule-history"><summary>{t.history} · {events.length}{events.length === 100 ? '+' : ''}</summary><ol>{events.map((event) => <li key={event.id}><time dateTime={event.recordedAt}>{new Date(event.recordedAt).toLocaleString(locale)}</time><span>{eventDescription(event, language)}</span></li>)}</ol></details> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </div>
   </details>;

@@ -1,3 +1,6 @@
+import { useUiLanguage } from '../ui-language';
+import { teamAccountText } from './team-account-language';
+import { languageLocale, type LanguagePreference } from '../language';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { CircleUserRound, ChevronLeft, ChevronRight, KeyRound, Laptop, LogOut, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { ProfileButton } from './TeamProfile';
@@ -7,30 +10,28 @@ import { CloudPasswordReset } from './CloudPasswordReset';
 import { TeamRecoveryCode } from './TeamRecoveryCode';
 import './team-account-dialog.css';
 
-const date = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
-function when(value: string) { return date.format(new Date(value)); }
-
 const accountError = (reason: unknown) => String(reason instanceof Error ? reason.message : reason).match(/\bCLOUD_[A-Z_]+\b/)?.[0];
-function accountMessage(reason: unknown, action?: 'reconnect' | 'logout' | 'recovery') {
+function accountMessage(language: LanguagePreference, reason: unknown, action?: 'reconnect' | 'logout' | 'recovery') {
+  const t = teamAccountText[language];
   switch (accountError(reason)) {
-    case 'CLOUD_EXPIRED': return 'Die Sitzung ist abgelaufen oder wurde beendet.';
-    case 'CLOUD_INVALID': return action === 'recovery' ? 'Prüfe dein aktuelles Passwort.'
-      : 'Anmeldung fehlgeschlagen. Prüfe dein Passwort. Wurdest du aus dem Team entfernt, melde dich hier ab und nutze eine neue Einladung.';
-    case 'CLOUD_LOCKED': return 'Der Teamzugang ist zurzeit nicht aktiv. Frag den Team-Owner.';
-    case 'CLOUD_PASSWORD': return action === 'recovery' ? 'Dein aktuelles Passwort stimmt nicht.' : 'Das bisherige Passwort stimmt nicht.';
-    case 'CLOUD_RECOVERY_CHANGED': return 'Der Notfallcode wurde inzwischen geändert. Verwende den neuesten Code oder erstelle hier einen neuen.';
-    case 'CLOUD_DEVICE': return 'Diese Sitzung ist nicht mehr verfügbar. Aktualisiere die Liste.';
-    case 'CLOUD_LIMIT': return 'Zu viele Versuche. Bitte warte eine Minute.';
-    case 'CLOUD_UPDATE': return action === 'recovery' ? 'Für Notfallcodes brauchst du eine neuere Serverversion.'
-      : 'Die Sitzungsverwaltung benötigt eine neuere Serverversion.';
-    case 'CLOUD_ACTIVE': return 'Beende zuerst deinen laufenden Team-Agenten.';
+    case 'CLOUD_EXPIRED': return t.sessionExpired;
+    case 'CLOUD_INVALID': return action === 'recovery' ? t.verifyCurrent
+      : t.loginFailed;
+    case 'CLOUD_LOCKED': return t.inactive;
+    case 'CLOUD_PASSWORD': return action === 'recovery' ? t.currentIncorrect : t.oldIncorrect;
+    case 'CLOUD_RECOVERY_CHANGED': return t.newerCode;
+    case 'CLOUD_DEVICE': return t.missingSession;
+    case 'CLOUD_LIMIT': return t.limit;
+    case 'CLOUD_UPDATE': return action === 'recovery' ? t.recoveryUpdate
+      : t.sessionUpdate;
+    case 'CLOUD_ACTIVE': return t.stopAgent;
     case 'CLOUD_CONFLICT': return action === 'reconnect'
-      ? 'Bist du auf einem anderen Gerät erneut beigetreten? Dann melde dich hier ab und wähle „Anmelden“. Lokale Entwürfe der früheren Mitgliedschaft bleiben getrennt.'
-      : 'Der Zugang hat sich geändert. Öffne dein Konto erneut.';
+      ? t.conflict
+      : t.accessChanged;
     default:
-      if (action === 'recovery') return 'Der Server konnte die Erstellung nicht bestätigen. Der bisherige Notfallcode kann bereits ungültig sein. Prüfe die Verbindung und erstelle einen neuen Code.';
-      if (action === 'logout') return 'Abmeldung nicht bestätigt. Dein Zugang bleibt auf diesem Gerät gespeichert. Prüfe deine Verbindung und versuche es erneut.';
-      return 'Der Server konnte den Vorgang nicht bestätigen. Prüfe deine Verbindung.';
+      if (action === 'recovery') return t.recoveryUnknown;
+      if (action === 'logout') return t.logoutUnknown;
+      return t.requestUnknown;
   }
 }
 
@@ -45,17 +46,22 @@ interface AccountProps {
 type AccountPage = 'account' | 'password' | 'recovery' | 'reset';
 
 export function TeamAccountButton(props: AccountProps) {
+  const t = teamAccountText[useUiLanguage()];
   const [shown, setShown] = useState(false);
   return <>
-    <button className="text-button team-account-button" type="button" aria-label="Mein Konto"
-      onClick={() => setShown(true)} title={props.displayName ? 'Mein Konto · ' + props.displayName : 'Mein Konto'}>
-      <CircleUserRound size={17} aria-hidden="true" /><span>Konto</span>
+    <button className="text-button team-account-button" type="button" aria-label={t.myAccount}
+      onClick={() => setShown(true)} title={props.displayName ? t.accountLabel + ' ' + props.displayName : t.myAccount}>
+      <CircleUserRound size={17} aria-hidden="true" /><span>{t.account}</span>
     </button>
     {shown && <TeamAccountDialog key={props.workspaceId + '/' + props.displayName} {...props} onDismiss={() => setShown(false)} />}
   </>;
 }
 
 export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSignedOut, onReconnected, profileScope, onProfileSaved }: AccountProps & { onDismiss: () => void }) {
+  const language = useUiLanguage();
+  const t = teamAccountText[language];
+  const date = new Intl.DateTimeFormat(languageLocale(language), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+  function when(value: string) { return date.format(new Date(value)); }
   const dialog = useRef<HTMLDialogElement>(null);
   const oldInput = useRef<HTMLInputElement>(null);
   const nextInput = useRef<HTMLInputElement>(null);
@@ -82,7 +88,7 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
       if (request.current === current) { setSessions(data); setExpired(false); }
     } catch (reason) {
       if (request.current === current) {
-        setProblem(accountMessage(reason)); setSessions(null);
+        setProblem(accountMessage(language, reason)); setSessions(null);
         setExpired(/\bCLOUD_EXPIRED\b/.test(String(reason)));
       }
     } finally { if (request.current === current) setReading(false); }
@@ -120,7 +126,7 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
   function resetDone() {
     returnFocus.current = 'reset';
     setPage('account');
-    setNotice('Passwort zurückgesetzt. Melde dich mit deinem neuen Passwort an.');
+    setNotice(t.resetDone);
   }
 
   function credentialError(reason: unknown, recovery = false) {
@@ -129,13 +135,13 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
       returnFocus.current = page;
       setPage('account'); setSessions(null); setExpired(key === 'CLOUD_EXPIRED');
     }
-    setProblem(accountMessage(reason, recovery ? 'recovery' : undefined));
+    setProblem(accountMessage(language, reason, recovery ? 'recovery' : undefined));
   }
 
   async function issueCode(currentPassword: string): Promise<string | null> {
     if (busy || reading || page !== 'recovery' || !sessions?.some(item => item.current)) return null;
     if (!currentPassword.trim() || [...currentPassword].length < 15 || [...currentPassword].length > 128) {
-      setProblem('Prüfe dein aktuelles Passwort.'); return null;
+      setProblem(t.verifyCurrent); return null;
     }
     const current = ++request.current;
     setBusy(true); setProblem('');
@@ -166,7 +172,7 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
       if (row.workspaceId !== workspaceId || row.displayName !== displayName) throw new Error('CLOUD_CONFLICT');
       onDismiss();
       onReconnected?.(workspaceId);
-    } catch (reason) { setProblem(accountMessage(reason, 'reconnect')); }
+    } catch (reason) { setProblem(accountMessage(language, reason, 'reconnect')); }
     finally { setBusy(false); }
   }
 
@@ -175,18 +181,18 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
     if (busy) return;
     const currentPassword = oldInput.current!.value;
     const newPassword = nextInput.current!.value;
-    if (!currentPassword) { oldInput.current?.focus(); setProblem('Gib dein bisheriges Passwort ein.'); return; }
+    if (!currentPassword) { oldInput.current?.focus(); setProblem(t.enterCurrent); return; }
     if (!newPassword.trim() || [...newPassword].length < 15 || [...newPassword].length > 128 || currentPassword === newPassword) {
-      nextInput.current?.focus(); setProblem('Wähle ein anderes Passwort mit 15 bis 128 Zeichen.'); return;
+      nextInput.current?.focus(); setProblem(t.choosePassword); return;
     }
     if (newPassword !== confirmation.current?.value) {
-      confirmation.current?.focus(); setProblem('Die neuen Passwörter stimmen nicht überein.'); return;
+      confirmation.current?.focus(); setProblem(t.mismatch); return;
     }
     setBusy(true); setProblem('');
     try {
       await window.studio.changeCloudPassword({ workspaceId, currentPassword, newPassword });
       returnFocus.current = 'password';
-      setPage('account'); setNotice('Passwort geändert. Alle anderen Sitzungen wurden abgemeldet. Der bisherige Notfallcode ist ungültig.');
+      setPage('account'); setNotice(t.changeDone);
       await refresh();
     } catch (reason) {
       if (oldInput.current) { oldInput.current.value = ''; oldInput.current.focus(); }
@@ -206,7 +212,7 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
       if (id) {
         await window.studio.revokeCloudSession({ workspaceId, sessionId: id });
         if (request.current !== current) return;
-        setNotice('Andere Sitzung abgemeldet.');
+        setNotice(t.ended);
         await refresh();
       } else {
         await window.studio.disconnectCloudAccount(workspaceId);
@@ -215,7 +221,7 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
         if (request.current === current) onDismiss();
         onSignedOut(workspaceId);
       }
-    } catch (reason) { setProblem(accountMessage(reason, id ? undefined : 'logout')); setConfirm(''); }
+    } catch (reason) { setProblem(accountMessage(language, reason, id ? undefined : 'logout')); setConfirm(''); }
     finally { setBusy(false); }
   }
 
@@ -224,11 +230,11 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
     <header>
       <div>
         {(page === 'password' || page === 'recovery') && <button className="text-button team-account-back" type="button" disabled={busy} onClick={() => mode('account')}>
-          <ChevronLeft size={15} aria-hidden="true" />Konto</button>}
-        <h2 id="team-account-heading">{page === 'password' ? 'Passwort ändern' : page === 'recovery' ? 'Notfallcode' : displayName || 'Mein Konto'}</h2>
+          <ChevronLeft size={15} aria-hidden="true" />{t.account}</button>}
+        <h2 id="team-account-heading">{page === 'password' ? t.changePassword : page === 'recovery' ? t.recoveryCode : displayName || t.myAccount}</h2>
         {page === 'account' && <p>Branchloom Cloud</p>}
       </div>
-      <button type="button" className="icon-button" disabled={busy} onClick={onDismiss} aria-label="Schließen"><X size={18} /></button>
+      <button type="button" className="icon-button" disabled={busy} onClick={onDismiss} aria-label={t.close}><X size={18} /></button>
     </header>
     {problem && <p className="inline-error" role="alert">{problem}</p>}
     {notice && <p className="team-account-note" role="status">{notice}</p>}
@@ -236,59 +242,59 @@ export function TeamAccountDialog({ workspaceId, displayName, onDismiss, onSigne
     : page === 'recovery' ? <TeamRecoveryCode displayName={displayName} busy={busy} issue={issueCode} onBack={() => mode('account')} />
     : page === 'password' ? <form onSubmit={event => void change(event)} method="post" className="team-password-form" noValidate>
       <input type="hidden" name="username" value={displayName} autoComplete="username" />
-      <label>Bisheriges Passwort<input name="currentPassword" type="password" autoComplete="current-password"
+      <label>{t.oldPassword}<input name="currentPassword" type="password" autoComplete="current-password"
         disabled={busy} ref={oldInput} maxLength={256} required /></label>
-      <label>Neues Passwort<input name="newPassword" type="password" autoComplete="new-password"
-        disabled={busy} ref={nextInput} maxLength={256} required /><small>15 bis 128 Zeichen</small></label>
-      <label>Neues Passwort wiederholen<input name="confirmation" type="password" autoComplete="new-password"
+      <label>{t.newPassword}<input name="newPassword" type="password" autoComplete="new-password"
+        disabled={busy} ref={nextInput} maxLength={256} required /><small>{t.passwordLength}</small></label>
+      <label>{t.repeatNew}<input name="confirmation" type="password" autoComplete="new-password"
         disabled={busy} ref={confirmation} maxLength={256} required /></label>
-      <p>Der bisherige Notfallcode wird ungültig. Andere Geräte werden abgemeldet. Laufende Team-Agenten dort können dadurch anhalten.</p>
-      <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Speichert…' : 'Passwort ändern'}</button>
+      <p>{t.warning}</p>
+      <button className="primary-button" type="submit" disabled={busy}>{busy ? t.saving : t.changePassword}</button>
     </form> : <>
       {expired && displayName && <form method="post" className="team-password-form team-reconnect"
         onSubmit={event => void reconnect(event)}>
         <input type="hidden" name="username" value={displayName} autoComplete="username" />
-        <label>Passwort für {displayName}<input ref={loginPassword} type="password" autoComplete="current-password"
+        <label>{t.passwordFor} {displayName}<input ref={loginPassword} type="password" autoComplete="current-password"
           required maxLength={256} disabled={reading || busy} /></label>
-        <button type="submit" className="primary-button" disabled={reading || busy}>Erneut anmelden</button>
+        <button type="submit" className="primary-button" disabled={reading || busy}>{t.signInAgain}</button>
         <button type="button" className="text-button team-password-forgot" disabled={reading || busy}
-          onClick={() => mode('reset')}>Passwort vergessen?</button>
+          onClick={() => mode('reset')}>{t.forgot}</button>
       </form>}
       <div className="team-account-sessions-heading">
-        <h3>Angemeldete Sitzungen</h3>
-        <button type="button" className="icon-button" disabled={busy || reading} aria-label="Sitzungen aktualisieren"
-          title="Aktualisieren" onClick={() => { setNotice(''); void refresh(); }}><RefreshCw size={15} /></button>
+        <h3>{t.sessions}</h3>
+        <button type="button" className="icon-button" disabled={busy || reading} aria-label={t.refreshSessions}
+          title={t.refresh} onClick={() => { setNotice(''); void refresh(); }}><RefreshCw size={15} /></button>
       </div>
-      {!sessions && reading && <p role="status">Sitzungen werden geladen…</p>}
+      {!sessions && reading && <p role="status">{t.loadingSessions}</p>}
       {sessions && <ul aria-busy={reading} className="team-account-sessions">{sessions.map(session =>
         <li key={session.id}>
           <Laptop size={18} aria-hidden="true" />
           <div>
-            <strong>{session.current ? 'Diese Sitzung' : session.createdAt ? 'Anmeldung vom ' + when(session.createdAt) : 'Weitere Sitzung'}</strong>
-            <small>{session.current ? 'Spätestens bis ' + when(session.expiresAt) : 'Zuletzt genutzt ' + when(session.lastUsedAt)}</small>
-            {!session.current && <small>Sitzung {session.id.slice(0, 8)}</small>}
+            <strong>{session.current ? t.current : session.createdAt ? t.since + ' ' + when(session.createdAt) : t.other}</strong>
+            <small>{session.current ? t.until + ' ' + when(session.expiresAt) : t.lastUsed + ' ' + when(session.lastUsedAt)}</small>
+            {!session.current && <small>{t.session} {session.id.slice(0, 8)}</small>}
           </div>
           {!session.current && confirm !== session.id && <button type="button" className="text-button" disabled={reading || busy}
-            onClick={() => { setNotice(''); setConfirm(session.id); }}>Abmelden</button>}
+            onClick={() => { setNotice(''); setConfirm(session.id); }}>{t.signOut}</button>}
           {!session.current && confirm === session.id && <div className="team-account-confirm">
-            <span>Diese andere Sitzung beenden? Ein laufender Team-Agent dort kann anhalten.</span>
-            <div><button type="button" disabled={busy} onClick={() => setConfirm('')}>Abbrechen</button>
-              <button type="button" className="secondary-button" disabled={busy} onClick={() => void signOut(session.id)}>Sitzung beenden</button></div>
+            <span>{t.confirmEnd}</span>
+            <div><button type="button" disabled={busy} onClick={() => setConfirm('')}>{t.cancel}</button>
+              <button type="button" className="secondary-button" disabled={busy} onClick={() => void signOut(session.id)}>{t.endSession}</button></div>
           </div>}
         </li>)}</ul>}
-      {sessions && <p className="team-account-idle">Nach zwei Stunden ohne Verbindung ist eine neue Anmeldung nötig.</p>}
+      {sessions && <p className="team-account-idle">{t.idle}</p>}
       <div className="team-account-actions">
         {sessions && profileScope && onProfileSaved &&
           <ProfileButton scope={profileScope} onSaved={onProfileSaved} disabled={busy || reading} />}
         {sessions && <button ref={passwordAction} type="button" disabled={busy || reading} onClick={() => mode('password')}>
-          <KeyRound size={16} aria-hidden="true" />Passwort ändern<ChevronRight size={16} aria-hidden="true" />
+          <KeyRound size={16} aria-hidden="true" />{t.changePassword}<ChevronRight size={16} aria-hidden="true" />
         </button>}
         {sessions?.some(item => item.current) && <button ref={recoveryAction} type="button" disabled={busy || reading}
           onClick={() => mode('recovery')}>
-          <ShieldCheck size={16} aria-hidden="true" />Notfallcode<ChevronRight size={16} aria-hidden="true" />
+          <ShieldCheck size={16} aria-hidden="true" />{t.recoveryCode}<ChevronRight size={16} aria-hidden="true" />
         </button>}
         <button type="button" disabled={busy} className="team-cloud-logout" onClick={() => void signOut()}>
-          <LogOut size={16} aria-hidden="true" />Auf diesem Gerät abmelden
+          <LogOut size={16} aria-hidden="true" />{t.logout}
         </button>
       </div>
     </>}
