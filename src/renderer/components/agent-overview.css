@@ -12,7 +12,7 @@
   gap: 8px;
 }
 .agent-overview-heading, .agent-profiles-head { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
-.agent-overview-heading { padding-block: 0 20px; }
+.agent-overview .agent-overview-heading { padding-block: 0 20px; margin-bottom: 4px; }
 .agent-overview-heading h2 { font-size: 22px; font-weight: 620; line-height: 1.25; margin: 0; }
 .agent-overview-heading p, .agent-local-hint, .shared-agent-choice p, .shared-agent-scope p {
   margin: 6px 0 0;
@@ -134,30 +134,54 @@
   .agent-deployments > div { grid-template-columns: 88px minmax(0, 1fr); }
 }
 
-.conversation-assignments { margin: 0 0 20px; border-block: 1px solid var(--border); }
-.conversation-assignments button {
+.conversation-assignments { margin: 0 0 24px; border-bottom: 1px solid var(--border); }
+.conversation-assignments h3 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+.conversation-assignment {
+  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px; padding: 4px 0; border-top: 1px solid var(--border);
+}
+.conversation-assignments .assignment-target {
   display: grid;
   width: 100%;
-  grid-template-columns: minmax(170px, 26%) minmax(0, 1fr) auto 18px;
+  grid-template-columns: minmax(160px, 28%) minmax(0, 1fr) minmax(88px, 22%);
   align-items: center;
-  gap: 6px 12px;
-  min-height: 43px;
-  padding: 8px 6px;
+  gap: 4px 16px;
+  min-height: 52px;
+  padding: 8px 4px;
   background: transparent;
   color: var(--text);
   font: inherit;
   text-align: left;
   border: 0;
-  border-radius: 0;
+  border-radius: 6px;
+  white-space: normal;
 }
-.conversation-assignments button + button { border-top: 1px solid var(--border); }
-.conversation-assignments button:enabled:hover { background: var(--surface-2); }
-.conversation-assignments button > span:first-child { display: flex; align-items: center; gap: 9px; }
-.conversation-assignments :is(small, button > svg) { color: var(--muted); }
+.conversation-assignments .assignment-target:enabled:hover { background: var(--surface-2); }
+.conversation-assignments .assignment-target > span:first-child { display: flex; align-items: center; gap: 8px; font-weight: 540; }
+.conversation-assignments .assignment-target svg { flex: none; }
+.conversation-assignments :is(small, .assignment-target > span:first-child > svg) { color: var(--muted); }
 .conversation-assignments :is(span, small) { min-width: 0; overflow-wrap: anywhere; }
-@container agent-overview (max-width: 540px) {
-  .conversation-assignments button { grid-template-columns: minmax(0, 1fr) auto 16px; }
-  .conversation-assignments button > span:first-child { grid-column: 1 / 3; color: var(--muted); font-size: 13px; }
-  .conversation-assignments button > svg { grid-area: 1 / 3; }
-  .conversation-assignments button > small { grid-column: 2 / 4; }
+.conversation-assignments small { font-size: 13px; line-height: 1.4; }
+.assignment-identity { display: grid; gap: 2px; }
+.assignment-identity .agent-identity { font-weight: 580; }
+.assignment-edit[aria-expanded=true] svg { transform: rotate(180deg); }
+.assignment-form {
+  grid-column: 1 / -1; display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap;
+  padding: 16px; margin-bottom: 8px; background: var(--surface-2); border-radius: 8px;
+}
+.assignment-form label { display: grid; min-width: 0; gap: 4px; flex: 1 1 220px; font-size: 13px; }
+.assignment-form select { min-width: 0; max-width: 100%; }
+.assignment-form :is(button,select) { min-height: 36px; }
+.assignment-form :is(small,p) { flex-basis: 100%; max-width: 75ch; margin: 0; }
+.assignment-feedback { grid-column: 1 / -1; justify-self: end; padding: 0 8px 4px; }
+@container agent-overview (max-width: 760px) {
+  .conversation-assignments .assignment-target { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .assignment-identity { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+  .conversation-assignment .assignment-edit { min-height: 44px; align-self: start; }
+  .assignment-form :is(button,select) { min-height: 44px; }
+}
+@container agent-overview (max-width: 330px) {
+  .conversation-assignment { grid-template-columns: minmax(0, 1fr); }
+  .conversation-assignment > .assignment-edit { justify-self: start; padding-inline: 4px; }
+  .assignment-form label { flex-basis: 100%; }
 }

@@ -13,6 +13,14 @@ export function resolveExecutable(command: string, env: NodeJS.ProcessEnv = proc
       if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
     }
   }
+  // The running Electron process retains its launch-time PATH after WinGet
+  // adds a per-user portable CLI link. Respect any existing PATH match first.
+  if (process.platform === 'win32' && env.LOCALAPPDATA && isAbsolute(env.LOCALAPPDATA)
+      && /^(codex|claude)(?:\.exe)?$/i.test(command)) {
+    const binary = command.replace(/\.exe$/i, '') + '.exe';
+    const linked = join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', binary);
+    if (existsSync(linked) && statSync(linked).isFile()) return linked;
+  }
   // The official Windows installer puts agy here. Electron may retain an old PATH.
   if (process.platform === 'win32' && /^agy(?:\.exe)?$/i.test(command) && env.LOCALAPPDATA) {
     const installed = join(env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe');

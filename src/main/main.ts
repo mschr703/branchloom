@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
+import { PersonalAccountClient } from './personal-account';
 import { CloudAccountClient, cloudCode } from './cloud-account-client';
 import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-account-origin';
 import { isTeamJoinLaunch, teamServiceOrigin } from './team-entry';
@@ -56,6 +57,7 @@ import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
 import { TeamRemoteClient } from './team-remote-client';
+import { TeamPlanTransfer } from './team-plan-transfer';
 import { TeamMemberDevice } from './team-member-device';
 import { TeamJointService } from './team-joint-service';
 import { previewOwnTeamMemberResult } from './team-member-result-preview';
@@ -63,7 +65,7 @@ import { runTeamMemberWorker, type MemberCorrection, type MemberFollow } from '.
 import { TeamFollowPilot } from './team-follow-pilot';
 import { TeamRepairPilot } from './team-repair-pilot';
 import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
-import { activeTailnetIPv4 } from './team-review-tailnet';
+import { activeTailnetIPv4, probeTeamTailnet, testTailnetListener } from './team-review-tailnet';
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
 import { cardCriteria, createCardCriterion, updateCardCriterion, deleteCardCriterion, linkCardCriterionEvidence, unlinkCardCriterionEvidence } from './card-acceptance';
@@ -79,6 +81,7 @@ import { addCardContextReference, addCardContextReferenceFromDesignSelection, ad
 import { createOutputErrorCard, previewOutputErrors } from './output-errors';
 import { BrowserSessionPersistence } from './browser-persistence';
 import { detectAgents, SessionRunner } from './cli';
+import { agentProgramActions, checkedProgramPath } from './agent-program';
 import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './task-revisions';
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
@@ -336,6 +339,8 @@ function installIpc(): void {
   const memberWorkerControllers = new Map<string, AbortController>();
   const cloudAccounts = new CloudAccountClient(teamConnections, cloudOrigin, fetch, workspaceId =>
     [...memberWorkerControllers.keys()].some(key => key.startsWith(workspaceId + ':')));
+  const identity = new PersonalAccountClient(userDataDirectory,
+    new TeamSecretStorage(userDataDirectory, safeStorage, 'personal-account'), cloudOrigin, teamConnections, cloudAccounts);
   const teamRemoteClient = new TeamRemoteClient(teamConnections,
     new TeamJoinAttemptStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-join-attempt')), fetch,
@@ -465,11 +470,15 @@ function installIpc(): void {
   bind('requestHostedTeamMemberRunStop', (input: Parameters<StudioAPI['requestHostedTeamMemberRunStop']>[0]) =>
     teamLocalService!.requestMemberRunStop(input.projectId, input.runId, input.mutationId));
   bind('createLocalTeamWorkspace', (input: Parameters<StudioAPI['createLocalTeamWorkspace']>[0]) => teamLocalService!.create(input));
+  bind('localTeamDirectory', () => teamLocalService!.ownedDirectory());
   bind('ownedTeamWorkspaces', () => teamLocalService!.ownedWorkspaces());
   bind('addProjectToTeamWorkspace', (input: Parameters<StudioAPI['addProjectToTeamWorkspace']>[0]) => teamLocalService!.addProject(input.projectId, input.workspaceId));
   bind('inviteTeamMember', (input: Parameters<StudioAPI['inviteTeamMember']>[0]) => teamLocalService!.invite(input.projectId, input.role, input.transport, input.lanOrigin));
   bind('openTeamLanGuide', async () => { await shell.openExternal('https://github.com/mschr703/branchloom/blob/main/docs/TEAM_LAN_HTTPS.md'); });
   bind('teamTailnetStatus', (projectId: string) => teamLocalService!.tailnetStatus(projectId));
+  bind('probeTeamTailnet', () => probeTeamTailnet());
+  bind('testTeamTailnet', (projectId: string) => testTailnetListener(async () =>
+    (await teamLocalService!.tailnetStatus(projectId)).coordinatorUrl));
   bind('enableTeamTailnet', (projectId: string) => teamLocalService!.enableTailnet(projectId));
   bind('disableTeamTailnet', (projectId: string) => teamLocalService!.disableTailnet(projectId));
   bind('revokeTeamMember', (input: Parameters<StudioAPI['revokeTeamMember']>[0]) => teamLocalService!.revoke(input.projectId, input.memberId));
@@ -478,6 +487,16 @@ function installIpc(): void {
   bind('teamConnections', () => teamConnections.list());
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
   bind('cloudAccountOrigin', (scope?: 'distribution') => scope === 'distribution' ? distributionOrigin : cloudOrigin);
+  bind('personalAccountSupported', () => identity.supported());
+  bind('personalDeviceSessions', (accountId: string) => identity.sessions(accountId));
+  bind('revokePersonalSession', (input: Parameters<StudioAPI['revokePersonalSession']>[0]) => identity.revoke(input));
+  bind('changePersonalPassword', (input: Parameters<StudioAPI['changePersonalPassword']>[0]) => identity.password(input));
+  bind('personalAccount', (input: Parameters<StudioAPI['personalAccount']>[0]) => {
+    if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); }
+    return identity.account(input);
+  });
+  bind('inspectAccountInvitation', (accountId: string, code: string) => identity.inspect(accountId, code));
+  bind('openMembership', (input: Parameters<StudioAPI['openMembership']>[0]) => identity.open(input));
   bind('previewCloudInvitation', (code: string) => cloudAccounts.previewInvitation(code));
   bind('cloudCoreInfo', (scope: Parameters<StudioAPI['cloudCoreInfo']>[0]) => cloudAccounts.updates.info(scope));
   bind('cancelCloudDesktop', (requestId: string) => cloudAccounts.updates.cancel(requestId));
@@ -548,7 +567,11 @@ function installIpc(): void {
     teamRemoteClient.memberProfile(input, input.change));
   bind('teamProjectMembers', (input: Parameters<StudioAPI['teamProjectMembers']>[0]) => teamRemoteClient.projectMembers(input));
   bind('teamProjectPresence', (input: Parameters<StudioAPI['teamProjectPresence']>[0]) => teamRemoteClient.projectPresence(input));
-  bind('setTeamProjectPresence', (input: Parameters<StudioAPI['setTeamProjectPresence']>[0]) => teamRemoteClient.setProjectPresence(input));
+  bind('setTeamProjectPresence', async (input: Parameters<StudioAPI['setTeamProjectPresence']>[0]) => {
+    // Cleanup can follow a completed sign-out. No session remains to send the final presence event.
+    if (input?.view === null && !await teamConnections.get(input.workspaceId)) return [];
+    return teamRemoteClient.setProjectPresence(input);
+  });
   bind('changeTeamMemberRole', (input: Parameters<StudioAPI['changeTeamMemberRole']>[0]) => teamRemoteClient.changeMemberRole(input));
   bind('changeTeamMemberColor', (input: Parameters<StudioAPI['changeTeamMemberColor']>[0]) => teamRemoteClient.changeMemberColor(input));
   bind('teamBoard', async (input: Parameters<StudioAPI['teamBoard']>[0]) => {
@@ -883,7 +906,11 @@ function installIpc(): void {
   });
   bind('installReleaseUpdate', () => releaseUpdater.update());
   bind('laterReleaseUpdate', () => releaseUpdater.later());
-  bind('projects', () => db.projects());
+  const transfers = new TeamPlanTransfer(db, cloudAccounts, teamMemberDevice);
+  bind('previewTeamTransfer', (input: Parameters<StudioAPI['previewTeamTransfer']>[0]) => transfers.preview(input));
+  bind('confirmTeamTransfer', (input: Parameters<StudioAPI['confirmTeamTransfer']>[0]) => transfers.confirm(input));
+  bind('transferredProjects', () => transfers.backups());
+  bind('projects', () => transfers.localProjects());
   bind('projectOrganization', () => db.projectOrganization());
   bind('createProjectGroup', (name: string) => db.createProjectGroup(name));
   bind('renameProjectGroup', (input: { groupId: string; name: string }) => db.renameProjectGroup(input));
@@ -1220,6 +1247,26 @@ function installIpc(): void {
   bind('reorderCard', (input: Parameters<StudioAPI['reorderCard']>[0]) => db.reorderCard(input));
   bind('agents', () => db.agents());
   bind('detectAgents', () => detectAgents(db.agents()));
+  bind('agentProgramAction', agentProgramActions({
+    profile: id => db.agent(id),
+    guide: url => shell.openExternal(url),
+    confirm: async options => {
+      const parent = window;
+      if (!parent || parent.isDestroyed()) return false;
+      const { response } = await dialog.showMessageBox(parent, options);
+      return response === 1 && parent === window && !parent.isDestroyed();
+    },
+  }));
+  bind('chooseAgentProgram', async () => {
+    const parent = window;
+    if (!parent || parent.isDestroyed()) return null;
+    const selection = await dialog.showOpenDialog(parent, {
+      properties: ['openFile'],
+      filters: process.platform === 'win32' ? [{ name: 'CLI', extensions: ['exe', 'cmd'] }] : [],
+    });
+    if (selection.canceled || !selection.filePaths[0] || parent !== window || parent.isDestroyed()) return null;
+    return checkedProgramPath(selection.filePaths[0]);
+  });
   bind('agentCapabilityEvidence', () => db.agentCapabilityEvidence());
   bind('sessionRecovery', (sessionId: string) => recoveryMonitor?.state(sessionId));
   bind('directReviewRoute', (projectId: string) => directReviewRoute(db, projectId));
@@ -4389,7 +4436,7 @@ function createWindow(): void {
               if (!(projectCapture instanceof HTMLImageElement) || !projectCapture.src.startsWith('data:image/png;base64,') || !designOverview.textContent?.includes('App-Aufnahmen') || !designOverview.textContent?.includes('Smoke-Karte')) throw new Error('Gespeicherter QA-Screenshot erschien nicht als belegte Projektaufnahme im Designbereich.');
               await projectCapture.decode();
               if (!projectCapture.naturalWidth || !projectCapture.naturalHeight) throw new Error('Design-Projektaufnahme ist kein dekodierbares Bild.');
-              const draftTab = [...document.querySelectorAll('.design-workspace-modes button')].find((button) => button.textContent?.trim() === 'Entwurf');
+              const draftTab = document.querySelector('[data-design-view="draft"]');
               if (!(draftTab instanceof HTMLButtonElement)) throw new Error('Design-Entwurf ist nicht erreichbar.');
               draftTab.click();
               for (let attempt = 0; attempt < 100 && document.querySelector('.design-workspace-draft')?.hasAttribute('hidden'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -4454,7 +4501,9 @@ function createWindow(): void {
               previewMode.click();
               for (let attempt = 0; attempt < 100 && document.querySelector('.design-inspection-tools[hidden]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('.design-workspace-draft[hidden]') || document.querySelector('.design-inspection-tools[hidden]')) throw new Error('Wechsel zur Live-Inspektion verbarg den Entwurf nicht.');
-              const draftMode = [...document.querySelectorAll('.design-workspace-modes button')].find((button) => button.textContent?.trim() === 'Entwurf');
+              document.querySelector('[data-design-view="overview"]')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('[data-design-view="draft"]')?.offsetWidth; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+              const draftMode = document.querySelector('[data-design-view="draft"]');
               if (!(draftMode instanceof HTMLButtonElement)) throw new Error('Entwurfs-Tab fehlt nach dem Fokusmodus.');
               draftMode.click();
               for (let attempt = 0; attempt < 100 && document.querySelector('.design-workspace-draft[hidden]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -4691,7 +4740,7 @@ function createWindow(): void {
               for (let attempt = 0; attempt < 100 && document.querySelector('.task-wireframe'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               nav.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.design-workspace-modes'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const resumedDraftTab = [...document.querySelectorAll('.design-workspace-modes button')].find((button) => button.textContent?.trim() === 'Entwurf');
+              const resumedDraftTab = document.querySelector('[data-design-view="draft"]');
               if (!(resumedDraftTab instanceof HTMLButtonElement)) throw new Error('Gespeicherter Entwurf ist nach der Rückkehr nicht erreichbar.');
               resumedDraftTab.click();
               for (let attempt = 0; attempt < 100 && document.querySelector('.design-workspace-draft')?.hasAttribute('hidden'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -5002,7 +5051,9 @@ function createWindow(): void {
               throw new Error('Geladene native Design-Vorschau wurde vor dem Fokuswechsel nicht eingeblendet: ' + JSON.stringify({ observation, native: designInspector!.smokeLayoutState() }));
             }
             await smokeWindow.webContents.executeJavaScript(`(async () => {
-              const draftTab = [...document.querySelectorAll('.design-workspace-modes button')].find((button) => button.textContent?.trim() === 'Entwurf');
+              document.querySelector('[data-design-view="overview"]')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('[data-design-view="draft"]')?.offsetWidth; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+              const draftTab = document.querySelector('[data-design-view="draft"]');
               if (!(draftTab instanceof HTMLButtonElement)) throw new Error('Entwurfs-Tab fehlt vor dem Fokuswechsel.');
               draftTab.click();
               for (let attempt = 0; attempt < 100 && document.querySelector('.design-workspace-draft[hidden]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -5049,7 +5100,9 @@ function createWindow(): void {
             const wireframeContext = approvedCardWireframeContext(smokeStore, { projectId: smokeProject.id, cardId: smokeCard.id });
             if (!wireframeContext.includes('Geprüfter Entwurf') || !wireframeContext.includes('"fontSize":20') || !wireframeContext.includes('"lineDirection":"rising"') || !wireframeContext.includes('"kind":"ellipse"')) throw new Error('Freigegebener Wireframe-Kontext mit Gestaltung und Formen fehlt für den nächsten Agentenstart.');
             await smokeWindow.webContents.executeJavaScript(`(async () => {
-              const draftTab = [...document.querySelectorAll('.design-workspace-modes button')].find((button) => button.textContent?.trim() === 'Entwurf');
+              document.querySelector('[data-design-view="overview"]')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('[data-design-view="draft"]')?.offsetWidth; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+              const draftTab = document.querySelector('[data-design-view="draft"]');
               if (!(draftTab instanceof HTMLButtonElement)) throw new Error('Entwurfs-Tab fehlt für die Interaktionsprüfung.');
               draftTab.click();
               for (let attempt = 0; attempt < 100 && document.querySelector('.design-workspace-draft[hidden]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));

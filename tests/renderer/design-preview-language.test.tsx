@@ -10,13 +10,13 @@ import type { Card } from '../../src/shared/types';
 vi.mock('../../src/renderer/components/TaskWireframeEditor', () => ({ TaskWireframeEditor: () => null }));
 
 it.each([
-  ['de', 'Übersicht', 'Entwurf', 'Karte auswählen…', 'Vorschau öffnen', 'Teamdesign', 'Webvorschau', 'Neuer Tab', 'Webadresse'],
-  ['en', 'Overview', 'Draft', 'Choose a card…', 'Open preview', 'Team design', 'Web preview', 'New tab', 'Web address'],
-  ['fr', 'Vue d’ensemble', 'Brouillon', 'Choisir une carte…', 'Ouvrir l’aperçu', 'Conception en équipe', 'Aperçu web', 'Nouvel onglet', 'Adresse web'],
-  ['zh-CN', '概览', '草稿', '选择卡片…', '打开预览', '团队设计', '网页预览', '新建标签页', '网址'],
-  ['ru', 'Обзор', 'Черновик', 'Выберите карточку…', 'Открыть предпросмотр', 'Дизайн команды', 'Просмотр сайта', 'Новая вкладка', 'Веб-адрес'],
+  ['de', 'Entwürfe und Aufnahmen', 'Designregeln', 'Karte auswählen…', 'Vorschau öffnen', 'Teamdesign', 'Webvorschau', 'Neuer Tab', 'Webadresse'],
+  ['en', 'Drafts and captures', 'Design rules', 'Choose a card…', 'Open preview', 'Team design', 'Web preview', 'New tab', 'Web address'],
+  ['fr', 'Maquettes et captures', 'Règles de conception', 'Choisir une carte…', 'Ouvrir l’aperçu', 'Conception en équipe', 'Aperçu web', 'Nouvel onglet', 'Adresse web'],
+  ['zh-CN', '设计稿与截图', '设计规则', '选择卡片…', '打开预览', '团队设计', '网页预览', '新建标签页', '网址'],
+  ['ru', 'Макеты и снимки', 'Правила дизайна', 'Выберите карточку…', 'Открыть предпросмотр', 'Дизайн команды', 'Просмотр сайта', 'Новая вкладка', 'Веб-адрес'],
 ] as const)('shows localized design entry points and web controls in %s without changing card or page data',
-  (language, overview, draft, choose, open, team, preview, tab, address) => {
+  (language, overview, rules, choose, open, team, preview, tab, address) => {
     const card = { id: 'card', title: 'Ridge {0}', projectId: 'p', archivedAt: null } as Card;
     const host = document.createElement('main');
     host.innerHTML = renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
@@ -30,7 +30,7 @@ it.each([
         onSelect={vi.fn()} onColumn={vi.fn()} onReproduction={vi.fn()} onCreate={vi.fn()} />
     </UiLanguageContext.Provider>);
     expect(host.querySelector('.design-workspace-modes')?.textContent).toContain(overview);
-    expect(host.querySelector('.design-workspace-modes')?.textContent).toContain(draft);
+    expect(host.querySelector('[data-design-view="rules"]')?.textContent).toBe(rules);
     expect(host.querySelector('.design-overview-qa option')?.textContent).toBe(choose);
     expect(host.querySelector('.design-overview-qa option[value="card"]')?.textContent).toContain(card.title);
     expect(host.querySelector('.design-inspection-toolbar button[type="submit"]')?.textContent).toBe(open);

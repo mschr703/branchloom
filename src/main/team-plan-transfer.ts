@@ -1,0 +1,183 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { ImportTeamPlan, TransferConfirmation, TransferredProject, TransferPreview, TransferReceipt,
+  TransferSource, TeamPlan } from '../shared/team-plan-transfer';
+import type { CloudAccountClient } from './cloud-account-client';
+import type { TeamMemberDevice } from './team-member-device';
+import type { StudioStore } from './store';
+import { snapshotTeamPlan } from './team-plan-snapshot';
+import { transferGitStatus } from './team-agent-checkout';
+
+const validId = (v: unknown) => typeof v === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+const fingerprint = (plan: TeamPlan) => createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+const stale = (): never => { throw new Error('PLAN_CHANGED'); };
+type Pending = { requestId: string; workspaceId: string; memberId: string; digest: string; remoteId: string | null };
+type Proposal = { scope: TransferSource; digest: string; prior?: TransferReceipt; expires: number; git: string };
+type Remote = Pick<CloudAccountClient, 'teamProjectDirectory' | 'importPlan'>;
+type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout'>;
+
+function source(input: TransferSource): TransferSource {
+  if (!input || ![input.projectId, input.workspaceId, input.expectedMemberId].every(validId)) throw Error('PLAN_INVALID');
+  return { projectId: input.projectId, workspaceId: input.workspaceId, expectedMemberId: input.expectedMemberId };
+}
+
+function summarize(plan: TeamPlan) {
+  const criteria = plan.cards.reduce((total, c) => total + c.criteria.length, 0);
+  return {
+    columns: plan.columns.length, cards: plan.cards.length, archived: plan.cards.filter(c => c.archivedAt).length,
+    ideas: plan.ideas.length, criteria, nodes: plan.nodes.length, edges: plan.edges.length, lines: plan.lines.length,
+    drafts: [...plan.nodes, ...plan.edges].filter(n => n.planState === 'draft').length,
+    dependencies: plan.dependencies.length + plan.edges.filter(e => e.runDependency).length, sections: plan.sections.length,
+    review: [
+      ...plan.columns.map(c => ({ title: c.name, detail: '' })),
+      ...plan.cards.map(c => ({ title: c.title, detail: [c.description, c.planningArea, c.nextStep, ...c.labels,
+        ...c.criteria.map(item => item.text)].filter(Boolean).join('\n') })),
+      ...plan.ideas.map(i => ({ title: i.title, detail: i.body })),
+      ...plan.sections.map(s => ({ title: s.title, detail: '' })),
+      ...plan.nodes.map(n => ({ title: n.title, detail: [n.description, ...n.checklistItems.map(i => i.text)].join('\n') })),
+      ...[...plan.edges, ...plan.lines].filter(e => e.label).map(e => ({ title: e.label, detail: '' })),
+    ],
+  };
+}
+
+/** A local project becomes a private backup only after an authenticated, verified server receipt.
+ * No draft or bearer is kept in the retry journal. A timed-out POST can be recovered after restart.
+ */
+export class TeamPlanTransfer {
+  private proposals = new Map<string, Proposal>();
+  private sending = new Set<string>();
+
+  constructor(private store: StudioStore, private cloud: Remote, private device: Device,
+    private observeGit = transferGitStatus) {
+    store.db.exec(`CREATE TABLE IF NOT EXISTS project_team_transfers (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL, member_id TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
+      digest TEXT NOT NULL, remote_id TEXT, transferred_at TEXT,
+      UNIQUE(workspace_id, remote_id), CHECK((remote_id IS NULL) = (transferred_at IS NULL))
+    );
+    CREATE TRIGGER IF NOT EXISTS prevent_double_host BEFORE INSERT ON team_projects
+    WHEN EXISTS(SELECT 1 FROM project_team_transfers WHERE project_id=NEW.project_id)
+    BEGIN SELECT RAISE(ABORT, 'PLAN_TRANSFER_PENDING'); END;`);
+  }
+
+  backups(): TransferredProject[] {
+    return this.store.db.prepare(`SELECT t.project_id AS projectId, workspace_id AS workspaceId,
+      member_id AS expectedMemberId, remote_id AS remoteId, transferred_at AS transferredAt, p.name, p.path
+      FROM project_team_transfers t JOIN projects p ON t.project_id=p.id
+      WHERE remote_id IS NOT NULL ORDER BY transferred_at DESC`).all() as TransferredProject[];
+  }
+
+  localProjects() {
+    const linked = new Set(this.backups().map(t => t.projectId));
+    return this.store.projects().filter(p => !linked.has(p.id));
+  }
+
+  private existing(scope: TransferSource) {
+    const { projectId, workspaceId, expectedMemberId } = scope;
+    if (this.store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId)) throw Error('PLAN_LINKED');
+    const saved = this.store.db.prepare(`SELECT request_id AS requestId, workspace_id AS workspaceId,
+      member_id AS memberId, digest, remote_id AS remoteId FROM project_team_transfers WHERE project_id=?`)
+      .get(projectId) as Pending | undefined;
+    if (saved?.remoteId) throw Error('PLAN_LINKED');
+    if (saved && (saved.workspaceId !== workspaceId || saved.memberId !== expectedMemberId)) throw Error('PLAN_PENDING');
+    return saved;
+  }
+
+  private async directory(scope: TransferSource) {
+    const result = await this.cloud.teamProjectDirectory(scope);
+    if (result.workspaceId !== scope.workspaceId || result.memberId !== scope.expectedMemberId) return stale();
+    if (result.importVersion !== 1) throw Error('CLOUD_UPDATE');
+    return result;
+  }
+
+  private async recover(scope: TransferSource, previous: Pending) {
+    try { return await this.cloud.importPlan(scope, { digest: previous.digest, requestId: previous.requestId }); }
+    catch (e) {
+      // Only a missing receipt on a server that explicitly supports imports permits retry.
+      if ((e as Error).message !== 'CLOUD_UPDATE') throw e;
+      return undefined;
+    }
+  }
+
+  async preview(input: TransferSource): Promise<TransferPreview> {
+    const scope = source(input);
+    const { projectId } = scope;
+    if (this.sending.has(projectId)) return stale();
+    const previous = this.existing(scope);
+    const project = this.store.project(projectId);
+    const [directory, git] = await Promise.all([this.directory(scope), this.observeGit(project.path)]);
+    const prior = previous ? await this.recover(scope, previous) : undefined;
+    if (this.sending.has(projectId) || this.existing(scope)?.requestId !== previous?.requestId) return stale();
+    const snapshot = this.store.db.transaction(() => snapshotTeamPlan(this.store, projectId))();
+    const digest = fingerprint(snapshot.plan);
+    const used = directory.projects.filter(p => !p.archived).length;
+    if (prior && !directory.projects.some(p => p.id === prior.id && !p.archived)) throw Error('PLAN_PENDING');
+    const previewId = randomUUID();
+    for (const [key, p] of this.proposals) {
+      if (p.expires <= Date.now() || p.scope.projectId === projectId) this.proposals.delete(key);
+    }
+    if (!snapshot.blocked && (prior || used < directory.limit)) {
+      this.proposals.set(previewId, { scope, digest, prior, expires: Date.now() + 300000, git: JSON.stringify(git) });
+    }
+    return { ...scope, previewId, name: prior?.name ?? snapshot.plan.name, used, limit: directory.limit, git,
+      previouslyImported: !!prior, localChanged: !!prior && prior.digest !== digest,
+      ...summarize(snapshot.plan), ...(snapshot.blocked ? { review: [] } : {}), excluded: snapshot.excluded, blocked: snapshot.blocked,
+      ...(snapshot.blockedAt ? { blockedAt: snapshot.blockedAt } : {}) };
+  }
+
+  async confirm(input: TransferConfirmation): Promise<TransferReceipt> {
+    const scope = source(input);
+    const { projectId, workspaceId, expectedMemberId } = scope;
+    const proposal = this.proposals.get(input.previewId);
+    if (!proposal || input.confirmed !== true || proposal.expires <= Date.now() ||
+        this.sending.has(projectId) || JSON.stringify(scope) !== JSON.stringify(proposal.scope)) return stale();
+    this.proposals.delete(input.previewId);
+    this.sending.add(projectId);
+    try {
+      const previous = this.existing(scope);
+      const project = this.store.project(projectId);
+      const [directory, git] = await Promise.all([this.directory(scope), this.observeGit(project.path)]);
+      if (proposal.git !== JSON.stringify(git)) return stale();
+      const prior = previous ? await this.recover(scope, previous) : undefined;
+      if (prior?.id !== proposal.prior?.id || prior?.digest !== proposal.prior?.digest) return stale();
+      if (prior && prior.digest !== proposal.digest && input.retainLocalChanges !== true) return stale();
+      if (!prior && directory.projects.filter(p => !p.archived).length >= directory.limit) throw Error('CLOUD_FULL');
+      const body = this.store.db.transaction((): ImportTeamPlan => {
+        if (this.existing(scope)?.requestId !== previous?.requestId || proposal.expires <= Date.now()) return stale();
+        const { plan, blocked } = snapshotTeamPlan(this.store, projectId);
+        if (blocked || fingerprint(plan) !== proposal.digest) return stale();
+        const requestId = previous?.requestId ?? randomUUID();
+        const digest = prior?.digest ?? proposal.digest;
+        const payload = { requestId, digest, plan };
+        if (Buffer.byteLength(JSON.stringify(payload)) > 2 * 1024 * 1024) throw Error('PLAN_INVALID');
+        this.store.db.prepare(`INSERT INTO project_team_transfers(project_id,workspace_id,member_id,request_id,digest)
+          VALUES(?,?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET digest=excluded.digest`)
+          .run(projectId, workspaceId, expectedMemberId, requestId, digest);
+        return payload;
+      }).immediate();
+      let receipt: TransferReceipt;
+      try { receipt = prior ?? await this.cloud.importPlan(scope, body); }
+      catch (e) {
+        // Keep ambiguous writes recoverable with the original request id.
+        if (!previous && ['CLOUD_INVALID','CLOUD_LOCKED','CLOUD_LIMIT','CLOUD_UPDATE','CLOUD_FULL','CLOUD_CONFLICT'].includes((e as Error).message))
+          this.store.db.prepare('DELETE FROM project_team_transfers WHERE request_id=? AND remote_id IS NULL').run(body.requestId);
+        throw e;
+      }
+      if (!validId(receipt.id) || receipt.digest !== body.digest || (!prior && receipt.name !== body.plan.name)) return stale();
+      const verified = await this.directory(scope);
+      const created = verified.projects.find(p => p.id === receipt.id && !p.archived && !p.primary);
+      if (!created || created.name !== receipt.name) return stale();
+      this.store.db.transaction(() => {
+        const { plan, blocked } = snapshotTeamPlan(this.store, projectId);
+        if (blocked || fingerprint(plan) !== proposal.digest || this.existing(scope)?.requestId !== body.requestId) return stale();
+        const changed = this.store.db.prepare(`UPDATE project_team_transfers SET remote_id=?, transferred_at=?
+          WHERE request_id=? AND digest=? AND remote_id IS NULL`).run(receipt.id, new Date().toISOString(), body.requestId, body.digest);
+        if (changed.changes !== 1) return stale();
+        // Keep the original working copy on this device. Publishing a base and starting agents are separate actions.
+        if (git.head && !this.device.checkout(workspaceId, receipt.id, expectedMemberId))
+          this.device.setCheckout(workspaceId, receipt.id, expectedMemberId, project.path);
+      }).immediate();
+      return receipt;
+    } finally { this.sending.delete(projectId); }
+  }
+}

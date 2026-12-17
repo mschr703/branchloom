@@ -16,6 +16,8 @@ type Props = {
   visible: boolean;
   offline: boolean;
   onChanged: () => void;
+  expanded?: boolean;
+  onWorking?: (working: boolean) => void;
 };
 
 function ProjectArchive({ project, disabled, full, onBegin, onConfirm }: {
@@ -109,10 +111,10 @@ export function ManagedTeamProjects(props: Props) {
     {...props} offline={props.offline || Boolean(failed)} />;
 }
 
-function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, offline, onChanged }: Props) {
+function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, offline, onChanged, expanded, onWorking }: Props) {
   const t = teamProjectText[useUiLanguage()];
   const scope = { workspaceId, expectedMemberId };
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!expanded);
   const [directory, setDirectory] = useState<TeamProjectDirectory | null>(null);
   const [selectedId, setSelectedId] = useState(projectId);
   const [draft, setDraft] = useState('');
@@ -167,6 +169,7 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
     if (change === 'archive' && (!archiving || (selected?.archived && activeFull))) return;
     if (typeof change === 'object' && selected?.archived) return;
     writing.current = true;
+    onWorking?.(true);
     setSaving(true); setFeedback(null);
     try {
       if (selected && change === 'archive') {
@@ -212,11 +215,12 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
           : t.createUnknown });
     } finally {
       writing.current = false;
+      onWorking?.(false);
       if (live.current) { setSaving(false); setReload(value => value + 1); }
     }
   }
 
-  return <details className="managed-team-projects" hidden={!visible} onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="managed-team-projects" hidden={!visible} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t.manage}</summary>
     {open && visible && <div>
       {offline ? <p role="status">{t.wait}</p>

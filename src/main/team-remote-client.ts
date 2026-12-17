@@ -55,6 +55,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
 import { TeamDraftOutboxStore, type OwnedTeamDraftUpdate, type PendingTeamDraftUpdate,
   type StagedTeamDraftUpdate, type TeamDraftScope, type TeamDraftTarget } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from './team-whiteboard-outbox';
+import { checkedTeamWhiteboardProjection, projectTeamNode } from './team-whiteboard-projection';
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-card-create-outbox';
 import type { TeamBoardSnapshot } from '../shared/team-board';
@@ -1146,7 +1147,7 @@ export class TeamRemoteClient {
         !['draft', 'accepted'].includes(String(record(edge)?.planState)) ||
         !Number.isSafeInteger(record(edge)?.revision)))
       throw new Error('Coordinator returned an invalid team Whiteboard.');
-    return value as unknown as TeamWhiteboardSnapshot;
+    return checkedTeamWhiteboardProjection(value as unknown as TeamWhiteboardSnapshot);
   }
 
   async listPlanRequests(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamPlanRequest[]> {
@@ -1401,8 +1402,10 @@ export class TeamRemoteClient {
       if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
         typeof value.repeated !== 'boolean' || !receiptMatches)
         throw new Error('Coordinator returned an invalid Whiteboard mutation result.');
+      const receipt = value as unknown as TeamWhiteboardMutationResult;
+      if (receipt.node) receipt.node = projectTeamNode(receipt.node);
       await this.whiteboardOutbox?.discard({ ...input, memberId });
-      return value as unknown as TeamWhiteboardMutationResult;
+      return receipt;
     } catch (error) {
       if (queued) await this.whiteboardOutbox?.mark({ workspaceId: input.workspaceId,
         projectId: input.projectId, memberId, mutationId: input.mutationId,

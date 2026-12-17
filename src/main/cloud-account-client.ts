@@ -2,6 +2,7 @@ import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapaci
   CloudRecoveryIssue, CloudRecoveryReset, CloudUpdateScope, ManagedProjectAccess, ManagedProjectAccessChange,
   ManagedProjectArchive, ManagedProjectArchiveChange, ManagedTeamProjectCreate,
   TeamProjectAccessLevel, TeamProjectDirectory } from '../shared/cloud-account';
+import type { ImportTeamPlan, TransferReceipt } from '../shared/team-plan-transfer';
 import { MAX_TEAM_DIRECTORY_PROJECTS } from '../shared/cloud-account';
 import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore } from './team-connection-store';
@@ -28,7 +29,7 @@ function echoesInvitation(name: string, code: string): boolean {
   return name.includes(code.slice('BLC1.'.length));
 }
 
-type ProjectRoute = 'projects' | `projects/${string}/members/${string}/access` | `projects/${string}/archive`;
+type ProjectRoute = 'projects' | 'projects/import' | `projects/${string}/members/${string}/access` | `projects/${string}/archive`;
 const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
 const isRevision = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -75,7 +76,8 @@ function projectDirectory(value: unknown, owner: TeamConnectionSecret): TeamProj
   if (projects.filter(project => project.primary).length !== 1 ||
       projects.filter(project => !project.archived).length > value.limit) throw new Error('CLOUD_UNAVAILABLE');
   return { workspaceId: owner.workspaceId, memberId: owner.memberId, limit: value.limit, projects, members,
-    ...(value.archiving ? { archiving: true } : {}) };
+    ...(value.archiving ? { archiving: true } : {}),
+    ...(value.importVersion === 1 ? { importVersion: 1 } : {}) };
 }
 
 export class CloudAccountClient {
@@ -89,14 +91,22 @@ export class CloudAccountClient {
 
   get changingSession(): boolean { return this.busy; }
 
+  async withSessionChange<T>(workspaces: string[], run: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new Error('CLOUD_CONFLICT');
+    if (workspaces.some(this.hasWorker)) throw new Error('CLOUD_ACTIVE');
+    this.busy = true;
+    try { return await run(); } finally { this.busy = false; }
+  }
+
   private async call(route: 'invitations/preview' | 'register' | 'rejoin' | 'capacity' | 'login' | 'logout' | 'sessions' |
-    'password' | 'sessions/revoke' | 'recovery/issue' | 'recovery/reset' | ProjectRoute, body: object | null, bearer?: string): Promise<Response> {
+    'password' | 'sessions/revoke' | 'recovery/issue' | 'recovery/reset' | ProjectRoute, body: object | null, bearer?: string, workspaceId?: string): Promise<Response> {
     if (!this.origin || this.origin !== cloudAccountOrigin(this.origin)) throw new Error('CLOUD_UNAVAILABLE');
     let response: Response;
     try {
       response = await this.request(this.origin + '/cloud/' + route, {
         method: body === null ? 'GET' : 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000),
         headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
+          ...(route === 'projects/import' && workspaceId ? { 'X-Branchloom-Workspace': workspaceId } : {}),
           ...(route === 'projects' && body === null ? { 'X-Branchloom-Projects': 'archive-v1' } : {}) },
         ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
@@ -105,6 +115,7 @@ export class CloudAccountClient {
       await response.body?.cancel().catch(() => undefined);
       if (response.status === 401 && bearer) throw new Error('CLOUD_EXPIRED');
       if (route === 'projects' || route.startsWith('projects/')) {
+        if (response.status === 413 && route === 'projects/import') throw new Error('CLOUD_INVALID');
         if (response.status === 409) throw new Error('CLOUD_CONFLICT');
         if (response.status === 404) throw new Error('CLOUD_UPDATE');
       }
@@ -208,7 +219,7 @@ export class CloudAccountClient {
       return current;
     };
     const initial = await owner();
-    const response = await this.call(route, body, initial.credential);
+    const response = await this.call(route, body, initial.credential, workspaceId);
     // The full membership list and access matrix can exceed an ordinary account response.
     const value: unknown = await cloudJson(response, route === 'projects' && body === null ? 1024 * 1024 : undefined);
     if ((await owner()).credential !== initial.credential) throw new Error('CLOUD_CONFLICT');
@@ -217,6 +228,15 @@ export class CloudAccountClient {
 
   teamProjectDirectory(scope: CloudUpdateScope): Promise<TeamProjectDirectory> {
     return this.projectRequest(scope, 'projects', null, projectDirectory);
+  }
+
+  async importPlan(scope: CloudUpdateScope, data: ImportTeamPlan | Omit<ImportTeamPlan, 'plan'>): Promise<TransferReceipt> {
+    if (!isId(data?.requestId) || typeof data.digest !== 'string' || !/^[a-f0-9]{64}$/.test(data.digest)) throw new Error('CLOUD_INVALID');
+    return this.projectRequest(scope, 'projects/import', data, value => {
+      if (!isRecord(value) || !isId(value.id) || !isName(value.name) || value.digest !== data.digest ||
+          ('plan' in data && value.name !== data.plan.name)) throw new Error('CLOUD_UNAVAILABLE');
+      return { id: value.id, name: value.name, digest: data.digest };
+    });
   }
 
   async createManagedTeamProject(input: ManagedTeamProjectCreate): Promise<{ id: string; name: string }> {

@@ -1,0 +1,113 @@
+import { ArrowUpRight, ChevronRight, Cloud, Folder, KeyRound, Laptop, LogOut, Pencil, Plus, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
+import type { SavedTeamConnection } from '../../main/team-connection-store';
+import type { Membership, PersonalAccount } from '../../shared/personal-account';
+import type { StudioAPI } from '../../shared/types';
+import type { SharedProjectTarget } from '../use-team-projects';
+import { useUiLanguage } from '../ui-language';
+import { teamAccessText } from './team-access-language';
+import { teamAccountText } from './team-account-language';
+import { accountText } from './account-language';
+import { LocalPlanBackups } from './LocalPlanBackups';
+import { ProfileFace } from './AccountProfile';
+import { ProfileButton } from './TeamProfile';
+import { TeamAccountButton } from './TeamAccountDialog';
+
+export type AccountTeam = Membership & { source: 'local' | 'personal' | 'cloud' | 'remote'; label?: string };
+
+export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirectory']>>,
+  personal: PersonalAccount | null, connections: SavedTeamConnection[], shared: SharedProjectTarget[],
+  origin: string | null | undefined): AccountTeam[] {
+  const owned = local.map((team): AccountTeam => ({ source: 'local', workspaceId: team.workspaceId, workspaceName: team.name,
+    memberId: '', displayName: '', role: 'owner', projects: team.projects }));
+  const linked = (personal?.teams ?? []).map((team): AccountTeam => ({ ...team, source: 'personal' }));
+  const ids = new Set(owned.map(team => team.workspaceId));
+  const other = connections.flatMap((c): AccountTeam[] => {
+    if (ids.has(c.workspaceId) || c.personal) return [];
+    const matching = shared.filter(p => p.workspaceId === c.workspaceId && p.expectedMemberId === c.memberId && !p.archived);
+    if (!matching.length) return [];
+    const cloud = !!origin && c.coordinatorUrl === origin + '/cloud';
+    return [{ source: cloud ? 'cloud' : 'remote', memberId: c.memberId, displayName: c.displayName,
+      role: c.role, workspaceId: c.workspaceId, workspaceName: matching[0]!.workspaceName || matching[0]!.projectName,
+      projects: matching.map(p => ({ id: p.projectId, name: p.projectName })) }];
+  });
+  const all = [...linked, ...other, ...owned];
+  const key = (team: AccountTeam) => team.workspaceName.normalize('NFKC').toLowerCase().trim();
+  const names = new Map<string, number>();
+  for (const team of all) names.set(key(team), (names.get(key(team)) ?? 0) + 1);
+  return all.map(team => names.get(key(team)) === 1 ? team : {
+    ...team, label: [team.workspaceName, team.projects[0]?.name, '#' + team.workspaceId.slice(0, 8)].filter(Boolean).join(' · '),
+  });
+}
+
+export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut }: {
+  personal: PersonalAccount | null; teams: AccountTeam[];
+  go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security') => void;
+  open: (team: AccountTeam, id?: string) => void; publish: (team: AccountTeam) => void;
+  add: (team: AccountTeam) => void; signedOut: () => void;
+}) {
+  const language = useUiLanguage();
+  const t = accountText(language);
+  const a = teamAccessText[language];
+  const roles = { owner: t('owner'), admin: a.admin, editor: a.member, developer: a.developer, viewer: a.viewer };
+  const person = personal?.account;
+  return <div className="account-directory">
+    {person ? <div className="account-line">
+      <ProfileFace name={person.displayName} photo={person.picture} />
+      <div className="account-primary"><strong>{person.displayName}</strong><small>@{person.username}</small></div>
+      <button className="text-button" type="button" onClick={() => go('edit')}><Pencil size={15} />{t('edit')}</button>
+    </div> : <div className="account-line">
+      <button type="button" className="primary-button" onClick={() => go('login')}>{t('login')}</button>
+      <button type="button" className="text-button" onClick={() => go('register')}>{t('register')}</button>
+    </div>}
+    {person && <button type="button" className="account-project" onClick={() => go('security')}>
+      <ShieldCheck size={16} aria-hidden />{teamAccountText[language].security}<ChevronRight size={16} aria-hidden />
+    </button>}
+    <div className="account-actions">
+      <button type="button" className="secondary-button" onClick={() => go('join')}><KeyRound size={16} />{t('join')}</button>
+      <button type="button" className="text-button" onClick={() => go('devices')}><Laptop size={16} />{t('devices')}</button>
+    </div>
+    {!teams.length && <p>{t('empty')}</p>}
+    {[true, false].map(owner => {
+      const group = teams.filter(team => (team.role === 'owner') === owner);
+      if (!group.length) return null;
+      return <section key={String(owner)}>
+        <h3>{owner ? t('teams') : t('other')}</h3>
+        {group.map(team => {
+          const { workspaceId, projects, memberId } = team;
+          const local = team.source === 'local';
+          const Icon = local ? Laptop : team.source === 'remote' ? UsersRound : Cloud;
+          const first = projects[0];
+          return <div key={team.source + workspaceId} className="account-team">
+            <div className="account-line">
+              <Icon size={20} aria-hidden="true" />
+              <div className="account-primary">
+                <strong>{team.label ?? team.workspaceName}{team.source === 'cloud' && ' · ' + team.displayName}</strong>
+                <small>{local ? t('onDevice') : team.source === 'remote' ? a.team : 'Cloud'} · {roles[team.role]}</small>
+              </div>
+              {owner && !!first && <button className="text-button" type="button" onClick={() => open(team)}>
+                <Settings2 size={15} />{t('manage')}</button>}
+            </div>
+            {projects.map(p => <button key={p.id} type="button" className="account-project" onClick={() => open(team, p.id)}>
+              <Folder size={16} aria-hidden="true" /><bdi>{p.name}</bdi><ChevronRight size={16} aria-hidden="true" />
+            </button>)}
+            {!first && <p>{t('noAccess')}</p>}
+            <div className="account-line account-team-tools">
+              {owner && team.source !== 'remote' && <button type="button" className="text-button" onClick={() => add(team)}>
+                <Plus size={15} />{t('add')}</button>}
+              {team.source === 'personal' && <button className="text-button" type="button" onClick={() => publish(team)}>
+                <ArrowUpRight size={15} />{t('publish')}</button>}
+              {first && (team.source === 'remote' || team.source === 'cloud') && <ProfileButton compact
+                scope={{ memberId, expectedMemberId: memberId, workspaceId, projectId: first.id }} />}
+              {team.source === 'cloud' && <TeamAccountButton workspaceId={workspaceId} displayName={team.displayName}
+                onSignedOut={signedOut} onReconnected={signedOut} />}
+            </div>
+          </div>;
+        })}
+      </section>;
+    })}
+    <LocalPlanBackups />
+    {person && <div className="account-line">
+      <button type="button" className="text-button" onClick={() => go('logout')}><LogOut size={15} />{t('logout')}</button>
+    </div>}
+  </div>;
+}

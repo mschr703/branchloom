@@ -1,0 +1,120 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, GitBranch } from 'lucide-react';
+import type { TransferGit, TransferPreview } from '../../shared/team-plan-transfer';
+import type { SharedProjectTarget } from '../use-team-projects';
+import { useUiLanguage } from '../ui-language';
+import { accountText } from './account-language';
+import { teamAccessText } from './team-access-language';
+import type { AccountTeam } from './AccountDirectory';
+
+function LocalGit({ git }: { git: TransferGit }) {
+  const t = accountText(useUiLanguage());
+  return <section>
+    <h3><GitBranch size={16} aria-hidden="true" />Git {git.head && <code>{git.head.slice(0, 10)}</code>}</h3>
+    <p>{git.remote ? t('gitOnly') : t('noGit')}</p>
+    {git.remote && <small>{t('unconfirmed')}</small>}
+    {git.head && <>
+      {git.remote && <div className="transfer-stat">{t('ahead')}<b>{git.ahead ?? t('unknown')}</b></div>}
+      <details>
+        <summary>{t('dirty')} · {git.changes ?? t('unknown')}</summary>
+        {git.files.map((file, i) => <div key={i}><bdi>{file}</bdi></div>)}
+        {(git.changes ?? 0) > git.files.length && '…'}
+      </details>
+    </>}
+  </section>;
+}
+
+function Summary({ data }: { data: TransferPreview }) {
+  const t = accountText(useUiLanguage());
+  const labels = { project: t('plan'), card: t('cards'), criterion: t('cards'), column: t('columns'), idea: t('ideas'),
+    section: 'Whiteboard', edge: t('graph'), node: t('elements'), line: 'Whiteboard' };
+  const at = data.blockedAt;
+  return <>
+    <section>
+      <h3>{t('plan')}</h3>
+      <div className="transfer-stat"><span>{t('cards')} · {data.archived} {t('archived')}</span><b>{data.cards}</b></div>
+      <div className="transfer-stat">{t('columns')}<b>{data.columns}</b></div>
+      <div className="transfer-stat">{t('criteria')}<b>{data.criteria}</b></div>
+      <div className="transfer-stat">{t('depends')}<b>{data.dependencies}</b></div>
+      <div className="transfer-stat">{t('ideas')}<b>{data.ideas}</b></div>
+      <div className="transfer-stat">Whiteboard · {t('elements')}<b>{data.nodes + data.lines + data.sections}</b></div>
+      <div className="transfer-stat">{t('graph')}<b>{data.edges}</b></div>
+      <div className="transfer-stat">{t('drafts')}<b>{data.drafts}</b></div>
+      {data.blocked ? <p className="inline-error" role="alert">{t('secret')} {at && <strong>
+        {labels[at.area as keyof typeof labels]} · {at.index}</strong>}</p> :
+        <details><summary>{t('review')}</summary><div className="transfer-text">
+          {data.review.map((item, index) => <div key={index}><bdi>{item.title}</bdi>{item.detail && <p dir="auto">{item.detail}</p>}</div>)}
+        </div></details>}
+    </section>
+    <section>
+      <h3>{t('localOnly')}</h3>
+      {Object.entries(data.excluded).map(([field, count]) => count > 0 &&
+        <div className="transfer-stat" key={field}>{t(field === 'references' ? 'refs' : field as 'images' | 'notes' | 'attachments' | 'automation')}<b>{count}</b></div>)}
+      <small>{t('privateMore')}</small>
+    </section>
+    <LocalGit git={data.git} />
+  </>;
+}
+
+export function SharePlan({ team, project, busy, onOpen }: {
+  team: AccountTeam; project: { id: string; name: string };
+  busy: (working: boolean) => void; onOpen: (project: SharedProjectTarget, manage: boolean) => void;
+}) {
+  const language = useUiLanguage();
+  const t = accountText(language);
+  const a = teamAccessText[language];
+  const [data, setData] = useState<TransferPreview | null>(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [retain, setRetain] = useState(false);
+  const pending = useRef(false);
+  const { workspaceId, memberId: expectedMemberId } = team;
+  const projectId = project.id;
+  const fail = (reason: unknown) => setError(String(reason).match(/\b(?:PLAN|CLOUD)_[A-Z]+\b/)?.[0] ?? 'FAILED');
+  useEffect(() => {
+    let live = true;
+    setError(''); setData(null); setRetain(false);
+    void window.studio.previewTeamTransfer({ projectId, workspaceId, expectedMemberId }).then(result => {
+      if (!live) return;
+      if (result.projectId !== projectId || result.workspaceId !== workspaceId || result.expectedMemberId !== expectedMemberId)
+        setError('CLOUD_CONFLICT');
+      else setData(result);
+    }).catch(e => { if (live) fail(e); });
+    return () => { live = false; };
+  }, [projectId, workspaceId, expectedMemberId, attempt]);
+  async function confirm() {
+    if (!data || pending.current || data.blocked || (data.localChanged && !retain)) return;
+    pending.current = true;
+    busy(true);
+    try {
+      const result = await window.studio.confirmTeamTransfer({ projectId, workspaceId, expectedMemberId,
+        previewId: data.previewId, confirmed: true, retainLocalChanges: retain });
+      onOpen({ workspaceId, workspaceName: team.workspaceName, projectId: result.id, projectName: result.name, expectedMemberId }, false);
+    } catch (e) { fail(e); }
+    finally { pending.current = false; busy(false); }
+  }
+  const problem: Record<string, string> = { PLAN_PENDING: t('pending'), PLAN_ACTIVE: t('busy'), PLAN_INVALID: t('bad'),
+    PLAN_LINKED: a.alreadyHosted, PLAN_CHANGED: t('updated'), CLOUD_LOCKED: a.ownerOnly, CLOUD_LIMIT: a.limited,
+    CLOUD_UPDATE: t('unsupported'), CLOUD_INVALID: t('bad'), CLOUD_FULL: t('full'), CLOUD_EXPIRED: t('changed') };
+  if (error) return <div className="account-form"><p role="alert">{problem[error] || t('retry')}</p>
+    <button type="button" className="secondary-button" onClick={() => setAttempt(v => v + 1)}>{a.retry}</button></div>;
+  if (!data) return <p role="status">{t('checking')}</p>;
+  const full = !data.previouslyImported && data.used >= data.limit;
+  return <div className="transfer-plan">
+    <div className="account-line"><strong>{data.name || project.name}</strong><ArrowRight size={16} /><bdi>{team.label ?? team.workspaceName} · Cloud</bdi></div>
+    <div className="transfer-stat">{t('slots')}<b>{data.used} / {data.limit}</b></div>
+    {full && <p role="alert">{t('full')}</p>}
+    {data.previouslyImported ? <>
+      <p>{t('receipt')}</p>
+      {data.blocked && <p role="alert">{t('secret')}</p>}
+      {data.localChanged && <label className="account-checkbox"><input type="checkbox" checked={retain}
+        onChange={event => setRetain(event.currentTarget.checked)} />{t('differs')}</label>}
+    </> : <>
+      <p>{t('access')}</p>
+      <div className="transfer-blocks"><Summary data={data} /></div>
+      <p>{t('afterTransfer')}</p>
+    </>}
+    <button type="button" className="primary-button" disabled={data.blocked || full || (data.localChanged && !retain)}
+      onClick={() => void confirm()}>{data.previouslyImported ? t('open') : t('confirmTransfer')}</button>
+  </div>;
+}

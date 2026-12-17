@@ -74,7 +74,7 @@ function FreeLine({ line, selected, draft, onSelect }: { line: WhiteboardFreeLin
     <path className="wb-free-line-stroke" d={geometry.visible} strokeDasharray={line.lineStyle === 'dashed' ? '6 4' : undefined} />
     {geometry.arrow ? <path className="wb-free-line-arrow" d={geometry.arrow} /> : null}
     {line.label ? <text className="wb-free-line-label" x={geometry.labelX} y={geometry.labelY} textAnchor="middle">{line.label}</text> : null}
-    {!draft && id ? <path className="wb-free-line-hit" d={geometry.hit} strokeWidth={14} role="button" tabIndex={0}
+    {!draft && id && onSelect ? <path className="wb-free-line-hit" d={geometry.hit} strokeWidth={14} role="button" tabIndex={0}
       aria-label={line.label ? `Freie Linie: ${line.label}` : 'Freie Linie'} aria-pressed={selected}
       onPointerDown={stopPointer} onClick={stopClick} onKeyDown={selectByKeyboard} /> : null}
   </svg>;

@@ -243,7 +243,7 @@ describe('divergent integration worktree', () => {
       expect(git(repo, ['rev-parse', 'HEAD'])).toBe(newTarget);
       expect(divergentIntegration(store, second.id)?.state).toBe('stale');
     } finally { store.close(); }
-  });
+  }, 360_000); // Two full Git reviews and a third target commit, as in the worktree checks above.
 
   it('preserves whitespace in ignored-file checks and retries only an absent assigned path and ref', () => {
     const { repo, store, card, finish } = fixture();

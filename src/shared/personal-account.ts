@@ -1,0 +1,31 @@
+import type { CloudInvitationPreview } from './cloud-account';
+import type { MemberProfile } from './team-profile';
+import type { TeamRole } from '../main/team-workspace';
+
+export interface PersonalProfile extends Omit<MemberProfile, 'memberId'> { id: string; username: string }
+
+export interface Membership {
+  workspaceId: string;
+  workspaceName: string;
+  memberId: string;
+  displayName: string;
+  role: TeamRole;
+  projects: Array<{ id: string; name: string }>;
+}
+
+export interface PersonalAccount {
+  account: PersonalProfile;
+  teams: Membership[];
+}
+
+export type AccountAction =
+  | { action: 'current' }
+  | { action: 'register'; username: string; password: string; displayName: string }
+  | { action: 'login'; username: string; password: string }
+  | { action: 'logout'; accountId: string }
+  | { action: 'profile'; accountId: string; expectedRevision: number; displayName: string; picture: string | null }
+  | { action: 'share'; accountId: string; expectedRevision: number; workspaceId: string }
+  | { action: 'accept'; accountId: string; previewId: string; displayName: string; sharePicture: boolean };
+
+export interface AccountInvitation extends CloudInvitationPreview { workspaceId: string; previewId: string }
+export interface OpenMembership { accountId: string; workspaceId: string; expectedMemberId: string }

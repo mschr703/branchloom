@@ -173,6 +173,35 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
 .team-wb-node.shape-note, .team-wb-node.shape-text { background: color-mix(in srgb, #c9b783 10%, var(--surface)); }
 .team-wb-node.state-accepted { background: var(--surface-2); }
 .team-wb-box-content small { color: var(--muted); }
+.team-shared-whiteboard .team-wb-node { box-sizing: border-box; }
+.team-shared-whiteboard .team-wb-node.has-width { min-width: 0; }
+.team-wb-node.has-width .team-wb-box-content { max-width: 100%; }
+.team-wb-node.has-height .team-wb-box-content { height: 100%; overflow: hidden; align-content: start; }
+.team-wb-node.shape-terminator { border-radius: 32px; }
+.team-wb-node.shape-data { border-inline-width: 3px; }
+.team-wb-box-content { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.team-wb-box-content :is(strong,small) { white-space: pre-wrap; }
+.team-wb-node.has-height .team-wb-box-content small { max-height: none; }
+.team-shared-whiteboard .react-flow__node.team-wb-section {
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  pointer-events: none;
+}
+.team-shared-whiteboard .team-wb-line-bounds { visibility: hidden; pointer-events: none; }
+.team-wb-checklist {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px;
+  list-style: none; padding: 0; margin: 4px 0; font-size: 13px; line-height: 1.4;
+}
+.team-wb-inspector .team-wb-checklist { margin-bottom: 16px; }
+.team-wb-checklist li { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
+.team-shared-whiteboard .team-wb-checklist input[type=checkbox] {
+  flex: none; width: 14px; height: 14px; margin: 2px 0; padding: 0; opacity: 1;
+}
+.team-wb-checklist input:checked + bdi { color: var(--muted); text-decoration: line-through; }
+.team-wb-box-content .team-wb-checklist bdi { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .team-wb-node.team-wb-new-draft { border-style: dashed; border-color: var(--accent, var(--border)); box-shadow: 0 5px 15px rgb(20 20 22 / 10%); }
 .team-wb-new-draft .team-wb-box-content { animation: team-wb-draft-arrive 160ms ease-out both; }
 .team-wb-inline-input { width: 100%; min-width: 150px; box-sizing: border-box; padding: 2px 0 4px; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; line-height: 1.4; resize: none; }

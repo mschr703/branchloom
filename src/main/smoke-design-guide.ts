@@ -25,8 +25,11 @@ export async function smokeDesignGuide(window: BrowserWindow, store: StudioStore
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(projectId)});
     select.dispatchEvent(new Event('change', { bubbles: true }));
     (await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find(button => button.querySelector('.nav-label')?.textContent?.trim() === 'Design'))).click();
-    (await wait(() => [...document.querySelectorAll('.design-workspace-modes button')].find(button => button.textContent === 'Designagent'))).click();
-    const button = text => [...document.querySelectorAll('.design-guide button')].find(node => node.textContent.trim() === text && !node.disabled);
+    (await wait(() => document.querySelector('[data-design-view="chat"]'))).click();
+    const button = text => [...document.querySelectorAll('.design-guide button')].find(node => node.textContent.trim() === text && !node.disabled && node.offsetWidth);
+    await wait(() => document.querySelector('.design-guide select'));
+    const settings = document.querySelector('.design-guide .conversation-agent details');
+    if (settings) settings.open = true;
     const choice = await wait(() => [...document.querySelectorAll('.design-guide select option')].find(item => item.value === ${JSON.stringify(agent.id)}));
     choice.parentElement.value = choice.value;
     choice.parentElement.dispatchEvent(new Event('change', { bubbles: true }));
@@ -34,7 +37,11 @@ export async function smokeDesignGuide(window: BrowserWindow, store: StudioStore
     const field = await wait(() => document.querySelector('.design-guide form textarea:enabled'));
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(question)});
     field.dispatchEvent(new Event('input', { bubbles: true }));
-    (await wait(() => button('Fragen'))).click();
+    (await wait(() => button('Senden'))).click();
+    (await wait(() => button('Änderungen prüfen'))).click();
+    const preview = await window.studio.designGuide(${JSON.stringify(projectId)});
+    if (preview.approved || preview.draft.text || preview.history.length !== 1) throw new Error('Design proposal leaked into saved rules');
+    (await wait(() => button('Übernehmen'))).click();
     await wait(() => document.querySelector('#design-rule-text')?.value.includes('Marktstände'));
     (await wait(() => document.querySelector('.design-proof-choice input:enabled'))).click();
     (await wait(() => button('Entwurf speichern'))).click();
@@ -43,7 +50,7 @@ export async function smokeDesignGuide(window: BrowserWindow, store: StudioStore
     if (before.approved || !before.draft.requestScreenshot) throw new Error('Unexpected design approval');
     button('Für Agenten freigeben').click();
     await wait(() => button('Freigabe aufheben'));
-    document.querySelector('.design-guide textarea')?.focus();
+    document.querySelector('[data-design-view="chat"]').click();
     return true;
   })()`);
   if (!approvedDesignContext(store, projectId).includes('Marktstände')) throw new Error('Missing design brief after approval.');
@@ -53,6 +60,7 @@ export async function smokeDesignGuide(window: BrowserWindow, store: StudioStore
     for (const theme of ['light', 'dark']) {
       const actual = await window.webContents.executeJavaScript(`(async () => {
         document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+        document.querySelector('[data-design-view="chat"]').click();
         document.querySelector('.view-area')?.scrollTo(0,0);
         window.scrollTo(0,0);
         document.querySelector('.design-workspace-modes').scrollIntoView({ block: 'nearest' });
@@ -60,20 +68,23 @@ export async function smokeDesignGuide(window: BrowserWindow, store: StudioStore
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         await new Promise(resolve => setTimeout(resolve, 350));
         const panel = document.querySelector('.design-guide');
-        if (panel.scrollWidth > panel.clientWidth + 1 || panel.getBoundingClientRect().right > innerWidth + 1)
-          throw new Error('Design rules exceed viewport');
+        const send = panel.querySelector('button[type="submit"]');
+        if (panel.scrollWidth > panel.clientWidth + 1 || panel.getBoundingClientRect().right > innerWidth + 1 ||
+          !send?.offsetWidth || send.getBoundingClientRect().bottom > innerHeight + 1)
+          throw new Error('Design chat exceeds viewport');
         return [innerWidth, innerHeight];
       })()`);
       if (actual[0] !== width || actual[1] !== height) throw new Error('Unexpected design viewport ' + actual);
       await window.capturePage();
       writeFileSync(join(directory, 'guide-' + width + '-' + theme + '.png'), (await window.capturePage()).toPNG());
-      if (width === 430) {
-        await window.webContents.executeJavaScript(`(async () => {
-          document.querySelector('.design-rules').scrollIntoView({ block: 'center' });
-          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        })()`);
-        writeFileSync(join(directory, 'rules-' + theme + '.png'), (await window.capturePage()).toPNG());
-      }
+      await window.webContents.executeJavaScript(`(async () => {
+        document.querySelector('[data-design-view="rules"]').click();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const panel = document.querySelector('.design-rules');
+        if (!panel.offsetWidth || panel.scrollWidth > panel.clientWidth + 1 || panel.getBoundingClientRect().right > innerWidth + 1)
+          throw new Error('Design rules exceed viewport');
+      })()`);
+      writeFileSync(join(directory, 'rules-' + width + '-' + theme + '.png'), (await window.capturePage()).toPNG());
     }
   }
   await smokeDesignProof(window, store, projectId, directory);
@@ -112,7 +123,7 @@ async function smokeDesignProof(window: BrowserWindow, store: StudioStore, proje
     await window.webContents.executeJavaScript(`(async () => {
       document.documentElement.dataset.theme = 'light';
       window.scrollTo(0,0);
-      [...document.querySelectorAll('.design-workspace-modes button')].find(button => button.textContent === 'Übersicht').click();
+      document.querySelector('[data-design-view="overview"]').click();
       const session = await window.studio.startSession({ cardId: ${JSON.stringify(card.id)}, agentId: ${JSON.stringify(agent.id)}, mode:'one-shot' });
       for (let i=0;i<220;i++) {
         await new Promise(resolve => setTimeout(resolve, 100));

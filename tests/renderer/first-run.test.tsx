@@ -25,7 +25,9 @@ it('shows a clear start action and hides project-only controls until a project e
     expect(mount.querySelector('.first-run-detail')?.textContent).toContain('Coding-Agenten');
     expect(mount.querySelector('.first-run-detail')?.textContent).toContain('prüfst seine Änderungen vor der Übernahme');
     expect(mount.querySelector('.first-run-detail')?.textContent).toContain('Git-Repository');
-    expect(mount.querySelector('.empty-intro button.primary-button')?.textContent).toContain('Codeordner auswählen');
+    expect(mount.querySelector('.empty-intro button.primary-button')?.textContent).toContain('Lokal starten');
+    expect(mount.querySelector('.welcome-paths')?.textContent).toContain('Konto erstellen');
+    expect(mount.querySelector('.welcome-paths')?.textContent).toContain('Gerät verbinden');
     expect(mount.querySelector('.first-run-import')?.textContent).toContain('Branchloom-Paket importieren');
     expect(mount.querySelector('.side-nav')).toBeNull();
     expect(mount.querySelector('.mobile-workspace')).toBeNull();
@@ -65,7 +67,8 @@ it('opens the existing invitation form from first run without creating a local p
   try {
     await act(async () => { root.render(<App />); });
     const join = mount.querySelector<HTMLButtonElement>('.first-run-actions .secondary-button')!;
-    expect(join.textContent).toBe('Einladung einlösen');
+    expect(join.textContent).toContain('Team beitreten');
+    expect(join.textContent).toContain('Einladung einlösen');
     await act(async () => { join.click(); });
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(mount.querySelector('.topbar-title h1')?.textContent).toBe('Team');

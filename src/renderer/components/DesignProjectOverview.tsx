@@ -91,6 +91,7 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
       <section className="design-overview-section" aria-label={t('savedDrafts')}>
         <div className="design-overview-section-heading"><h3>{t('drafts')}</h3>
           {index && !error && !loading ? <span>{index.items.length}{index.moreAvailable ? '+' : ''} {t('saved')}</span> : null}
+          <button type="button" data-design-view="draft" onClick={() => onOpenDraft()}>{t('openDraft')} <ArrowUpRight size={15} aria-hidden /></button>
         </div>
         {loading ? <p role="status">{t('loadingDrafts')}</p>
           : error ? <p className="inline-error" role="alert">{t('draftError')} {error}</p>
@@ -106,7 +107,6 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
               </button>;
             })}</div>
             {index.moreAvailable ? <p className="design-overview-note">{t('recent')}</p> : null}
-            <button type="button" className="design-overview-open-draft" onClick={() => onOpenDraft()}>{t('openDraft')} <ArrowUpRight size={15} aria-hidden="true" /></button>
           </> : <div className="design-overview-first-draft">
             <div><strong>{t('firstDraft')}</strong>
               {available.length ? <>

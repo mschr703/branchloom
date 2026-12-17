@@ -22,7 +22,7 @@ it('reports separate project profiles and drops owner-only selections for anothe
   vi.stubGlobal('studio', { agents: async () => agents, conversationAgent, workflowAgentSettings });
   try {
     await act(async () => root.render(<ConversationAssignments {...scope} onOpen={onOpen} />));
-    const controls = [...host.querySelectorAll('button')];
+    const controls = [...host.querySelectorAll<HTMLButtonElement>('.assignment-target')];
     expect(controls).toHaveLength(3);
     expect(controls[0]?.textContent).toContain('Planner helper');
     expect(controls[0]?.textContent).toContain('Workflow-Standard');
@@ -33,13 +33,15 @@ it('reports separate project profiles and drops owner-only selections for anothe
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('design');
     const team = { workspaceId: 'room', memberId: 'one', owner: true };
     await act(async () => root.render(<ConversationAssignments {...scope} team={team} onOpen={onOpen} />));
-    expect(host.querySelectorAll('button')).toHaveLength(2);
+    expect(host.querySelectorAll('.assignment-target')).toHaveLength(2);
+    expect(host.querySelectorAll('.assignment-edit')).toHaveLength(2);
     expect(conversationAgent).toHaveBeenCalledWith({ ...scope, team: { workspaceId: 'room', expectedMemberId: 'one' }, role: 'design' });
     conversationAgent.mockClear();
     await act(async () => root.render(<ConversationAssignments {...scope} team={{ ...team, memberId: 'two', owner: false }} />));
     expect(conversationAgent).toHaveBeenCalledExactlyOnceWith({ ...scope, team: { workspaceId: 'room', expectedMemberId: 'two' }, role: 'ideas' });
     expect(host.textContent).not.toContain('Design helper');
-    expect(host.querySelectorAll('button')).toHaveLength(1);
+    expect(host.querySelectorAll('.assignment-target')).toHaveLength(1);
+    expect(host.querySelectorAll('.assignment-edit')).toHaveLength(1);
     expect(workflowAgentSettings).toHaveBeenCalledTimes(1);
   } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
 });

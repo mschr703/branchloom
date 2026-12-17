@@ -1,4 +1,4 @@
-.main-area:has(> .view-area > .shared-design) { min-height: 0; }
+.main-area:has(> .view-area > :is(.shared-design, .design-inspection)) { min-height: 0; }
 .shared-design { max-width: 1280px; padding: 24px; margin-inline: auto; overflow-wrap: anywhere; font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif; }
 .shared-design .design-workspace-modes { margin-bottom: 16px; }
 .shared-design .design-workspace-modes button:not([aria-pressed]) { justify-content: center; margin-left: auto; min-width: 44px; }
@@ -6,56 +6,136 @@
 .shared-design .shared-design-rules { max-width: 68ch; white-space: pre-wrap; line-height: 1.6; }
 .shared-design .shared-design-rules h2 { font-size: 18px; font-weight: 580; }
 @media (max-width: 650px) { .shared-design { padding: 16px; } }
-.design-guide {
+
+/* The thread scrolls independently so the profile and message field remain in view. */
+:is(.design-inspection, .shared-design)[data-mode="chat"] {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr);
-  gap: 24px 40px;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100%;
+  gap: 12px;
+}
+.shared-design[data-mode="chat"] .design-workspace-modes { margin-bottom: 0; }
+.design-guide {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 800px);
+  height: 100%;
   min-width: 0;
-  padding: 8px 0 32px;
+  margin-inline: auto;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.design-guide > .inline-error { grid-column: 1 / -1; }
-.design-guide :is(.design-dialogue,.design-rules) { display: grid; align-content: start; gap: 12px; min-width: 0; }
-.design-guide :is(header,.design-guide-actions) { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.design-guide h2 { margin: 0; font-size: 18px; font-weight: 580; }
-.design-guide header { min-height: 36px; }
-.design-guide p { max-width: 68ch; margin: 0; white-space: pre-wrap; }
-.design-guide :is(.design-rules p,details,.design-guide-actions span,header span,.design-opening p) {
+.design-guide :is(.design-dialogue, .design-rules, .design-rule-editor)[hidden] { display: none; }
+.design-guide p { max-width: 72ch; margin: 0; white-space: pre-wrap; }
+.design-guide h2, .design-guide h3 { margin: 0; font-size: 17px; font-weight: 580; }
+.design-guide summary { cursor: pointer; }
+.design-guide .design-guide-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0;
+}
+.design-guide :is(.design-guide-note, .design-guide-actions span, header > span, .design-opening p) {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
-.design-guide details p { margin-top: 8px; }
-.design-guide summary { cursor: pointer; }
-.design-guide .design-conversation { overflow: auto; height: clamp(240px, 40vh, 500px); padding: 16px 8px 16px 0; }
-.design-guide article + article { padding-top: 16px; border-top: 1px solid var(--border); }
-.design-guide article strong { font-size: 13px; font-weight: 600; color: var(--muted); }
-.design-guide article p { margin: 4px 0 16px; }
-.design-guide .design-opening { display: grid; align-content: center; height: 100%; gap: 8px; max-width: 48ch; }
-.design-guide .design-opening h3 { font-weight: 550; margin: 0; font-size: 22px; line-height: 1.3; letter-spacing: -.02em; }
-.design-guide form { display: grid; min-width: 0; gap: 8px; }
+.design-guide .design-dialogue {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: auto minmax(132px, 1fr) auto / minmax(0, 1fr);
+}
+.design-chat-header {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.design-chat-header .conversation-agent { flex: 1 1 260px; border-bottom: none; }
+.design-chat-header > .text-button { padding: 8px; margin-block: 4px; }
+.design-chat-privacy { position: relative; font-size: 13px; color: var(--muted); }
+.design-chat-privacy summary { display: flex; align-items: center; min-height: 44px; gap: 8px; }
+.design-chat-privacy summary:hover, .design-chat-privacy[open] summary { color: var(--text); }
+.design-chat-privacy[open] { flex: 1 1 100%; }
+.design-chat-privacy > div { display: grid; justify-items: start; gap: 8px; padding: 0 0 12px; }
+.design-conversation { overflow: auto; overscroll-behavior: contain; padding: 4px 8px 20px; scrollbar-width: thin; }
+.design-opening { display: grid; align-content: center; min-height: 100%; max-width: 48ch; gap: 8px; margin: auto; }
+.design-opening h2 { font-size: clamp(18px, 2vw, 23px); line-height: 1.25; letter-spacing: -.02em; }
+.design-turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-block: 20px 4px; }
+.design-message { display: grid; gap: 4px; min-width: 0; max-width: min(90%, 72ch); }
+.design-speaker { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 550; }
+.design-message.user { justify-self: end; justify-items: end; }
+.design-message.user p {
+  background: color-mix(in srgb, var(--text) 7%, var(--bg));
+  padding: 12px 16px;
+  border-radius: 14px 4px 14px 14px;
+}
+.design-message.agent { justify-self: start; }
+.design-message.agent .design-speaker { color: var(--text); font-weight: 600; }
+.design-reply-pending { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .design-reply-pending svg { animation: design-reply 1.2s linear infinite; }
+}
+@keyframes design-reply { to { transform: rotate(360deg); } }
+.design-reply-error { display: grid; gap: 8px; }
+.design-reply-error strong { color: var(--danger); }
+.design-chat-footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 8px; }
+.design-chat-footer > p, .design-rules > p[role="status"] { color: var(--muted); font-size: 13px; }
+.design-chat-review {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 8px 16px; padding-left: 12px; border-left: 3px solid var(--focus);
+}
+.design-chat-review > div { flex: 1 1 240px; }
+.design-chat-review p { font-size: 13px; color: var(--muted); }
+.design-dialogue form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 12px 12px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
 .design-guide textarea {
-  width: 100%; resize: vertical; font: inherit; border-radius: 6px; border: 1px solid var(--border);
-  color: var(--text); background: var(--surface); padding: 12px; min-width: 0;
+  width: 100%; min-width: 0; resize: vertical; font: inherit; border-radius: 6px; border: 1px solid var(--border);
+  color: var(--text); background: var(--surface); padding: 12px;
 }
 .design-guide textarea:hover { border-color: var(--muted); }
+.design-guide .design-dialogue textarea { padding: 0 4px; resize: none; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.design-guide .design-dialogue form:has(textarea:focus) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.design-guide .design-dialogue form textarea:focus { outline: none; box-shadow: none; }
+.design-dialogue form .design-guide-actions { justify-content: space-between; padding-left: 4px; }
+.design-guide .design-rules {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding: 8px 0 32px;
+}
+.design-rules > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.design-rules header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.design-rules header :is(h2,label) { margin-right: auto; font-size: 17px; font-weight: 580; }
+.design-rules .design-rule-review { gap: 16px; }
+.design-rule-review h3 { margin-bottom: 4px; }
+.design-rule-review del { background: color-mix(in srgb, var(--danger) 13%, transparent); text-decoration-color: var(--danger); }
+.design-rule-review ins { background: color-mix(in srgb, var(--positive) 16%, transparent); text-decoration-color: var(--positive); text-underline-offset: 3px; }
 .design-guide .design-proof-choice { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
 .design-guide .design-proof-choice input { margin: 0; accent-color: var(--accent); }
-.design-guide .design-approved { border-top: 1px solid var(--border); padding-top: 12px; }
-.design-guide .design-approved p + p { margin-top: 8px; }
-.design-guide .design-approved strong { font-weight: 550; }
-.design-guide .design-rule-conflict { display: grid; gap: 8px; padding: 12px; border-left: 3px solid var(--accent); background: var(--surface-2); }
+.design-approved { border-bottom: 1px solid var(--border); padding-bottom: 16px; }
+.design-rule-conflict { display: grid; gap: 8px; padding: 12px; border-left: 3px solid var(--accent); background: var(--surface-2); }
 .design-guide :is(textarea,button,input,summary,[tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.design-guide button { min-height: 36px; font-size: 13px; }
-.design-guide button:disabled { cursor: default; opacity: .8; background: var(--bg); border-color: var(--border); color: var(--muted); }
+.design-guide button { min-height: 36px; font-size: 13px; max-width: 100%; white-space: normal; }
+:root[data-theme] .design-guide button:disabled { cursor: default; opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--muted); }
 .design-guide .secondary-button:not(:disabled) { background: var(--surface); color: var(--text); border-color: var(--border); }
 .design-guide .secondary-button:not(:disabled):hover { background: var(--surface-2); }
 .design-guide button:active:not(:disabled) { transform: scale(.97); }
-.design-guide button.text-button:not(:disabled):hover, .design-guide summary:hover { text-decoration: underline; text-underline-offset: 3px; }
-@media (max-width: 960px) {
-  .design-guide { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .design-guide .design-conversation { height: auto; max-height: 300px; padding: 4px 0 12px; }
+.design-guide button.text-button:not(:disabled):hover, .design-chat-privacy summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 650px), (pointer: coarse) {
   .design-guide :is(button,summary,.design-proof-choice) { min-height: 44px; }
+  .design-chat-header > button { min-width: 44px; }
+  .design-chat-footer { gap: 8px; }
+  .design-guide .design-conversation { padding: 4px 4px 8px; }
+  .design-turn { gap: 12px; padding-top: 12px; }
+  .design-message { max-width: 96%; }
+  .design-guide .design-chat-review > div { flex-basis: 152px; }
+  .design-chat-review p { display: none; }
 }

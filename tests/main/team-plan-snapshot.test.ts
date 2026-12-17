@@ -1,0 +1,311 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { createCardCriterion } from '../../src/main/card-acceptance';
+import { createCardSplit, previewCardSplit } from '../../src/main/card-split';
+import { convertIdeaToCard, previewIdeaCardConversion, saveIdea } from '../../src/main/ideas';
+import { setCardRunDependencies } from '../../src/main/parallel-runs';
+import { confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode,
+  createWhiteboardSection, previewWhiteboardEdgeDependency } from '../../src/main/whiteboard';
+import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
+import { createWhiteboardImage } from '../../src/main/whiteboard-images';
+import { snapshotTeamPlan } from '../../src/main/team-plan-snapshot';
+
+const stores: StudioStore[] = [];
+const roots: string[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) if (store.db.open) store.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-plan-'));
+  roots.push(root);
+  const file = join(root, 'test.sqlite');
+  const store = new StudioStore(file);
+  stores.push(store);
+  const folder = join(root, 'local-only-folder');
+  mkdirSync(folder);
+  const projectId = store.createProject({ name: 'Festival', path: folder }).id;
+  const [first, second] = store.snapshot(projectId).columns;
+  const columnId = first!.id;
+  const create = (title: string) => store.createCard({ projectId, columnId, title });
+  const primary = create('Arrival');
+  return { file, root, store, db: store.db, projectId, columnId, otherColumn: second!.id, create, primary,
+    read: () => snapshotTeamPlan(store, projectId) };
+}
+
+function populated() {
+  const f = fixture();
+  const { store, db, projectId, columnId, primary, otherColumn } = f;
+  const prerequisite = store.createCard({ projectId, columnId: otherColumn, title: 'Post signs', priority: 'urgent',
+    description: 'First floor\nCheck the entrance. ', labels: ['Venue', 'Public'] });
+  store.updateCard({ id: prerequisite.id, wireframeRequired: true, plannedDueDate: '2028-02-29',
+    planningArea: 'Entrance', nextStep: 'Check the route' });
+  store.setCardCompleted({ id: prerequisite.id, completed: true });
+  const criterion = createCardCriterion(store, { cardId: primary.id, text: 'All exits marked' })[0]!;
+  setCardRunDependencies(store, { cardId: primary.id, prerequisiteCardIds: [prerequisite.id] });
+  store.setCardArchived({ id: prerequisite.id, archived: true });
+  const split = { cardId: primary.id, columnId, items: [
+    { title: 'Rent stage', description: 'Check size', dependsOnIndex: null },
+    { title: 'Set stage', description: '', dependsOnIndex: 0 },
+  ] };
+  const { cards: children } = createCardSplit(store, { ...split, token: previewCardSplit(store, split).token, confirm: true });
+
+  const idea = saveIdea(store, { projectId, title: 'Long tables', category: 'backlog', body: 'Keep the entrance clear.', turns: [] });
+  const box = createWhiteboardNode(store, { projectId, x: -40, y: 80, title: idea.title,
+    reference: { kind: 'idea', ideaId: idea.id }, planState: 'draft' });
+  const conversion = { projectId, ideaId: idea.id, columnId };
+  const linked = convertIdeaToCard(store, { ...conversion, previewToken: previewIdeaCardConversion(store, conversion).previewToken });
+  db.prepare('UPDATE ideas SET turns_json = ? WHERE id = ?').run('[{"body":"local-only-discussion"}]', idea.id);
+
+  const section = createWhiteboardSection(store, { projectId, title: 'Setup', x: -28, y: 28 });
+  const source = createWhiteboardNode(store, { projectId, title: 'Entrance', x: 0, y: 0, width: 220, height: 96,
+    shape: 'document', reference: { kind: 'card', cardId: primary.id }, sectionId: section.id });
+  const target = createWhiteboardNode(store, { projectId, title: 'Stage', x: 256.75, y: 180,
+    shape: 'decision', reference: { kind: 'card', cardId: children[1]!.id } });
+  const edge = createWhiteboardEdge(store, { projectId, sourceId: source.id, targetId: target.id,
+    label: 'After setup', lineStyle: 'dashed', endMarker: 'arrow' });
+  const preview = previewWhiteboardEdgeDependency(store, { projectId, edgeId: edge.id, direction: 'target-before-source' });
+  confirmWhiteboardEdgeDependency(store, preview);
+  const edgeTask = createCardFromWhiteboardEdge(store, { projectId, edgeId: edge.id, columnId, title: 'Walk through', description: '' });
+  store.updateCard({ id: primary.id, title: 'Arrivals' });
+  const list = createWhiteboardNode(store, { projectId, title: 'Final checks', description: 'Complete before opening',
+    contentKind: 'checklist', shape: 'note', planState: 'draft', x: 45, y: 72,
+    checklistItems: [{ id: 'check-a', text: 'Safety lights', done: true }], materialUrl: 'https://example.invalid/local-only-link' });
+  db.prepare('UPDATE whiteboard_nodes SET checklist_json = ? WHERE id = ?')
+    .run(JSON.stringify([{ ...list.checklistItems![0], extra: 'local-only-metadata' }]), list.id);
+  const image = createWhiteboardImage(store, { projectId, title: 'local-only-file.png', x: 120, y: 160, sectionId: section.id,
+    png: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r3sAAAAASUVORK5CYII=', 'base64') });
+  const draft = createWhiteboardEdge(store, { projectId, sourceId: image.id, targetId: box.id, planState: 'draft' });
+  const line = createWhiteboardFreeLine(store, { projectId, x1: 0, y1: 0, x2: 100, y2: -32, endMarker: 'arrow', label: 'North' });
+  const now = new Date().toISOString();
+  store.saveNote({ projectId, title: 'local-only-note', body: 'password=local-only-private', tags: [], links: [] });
+  db.prepare('INSERT INTO card_attachments (id,card_id,path,name,size,added_at) VALUES (?,?,?,?,?,?)')
+    .run(randomUUID(), primary.id, join(f.root, 'local-only-secret'), 'local-only-name', 10, now);
+  db.prepare('INSERT INTO card_context_refs (id,card_id,project_id,kind,target,note,added_at) VALUES (?,?,?,?,?,?,?)')
+    .run(randomUUID(), primary.id, projectId, 'file', 'local-only-ref', 'local-only-data', now);
+  db.prepare('INSERT INTO workflows VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(randomUUID(), projectId, 'local-only-run', '[]', '["local-only-command"]', 'draft', 0, now, now);
+  db.prepare("UPDATE columns SET auto_start = 1, model='local-only-agent', tint='sand' WHERE id=?").run(columnId);
+  db.prepare("INSERT INTO command_terminals (id,project_id,shell,state,started_at,output) VALUES (?,?,'local-only-terminal','exited',?,?)")
+    .run(randomUUID(), projectId, now, 'local-only-output');
+  return { ...f, prerequisite, children, criterion, idea, box, linked, section, source, target, edge, edgeTask, list, image, draft, line };
+}
+
+it('round trips a deterministic graph without reading or transferring private context, activation, evidence or approvals', () => {
+  const f = populated();
+  const { store, db, projectId } = f;
+  db.pragma('query_only = ON');
+  const before = db.prepare('SELECT total_changes()').pluck().get();
+  const snapshot = db.transaction(f.read)();
+  const { plan, excluded } = snapshot;
+  expect(snapshot.blocked).toBe(false);
+  expect(excluded).toEqual({ notes: 1, attachments: 1, references: 4, automation: 2, images: 1 });
+  const json = JSON.stringify(plan);
+  expect(JSON.parse(json)).toEqual(plan);
+  expect(json).not.toMatch(/local-only|iVBOR|auto_start|autoStart|worktree|reviewToken|agentId|password|folder_path|materialUrl/);
+  expect(plan.columns[0]).toEqual({ id: f.columnId, position: 0, name: 'To Do', tint: 'sand' });
+  expect(plan.cards).toHaveLength(6);
+  expect(plan.cards.find(card => card.id === f.primary.id)?.criteria).toEqual([{ id: f.criterion.id, text: f.criterion.text }]);
+  expect(plan.cards.find(card => card.id === f.prerequisite.id)).toMatchObject({
+    priority: 'urgent', labels: ['Venue', 'Public'], plannedDueDate: '2028-02-29', planningArea: 'Entrance',
+    nextStep: 'Check the route', archivedAt: expect.any(String), completedAt: expect.any(String),
+    wireframeRequired: true, description: f.prerequisite.description,
+  });
+  expect(plan.ideas).toEqual([{ id: f.idea.id, title: f.idea.title, body: f.idea.body, cardId: f.linked.id, category: 'backlog' }]);
+  expect(plan.nodes.find(n => n.id === f.box.id)).toMatchObject({ ideaId: f.idea.id, cardId: f.linked.id });
+  expect(plan.nodes.find(n => n.id === f.list.id)).toMatchObject({ contentKind: 'checklist', checklistItems: f.list.checklistItems });
+  expect(plan.nodes.find(n => n.id === f.image.id)).toMatchObject({ contentKind: 'plain', planState: 'draft', sectionId: f.section.id });
+  expect(plan.nodes.find(n => n.id === f.source.id)).toMatchObject({ title: 'Arrivals', width: 220, shape: 'document' });
+  expect(plan.sections[0]).toMatchObject({ id: f.section.id, x: -28 });
+  expect(plan.lines[0]).toMatchObject({ id: f.line.id, y2: -32, label: 'North' });
+  expect(plan.edges.find(e => e.id === f.draft.id)).toMatchObject({ sourceId: f.image.id, targetId: f.box.id, planState: 'draft',
+    runDependency: null, cardId: null });
+  expect(plan.edges.find(e => e.id === f.edge.id)).toMatchObject({ cardId: f.edgeTask.id, lineStyle: 'dashed', endMarker: 'arrow',
+    runDependency: { childCardId: f.primary.id, prerequisiteCardId: f.children[1]!.id } });
+  expect(plan.dependencies).toHaveLength(2);
+  expect(plan.dependencies).toEqual(expect.arrayContaining([
+    { childCardId: f.primary.id, prerequisiteCardId: f.prerequisite.id },
+    { childCardId: f.children[1]!.id, prerequisiteCardId: f.children[0]!.id },
+  ]));
+  expect(db.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+  store.close();
+  const reopened = new StudioStore(f.file);
+  stores.push(reopened);
+  expect(JSON.stringify(snapshotTeamPlan(reopened, projectId))).toEqual(JSON.stringify(snapshot));
+  reopened.updateCard({ id: f.primary.id, title: 'Revised' });
+  expect(JSON.stringify(snapshotTeamPlan(reopened, projectId).plan)).not.toBe(json);
+});
+
+it('returns only counts and a safe position for suspicious plan text, even when other fields contain a second match', () => {
+  const { store, primary, read } = fixture();
+  for (const unsafe of [
+    'password: exampleValue', 'Passwort ist Testbeispiel', 'Authorization: Basic synthetic', 'username=demo',
+    'https://owner:example@example.invalid/Docs', 'https://example.invalid/a?access_token=synthetic',
+    'https://example.invalid/a?%61pi%5F%6Bey=synthetic', 'https%253A%252F%252Fperson%2540example.invalid',
+    'https://example.invalid/blob?sig=example', 'https://example.invalid/a?X-Amz-Signature=synthetic',
+    'https://example.invalid/a?%74o%E2%80%8Bken=synthetic', 'Whiteboard-Importbezug: Box A (file source.ts)',
+    'Whiteboard-Bezug: Sample (Datei relative.txt) → Target',
+    'ghp_' + 's'.repeat(30), 'BLC1.' + 'x'.repeat(24), 'BLM1.' + 's'.repeat(20), 'Bear\u200ber synthetic',
+    '-----BEGIN ' + 'PRIVATE KEY-----', 'Q:\\Projects\\Example', 'P:/private/project', '\\\\server\\shared\\file',
+    '/home/' + 'fixture/private', '~/local-only', 'file:///local-only', 'data:image/png;base64,abc',
+  ]) {
+    store.updateCard({ id: primary.id, description: unsafe });
+    const result = read();
+    expect(result.blocked, unsafe).toBe(true);
+    expect(result.blockedAt).toEqual({ area: 'card', index: 1 });
+    expect(result.plan.cards).toHaveLength(1);
+    expect(result.plan.cards[0]?.description).toBe('');
+    expect(result.plan.cards[0]?.title).toBe('');
+    expect(JSON.stringify(result)).not.toContain('exampleValue');
+  }
+  store.updateCard({ id: primary.id, description: 'Document the /start route at https://example.invalid/start. Keep labels short.' });
+  expect(read().blocked).toBe(false);
+  store.updateCard({ id: primary.id, nextStep: 'pwd=redacted', labels: ['secret=other'] });
+  const result = read();
+  expect(result.blocked).toBe(true);
+  expect(JSON.stringify(result)).not.toMatch(/redacted|other/);
+});
+
+it('screens every free-text source including IDs supplied by checklist clients and does not expose a credential in an error', () => {
+  const f = populated();
+  const sensitive = 'apiKey=example';
+  const cases: Array<[string, string, string, string]> = [
+    ['project', 'UPDATE projects SET name=? WHERE id=?', sensitive, f.projectId],
+    ['column', 'UPDATE columns SET name=? WHERE id=?', sensitive, f.columnId],
+    ['card', 'UPDATE cards SET labels_json=? WHERE id=?', JSON.stringify([sensitive]), f.primary.id],
+    ['card', 'UPDATE cards SET planning_area=? WHERE id=?', sensitive, f.primary.id],
+    ['card', 'UPDATE cards SET next_step=? WHERE id=?', sensitive, f.primary.id],
+    ['criterion', 'UPDATE card_acceptance_criteria SET text=? WHERE id=?', sensitive, f.criterion.id],
+    ['idea', 'UPDATE ideas SET body=? WHERE id=?', sensitive, f.idea.id],
+    ['section', 'UPDATE whiteboard_sections SET title=? WHERE id=?', sensitive, f.section.id],
+    ['node', 'UPDATE whiteboard_nodes SET description=? WHERE id=?', sensitive, f.source.id],
+    ['node', 'UPDATE whiteboard_nodes SET checklist_json=? WHERE id=?',
+      JSON.stringify([{ id: 'check', text: sensitive, done: true }]), f.list.id],
+    ['node', 'UPDATE whiteboard_nodes SET checklist_json=? WHERE id=?',
+      JSON.stringify([{ id: 'github_pat_' + 'x'.repeat(32), text: 'Gate', done: true }]), f.list.id],
+    ['line', 'UPDATE whiteboard_free_lines SET label=? WHERE id=?', sensitive, f.line.id],
+    ['edge', 'UPDATE whiteboard_edges SET label=? WHERE id=?', sensitive, f.edge.id],
+  ];
+  for (const [area, query, value, id] of cases) {
+    f.db.exec('SAVEPOINT sample');
+    f.db.prepare(query).run(value, id);
+    const result = f.read();
+    expect(result.blockedAt?.area, query).toBe(area);
+    expect(result.blockedAt?.index).toBeGreaterThan(0);
+    expect(JSON.stringify(result)).not.toContain(sensitive);
+    expect(JSON.stringify(result)).not.toContain('github_pat_');
+    f.db.exec('ROLLBACK TO sample; RELEASE sample');
+  }
+  f.db.prepare('UPDATE cards SET labels_json=? WHERE id=?').run(sensitive, f.primary.id);
+  expect(f.read).toThrowError(/^PLAN_INVALID$/);
+});
+
+it('rejects malformed or inconsistent data without discarding inconvenient graph entries', () => {
+  const f = populated();
+  const alternate = f.store.createProject({ name: 'Unrelated', path: f.root });
+  const column = f.store.snapshot(alternate.id).columns[0]!;
+  const foreign = f.store.createCard({ projectId: alternate.id, columnId: column.id, title: 'Unrelated', description: 'secret=example' });
+  expect(f.read().blocked).toBe(false);
+  const cases: [string, ...string[]][] = [
+    ['UPDATE whiteboard_nodes SET checklist_json=? WHERE id=?', '[{"id":"a","text":"ok","done":1}]', f.list.id],
+    ['UPDATE whiteboard_nodes SET checklist_json=? WHERE id=?', '{bad json}', f.list.id],
+    ['UPDATE whiteboard_nodes SET card_id=? WHERE id=?', foreign.id, f.source.id],
+    ['UPDATE whiteboard_edges SET plan_state=? WHERE id=?', 'accepted', f.draft.id],
+    ['UPDATE whiteboard_edges SET project_id=? WHERE id=?', alternate.id, f.edge.id],
+    ['UPDATE whiteboard_edge_cards SET card_id=? WHERE edge_id=?', foreign.id, f.edge.id],
+    ['UPDATE whiteboard_edge_dependencies SET prerequisite_card_id=? WHERE edge_id=?', f.edgeTask.id, f.edge.id],
+    ['UPDATE whiteboard_free_lines SET x2=x1, y2=y1 WHERE id=?', f.line.id],
+    ['UPDATE ideas SET card_id=? WHERE id=?', foreign.id, f.idea.id],
+    ['UPDATE cards SET column_id=? WHERE id=?', column.id, f.primary.id],
+    ['UPDATE cards SET labels_json=? WHERE id=?', '["foo","FOO"]', f.primary.id],
+    ['UPDATE cards SET planned_due_date=? WHERE id=?', '2027-02-29', f.primary.id],
+    ['UPDATE cards SET archived_at=? WHERE id=?', 'invalid', f.prerequisite.id],
+    ['UPDATE cards SET position=-1 WHERE id=?', f.primary.id],
+    ['UPDATE columns SET name=? WHERE id=?', ' TO DO ', f.otherColumn],
+    ['UPDATE card_acceptance_criteria SET id=? WHERE id=?', f.primary.id, f.criterion.id],
+    ['INSERT INTO card_run_dependencies VALUES (?,?,?)', f.primary.id, foreign.id, f.primary.createdAt],
+    ['INSERT INTO card_run_dependencies VALUES (?,?,?)', f.children[0]!.id, f.primary.id, f.primary.createdAt],
+    ['INSERT INTO card_run_dependencies VALUES (?,?,?)', f.primary.id, f.children[1]!.id, f.primary.createdAt],
+  ];
+  for (const [query, ...values] of cases) {
+    f.db.exec('SAVEPOINT sample');
+    f.db.prepare(query).run(...values);
+    expect(f.read, query).toThrowError(/^PLAN_INVALID$/);
+    f.db.exec('ROLLBACK TO sample; RELEASE sample');
+  }
+  expect(() => snapshotTeamPlan(f.store, randomUUID())).toThrowError(/^PLAN_INVALID$/);
+});
+
+it('refuses active and outstanding work, isolates other projects and never starts, completes or cancels an operation', () => {
+  const { root, store, db, projectId, primary, columnId, read } = fixture();
+  const other = store.createProject({ name: 'Independent', path: root });
+  const now = new Date().toISOString();
+  const flow = randomUUID();
+  db.prepare("INSERT INTO command_terminals (id,project_id,shell,state,started_at) VALUES (?,?,'terminal','running',?)")
+    .run(randomUUID(), other.id, now);
+  db.prepare('INSERT INTO workflows VALUES (?,?,?,?,?,?,?,?,?)').run(flow, projectId, 'Review', '[]', '[]', 'draft', 0, now, now);
+  db.prepare("INSERT INTO project_queues (project_id,state,updated_at) VALUES (?,'off',?)").run(projectId, now);
+  const agentId = db.prepare('SELECT id FROM agents ORDER BY id LIMIT 1').pluck().get() as string;
+  const sessionId = randomUUID();
+  db.prepare("INSERT INTO sessions (id,project_id,card_id,agent_id,state,started_at,output) VALUES (?,?,?,?,'exited',?,'secret=private')")
+    .run(sessionId, projectId, primary.id, agentId, now);
+  expect(read().blocked).toBe(false);
+  const actions: [string, ...string[]][] = [
+    ["UPDATE sessions SET state='running' WHERE id=?", sessionId],
+    ["INSERT INTO command_terminals (id,project_id,shell,state,started_at) VALUES (?,?,'terminal','running',?)", randomUUID(), projectId, now],
+    ["UPDATE workflows SET state='running' WHERE id=?", flow],
+    ["UPDATE workflows SET state='paused' WHERE id=?", flow],
+    ["UPDATE project_queues SET state='running' WHERE project_id=?", projectId],
+    ["UPDATE project_queues SET state='paused',active_workflow_id=? WHERE project_id=?", flow, projectId],
+    ["INSERT INTO queue_launch_retries VALUES (?,?,1,?,'error')", projectId, flow, now],
+    ['INSERT INTO session_finalizations (session_id) VALUES (?)', sessionId],
+    ['INSERT INTO session_auto_review_candidates (session_id,project_id,source_column_id,route_revision,card_updated_at,content_revision) VALUES (?,?,?,1,?,1)', sessionId, projectId, columnId, now],
+  ];
+  for (const [query, ...values] of actions) {
+    db.exec('SAVEPOINT work');
+    db.prepare(query).run(...values);
+    const before = db.prepare('SELECT total_changes()').pluck().get();
+    expect(read, query).toThrowError(/^PLAN_ACTIVE$/);
+    expect(db.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+    db.exec('ROLLBACK TO work; RELEASE work');
+  }
+});
+
+it('retains the ninth prerequisite locally and rejects the transfer when the combined dependency limit is exceeded', () => {
+  const { db, primary, read, create } = fixture();
+  for (let i = 0; i < 8; i++) db.prepare('INSERT INTO card_run_dependencies VALUES (?,?,?)')
+    .run(primary.id, create('Earlier ' + i).id, primary.createdAt);
+  expect(read().plan.dependencies).toHaveLength(8);
+  db.prepare('INSERT INTO card_run_dependencies VALUES (?,?,?)').run(primary.id, create('Extra').id, primary.createdAt);
+  expect(read).toThrowError(/^PLAN_INVALID$/);
+  expect(db.prepare('SELECT COUNT(*) FROM card_run_dependencies').pluck().get()).toBe(9);
+});
+
+it('projects local file links as text only and never follows a linked path during preview', () => {
+  const { store, db, projectId, read } = fixture();
+  const item = createWhiteboardNode(store, { projectId, title: 'Source material', x: 1, y: 1 });
+  db.prepare("UPDATE whiteboard_nodes SET reference_kind='file', folder_path=? WHERE id=?")
+    .run('missing/local-only-folder/secret.md', item.id);
+  const result = read();
+  expect(result.blocked).toBe(false);
+  expect(result.excluded.references).toBe(1);
+  expect(result.plan.nodes[0]).toMatchObject({ id: item.id, title: item.title, cardId: null, ideaId: null });
+  expect(JSON.stringify(result.plan)).not.toContain('local-only-folder');
+});
+
+it('counts UTF-8 bytes including the receipt envelope and rejects oversized plans instead of truncating', () => {
+  const { store, create, read, primary } = fixture();
+  for (let i = 0; i < 23; i++) store.updateCard({ id: create('Booking ' + i).id, description: '界'.repeat(30_000) });
+  const wireSize = () => Buffer.byteLength(JSON.stringify({ requestId: randomUUID(), digest: '0'.repeat(64), plan: read().plan }));
+  const remaining = 2 * 1024 * 1024 - wireSize();
+  expect(remaining).toBeGreaterThan(0);
+  store.updateCard({ id: primary.id, description: 'x'.repeat(remaining) });
+  expect(wireSize()).toBe(2 * 1024 * 1024);
+  store.updateCard({ id: primary.id, description: 'x'.repeat(remaining + 1) });
+  expect(read).toThrowError(/^PLAN_INVALID$/);
+});

@@ -1,0 +1,124 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Camera, Trash2 } from 'lucide-react';
+import type { AccountAction, AccountInvitation, PersonalProfile } from '../../shared/personal-account';
+import { validProfileName } from '../../shared/team-profile';
+import { useUiLanguage } from '../ui-language';
+import { accountText } from './account-language';
+import { teamAccessText } from './team-access-language';
+import { readCloudCredentials, TeamCloudAccountFields, useCloudOrigin } from './TeamCloudAccount';
+import { InvitationSummary } from './TeamInvitationCheck';
+import { makePortrait, memberMonogram, Portrait } from './TeamProfile';
+
+type Action = { busy: boolean; submit: (action: AccountAction) => Promise<boolean> };
+
+export function PersonalLogin({ register, change, busy, submit }: Action & { register: boolean; change: () => void }) {
+  const language = useUiLanguage();
+  const t = accountText(language);
+  const a = teamAccessText[language];
+  const origin = useCloudOrigin(true);
+  const [problem, setProblem] = useState('');
+  async function connect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (busy || !origin) return;
+    const values = readCloudCredentials(form, language);
+    if ('error' in values) { setProblem(values.error); return; }
+    const displayName = form.querySelector<HTMLInputElement>('[name="displayName"]')?.value.trim();
+    if (register && !validProfileName(displayName)) { setProblem(a.yourName); return; }
+    setProblem('');
+    if (!await submit(register ? { action: 'register', ...values, displayName: displayName! } : { action: 'login', ...values })) {
+      form.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach(field => { field.value = ''; });
+    }
+  }
+  return <section className="team-workspace-settings account-form">
+    <form method="post" className="team-workspace-form" noValidate onSubmit={event => void connect(event)}>
+      <TeamCloudAccountFields origin={origin} busy={busy} signingIn={!register} rejoin={false}
+        onRejoin={() => undefined} personal={t('register')} problem={null} />
+      {problem && <p className="inline-error" role="alert">{problem}</p>}
+    </form>
+    <button className="text-button" type="button" onClick={change}>{register ? t('login') : t('register')}</button>
+    <p>{t('privacy')}</p>
+  </section>;
+}
+
+export function ProfileFace({ name, photo }: { name: string; photo: string | null }) {
+  return <span aria-hidden="true" className="account-face">{photo ? <Portrait value={photo} /> : memberMonogram(name)}</span>;
+}
+
+export function PersonalEditor({ profile, busy, submit }: Action & { profile: PersonalProfile }) {
+  const t = accountText(useUiLanguage());
+  const a = teamAccessText[useUiLanguage()];
+  const [name, setName] = useState(profile.displayName);
+  const [picture, setPicture] = useState(profile.picture);
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const dirty = name.trim() !== profile.displayName || picture !== profile.picture;
+  async function choose(file: File) {
+    setReading(true); setError(false);
+    try { setPicture(await makePortrait(file)); }
+    catch { setError(true); }
+    finally { setReading(false); }
+  }
+  return <form className="account-form" onSubmit={event => {
+    event.preventDefault();
+    if (!busy && !reading && dirty && validProfileName(name.trim())) void submit({ action: 'profile',
+      accountId: profile.id, displayName: name.trim(), picture, expectedRevision: profile.revision });
+  }}>
+    <div className="account-line">
+      <ProfileFace name={name} photo={picture} />
+      <input ref={picker} type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) void choose(file);
+      }} />
+      <button type="button" className="text-button" disabled={reading} onClick={() => picker.current?.click()}><Camera size={16} />{t('photo')}</button>
+      {picture && <button type="button" className="text-button" disabled={reading} onClick={() => setPicture(null)}>
+        <Trash2 size={16} />{t('remove')}</button>}
+    </div>
+    {error && <p className="inline-error" role="alert">{t('photoError')}</p>}
+    <label>{a.yourName}<input value={name} onChange={event => setName(event.target.value)} required maxLength={80} /></label>
+    <p>{t('private')}</p>
+    <button className="primary-button" disabled={busy || reading || !dirty || !validProfileName(name.trim())}>{t('save')}</button>
+  </form>;
+}
+
+export function PersonalInvite({ profile, code, back, busy, submit }: Action & {
+  profile: PersonalProfile; code: string; back: () => void;
+}) {
+  const language = useUiLanguage();
+  const t = accountText(language);
+  const a = teamAccessText[language];
+  const [preview, setPreview] = useState<AccountInvitation | null>(null);
+  const [error, setError] = useState('');
+  const [name, setName] = useState(profile.displayName);
+  const [picture, setPicture] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setPreview(null); setError(''); setPicture(false);
+    void window.studio.inspectAccountInvitation(profile.id, code).then(invitation => {
+      if (live) setPreview(invitation);
+    }).catch(reason => {
+      if (live) setError(String(reason).includes('CLOUD_CONFLICT') ? t('projectGrant') :
+        String(reason).includes('CLOUD_INVALID') ? a.invalidCode : a.checkFailed);
+    });
+    return () => { live = false; };
+  }, [code, profile.id, retry, a]);
+  if (error) return <div className="account-form"><p role="alert">{error}</p>
+    <button className="secondary-button" type="button" onClick={() => setRetry(v => v + 1)}>{a.retry}</button>
+    <button className="text-button" type="button" onClick={back}>{a.changeCode}</button></div>;
+  if (!preview) return <p role="status">{t('checking')}</p>;
+  return <form className="account-form" onSubmit={event => {
+    event.preventDefault();
+    if (busy || !validProfileName(name.trim())) return;
+    void submit({ action: 'accept', accountId: profile.id, previewId: preview.previewId,
+      displayName: name.trim(), sharePicture: picture }).then(success => { if (!success) setRetry(v => v + 1); });
+  }}>
+    <InvitationSummary preview={preview} busy={busy} onChange={back} />
+    <label>{t('asName')}<input value={name} maxLength={80} required onChange={event => setName(event.target.value)} /></label>
+    {profile.picture && <label className="account-checkbox"><input type="checkbox" checked={picture}
+      onChange={event => setPicture(event.currentTarget.checked)} />{t('usePhoto')}</label>}
+    <button className="primary-button" disabled={busy || !validProfileName(name.trim())}>{preview.role === 'owner' ? a.activate : t('join')}</button>
+  </form>;
+}

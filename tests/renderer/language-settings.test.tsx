@@ -68,7 +68,7 @@ describe('application language', () => {
       await act(async () => { root.render(<App />); });
       await act(async () => { await Promise.resolve(); });
       expect(host.textContent).toContain('How would you like to start?');
-      expect(host.textContent).toContain('Choose code folder');
+      expect(host.textContent).toContain('Start locally');
       expect(host.textContent).toContain('Redeem invitation');
       expect(host.textContent).toContain('review its changes');
       expect(document.documentElement.lang).toBe('en');
@@ -79,9 +79,9 @@ describe('application language', () => {
   });
 
   it.each([
-    ['fr', 'Paramètres', 'Choisir un dossier de code', 'Thème', 'Créer un lien Tailscale', 'Téléchargement terminé'],
-    ['zh-CN', '设置', '选择代码文件夹', '主题', '创建 Tailscale 链接', '下载完成'],
-    ['ru', 'Настройки', 'Выбрать папку с кодом', 'Тема', 'Создать ссылку Tailscale', 'Загрузка завершена'],
+    ['fr', 'Paramètres', 'Démarrer en local', 'Thème', 'Créer un lien Tailscale', 'Téléchargement terminé'],
+    ['zh-CN', '设置', '在本机开始', '主题', '创建 Tailscale 链接', '下载完成'],
+    ['ru', 'Настройки', 'Начать локально', 'Тема', 'Создать ссылку Tailscale', 'Загрузка завершена'],
   ] as const)('switches to %s before connecting a project and restores it on restart', async (language, heading, folder, theme, link, update) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('studio', {

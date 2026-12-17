@@ -1,12 +1,15 @@
-import type { WhiteboardEdge, WhiteboardEndMarker, WhiteboardLineStyle, WhiteboardNode, WhiteboardNodeShape } from './types';
+import type { WhiteboardEdge, WhiteboardEndMarker, WhiteboardFreeLine, WhiteboardLineStyle, WhiteboardNode, WhiteboardNodeShape, WhiteboardSection } from './types';
 
-export type TeamWhiteboardNode = WhiteboardNode & { revision: number; planState: 'draft' | 'accepted' };
+export type TeamWhiteboardNode = WhiteboardNode & { revision: number; planState: 'draft' | 'accepted'; localAttachment?: true };
 export type TeamWhiteboardEdge = WhiteboardEdge & { revision: number; planState: 'draft' | 'accepted' };
 export interface TeamWhiteboardSnapshot {
   projectId: string;
   revision: number;
   nodes: TeamWhiteboardNode[];
   edges: TeamWhiteboardEdge[];
+  /** Read-only geometry. Older v1 coordinators return only nodes and edges. */
+  sections?: WhiteboardSection[];
+  lines?: WhiteboardFreeLine[];
 }
 
 export type TeamWhiteboardOperation =

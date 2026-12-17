@@ -289,15 +289,19 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.getAttribute('aria-label') === 'Team'), 'team button');
     team.click();
-    const section = await wait(() => document.querySelector('.team-entry .team-workspace-settings'), 'Team entry');
-    await wait(() => section.querySelector('.team-workspace-code-join')?.checkVisibility() &&
-      section.querySelector('.team-entry-switch [aria-pressed="true"]')?.textContent?.trim() === 'Beitreten',
-      'initial invitation entry');
-    const create = [...section.querySelectorAll('.team-entry-switch button')]
-      .find((button) => button.textContent.trim() === 'Team erstellen' && button.checkVisibility());
-    if (!create) throw new Error('Team creation tab is missing.');
+    const section = await wait(() => document.querySelector('.team-entry .team-entry-actions'), 'Team entry');
+    const action = label => [...section.querySelectorAll('button')]
+      .find(button => button.textContent.trim() === label && button.checkVisibility());
+    if (!action('Team beitreten') || !action('Gerät verbinden') || !action('Projekt mit Team teilen'))
+      throw new Error('Joining, sharing or device entry missing.');
+    action('Team beitreten').click();
+    await wait(() => document.querySelector('.account-hub .team-workspace-code-join')?.checkVisibility(), 'invitation entry');
+    document.querySelector('.account-hub > header button:last-child').click();
+    await wait(() => !document.querySelector('.account-hub'), 'dismiss invitation');
+    const create = action('Neues lokales Team erstellen');
+    if (!create) throw new Error('Local team creation is missing.');
     create.click();
-    const createForm = () => section.querySelector('form.team-workspace-create');
+    const createForm = () => document.querySelector('.account-hub form.team-workspace-create');
     const form = await wait(() => createForm()?.checkVisibility() && createForm(), 'create form');
     const inputs = form.querySelectorAll('input');
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -403,23 +407,20 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const team = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.getAttribute('aria-label') === 'Team'), 'team navigation');
     team.click();
-    const section = await wait(() => document.querySelector('.team-entry .team-workspace-settings'),
+    const section = await wait(() => document.querySelector('.team-entry .team-entry-actions'),
       'unlinked project Team entry');
     if (document.querySelector('.team-work-area-switch')) throw new Error('Unlinked project showed another project’s Team.');
-    const create = await wait(() => [...section.querySelectorAll('.team-entry-switch button')]
-      .find((button) => button.textContent.trim() === 'Team erstellen' && button.checkVisibility()), 'create Team tab');
-    create.click();
-    const disclosure = await wait(() => section.querySelector('.team-attach-disclosure summary'), 'attach project disclosure');
-    if (!disclosure.checkVisibility()) throw new Error('Project attachment disclosure is hidden.');
-    disclosure.click();
-    const attach = await wait(() => section.querySelector('.team-attach-disclosure[open] .team-workspace-attach'), 'attach project controls');
-    if (!attach.checkVisibility() || attach.querySelector('select')?.value !== ${JSON.stringify(result.workspaceId)})
-      throw new Error('Project attachment did not offer the intended workspace.');
-    const add = [...attach.querySelectorAll('button')].find((button) => button.textContent === 'Projekt hinzufügen');
-    if (!add) throw new Error('Attach action is unavailable.');
-    add.click();
-    const confirm = await wait(() => [...attach.querySelectorAll('button')]
+    const share = await wait(() => [...section.querySelectorAll('button')]
+      .find((button) => button.textContent.trim() === 'Projekt mit Team teilen' && button.checkVisibility()), 'share project');
+    share.click();
+    const attach = await wait(() => document.querySelector('.account-hub .account-project'), 'existing team');
+    if (!attach.checkVisibility() || attach.dataset.workspaceId !== ${JSON.stringify(result.workspaceId)} ||
+      !attach.textContent.includes('Synthetic team')) throw new Error('Project attachment offered a different team.');
+    attach.click();
+    const confirm = await wait(() => [...document.querySelectorAll('.account-hub button')]
       .find((button) => button.textContent === 'Projekt hinzufügen bestätigen'), 'attach confirmation');
+    if (await window.studio.hostedTeamProject(${JSON.stringify(secondProject.id)}))
+      throw new Error('Linked before confirmation.');
     confirm.click();
     await wait(async () => (await window.studio.hostedTeamProject(${JSON.stringify(secondProject.id)}))?.defaultMemberAccess === 'none',
       'private project default');

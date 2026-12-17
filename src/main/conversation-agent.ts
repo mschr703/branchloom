@@ -1,6 +1,7 @@
 import type { ConversationProfile, ConversationScope } from '../shared/conversation-agent';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
+import { resolveAgentLauncher } from './agent-launcher';
 
 const invalid = 'Dieses Gespräch gehört zu einem anderen Projekt oder Teamkonto.';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -47,5 +48,10 @@ export async function conversationAgent(store: StudioStore, remote: TeamRemoteCl
     store.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json')
       .run(id, JSON.stringify(agent.id));
   }
-  return conversationProfile(store, scope);
+  const profile = conversationProfile(store, scope);
+  // The first-run preset is enabled before Codex is installed. Check only the standard
+  // launcher, without spawning programs or inspecting user-specified paths on navigation.
+  try { profile.codexStatus = resolveAgentLauncher('codex') ? 'found' : 'missing'; }
+  catch { /* An inconclusive lookup must not block a working profile. */ }
+  return profile;
 }

@@ -231,7 +231,7 @@ it('blocks a swapped manifest identity, advanced host and ignored local collisio
       { projectId: ignored.project.id, transferId: ignored.transferId })).toThrow('overwrite');
     expect(readFileSync(join(ignored.host, 'feature.txt'), 'utf8')).toBe('local ignored content\n');
   } finally { ignored.store.close(); }
-});
+}, 240_000); // Three independent Git repositories and bundles on Windows.
 
 it('does not mistake a Git replacement ref for a completed interrupted merge', () => {
   const f = fixture();

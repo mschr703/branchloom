@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
 import { languageLocale } from '../language';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MousePointer2 } from 'lucide-react';
+import { Images, ListChecks, MessageCircle, MousePointer2, ScanSearch } from 'lucide-react';
 import type { DesignInspectionState, DesignSelection } from '../../shared/design-inspection';
 import type { DesignStateRoute } from '../../shared/design-state-routes';
 import type { DesignA11yCheck } from '../../shared/design-a11y';
@@ -31,13 +31,14 @@ const nextFrameOrTimeout = (): Promise<void> => new Promise((resolve) => {
   frame = requestAnimationFrame(finish);
 });
 
-export function DesignInspectionView({ projectId, workspaceId, active, cards, startCardId, columns, queueState, onOpenCard,
+export function DesignInspectionView({ projectId, workspaceId, active, cards, startCardId, startChat, columns, queueState, onOpenCard,
   onOpenQaReport, onOpenQaSetup, onCreated, onOpenAgents, registerLeaveGuard }: {
   projectId: string; active: boolean; cards: Card[]; startCardId?: string | null; columns: Column[]; queueState: QueueState;
   onOpenCard: (cardId: string) => void | Promise<void>;
   onOpenQaReport?: (cardId: string, reportId: string) => void;
   onOpenQaSetup?: (cardId: string) => void;
   onOpenAgents?: () => void;
+  startChat?: boolean;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
   workspaceId?: string;
   onCreated: () => void | Promise<void>;
@@ -57,9 +58,9 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   const [voiceSelectionId, setVoiceSelectionId] = useState<string | null>(null);
   const [styleRequest, setStyleRequest] = useState<{ selectionId: string; description: string } | null>(null);
   const [wireframeFocus, setWireframeFocus] = useState(false);
-  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'draft' | 'preview' | 'guide'>(() =>
-    startCardId ? 'draft' : hasLocalDesignInput(projectId) ? 'guide' : 'overview');
-  const [guideOpened, setGuideOpened] = useState(workspaceMode === 'guide');
+  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'draft' | 'preview' | 'chat' | 'rules'>(() =>
+    startCardId ? 'draft' : startChat || hasLocalDesignInput(projectId) ? 'chat' : 'overview');
+  const [guideOpened, setGuideOpened] = useState(workspaceMode === 'chat');
   const [openedCardId, setOpenedCardId] = useState<string | null>(startCardId ?? null);
   const [referenceCapture, setReferenceCapture] = useState<{ capture: ProjectQaCapture; image: string } | null>(null);
   const [editorOpenRevision, setEditorOpenRevision] = useState(0);
@@ -111,8 +112,8 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     let mounted = true;
     focused.current = false;
     setWireframeFocus(false);
-    const resumeGuide = !startCardId && hasLocalDesignInput(projectId);
-    setWorkspaceMode(startCardId ? 'draft' : resumeGuide ? 'guide' : 'overview');
+    const resumeGuide = !startCardId && (startChat || hasLocalDesignInput(projectId));
+    setWorkspaceMode(startCardId ? 'draft' : resumeGuide ? 'chat' : 'overview');
     setGuideOpened(resumeGuide);
     setOpenedCardId(startCardId ?? null);
     setReferenceCapture(null);
@@ -262,14 +263,16 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   }
 
   const previewActive = active && !wireframeFocus && workspaceMode === 'preview';
-  return <section className={`design-inspection${wireframeFocus ? ' wireframe-focus' : ''}`} aria-label={t('workspace')}>
+  const openGuide = (mode: 'chat' | 'rules') => { setGuideOpened(true); setWorkspaceMode(mode); };
+  return <section className={`design-inspection${wireframeFocus ? ' wireframe-focus' : ''}`} aria-label={t('workspace')} data-mode={workspaceMode}>
     {!wireframeFocus ? <nav className="design-workspace-modes" aria-label={t('choose')}>
-      <button type="button" aria-pressed={workspaceMode === 'overview'} onClick={() => setWorkspaceMode('overview')}>{t('overview')}</button>
-      <button type="button" aria-pressed={workspaceMode === 'guide'} onClick={() => { setGuideOpened(true); setWorkspaceMode('guide'); }}>{t('agent')}</button>
-      <button type="button" aria-pressed={workspaceMode === 'draft'} onClick={() => setWorkspaceMode('draft')}>{t('draft')}</button>
-      <button type="button" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}>{t('inspect')}{state.ready ? <span aria-label={t('opened')} className="design-workspace-preview-indicator" /> : null}</button>
+      <button type="button" data-design-view="chat" title={t('talk')} aria-pressed={workspaceMode === 'chat'} onClick={() => openGuide('chat')}><MessageCircle size={16} aria-hidden />{t('chat')}</button>
+      <button type="button" data-design-view="rules" aria-pressed={workspaceMode === 'rules'} onClick={() => openGuide('rules')}><ListChecks size={16} aria-hidden />{t('rules')}</button>
+      <button type="button" data-design-view="overview" aria-pressed={workspaceMode === 'overview' || workspaceMode === 'draft'} onClick={() => setWorkspaceMode('overview')}><Images size={16} aria-hidden />{t('overview')}</button>
+      <button type="button" data-design-view="preview" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}><ScanSearch size={16} aria-hidden />{t('inspect')}{state.ready ? <span aria-label={t('opened')} className="design-workspace-preview-indicator" /> : null}</button>
     </nav> : null}
-    {guideOpened && <div hidden={workspaceMode !== 'guide'}><DesignGuidePanel key={projectId} projectId={projectId}
+    {guideOpened && <div hidden={workspaceMode !== 'chat' && workspaceMode !== 'rules'}><DesignGuidePanel key={JSON.stringify([projectId, workspaceId])} projectId={projectId}
+      view={workspaceMode === 'chat' ? 'chat' : 'rules'} onView={openGuide}
       registerLeaveGuard={registerLeaveGuard} onOpenAgents={onOpenAgents} /></div>}
     <div hidden={workspaceMode !== 'overview'}>
       {workspaceMode === 'overview' && active && <DesignProofs key={`proofs-${projectId}`} projectId={projectId}
@@ -285,6 +288,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
         selectionLoading={selectionLoading} selectionError={selectionError}
         onRefresh={() => setOverviewRevision((value) => value + 1)}
         onOpenDraft={(cardId) => {
+          if (!cardId) { setWorkspaceMode('draft'); return; }
           setReferenceCapture(null); setOpenedCardId(cardId ?? null);
           setEditorOpenRevision((value) => value + 1); setWorkspaceMode('draft');
           if (cardId && wireframeIndex?.index.items.some((item) => item.cardId === cardId)) void changeWireframeFocus(true);

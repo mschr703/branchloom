@@ -35,6 +35,13 @@ const labels = {
     ru: 'Если аккаунт уже создан, попробуйте войти.',
   },
   update: { de: 'Bitte aktualisiere den Cloud-Server.', en: 'Update the cloud server.', fr: 'Mettez à jour le serveur cloud.', 'zh-CN': '请更新云服务器。', ru: 'Обновите облачный сервер.' },
+  versionMismatch: {
+    de: 'Diese App und der Kontodienst verwenden unterschiedliche Versionen. Prüfe, ob ein Update verfügbar ist.',
+    en: 'This app and the account service use incompatible versions. Check for an update.',
+    fr: 'Les versions de l’application et du service de comptes sont incompatibles. Vérifiez les mises à jour.',
+    'zh-CN': '此应用与账户服务的版本不兼容。请检查更新。',
+    ru: 'Версии приложения и сервиса аккаунтов несовместимы. Проверьте обновления.',
+  },
   rejoinError: {
     de: 'Prüfe deine bisherigen Zugangsdaten und verwende die neue Einladung des Owners.',
     en: 'Check your existing credentials and use the new invitation from the owner.',

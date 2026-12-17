@@ -2,7 +2,9 @@ import { useUiLanguage } from '../ui-language';
 import { teamProjectText } from './team-project-language';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import { requireProjectMember } from '../project-member';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { AccountActions } from './AccountEntry';
+import { accountText } from './account-language';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamRole } from '../../main/team-workspace';
@@ -440,6 +442,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   }, [membersVisible]);
   const [managerRunFocus, setManagerRunFocus] = useState<{ cardId: string; runId: string; token: number } | null>(null);
   const selectedProject = workspace?.projects.find((item) => item.id === projectId);
+  const identity = useContext(AccountActions);
+  const a = accountText(useUiLanguage());
   const archived = selectedProject?.archived === true;
   const owner = workspace?.member.role === 'owner';
   const admin = owner || workspace?.member.role === 'admin';
@@ -600,11 +604,14 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           {selectedProject && <div className="team-workspace-switches"><span>{selectedProject.name}{archived && ' ' + t.archivedTag}</span></div>}
         </div>
         <div className="team-workspace-header-actions">
-          {cloud && onSignedOut && (!memberId || memberId === cloud.memberId) && <TeamAccountButton workspaceId={workspaceId}
+          {identity && <button className="text-button" type="button" onClick={() => identity.open({ page: 'teams' })}>{a('teams')}</button>}
+          {identity && localOwner && owner && selectedProject && <button className="text-button" type="button"
+            onClick={() => identity.open({ page: 'devices', projectId })}>{a('devices')}</button>}
+          {cloud && !identity?.personal?.teams.some(team => team.workspaceId === workspaceId) && onSignedOut && (!memberId || memberId === cloud.memberId) && <TeamAccountButton workspaceId={workspaceId}
             profileScope={selectedProject && !archived && memberId ? { workspaceId, projectId, memberId, expectedMemberId: memberId } : undefined}
             onProfileSaved={refreshMembers} displayName={cloud.displayName} onSignedOut={onSignedOut} onReconnected={onConnected} />}
           <button type="button" className="text-button team-add-access" title={t.redeem} aria-label={t.redeem}
-            onClick={() => setAccess('start')}><KeyRound size={16} /><span>{t.redeem}</span></button>
+            onClick={() => identity ? identity.open({ page: 'join' }) : setAccess('start')}><KeyRound size={16} /><span>{t.redeem}</span></button>
           {owner && selectedProject && !archived ? <button type="button" className="text-button team-manage-access" title={t.manageAccess} aria-label={t.manageAccess}
             onClick={() => setAccess('rights')}><Settings2 size={16} aria-hidden="true" /><span>{t.permissions}</span></button> : null}
           {owner && selectedProject && !archived ? <button type="button" className="primary-button" onClick={() => setAccess('invite')}><UserPlus size={16} />{t.invite}</button> : null}

@@ -12,6 +12,7 @@ import { ApiContractPanel } from './ApiContractPanel';
 import './agent-overview.css';
 import { ConversationAssignments, type OpenConversation } from './ConversationAssignments';
 import { AgentAssignments, projectAgentAssignments } from './AgentAssignments';
+import { AgentProgramHelp } from './AgentProgramHelp';
 import { TeamManagerDialog, TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import type { Mutate } from './shared';
 
@@ -80,6 +81,7 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
   const [detections, setDetections] = useState<AgentDetection[]>([]);
   const [detecting, setDetecting] = useState(false);
   const [detectError, setDetectError] = useState('');
+  const detectionRequest = useRef(0);
   const [evidence, setEvidence] = useState<AgentCapabilityEvidence[]>([]);
   const [evidenceError, setEvidenceError] = useState('');
   const [selectedAgentId, setSelectedAgentId] = useState(snapshot.agents[0]?.id ?? '');
@@ -124,11 +126,15 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
   }
 
   async function detect() {
+    const request = ++detectionRequest.current;
     setDetecting(true); setDetectError('');
     void refreshEvidence();
-    try { setDetections(await window.studio.detectAgents()); }
-    catch (reason) { setDetectError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setDetecting(false); }
+    try {
+      const next = await window.studio.detectAgents();
+      if (request === detectionRequest.current) setDetections(next);
+    } catch {
+      if (request === detectionRequest.current) { setDetections([]); setDetectError(t('failure')); }
+    } finally { if (request === detectionRequest.current) setDetecting(false); }
   }
   useEffect(() => { void detect(); }, []);
   useEffect(() => { if (!snapshot.agents.some((agent) => agent.id === selectedAgentId)) setSelectedAgentId(snapshot.agents[0]?.id ?? ''); }, [snapshot.agents, selectedAgentId]);
@@ -153,7 +159,7 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
     </header>
     {snapshot.team && <TeamManagerSettingsPanel key={snapshot.team.workspaceId}
       workspaceId={snapshot.team.workspaceId} isOwner profiles={snapshot.agents} />}
-    <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} onOpen={onOpenConversation} />
+    <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} detections={detections} onOpen={onOpenConversation} />
     <section className="agent-project-profiles" aria-label={t('profiles')}>
       <div className="agent-profiles-head"><h3>{t('saved')}</h3>
         <button className="text-button" type="button" aria-label={t('detect')}
@@ -164,7 +170,7 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
       </div>
       {detectError && <p className="inline-error" role="alert">{detectError}</p>}
       {snapshot.agents.length ? <ul className="agent-profile-list">{snapshot.agents.map(agent => {
-        const check = detections.find(item => item.profileId === agent.id);
+        const check = detections.find(item => item.profileId === agent.id && item.command === agent.command && item.kind === agent.kind);
         return <li key={agent.id}>
           <div className="agent-profile-description">
             <button type="button" className="preset-item" onClick={() => edit(agent)}
@@ -172,12 +178,14 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
               <AgentIdentity agent={agent} /><Pencil size={14} aria-hidden="true" />
             </button>
             <p>{agentKindName(agent.kind, language)} · {agentRoleName(agent.role, language)}{agent.model && ` · ${agent.model}`}</p>
-            <span className="agent-profile-state" title={agentProfileSummary(agent, check, language)}>
+            <span className="agent-profile-state" title={check?.available && agent.enabled ? check.version ?? undefined : agentProfileSummary(agent, check, language)}>
               {!agent.enabled ? t('disabled') : check ? <DiagnosticStatus item={check} /> : t('unchecked')}
             </span>
-            {agent.enabled && check && !check.available && <small>{diagnosticHint(check, language)}</small>}
+            {agent.enabled && check && !check.available && check.status !== 'missing' && <small>{diagnosticHint(check, language)}</small>}
+            {assignments.has(agent.id) && <AgentAssignments rows={assignments.get(agent.id)} />}
           </div>
-          <AgentAssignments rows={assignments.get(agent.id)} />
+          {agent.enabled && check ? <AgentProgramHelp key={agent.kind + agent.command} item={check} detecting={detecting}
+            onRecheck={detect} onPath={path => edit({ ...agent, command: path })} /> : <div />}
           <div className="agent-profile-actions">
             {snapshot.team && agent.enabled && agent.kind === 'codex' && <button className="text-button" type="button"
               aria-haspopup="dialog" onClick={() => setManagerChoice(agent.id)}>
@@ -204,7 +212,9 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
         {detections.filter(item => !item.profileId).map(item => <div key={item.kind}>
           <AgentProviderMark kind={item.kind} />
           <div><strong>{agentKindName(item.kind, language)}</strong>
-            <p>{item.version || item.command}</p><small>{diagnosticHint(item, language)}</small>
+            <p>{item.version || item.command}</p>
+            <AgentProgramHelp item={item} detecting={detecting} onRecheck={detect}
+              onPath={path => fromDetection({ ...item, command: path })} />
           </div>
           <DiagnosticStatus item={item} />
           {item.available && <button className="text-button" type="button" onClick={() => fromDetection(item)}>{t('setup')}</button>}

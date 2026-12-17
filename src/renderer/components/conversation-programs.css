@@ -1,0 +1,18 @@
+.conversation-programs {
+  border-top: 1px solid var(--border);
+  padding-block: 12px 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.conversation-programs strong { font-weight: 560; }
+.conversation-programs p { margin: 4px 0; font-size: 13px; color: var(--muted); }
+.conversation-programs p.inline-error { color: var(--danger); }
+.conversation-program {
+  display: grid;
+  grid-template-columns: minmax(100px, 28%) minmax(0, 1fr);
+  gap: 4px 16px;
+  padding: 8px 4px 0;
+}
+@container agent-overview (max-width: 600px) {
+  .conversation-program { grid-template-columns: minmax(0, 1fr); }
+}

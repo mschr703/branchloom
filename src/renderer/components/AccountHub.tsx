@@ -1,0 +1,309 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, ChevronRight, Cloud, Folder, Laptop, Plus, RefreshCw, X } from 'lucide-react';
+import type { SavedTeamConnection } from '../../main/team-connection-store';
+import type { AccountAction, PersonalAccount } from '../../shared/personal-account';
+import type { Project, StudioAPI } from '../../shared/types';
+import type { SharedProjectTarget } from '../use-team-projects';
+import { useUiLanguage } from '../ui-language';
+import { accountText } from './account-language';
+import { teamAccessText } from './team-access-language';
+import { cloudAccountError, useCloudOrigin } from './TeamCloudAccount';
+import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
+import type { AccountTarget, AccountPage } from './AccountEntry';
+import { AccountDirectory, accountTeams, type AccountTeam } from './AccountDirectory';
+import { AccountTeamAdmin } from './AccountTeamAdmin';
+import { AccountSecurity } from './AccountSecurity';
+import { teamAccountText } from './team-account-language';
+import { PersonalEditor, PersonalInvite, PersonalLogin, ProfileFace } from './AccountProfile';
+import { DevicePairing } from './DevicePairing';
+import { SharePlan } from './SharePlan';
+import './account-hub.css';
+
+type Page = AccountPage | 'manage' | 'edit' | 'publish' | 'logout' | 'confirmLocal' | 'host' | 'transfer' | 'security';
+type Props = {
+  target: AccountTarget; personal: PersonalAccount | null; replace: (value: PersonalAccount | null) => void;
+  reload: () => Promise<PersonalAccount | null>; projects: Project[]; activeId: string | null;
+  connections: SavedTeamConnection[]; teamProjects: SharedProjectTarget[]; close: () => void; refresh: () => void;
+  onTransferred?: (target: SharedProjectTarget) => void;
+  beforeTransfer: () => boolean; onSignedOut: (workspaceIds: string[]) => void;
+  onCreateLocal: (next: AccountTarget) => void; onOpenLocal: (id: string, workspaceId: string, board?: boolean, manager?: boolean) => void;
+  onConnected: (workspaceId: string) => void; onOpen: (project: SharedProjectTarget, manage: boolean, manager?: boolean) => void;
+};
+
+export function AccountHub({ target, personal, replace, reload, projects, activeId, connections, teamProjects, close,
+  refresh, beforeTransfer, onSignedOut, onTransferred, onCreateLocal, onOpenLocal, onConnected, onOpen }: Props) {
+  const language = useUiLanguage();
+  const t = accountText(language);
+  const a = teamAccessText[language];
+  const modal = useRef<HTMLDialogElement>(null);
+  const [page, setPage] = useState<Page>(target.page);
+  const [projectId, setProjectId] = useState(target.projectId ?? '');
+  const [code, setCode] = useState(target.code ?? '');
+  const [connectingDevice, setConnectingDevice] = useState(false);
+  const [selected, setSelected] = useState<AccountTeam | null>(null);
+  const [host, setHost] = useState('');
+  const [local, setLocal] = useState<Awaited<ReturnType<StudioAPI['localTeamDirectory']>>>([]);
+  const [loading, setLoading] = useState(true);
+  const [loginMode, setLoginMode] = useState<'unknown' | 'legacy' | 'personal'>('unknown');
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const origin = useCloudOrigin(true);
+  const teams = accountTeams(local, personal, connections, teamProjects, origin);
+  const owners = teams.filter(team => team.role === 'owner' && team.source !== 'remote' &&
+    (!connectingDevice || team.source === 'local'));
+  const person = personal?.account;
+  const previousPerson = useRef(person?.id);
+  const project = projects.find(p => p.id === projectId);
+  const available = projects.filter(p => !local.some(team => team.projects.some(localProject => localProject.id === p.id)));
+  const [attempt, setAttempt] = useState(0);
+  const go = useCallback((next: Page) => {
+    setError(''); setNotice('');
+    setPage(next);
+    if (next === 'teams') {
+      setConnectingDevice(false); setCode(''); setHost(''); setProjectId(''); setSelected(null);
+    }
+  }, []);
+  useLayoutEffect(() => {
+    const previous = previousPerson.current;
+    previousPerson.current = person?.id;
+    if (previous && previous !== person?.id &&
+        (selected?.source === 'personal' || page === 'security' || page === 'logout')) go('teams');
+  }, [person?.id, selected, page, go]);
+  const onCode = (value: string) => { setCode(value); go(person ? 'join' : 'login'); };
+  const errorMessage = (reason: unknown) => {
+    if (String(reason).includes('CLOUD_NAME')) return t('exists');
+    if (/CLOUD_CONFLICT|CLOUD_EXPIRED/.test(String(reason))) return t('changed');
+    return cloudAccountError(reason, page === 'login', false, language);
+  };
+  useEffect(() => {
+    const el = modal.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  useEffect(() => {
+    if (modal.current) modal.current.scrollTop = 0;
+  }, [page]);
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setError('');
+    const localOnly = !attempt && (target.page === 'localTeam' || target.page === 'devices');
+    void Promise.allSettled([window.studio.localTeamDirectory?.() ?? Promise.resolve([]),
+      localOnly ? Promise.resolve(null) : reload()]).then(([localResult, account]) => {
+      if (!live) return;
+      if (localResult.status === 'fulfilled') setLocal(localResult.value);
+      if (account.status === 'fulfilled') {
+        if (account.value && (target.page === 'login' || target.page === 'register')) go('teams');
+        if (!account.value && target.code) go('login');
+      }
+      if (account.status === 'rejected' || localResult.status === 'rejected') setError(a.offline);
+      setLoading(false);
+    });
+    return () => { live = false; };
+  }, [attempt, reload, a, go, target.code, target.page]);
+
+  useEffect(() => {
+    if (loading || (page !== 'login' && page !== 'register') || loginMode !== 'unknown') return;
+    let live = true;
+    void (window.studio.personalAccountSupported?.() ?? Promise.resolve(false)).then(ok => {
+      if (live) setLoginMode(ok ? 'personal' : 'legacy');
+    }).catch(reason => {
+      if (live) setError(String(reason).includes('CLOUD_VERSION') ? a.versionMismatch : a.offline);
+    });
+    return () => { live = false; };
+  }, [page, loginMode, a, loading, attempt]);
+
+  async function run(work: () => Promise<void>): Promise<boolean> {
+    if (inFlight.current || busy) return false;
+    inFlight.current = true;
+    setBusy(true); setError(''); setNotice('');
+    try { await work(); return true; }
+    catch (e) { setError(errorMessage(e)); return false; }
+    finally { inFlight.current = false; setBusy(false); }
+  }
+
+  function submit(action: AccountAction) {
+    if (action.action === 'logout' && !beforeTransfer()) return Promise.resolve(false);
+    return run(async () => {
+      const result = await window.studio.personalAccount(action);
+      replace(result);
+      if (action.action === 'logout') {
+        onSignedOut(connections.filter(c => c.personal).map(c => c.workspaceId));
+        close(); return;
+      }
+      if ((action.action === 'login' || action.action === 'register') && code) go('join');
+      else if ((action.action === 'login' || action.action === 'register') && projectId) go('share');
+      else {
+        go('teams');
+        if (action.action === 'share') setNotice(t('published'));
+        if (action.action === 'accept') setNotice(a.joined);
+      }
+    });
+  }
+
+  async function connect(team: AccountTeam) {
+    if (team.source !== 'personal') return;
+    if (!person) throw new Error('CLOUD_EXPIRED');
+    try {
+      await window.studio.openMembership({ accountId: person.id, workspaceId: team.workspaceId, expectedMemberId: team.memberId });
+    } catch (reason) {
+      // Keep using the exact current session when a running agent prevents exchanging its token.
+      if (String(reason).includes('CLOUD_ACTIVE') && connections.some(c => c.personal && c.memberId === team.memberId &&
+          c.workspaceId === team.workspaceId && c.coordinatorUrl === origin + '/cloud')) return;
+      throw reason;
+    }
+    refresh();
+  }
+
+  function updateDirectory(team: AccountTeam) {
+    refresh();
+    void window.studio.teamWorkspace(team.workspaceId).then(state => {
+      if (state.member.id !== team.memberId || state.member.workspaceId !== team.workspaceId ||
+          state.member.revokedAt || state.member.role !== 'owner') throw Error('CLOUD_CONFLICT');
+      setSelected(old => old?.workspaceId === team.workspaceId && old.memberId === team.memberId
+        ? { ...old, projects: state.projects.filter(p => !p.archived).map(({ id, name }) => ({ id, name })) } : old);
+    }).catch(() => { setSelected(null); go('teams'); setError(t('changed')); });
+    if (team.source === 'personal') void reload().catch(() => setError(a.offline));
+  }
+
+  function open(team: AccountTeam, id?: string, area?: 'members' | 'manager') {
+    void run(async () => {
+      const selectedId = id ?? team.projects[0]?.id;
+      if (!selectedId) throw new Error('CLOUD_CONFLICT');
+      if (team.source === 'local') {
+        const link = await window.studio.teamProjectLink(selectedId);
+        if (link?.workspaceId !== team.workspaceId) throw new Error('CLOUD_CONFLICT');
+        if (!id) { setSelected(team); go('manage'); return; }
+        onOpenLocal(selectedId, team.workspaceId, !area, area === 'manager'); return;
+      }
+      await connect(team);
+      const state = await window.studio.teamWorkspace(team.workspaceId);
+      const active = state.projects.find(p => p.id === selectedId && !p.archived);
+      if (((!id || area) && state.member.role !== 'owner') || state.member.id !== team.memberId || state.member.workspaceId !== team.workspaceId || state.member.revokedAt || !active)
+        throw new Error('CLOUD_CONFLICT');
+      if (!id) {
+        setSelected({ ...team, projects: state.projects.filter(p => !p.archived).map(({ id, name }) => ({ id, name })) });
+        go('manage'); return;
+      }
+      onOpen({ workspaceId: team.workspaceId, projectId: active.id, expectedMemberId: team.memberId,
+        workspaceName: state.workspaceName, projectName: active.name }, !!area, area === 'manager');
+    });
+  }
+
+  function choose(team: AccountTeam) {
+    if (team.source === 'local') { setSelected(team); go('confirmLocal'); return; }
+    if (beforeTransfer()) void run(async () => { await connect(team); setSelected(team); go('transfer'); });
+  }
+
+  function linked(workspaceId: string) {
+    if (!project) return;
+    if (connectingDevice) {
+      setHost(workspaceId); refresh(); go('host');
+      void window.studio.localTeamDirectory().then(setLocal).catch(() => setError(a.offline));
+    }
+    else onOpenLocal(project.id, workspaceId);
+  }
+
+  function back() {
+    if (connectingDevice && (page === 'share' || page === 'host')) {
+      setConnectingDevice(false); setSelected(null); setHost(''); go('devices'); return;
+    }
+    if (page === 'confirmLocal' || page === 'transfer' || (page === 'localTeam' && project)) {
+      setSelected(null); go('share'); return;
+    }
+    go('teams');
+    setAttempt(v => v + 1);
+  }
+
+  const title = page === 'teams' ? t('profileTeams') : page === 'publish' ? t('publish') :
+    page === 'host' ? t('devices') : page === 'confirmLocal' || page === 'transfer' ? t('share') :
+    page === 'security' ? teamAccountText[language].security : t(page);
+
+  function content() {
+    if (loading) return <p role="status">{t('checking')}</p>;
+    if (page === 'login' || page === 'register') {
+      if (loginMode === 'unknown') return error ? null : <p role="status">{t('checking')}</p>;
+      if (loginMode === 'legacy') return <>
+        <p>{t('legacy')}</p>
+        <TeamWorkspaceSettings mode="start" joinOnly startLogin={page === 'login'} onBusyChange={setBusy}
+          onConnectionChange={onConnected} onSignedOut={refresh} />
+      </>;
+      return <PersonalLogin key={page} busy={busy} submit={submit} register={page === 'register'}
+        change={() => go(page === 'login' ? 'register' : 'login')} />;
+    }
+    if (page === 'manage' && selected) return <AccountTeamAdmin team={selected} busy={setBusy}
+      onChanged={() => updateDirectory(selected)} open={(id, area) => open(selected, id, area)}
+      add={() => { setProjectId(''); go('share'); }} />;
+    if (page === 'security') return person
+      ? <AccountSecurity accountId={person.id} busy={setBusy} />
+      : <p role="alert">{teamAccountText[language].sessionExpired}</p>;
+    if (page === 'edit' && person) return <PersonalEditor key={person.id + '/' + person.revision} profile={person} submit={submit} busy={busy} />;
+    if (page === 'logout' && person) return <div className="account-form"><p>{t('confirmLogout')}</p>
+      <button type="button" className="primary-button" onClick={() => void submit({ action: 'logout', accountId: person.id })}>{t('logout')}</button></div>;
+    if (page === 'publish' && person && selected) return <div className="account-form">
+      <div className="account-line"><ProfileFace name={person.displayName} photo={person.picture} />
+        <strong>{person.displayName}</strong> → <bdi>{selected.label ?? selected.workspaceName}</bdi></div>
+      <p>{t('confirmPublish')}</p>
+      <button type="button" className="primary-button" onClick={() => void submit({ action: 'share', accountId: person.id,
+        workspaceId: selected.workspaceId, expectedRevision: person.revision })}>{t('publish')}</button>
+    </div>;
+    if (page === 'join') return person && code ?
+      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} busy={busy} submit={submit} back={() => { setCode(''); setError(''); }} /> :
+      <TeamWorkspaceSettings mode="start" joinOnly onAccountCode={onCode} onBusyChange={setBusy}
+        onConnectionChange={onConnected} onSignedOut={refresh} />;
+    if (page === 'devices') return <DevicePairing projects={projects} activeId={activeId} busy={setBusy}
+      resumeHosting={target.resumeHosting}
+      join={() => go('join')} add={() => onCreateLocal({ page: 'devices', resumeHosting: true })} local={id => { setProjectId(id); setConnectingDevice(true); go('share'); }} />;
+    if (page === 'host' && project && host) return <>
+      <h3>{project.name}</h3><TeamWorkspaceSettings mode="invite" projectId={project.id} projectName={project.name} workspaceId={host}
+        deviceOnly onBusyChange={setBusy} /></>;
+    if (page === 'localTeam' && project) return <TeamWorkspaceSettings projectId={project.id} projectName={project.name}
+      mode="start" createOnly onBusyChange={setBusy} onConnectionChange={linked} />;
+    if (page === 'confirmLocal' && selected && project) return <div className="account-form">
+      <strong>{project.name} → {selected.label ?? selected.workspaceName}</strong><p>{a.attachHelp}</p><p>{t('awake')}</p>
+      <button className="primary-button" type="button" onClick={() => void run(async () => {
+        await window.studio.addProjectToTeamWorkspace({ projectId: project.id, workspaceId: selected.workspaceId });
+        linked(selected.workspaceId);
+      })}>{a.confirmAdd}</button>
+    </div>;
+    if (page === 'transfer' && selected && project) return <SharePlan team={selected} project={project}
+      busy={setBusy} onOpen={target => onTransferred ? onTransferred(target) : onOpen(target, false)} />;
+    if (page === 'share') return !project ? <div className="account-form">
+      <h3>{t('choose')}{selected ? ' · ' + (selected.label ?? selected.workspaceName) : ''}</h3>
+      {available.map(p => <button key={p.id} type="button" className="account-project"
+        onClick={() => { setProjectId(p.id); if (selected) choose(selected); }}>
+        <Folder size={17} />{p.name}<ChevronRight size={16} /></button>)}
+      <button className="text-button" type="button" onClick={() => onCreateLocal({ page: 'share', preferredTeamId: selected?.workspaceId })}><Plus size={16} />{a.addProject}</button>
+    </div> : <div className="account-form">
+      <h3>{project.name}</h3><p>{connectingDevice ? t('awake') : t('privacy')}</p>
+      {[...owners].sort((a,b) => Number(b.workspaceId === target.preferredTeamId) - Number(a.workspaceId === target.preferredTeamId))
+        .map(team => <button className="account-project" type="button" key={team.workspaceId} data-workspace-id={team.workspaceId} onClick={() => choose(team)}>
+        {team.source === 'local' ? <Laptop size={18} /> : <Cloud size={18} />}
+        <span className="account-primary"><strong>{team.label ?? team.workspaceName}</strong>
+          <small>{team.source === 'local' ? t('onDevice') : 'Cloud'} · {t('owner')}</small></span><ChevronRight size={16} /></button>)}
+      {!person && !connectingDevice && !owners.some(team => team.source === 'cloud') &&
+        <button type="button" className="secondary-button" onClick={() => go('login')}><Cloud size={16} />{t('login')}</button>}
+      <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>
+    </div>;
+    return <AccountDirectory personal={personal} teams={teams} go={go} open={open}
+      add={team => { setSelected(team); setProjectId(''); go('share'); }}
+      publish={team => { setSelected(team); go('publish'); }} signedOut={() => { refresh(); close(); }} />;
+  }
+
+  return <dialog className="account-hub" aria-labelledby="account-heading" ref={modal}
+    onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
+    <header>
+      {page !== 'teams' && <button className="icon-button" disabled={busy} type="button" onClick={back} aria-label={t('back')}><ArrowLeft size={18} /></button>}
+      <h2 id="account-heading">{title}</h2>
+      {page === 'teams' && <button className="icon-button" disabled={busy || loading} type="button" aria-label={a.refresh}
+        onClick={() => { refresh(); setAttempt(v => v + 1); }}><RefreshCw size={16} /></button>}
+      <button className="icon-button" disabled={busy} type="button" onClick={close} aria-label={a.close}><X size={19} /></button>
+    </header>
+    {error && <div className="account-line"><p className="inline-error" role="alert">{error}</p>
+      <button type="button" className="text-button" disabled={busy} onClick={() => setAttempt(v => v + 1)}>{a.refresh}</button></div>}
+    {notice && <p className="inline-note" role="status">{notice}</p>}
+    <fieldset disabled={busy} aria-busy={busy}>{content()}</fieldset>
+  </dialog>;
+}

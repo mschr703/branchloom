@@ -1,5 +1,7 @@
 import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './SketchTextEditor';
 import { WhiteboardTools } from './WhiteboardTools';
+import { WhiteboardFreeLineLayer } from './WhiteboardFreeLineLayer';
+import { LocalAttachmentLabel, sharedBoxGeometry, sharedGeometry, sharedGeometryTypes, TeamWhiteboardChecklist } from './TeamWhiteboardProjection';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Connection, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
 import { Focus, RefreshCw, Trash2 } from 'lucide-react';
@@ -78,11 +80,15 @@ function ConfirmRemoval({ label, disabled, onRemove }: { label: string; disabled
   </div>;
 }
 
-function SharedBox({ data }: NodeProps<Node<{ label: string; description: string; shape: WhiteboardNodeShape; editor?: ReactNode }>>) {
-  return <><Handle type="target" position={Position.Left} /><div className="team-wb-box-content">{data.editor ?? <strong>{data.label}</strong>}
-    {data.description ? <small>{data.description}</small> : null}</div><Handle type="source" position={Position.Right} /></>;
+function SharedBox({ data }: NodeProps<Node<{ label: string; description: string; shape: WhiteboardNodeShape; editor?: ReactNode;
+  checklist?: TeamWhiteboardNode['checklistItems']; checklistError?: boolean; localAttachment?: boolean }>>) {
+  return <><Handle type="target" position={Position.Left} /><div className="team-wb-box-content">
+    {data.editor ?? <strong>{data.localAttachment ? <LocalAttachmentLabel /> : data.label}</strong>}
+    {data.description ? <small>{data.description}</small> : null}
+    {data.checklist && <TeamWhiteboardChecklist compact items={data.checklist} error={data.checklistError} />}
+  </div><Handle type="source" position={Position.Right} /></>;
 }
-const nodeTypes = { sharedBox: SharedBox };
+const nodeTypes = { sharedBox: SharedBox, ...sharedGeometryTypes };
 
 function nodeFields(node: TeamWhiteboardNode): NodeFields {
   return { title: node.title, description: node.description, x: node.x, y: node.y, shape: node.shape };
@@ -254,8 +260,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         const cardId = node.reference?.kind === 'card' ? node.reference.cardId : null;
         return { id: node.id, position: localDraft ? { x: localDraft.x, y: localDraft.y } : { x: node.x, y: node.y },
         type: 'sharedBox', data: { label: cardId ? boardRef.current?.cards.find((card) => card.id === cardId)?.title ?? node.title : node.title,
-          description: node.description, shape: node.shape },
-        className: `team-wb-node shape-${node.shape} state-${node.planState}`, draggable: canEdit && node.planState === 'draft',
+          description: node.description, shape: node.shape, localAttachment: node.localAttachment,
+          checklist: node.contentKind === 'checklist' ? node.checklistItems ?? [] : undefined, checklistError: node.checklistError },
+        ...sharedBoxGeometry(node), draggable: canEdit && node.planState === 'draft' && !node.localAttachment,
+        ...(node.localAttachment && { connectable: false }),
         selectable: true, selected: selectedNow.includes(node.id),
       }; }));
     } catch (reason) {
@@ -404,9 +412,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const remoteForSelected = peers.filter((member) => member.nodeIds.has(selectedId));
   const colorMembers = projectMembers === undefined ? fallbackMembers : projectMembers;
   const writable = canEdit && !stale;
-  const selectedEditable = writable && selected?.planState === 'draft';
+  const selectedEditable = writable && selected?.planState === 'draft' && !selected.localAttachment;
   promotionContextRef.current = `${selectedId}:${selected?.revision ?? ''}:${selectedTargetColumnId}:${selectedExistingCardId ?? ''}`;
-  const canPromote = Boolean(canAcceptPlan && selected?.planState === 'draft' && !selected.reference &&
+  const canPromote = Boolean(canAcceptPlan && selected?.planState === 'draft' && !selected.reference && !selected.localAttachment &&
     (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length && !stale);
   const ownRequests = canProposePlan && !canAcceptPlan && !stale && snapshot?.projectId === projectId ? planRequests : null;
   const existingRequest = ownRequests?.find(request =>
@@ -417,7 +425,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     (existingRequest ? existingRequest.id === request.id : request.status !== 'pending') &&
     matchesSubmission(request, memberId, notice.mutationId, notice.preview));
   const canRequestPlan = Boolean(ownRequests && !existingRequest && feedback?.status !== 'approved' &&
-    selected?.planState === 'draft' && !selected.reference && (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length);
+    selected?.planState === 'draft' && !selected.reference && !selected.localAttachment && (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length);
   const edgeAppearanceDirty = Boolean(selectedEdge && (edgeAppearance.label !== selectedEdge.label ||
     edgeAppearance.lineStyle !== selectedEdge.lineStyle || edgeAppearance.endMarker !== selectedEdge.endMarker));
   const dirtyDraft = Boolean(draft && selected && (draft.title !== draft.base.title || draft.description !== draft.base.description ||
@@ -459,7 +467,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onChange={(fields) => setDraft((current) => current?.id === node.id ? { ...current, ...fields } : current)}
           onFinish={() => setEditing('')} /> } });
   }, [selectedEditable, linkedCardId, draft, selectedId, editing, highlightedNodes, pending, busy, focusEditor]);
-  const canvasNodes = useMemo<Node[]>(() => newShape ? [...highlightedNodes, { id: draftNodeId, type: 'sharedBox', measured, position: moving ?? newPosition,
+  const boxes = useMemo<Node[]>(() => newShape ? [...highlightedNodes, { id: draftNodeId, type: 'sharedBox', measured, position: moving ?? newPosition,
     className: `team-wb-node team-wb-new-draft shape-${newShape}`, selectable: false, draggable: writable,
     data: { label: newTitle, description: '', shape: newShape, editor: newShape === 'note' || newShape === 'text'
       ? <textarea ref={focusEditor} className="team-wb-inline-input nodrag nopan" aria-label={`${shapes.find((item) => item.id === newShape)?.label} schreiben`}
@@ -472,6 +480,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
           onChange={(event) => setNewTitle(event.currentTarget.value)} /> } }] : editableNodes,
     [highlightedNodes, editableNodes, focusEditor, measured, moving, newShape, newPosition, newTitle, newDescription, writable]);
+  const geometry = useMemo(() => snapshot ? sharedGeometry(snapshot) : [], [snapshot]);
+  const canvasNodes = useMemo(() => geometry.length ? [...geometry, ...boxes] : boxes, [geometry, boxes]);
 
   useEffect(() => {
     if (!newShape || !newTitle.trim() || !writable || busy || pending) return;
@@ -752,14 +762,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             if (event.target instanceof HTMLElement && (event.target.tagName === 'STRONG' || event.detail === 2)) setEditing(source.id);
           }}
           onNodeDragStop={(_event, node) => { if (node.id === draftNodeId) { setNewPosition({ x: node.position.x, y: node.position.y }); return; }
-            const source = snapshot.nodes.find((item) => item.id === node.id); if (!source || !writable || pending || busy || source.planState !== 'draft' || !mayLeave()) return;
+            const source = snapshot.nodes.find((item) => item.id === node.id); if (!source || source.localAttachment || !writable || pending || busy || source.planState !== 'draft' || !mayLeave()) return;
             setSelectedId(source.id); setSelectedEdgeId(''); setDraft((current) => ({
               ...(current?.id === source.id ? current : nodeDraft(source)), x: node.position.x, y: node.position.y,
             })); }}
           onEdgeClick={(_event, edge) => { if (!mayLeave()) return; const source = snapshot.edges.find((item) => item.id === edge.id); if (!source) return;
             setSelectedEdgeId(edge.id); setSelectedId(''); setSelectedIds([]); setDraft(null); setNewShape(null); setToolPaletteOpen(false);
             setEdgeAppearance({ label: source.label, lineStyle: source.lineStyle, endMarker: source.endMarker }); }}
-          onSelectionChange={({ nodes: chosen }) => { const ids = chosen.map((node) => node.id).sort();
+          onSelectionChange={({ nodes: chosen }) => { const ids = chosen.filter(node => node.type !== 'sharedSection' && node.type !== 'lineBounds').map((node) => node.id).sort();
             if (unsaved && selectedIds.join('\0') !== ids.join('\0')) return;
             setSelectedIds((current) => current.join('\0') === ids.join('\0') ? current : ids); }}
           onConnect={(connection: Connection) => { if (writable && mayLeave() && connection.source && connection.target && connection.source !== connection.target) {
@@ -769,7 +779,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           selectionOnDrag selectionMode={SelectionMode.Partial} panOnDrag={[1, 2]}
           fitView fitViewOptions={openNodeId && selectedId === openNodeId
             ? { nodes: [{ id: openNodeId }], padding: 0.25, maxZoom: 1.15 } : { maxZoom: 1 }}
-          minZoom={0.1} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} /><Controls showInteractive={false} /></ReactFlow>
+          minZoom={0.1} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} />
+          {snapshot.lines?.length ? <WhiteboardFreeLineLayer lines={snapshot.lines} /> : null}
+          <Controls showInteractive={false} /></ReactFlow>
           : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
         {peers.length > 0 && <div className="team-wb-presence" role="group" aria-label="Andere Mitglieder am Whiteboard">
           {peers.map(({ memberId, displayName, nodeIds }) => {
@@ -804,8 +816,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             workspaceId={workspaceId} projectId={projectId} snapshot={snapshot} board={board} selectedIds={selectedIds}
             canPropose={canProposePlan} canAccept={canAcceptPlan} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
             onPendingChange={setBundlePending} onApplied={refresh} />
+          : selected?.localAttachment ? <h4><LocalAttachmentLabel /></h4>
           : selected && draft ? <form onSubmit={(event) => { event.preventDefault(); if (!selectedEditable) return; void submit(nodeDraftOperation(draft)); }}>
             <h4>{selected.reference?.kind === 'card' ? 'Verknüpfte Aufgabe' : 'Box bearbeiten'} <small>{selected.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4>
+            {selected.contentKind === 'checklist' && <TeamWhiteboardChecklist items={selected.checklistItems} error={selected.checklistError} />}
             {remoteForSelected.length ? <p className="team-wb-editing">Auch ausgewählt von {remoteForSelected.map((member) => member.displayName).join(', ')}</p> : null}
             <label>Titel<input value={linkedCardId ? board?.cards.find((card) => card.id === linkedCardId)?.title ?? selected.title : draft.title}
               disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={120} onChange={(event) => { const title = event.currentTarget.value;

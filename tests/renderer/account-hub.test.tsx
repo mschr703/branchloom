@@ -1,0 +1,381 @@
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import type { AccountInvitation, Membership, PersonalAccount } from '../../src/shared/personal-account';
+import { AccountHub } from '../../src/renderer/components/AccountHub';
+import { accountText } from '../../src/renderer/components/account-language';
+import { teamAccessText } from '../../src/renderer/components/team-access-language';
+import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+
+type Props = ComponentProps<typeof AccountHub>;
+const t = accountText('de'), a = teamAccessText.de;
+const mine: Membership = { workspaceId: 'ws-north', workspaceName: 'North Studio', memberId: 'owner-north',
+  displayName: 'Alex North', role: 'owner', projects: [{ id: 'release', name: 'Spring release' }] };
+const other: Membership = { workspaceId: 'ws-west', workspaceName: 'West Studio', memberId: 'viewer-west',
+  displayName: 'Alex West', role: 'viewer', projects: [{ id: 'editor', name: 'Editor' }] };
+const signedIn: PersonalAccount = {
+  account: { id: 'alex-id', username: 'alex_1', displayName: 'Alex Doe', picture: null, revision: 3 },
+  teams: [mine, other],
+};
+const portrait = { ...signedIn, account: { ...signedIn.account, picture: 'A'.repeat(96 * 96 * 4) } };
+const local = { id: 'private', name: 'Private project', path: '/private', createdAt: '2026-01-01' };
+const code = 'FAKE-CODE-FOR-TESTS';
+const invite: AccountInvitation = {
+  workspaceId: 'ws-new', workspaceName: 'New Studio', projectName: 'New editor', previewId: 'preview-1',
+  expiresAt: new Date(Date.now() + 600_000).toISOString(), role: 'viewer',
+};
+const password = 'Synthetic phrase 100';
+const workspace = { workspaceName: 'Updated West', projects: [{ id: 'editor', name: 'Updated editor' }],
+  member: { id: other.memberId, workspaceId: other.workspaceId, role: other.role, revokedAt: null } };
+
+function setup(target: Props['target'] = { page: 'teams' }, initial: PersonalAccount | null = signedIn,
+  language: LanguagePreference = 'de') {
+  const api = {
+    localTeamDirectory: vi.fn().mockResolvedValue([]), transferredProjects: vi.fn().mockResolvedValue([]),
+    cloudAccountOrigin: vi.fn().mockResolvedValue('https://account.example'), personalAccountSupported: vi.fn().mockResolvedValue(true),
+    personalAccount: vi.fn().mockResolvedValue(signedIn), inspectAccountInvitation: vi.fn().mockResolvedValue(invite),
+    openMembership: vi.fn().mockResolvedValue(undefined), teamWorkspace: vi.fn().mockResolvedValue(workspace),
+    teamProjectLink: vi.fn(), addProjectToTeamWorkspace: vi.fn(), previewTeamTransfer: vi.fn(), confirmTeamTransfer: vi.fn(),
+  };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', api);
+  const prototype = HTMLDialogElement.prototype;
+  const previous = Object.getOwnPropertyDescriptors(prototype);
+  prototype.showModal = function () { this.open = true; };
+  prototype.close = function () { this.open = false; };
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const host = document.createElement('div'), root = createRoot(host);
+  document.body.append(host);
+  const actions = {
+    reload: vi.fn(async () => personal), close: vi.fn(), refresh: vi.fn(), onOpen: vi.fn(), onOpenLocal: vi.fn(),
+    onCreateLocal: vi.fn(), onConnected: vi.fn(), onSignedOut: vi.fn(), beforeTransfer: vi.fn(() => true),
+    replace: vi.fn((next: PersonalAccount | null) => { personal = next; draw(); }),
+  };
+  let personal = initial;
+  const connections: Props['connections'] = [];
+  function draw() {
+    root.render(<UiLanguageContext.Provider value={language}>
+      <AccountHub target={target} personal={personal} {...actions} connections={connections}
+        teamProjects={[]} projects={[local]} activeId={local.id} />
+    </UiLanguageContext.Provider>);
+  }
+  const render = (next = personal) => act(async () => { personal = next; draw(); });
+  const button = (label: string, scope: ParentNode = host) => [...scope.querySelectorAll('button')]
+    .find(el => (el.getAttribute('aria-label') ?? el.textContent?.trim()) === label)!;
+  const click = (element: HTMLElement | string, scope?: ParentNode) => act(async () => {
+    const target = typeof element === 'string' ? button(element, scope) : element;
+    expect(target, String(element)).toBeTruthy();
+    expect(target.matches(':disabled')).toBe(false);
+    target.click();
+  });
+  const field = (name: string) => host.querySelector<HTMLInputElement>('input[name="' + name + '"]')!;
+  const cancel = () => act(async () => {
+    const event = new Event('cancel', { cancelable: true });
+    host.querySelector('dialog')!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+  onTestFinished(async () => {
+    await act(async () => root.unmount()); host.remove(); canvas.mockRestore(); vi.unstubAllGlobals();
+    for (const name of ['showModal', 'close'] as const) {
+      if (previous[name]) Object.defineProperty(prototype, name, previous[name]);
+      else Reflect.deleteProperty(prototype, name);
+    }
+  });
+  return { api, host, render, click, field, cancel, actions, button, connections };
+}
+
+it('does not present a legacy login for an unknown account service version', async () => {
+  const { host, render, api } = setup({ page: 'login' }, null);
+  api.personalAccountSupported.mockRejectedValueOnce(new Error('CLOUD_VERSION'));
+  await render();
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(a.versionMismatch);
+  expect(host.querySelector('input[type="password"]')).toBeNull();
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+async function enter(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it.each(LANGUAGE_OPTIONS)('distinguishes owned teams and other memberships without opening a session in $value', async ({ value }) => {
+  const { host, render, api, button } = setup({ page: 'teams' }, signedIn, value);
+  const labels = accountText(value);
+  await render();
+  expect(host.querySelector('dialog')!.open).toBe(true);
+  expect(host.querySelector('h2')!.textContent).toBe(labels('profileTeams'));
+  expect(host.textContent).toContain('@alex_1');
+  expect(button(labels('login'))).toBeUndefined();
+  const owned = button('Spring release').closest('section')!;
+  const joined = button('Editor').closest('section')!;
+  expect(owned.querySelector('h3')!.textContent).toBe(labels('teams'));
+  expect(joined.querySelector('h3')!.textContent).toBe(labels('other'));
+  expect(joined.textContent).toContain(teamAccessText[value].viewer);
+  expect(button(labels('add'), joined)).toBeUndefined();
+  expect(api.openMembership).not.toHaveBeenCalled();
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+it('signs in after a failed attempt without echoing credentials or retaining the password', async () => {
+  const { host, api, actions, field, render, click } = setup({ page: 'teams' }, null);
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_INVALID ' + password));
+  await render();
+  await click(t('login'));
+  expect(host.textContent).toContain('https://account.example');
+  const secret = field('password');
+  field('username').value = 'alex_1';
+  secret.value = password;
+  await click(a.login);
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(a.loginFailed);
+  expect(host.textContent).not.toContain(password);
+  expect(secret.value).toBe('');
+  expect(actions.replace).not.toHaveBeenCalled();
+  secret.value = password;
+  await click(a.login);
+  expect(api.personalAccount).toHaveBeenLastCalledWith({ action: 'login', username: 'alex_1', password });
+  expect(secret.value).toBe('');
+  expect(actions.replace).toHaveBeenCalledExactlyOnceWith(signedIn);
+  expect(host.textContent).toContain('@alex_1');
+  expect(api.openMembership).not.toHaveBeenCalled();
+});
+
+it('registers a personal profile without a team code only after checking password confirmation and name', async () => {
+  const { host, api, field, render, click } = setup({ page: 'login' }, null);
+  await render();
+  await click(t('register'));
+  field('username').value = 'alex_1';
+  field('password').value = password;
+  field('confirmPassword').value = password + '!';
+  await click(t('register'));
+  expect(host.textContent).toContain(a.mismatch);
+  field('confirmPassword').value = password;
+  field('displayName').value = '   ';
+  await click(t('register'));
+  expect(api.personalAccount).not.toHaveBeenCalled();
+  field('displayName').value = ' Alex Doe ';
+  await click(t('register'));
+  expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith({
+    action: 'register', username: 'alex_1', displayName: 'Alex Doe', password,
+  });
+  expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('@alex_1');
+});
+
+it('returns from sign-in to the pending role preview without joining or showing the invite code', async () => {
+  const { host, api, field, render, click, cancel, actions } = setup({ page: 'join', code }, null);
+  await render();
+  expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+  field('username').value = 'alex_1';
+  field('password').value = password;
+  await click(a.login);
+  expect(api.inspectAccountInvitation).toHaveBeenCalledExactlyOnceWith('alex-id', code);
+  expect(host.textContent).toContain(invite.workspaceName);
+  expect(host.textContent).toContain(a.viewerHint);
+  expect(host.textContent).not.toContain(code);
+  await cancel();
+  expect(actions.close).toHaveBeenCalledOnce();
+  expect(api.personalAccount).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['viewer', a.viewer, false], ['editor', a.member, true], ['developer', a.developer, false],
+  ['admin', a.admin, true], ['owner', a.owner, false],
+] as const)('shows the %s invitation and shares a photo only by explicit opt-in', async (role, label, sharePicture) => {
+  const { api, render, host, click } = setup({ page: 'join', code }, portrait);
+  api.inspectAccountInvitation.mockResolvedValueOnce({ ...invite, role });
+  await render();
+  const summary = host.querySelector('.team-code-summary')!;
+  expect(summary.textContent).toContain(invite.workspaceName);
+  expect(summary.textContent).toContain(invite.projectName);
+  expect(summary.textContent).toContain(label);
+  expect(summary.querySelector('time')!.dateTime).toBe(invite.expiresAt);
+  const consent = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(consent.checked).toBe(false);
+  if (sharePicture) await click(consent);
+  await enter(host.querySelector('form label input')!, '  Alex New  ');
+  expect(api.personalAccount).not.toHaveBeenCalled();
+  await click(role === 'owner' ? a.activate : t('join'));
+  expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith({
+    action: 'accept', accountId: 'alex-id', previewId: invite.previewId, displayName: 'Alex New', sharePicture,
+  });
+  expect(host.textContent).toContain(a.joined);
+});
+
+it('rechecks a failed invitation and asks again before sharing a photo with the new preview', async () => {
+  const { api, render, click, host } = setup({ page: 'join', code }, portrait);
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_CONFLICT'));
+  await render();
+  await click(host.querySelector('input[type="checkbox"]')!);
+  api.inspectAccountInvitation.mockResolvedValueOnce({ ...invite, role: 'editor', previewId: 'refreshed' });
+  await click(t('join'));
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(t('changed'));
+  expect(host.textContent).toContain(a.agentApproval);
+  expect(api.inspectAccountInvitation).toHaveBeenCalledTimes(2);
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+  await click(t('join'));
+  expect(api.personalAccount).toHaveBeenLastCalledWith({
+    action: 'accept', accountId: 'alex-id', previewId: 'refreshed', displayName: 'Alex Doe', sharePicture: false,
+  });
+});
+
+it('discards the previous team name and photo consent when the active account changes in a preview', async () => {
+  const { api, render, host, click } = setup({ page: 'join', code }, portrait);
+  await render();
+  await enter(host.querySelector('form label input')!, 'Previous alias');
+  await click(host.querySelector('input[type="checkbox"]')!);
+  api.inspectAccountInvitation.mockResolvedValueOnce({ ...invite, previewId: 'preview-new' });
+  await render({ account: { ...portrait.account, id: 'max-id', displayName: 'Max' }, teams: [] });
+  expect(api.inspectAccountInvitation).toHaveBeenLastCalledWith('max-id', code);
+  expect(host.querySelector<HTMLInputElement>('form label input')!.value).toBe('Max');
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+  await click(t('join'));
+  expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith({
+    action: 'accept', accountId: 'max-id', previewId: 'preview-new', displayName: 'Max', sharePicture: false,
+  });
+});
+
+it('saves a private profile first and publishes it only to the explicitly confirmed team', async () => {
+  const { host, api, render, click, button } = setup();
+  const updated = { ...signedIn, account: { ...signedIn.account, displayName: 'Taylor', revision: 4 } };
+  api.personalAccount.mockResolvedValue(updated);
+  await render();
+  await click(t('edit'));
+  expect(host.textContent).toContain(t('private'));
+  await enter(host.querySelector('form label input')!, 'Taylor');
+  await click(t('save'));
+  expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith({
+    action: 'profile', accountId: 'alex-id', expectedRevision: 3, displayName: 'Taylor', picture: null,
+  });
+  await click(t('publish'), button('Editor').closest('.account-team')!);
+  expect(host.textContent).toContain('Taylor');
+  expect(host.textContent).toContain(other.workspaceName);
+  expect(host.textContent).toContain(t('confirmPublish'));
+  expect(api.personalAccount).toHaveBeenCalledTimes(1);
+  await click(t('publish'));
+  expect(api.personalAccount).toHaveBeenLastCalledWith({
+    action: 'share', accountId: 'alex-id', expectedRevision: 4, workspaceId: other.workspaceId,
+  });
+  expect(host.textContent).toContain(t('published'));
+});
+
+it('replaces an unsaved private profile draft after reloading a newer revision', async () => {
+  const { render, host, click, button, api } = setup();
+  await render();
+  await click(t('edit'));
+  await enter(host.querySelector('form label input')!, 'Outdated draft');
+  await render({ ...signedIn, account: { ...signedIn.account, displayName: 'Updated', revision: 4 } });
+  expect(host.querySelector<HTMLInputElement>('form label input')!.value).toBe('Updated');
+  expect(button(t('save')).disabled).toBe(true);
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+it.each(['account', 'local'] as const)('allows retrying a failed %s directory load without exposing details', async source => {
+  const { host, api, render, click, actions } = setup();
+  const failure = new Error('private failure details');
+  if (source === 'account') actions.reload.mockRejectedValueOnce(failure);
+  else api.localTeamDirectory.mockRejectedValueOnce(failure);
+  await render();
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(a.offline);
+  expect(host.textContent).not.toContain(failure.message);
+  await click(host.querySelector('[role="alert"]')!.parentElement!.querySelector('button')!);
+  expect(actions.reload).toHaveBeenCalledTimes(2);
+  expect(api.localTeamDirectory).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain(other.workspaceName);
+});
+
+it('uses only the freshly authorized member and project names after connecting', async () => {
+  const { api, actions, render, click } = setup();
+  await render();
+  await click('Editor');
+  expect(api.openMembership).toHaveBeenCalledExactlyOnceWith({ accountId: 'alex-id',
+    workspaceId: other.workspaceId, expectedMemberId: other.memberId });
+  expect(api.teamWorkspace).toHaveBeenCalledExactlyOnceWith(other.workspaceId);
+  expect(actions.onOpen).toHaveBeenCalledExactlyOnceWith({ workspaceId: other.workspaceId, expectedMemberId: other.memberId,
+    projectId: 'editor', projectName: 'Updated editor', workspaceName: 'Updated West' }, false, false);
+});
+
+it.each([
+  ['member', { member: { ...workspace.member, id: 'replacement' } }],
+  ['workspace', { member: { ...workspace.member, workspaceId: 'different' } }],
+  ['revocation', { member: { ...workspace.member, revokedAt: '2026-01-01' } }],
+  ['archival', { projects: [{ ...workspace.projects[0], archived: true }] }],
+  ['project', { projects: [] }],
+] as const)('rejects stale access after a change in %s', async (_change, result) => {
+  const { api, actions, render, click, host } = setup();
+  api.teamWorkspace.mockResolvedValueOnce({ ...workspace, ...result });
+  await render();
+  await click('Editor');
+  expect(actions.onOpen).not.toHaveBeenCalled();
+  expect(actions.onOpenLocal).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(t('changed'));
+});
+
+it('cancels a transfer before any remote connection, preview or local link', async () => {
+  const { render, api, click, host, actions, cancel } = setup({ page: 'share', projectId: local.id });
+  actions.beforeTransfer.mockReturnValueOnce(false);
+  await render();
+  expect(host.textContent).not.toContain(other.workspaceName);
+  await click(host.querySelector('[data-workspace-id="ws-north"]')!);
+  expect(actions.beforeTransfer).toHaveBeenCalledOnce();
+  expect(api.openMembership).not.toHaveBeenCalled();
+  expect(api.previewTeamTransfer).not.toHaveBeenCalled();
+  expect(api.addProjectToTeamWorkspace).not.toHaveBeenCalled();
+  await cancel();
+  expect(actions.close).toHaveBeenCalledOnce();
+});
+
+it('lets the user back out after a transfer preview fails without accepting or linking anything', async () => {
+  const { render, api, click, host, actions } = setup({ page: 'share', projectId: local.id });
+  api.previewTeamTransfer.mockRejectedValueOnce(new Error('CLOUD_UPDATE'));
+  await render();
+  await click(host.querySelector('[data-workspace-id="ws-north"]')!);
+  expect(api.openMembership).toHaveBeenCalledExactlyOnceWith({
+    accountId: 'alex-id', workspaceId: mine.workspaceId, expectedMemberId: mine.memberId,
+  });
+  expect(api.previewTeamTransfer).toHaveBeenCalledExactlyOnceWith({
+    projectId: local.id, workspaceId: mine.workspaceId, expectedMemberId: mine.memberId,
+  });
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(t('unsupported'));
+  await click(t('back'));
+  expect(host.textContent).toContain(local.name);
+  expect(host.querySelector('[data-workspace-id="ws-north"]')).toBeTruthy();
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  expect(api.addProjectToTeamWorkspace).not.toHaveBeenCalled();
+  expect(actions.onOpen).not.toHaveBeenCalled();
+});
+
+it('requires confirmation before signing out, blocks cancellation during the request and clears only linked sessions', async () => {
+  const { host, api, actions, render, click, connections, cancel } = setup();
+  const saved = { memberId: mine.memberId, displayName: mine.displayName, role: mine.role, coordinatorUrl: 'https://account.example/cloud' };
+  connections.push({ ...saved, workspaceId: mine.workspaceId, personal: true }, { ...saved, workspaceId: 'legacy' });
+  let finish!: () => void;
+  api.personalAccount.mockReturnValueOnce(new Promise<null>(resolve => { finish = () => resolve(null); }));
+  await render();
+  await click(t('logout'));
+  expect(host.textContent).toContain(t('confirmLogout'));
+  expect(api.personalAccount).not.toHaveBeenCalled();
+  await click(t('logout'));
+  await cancel();
+  expect(actions.close).not.toHaveBeenCalled();
+  await act(async () => finish());
+  expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith({ action: 'logout', accountId: 'alex-id' });
+  expect(actions.replace).toHaveBeenCalledExactlyOnceWith(null);
+  expect(actions.onSignedOut).toHaveBeenCalledExactlyOnceWith([mine.workspaceId]);
+  expect(actions.close).toHaveBeenCalledOnce();
+});
+
+it('never opens team administration on Back after the session check failed', async () => {
+  const { render, api, click, host } = setup({ page: 'share', projectId: local.id });
+  api.openMembership.mockRejectedValueOnce(Error('CLOUD_CONFLICT'));
+  await render();
+  await click(host.querySelector('[data-workspace-id="ws-north"]')!);
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await click(t('back'));
+  expect(host.querySelector('.team-admin')).toBeNull();
+  expect(host.querySelector('.account-directory')).toBeTruthy();
+});

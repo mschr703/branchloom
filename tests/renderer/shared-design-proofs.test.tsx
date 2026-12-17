@@ -59,6 +59,7 @@ it('keeps unsaved rules while opening exact, same-titled source cards without fe
   const { render, api, onOpenCard } = setup(true);
   const input = () => host.querySelector<HTMLTextAreaElement>('#design-rule-text')!;
   await render();
+  await click('Designregeln');
   expect(api.teamDesignProofs).not.toHaveBeenCalled();
   expect(api.sharedProofs).not.toHaveBeenCalled();
   await act(async () => {
@@ -76,7 +77,7 @@ it('keeps unsaved rules while opening exact, same-titled source cards without fe
   expect(api.teamBoard).not.toHaveBeenCalled();
   expect(api.designProofs).not.toHaveBeenCalled();
   expect(api.designGuide).not.toHaveBeenCalled();
-  await click('Designagent & Regeln');
+  await click('Designregeln');
   expect(input().value).toBe('Unsent rule');
   expect(host.querySelector('.design-proof-entry')).toBeNull();
   expect(api.decideTeamDesign).not.toHaveBeenCalled();

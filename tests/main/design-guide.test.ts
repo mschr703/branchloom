@@ -85,6 +85,25 @@ it('keeps bounded design dialogue separate from approvals and preserves it on re
   } finally { second.close(); }
 });
 
+it('keeps design suggestions and unsaved capture settings out of persisted rules until a decision', async () => {
+  const { store, key, draft } = fixture();
+  try {
+    decideDesignGuide(store, { ...key, action: 'save', draft });
+    const approved = decideDesignGuide(store, { ...key, action: 'approve', expectedRevision: 1 });
+    const preview = await discussDesign(store, { ...key, expectedRevision: 2, previewChanges: true,
+      question: 'More contrast?', draft: { text: 'Unsaved changes', requestScreenshot: true } }, async call => {
+      expect(call.stdin).toContain('Unsaved changes');
+      writeFileSync(call.outputPath, JSON.stringify({ reply: 'Try darker ink.', rules: 'High contrast.' }));
+    });
+    expect(preview.suggestedText).toBe('High contrast.');
+    const stored = designGuide(store, key.projectId);
+    expect(stored).toMatchObject({ revision: 3, approved: approved.approved, draft, history: [{ reply: 'Try darker ink.' }] });
+    expect(stored).not.toHaveProperty('suggestedText');
+    expect(approvedDesignContext(store, key.projectId)).not.toContain('High contrast.');
+    expect(() => decideDesignGuide(store, { ...key, action: 'save', expectedRevision: 2, draft })).toThrow('geändert');
+  } finally { store.close(); }
+});
+
 it('blocks injected approvals, private paths, stale replies and silent expansion to a team', async () => {
   const { store, key, draft } = fixture();
   const input = { ...key, draft, question: 'Welche Richtung?' };

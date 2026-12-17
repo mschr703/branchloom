@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
+import type { PersonalAccount } from '../../src/shared/personal-account';
 
 vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({
   RemoteTeamBoardView: ({ projectId }: { projectId: string }) => <input data-board={projectId} />,
@@ -11,13 +12,20 @@ vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({
 const origin = 'https://teams.example.test';
 const own = { workspaceId: 'ws', memberId: 'me', coordinatorUrl: origin + '/cloud' };
 const profile = { memberId: 'me', displayName: 'Noa Fox', picture: null, revision: 1 };
+const account: PersonalAccount = {
+  account: { id: 'account-a', username: 'noa', displayName: 'Noa Fox', picture: null, revision: 1 },
+  teams: [{ workspaceId: own.workspaceId, memberId: own.memberId, workspaceName: 'North', displayName: 'Noa',
+    role: 'owner', projects: [{ id: 'project', name: 'Plan' }] }],
+};
+type Connection = typeof own & { personal?: true };
 let cleanup: () => Promise<void>;
 afterEach(async () => {
   await cleanup();
   vi.unstubAllGlobals();
 });
 
-async function setup(connections = [own], local = false, distribution: string | null = origin) {
+async function setup(connections: Connection[] = [own], local = false, distribution: string | null = origin,
+  initialAccount: PersonalAccount | null = null) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -31,7 +39,9 @@ async function setup(connections = [own], local = false, distribution: string | 
     projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
     snapshot: () => new Promise(() => {}),
     cloudAccountOrigin: async (scope?: 'distribution') => scope === 'distribution' ? distribution : origin,
-    teamConnections: async () => connections,
+    teamConnections: async () => [...connections],
+    personalAccount: vi.fn().mockResolvedValue(initialAccount),
+    openMembership: vi.fn(),
     ownedTeamWorkspaces: async () => [],
     teamWorkspace: vi.fn(async (workspaceId: string) => ({
       member: { workspaceId, id: 'me', revokedAt: null },
@@ -50,6 +60,99 @@ async function setup(connections = [own], local = false, distribution: string | 
   await act(async () => root.render(<App />));
   return { api, host };
 }
+
+async function openProfile(host: HTMLElement) {
+  const prototype = HTMLDialogElement.prototype;
+  const previous = Object.getOwnPropertyDescriptors(prototype);
+  prototype.showModal = function () { this.open = true; };
+  prototype.close = function () { this.open = false; };
+  onTestFinished(() => {
+    for (const name of ['showModal', 'close'] as const) {
+      if (previous[name]) Object.defineProperty(prototype, name, previous[name]);
+      else Reflect.deleteProperty(prototype, name);
+    }
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>('.account-trigger')!.click());
+  await act(async () => { await vi.dynamicImportSettled(); });
+  return host.querySelector<HTMLDialogElement>('.account-hub[open]')!;
+}
+
+it.each(['expiry', 'switch'])('clears only the old personal board on %s even with another coordinator offline', async change => {
+  const connections: Connection[] = [{ ...own, personal: true }];
+  const { api, host } = await setup(connections, false, origin, account);
+  expect(host.querySelector('[data-board="project"]')).toBeTruthy();
+  const replacement = change === 'expiry' ? null : {
+    account: { ...account.account, id: 'account-b', displayName: 'Kim Lee', username: 'kim' }, teams: [],
+  };
+  api.personalAccount.mockImplementationOnce(async () => {
+    connections.splice(0, 1, { workspaceId: 'offline', memberId: 'peer', coordinatorUrl: 'http://100.72.33.44:4123' });
+    return replacement;
+  });
+  api.teamWorkspace.mockRejectedValue(new Error('Coordinator is unavailable.'));
+  const dialog = await openProfile(host);
+  expect(dialog.textContent).toContain(replacement ? '@kim' : 'Anmelden');
+  expect(dialog.textContent).not.toContain('North');
+  expect(api.teamWorkspace).toHaveBeenCalledWith('offline');
+  expect(host.querySelector('[data-board]')).toBeNull();
+  expect(host.querySelector('.topbar-title')!.textContent).not.toContain('Plan');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.querySelector('[data-board]')).toBeNull();
+});
+
+it('preserves the current account and its unsaved draft if the identity service is unreachable', async () => {
+  const { api, host } = await setup([{ ...own, personal: true }], false, origin, account);
+  const draft = host.querySelector<HTMLInputElement>('[data-board="project"]')!;
+  draft.value = 'Draft';
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE'));
+  const dialog = await openProfile(host);
+  expect(dialog.querySelector('[role="alert"]')).toBeTruthy();
+  expect(dialog.textContent).toContain('@noa');
+  expect(host.querySelector('[data-board="project"]')).toBe(draft);
+  expect(draft.value).toBe('Draft');
+});
+
+it('leaves an independent legacy connection mounted even when the expired account lists the same team', async () => {
+  const { api, host } = await setup([own], false, origin, account);
+  const draft = host.querySelector<HTMLInputElement>('[data-board="project"]')!;
+  draft.value = 'Independent';
+  api.personalAccount.mockResolvedValueOnce(null);
+  const dialog = await openProfile(host);
+  expect(dialog.textContent).toContain('Anmelden');
+  expect(host.querySelector('[data-board="project"]')).toBe(draft);
+  expect(draft.value).toBe('Independent');
+});
+
+it('keeps the active local folder through a confirmed account logout', async () => {
+  const connections: Connection[] = [{ ...own, personal: true }];
+  const { api, host } = await setup(connections, true, origin, account);
+  const dialog = await openProfile(host);
+  const signOut = () => [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Abmelden')!;
+  await act(async () => signOut().click());
+  api.personalAccount.mockImplementationOnce(async () => { connections.length = 0; return null; });
+  await act(async () => signOut().click());
+  expect(api.personalAccount).toHaveBeenLastCalledWith({ action: 'logout', accountId: 'account-a' });
+  expect(host.querySelector('.account-hub, .topbar-profile')).toBeNull();
+  expect(host.querySelector('.project-switcher-trigger')!.textContent).toContain('Local');
+  await act(async () => host.querySelector<HTMLButtonElement>('.project-switcher-trigger')!.click());
+  expect(document.querySelector('.project-switcher-project[data-project-id="project"]')).toBeNull();
+});
+
+it('drops an expired personal destination when retrying a failed project share', async () => {
+  const { api, host } = await setup([], true, origin, account);
+  api.openMembership.mockRejectedValueOnce(new Error('CLOUD_EXPIRED'));
+  const dialog = await openProfile(host);
+  await act(async () => [...dialog.querySelectorAll('button')].find(button =>
+    button.textContent === 'Bestehendes Projekt hinzufügen')!.click());
+  expect(dialog.textContent).toContain('North');
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button.account-project')!.click());
+  expect(api.openMembership).toHaveBeenCalledWith({ accountId: 'account-a', workspaceId: 'ws', expectedMemberId: 'me' });
+  api.personalAccount.mockResolvedValueOnce(null);
+  await act(async () => dialog.querySelector('[role="alert"]')!.parentElement!.querySelector('button')!.click());
+  expect(dialog.querySelector('h2')!.textContent).toBe('Profil und Teams');
+  expect(dialog.textContent).toContain('Anmelden');
+  expect(dialog.textContent).not.toContain('North');
+  expect(host.querySelector('.project-switcher-trigger')!.textContent).toContain('Local');
+});
 
 it('identifies the configured Cloud welcome screen without inventing a profile', async () => {
   const { host } = await setup([]);

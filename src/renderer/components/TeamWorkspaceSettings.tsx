@@ -1,7 +1,10 @@
 import { useUiLanguage } from '../ui-language';
 import { teamAccessText } from './team-access-language';
 import { languageLocale } from '../language';
-import { useEffect, useState, type FormEvent } from 'react';
+import { AccountActions } from './AccountEntry';
+import { accountText } from './account-language';
+import { DeviceConnection, deviceText, usableDeviceLink, useDeviceProbe } from './DeviceConnection';
+import { useContext, useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, KeyRound, UsersRound } from 'lucide-react';
 import type { HostedTeamWorkspace, OwnedTeamWorkspace, TeamTailnetStatus } from '../../main/team-local-service';
 import type { TeamProjectMember } from '../../main/team-remote-client';
@@ -36,6 +39,10 @@ interface TeamAccessProps {
   workspaceId?: string;
   mode?: 'start' | 'invite' | 'rights';
   joinOnly?: boolean;
+  deviceOnly?: boolean;
+  createOnly?: boolean;
+  startLogin?: boolean;
+  onAccountCode?: (code: string) => void;
   onConnectionChange?: (workspaceId: string, projectId?: string) => void;
   onCreateProject?: () => void;
   onBusyChange?: (busy: boolean) => void;
@@ -43,10 +50,11 @@ interface TeamAccessProps {
 }
 
 export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mode = 'start', onConnectionChange,
-  onCreateProject, onBusyChange, joinOnly, onSignedOut }: TeamAccessProps) {
+  onCreateProject, onBusyChange, joinOnly, deviceOnly, createOnly, startLogin, onAccountCode, onSignedOut }: TeamAccessProps) {
+  const identity = useContext(AccountActions);
   const language = useUiLanguage();
   const t = teamAccessText[language];
-  const [entry, setEntry] = useState<'join' | 'create'>('join');
+  const [entry, setEntry] = useState<'join' | 'create'>(createOnly ? 'create' : 'join');
   const start = mode === 'start';
   const [remote, setRemote] = useState(false);
   const [hosted, setHosted] = useState<HostedTeamWorkspace | null>(null);
@@ -60,14 +68,26 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   const [invitation, setInvitation] = useState<FreshInvitation | null>(null);
   const [localInvitations, setLocalInvitations] = useState<ActiveTeamInvitation[]>([]);
   const [tailnet, setTailnet] = useState<TeamTailnetStatus>({ enabled: false, coordinatorUrl: null, reconnecting: false });
-  const [inviteTransport, setInviteTransport] = useState<'local' | 'tailnet' | 'lan'>('local');
+  const [transport, setInviteTransport] = useState<'local' | 'tailnet' | 'lan'>('local');
+  const inviteTransport = deviceOnly ? 'tailnet' : transport;
+  const d = deviceText(language);
+  const probe = useDeviceProbe(deviceOnly && mode === 'invite' && hosted?.projectId === projectId ? projectId : undefined);
+  const [tested, setTested] = useState<{ origin: string; ok: boolean }>();
+  const listening = tailnet.enabled && !tailnet.reconnecting && usableDeviceLink(tailnet.coordinatorUrl);
+  const deviceBlocked = inviteTransport === 'tailnet' && (!listening ||
+    (deviceOnly && (remote || probe.status !== 'ready')) || tested?.ok === false);
+  useEffect(() => {
+    if (deviceOnly && probe.status !== 'ready' && probe.status !== 'checking') {
+      setInvitation(null); setTested(undefined);
+    }
+  }, [deviceOnly, probe.status]);
   const [lanOrigin, setLanOrigin] = useState('');
   const [coordinatorUrl, setCoordinatorUrl] = useState('');
   const [inviteSecret, setInviteSecret] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [invitePreview, setInvitePreview] = useState<{ code: string; coordinatorUrl: string } | null>(null);
   const [inviteCodeError, setInviteCodeError] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
+  const [signingIn, setSigningIn] = useState(Boolean(startLogin));
   const [recovering, setRecovering] = useState(false);
   const [rejoin, setRejoin] = useState(false);
   const seats = useInvitationCapacity(workspaceId, remote && mode === 'invite');
@@ -82,7 +102,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     setSavedCloud(null);
     if (!start || !cloudOrigin || !window.studio.teamConnections) return;
     void window.studio.teamConnections().then(rows => {
-      const record = rows.find(row => row.coordinatorUrl === cloudOrigin + '/cloud');
+      const record = rows.find(row => !row.personal && row.coordinatorUrl === cloudOrigin + '/cloud');
       if (active && record) setSavedCloud({ workspaceId: record.workspaceId, displayName: record.displayName });
     }).catch(() => undefined);
     return () => { active = false; };
@@ -140,6 +160,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
           if (active) setTailnet(state);
         }
       } else {
+        if (mode === 'invite' && deviceOnly) throw new Error(t.ownerOnly);
         const workspace = await window.studio.teamWorkspace(workspaceId);
         if (workspace.member.role !== 'owner') throw new Error(t.ownerOnly);
         if (projectId && !workspace.projects.some((item) => item.id === projectId)) throw new Error(t.noProject);
@@ -153,20 +174,31 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     void load().catch((reason: unknown) => { if (active) setError(messageOf(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [projectId, workspaceId, mode]);
+  }, [projectId, workspaceId, mode, deviceOnly]);
 
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
 
   useEffect(() => {
-    if (!hosted || !projectId || mode !== 'invite') return;
+    if (!hosted || !projectId || mode !== 'invite' || busy) return;
     let active = true;
     const timer = setInterval(() => {
       if (document.hidden) return;
-      void window.studio.teamTailnetStatus(projectId).then((state) => { if (active) setTailnet(state); })
-        .catch(() => undefined);
+      void window.studio.teamTailnetStatus(projectId).then(state => {
+        if (!active) return;
+        if (!state.enabled || state.coordinatorUrl !== tailnet.coordinatorUrl) {
+          setTested(undefined);
+          if (inviteTransport === 'tailnet') { setInvitation(null); setNotice(''); }
+        }
+        setTailnet(state);
+      }).catch(() => {
+        if (active && inviteTransport === 'tailnet') {
+          setInvitation(null); setNotice(''); setError(d('testFailed'));
+          setTailnet(last => ({ enabled: false, coordinatorUrl: null, reconnecting: last.enabled || last.reconnecting }));
+        }
+      });
     }, 5_000);
     return () => { active = false; clearInterval(timer); };
-  }, [hosted?.workspaceId, projectId, mode]);
+  }, [hosted?.workspaceId, projectId, mode, busy, inviteTransport, tailnet.coordinatorUrl]);
 
   useEffect(() => {
     let active = true;
@@ -253,12 +285,19 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   }
 
   async function invite() {
-    if (busy || invitation || seats.full || seats.failed || seats.checking || !projectId || !workspaceId || mode !== 'invite' || (!remote && hosted?.workspaceId !== workspaceId)) return;
+    if (busy || loading || deviceBlocked || invitation || seats.full || seats.failed || seats.checking || !projectId || !workspaceId ||
+      mode !== 'invite' || (!remote && (hosted?.workspaceId !== workspaceId || hosted.projectId !== projectId))) return;
     setBusy(true); setError(''); setNotice(''); setInvitation(null);
     try {
       const created = remote ? await window.studio.inviteHostedMember({ workspaceId, projectId, role })
         : await window.studio.inviteTeamMember({ projectId: hosted!.projectId, role, transport: inviteTransport,
           ...(inviteTransport === 'lan' ? { lanOrigin: lanOrigin.trim() } : {}) });
+      if (!remote && inviteTransport === 'tailnet' && (created.coordinatorUrl !== tailnet.coordinatorUrl ||
+          !usableDeviceLink(created.coordinatorUrl))) {
+        setError(d('testFailed'));
+        setLocalInvitations(await window.studio.teamInvitations(workspaceId));
+        return;
+      }
       let code: string;
       if ('shortCode' in created) {
         if (!remote || !created.coordinatorUrl.startsWith('https://') || !created.coordinatorUrl.endsWith('/cloud') ||
@@ -274,22 +313,37 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       setLocalInvitations(await window.studio.teamInvitations(workspaceId));
       setNotice(t.inviteCreated);
     } catch (reason) {
-      setError(remote ? t.inviteUnknown : messageOf(reason));
+      setError(remote ? t.inviteUnknown : inviteTransport === 'tailnet' ? d('testFailed') : messageOf(reason));
     }
     finally { setBusy(false); }
   }
 
   async function toggleTailnet() {
-    if (busy || !projectId) return;
+    const stopping = tailnet.enabled || tailnet.reconnecting;
+    if (busy || loading || !projectId || hosted?.projectId !== projectId || (deviceOnly && !stopping && probe.status !== 'ready')) return;
     setBusy(true); setError(''); setNotice(''); setInvitation(null);
+    setTested(undefined);
     try {
-      const next = tailnet.enabled || tailnet.reconnecting ? await window.studio.disableTeamTailnet(projectId)
+      const next = stopping ? await window.studio.disableTeamTailnet(projectId)
         : await window.studio.enableTeamTailnet(projectId);
       setTailnet(next);
-      if (!next.enabled) setInviteTransport('local');
-      setNotice(next.enabled ? t.tailscaleOn : t.tailscaleOff);
-    } catch (reason) { setError(messageOf(reason)); }
+      setInviteTransport(!stopping || deviceOnly ? 'tailnet' : 'local');
+      setNotice(next.enabled ? t.tailscaleOn : next.reconnecting ? t.reconnecting : t.tailscaleOff);
+    } catch {
+      setError(d('testFailed'));
+      if (deviceOnly) probe.retry();
+    }
     finally { setBusy(false); }
+  }
+
+  async function testTailnet() {
+    if (busy || !projectId || hosted?.projectId !== projectId || !listening || !tailnet.coordinatorUrl) return;
+    setBusy(true); setError(''); setNotice(''); setTested(undefined);
+    try {
+      const ok = await window.studio.testTeamTailnet(projectId).catch(() => false);
+      if (!ok) { setInvitation(null); if (deviceOnly) probe.retry(); }
+      setTested({ origin: tailnet.coordinatorUrl, ok });
+    } finally { setBusy(false); }
   }
 
   async function refreshMembers() {
@@ -359,7 +413,22 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   async function connectAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !cloud || !cloudOrigin || cloudProblem || check.busy || (!signingIn && !verifiedOrigin)) return;
-    if (!signingIn && !check.preview) { await check.inspect(); return; }
+    if (!signingIn && !check.preview) {
+      if (identity && cloudCode && typeof window.studio.personalAccountSupported === 'function') {
+        setBusy(true); setError('');
+        try {
+          if (identity.personal || await window.studio.personalAccountSupported()) {
+            resetJoin();
+            if (onAccountCode) onAccountCode(cloudCode);
+            else identity.open({ page: 'join', code: cloudCode });
+            return;
+          }
+        } catch (reason) { setError(String(reason).includes('CLOUD_VERSION') ? t.versionMismatch : t.offline); return; }
+        finally { setBusy(false); }
+      }
+      await check.inspect();
+      return;
+    }
     if (!signingIn && (!check.preview || Date.parse(check.preview.expiresAt) <= Date.now())) {
       setError(t.expired); return;
     }
@@ -458,9 +527,33 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     </div>;
   }
 
+  const tailnetControls = mode === 'invite' && !remote && hosted && <div className="team-workspace-tailnet device-access">
+    <strong>{t.tailscaleAccess}</strong>
+    {deviceOnly && <>
+      <p>{accountText(language)('awake')}</p>
+      <DeviceConnection {...probe} disabled={busy} retry={() => { setError(''); setNotice(''); probe.retry(); }} />
+    </>}
+    {!listening && <p>{tailnet.reconnecting ? t.reconnecting : tailnet.enabled ? d('testFailed') : t.disabled}</p>}
+    <div className="device-actions">
+      <button type="button" className="secondary-button"
+        disabled={busy || loading || (deviceOnly && !tailnet.enabled && !tailnet.reconnecting && probe.status !== 'ready')}
+        onClick={() => void toggleTailnet()}>
+        {tailnet.enabled || tailnet.reconnecting ? t.stopTailscale : t.startTailscale}
+      </button>
+      {listening && <button type="button" className="text-button" disabled={busy} onClick={() => void testTailnet()}>
+        {d('test')}
+      </button>}
+    </div>
+    {tested && tested.origin === tailnet.coordinatorUrl && <p role={tested.ok ? 'status' : 'alert'}>
+      {tested.ok ? d('tested') : d('testFailed')}
+    </p>}
+    {listening && <p>{t.tailscaleStatus} {tailnet.coordinatorUrl}. {t.tailscaleOnly}</p>}
+    <p>{d('scope')}</p>
+  </div>;
+
   return <section className="team-workspace-settings" aria-label={t.access}>
     {start ? <>
-      {!joinOnly && <nav className="team-entry-switch" aria-label={t.chooseAccess}>
+      {!joinOnly && !createOnly && <nav className="team-entry-switch" aria-label={t.chooseAccess}>
         <button type="button" aria-pressed={entry === 'join'} disabled={busy} onClick={() => {
           setEntry('join'); setError(''); setNotice('');
         }}><KeyRound size={16} />{t.join}</button>
@@ -470,7 +563,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       </nav>}
       {!loading && entryError[entry] ? <p className="inline-error" role="alert">{entryError[entry]}</p> : null}
       {entry === 'join' && !loading && !entryError.join ? <div className="team-workspace-join">
-      {savedCloud && !busy && <div className="team-saved-account">
+      {savedCloud && !identity?.personal && !busy && <div className="team-saved-account">
         <span>{t.saved} <strong>{savedCloud.displayName}</strong></span>
         <TeamAccountButton {...savedCloud} onReconnected={onConnectionChange} onSignedOut={id => {
           resetJoin(); setSavedCloud(null); setNotice(t.signedOut); onSignedOut?.(id);
@@ -504,9 +597,12 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
         {!cloud && <p className="team-workspace-muted">{cloudOrigin && !rawCode
           ? t.codeHelp
           : t.oneUse}</p>}
-        {cloudOrigin && <p className="team-cloud-switch">{!signingIn && t.existingAccount + ' '}
+        {cloudOrigin && !identity?.personal && <p className="team-cloud-switch">{!signingIn && t.existingAccount + ' '}
           <button type="button" className="text-button" disabled={busy} aria-label={signingIn ? undefined : t.accountLogin}
-            onClick={() => resetJoin(!signingIn)}>
+            onClick={() => {
+              if (!signingIn && identity && !startLogin && typeof window.studio.personalAccountSupported === 'function') identity.open({ page: 'login' });
+              else resetJoin(!signingIn);
+            }}>
             {signingIn ? t.joinByCode : t.login}
           </button>
           {signingIn && <button type="button" className="text-button" disabled={busy}
@@ -534,7 +630,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       <label>{t.yourName}<input value={ownerName} onChange={(event) => setOwnerName(event.currentTarget.value)} maxLength={80} required placeholder="Max" /></label>
       <button type="submit" className="primary-button" disabled={busy || !ownerName.trim() || !workspaceName.trim()}>{t.createHere} <ArrowRight size={16} /></button>
     </form>}
-    {!hosted && projectId && owned.length ? <details className="team-attach-disclosure">
+    {!createOnly && !hosted && projectId && owned.length ? <details className="team-attach-disclosure">
       <summary>{t.attach}</summary>
       <div className="team-workspace-attach">
       <p>{t.attachHelp}</p>
@@ -548,7 +644,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       </span> : <button type="button" className="secondary-button" disabled={busy} onClick={() => void addToWorkspace()}>{t.addProject}</button>}
     </div></details> : null}
     </> : null}
-    {!cloud && <details className="team-workspace-join team-workspace-owner-connect"><summary>{t.ownServer}</summary>
+    {!createOnly && !cloud && <details className="team-workspace-join team-workspace-owner-connect"><summary>{t.ownServer}</summary>
       <form className="team-workspace-form" onSubmit={(event) => void connectOwner(event)}>
         <label>{t.https}<input value={ownerCoordinatorUrl} onChange={(event) => setOwnerCoordinatorUrl(event.currentTarget.value)}
           required maxLength={300} placeholder="https://team.example.org" autoComplete="url" /></label>
@@ -588,17 +684,18 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
                 onClick={() => setRemoteRevokeCandidate(member.id)}>{t.removeMember}</button> : null}</div>
           </li>)}</ul></> : null}
     </section> : null}
-    {mode === 'invite' && workspaceId && (remote || hosted?.workspaceId === workspaceId) ? <div className="team-workspace-hosted">
+    {mode === 'invite' && workspaceId && ((remote && !deviceOnly) || (hosted?.workspaceId === workspaceId && hosted.projectId === projectId)) ? <div className="team-workspace-hosted">
       <p className="team-workspace-muted">{t.scopeHint} {projectName ? `„${projectName}“` : t.scopeProject}.</p>
+      {deviceOnly && tailnetControls}
       <InvitationCapacity state={seats} />
       <div className="team-workspace-invite"><label>{t.role}<select aria-describedby="team-invite-role-hint" value={role} disabled={busy} onChange={(event) => {
         setRole(event.currentTarget.value as InviteRole); setInvitation(null); setNotice('');
       }}>
         <option value="editor">{t.editorOption}</option><option value="developer">{t.developerOption}</option>
         <option value="viewer">{t.viewerOption}</option><option value="admin">{t.adminOption}</option>
-      </select></label><InviteRoleHint role={role} />{!remote ? <label>{t.connection}<select value={inviteTransport} disabled={busy} onChange={(event) => {
+      </select></label><InviteRoleHint role={role} />{!remote && !deviceOnly ? <label>{t.connection}<select value={inviteTransport} disabled={busy} onChange={(event) => {
         setInviteTransport(event.currentTarget.value as 'local' | 'tailnet' | 'lan'); setInvitation(null);
-      }}><option value="local">{t.computer}</option><option value="tailnet" disabled={!tailnet.enabled}>{t.otherDevice}</option>
+      }}><option value="local">{t.computer}</option><option value="tailnet" disabled={!listening}>{t.otherDevice}</option>
         <option value="lan">{t.lan}</option>
       </select></label> : null}
       {!remote && inviteTransport === 'local' ? <p className="team-workspace-muted">{t.localCode}</p> : null}
@@ -610,7 +707,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       </div> : null}
       {invitation ? <button type="button" className="text-button" disabled={busy} onClick={() => {
         setInvitation(null); setNotice(t.stillValid);
-      }}>{t.inviteAnother}</button> : <button type="button" className="primary-button" disabled={busy || seats.full || seats.failed || seats.checking}
+      }}>{t.inviteAnother}</button> : <button type="button" className="primary-button" disabled={busy || loading || deviceBlocked || seats.full || seats.failed || seats.checking}
         onClick={() => void invite()}>{t.createInvite}</button>}</div>
       {invitation ? <div className="team-workspace-invitation" role="status">
         <p>{t.expires} {validUntil(invitation.expiresAt)}.</p>
@@ -627,15 +724,9 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
             ? t.certificate : t.onlyHere}</small>}
       </div> : null}
       {invitationList(localInvitations.filter((item) => !item.projectId || item.projectId === projectId), workspaceId)}
-      {!remote ? <details className="team-invite-network" open={tailnet.enabled || tailnet.reconnecting || undefined}>
+      {!remote && !deviceOnly ? <details className="team-invite-network" open={tailnet.enabled || tailnet.reconnecting || undefined}>
         <summary>{t.tailscale}</summary>
-      <div className="team-workspace-tailnet"><strong>{t.tailscaleAccess}</strong>
-        <p>{tailnet.enabled ? `${t.tailscaleStatus} ${tailnet.coordinatorUrl}. ${t.tailscaleOnly}`
-          : tailnet.reconnecting ? t.reconnecting
-            : t.disabled}</p>
-        <button type="button" className="secondary-button" disabled={busy} onClick={() => void toggleTailnet()}>
-          {tailnet.enabled || tailnet.reconnecting ? t.stopTailscale : t.startTailscale}</button>
-      </div>
+        {tailnetControls}
       </details> : null}
     </div> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}

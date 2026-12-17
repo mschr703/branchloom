@@ -6,6 +6,8 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
   TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { StudioStore } from './store';
 import { teamBoardSnapshot } from './team-board';
+import { MAX_WHITEBOARD_FREE_LINES, whiteboardFreeLines } from './whiteboard-lines';
+import { checkedTeamWhiteboardProjection, localWhiteboardAttachment, projectTeamNode } from './team-whiteboard-projection';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode,
   insertWhiteboardEdgeDependency, previewWhiteboardEdgeDependency, updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
@@ -150,6 +152,9 @@ function objectRevision(store: StudioStore, table: 'whiteboard_nodes' | 'whitebo
     .get(id, projectId) as { content_revision: number; plan_state: string } | undefined;
   if (!row || row.content_revision < expected || (!allowLater && row.content_revision !== expected)) throw new Error(CHANGED);
   if (row.plan_state !== 'draft') throw new Error('Accepted Whiteboard objects cannot be changed through a draft edit.');
+  if (table === 'whiteboard_nodes' && store.db.prepare(`SELECT 1 FROM whiteboard_nodes WHERE id = ? AND project_id = ?
+      AND (reference_kind IN ('file','folder') OR content_kind = 'image' OR material_url IS NOT NULL)`).get(id, projectId))
+    throw new Error('Local attachment placeholders cannot be edited on the team Whiteboard.');
 }
 
 function checkedKeys(value: Record<string, unknown>, allowed: readonly string[], required: readonly string[]): void {
@@ -194,12 +199,12 @@ function nodeResult(store: StudioStore, projectId: string, id: string): TeamWhit
     const cardId = value.reference.cardId;
     const card = shared.cards.find((item) => item.id === cardId);
     const columnName = shared.columns.find((item) => item.id === card?.columnId)?.name;
-    return { ...value, title: card?.title ?? '[Karte im Team-Board nicht sichtbar]',
+    return projectTeamNode({ ...value, title: card?.title ?? '[Karte im Team-Board nicht sichtbar]',
       linkedTask: card && columnName ? { cardId: card.id, columnId: card.columnId,
         columnName, archived: false } : null,
-      revision: row.content_revision, planState: row.plan_state };
+      revision: row.content_revision, planState: row.plan_state });
   }
-  return { ...value, revision: row.content_revision, planState: row.plan_state };
+  return projectTeamNode({ ...value, revision: row.content_revision, planState: row.plan_state });
 }
 
 function edgeResult(store: StudioStore, projectId: string, id: string): TeamWhiteboardEdge {
@@ -222,7 +227,10 @@ export function readTeamWhiteboard(store: StudioStore, input: { credential: stri
       .all(input.projectId) as Array<{ id: string; content_revision: number; plan_state: 'draft' | 'accepted' }>).map((row) => [row.id, row]));
     const edgeVersions = new Map((store.db.prepare('SELECT id, content_revision, plan_state FROM whiteboard_edges WHERE project_id = ?')
       .all(input.projectId) as Array<{ id: string; content_revision: number; plan_state: 'draft' | 'accepted' }>).map((row) => [row.id, row]));
-    const result = { projectId: input.projectId, revision: revision(store, input.projectId),
+    if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
+      .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
+    const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
+      sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
       nodes: board.nodes.map((node) => {
         const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;
         return { ...node,
@@ -235,7 +243,7 @@ export function readTeamWhiteboard(store: StudioStore, input: { credential: stri
           planState: nodeVersions.get(node.id)?.plan_state ?? 'accepted' as const };
       }),
       edges: board.edges.map((edge) => ({ ...edge, revision: edgeVersions.get(edge.id)?.content_revision ?? 0,
-        planState: edgeVersions.get(edge.id)?.plan_state ?? 'accepted' as const })) };
+        planState: edgeVersions.get(edge.id)?.plan_state ?? 'accepted' as const })) });
     if (Buffer.byteLength(JSON.stringify(result)) > MAX_SNAPSHOT_BYTES)
       throw new Error('Whiteboard snapshot is too large for team preview.');
     return result;
@@ -256,7 +264,8 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
     if (old) {
       if (old.actor_id !== actor.id || old.project_id !== input.projectId || old.operation_hash !== operationHash)
         throw new Error('Team Whiteboard mutation ID was already used for another operation.');
-      return { ...JSON.parse(old.result_json) as TeamWhiteboardMutationResult, repeated: true };
+      const saved = JSON.parse(old.result_json) as TeamWhiteboardMutationResult;
+      return { ...saved, ...(saved.node && { node: projectTeamNode(saved.node) }), repeated: true };
     }
     let result: Omit<TeamWhiteboardMutationResult, 'projectId' | 'revision' | 'repeated'> = {};
     if (operation.kind === 'create-node') {
@@ -351,7 +360,7 @@ function promotionPreview(store: StudioStore, input: { workspaceId: string; proj
   const row = store.db.prepare('SELECT content_revision, plan_state, card_id FROM whiteboard_nodes WHERE id = ? AND project_id = ?')
     .get(input.nodeId, input.projectId) as { content_revision: number; plan_state: string; card_id: string | null } | undefined;
   if (!node || !row || row.plan_state !== 'draft' || row.card_id ||
-    (node.shape !== 'card' && node.shape !== 'step') || node.reference)
+    (node.shape !== 'card' && node.shape !== 'step') || node.reference || localWhiteboardAttachment(node))
     throw new Error('Only an unlinked draft task or step can be promoted.');
   const sourceRevision = row.content_revision;
   const title = node.title;

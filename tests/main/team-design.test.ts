@@ -69,6 +69,15 @@ it('keeps owner dialogue separate from published rules and checks access and rev
     await expect(remote.teamDesign({ ...scope, expectedMemberId: member.member.id })).rejects.toThrow();
     await remote.teamDesign(scope, { ...scope, action: 'revoke', expectedRevision: 2 });
     expect((await (await editor()).json()).approved).toBeNull();
+    const suggestion = await discussTeamDesign(device, remote, { ...scope, expectedRevision: 3, previewChanges: true,
+      question: 'Change the palette?', draft: { text: 'Private edit', requestScreenshot: true, allowOwnerReview: true } },
+      async call => writeFileSync(call.outputPath, JSON.stringify({ reply: 'Consider blue.', rules: 'Cool light.' })));
+    expect(suggestion.suggestedText).toBe('Cool light.');
+    const remoteGuide = (await remote.teamDesign(scope)).ownerGuide;
+    expect(remoteGuide?.draft).toEqual({ text: 'Warm light.', requestScreenshot: false });
+    expect(remoteGuide?.history.at(-1)?.reply).toBe('Consider blue.');
+    expect(JSON.stringify(remoteGuide)).not.toMatch(/Cool light|Private edit/);
+    expect(JSON.stringify(await (await editor()).json())).not.toMatch(/Cool light|Consider blue|Private edit/);
     revokeTeamMember(server.db, owner.credential, member.member.id);
     expect((await editor()).status).toBe(401);
   } finally {

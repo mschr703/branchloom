@@ -26,8 +26,8 @@ function field(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
-function button(title: string) {
-  const match = [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === title);
+function button(title: string, scope: ParentNode = document) {
+  const match = [...scope.querySelectorAll('button')].find(item => item.textContent?.trim() === title);
   if (!match) throw new Error('Missing button ' + title);
   return match;
 }
@@ -43,7 +43,7 @@ beforeEach(() => {
   vi.stubGlobal('studio', {
     agents: async () => [], brainstormIdeas: vi.fn(),
     workflowAgentSettings: async () => ({ agentId: 'codex', model: null, effort: null }),
-    conversationAgent: async () => ({ settings: { agentId: 'codex' }, workflowId: null, overrideId: null }),
+    conversationAgent: async () => ({ settings: { agentId: 'codex' }, workflowId: 'codex', overrideId: null }),
     teamProjectLink: link, teamWorkspace: workspace, shareBrainstormFeature: share,
     ideas: async () => [{ id: 'local-idea', title: 'Hafen', body: 'Ein Anleger', projectId: 'one', category: 'idea',
       updatedAt: '2026-01-02T00:00:00Z', turns: [{ role: 'assistant', text: 'Private idea transcript' }] }],
@@ -77,8 +77,9 @@ it('previews a copy of a saved idea, supports cancellation and only submits the 
   await act(async () => root.render(<IdeasView snapshot={snapshot} workspaceId="ws"
     mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => {}} onOpenWhiteboard={onShared} />));
   await act(async () => button('Fürs Team prüfen').click());
-  expect(document.querySelector('dialog')?.textContent).not.toContain('Private idea transcript');
-  await act(async () => button('Abbrechen').click());
+  const modal = document.querySelector<HTMLDialogElement>('dialog.hosted-draft[open]')!;
+  expect(modal.textContent).not.toContain('Private idea transcript');
+  await act(async () => button('Abbrechen', modal).click());
   expect(document.querySelector('dialog')).toBeNull();
   expect(share).not.toHaveBeenCalled();
   await act(async () => button('Fürs Team prüfen').click());

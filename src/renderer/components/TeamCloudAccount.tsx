@@ -62,7 +62,8 @@ export function readCloudCredentials(form: HTMLFormElement, language: LanguagePr
   return { username: username.value, password: password.value };
 }
 
-export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, onRejoin, busy, problem }: {
+export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, onRejoin, busy, problem, personal }: {
+  personal?: string;
   activation?: boolean;
   rejoin: boolean;
   onRejoin: (value: boolean) => void;
@@ -95,7 +96,7 @@ export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, 
   return <>
     <p className="team-workspace-code-destination">{t.accountAt} <strong>{origin}</strong></p>
     {problem && <p className="team-workspace-muted" role="status">{problem}</p>}
-    {!signingIn && !activation && <label className="team-rejoin"><input type="checkbox" checked={rejoin}
+    {!signingIn && !activation && !personal && <label className="team-rejoin"><input type="checkbox" checked={rejoin}
       disabled={disabled} onChange={(event) => onRejoin(event.currentTarget.checked)} />{t.former}</label>}
     {rejoin && <small className="team-return-hint">{t.rejoinHint}</small>}
     <label>{t.username}<input ref={username} name="username" required autoComplete="username"
@@ -103,6 +104,9 @@ export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, 
       aria-label={t.username} aria-describedby={signingIn || rejoin ? undefined : id + '-user'} />
       {!signingIn && !rejoin && <small id={id + '-user'}>{t.usernameHint}</small>}
     </label>
+    {personal && !signingIn && <label>{t.yourName}
+      <input required disabled={disabled} name="displayName" autoComplete="nickname" maxLength={80} />
+    </label>}
     <label>{t.password}<input ref={password} name="password" type="password" required
       autoComplete={signingIn || rejoin ? 'current-password' : 'new-password'} minLength={15} maxLength={256}
       disabled={disabled} aria-label={t.password} aria-describedby={signingIn || rejoin ? undefined : id + '-password'} />
@@ -111,7 +115,7 @@ export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, 
     {!signingIn && !rejoin && <label>{t.repeat}<input ref={confirm} name="confirmPassword"
       type="password" autoComplete="new-password" maxLength={256} required disabled={disabled} /></label>}
     <button type="submit" className="primary-button" disabled={disabled}>
-      {busy ? t.connecting : signingIn ? t.login : rejoin ? t.rejoin : activation ? t.activate : t.register}
+      {busy ? t.connecting : signingIn ? t.login : rejoin ? t.rejoin : activation ? t.activate : personal ?? t.register}
     </button>
   </>;
 }

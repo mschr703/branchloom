@@ -1,7 +1,11 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ConversationProfile, ConversationScope } from '../../shared/conversation-agent';
 import type { AgentPreset } from '../../shared/types';
-import { agentOptionLabel } from './AgentIdentity';
+import { AgentIdentity, agentKindName } from './AgentIdentity';
+import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
+import { chatAgentText } from './chat-agent-language';
+import { choiceProblem, ConversationAgentOptions, standardCodexChecks } from './ConversationAgentOptions';
 import { usableIdeaAgent } from './IdeaAgentSetup';
 import './idea-agent-setup.css';
 
@@ -19,29 +23,39 @@ export function ConversationAgentSetup(props: Props) {
 }
 
 function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents }: Props) {
+  const language = useUiLanguage();
+  const t = agentLabels(language);
+  const chat = chatAgentText[language];
+  const disclosure = useRef<HTMLDetailsElement>(null);
   const [profile, setProfile] = useState<ConversationProfile>();
   const [choice, setChoice] = useState('');
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const available = agents.filter(usableIdeaAgent);
-  const identity = available.map(agent => agent.id).join('|');
+  const enabled = agents.filter(usableIdeaAgent);
+  const identity = JSON.stringify(enabled.map(agent => [agent.id, agent.command]));
+  const checks = standardCodexChecks(enabled, profile?.codexStatus);
+  const available = enabled.filter(agent => !choiceProblem(agent, checks));
+  const missing = checks.some(item => item.status === 'missing' &&
+    (!available.length || item.profileId === profile?.settings.agentId));
   const current = available.find(agent => agent.id === profile?.settings.agentId);
-  const fallback = available.find(agent => agent.id === profile?.workflowId);
+  const selected = available.find(agent => agent.id === (choice || profile?.workflowId));
   const changed = choice !== (profile?.overrideId ?? '');
   const design = scope.role === 'design';
-  const label = design ? 'Designgespräche' : 'freie Ideengespräche';
+  const label = t('choose') + ' · ' + t(scope.role);
 
   useLayoutEffect(() => {
     let active = true;
-    setProfile(undefined); setError('');
+    setProfile(undefined); setError(false);
     const load = window.studio.conversationAgent?.(scope);
-    if (!load) { setError('Profil oder Projektzugriff konnte nicht geprüft werden.'); return; }
+    if (!load) { setError(true); return; }
     void load.then(value => {
       if (!active) return;
       setProfile(value);
-      setChoice(value.overrideId ?? (available.some(agent => agent.id === value.workflowId) ? '' : available[0]?.id ?? ''));
-    }).catch(() => { if (active) setError('Profil oder Projektzugriff konnte nicht geprüft werden.'); });
+      const hints = standardCodexChecks(enabled, value.codexStatus);
+      const candidates = enabled.filter(agent => !choiceProblem(agent, hints));
+      setChoice(value.overrideId ?? (candidates.some(agent => agent.id === value.workflowId) ? '' : candidates[0]?.id ?? ''));
+    }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
   }, [identity, retry]);
 
@@ -50,41 +64,52 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents }: Props)
   }, [current?.id, saving, changed, onReadyChange]);
 
   async function save() {
-    if (!profile || saving || disabled || !changed) return;
-    setSaving(true); setError('');
+    if (!profile || saving || disabled || !changed || !selected) return;
+    setSaving(true); setError(false);
     try {
       const result = await window.studio.saveConversationAgent({ scope, agentId: choice || null });
       setProfile(result);
       setChoice(result.overrideId ?? '');
-    } catch { setError('Profil konnte nicht gespeichert werden. Prüfe Agent und Projektzugriff.'); }
+      if (disclosure.current) {
+        disclosure.current.open = false;
+        disclosure.current.querySelector('summary')?.focus({ preventScroll: true });
+      }
+    } catch { setError(true); }
     finally { setSaving(false); }
   }
 
-  if (!profile && !error) return <p className="ideas-agent-setup" role="status">Profil wird geprüft…</p>;
+  if (!profile && !error) return <p className="ideas-agent-setup" role="status">{t('loadingAgent')}</p>;
   const model = profile?.settings.model ?? current?.model;
   const controls = <>
-    {available.length > 0 && <div className="ideas-agent-controls"><label>Profil für {label}
+    {available.length > 0 && <div className="ideas-agent-controls"><label>{label}
       <select value={choice} disabled={disabled || saving} onChange={event => setChoice(event.currentTarget.value)}>
-        <option value="">Workflow-Standard{fallback ? ' · ' + fallback.name : ' · nicht eingerichtet'}</option>
-        {profile?.overrideId && !current && <option value={profile.overrideId} disabled>Profil nicht verfügbar</option>}
-        {available.map(agent => <option key={agent.id} value={agent.id}>
-          {agentOptionLabel(agent, design ? 'design' : 'planning')}{agent.model ? ' · ' + agent.model : ''}
-        </option>)}
+        <ConversationAgentOptions agents={agents} detections={checks} fallbackId={profile?.workflowId} selected={choice} />
       </select>
-    </label><button className="secondary-button" type="button" disabled={disabled || saving || !changed}
-      onClick={() => void save()}>{saving ? 'Speichere…' : !choice ? 'Standard nutzen' :
-        design ? 'Für Designgespräche wählen' : 'Für Ideengespräche wählen'}</button></div>}
-    {!available.length && <p>Lege unter „Agenten“ ein aktives Codex-CLI-Profil an.</p>}
-    {onOpenAgents && <button className="text-button" type="button" disabled={disabled || saving} onClick={onOpenAgents}>Agenten öffnen</button>}
-    <small>Gilt nur für {label} in diesem Projekt{scope.team ? ' und für dein Teamkonto' : ''} auf diesem Gerät.</small>
+    </label><button className="secondary-button" type="button" disabled={disabled || saving || !changed || !selected}
+      onClick={() => void save()}>{saving ? chat.savingSelection : !choice ? t('useDefault') :
+        design ? t('selectDesign') : chat.selectIdea}</button>
+      {current && changed && <button className="text-button" type="button" disabled={disabled || saving}
+        onClick={() => { setChoice(profile?.overrideId ?? ''); setError(false); }}>{t('cancel')}</button>}
+    </div>}
+    {!enabled.length && <p>{chat.createHint}</p>}
+    {(onOpenAgents || missing) && <div className="ideas-agent-controls">
+      {onOpenAgents && <button className="text-button" type="button" disabled={disabled || saving} onClick={onOpenAgents}>{chat.openAgents}</button>}
+      {missing && <button type="button" className="text-button" disabled={disabled || saving}
+        onClick={() => setRetry(value => value + 1)}>{t('retry')}</button>}
+    </div>}
+    {available.length > 0 && <small>{t(scope.team ? 'teamScope' : 'projectScope')} {agents.some(agent => agent.kind !== 'codex') && t('codexOnly')}</small>}
   </>;
-  return <section className="ideas-agent-setup conversation-agent" aria-label={'Profil für ' + label}>
-    {profile && (!current ? <><strong>Wähle ein aktives Codex-Profil für {label}.</strong>{controls}</> :
-      <details>
-        <summary>{profile.overrideId ? 'Projektprofil' : 'Workflow-Standard'} · {current.name}{model ? ' · ' + model : ''}{changed ? ' · Auswahl noch offen' : ''}</summary>
+  return <section className="ideas-agent-setup conversation-agent" aria-label={label}>
+    {profile && (!current ? <>{missing ? <p role="status">{t('installCodex')}</p> : <strong>{t('chooseActive')}</strong>}{controls}</> :
+      <details ref={disclosure}>
+        <summary>
+          <AgentIdentity agent={current} role={design ? 'design' : 'planning'} />
+          <span>{[agentKindName(current.kind, language), model, t(profile.overrideId ? 'project' : 'defaultWorkflow')].filter(Boolean).join(' · ')}</span>
+          <span className="conversation-agent-change">{t(changed ? 'changed' : 'choose')}</span>
+        </summary>
         {controls}
       </details>)}
-    {error && <p role="alert">{error} <button type="button" className="text-button" disabled={disabled || saving}
-      onClick={() => setRetry(value => value + 1)}>Erneut prüfen</button></p>}
+    {error && <p role="alert">{t('choiceFailed')} <button type="button" className="text-button" disabled={disabled || saving}
+      onClick={() => setRetry(value => value + 1)}>{t('retry')}</button></p>}
   </section>;
 }

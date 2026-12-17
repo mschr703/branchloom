@@ -1,8 +1,30 @@
-# Agenten-CLI prüfen
+# Agenten auswählen und einrichten
+
+Unter **Agenten → Deine Agenten für Gespräche** zeigt jede Zeile, welcher Agent antwortet. Mit **Agent wählen** und **Speichern** änderst du die Zuordnung direkt. Das startet keinen Auftrag. Für freie Ideen, Designgespräche und die Workflow-Planung unterstützt Branchloom derzeit aktive Codex-Agenten. Die Rolle im Profil beschreibt den Agenten. Sie weist ihm keine Aufgabe zu.
+
+Der **Workflow-Standard** gilt auf diesem Gerät projektübergreifend, auch für Projektfragen und Aufgabenklärung. Beim Agentenwechsel entfallen alte Modell- und Aufwandsvorgaben. Für Ideen oder Design kannst du in einem Projekt einen anderen Agenten wählen. **Standard nutzen** stellt die Vererbung wieder her. In einem geteilten Projekt bleibt die Auswahl an dein Teamkonto auf diesem Gerät gebunden. Der Team-Manager ist getrennt davon eingerichtet.
+
+## Programm installieren oder vorhandenen Pfad auswählen
+
+Ein gespeichertes Profil sagt noch nichts über die Installation aus. **Vorhandenen Pfad wählen** öffnet die Dateiauswahl. Prüfe den Programmpfad vor dem Speichern. Änderungen an einem lokalen Profil gelten auch in anderen Projekten, die es verwenden.
+
+Unter Windows bietet **Installieren** für [Codex CLI](https://developers.openai.com/codex/cli/) und [Claude Code](https://code.claude.com/docs/en/overview) eine Installation über [Microsoft WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/install) an. Der Bestätigungsdialog zeigt Anbieter, Quelle und Befehl für dein Windows-Konto. Die Aktion verwendet die genaue Paketkennung `OpenAI.Codex` oder `Anthropic.ClaudeCode` aus der Quelle `winget`. Bestehende Installationen werden nicht aktualisiert. Branchloom akzeptiert keine Lizenzbedingungen für dich. Fehlt WinGet, erfordert ein Paket eine weitere Bestätigung oder scheitert die Installation, folge der verlinkten Anleitung.
+
+Für [Antigravity CLI](https://antigravity.google/docs/install/) und [Gemini CLI](https://geminicli.com/docs/get-started/) führt die Anleitung direkt zum Anbieter. Google [stellt Gemini CLI auf Antigravity um](https://geminicli.com/). Prüfe, welchen Zugang dein Konto unterstützt.
+
+## Anmeldung und Prüfung
+
+Öffne **Beim Anbieter anmelden** und führe den angegebenen Befehl in einem neuen Terminal aus. Melde dich direkt beim Anbieter an. Zugangsdaten gehören weder in den Profilnamen noch in die Argumente.
+
+Nach einer erfolgreichen WinGet-Installation prüft Branchloom die Programme erneut. Nach einer manuellen Installation wählst du **Programme prüfen**. Bei einer bestätigten Version von Codex oder Claude prüft **Anmeldung prüfen** den Rückgabewert von [`codex login status`](https://developers.openai.com/codex/cli/reference/) oder [`claude auth status`](https://code.claude.com/docs/en/cli-reference). Der Vorgang läuft ohne Profilargumente in einem temporären Verzeichnis und liest keine Kontodaten aus der Programmausgabe. Nach zwölf Sekunden bricht die Prüfung ab. Prüfe bei anderen Programmen die Anmeldung in der jeweiligen CLI.
+
+Eine gemeldete Anmeldung belegt keinen Zugriff auf ein bestimmtes Modell. Die Prüfung sendet keine Modellanfrage.
+
+## Versionsprüfung
 
 Unter **Agenten** zeigt Branchloom für Codex, Claude Code, Gemini CLI und [Antigravity CLI](ANTIGRAVITY_CLI.md), ob das Programm lokal gefunden wird und `--version` erfolgreich antwortet. Das Zeitlimit beträgt acht Sekunden, bei Antigravity 20 Sekunden. Gespeicherte Agentenprofile werden ebenfalls geprüft. Bei einem eigenen CLI-Programm wird nur der Programmpfad aufgelöst; Studio startet dieses Programm für die Prüfung nicht. **Erkennung erneut starten** aktualisiert den Stand nach einer Installation oder einer Profiländerung.
 
-**Erreichbar** bedeutet nur, dass die Versionsprüfung gelang. **Gefunden** bedeutet, dass der Programmpfad vorhanden ist, ohne das Programm auszuführen. **Fehlt**, **Zeitlimit** und **Fehler** unterscheiden fehlende Dateien von einer hängenden oder gescheiterten Versionsprüfung. Bei einem fehlenden Programm dessen CLI separat installieren oder im Profil einen gültigen absoluten Programmpfad eintragen; danach die Erkennung wiederholen.
+**CLI geprüft** bedeutet, dass die Versionsprüfung gelang. **CLI gefunden** bedeutet, dass der Programmpfad vorhanden ist, ohne das Programm auszuführen. **CLI fehlt**, **Zeitlimit** und **Prüfung fehlgeschlagen** unterscheiden fehlende Dateien von einer hängenden oder gescheiterten Versionsprüfung.
 
 Unter Windows wird ein unterstützter `codex.cmd`-Verweis der offiziellen WinGet-Installation vor der Prüfung eng auf die native Codex-EXE aufgelöst. Branchloom führt die Batch-Datei dabei nicht aus; abweichende oder manipulierte Batch-Inhalte bleiben gesperrt.
 

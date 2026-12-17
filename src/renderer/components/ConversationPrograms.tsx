@@ -1,0 +1,50 @@
+import { useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import type { AgentDetection, AgentPreset } from '../../shared/types';
+import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
+import { AgentProgramHelp } from './AgentProgramHelp';
+import './conversation-programs.css';
+
+interface Props {
+  agents: AgentPreset[];
+  checks: AgentDetection[];
+  onChecked: (checks: AgentDetection[]) => void;
+  disabled: boolean;
+}
+
+/** The team view has no local profile list. Offer the same device-only CLI help here.
+ * Version checks run only on request or after an explicit installation. */
+export function ConversationPrograms({ agents, checks, onChecked, disabled }: Props) {
+  const t = agentLabels(useUiLanguage());
+  const [detecting, setDetecting] = useState(false);
+  const [failure, setFailure] = useState(false);
+  const enabled = agents.filter(agent => agent.enabled && agent.kind === 'codex');
+  const programs = [...new Map(enabled.map(agent => [agent.command, agent])).values()];
+
+  async function check() {
+    if (detecting) return;
+    setDetecting(true); setFailure(false);
+    try { onChecked(await window.studio.detectAgents()); }
+    catch { onChecked([]); setFailure(true); }
+    finally { setDetecting(false); }
+  }
+
+  return <section className="conversation-programs" aria-label={t('programs')}>
+    <div className="agent-profiles-head">
+      <strong>{t('programs')}</strong>
+      <button className="text-button" type="button" disabled={disabled || detecting} onClick={() => void check()}>
+        <RefreshCw size={15} aria-hidden className={detecting ? 'spin' : ''} />{t(detecting ? 'checking' : 'check')}
+      </button>
+    </div>
+    {failure && <p className="inline-error" role="alert">{t('failure')}</p>}
+    {!programs.length && <p>{t('chooseActive')}</p>}
+    {programs.map(agent => {
+      const match = checks.find(item => item.profileId === agent.id && item.kind === agent.kind && item.command === agent.command);
+      return <div key={JSON.stringify([agent.id, agent.command])} className="conversation-program">
+        <strong>{agent.command === 'codex' ? 'Codex CLI' : agent.name}</strong>
+        {match ? <AgentProgramHelp item={match} detecting={disabled || detecting} onRecheck={check} /> : <small>{t('unchecked')}</small>}
+      </div>;
+    })}
+  </section>;
+}

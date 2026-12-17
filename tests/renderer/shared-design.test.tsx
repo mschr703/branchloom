@@ -12,7 +12,7 @@ it('allows explicit CLI setup and a design question without approving the reply'
   const setWorkflow = vi.fn();
   const saveConversationAgent = vi.fn(async choice => ({ settings: { agentId: choice.agentId }, overrideId: choice.agentId, workflowId: null }));
   const discuss = vi.fn(async () => ({ ...guide, history: [{ question: 'Question', reply: 'Answer' }], revision: 1,
-    draft: { text: 'New rule', requestScreenshot: false } }));
+    suggestedText: 'New rule' }));
   const decide = vi.fn();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
@@ -36,8 +36,9 @@ it('allows explicit CLI setup and a design question without approving the reply'
     expect(node.querySelector('.conversation-agent summary')?.textContent).toContain('Local Codex');
     expect(ask.disabled).toBe(false);
     await act(async () => { ask.click(); });
-    expect(discuss).toHaveBeenCalledWith({ projectId: 'p', workspaceId: null, expectedRevision: 0, question: 'Question', draft: guide.draft });
-    expect(node.querySelector<HTMLTextAreaElement>('#design-rule-text')!.value).toBe('New rule');
+    expect(discuss).toHaveBeenCalledWith({ projectId: 'p', workspaceId: null, expectedRevision: 0, question: 'Question', draft: guide.draft, previewChanges: true });
+    expect(node.querySelector<HTMLTextAreaElement>('#design-rule-text')!.value).toBe('');
+    expect(node.querySelector('.design-rule-review ins')?.textContent).toBe('New rule');
     expect(decide).not.toHaveBeenCalled();
   } finally { await act(async () => { root.unmount(); }); node.remove(); vi.unstubAllGlobals(); }
 });
@@ -61,7 +62,9 @@ it('shows approved team rules to a reader and a separate explicit decision to th
     await act(async () => { root.render(<SharedDesignView {...scope} />); });
     expect(node.textContent).toContain('Tall signs');
     expect(node.querySelector('textarea')).toBeNull();
+    expect(node.querySelector('[data-design-view="chat"]')).toBeNull();
     await act(async () => { root.render(<SharedDesignView key="owner" {...scope} />); });
+    await act(async () => node.querySelector<HTMLButtonElement>('[data-design-view="rules"]')!.click());
     expect(node.querySelector<HTMLTextAreaElement>('#design-rule-text')!.value).toBe('Private proposal');
     expect(decideTeamDesign).not.toHaveBeenCalled();
     await act(async () => { [...node.querySelectorAll('button')].find(button => button.textContent === 'Für Team freigeben')!.click(); });

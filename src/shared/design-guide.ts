@@ -18,7 +18,9 @@ export interface DesignGuide {
 }
 
 type GuideKey = Pick<DesignGuide, 'projectId' | 'workspaceId'> & { expectedRevision: number };
-export type DesignDiscussion = GuideKey & { question: string; draft: DesignRules };
+export type DesignDiscussion = GuideKey & { question: string; draft: DesignRules; previewChanges?: boolean };
+/** Suggestions are returned to this editor only. Approval and image permissions never come from the agent. */
+export type DesignReply = DesignGuide & { suggestedText?: string };
 export type DesignDecision = GuideKey & ({ action: 'save'; draft: DesignRules } | { action: 'approve' | 'revoke' | 'clearHistory' });
 
 export type TeamDesignScope = { projectId: string; workspaceId: string; expectedMemberId?: string };

@@ -9,7 +9,16 @@
 .ideas-agent-setup > .text-button { justify-self: start; }
 .ideas-agent-setup .ideas-feedback { margin: 0; padding: 10px 12px; border-left: 3px solid var(--danger); background: var(--surface-2); color: var(--danger); }
 .ideas-agent-setup.conversation-agent { margin: 0; padding: 4px 0; min-width: 0; border-top: 0; }
-.ideas-agent-setup.conversation-agent summary { cursor: pointer; min-height: 36px; line-height: 1.5; padding: 8px 0; color: var(--text); overflow-wrap: anywhere; }
+.ideas-agent-setup.conversation-agent :is(details, summary) { min-width: 0; max-width: 100%; }
+.ideas-agent-setup.conversation-agent summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  cursor: pointer; min-height: 36px; line-height: 1.45; padding: 8px 0; color: var(--muted); overflow-wrap: anywhere;
+}
+.ideas-agent-setup.conversation-agent summary .agent-identity { font-size: 14px; font-weight: 600; color: var(--text); }
+.conversation-agent-change { color: var(--text); font-weight: 510; }
+.conversation-agent-change::after { display: inline-block; content: ''; margin: 0 4px 3px 8px; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.conversation-agent details[open] .conversation-agent-change::after { transform: rotate(225deg); margin-bottom: 0; }
+.conversation-agent summary:hover .conversation-agent-change { text-decoration: underline; text-underline-offset: 3px; }
 .ideas-agent-setup.conversation-agent details[open] { padding-bottom: 8px; }
 .ideas-agent-setup.conversation-agent small { display: block; margin: 4px 0; }
 .ideas-agent-setup.conversation-agent :is(select,button,summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

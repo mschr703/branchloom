@@ -22,6 +22,11 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
   const query = (input.query?.trim() ?? '').normalize('NFKC').toLocaleLowerCase('de-DE');
   const category = input.category ?? 'all';
   const offset = input.offset ?? 0;
+  // Transfers are installed on the desktop only. A retained private backup is not an active inbox destination.
+  const transfers = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='project_team_transfers'").get();
+  const active = transfers
+    ? 'AND NOT EXISTS (SELECT 1 FROM project_team_transfers t WHERE t.project_id=all_items.project_id AND t.remote_id IS NOT NULL)'
+    : '';
   const rows = store.db.prepare(`WITH all_items AS (
     SELECT 'workflow:' || w.id AS id, 'workflow' AS kind,
       CASE
@@ -104,6 +109,7 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
   SELECT * FROM all_items
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)
     AND (? = 'all' OR category = ?)
+    ${active}
   ORDER BY recorded_at DESC, id DESC LIMIT ? OFFSET ?`).all(query, query, query, query, category, category, PAGE_SIZE + 1, offset) as Row[];
   return {
     items: rows.slice(0, PAGE_SIZE).map((row) => ({

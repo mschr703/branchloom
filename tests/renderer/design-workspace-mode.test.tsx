@@ -94,6 +94,33 @@ it('shows only verified team shares in a linked local overview and clears them o
   } finally { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); }
 });
 
+it('opens a fresh design conversation directly from Agents while a card link still opens its wireframe', async () => {
+  const mount = document.createElement('div'), root = createRoot(mount);
+  const projectId = 'fresh-design';
+  const listProjectWireframes = vi.fn(), listProjectQaCaptures = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', {
+    listProjectWireframes, listProjectQaCaptures, designSelections: async () => [],
+    onDesignSelection: () => () => undefined, designInspectionSetBounds: async () => undefined,
+    designInspectionSetVisible: async () => ({ projectId: null, sourceUrl: null, ready: false, armed: false }),
+    designGuide: async () => ({ projectId, workspaceId: null, revision: 0, approved: null, history: [],
+      draft: { text: '', requestScreenshot: false } }),
+    agents: async () => [], conversationAgent: async () => ({ settings: { agentId: null } }),
+  });
+  const open = (card?: string) => act(async () => root.render(<DesignInspectionView key={card ?? 'agent'}
+    projectId={projectId} active cards={[]} columns={[]} queueState="off" startChat startCardId={card}
+    onOpenCard={() => undefined} onCreated={() => undefined} />));
+  try {
+    await open();
+    expect(mount.querySelector('[data-design-view="chat"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(mount.querySelector('.design-chat-footer textarea')).not.toBeNull();
+    await open('specific');
+    expect(mount.querySelector('.design-workspace-draft')?.hasAttribute('hidden')).toBe(false);
+    expect(listProjectWireframes).not.toHaveBeenCalled();
+    expect(listProjectQaCaptures).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
+});
+
 it('restores a local design question and rule draft after opening Agents, scoped to project, workspace and revision', async () => {
   const mount = document.createElement('div'); document.body.append(mount);
   const root = createRoot(mount);
@@ -131,10 +158,12 @@ it('restores a local design question and rule draft after opening Agents, scoped
   });
   try {
     await act(async () => root.render(design()));
-    await act(async () => button('Designagent').click());
+    await act(async () => button('Designchat').click());
     await type(question, 'A private draft question');
+    await act(async () => button('Designregeln').click());
     await type(rule, 'A private draft rule');
     await act(async () => mount.querySelector<HTMLInputElement>('.design-proof-choice input')!.click());
+    await act(async () => button('Designchat').click());
     await act(async () => button('Agenten öffnen').click());
     expect(opened).not.toHaveBeenCalled();
     await act(async () => button('Agenten öffnen').click());
@@ -142,11 +171,11 @@ it('restores a local design question and rule draft after opening Agents, scoped
     await act(async () => root.render(null));
     expect(guard).toBeUndefined();
     await act(async () => root.render(design('other')));
-    await act(async () => button('Designagent').click());
+    await act(async () => button('Designchat').click());
     expect(field(question).value).toBe('');
     expect(field(rule).value).toBe('Saved 2');
     await act(async () => root.render(design()));
-    expect(button('Designagent').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Designchat').getAttribute('aria-pressed')).toBe('true');
     expect(field(question).value).toBe('A private draft question');
     expect(field(rule).value).toBe('A private draft rule');
     expect(mount.querySelector<HTMLInputElement>('.design-proof-choice input')!.checked).toBe(true);
@@ -162,6 +191,7 @@ it('restores a local design question and rule draft after opening Agents, scoped
     expect(mount.textContent).toContain('Zugriff fehlt');
     authorized = true; revision++;
     await act(async () => button('Neu laden').click());
+    await act(async () => button('Änderungen prüfen').click());
     expect(button('Entwurf speichern').disabled).toBe(true);
     expect(field(rule).value).toBe('A private draft rule');
     await act(async () => button('Gespeicherten Entwurf übernehmen').click());
@@ -170,7 +200,8 @@ it('restores a local design question and rule draft after opening Agents, scoped
     expect(decide).not.toHaveBeenCalled();
     await act(async () => root.render(null));
     await act(async () => root.render(design('local-design', 'specific-card')));
-    expect(button('Entwurf').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Entwürfe und Aufnahmen').getAttribute('aria-pressed')).toBe('true');
+    expect(mount.querySelector('.design-workspace-draft')?.hasAttribute('hidden')).toBe(false);
   } finally { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); }
 });
 
@@ -204,16 +235,17 @@ it('keeps an unsaved draft mounted while inspecting the running app and hides na
     await act(async () => { root.render(<DesignInspectionView projectId="synthetic-project" active cards={[]} columns={[]} queueState="off" onOpenCard={() => undefined} onCreated={() => undefined} />); });
     const draft = mount.querySelector<HTMLInputElement>('input[aria-label="Synthetic draft"]')!;
     const modes = [...mount.querySelectorAll<HTMLButtonElement>('.design-workspace-modes button')];
-    expect(modes.map((button) => button.textContent)).toEqual(['Übersicht', 'Designagent', 'Entwurf', 'Laufende App prüfen']);
-    const buttons = modes.filter(button => button.textContent !== 'Designagent');
+    expect(modes.map((button) => button.textContent)).toEqual(['Designchat', 'Designregeln', 'Entwürfe und Aufnahmen', 'Laufende App prüfen']);
+    const overview = modes[2]!, preview = modes[3]!;
+    const editor = mount.querySelector<HTMLButtonElement>('[data-design-view="draft"]')!;
     expect(mount.textContent).toContain('Workspace layout');
     expect(mount.querySelector('.design-workspace-draft')?.hasAttribute('hidden')).toBe(true);
     expect(mount.querySelector('.design-inspection-tools')?.hasAttribute('hidden')).toBe(true);
-    await act(async () => { buttons[1]!.click(); });
+    await act(async () => { editor.click(); });
     expect(mount.querySelector('.design-workspace-draft')?.hasAttribute('hidden')).toBe(false);
     draft.value = 'Changed but not saved';
 
-    await act(async () => { buttons[2]!.click(); });
+    await act(async () => { preview.click(); });
     expect(mount.querySelector('.design-workspace-draft')?.hasAttribute('hidden')).toBe(true);
     expect(mount.querySelector('.design-inspection-tools')?.hasAttribute('hidden')).toBe(false);
     expect(setVisible).not.toHaveBeenCalledWith(false);
@@ -228,7 +260,8 @@ it('keeps an unsaved draft mounted while inspecting the running app and hides na
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
     expect(mount.querySelector<HTMLButtonElement>('.design-inspection-toolbar button')!.textContent).toBe('Vorschau öffnen');
 
-    await act(async () => { buttons[1]!.click(); });
+    await act(async () => { overview.click(); });
+    await act(async () => { editor.click(); });
     expect(mount.querySelector('input[aria-label="Synthetic draft"]')).toBe(draft);
     expect(draft.value).toBe('Changed but not saved');
     expect(mount.querySelector('.design-inspection-tools')?.hasAttribute('hidden')).toBe(true);
@@ -246,7 +279,7 @@ it('keeps an unsaved draft mounted while inspecting the running app and hides na
     expect(mount.querySelector('input[aria-label="Synthetic draft"]')).toBe(draft);
     draft.focus();
     expect(document.activeElement).toBe(draft);
-    await act(async () => { buttons[0]!.click(); });
+    await act(async () => { overview.click(); });
     const storedDraft = mount.querySelector<HTMLButtonElement>('.design-overview-document')!;
     await act(async () => { storedDraft.click(); });
     expect(mount.querySelector('.design-inspection.wireframe-focus')).not.toBeNull();

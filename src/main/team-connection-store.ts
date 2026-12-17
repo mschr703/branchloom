@@ -16,6 +16,8 @@ export interface SavedTeamConnection {
   displayName: string;
   role: TeamRole;
   coordinatorUrl: string;
+  /** A scoped session issued by the personal account on this device. */
+  personal?: true;
 }
 
 export interface TeamConnectionSecret extends SavedTeamConnection { credential: string }
@@ -64,7 +66,8 @@ function checked(value: unknown): TeamConnectionSecret {
     /[\x00-\x1f\x7f]/.test(row.displayName) ||
     typeof row.coordinatorUrl !== 'string') throw new Error('Saved team connection is invalid.');
   return { workspaceId: row.workspaceId, memberId: row.memberId, credential: row.credential,
-    role: row.role, displayName: row.displayName, coordinatorUrl: savedEndpoint(row.coordinatorUrl) };
+    role: row.role, displayName: row.displayName, coordinatorUrl: savedEndpoint(row.coordinatorUrl),
+    ...(row.personal === true ? { personal: true } : {}) };
 }
 
 /** Team credentials remain in Electron userData, encrypted with the OS storage provider. */
@@ -84,10 +87,13 @@ export class TeamConnectionStore {
     return (await this.serialize(() => this.read())).find((item) => item.workspaceId === workspaceId) ?? null;
   }
 
-  async save(input: TeamConnectionSecret): Promise<SavedTeamConnection> {
+  async save(input: TeamConnectionSecret, expectedCredential?: string | null): Promise<SavedTeamConnection> {
     return this.serialize(async () => {
       const value = checked(input);
       const existing = await this.read();
+      if (expectedCredential !== undefined &&
+          (existing.find(row => row.workspaceId === value.workspaceId)?.credential ?? null) !== expectedCredential)
+        throw new Error('CLOUD_CONFLICT');
       const entries = [...existing.filter((item) => item.workspaceId !== value.workspaceId), value];
       if (entries.length > MAX_CONNECTIONS) throw new Error('Too many saved team connections.');
       await this.write(entries);

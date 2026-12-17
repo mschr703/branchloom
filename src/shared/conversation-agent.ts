@@ -16,4 +16,6 @@ export interface ConversationProfile {
   settings: WorkflowAgentSettings;
   overrideId: string | null;
   workflowId: string | null;
+  /** Passive lookup of the standard "codex" command on this device. No version or login check. */
+  codexStatus?: 'found' | 'missing';
 }

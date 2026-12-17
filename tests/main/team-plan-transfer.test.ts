@@ -1,0 +1,216 @@
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import { globalInboxItems } from '../../src/main/global-inbox';
+import { StudioStore } from '../../src/main/store';
+import { TeamPlanTransfer } from '../../src/main/team-plan-transfer';
+import { transferGitStatus } from '../../src/main/team-agent-checkout';
+import { CloudAccountClient } from '../../src/main/cloud-account-client';
+import type { TeamConnectionStore } from '../../src/main/team-connection-store';
+import type { TeamProjectDirectory } from '../../src/shared/cloud-account';
+import type { ImportTeamPlan, TransferReceipt } from '../../src/shared/team-plan-transfer';
+
+const cleanup: Array<() => void> = [];
+afterEach(() => { for (const fn of cleanup.splice(0)) fn(); });
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-plan-'));
+  const folder = join(root, 'art');
+  mkdirSync(folder);
+  const file = join(root, 'studio.sqlite');
+  let store = new StudioStore(file);
+  cleanup.push(() => { if (store.db.open) store.close(); rmSync(root, { recursive: true, force: true }); });
+  const project = store.createProject({ name: 'Festival', path: folder });
+  const scope = { projectId: project.id, workspaceId: randomUUID(), expectedMemberId: randomUUID() };
+  const columnId = store.snapshot(project.id).columns[0]!.id;
+  const create = (title: string) => store.createCard({ title, projectId: project.id, columnId });
+  const primary = create('Plan the stage');
+  const remoteId = randomUUID();
+  const directory: TeamProjectDirectory = { workspaceId: scope.workspaceId, memberId: scope.expectedMemberId,
+    importVersion: 1, limit: 3, projects: [{ id: randomUUID(), name: 'Main', primary: true, access: [] }], members: [] };
+  const checkout = { checkout: vi.fn(() => null), setCheckout: vi.fn(() => folder) };
+  const replies: TransferReceipt[] = [];
+  let drop = false;
+  const cloud = {
+    teamProjectDirectory: vi.fn(async () => directory),
+    importPlan: vi.fn(async (_scope: unknown, data: ImportTeamPlan | Omit<ImportTeamPlan, 'plan'>) => {
+      if (!('plan' in data)) {
+        const receipt = replies.find(receipt => receipt.digest === data.digest);
+        if (!receipt) throw Error('CLOUD_UPDATE');
+        return receipt;
+      }
+      expect(data.digest).toBe(createHash('sha256').update(JSON.stringify(data.plan)).digest('hex'));
+      const receipt = { id: remoteId, name: data.plan.name, digest: data.digest };
+      replies.push(receipt);
+      directory.projects.push({ id: remoteId, name: receipt.name, primary: false, access: [] });
+      if (drop) throw Error('CLOUD_UNAVAILABLE');
+      return receipt;
+    }),
+  };
+  const git = vi.fn(async () => ({ head: 'a'.repeat(40), remote: true, changes: 1, files: ['local-fixture.txt'], ahead: 1 }));
+  const transfer = () => new TeamPlanTransfer(store, cloud, checkout, git);
+  const manager = transfer();
+  return { manager, scope, create, primary, store, folder, directory, replies, git, cloud, checkout, remoteId,
+    loseReply: () => { drop = true; }, restart: () => { store.close(); store = new StudioStore(file); return transfer(); } };
+}
+
+it('previews locally and preserves cards, local files and a private backup after a verified receipt', async () => {
+  const f = fixture();
+  const preview = await f.manager.preview(f.scope);
+  expect(preview).toMatchObject({ cards: 1, columns: 6, used: 1, limit: 3, blocked: false, previouslyImported: false });
+  expect(preview.review).toContainEqual({ title: f.primary.title, detail: '' });
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  expect(f.manager.localProjects()).toHaveLength(1);
+  const confirm = { ...f.scope, previewId: preview.previewId, confirmed: true as const };
+  const [a, b] = await Promise.allSettled([f.manager.confirm(confirm), f.manager.confirm(confirm)]);
+  expect([a.status, b.status].sort()).toEqual(['fulfilled', 'rejected']);
+  expect(f.replies).toHaveLength(1);
+  const body = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(body.plan.cards[0]?.id).toBe(f.primary.id);
+  expect(JSON.stringify(body)).not.toContain('local-fixture');
+  expect(JSON.stringify(body)).not.toContain(f.folder.split(/[\\/]/).at(-2));
+  expect(f.checkout.setCheckout).toHaveBeenCalledExactlyOnceWith(f.scope.workspaceId, f.remoteId, f.scope.expectedMemberId, f.folder);
+  expect(f.manager.localProjects()).toHaveLength(0);
+  expect(f.store.snapshot(f.scope.projectId).cards[0]!.title).toBe(f.primary.title);
+  const reopened = f.restart();
+  expect(reopened.backups()[0]).toMatchObject({ remoteId: f.remoteId, projectId: f.scope.projectId, path: f.folder });
+  expect(reopened.localProjects()).toHaveLength(0);
+  await expect(reopened.preview(f.scope)).rejects.toThrow('PLAN_LINKED');
+});
+
+it('refuses stale previews and scope switches and never trusts renderer-provided plan content', async () => {
+  const f = fixture();
+  let preview = await f.manager.preview(f.scope);
+  const confirm = () => ({ ...f.scope, previewId: preview.previewId, confirmed: true as const });
+  await expect(f.manager.confirm({ ...confirm(), expectedMemberId: randomUUID() })).rejects.toThrow('PLAN_CHANGED');
+  await expect(f.manager.confirm({ ...confirm(), workspaceId: randomUUID() })).rejects.toThrow('PLAN_CHANGED');
+  f.create('Changed');
+  await expect(f.manager.confirm(confirm())).rejects.toThrow('PLAN_CHANGED');
+  preview = await f.manager.preview(f.scope);
+  f.git.mockResolvedValueOnce({ ...preview.git, head: 'b'.repeat(40), changes: 1, ahead: 1 });
+  await expect(f.manager.confirm(confirm())).rejects.toThrow('PLAN_CHANGED');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  expect(f.manager.localProjects()).toHaveLength(1);
+});
+
+it('requires support and free capacity before sending and rechecks access after acknowledgement', async () => {
+  const f = fixture();
+  delete f.directory.importVersion;
+  await expect(f.manager.preview(f.scope)).rejects.toThrow('CLOUD_UPDATE');
+  f.directory.importVersion = 1;
+  f.directory.limit = 1;
+  const preview = await f.manager.preview(f.scope);
+  expect(preview.used).toBe(preview.limit);
+  await expect(f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true })).rejects.toThrow();
+  f.directory.limit = 2;
+  const next = await f.manager.preview(f.scope);
+  f.directory.limit = 1;
+  await expect(f.manager.confirm({ ...f.scope, previewId: next.previewId, confirmed: true })).rejects.toThrow('CLOUD_FULL');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  f.directory.limit = 3;
+  const valid = await f.manager.preview(f.scope);
+  f.cloud.teamProjectDirectory.mockResolvedValueOnce(f.directory).mockRejectedValueOnce(Error('CLOUD_LOCKED'));
+  await expect(f.manager.confirm({ ...f.scope, previewId: valid.previewId, confirmed: true })).rejects.toThrow('CLOUD_LOCKED');
+  expect(f.manager.localProjects()).toHaveLength(1);
+  expect(f.manager.backups()).toEqual([]);
+  expect(f.checkout.setCheckout).not.toHaveBeenCalled();
+});
+
+it('never sends suspected secrets and never returns matched text in the preview', async () => {
+  const f = fixture();
+  const unsafe = 'https://user:fixture@example.test/private';
+  f.create(unsafe);
+  const preview = await f.manager.preview(f.scope);
+  expect(preview.blocked).toBe(true);
+  expect(preview.review).toEqual([]);
+  expect(JSON.stringify(preview)).not.toContain(unsafe);
+  await expect(f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true })).rejects.toThrow();
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+});
+
+it.each([false,true])('resumes a lost response after restart without a second upload, local changes=%s', async changed => {
+  const f = fixture();
+  f.loseReply();
+  const preview = await f.manager.preview(f.scope);
+  await expect(f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  if (changed) f.create('Only in the local copy');
+  expect(f.manager.localProjects()).toHaveLength(1);
+  const reopened = f.restart();
+  await expect(reopened.preview({ ...f.scope, workspaceId: randomUUID() })).rejects.toThrow('PLAN_PENDING');
+  f.directory.limit = 2;
+  let after = await reopened.preview(f.scope);
+  expect(after.previouslyImported).toBe(true);
+  expect(after.localChanged).toBe(changed);
+  if (changed) {
+    await expect(reopened.confirm({ ...f.scope, previewId: after.previewId, confirmed: true })).rejects.toThrow('PLAN_CHANGED');
+    after = await reopened.preview(f.scope);
+  }
+  await reopened.confirm({ ...f.scope, previewId: after.previewId, confirmed: true, retainLocalChanges: changed });
+  expect(f.replies).toHaveLength(1);
+  expect(reopened.localProjects()).toHaveLength(0);
+  expect(reopened.backups()).toHaveLength(1);
+});
+
+it('observes uncommitted changes and local upstream evidence without exposing the remote', async () => {
+  const f = fixture();
+  expect((await transferGitStatus(f.folder)).head).toBeNull();
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.folder,
+    env: { ...process.env, GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: '' }, windowsHide: true });
+  git('init','-q');
+  writeFileSync(join(f.folder, 'fixture.txt'), 'Hello');
+  git('add', '--', 'fixture.txt');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'sample');
+  git('remote', 'add', 'origin', 'https://example.test/never-send-this.git');
+  writeFileSync(join(f.folder, 'new.txt'), 'Only local');
+  const status = await transferGitStatus(f.folder);
+  expect(status).toMatchObject({ remote: true, ahead: null, files: ['new.txt'], changes: 1 });
+  expect(status.head).toMatch(/^[a-f0-9]+$/);
+  expect(JSON.stringify(status)).not.toContain('never-send-this');
+});
+
+it('binds the transfer to the configured site and sends the target workspace on both calls', async () => {
+  const f = fixture();
+  const { workspaceId, expectedMemberId: memberId } = f.scope;
+  const origin = 'https://accounts.example.test';
+  const store = { get: async () => ({ workspaceId, memberId, credential: randomUUID(), role:'owner', coordinatorUrl:origin + '/cloud' }) };
+  const connection = await store.get();
+  const call = vi.fn(async (url: string, opts: RequestInit) => {
+    expect(url).toBe(origin + '/cloud/projects/import');
+    expect(new Headers(opts.headers).get('X-Branchloom-Workspace')).toBe(workspaceId);
+    expect(opts.redirect).toBe('error');
+    return Response.json({ id: f.remoteId, name: 'Festival', digest: 'c'.repeat(64) }, { status: 201 });
+  });
+  const client = new CloudAccountClient({ get: async () => connection } as unknown as TeamConnectionStore,
+    origin, call as unknown as typeof fetch);
+  const input = { requestId: randomUUID(), digest: 'c'.repeat(64) };
+  await client.importPlan(f.scope, input);
+  call.mockResolvedValueOnce(Response.json({}, { status: 413 }));
+  await expect(client.importPlan(f.scope, input)).rejects.toThrow('CLOUD_INVALID');
+  expect(call).toHaveBeenCalledTimes(2);
+});
+
+it('hides retained local review messages once the shared plan is active', async () => {
+  const f = fixture();
+  const stamp = new Date().toISOString();
+  f.store.db.prepare(`INSERT INTO card_qa_reports (id,card_id,project_id,requested_url,final_url,started_at,ended_at,status,diagnostics_json,note)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(randomUUID(), f.primary.id, f.scope.projectId, 'http://127.0.0.1/', null,
+      stamp, stamp, 'failed', JSON.stringify([{ message: 'Test failure' }]), null);
+  expect(globalInboxItems(f.store).items).toHaveLength(1);
+  const preview = await f.manager.preview(f.scope);
+  await f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true });
+  expect(globalInboxItems(f.store).items).toEqual([]);
+  expect(f.store.db.prepare('SELECT count(*) FROM card_qa_reports').pluck().get()).toBe(1);
+});
+
+it('does not pin a local project to a full team after a definitive allocation conflict', async () => {
+  const f = fixture();
+  f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_CONFLICT'));
+  const preview = await f.manager.preview(f.scope);
+  await expect(f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true })).rejects.toThrow('CLOUD_CONFLICT');
+  expect(f.manager.localProjects()).toHaveLength(1);
+  expect(f.store.db.prepare('SELECT count(*) FROM project_team_transfers').pluck().get()).toBe(0);
+});

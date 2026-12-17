@@ -121,6 +121,18 @@
   .topbar-search-slot:not(.is-open) { width: clamp(160px, calc(100vw - 1100px), 320px); }
   .topbar-search-slot:not(.is-open) .search-trigger kbd { display: none; }
 }
+/* The profile and conversation actions share the right edge with Pause.
+   Keep the search anchored to the workspace centre as the window shrinks. */
+@media (min-width: 1201px) and (max-width: 1490px) {
+  .topbar:has(.project-pause-button) .topbar-search-slot:not(.is-open) {
+    width: clamp(160px, calc(100vw - 1160px), 320px);
+  }
+  .topbar:has(.project-pause-button) .topbar-search-slot:not(.is-open) .search-trigger kbd { display: none; }
+}
+@media (min-width: 1201px) and (max-width: 1320px) {
+  .topbar-actions .project-pause-button { min-width: 32px; padding: 6px; justify-content: center; }
+  .topbar-actions .project-pause-button span { display: none; }
+}
 @media (max-width: 1200px) {
   .topbar-search-slot { position: relative; top: auto; left: auto; transform: none; flex: 0 0 38px; width: 38px; }
   .topbar-search-slot.is-open { position: absolute; left: 190px; right: 12px; width: auto; transform: translateY(-50%); }

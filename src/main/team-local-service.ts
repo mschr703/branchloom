@@ -261,6 +261,14 @@ export class TeamLocalService {
     return { run, repeated: result.repeated };
   }
 
+  async ownedDirectory() {
+    const teams = await this.ownedWorkspaces();
+    const statement = this.store.db.prepare(`SELECT projects.id, projects.name FROM projects
+      JOIN team_projects ON team_projects.project_id = projects.id
+      WHERE workspace_id = ? ORDER BY projects.name COLLATE NOCASE, projects.id`);
+    return teams.map(team => ({ ...team, projects: statement.all(team.workspaceId) as { id: string; name: string }[] }));
+  }
+
   async ownedWorkspaces(): Promise<OwnedTeamWorkspace[]> {
     const result: OwnedTeamWorkspace[] = [];
     for (const saved of await this.connections.list()) {
@@ -311,13 +319,22 @@ export class TeamLocalService {
     if (transport !== 'local' && transport !== 'tailnet' && transport !== 'lan') throw new Error('Invalid team invitation transport.');
     const hosted = await this.hostedProject(projectId);
     if (!hosted) throw new Error('This project has no team workspace.');
-    if (transport === 'tailnet' && !this.tailnetUrl) throw new Error('Enable Tailscale team access before inviting a peer.');
+    const tailnetUrl = this.tailnetUrl, generation = this.tailnetGeneration;
+    if (transport === 'tailnet' && !tailnetUrl) throw new Error('Enable Tailscale team access before inviting a peer.');
     const verifiedLanOrigin = transport === 'lan'
       ? await this.verifyLan(lanOrigin ?? '', hosted.coordinatorUrl) : null;
     const owner = await this.ownerConnection(hosted.workspaceId);
+    // An owner lookup can overlap a stop or a network switch. Issue no code
+    // until the listener and current device address agree in this generation.
+    if (transport === 'tailnet') {
+      const current = await this.tailnetAddress();
+      if (!this.tailnetRequested || generation !== this.tailnetGeneration || !tailnetUrl ||
+          tailnetUrl !== this.tailnetUrl || new URL(tailnetUrl).hostname !== current)
+        throw new Error('Check Tailscale team access before inviting a peer.');
+    }
     const invitation = createTeamMemberInvite(this.store.db, owner.credential, hosted.workspaceId, role, projectId);
     return { inviteId: invitation.inviteId, inviteSecret: invitation.secret,
-      coordinatorUrl: transport === 'tailnet' ? this.tailnetUrl! : verifiedLanOrigin ?? hosted.coordinatorUrl,
+      coordinatorUrl: transport === 'tailnet' ? tailnetUrl! : verifiedLanOrigin ?? hosted.coordinatorUrl,
       expiresAt: invitation.expiresAt };
   }
 

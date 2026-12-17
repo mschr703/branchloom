@@ -16,7 +16,11 @@ Räumliche Bereiche können beschriftet und in Größe und Lage verändert werde
 
 Ein gespeicherter Entwurf kann ausgewählt und mit dem Projektagenten besprochen werden. Rückfragen verwenden einen begrenzten Gesprächsverlauf; aktuelle gespeicherte Boxen und Projektquellen bleiben die Belege. Ein Vorschlag für eine bestehende Box erscheint zunächst als editierbare Änderung im Inspector. **In Plan übernehmen** gibt einen gespeicherten Entwurf ausdrücklich frei. Erst freigegebene Elemente dürfen in den Plankontext von Kartenagenten oder Workflow-Planung eingehen. Ein freigegebener Arbeitsschritt oder eine freigegebene Ideen-Notiz lässt sich nach Prüfung ausdrücklich in eine echte Kanban-Karte überführen; die Whiteboard-Box verweist danach auf deren stabile ID. Dafür muss eine Spalte ohne automatischen Agentenstart gewählt und eine laufende Projektwarteschlange pausiert sein. Diese Handlung startet keinen Agenten.
 
-Diese Stufe bietet noch keine Remote-Bildvorschau, verschachtelten Unterboards oder dieselben freien Bereiche im Team-Whiteboard. Sie ersetzt nicht die separate Freigabe für Teampläne und Aufgabenstarts.
+## Gemeinsames Team-Whiteboard
+
+Das Team sieht die gespeicherte Größe und Position der Boxen. Die Detailansicht zeigt alle Punkte einer Aufgabenliste mit ihrem jeweiligen Erledigungsstand. Bereiche und freie Linien erscheinen an ihren ursprünglichen Positionen, wenn der Koordinator sie über die optionale Erweiterung der v1-Schnittstelle liefert. Bei älteren Koordinatoren bleiben Boxen und Verbindungen sichtbar. Bereiche, freie Linien und die einzelnen Listeneinträge sind in dieser Ansicht schreibgeschützt.
+
+Der aktualisierte Koordinator sendet für Bilder, lokale Datei- und Ordnerverweise sowie gespeicherte Weblinks einen Platzhalter ohne Titel, Beschreibung, Pfad, URL oder Bilddaten. Ein manuell in eine gewöhnliche Textbox geschriebener Pfad ist Teil des sichtbaren Textes. Das Öffnen des Whiteboards erteilt keine Freigabe für Teampläne oder Aufgabenstarts.
 
 ## Bedienung
 

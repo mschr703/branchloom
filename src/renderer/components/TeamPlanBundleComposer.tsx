@@ -37,7 +37,7 @@ export function TeamPlanBundleComposer({ workspaceId, projectId, snapshot, board
   const edge = candidateEdges.find((item) => item.id === edgeId);
   const source = edge ? snapshot.nodes.find((node) => node.id === edge.sourceId) : null;
   const target = edge ? snapshot.nodes.find((node) => node.id === edge.targetId) : null;
-  const eligible = [first, second].every((node) => node && node.planState === 'draft' && !node.reference &&
+  const eligible = [first, second].every((node) => node && node.planState === 'draft' && !node.reference && !node.localAttachment &&
     (node.shape === 'card' || node.shape === 'step'));
   const input: TeamPlanBundleInput | null = edge && source && target && sourceColumnId && targetColumnId && dependency
     ? { sourceNodeId: source.id, targetNodeId: target.id, edgeId: edge.id, sourceColumnId, targetColumnId,

@@ -1,4 +1,4 @@
-import { DESIGN_HISTORY_LIMIT, DESIGN_QUESTION_LIMIT, type DesignGuide, type TeamDesignDiscussion,
+import { DESIGN_HISTORY_LIMIT, DESIGN_QUESTION_LIMIT, type DesignReply, type TeamDesignDiscussion,
   type TeamDesignScope, type TeamDesignSnapshot } from '../shared/design-guide';
 import { proposeDesign } from './design-discussion';
 import { checkedRules } from './design-guide';
@@ -40,7 +40,7 @@ export function checkedTeamDesign(value: unknown, scope: TeamDesignScope, member
 
 /** Run only on the owner's device, without reading files from any local project. */
 export async function discussTeamDesign(store: StudioStore, remote: TeamRemoteClient, input: TeamDesignDiscussion,
-  execute?: PlannerExecutor): Promise<DesignGuide> {
+  execute?: PlannerExecutor): Promise<DesignReply> {
   const session = await remote.checkoutSession(input.workspaceId);
   const current = await remote.teamDesign(input, undefined, session);
   if (!current.ownerGuide || current.memberId !== input.expectedMemberId) throw new Error('Nur der Owner kann Designregeln vorschlagen lassen.');
@@ -49,7 +49,8 @@ export async function discussTeamDesign(store: StudioStore, remote: TeamRemoteCl
   const result = await proposeDesign(store, input, current.ownerGuide, { id: input.projectId, name: current.projectName,
     team: { workspaceId: input.workspaceId, expectedMemberId: current.memberId } }, execute);
   const updated = await remote.teamDesign(input, { workspaceId: input.workspaceId, projectId: input.projectId,
-    expectedMemberId: current.memberId, expectedRevision: current.ownerGuide.revision, action: 'exchange', ...result }, session);
+    expectedMemberId: current.memberId, expectedRevision: current.ownerGuide.revision, action: 'exchange',
+    question: result.question, reply: result.reply, draft: input.previewChanges ? current.ownerGuide.draft : result.draft }, session);
   if (!updated.ownerGuide) throw new Error(invalid);
-  return updated.ownerGuide;
+  return input.previewChanges ? { ...updated.ownerGuide, suggestedText: result.draft.text } : updated.ownerGuide;
 }

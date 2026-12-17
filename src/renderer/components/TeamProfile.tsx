@@ -78,7 +78,8 @@ export function TeamPortrait({ scope, revision }: { scope: ProfileScope; revisio
 type Props = { scope: ProfileScope; onSaved?: () => void; disabled?: boolean; compact?: boolean; avatar?: MemberProfile };
 
 /** Mount once per project and membership. Editing from the roster or account dialog updates the same portrait. */
-export function TopbarProfile({ workspaceId, projectId, memberId, disabled }: Omit<ProfileScope, 'expectedMemberId'> & { disabled?: boolean }) {
+export function TopbarProfile({ workspaceId, projectId, memberId, disabled, render }: Omit<ProfileScope, 'expectedMemberId'> &
+  { disabled?: boolean; render?: (profile: MemberProfile | null) => React.ReactNode }) {
   const [profile, setProfile] = useState<MemberProfile | null>(null);
   useEffect(() => {
     let active = true;
@@ -93,6 +94,7 @@ export function TopbarProfile({ workspaceId, projectId, memberId, disabled }: Om
     }).catch(() => undefined);
     return () => { active = false; profileUpdates.removeEventListener(key, changed); };
   }, [workspaceId, projectId, memberId]);
+  if (render) return render(profile);
   return profile && <ProfileButton avatar={profile} disabled={disabled}
     scope={{ workspaceId, projectId, memberId, expectedMemberId: memberId }} />;
 }

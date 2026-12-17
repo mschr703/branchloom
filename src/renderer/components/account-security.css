@@ -1,0 +1,24 @@
+.personal-security { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.personal-security .account-line { justify-content: space-between; }
+.personal-security .account-form input { width: 100%; min-width: 0; }
+.personal-security .account-form small, .personal-security li > svg { color: var(--muted); }
+.personal-security ul { margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.personal-security li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 12px;
+  border-top: 1px solid var(--border);
+  padding-block: 16px;
+}
+.personal-security li > svg { margin-top: 2px; }
+.personal-session-confirm { grid-column: 2 / -1; display: grid; gap: 8px; }
+.personal-session-confirm .account-actions { justify-content: flex-end; }
+.personal-security button:active:not(:disabled) { transform: scale(.98); }
+.account-hub .personal-security button:disabled { opacity: .7; cursor: default; }
+.account-hub .personal-security :is(input,button) { scroll-margin-block: 84px 12px; }
+@media (max-width: 510px), (pointer: coarse) {
+  .personal-security li { grid-template-columns: 20px minmax(0, 1fr); }
+  .personal-security li > button { grid-column: 2; justify-self: start; padding-inline: 0; }
+  .account-hub .personal-security :is(button,input) { min-width: 44px; min-height: 44px; }
+}

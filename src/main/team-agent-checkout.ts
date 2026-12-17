@@ -1,3 +1,4 @@
+import type { TransferGit } from '../shared/team-plan-transfer';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
@@ -54,6 +55,21 @@ async function realDirectory(path: string): Promise<string> {
     }
   }
   return realpath(directory);
+}
+
+/** Local observations only. Never fetch, push, include a remote URL or upload filenames. */
+export async function transferGitStatus(directory: string): Promise<TransferGit> {
+  const head = await readTeamCheckoutHead(directory).catch(() => null);
+  if (!head) return { head, remote: false, ahead: null, changes: null, files: [] };
+  const [remotes, status, count] = await Promise.all([
+    git(directory, ['remote']).catch(() => ''),
+    git(directory, ['status', '--porcelain=v1', '-z', '--no-renames', '--ignore-submodules=all', '--untracked-files=normal']).catch(() => null),
+    git(directory, ['rev-list', '--count', '@{upstream}..HEAD']).catch(() => ''),
+  ]);
+  const files = status?.split('\0').filter(Boolean) ?? [];
+  return { head, remote: !!remotes.trim(), ahead: /^\d+$/.test(count) ? Number(count) : null,
+    changes: status === null ? null : files.length,
+    files: files.slice(0, 40).map(row => row.slice(3, 243).replace(/[\p{Cc}\p{Bidi_Control}]/gu, '�')) };
 }
 
 /** Read only the local Git root and commit. Do not fetch objects, inspect files or return Git diagnostics. */

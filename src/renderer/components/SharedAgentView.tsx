@@ -146,7 +146,7 @@ function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConvers
         {access.deviceManager ? <DeviceTeamManager workspaceId={workspaceId} projectId={projectId}
           memberId={access.memberId} board={access.board} profileOnly /> :
           <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={access.memberId} isOwner={access.owner} localOwner={false} />}
-        <ConversationAssignments projectId={projectId} team={access} onOpen={onOpenConversation} />
+        <ConversationAssignments projectId={projectId} team={access} onOpen={onOpenConversation} showPrograms />
         {access.canStart ? <MemberProfileChoice {...access} onNavigate={onNavigate} /> : <div className="shared-agent-next">
           <p>Für eigene Kartenläufe brauchst du Bearbeitungszugang und die Freigabe „Agentenstart“.
             Bitte den Team-Owner, deine Rechte für dieses Projekt zu prüfen.</p>

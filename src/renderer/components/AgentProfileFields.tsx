@@ -2,6 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
 import { AGENT_ROLES, type AgentPreset } from '../../shared/types';
 import { AGENT_KIND_NAMES, agentKindName, AgentProviderMark, AgentRoleMark, agentRoleName } from './AgentIdentity';
+import { AgentProgramPathButton } from './AgentProgramHelp';
 
 export type AgentProfileDraft = Omit<AgentPreset, 'id' | 'args'> & { id?: string; argumentsText: string };
 export const emptyAgentDraft: AgentProfileDraft = {
@@ -50,9 +51,11 @@ export function AgentProfileFields({ draft, onChange, member = false }: {
     {(!member || custom) && <>
       <label>{t('program')}<input name="command" required value={draft.command}
         onChange={event => patch({ command: event.target.value })} placeholder={t('commandHint')} /></label>
+      <AgentProgramPathButton onPath={command => patch({ command })} />
       <label>{t('arguments')}<textarea name="arguments" rows={4} value={draft.argumentsText}
         onChange={event => patch({ argumentsText: event.target.value })} placeholder={custom ? '{prompt}' : '--agent\n' + t('example')} /></label>
     </>}
+    {member && !custom && <AgentProgramPathButton onPath={command => patch({ command })} />}
     {!custom && <label>{t('model')}<input name="model" value={draft.model ?? ''}
       onChange={event => patch({ model: event.target.value })} placeholder={t('modelId')} /></label>}
     {!member && <label className="check-option"><input type="checkbox" checked={draft.enabled}

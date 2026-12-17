@@ -1,6 +1,31 @@
 import type { LanguagePreference } from '../language';
 
 const labels = {
+  security: {
+    de: 'Passwort und Sitzungen', en: 'Password and sessions', fr: 'Mot de passe et sessions',
+    'zh-CN': '密码与会话', ru: 'Пароль и сеансы',
+  },
+  personalWarning: {
+    de: 'Du bleibst hier angemeldet. Alle anderen Sitzungen dieses Kontos enden. Dort laufende Team-Agenten können anhalten.',
+    en: 'You stay signed in here. All other sessions for this account will end. Team agents running there may stop.',
+    fr: 'Cette session restera active. Les autres sessions du compte seront fermées et leurs agents d’équipe pourront s’arrêter.',
+    'zh-CN': '当前会话将保持登录。此账号的其他会话都会退出，其中正在运行的团队智能体可能会停止。',
+    ru: 'Текущий сеанс останется активным. Все остальные сеансы этого аккаунта завершатся. Работающие в них агенты команды могут остановиться.',
+  },
+  personalChanged: {
+    de: 'Passwort geändert. Alle anderen Sitzungen wurden abgemeldet.',
+    en: 'Password changed. All other sessions ended.',
+    fr: 'Mot de passe modifié. Les autres sessions ont été fermées.',
+    'zh-CN': '密码已更改，其他会话均已退出。',
+    ru: 'Пароль изменён. Остальные сеансы завершены.',
+  },
+  securityLimit: {
+    de: 'Zu viele Versuche. Bitte versuche es später erneut.',
+    en: 'Too many attempts. Try again later.',
+    fr: 'Trop de tentatives. Réessayez plus tard.',
+    'zh-CN': '尝试次数过多，请稍后重试。',
+    ru: 'Слишком много попыток. Повторите позже.',
+  },
   sessionExpired: {
     de: 'Die Sitzung ist abgelaufen oder wurde beendet.',
     en: 'The session expired or was ended.',

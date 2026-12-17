@@ -60,6 +60,7 @@ export interface TeamProjectDirectory {
   workspaceId: string;
   memberId: string;
   archiving?: true;
+  importVersion?: 1;
   limit: number;
   projects: Array<{
     id: string;

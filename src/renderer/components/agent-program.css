@@ -1,0 +1,35 @@
+.agent-program-help {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 4px;
+  max-width: 72ch;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.agent-program-help :is(small, p) { margin: 0; color: var(--muted); font-size: inherit; }
+.agent-program-help .inline-error { color: var(--danger); }
+.agent-program-help details { min-width: 0; max-width: 100%; }
+.agent-program-help summary { color: var(--text); cursor: pointer; min-height: 32px; padding-block: 6px; font-weight: 510; }
+.agent-program-help summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.agent-program-help code {
+  display: inline-block; font-size: 13px; padding: 4px 8px; margin: 8px 0;
+  background: var(--surface-2); color: var(--text); border-radius: 4px; user-select: all;
+}
+.program-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.agent-overview .agent-program-help :is(.text-button, .secondary-button), .text-button.program-path {
+  display: inline-flex; align-items: center; justify-self: start; gap: 6px;
+  font-size: 13px; padding: 4px 8px; min-height: 32px; text-align: start;
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+.agent-program-help button svg, .program-path svg { flex: none; }
+.agent-overview .agent-program-help .text-button:first-child { padding-inline-start: 0; }
+.agent-program-help button:enabled:active { transform: scale(.98); }
+.agent-program-help > small[role=status] { font-variant-numeric: tabular-nums; }
+.agent-program-help :is(button,summary):focus-visible, .program-path:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.agent-overview .agent-program-help .secondary-button:enabled:hover { background: var(--surface-2); }
+@container agent-overview (max-width: 500px) {
+  .agent-overview .agent-program-help :is(.text-button,.secondary-button,summary), .text-button.program-path { min-height: 44px; }
+}
