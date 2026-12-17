@@ -1,75 +1,82 @@
-# Branchloom
+<p align="center">
+  <img src="src/renderer/assets/branchloom-mark.svg" width="60" alt="">
+</p>
+<h1 align="center">Branchloom</h1>
+<p align="center"><strong>A Windows workspace for building software with your own coding agents.</strong></p>
+<p align="center">
+  <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Download for Windows</strong></a> &nbsp;·&nbsp;
+  <a href="#your-first-task">Quick start</a> &nbsp;·&nbsp;
+  <a href="#what-else-can-i-do">Features</a> &nbsp;·&nbsp;
+  <a href="#run-from-source">Build from source</a>
+</p>
+<p align="center">
+  <strong>English</strong> · <a href="docs/readme/de.md">Deutsch</a> · <a href="docs/readme/fr.md">Français</a> · <a href="docs/readme/zh-CN.md">简体中文</a> · <a href="docs/readme/ru.md">Русский</a> · <a href="docs/readme/es.md">Español</a> · <a href="docs/readme/pt-BR.md">Português (Brasil)</a> · <a href="docs/readme/ja.md">日本語</a>
+</p>
 
-**Plan the work. Run local coding agents. Review the result together.**
+Give each task a place for its plan, agent session, Git changes and review. Work solo in a local folder or invite a teammate to the same board. Planning works without an AI account.
 
-Branchloom is a Windows desktop workspace for projects built with AI coding assistants. It brings ideas, a shared task board, visual planning, agent sessions, and review evidence into one place. A task stays the same task as you move between Kanban and Table; agents work in separate Git worktrees when you run them in parallel.
+![Moving a trail task into Planning, switching to Table and finding the same task by name](docs/assets/atlas-tasks.gif)
 
-![Branchloom Board with sample tasks](docs/assets/branchloom-board.png)
+*Atlas is a sample trail guide. These recordings use the desktop app with fictional tasks and agent profiles. [View the board](docs/assets/atlas-board.png) · [View the table](docs/assets/atlas-table.png)*
 
-*The screenshots use a disposable Git project and synthetic tasks. The pictured session activity is sample UI data, not a live model run.*
+## Your first task
 
-## From idea to reviewed change
+1. **Open a project.** Get the `Branchloom-Setup-<version>.exe` installer from the [latest Windows release](https://github.com/mschr703/branchloom/releases/latest). Open a folder with your code. For isolated parallel work, choose a Git repository with an initial commit.
+2. **Try the board.** Select **New task**, type “Document how to run the tests” and press Enter. Switch to **Table** to give the same card a next step, date or priority.
+3. **Bring an agent.** Install and sign in to a CLI separately. In **Agents**, check your setup and pick a profile for this task. Branchloom supports Codex CLI, Claude Code, Gemini CLI and Antigravity CLI, plus custom commands.
+4. **Choose where it works.** The default is your project folder. Enable a separate [Git worktree](docs/WORKTREES.md) before starting if you want an isolated checkout. Review the [changes](docs/DIFF_REVIEW.md) and test results before integrating them.
 
-1. **Shape the task.** Capture a thought in Ideas, discuss it in Project Chat, or add a Board card. Use Kanban for work stages and Table for responsibility, next step, date, and priority. Both show the same saved cards.
-   In a local project, you can also lay out draft notes, checklists, links, local PNG images, shapes, and named areas on the Whiteboard. The left tool rail switches to controls for the selected item; its tools can be clicked or dragged onto the canvas. Discuss a saved draft with the project agent, then explicitly accept it into the plan or promote an accepted work item to a Board card. A saved idea keeps its origin when placed on the Whiteboard.
-2. **Choose the worker.** Assign an installed CLI assistant to a column or a particular start. Branchloom can run independent cards in separate Git worktrees. Starting an agent is a deliberate action unless you explicitly configure an automatic route.
-3. **Follow the work.** Open a card or the agent dock to see recorded activity, output, and a saved Git snapshot of paths observed when a local run ended. These observations do not prove which changes the agent made or that the task is done.
-4. **Review before integration.** Inspect the diff, recorded tests, browser QA, and review decisions. Integrating a result is a separate step; Branchloom does not push your project to GitHub for you.
+The installer is currently unsigned. The installed app asks before applying updates. Portable builds and source checkouts require manual updates. The recordings show the current source, which can be ahead of the published installer.
 
-![The same saved cards in the planning table](docs/assets/branchloom-board-table.png)
+**App languages** · German, English, French, Simplified Chinese and Russian. Choose a language in Settings. Translation coverage varies by view, and some controls still appear in German. The extra languages in the row above are README translations.
 
-*The table and Kanban use the same card IDs. This image also uses synthetic data.*
+## Sketch a feature before committing to it
 
-## What you can use now
+Suppose Atlas needs an offline mode. Map out what happens when someone saves a trail, loses coverage and opens the map again. Connect steps, add notes and compare the plan with the code. A sketch stays a draft until you choose what to bring onto the board.
 
-| Area | Current capability |
+![Exploring the whiteboard tools, zooming into the route and switching themes](docs/assets/atlas-canvas.gif)
+
+[Open the still image](docs/assets/atlas-whiteboard.png) · [Whiteboard guide](docs/WHITEBOARD.md) · [Planning workflows](docs/WORKFLOW_PLANNING.md)
+
+## Coordinate work across a team
+
+One agent can prepare map data while another builds the offline view. Agree on the handoff, let the second agent ask about the data format, then inspect the contributions together.
+
+- **Share a project.** Join an existing hosted project by invitation code in the standard desktop app, or [run a local team workspace](docs/TEAM_LOCAL_PREVIEW.md). Members see the projects they have been granted.
+- **Plan together.** See who is active, discuss a card and submit a proposed change for owner or project-admin approval. Shared boards, conversations and drafts stay with the project.
+- **Keep execution on the right device.** Each member can use their own checkout and CLI. Permission to start an agent and permission to share its output are separate.
+- **Check the result.** Compare files, revisions and a shared preview when available. Matching data fields alone cannot establish that the finished app works.
+
+[Team workspace](docs/TEAM_SYNC.md) · [Agent handoffs](docs/TEAM_MEMBER_HANDOFF.md) · [Team review](docs/TEAM_REVIEW.md)
+
+## Remember why a decision was made
+
+Link a field note to the offline map and to the relevant Git commit. Follow those links when the next task needs context. The graph shows connections between notes you saved.
+
+![Following linked notes in the dark theme and narrowing the graph to neighboring notes](docs/assets/atlas-notes.gif)
+
+[Open the still image](docs/assets/atlas-memory.png) · [Memory guide](docs/MEMORY.md) · [Project conversations](docs/PROJECT_CHAT.md)
+
+## What else can I do?
+
+| When you want to… | Try |
 | --- | --- |
-| **Planning** | Ideas, Board cards, configurable workflow columns, priorities, labels, search, and a Kanban/Table switch. The Table groups saved cards by planning area or work stage; a personal due-date sort does not reorder the Board. Trello sign-in in the official Windows installer can import selected cards into Ideas. A project calendar separates planned dates, explicit completions, and observed agent runs. |
-| **Agents** | Installed CLI assistants can work on local cards and workflows. The agent dock opens recorded sessions and recent completed runs. Optional, bounded project queues can continue independent work until a chosen time, subject to the configured checks and pause rules. |
-| **Team preview** | Invite authenticated members to a shared project board, discuss cards, edit shared drafts, and review a member's proposed planning change before it becomes authoritative. A member can bring their own local CLI and checkout when granted the relevant rights. The coordinator normally runs on the owner's laptop; an optional private-network route is available. |
-| **Visual work** | The local Whiteboard offers free draft notes, checklists, local PNG images, web links, shapes, connections, and named areas alongside links to real project sources and tasks. Drafts reach agent planning context only after explicit acceptance; image pixels stay local in this stage. Promoting a work item creates a real Board card without starting an agent. A card wireframe editor offers desktop, tablet, and mobile artboards with explicit approval before its saved design reaches an agent. The local app inspector and browser QA capture bounded visual evidence. |
-| **Context and review** | Project Chat can cite indexed local sources and prepare editable drafts. Memory searches saved tasks, runs, commits, and code passages with inspectable links. The Decision Inbox, diff review, QA results, and activity views keep the source of each result visible. |
+| Collect requests | [Ideas](docs/IDEAS.md), selected [Trello imports](docs/IMPORT.md), attachments and optional [voice input](docs/VOICE.md). |
+| Plan a release | [Calendar](docs/CALENDAR.md), milestones, labels, priorities, task splits, dependencies and [bulk updates](docs/BULK_BOARD.md). |
+| Work on independent changes | [Parallel runs](docs/PARALLEL_RUNS.md), per-card development environments, a project terminal and a [conflict check](docs/CONFLICT_RADAR.md). |
+| Automate a repeatable sequence | [Workflow steps](docs/WORKFLOW_STEPS.md), optional time-limited [queues](docs/QUEUE.md) and explicit approval points. |
+| Answer a blocked agent | The [decision inbox](docs/DECISION_INBOX.md), linked questions, [task revisions](docs/TASK_REVISIONS.md) and supported session resumes. |
+| Review an interface | [Wireframes](docs/CARD_WIREFRAME.md), the [local web preview](docs/BROWSER.md), screenshot evidence and a short [bug replay](docs/BUG_REPLAY.md). |
+| Trace a change | [Activity](docs/ACTIVITY.md), saved [session evidence](docs/SESSION_EVIDENCE.md), Git history and the [integration queue](docs/INTEGRATION_QUEUE.md). |
+| Check in from a phone | A separate [iPhone companion preview](docs/MOBILE_IOS.md) for permitted team information. |
 
-The team preview includes a shared calendar and personal in-app reminders. Members can see the same saved planning fields in the Board. From its Table view, a member can open a proposal for the planning area, next step, and planned day; an owner or project admin reviews it before the saved card changes. A member-owned agent run can produce a screened result for explicit owner review and local integration. These paths have synthetic two-client and package checks. **A field test with two physical devices is still open.** See [team behavior](docs/TEAM_SYNC.md), [local setup](docs/TEAM_LOCAL_PREVIEW.md), and the [two-device checklist](docs/TEAM_TWO_DEVICE_ACCEPTANCE.md).
+## Where your work goes
 
-An [iPhone companion preview](docs/MOBILE_IOS.md) can read permitted team projects and reported agent state through the coordinator. It is separate from the Windows workspace. Its first physical installation and end-to-end team test have not been confirmed.
+Local project metadata lives in SQLite. An agent uses the CLI permissions and provider account on the device running it. Shared project data goes to the coordinator. Agent browser access starts disabled and requires an approved local address. [Pause safely](docs/PROJECT_PAUSE.md) stops new work at a checked boundary. Check the session separately to stop a running process.
 
-### See the work
+## Run from source
 
-<details>
-<summary>Agent sessions and the team workspace</summary>
-
-![Agent sessions beside the Board](docs/assets/branchloom-board-sessions.png)
-
-![Synthetic local team workspace](docs/assets/branchloom-team-workspace.png)
-
-The team image uses two separately authenticated test profiles. Presence and member-run reports are coordinator observations; another member's raw CLI output stays on the device running that CLI.
-
-</details>
-
-<details>
-<summary>Whiteboard and a dark Board</summary>
-
-![Free planning on the Whiteboard in a sample project](docs/assets/branchloom-whiteboard-planning.png)
-
-![A selected checklist and its contextual Whiteboard tools](docs/assets/branchloom-whiteboard-checklist.png)
-
-These synthetic local projects show a named area, a saved web link, and a checklist draft with tools for the selected item. Links open externally only when selected; no remote preview is fetched in the background. Local PNG blocks are available; image pixels are not sent to agents. These free planning areas and images in a hosted team Whiteboard are still open.
-
-![Branchloom Board in dark mode](docs/assets/branchloom-board-dark.png)
-
-</details>
-
-## Get started on Windows
-
-**Install:** Download the installer from the [latest release](https://github.com/mschr703/branchloom/releases/latest) and run it. The installer is currently unsigned. The installed app checks for published updates and installs one only after you choose **Update**. The portable package and source checkout do not update themselves. Check the [release record](docs/RELEASE.md) for what the published package actually contains; source changes can be newer.
-
-1. Choose an existing local code folder as your project. Use a Git repository if you want isolated worktrees and parallel agent runs.
-2. Add a task in the Board, or connect Trello and collect selected cards in Ideas.
-3. Install and sign in to a CLI assistant separately. Use the app's [agent diagnostics](docs/AGENT_DIAGNOSTICS.md) to check availability. In a source checkout, `npm run doctor` checks known commands; neither check confirms your provider account or credits.
-4. Configure an agent for a column or task, then start a card. Inspect its session and changes before accepting an integration.
-
-**Run from source:** Use Windows 11, Node.js 24, and Git. Some native dependencies may require Visual Studio C++ Build Tools if a matching prebuilt binary is unavailable.
+Use Windows 11, Node.js 24 and Git. Native dependencies may need Visual Studio C++ Build Tools if a matching prebuilt binary is unavailable.
 
 ```powershell
 git clone https://github.com/mschr703/branchloom.git
@@ -79,16 +86,10 @@ npm run doctor
 npm run dev
 ```
 
-`npm run dev` starts Vite on `127.0.0.1:5181` and opens Electron. Stop it with **Ctrl+C**. For a production source build, run `npm run build` and then `npm start`. Optional local voice input has [separate setup](docs/VOICE.md).
+The development command starts Vite on `127.0.0.1:5181` and opens Electron. Press **Ctrl+C** to stop. For a production build, run `npm run build` and then `npm start`. [Agent diagnostics](docs/AGENT_DIAGNOSTICS.md) help locate installed tools. Sign-in and provider credits are managed separately.
 
-## Scope and trust
+[Architecture](docs/ARCHITECTURE.md) · [Repository map](docs/REPO_MAP.md) · [Contributing](CONTRIBUTING.md) · [Release guide](docs/RELEASE.md)
 
-Branchloom saves project metadata locally in SQLite. An agent uses the CLI and provider account installed on your machine, with the permissions you give that CLI. Browser access for agents is off by default and requires an approved local address. Team access is scoped to project roles and capabilities; model text cannot grant itself rights. A local safe pause stops **new** work at a checked boundary rather than killing a running process.
+## License
 
-The current coordinator depends on its host device. Long network outages, a durable hosted team service, semantic Memory links, and broad Figma-style design editing remain work in progress. Usage records known runs and duration, not verified provider tokens or cost. Read the [release guide](docs/RELEASE.md) for published versions and [parity](docs/PARITY.md) for open capabilities; individual feature guides describe their current limits.
-
-## Documentation and contribution
-
-Start with the [architecture](docs/ARCHITECTURE.md), [repository map](docs/REPO_MAP.md), [workflows](docs/WORKFLOW_STEPS.md), [worktrees](docs/WORKTREES.md), and [release guide](docs/RELEASE.md). Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing a change.
-
-<sub>Current source license: [PolyForm Noncommercial 1.0.0](LICENSE). Personal noncommercial use, modification, and redistribution are governed by that license; commercial use requires a separate written license. Earlier MIT releases keep their MIT rights. This is source available rather than OSI open source. [Details](docs/COMMERCIAL_LICENSING.md).</sub>
+The current source is available under [PolyForm Noncommercial 1.0.0](LICENSE). Commercial use requires a separate written license. Earlier MIT releases retain their original terms. [Licensing details](docs/COMMERCIAL_LICENSING.md)
