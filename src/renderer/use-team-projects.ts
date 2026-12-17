@@ -5,6 +5,7 @@ export interface SharedProjectTarget {
   workspaceId: string;
   projectId: string;
   projectName: string;
+  archived?: boolean;
   workspaceName?: string;
   expectedMemberId?: string;
 }
@@ -49,7 +50,8 @@ export function useTeamProjects(epoch: number) {
       let unavailable = 0;
       const publish = () => {
         if (background && remaining) return;
-        const projects = [...targets.values()].sort((a, b) => a.projectName.localeCompare(b.projectName) ||
+        const projects = [...targets.values()].sort((a, b) => Number(!!a.archived) - Number(!!b.archived) ||
+          a.projectName.localeCompare(b.projectName) ||
           (a.workspaceName ?? '').localeCompare(b.workspaceName ?? '') || a.workspaceId.localeCompare(b.workspaceId) ||
           a.projectId.localeCompare(b.projectId));
         previous = projects;
@@ -70,7 +72,8 @@ export function useTeamProjects(epoch: number) {
               checked.set(workspaceId, { memberId, workspaceName });
               for (const project of projects) {
                 targets.set(`${workspaceId}/${project.id}`, { workspaceId, projectId: project.id,
-                  projectName: project.name, expectedMemberId: memberId, ...(workspaceName ? { workspaceName } : {}) });
+                  projectName: project.name, expectedMemberId: memberId, ...(project.archived ? { archived: true } : {}),
+                  ...(workspaceName ? { workspaceName } : {}) });
               }
             }
           } catch (reason) {

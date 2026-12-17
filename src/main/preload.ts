@@ -62,6 +62,7 @@ const studio: StudioAPI = {
   teamProjectDirectory: (input) => invoke('teamProjectDirectory', input),
   createManagedTeamProject: (input) => invoke('createManagedTeamProject', input),
   changeManagedProjectAccess: (input) => invoke('changeManagedProjectAccess', input),
+  changeManagedProjectArchive: (input) => invoke('changeManagedProjectArchive', input),
   cloudDeviceSessions: (workspaceId) => invoke('cloudDeviceSessions', workspaceId),
   revokeCloudSession: (input) => invoke('revokeCloudSession', input),
   issueCloudRecovery: (input) => invoke('issueCloudRecovery', input),

@@ -287,7 +287,7 @@ it('advertises project management only for an owner with explicit support and re
   expect(await client.teamProjectDirectory(scope)).toEqual(directory);
   expect(request).toHaveBeenLastCalledWith(origin + '/cloud/projects', expect.objectContaining({
     method: 'GET', redirect: 'error', credentials: 'omit',
-    headers: expect.objectContaining({ Authorization: 'Bearer ' + issued.credential }),
+    headers: expect.objectContaining({ Authorization: 'Bearer ' + issued.credential, 'X-Branchloom-Projects': 'archive-v1' }),
   }));
   expect(request.mock.lastCall?.[1]).not.toHaveProperty('body');
 });
@@ -312,6 +312,29 @@ it('rejects mismatched project directories and incomplete or ambiguous access li
   }
 });
 
+it('counts active projects separately and validates the bounded archive and its access lists', async () => {
+  const { client, request, scope, directory, first, second } = await projectOwner();
+  const base = { ...directory, limit: 1, archiving: true };
+  const archive = { ...second, archived: true, revision: 3 };
+  const projects = [first, ...Array.from({ length: 99 }, () => ({ ...archive, id: randomUUID() }))];
+  request.mockResolvedValueOnce(Response.json({ ...base, projects }));
+  expect(await client.teamProjectDirectory(scope)).toEqual({ ...base, projects });
+  const restored = { ...second, revision: 4 };
+  request.mockResolvedValueOnce(Response.json({ ...base, limit: 2, projects: [first, restored] }));
+  expect((await client.teamProjectDirectory(scope)).projects).toEqual([first, restored]);
+  for (const patch of [
+    { projects: [...projects, archive] }, { projects: [first, { ...archive, id: randomUUID() }, restored] },
+    { projects: [first, restored] }, { projects: [{ ...first, archived: true }, archive] },
+    { archiving: undefined, projects: [first, archive] }, { archiving: 'true', projects: [first] },
+    { projects: [first, { ...archive, access: [] }] },
+    ...[1, 'true', false, null].map(archived => ({ projects: [first, { ...archive, archived }] })),
+    ...[-1, 0.1, '0', 2 ** 53, null].map(revision => ({ projects: [first, { ...archive, revision }] })),
+  ]) {
+    request.mockResolvedValueOnce(Response.json({ ...base, ...patch }));
+    await expect(client.teamProjectDirectory(scope)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  }
+});
+
 it('allows a larger bounded response only for a project directory', async () => {
   const { client, request, scope, directory, second } = await projectOwner();
   function padded(value: object, bytes: number) {
@@ -319,13 +342,56 @@ it('allows a larger bounded response only for a project directory', async () => 
     row.padding = 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(row)));
     return Response.json(row);
   }
-  request.mockResolvedValueOnce(padded(directory, 256 * 1024));
+  request.mockResolvedValueOnce(padded(directory, 1024 * 1024));
   expect(await client.teamProjectDirectory(scope)).toEqual(directory);
-  request.mockResolvedValueOnce(padded(directory, 256 * 1024 + 1));
+  request.mockResolvedValueOnce(padded(directory, 1024 * 1024 + 1));
   await expect(client.teamProjectDirectory(scope)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
   request.mockResolvedValueOnce(padded(second, 16_385));
   await expect(client.createManagedTeamProject({ ...scope, name: second.name, requestId: randomUUID() }))
     .rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  request.mockResolvedValueOnce(padded({ projectId: second.id, archived: true, revision: 1 }, 16_385));
+  await expect(client.changeManagedProjectArchive({ ...scope, projectId: second.id, archived: true, expectedRevision: 0 }))
+    .rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+});
+
+it.each([true, false])('pins archive changes to the owner, project and next revision (archived=%s)', async archived => {
+  const { client, request, scope, second, issued } = await projectOwner();
+  const projectId = second.id;
+  const expectedRevision = archived ? 0 : 7;
+  const input = { ...scope, projectId, archived, expectedRevision, extra: true };
+  const receipt = { projectId, archived, revision: expectedRevision + 1 };
+  request.mockResolvedValueOnce(Response.json({ ...receipt, credential: secret() }));
+  expect(await client.changeManagedProjectArchive(input)).toEqual(receipt);
+  expect(request).toHaveBeenLastCalledWith(origin + '/cloud/projects/' + projectId + '/archive', expect.objectContaining({
+    method: 'POST', credentials: 'omit', redirect: 'error', body: JSON.stringify({ archived, expectedRevision }),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + issued.credential },
+  }));
+  for (const patch of [{ projectId: randomUUID() }, { archived: !archived }, { revision: undefined },
+    { revision: String(receipt.revision) }, { revision: expectedRevision }, { revision: expectedRevision + 2 }]) {
+    request.mockResolvedValueOnce(Response.json({ ...receipt, ...patch }));
+    await expect(client.changeManagedProjectArchive(input)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  }
+  request.mockResolvedValueOnce(Response.json({}, { status: 409 }));
+  await expect(client.changeManagedProjectArchive(input)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+});
+
+it('rejects invalid archive requests and discards results after an owner session change', async () => {
+  const { client, request, scope, second, store } = await projectOwner();
+  const input = { ...scope, projectId: second.id, archived: true, expectedRevision: 0 };
+  for (const patch of [{ projectId: '../other' }, { archived: 'true' }, { archived: 0 }, { archived: undefined },
+    ...[undefined, null, -1, 0.2, '0', Number.MAX_SAFE_INTEGER, 2 ** 53].map(expectedRevision => ({ expectedRevision }))]) {
+    await expect(client.changeManagedProjectArchive({ ...input, ...patch } as typeof input)).rejects.toThrow(/^CLOUD_INVALID$/);
+  }
+  const owner = (await store.get())!;
+  await store.save({ ...owner, role: 'admin' });
+  await expect(client.changeManagedProjectArchive(input)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+  expect(request).not.toHaveBeenCalled();
+  await store.save(owner);
+  request.mockImplementationOnce(async () => {
+    await store.save({ ...owner, credential: secret() });
+    return Response.json({ projectId: second.id, archived: true, revision: 1 });
+  });
+  await expect(client.changeManagedProjectArchive(input)).rejects.toThrow(/^CLOUD_CONFLICT$/);
 });
 
 it('sends only project mutation fields to the configured site and verifies the exact receipts', async () => {
@@ -338,6 +404,7 @@ it('sends only project mutation fields to the configured site and verifies the e
     method: 'POST', redirect: 'error', credentials: 'omit',
     body: JSON.stringify({ name: second.name, requestId: input.requestId }),
   }));
+  expect(new Headers(request.mock.lastCall?.[1].headers).has('X-Branchloom-Projects')).toBe(false);
   const receipt = { projectId: change.projectId, memberId: change.memberId, access: change.access };
   request.mockResolvedValueOnce(Response.json({ ...receipt, extra: true }));
   expect(await client.changeManagedProjectAccess(change)).toEqual(receipt);

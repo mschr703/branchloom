@@ -1,6 +1,8 @@
 import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapacity, CloudInvitationPreview,
   CloudRecoveryIssue, CloudRecoveryReset, CloudUpdateScope, ManagedProjectAccess, ManagedProjectAccessChange,
-  ManagedTeamProjectCreate, TeamProjectAccessLevel, TeamProjectDirectory } from '../shared/cloud-account';
+  ManagedProjectArchive, ManagedProjectArchiveChange, ManagedTeamProjectCreate,
+  TeamProjectAccessLevel, TeamProjectDirectory } from '../shared/cloud-account';
+import { MAX_TEAM_DIRECTORY_PROJECTS } from '../shared/cloud-account';
 import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore } from './team-connection-store';
 import { cloudAccountOrigin } from './cloud-account-origin';
@@ -26,8 +28,10 @@ function echoesInvitation(name: string, code: string): boolean {
   return name.includes(code.slice('BLC1.'.length));
 }
 
-type ProjectRoute = 'projects' | `projects/${string}/members/${string}/access`;
+type ProjectRoute = 'projects' | `projects/${string}/members/${string}/access` | `projects/${string}/archive`;
 const isId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
+const isRevision = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const isAccess = (value: unknown): value is TeamProjectAccessLevel =>
@@ -38,7 +42,8 @@ const isName = (value: unknown): value is string => typeof value === 'string' &&
 function projectDirectory(value: unknown, owner: TeamConnectionSecret): TeamProjectDirectory {
   if (!isRecord(value) || value.workspaceId !== owner.workspaceId || value.memberId !== owner.memberId ||
       typeof value.limit !== 'number' || !Number.isSafeInteger(value.limit) || !Array.isArray(value.members) ||
-      !Array.isArray(value.projects) || !value.projects.length || value.projects.length > value.limit)
+      (value.archiving !== undefined && value.archiving !== true) ||
+      !Array.isArray(value.projects) || !value.projects.length || value.projects.length > MAX_TEAM_DIRECTORY_PROJECTS)
     throw new Error('CLOUD_UNAVAILABLE');
   const memberIds = new Set<string>();
   const members = value.members.map((row: unknown): TeamProjectDirectory['members'][number] => {
@@ -50,9 +55,11 @@ function projectDirectory(value: unknown, owner: TeamConnectionSecret): TeamProj
     return { memberId: row.memberId, displayName: row.displayName, role: row.role };
   });
   const projectIds = new Set<string>();
-  const projects = value.projects.map((row: unknown) => {
+  const projects = value.projects.map((row: unknown): TeamProjectDirectory['projects'][number] => {
     if (!isRecord(row) || !isId(row.id) || projectIds.has(row.id) || !isName(row.name) ||
         row.name.includes(owner.credential) || typeof row.primary !== 'boolean' || !Array.isArray(row.access) ||
+        (row.archived !== undefined && (value.archiving !== true || row.primary || row.archived !== true)) ||
+        (row.revision !== undefined && (value.archiving !== true || !isRevision(row.revision))) ||
         row.access.length !== (row.primary ? 0 : memberIds.size)) throw new Error('CLOUD_UNAVAILABLE');
     projectIds.add(row.id);
     const remaining = new Set(memberIds);
@@ -61,10 +68,14 @@ function projectDirectory(value: unknown, owner: TeamConnectionSecret): TeamProj
         throw new Error('CLOUD_UNAVAILABLE');
       return { memberId: item.memberId, access: item.access };
     });
-    return { id: row.id, name: row.name, primary: row.primary, access };
+    return { id: row.id, name: row.name, primary: row.primary, access,
+      ...(row.archived ? { archived: true } : {}),
+      ...(row.revision !== undefined ? { revision: row.revision } : {}) };
   });
-  if (projects.filter(project => project.primary).length !== 1) throw new Error('CLOUD_UNAVAILABLE');
-  return { workspaceId: owner.workspaceId, memberId: owner.memberId, limit: value.limit, projects, members };
+  if (projects.filter(project => project.primary).length !== 1 ||
+      projects.filter(project => !project.archived).length > value.limit) throw new Error('CLOUD_UNAVAILABLE');
+  return { workspaceId: owner.workspaceId, memberId: owner.memberId, limit: value.limit, projects, members,
+    ...(value.archiving ? { archiving: true } : {}) };
 }
 
 export class CloudAccountClient {
@@ -85,7 +96,8 @@ export class CloudAccountClient {
     try {
       response = await this.request(this.origin + '/cloud/' + route, {
         method: body === null ? 'GET' : 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000),
-        headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}) },
+        headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
+          ...(route === 'projects' && body === null ? { 'X-Branchloom-Projects': 'archive-v1' } : {}) },
         ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
     } catch { throw new Error('CLOUD_UNAVAILABLE'); }
@@ -198,7 +210,7 @@ export class CloudAccountClient {
     const initial = await owner();
     const response = await this.call(route, body, initial.credential);
     // The full membership list and access matrix can exceed an ordinary account response.
-    const value: unknown = await cloudJson(response, route === 'projects' && body === null ? 256 * 1024 : undefined);
+    const value: unknown = await cloudJson(response, route === 'projects' && body === null ? 1024 * 1024 : undefined);
     if ((await owner()).credential !== initial.credential) throw new Error('CLOUD_CONFLICT');
     return validate(value, initial);
   }
@@ -224,6 +236,17 @@ export class CloudAccountClient {
       if (!isRecord(value) || value.projectId !== projectId || value.memberId !== memberId || value.access !== access)
         throw new Error('CLOUD_UNAVAILABLE');
       return { projectId, memberId, access };
+    });
+  }
+
+  async changeManagedProjectArchive(input: ManagedProjectArchiveChange): Promise<ManagedProjectArchive> {
+    if (!isId(input?.projectId) || typeof input.archived !== 'boolean' || !isRevision(input.expectedRevision) ||
+        input.expectedRevision === Number.MAX_SAFE_INTEGER) throw new Error('CLOUD_INVALID');
+    const { projectId, archived, expectedRevision } = input;
+    return this.projectRequest(input, `projects/${projectId}/archive`, { archived, expectedRevision }, value => {
+      if (!isRecord(value) || value.projectId !== projectId || value.archived !== archived ||
+          value.revision !== expectedRevision + 1) throw new Error('CLOUD_UNAVAILABLE');
+      return { projectId, archived, revision: value.revision };
     });
   }
 

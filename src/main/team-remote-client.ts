@@ -1110,9 +1110,12 @@ export class TeamRemoteClient {
         typeof project.name !== 'string' || project.name.length > 200 || typeof project.canEditDraft !== 'boolean' ||
         typeof project.canManageTask !== 'boolean' || typeof project.canStartAgent !== 'boolean' ||
         typeof project.canShareResult !== 'boolean' || typeof project.canProposePlan !== 'boolean' ||
-        typeof project.canAcceptPlan !== 'boolean') {
+        typeof project.canAcceptPlan !== 'boolean' || (project.archived !== undefined && typeof project.archived !== 'boolean')) {
         throw new Error('Coordinator returned an invalid project.');
       }
+      if (project.archived) return { id: project.id, name: project.name, archived: true as const,
+        canEditDraft: false, canManageTask: false, canStartAgent: false, canShareResult: false,
+        canProposePlan: false, canAcceptPlan: false };
       return { id: project.id, name: project.name, canEditDraft: project.canEditDraft,
         canManageTask: project.canManageTask, canStartAgent: project.canStartAgent,
         canShareResult: project.canShareResult, canProposePlan: project.canProposePlan,

@@ -40,6 +40,16 @@ const trigger = () => host.querySelector<HTMLButtonElement>('.project-switcher-t
 const panel = () => document.querySelector<HTMLElement>('.project-switcher-panel')!;
 const buttons = () => [...panel().querySelectorAll<HTMLButtonElement>('.project-switcher-project > button:first-child')];
 
+it('marks a readable archive and preserves its target and original project name', async () => {
+  const archived = { ...first, archived: true };
+  await act(async () => root.render(<Switcher sharedProjects={[archived]} activeShared={archived} />));
+  await click(trigger());
+  const item = buttons().find(button => button.textContent?.includes('Archiv'));
+  expect(item?.textContent).toContain(first.workspaceName);
+  await click(item!);
+  expect(selectShared).toHaveBeenCalledWith(archived);
+});
+
 it('distinguishes matching project IDs, searches by team and returns to a local project from the same switcher', async () => {
   await act(async () => { root.render(<Switcher />); });
   await click(trigger());

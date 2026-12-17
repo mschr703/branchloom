@@ -67,9 +67,9 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
     return sharedProjects.map((item) => {
       const team = item.workspaceName || teams.shared;
       const label = (labels.get(key(item)) ?? 0) > 1 ? `${team} · ${item.workspaceId.slice(0, 6)}` : team;
-      return { item, label };
+      return { item, label: item.archived ? label + (language === 'de' ? ' · Archiv' : ' · Archived') : label };
     });
-  }, [sharedProjects, teams]);
+  }, [sharedProjects, teams, language]);
   const activeTeam = activeShared ? sharedRows.find(({ item }) => sameProject(item, activeShared))?.label
     ?? activeShared.workspaceName ?? teams.shared : null;
   const search = query.trim().toLocaleLowerCase();

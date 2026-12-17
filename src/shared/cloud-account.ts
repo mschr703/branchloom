@@ -53,14 +53,20 @@ export interface CloudUpdateScope {
 
 export type TeamProjectAccessLevel = 'none' | 'read' | 'edit';
 
+/** Bounds the complete directory, including archived projects. */
+export const MAX_TEAM_DIRECTORY_PROJECTS = 100;
+
 export interface TeamProjectDirectory {
   workspaceId: string;
   memberId: string;
+  archiving?: true;
   limit: number;
   projects: Array<{
     id: string;
     name: string;
     primary: boolean;
+    archived?: true;
+    revision?: number;
     access: Array<{ memberId: string; access: TeamProjectAccessLevel }>;
   }>;
   members: Array<{ memberId: string; displayName: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }>;
@@ -79,6 +85,18 @@ export interface ManagedProjectAccess {
 
 export interface ManagedProjectAccessChange extends CloudUpdateScope, ManagedProjectAccess {
   expectedAccess: TeamProjectAccessLevel;
+}
+
+export interface ManagedProjectArchiveChange extends CloudUpdateScope {
+  projectId: string;
+  archived: boolean;
+  expectedRevision: number;
+}
+
+export interface ManagedProjectArchive {
+  projectId: string;
+  archived: boolean;
+  revision: number;
 }
 
 export interface CloudCoreInfo {

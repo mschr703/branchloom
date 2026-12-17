@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { TeamAgentBase } from '../shared/team-agent-setup';
 import type { StudioStore } from './store';
 import { emptyTeamCommit } from './team-agent-seed';
@@ -12,16 +12,29 @@ export function validTeamAgentBase(projectId: string, kind: unknown, commit: unk
   return fullCommit(commit) && (kind === 'commit' || (kind === 'empty' && commit === emptyTeamCommit(projectId)));
 }
 
-// Only the hosted bootstrap's project directory can be metadata-only. Never infer
-// absence from a failed Git command: unborn, inaccessible or broken repos must
-// still pass the real HEAD check. lstat also catches gitfiles and dangling links.
-function hostedWithoutRepository(store: StudioStore, path: string): boolean {
-  if (resolve(store.db.name) !== resolve(store.appDataDirectory, 'team.sqlite') ||
-    resolve(path) !== resolve(store.appDataDirectory, 'project')) return false;
+// Additional hosted directories have an independent UUID, not the project ID.
+const additionalProject = /^project-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function hostedWithoutRepository(store: StudioStore, projectId: string, path: string): boolean {
+  const data = store.appDataDirectory;
+  const folder = basename(path);
+  if (!isAbsolute(data) || resolve(data) !== data || store.db.name !== join(data, 'team.sqlite') ||
+      (folder !== 'project' && !additionalProject.test(folder))) return false;
   try {
-    if (!lstatSync(path).isDirectory()) return false;
-    for (let directory = resolve(path); ; directory = dirname(directory)) {
-      if (lstatSync(join(directory, '.git'), { throwIfNoEntry: false }) ||
+    // The store canonicalizes project paths, including Windows short names.
+    if (!lstatSync(store.db.name).isFile() ||
+        (path !== join(data, folder) && path !== join(realpathSync.native(data), folder))) return false;
+    if (folder !== 'project' && !store.db.prepare(`SELECT 1 FROM team_projects linked
+      JOIN team_members owner ON owner.workspace_id = linked.workspace_id
+      JOIN hosted_accounts account ON account.id = owner.hosted_account_id
+      WHERE linked.project_id = ? AND owner.role = 'owner' AND owner.revoked_at IS NULL
+        AND account.disabled_at IS NULL`).get(projectId)) return false;
+    // Never infer an empty project from a failed Git command. Check every
+    // original path component for links, gitfiles, unborn and bare repositories.
+    for (let directory = join(data, folder); ; directory = dirname(directory)) {
+      const info = lstatSync(directory);
+      if (!info.isDirectory() || info.isSymbolicLink() ||
+        lstatSync(join(directory, '.git'), { throwIfNoEntry: false }) ||
         lstatSync(join(directory, 'HEAD'), { throwIfNoEntry: false })) return false;
       if (dirname(directory) === directory) return true;
     }
@@ -55,7 +68,7 @@ function hostCommit(path: string): string | null {
 export function resolveTeamAgentBase(store: StudioStore, projectId: string, hosted: boolean, owner = false): TeamAgentBase {
   const path = store.project(projectId).path;
   const unset: TeamAgentBase = { kind: 'unset', commit: null, revision: 0, canManage: false };
-  if (!hosted || !hostedWithoutRepository(store, path)) {
+  if (!hosted || !hostedWithoutRepository(store, projectId, path)) {
     const commit = hostCommit(path);
     return commit ? { kind: 'host', commit, revision: 0, canManage: false } : unset;
   }

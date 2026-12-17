@@ -235,6 +235,7 @@ export interface StudioAPI {
   teamProjectDirectory(input: import('./cloud-account').CloudUpdateScope): Promise<import('./cloud-account').TeamProjectDirectory>;
   createManagedTeamProject(input: import('./cloud-account').ManagedTeamProjectCreate): Promise<{ id: string; name: string }>;
   changeManagedProjectAccess(input: import('./cloud-account').ManagedProjectAccessChange): Promise<import('./cloud-account').ManagedProjectAccess>;
+  changeManagedProjectArchive(input: import('./cloud-account').ManagedProjectArchiveChange): Promise<import('./cloud-account').ManagedProjectArchive>;
   cloudDeviceSessions(workspaceId: string): Promise<import('./cloud-account').CloudSession[]>;
   revokeCloudSession(input: import('./cloud-account').CloudSessionRevoke): Promise<void>;
   issueCloudRecovery(input: import('./cloud-account').CloudRecoveryIssue): Promise<{ code: string }>;
@@ -251,7 +252,7 @@ export interface StudioAPI {
   revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; projects: Array<{ id: string; name: string; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; projects: Array<{ id: string; name: string; archived?: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamMemberProfile(input: import('./team-profile').ProfileScope): Promise<import('./team-profile').MemberProfile>;
   saveTeamMemberProfile(input: import('./team-profile').ProfileScope & { change: import('./team-profile').ProfileChange }): Promise<import('./team-profile').MemberProfile>;
   teamProjectMembers(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;

@@ -41,7 +41,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
         const board = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId,
           ...(focusTopic ? { focusCardId: focusTopic.cardId } : {}) });
         if (!current) return;
-        const owner = workspace.member.role === 'owner';
+        const owner = workspace.member.role === 'owner' && !project.archived;
         setAccess({ workspaceId, memberId, canPost: project.canEditDraft, canPropose: project.canProposePlan,
           canAskManager: owner, topicCards: board.cards.map(({ id, title }) => ({ id, title })) });
         setLoading(false);
@@ -70,7 +70,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
           setError('Das Teamkonto oder der Projektzugriff hat sich geändert. Prüfe den Zugang erneut.');
           return;
         }
-        const owner = workspace.member.role === 'owner';
+        const owner = workspace.member.role === 'owner' && !project.archived;
         setAccess(previous => previous?.workspaceId === workspaceId && previous.memberId === memberId &&
           (previous.canPost !== project.canEditDraft || previous.canPropose !== project.canProposePlan || previous.canAskManager !== owner)
           ? { ...previous, canPost: project.canEditDraft, canPropose: project.canProposePlan, canAskManager: owner } : previous);

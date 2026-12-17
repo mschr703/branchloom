@@ -106,7 +106,7 @@ function credential(request: IncomingMessage): string {
   return value.slice(7);
 }
 
-async function body(request: IncomingMessage, maxLength = MAX_BODY): Promise<Record<string, unknown>> {
+async function readJsonBody(request: IncomingMessage, maxLength = MAX_BODY): Promise<Record<string, unknown>> {
   if (request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
     throw new Error('Invalid request body');
   }
@@ -161,8 +161,11 @@ function memberManifestHeader(request: IncomingMessage): MemberTransferManifest 
   return manifest as MemberTransferManifest;
 }
 
+class ProjectWriteDenied extends Error {}
+
 /** One authenticated coordinator listener, bound to an explicitly selected interface. */
 export class TeamCoordinatorHttp {
+  static readonly supportsProjectWriteGuard = true;
   private server: Server | null = null;
   private readonly subscribers = new Set<DraftSubscriber>();
   private readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
@@ -177,7 +180,8 @@ export class TeamCoordinatorHttp {
     private readonly now: () => number = Date.now,
     private readonly liveState = new TeamCoordinatorLiveState(),
     private readonly managerExecutor: PlannerExecutor | null = executePlanner,
-    private readonly hostedAccountsRequired = false) {
+    private readonly hostedAccountsRequired = false,
+    private readonly allowProjectWrite?: (projectId: string, expectedRevision?: string) => boolean) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
   }
 
@@ -267,6 +271,23 @@ export class TeamCoordinatorHttp {
       }
       const requestUrl = new URL(request.url ?? '/', `http://${LOOPBACK}`);
       const path = requestUrl.pathname;
+      // Check again after reading the body. Project access can change while a
+      // client is still sending bytes, even if the request was valid on arrival.
+      const target = request.method === 'GET' ? undefined : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
+      const assertWritable = () => {
+        if (!target || !this.allowProjectWrite) return;
+        const revision = request.headers['x-branchloom-project-revision'];
+        try {
+          if (!Array.isArray(revision) && this.allowProjectWrite(target, revision) === true) return;
+        } catch { /* An unavailable guard cannot authorize a write. */ }
+        throw new ProjectWriteDenied();
+      };
+      const body = async (incoming: IncomingMessage, limit?: number) => {
+        const value = await readJsonBody(incoming, limit);
+        assertWritable();
+        return value;
+      };
+      assertWritable();
       if (request.method === 'GET' && path === '/v1/instance') {
         return reply(response, 200, { instance: this.instance });
       }
@@ -408,6 +429,7 @@ export class TeamCoordinatorHttp {
         const manifest = memberManifestHeader(request);
         this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
         const bytes = await memberBundleBody(request, manifest.bundleBytes);
+        assertWritable();
         this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
         const receipt = this.memberTransfers.receive(manifest, bytes);
         return reply(response, 201, receipt);
@@ -1123,7 +1145,9 @@ export class TeamCoordinatorHttp {
       reply(response, 404, { error: 'Route is unavailable' });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE) {
+      if (error instanceof ProjectWriteDenied) {
+        reply(response, 403, { error: 'Project write is not permitted.' });
+      } else if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE) {
         reply(response, message === profileTaken ? 422 : 409, { error: message });
       } else if (message === 'Unsupported joint result paths.') {
         reply(response, 422, { error: message });

@@ -122,7 +122,7 @@ function MemberBoard({ workspaceId, projectId, expectedMemberId: pinnedReader, p
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
-  const [rights, setRights] = useState<{ canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean;
+  const [rights, setRights] = useState<{ archived?: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean;
     canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean; canCreateCard: boolean } | null>(null);
   const [canRequestStop, setCanRequestStop] = useState(false);
   const [canApplyPlanning, setCanApplyPlanning] = useState(false);
@@ -425,6 +425,7 @@ function MemberBoard({ workspaceId, projectId, expectedMemberId: pinnedReader, p
           // A workspace read alone can narrow cached permissions. Grants need a fresh board too.
           if (generation === boardRead.current && boardPending.current) {
             setRights((current) => current && {
+              archived: current.archived || project.archived,
               canEditDraft: current.canEditDraft && project.canEditDraft,
               canManageTask: current.canManageTask && project.canManageTask,
               canStartAgent: current.canStartAgent && project.canStartAgent,
@@ -552,13 +553,13 @@ function MemberBoard({ workspaceId, projectId, expectedMemberId: pinnedReader, p
   }, [workspaceId, projectId, rights?.canAcceptPlan, canApplyPlanning, offline, reloadToken]);
   return <div className="board-page remote-team-board" aria-label="Gemeinsames Board">
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
-      <span>Gemeinsames Projekt · {board ? <>
+      <span>{rights?.archived ? 'Archiviert · Nur lesen' : 'Gemeinsames Projekt'} · {board ? <>
         {board.cards.length}{board.truncated ? '+' : ''} {board.cards.length === 1 && !board.truncated ? 'Karte' : 'Karten'}
         {' · '}{board.columns.length} {board.columns.length === 1 ? 'Spalte' : 'Spalten'}
       </> : 'Verbindung wird geprüft'}</span></div>
       {board && ownMemberId && presence.size > 0 && <BoardPresenceJump key={'presence:' + ownMemberId} board={board}
         presence={presence} members={members} onOpenCard={switchDetail} />}
-      {board && ownMemberId && !offline && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+      {board && ownMemberId && !offline && !rights?.archived && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
           board={board} members={members} key={ownMemberId} onCard={selectCard} />}
       <button className="text-button" type="button" onClick={() => onTeam()}>Team &amp; Rechte</button>
       {board && rights && ownMemberId && !offline && (rights.canCreateCard || (rights.canProposePlan && onOpenWhiteboard)) ?
@@ -627,7 +628,7 @@ function MemberBoard({ workspaceId, projectId, expectedMemberId: pinnedReader, p
       {board.truncated ? <p className="remote-team-board-limit">Das Board zeigt bis zu 200 Karten. Ein direkter Kartenlink lädt auch eine Karte außerhalb dieses Ausschnitts.</p> : null}</> : null}
     {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={`Karte ${selected.title}`}>
       <header><div><small>Gemeinsame Karte · #{selected.id.slice(0, 6)}{!matching.includes(selected) && ' · Außerhalb deiner Filter'}</small><h3>{selected.title}</h3>
-        {onOpenChat && <button className="text-button" type="button" disabled={offline} onClick={() => onOpenChat(selected.id)}>
+        {onOpenChat && !rights.archived && <button className="text-button" type="button" disabled={offline} onClick={() => onOpenChat(selected.id)}>
           <MessageCircle size={15} aria-hidden="true" /> Im Team besprechen</button>}</div><button className="icon-button" type="button" onClick={closeDetails} aria-label="Karte schließen">×</button></header>
       {!offline && <OpenCardActivity key={selected.id} card={selected} observedAt={board.observedAt}
         people={presence.get(selected.id)} members={members} />}

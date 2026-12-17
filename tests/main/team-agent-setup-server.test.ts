@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
+import { resolveTeamAgentBase } from '../../src/main/team-agent-base';
 import { prepareEmptyTeamCheckout, readTeamCheckoutHead } from '../../src/main/team-agent-checkout';
 import { emptyTeamCommit } from '../../src/main/team-agent-seed';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace, claimHostedTeamInvite } from '../../src/main/team-hosted-accounts';
-import { addTeamProject, changeTeamMemberRole, claimTeamMemberInvite, createTeamMemberInvite,
+import { addTeamProject, changeTeamMemberRole, claimTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember, setTeamProjectAccess, teamMemberHasProjectCapability, type TeamRole } from '../../src/main/team-workspace';
 
 const grant = { grant: true, expectedRoleRevision: 0, expectedCanStartAgent: false };
@@ -70,6 +71,91 @@ async function fixture() {
   return { data, projectId, path, get db() { return store.db; }, get store() { return store; },
     owner, member, restart, request, git, reserve, claim, reservation };
 }
+
+function extraProject(f: Awaited<ReturnType<typeof fixture>>, folder = 'project-' + randomUUID()) {
+  const path = join(f.data, folder);
+  mkdirSync(path, { recursive: true });
+  return f.store.createProject({ name: 'Additional project', path });
+}
+
+it('allows a registered hosted project its own owner-managed base across restarts', async () => {
+  const f = await fixture();
+  const extra = extraProject(f);
+  const disabled = { kind: 'unset', commit: null, revision: 0, canManage: false };
+  expect(resolveTeamAgentBase(f.store, extra.id, true, true)).toEqual(disabled);
+  addTeamProject(f.db, f.owner, extra.id, true);
+  const viewer = f.member('viewer');
+  const read = (credential: string) => f.request(credential, 'agent-base', undefined, extra.id);
+  expect(await read(f.owner)).toEqual({ status: 200, body: { ...disabled, canManage: true } });
+  expect((await read(viewer.credential)).status).toBe(403);
+  setTeamProjectAccess(f.db, f.owner, extra.id, viewer.id, 'read');
+  expect(await read(viewer.credential)).toEqual({ status: 200, body: disabled });
+  expect((await f.request(viewer.credential, 'agent-base', publish, extra.id)).status).toBe(403);
+  const commit = emptyTeamCommit(extra.id);
+  const saved = { kind: 'empty', commit, revision: 1, canManage: true };
+  expect(await f.request(f.owner, 'agent-base', { kind: 'empty', commit, expectedRevision: 0 }, extra.id))
+    .toEqual({ status: 200, body: saved });
+  await f.restart(false);
+  expect((await read(f.owner)).body).toEqual(disabled);
+  await f.restart();
+  expect((await read(f.owner)).body).toEqual(saved);
+  expect((await f.request(f.owner, 'agent-base')).body).toEqual({ ...disabled, canManage: true });
+  const card = f.store.createCard({ projectId: extra.id, columnId: f.store.snapshot(extra.id).columns[0]!.id,
+    title: 'Additional task', description: 'Check the base' });
+  expect(await f.request(f.owner, `cards/${card.id}/member-runs`, f.reservation, extra.id))
+    .toMatchObject({ status: 201, body: { run: { baseCommit: commit, state: 'reserved' } } });
+  expect(readdirSync(extra.path)).toEqual([]);
+});
+
+it('rejects unhosted teams, malformed directory names and nested project directories', async () => {
+  const f = await fixture();
+  const local = extraProject(f);
+  createTeamWorkspace(f.db, { workspaceName: 'Local', projectId: local.id, ownerName: 'Local owner' });
+  expect(resolveTeamAgentBase(f.store, local.id, true, true).canManage).toBe(false);
+  for (const folder of ['project-other', 'project-' + randomUUID() + '-copy',
+    'project-00000000-0000-1000-8000-000000000000', 'project-00000000-0000-4000-0000-000000000000',
+    join('nested', 'project-' + randomUUID())]) {
+    const extra = extraProject(f, folder);
+    addTeamProject(f.db, f.owner, extra.id, true);
+    expect((await f.request(f.owner, 'agent-base', publish, extra.id)).status).toBe(403);
+  }
+});
+
+it('requires a real coordinator directory and an active hosted owner for additional projects', async () => {
+  const f = await fixture();
+  const extra = extraProject(f);
+  addTeamProject(f.db, f.owner, extra.id, true);
+  expect(resolveTeamAgentBase(f.store, extra.id, true, true).canManage).toBe(true);
+  const aliases = mkdtempSync(join(tmpdir(), 'branchloom-agent-alias-'));
+  onTestFinished(() => rmSync(aliases, { recursive: true, force: true, maxRetries: 3 }));
+  const link = join(aliases, 'linked-data');
+  symlinkSync(f.data, link, 'junction');
+  const linked = new StudioStore(join(link, 'team.sqlite'));
+  try {
+    expect(resolveTeamAgentBase(linked, extra.id, true, true).canManage).toBe(false);
+  } finally { linked.close(); }
+  f.db.prepare('UPDATE hosted_accounts SET disabled_at = ?').run(new Date().toISOString());
+  expect(resolveTeamAgentBase(f.store, extra.id, true, true).canManage).toBe(false);
+});
+
+it('disables a saved hosted base after a Git marker or a directory link appears', async () => {
+  const f = await fixture();
+  const extra = extraProject(f);
+  addTeamProject(f.db, f.owner, extra.id, true);
+  expect((await f.request(f.owner, 'agent-base', publish, extra.id)).status).toBe(200);
+  const disabled = () => expect(resolveTeamAgentBase(f.store, extra.id, true, true))
+    .toEqual({ kind: 'unset', commit: null, revision: 0, canManage: false });
+  for (const marker of [join(extra.path, '.git'), join(extra.path, 'HEAD'), join(f.data, 'HEAD')]) {
+    writeFileSync(marker, 'unreadable repository');
+    disabled();
+    unlinkSync(marker);
+  }
+  const target = join(f.data, 'moved-project');
+  renameSync(extra.path, target);
+  symlinkSync(target, extra.path, 'junction');
+  disabled();
+  expect((await f.request(f.owner, 'agent-base', { ...publish, expectedRevision: 1 }, extra.id)).status).toBe(403);
+});
 
 it('publishes only the project-specific empty SHA and persists it without touching project files', async () => {
   const f = await fixture();

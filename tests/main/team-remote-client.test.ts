@@ -32,6 +32,13 @@ it('accepts a legacy host without a team name and validates names before forward
     const read = (fields: object) => new TeamRemoteClient(connections, new TeamJoinAttemptStore(root, secure),
       async () => Response.json({ member, projects: [], ...fields })).workspace(member.workspaceId);
     await expect(read({})).resolves.toStrictEqual({ member, projects: [] });
+    const archived = { id: randomUUID(), name: 'Spring', archived: true, canEditDraft: true, canManageTask: true,
+      canStartAgent: true, canShareResult: true, canProposePlan: true, canAcceptPlan: true };
+    await expect(read({ projects: [archived] })).resolves.toStrictEqual({ member, projects: [
+      { ...archived, canEditDraft: false, canManageTask: false, canStartAgent: false, canShareResult: false,
+        canProposePlan: false, canAcceptPlan: false },
+    ] });
+    await expect(read({ projects: [{ ...archived, archived: 'yes' }] })).rejects.toThrow('invalid project');
     await expect(read({ workspaceName: '  Team Köln  ', extra: 'ignored' }))
       .resolves.toStrictEqual({ member, projects: [], workspaceName: 'Team Köln' });
     await expect(read({ workspaceName: 'A'.repeat(80) })).resolves.toMatchObject({ workspaceName: 'A'.repeat(80) });
