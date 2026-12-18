@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Repository Documentation Guides
+    url: https://github.com/mschr703/branchloom/tree/main/docs
+    about: Read guides on Git worktrees, parallel runs, whiteboards, agent diagnostics, and team preview.
+  - name: Commercial Licensing Information
+    url: https://github.com/mschr703/branchloom/blob/main/docs/COMMERCIAL_LICENSING.md
+    about: Review PolyForm Noncommercial 1.0.0 boundaries before opening a commercial licensing inquiry.

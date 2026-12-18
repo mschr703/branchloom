@@ -1,0 +1,72 @@
+name: Bug report
+description: Report a reproducible bug in Branchloom for Windows or its documentation
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue.
+        **Privacy warning:** Do NOT paste API keys, provider tokens, personal email addresses, browser profiles, private repositories, or unredacted terminal logs in public issues.
+  - type: input
+    id: version
+    attributes:
+      label: Branchloom version or source commit
+      description: Release tag (for example v0.1.25) or short Git commit hash if running from source.
+      placeholder: "v0.1.25"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Kanban Board / Table View
+        - Architecture Whiteboard
+        - Coding Agent CLI / Parallel Runs / Git Worktrees
+        - Diff Review / Integration Queue / Conflict Radar
+        - Team Workspace (Preview) / iPhone Companion (Preview)
+        - Project Memory / Ideas / Calendar / Voice
+        - Installation / Update / Startup
+        - Documentation / Localization
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows & CLI environment
+      description: Windows 11 build, Node.js version (if running from source), and coding agent CLI involved (if any).
+      placeholder: "Windows 11 24H2, Codex CLI 0.x (or None - planning only)"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Clear numbered steps so the issue can be reproduced locally.
+      placeholder: |
+        1. Open a Git repository with at least one commit
+        2. Create a card and enable isolated Git worktree
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. actual behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted error message or diagnostic notes (optional)
+      description: Paste only redacted error messages. Remove tokens, user paths, and private project names.
+      render: text
+  - type: checkboxes
+    id: safety_check
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed all API keys, provider tokens, personal paths, and private data from this report.
+          required: true
