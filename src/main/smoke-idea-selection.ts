@@ -36,33 +36,61 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'), 'intake navigation');
     nav.click();
     await wait(() => document.querySelectorAll('.ideas-note-select input').length === 3, 'three open ideas');
-    const setup = await wait(() => [...document.querySelectorAll('.ideas-agent-setup')]
-      .find((item) => item.textContent?.includes('Wähle ein aktives Codex-Profil')), 'project-agent guidance');
-    if (!setup.textContent?.includes('Wähle ein aktives Codex-Profil') ||
-      (!setup.textContent.includes('Agenten öffnen') && !setup.textContent.includes('Für Ideengespräche wählen')) ||
+    const conversation = await wait(() => document.querySelector('.ideas-conversation'), 'ideas conversation');
+    const setup = await wait(() => conversation.querySelector('.conversation-agent'), 'project-agent guidance');
+    const profile = await window.studio.conversationAgent({ projectId: ${JSON.stringify(project.id)}, role: 'ideas' });
+    const action = (area, label) => [...area.querySelectorAll('button:enabled')]
+      .find(button => button.textContent.trim() === label && button.getClientRects().length);
+    if (profile.settings.agentId || profile.overrideId || profile.workflowId ||
+      !action(setup, 'Agenten öffnen') || setup.querySelector('[role="alert"]') ||
       setup.textContent.includes('Error invoking remote method'))
       throw new Error('Unconfigured discussion has no clear setup path.');
+    // The enabled first-run preset exists even on installer hosts without the CLI.
+    // Verify the exact state reported by the passive lookup, never run a program.
+    const verifySetup = (area, savedNote) => {
+      if (savedNote && (!area.textContent.includes('Für das Ideengespräch fehlt ein aktiver Codex-Workflow-Agent') ||
+          !area.textContent.includes('alle lokalen Projekte')))
+        throw new Error('Saved-note discussion does not explain the separate workflow choice.');
+      if (profile.codexStatus === 'missing') {
+        if (!area.querySelector('[role="status"]')?.textContent.includes('findet die Codex CLI auf diesem Gerät nicht') ||
+            !action(area, 'Agenten öffnen') || !action(area, 'Erneut prüfen') || action(area, 'Für Ideengespräche wählen'))
+          throw new Error('Missing Codex CLI has no installation and recheck guidance or is selectable.');
+      } else if ((!savedNote && !area.querySelector('strong')?.textContent.includes('Wähle einen Codex-Agenten')) ||
+        !area.querySelector('select:enabled option:checked:enabled') || !action(area, 'Für Ideengespräche wählen')) {
+        throw new Error('Available Codex profile cannot be assigned explicitly to the discussion.');
+      }
+    };
+    verifySetup(setup, false);
     const firstNote = [...document.querySelectorAll('.ideas-note')]
       .find((item) => item.textContent?.includes('Review the first screen'));
     const continueButton = [...(firstNote?.querySelectorAll('button') ?? [])]
       .find((button) => button.textContent?.includes('Weiterdenken'));
     if (!(continueButton instanceof HTMLButtonElement)) throw new Error('Continue-thinking action is unavailable.');
     continueButton.click();
-    const question = await wait(() => document.querySelector('.ideas-ask textarea'), 'idea question');
+    await wait(() => conversation.querySelector('.ideas-conversation-subject')?.textContent === 'Review the first screen',
+      'discussion of the first saved note');
+    const workflow = await wait(() => conversation.querySelector('section.ideas-agent-setup:not(.conversation-agent)'),
+      'saved-note workflow guidance');
+    verifySetup(workflow, true);
+    const question = await wait(() => conversation.querySelector('.ideas-ask textarea:enabled'), 'idea question');
     const questionSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     if (!(question instanceof HTMLTextAreaElement) || !questionSetter) throw new Error('Question field is unavailable.');
     questionSetter.call(question, 'How should this setup work?');
     question.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    if (question.value !== 'How should this setup work?' || !document.querySelector('.ideas-ask button[type="submit"]')?.disabled)
+    if (question.value !== 'How should this setup work?' || !conversation.querySelector('.ideas-ask button[type="submit"]')?.disabled)
       throw new Error('Unconfigured discussion lost the question or enabled a model request.');
     questionSetter.call(question, '');
     question.dispatchEvent(new Event('input', { bubbles: true }));
     const first = document.querySelector('input[aria-label="Idee „Review the first screen“ für gemeinsames Gespräch auswählen"]');
     const second = document.querySelector('input[aria-label="Idee „Explain the setup path“ für gemeinsames Gespräch auswählen"]');
     if (!(first instanceof HTMLInputElement) || !(second instanceof HTMLInputElement)) throw new Error('Saved idea selection is unavailable.');
-    first.click(); second.click();
+    first.click();
+    await wait(() => first.checked, 'first source selected');
+    second.click();
     const discussion = await wait(() => document.querySelector('.ideas-selection-discussion'), 'joint discussion');
+    verifySetup(await wait(() => conversation.querySelector('section.ideas-agent-setup:not(.conversation-agent)'),
+      'joint workflow guidance'), true);
     const review = [...discussion.querySelectorAll('button')].find((button) => button.textContent?.includes('Auswahl prüfen'));
     if (!(review instanceof HTMLButtonElement)) throw new Error('Explicit source review is unavailable.');
     review.click();
@@ -96,7 +124,7 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
         for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 50));
         if (document.documentElement.dataset.theme !== wanted) throw new Error('Theme did not change.');
-        const preview = document.querySelector(${JSON.stringify(file)}.startsWith('setup-short-') ? '.ideas-agent-setup' : '.ideas-selection-preview');
+        const preview = document.querySelector(${JSON.stringify(file)}.startsWith('setup-short-') ? '.ideas-conversation .ideas-agent-setup' : '.ideas-selection-preview');
         if (!preview) throw new Error('Preview disappeared during resize.');
         preview.scrollIntoView({ block: 'center' });
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -422,6 +450,10 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       const action = [...document.querySelectorAll('.project-chat-compose-actions button')]
         .find((button) => button.textContent?.includes('Als Idee besprechen'));
       if (notice && action) {
+        const disclosure = notice.closest('details.project-chat-disclosure');
+        if (!disclosure?.open) disclosure?.querySelector('summary')?.click();
+        if (!disclosure?.open || !notice.getClientRects().length)
+          throw new Error('ProjectChat data disclosure cannot be opened before sending.');
         if (!notice.textContent?.includes('80 aktive Board-Karten') || !notice.textContent.includes('unvollständig')
           || !(notice.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING))
           throw new Error('Idea model-context disclosure is not visible before the action.');

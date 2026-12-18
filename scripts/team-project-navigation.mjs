@@ -86,8 +86,8 @@ export function teamProjectNavigation(waitFor) {
 
   async function joinWithCode(page, invite, workspaceId) {
     await waitFor(() => page.evaluate(`(() => {
-      const button = [...document.querySelectorAll('.sidebar button.nav-item')].find((item) =>
-        item.checkVisibility() && item.textContent.trim() === 'Team öffnen');
+      const button = [...document.querySelectorAll('.first-run-actions button.welcome-row:not(:disabled)')].find((item) =>
+        item.checkVisibility() && item.querySelector('strong')?.textContent.trim() === 'Team beitreten');
       if (!button) return false;
       button.click();
       return true;

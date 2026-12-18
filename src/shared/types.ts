@@ -671,7 +671,7 @@ export interface StudioAPI {
   queueCandidates(projectId: string): Promise<Card[]>;
   queueResults(projectId: string): Promise<import('./queue-results').QueueResults>;
   skipQueuedCard(input: { projectId: string; workflowId: string; reason: string }): Promise<ProjectQueue>;
-  workflowAgentSettings(): Promise<WorkflowAgentSettings>;
+  workflowAgentSettings(check?: 'codex'): Promise<WorkflowAgentSettings & Pick<import('./conversation-agent').ConversationProfile, 'codexStatus'>>;
   conversationAgent(scope: import('./conversation-agent').ConversationScope): Promise<import('./conversation-agent').ConversationProfile>;
   saveConversationAgent(input: import('./conversation-agent').ConversationChoice): Promise<import('./conversation-agent').ConversationProfile>;
   saveWorkflowAgentSettings(input: WorkflowAgentSettings): Promise<WorkflowAgentSettings>;

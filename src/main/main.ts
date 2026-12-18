@@ -30,7 +30,7 @@ import { smokeDesignGuide } from './smoke-design-guide';
 import { DesignProofCollector, designProofs, removeLocalProof } from './design-proofs';
 import { boundedPng, proofRgb } from './bounded-png';
 import { TeamProofPreview } from './team-proof-preview';
-import { conversationAgent } from './conversation-agent';
+import { conversationAgent, standardCodexStatus } from './conversation-agent';
 import { CardCheckDeliveryService } from './card-check-delivery';
 import { VisualCheckService } from './visual-check-service';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, runCardQa, runCardQaBatch } from './card-qa';
@@ -1372,7 +1372,8 @@ function installIpc(): void {
     ? db.runnableQueueCandidates(projectId, 5) : db.queueCandidates(projectId, 5));
   bind('queueResults', (projectId: string) => queueResults(db, projectId));
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
-  bind('workflowAgentSettings', () => db.workflowAgentSettings());
+  bind('workflowAgentSettings', (check?: 'codex') => check === 'codex'
+    ? { ...db.workflowAgentSettings(), codexStatus: standardCodexStatus() } : db.workflowAgentSettings());
   bind('conversationAgent', (scope: Parameters<StudioAPI['conversationAgent']>[0]) => conversationAgent(db, teamRemoteClient, scope));
   bind('saveConversationAgent', (input: Parameters<StudioAPI['saveConversationAgent']>[0]) =>
     conversationAgent(db, teamRemoteClient, input.scope, input.agentId));

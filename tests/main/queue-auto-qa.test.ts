@@ -152,5 +152,5 @@ describe('automatic queue browser QA provenance', () => {
       expect(store.projectQueue(project.id).state).toBe('running');
       expect(store.projectQueue(project.id).pauseReason).toBeNull();
     } finally { queue?.dispose(); store.close(); }
-  }, 30_000);
+  }); // Use the suite deadline for real Git and npm subprocesses on Windows.
 });
