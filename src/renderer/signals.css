@@ -415,6 +415,8 @@
 :root[data-theme='dark'] .board-filters .board-selection-toggle.secondary-button:hover {
   background: var(--surface-2);
 }
+:root[data-theme='dark'] .remote-team-board .team-card-create-area .primary-button:not(:disabled),
+:root[data-theme='dark'] .remote-team-board .team-move-choice .primary-button:not(:disabled),
 :root[data-theme='dark'] .board-header-tools .board-new-task.primary-button {
   background: #dedddd;
   border-color: #dedddd;

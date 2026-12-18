@@ -1866,3 +1866,146 @@ it('refreshes the roster while the same team card stays open', async () => {
     expect(view.host.querySelector<HTMLSelectElement>('option[value="' + uuid('000000000097') + '"]')?.disabled).toBe(true);
   } finally { await view.cleanup(); }
 });
+
+const secondLane = { id: uuid('000000000311'), name: 'Research', startsAgent: false };
+const sharedLanes = { ...board, columns: [...board.columns, secondLane] };
+
+function cardGesture(view: ReturnType<typeof setup>) {
+  const button = () => view.host.querySelector<HTMLButtonElement>('.board-column .task-card')!;
+  const lane = (id: string) => view.host.querySelector<HTMLElement>('[data-column-id="' + id + '"]')!;
+  const transfer = { types: ['text/card-id'], setData: vi.fn(), getData: vi.fn(() => cardId), setDragImage: vi.fn() };
+  const drag = (target: HTMLElement, type: string) => act(async () => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 120, clientY: 210 });
+    Object.defineProperty(event, 'dataTransfer', { value: transfer });
+    target.dispatchEvent(event);
+  });
+  return { button, lane, drag, transfer };
+}
+
+it('opens one form with the exact selected shared column from both plus buttons', async () => {
+  const view = setup(true, false, false, 'owner', { canAcceptPlan: true });
+  const auto = { id: uuid('000000000312'), name: 'Auto', startsAgent: true };
+  view.teamBoard.mockResolvedValue({ ...sharedLanes, columns: [...sharedLanes.columns, auto] });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { lane } = cardGesture(view);
+    expect(lane(auto.id).querySelector('.column-header-add, .column-add-task')).toBeNull();
+    await act(async () => lane(secondLane.id).querySelector<HTMLButtonElement>('.column-header-add')!.click());
+    const select = view.host.querySelector<HTMLSelectElement>('.team-card-create-form select')!;
+    const title = view.host.querySelector<HTMLInputElement>('.team-card-create-form input')!;
+    expect(select.value).toBe(secondLane.id);
+    expect(document.activeElement).toBe(title);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Another bridge');
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => lane(columnId).querySelector<HTMLButtonElement>('.column-add-task')!.click());
+    expect(view.host.querySelectorAll('.team-card-create-form')).toHaveLength(1);
+    expect(title.value).toBe('Another bridge');
+    expect(select.value).toBe(columnId);
+    expect(view.createTeamCard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('moves the lifted team card once, updates from the server and ignores drops from outside the board', async () => {
+  const view = setup(true);
+  view.teamBoard.mockResolvedValue(sharedLanes);
+  const move = vi.fn().mockResolvedValue({ cardId, columnId: secondLane.id, revision: 1, agentLaunch: null });
+  window.studio.moveTeamCard = move;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    expect(button().draggable).toBe(true);
+    await drag(lane(secondLane.id), 'drop');
+    await drag(button(), 'dragstart');
+    await drag(lane(columnId), 'drop');
+    expect(move).not.toHaveBeenCalled();
+    await drag(button(), 'dragstart');
+    await drag(lane(secondLane.id), 'dragover');
+    expect(lane(secondLane.id).classList.contains('is-drop-target')).toBe(true);
+    view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [{ ...board.cards[0], columnId: secondLane.id, revision: 1 }] });
+    await drag(lane(secondLane.id), 'drop');
+    expect(move).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId, columnId: secondLane.id,
+      expectedRevision: 0, mutationId: expect.any(String) });
+    expect(lane(secondLane.id).querySelector('.task-card')).toBe(button());
+    expect(document.querySelector('.board-drag-preview')).toBeNull();
+    expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it.each(['viewer','archived','running','active-card','offline'] as const)('rejects shared drag when %s', async mode => {
+  const view = setup(mode !== 'viewer');
+  view.teamBoard.mockResolvedValue({ ...sharedLanes, queueState: mode === 'running' ? 'running' : 'off',
+    cards: [{ ...board.cards[0], runningSince: mode === 'active-card' ? board.observedAt : null }] });
+  if (mode === 'archived') view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000097'), role: 'owner' },
+    projects: [{ id: projectId, archived: true, canManageTask: true, canAcceptPlan: true }] });
+  const move = vi.fn();
+  window.studio.moveTeamCard = move;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    if (mode === 'offline') {
+      await drag(button(), 'dragstart');
+      view.teamBoard.mockRejectedValue(new Error('Coordinator is unavailable.'));
+      await act(async () => view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click());
+    }
+    expect(view.host.querySelector('.column-header-add')).toBeNull();
+    expect(button().draggable).toBe(false);
+    await drag(button(), 'dragstart');
+    await drag(lane(secondLane.id), 'drop');
+    expect(move).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('does not use a newer revision when a shared update arrives during a drag', async () => {
+  const view = setup(true);
+  view.teamBoard.mockResolvedValue(sharedLanes);
+  const move = vi.fn();
+  window.studio.moveTeamCard = move;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    await drag(button(), 'dragstart');
+    view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [{ ...board.cards[0], revision: 3 }] });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click());
+    await drag(lane(secondLane.id), 'drop');
+    expect(move).not.toHaveBeenCalled();
+    expect(view.host.textContent).toContain('Die Karte hat sich geändert');
+  } finally { await view.cleanup(); }
+});
+
+it('explicitly confirms an agent start on drop and keeps the same id when its reply is lost', async () => {
+  const view = setup(true, true);
+  view.teamBoard.mockResolvedValue({ ...sharedLanes, columns: [...board.columns, { ...secondLane, startsAgent: true }] });
+  const move = vi.fn().mockRejectedValueOnce(Error('Coordinator is unavailable.'))
+    .mockResolvedValue({ cardId, columnId: secondLane.id, revision: 1, agentLaunch: { state: 'started' } });
+  window.studio.moveTeamCard = move;
+  const proto = HTMLDialogElement.prototype;
+  const saved = Object.getOwnPropertyDescriptors(proto);
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    for (let i = 0; i < 2; i++) {
+      await drag(button(), 'dragstart');
+      await drag(lane(secondLane.id), 'drop');
+      expect(move).toHaveBeenCalledTimes(i);
+      expect(view.host.querySelector('.team-card-start-warning')).not.toBeNull();
+      await act(async () => view.host.querySelector<HTMLButtonElement>('.team-move-choice button[type=submit]')!.click());
+    }
+    expect(move).toHaveBeenCalledTimes(2);
+    expect(move.mock.calls[0]).toEqual(move.mock.calls[1]);
+  } finally {
+    await view.cleanup();
+    for (const name of ['showModal', 'close'] as const) {
+      if (saved[name]) Object.defineProperty(proto, name, saved[name]!);
+      else Reflect.deleteProperty(proto, name);
+    }
+  }
+});

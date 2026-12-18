@@ -1,15 +1,43 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react';
 import { Plus } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { PendingTeamCardCreate } from '../../main/team-card-create-outbox';
+import { boardLabels } from '../board-language';
+import type { LanguagePreference } from '../language';
+import { useUiLanguage } from '../ui-language';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
-/** Direct acceptance is reserved for owner/admin; editors use the Whiteboard proposal route. */
-export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate, canPropose, onOpenWhiteboard, onCreated }: {
+export type TeamCardCreateHandle = { openInColumn(columnId: string): void };
+
+const columnUnavailable = {
+  de: 'Diese Spalte ist nicht mehr verfügbar. Wähle eine andere.',
+  en: 'This column is no longer available. Choose another.',
+  fr: 'Cette colonne n’est plus disponible. Choisissez-en une autre.',
+  'zh-CN': '此列已不可用。请选择其他列。',
+  ru: 'Этот столбец больше недоступен. Выберите другой.',
+};
+
+type TeamCardCreateProps = {
   workspaceId: string; projectId: string; board: CollaborativeTeamBoard; canCreate: boolean; canPropose: boolean;
   onOpenWhiteboard: () => void; onCreated: (cardId: string) => Promise<void>;
-}) {
+  ref?: Ref<TeamCardCreateHandle>; onAvailabilityChange?: (ready: boolean) => void; language?: LanguagePreference;
+};
+
+/** Never carry a draft or an in-flight recovery into another project or permission scope. */
+export function TeamCardCreateControl(props: TeamCardCreateProps) {
+  return <CardCreation key={JSON.stringify([props.workspaceId, props.projectId, props.canCreate])} {...props} />;
+}
+
+/** Direct acceptance is reserved for owner/admin; editors use the Whiteboard proposal route. */
+function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, onOpenWhiteboard, onCreated,
+  ref, onAvailabilityChange, language }: TeamCardCreateProps) {
+  const uiLanguage = useUiLanguage();
+  const t = boardLabels(language ?? uiLanguage);
+  const titleField = useRef<HTMLInputElement>(null);
+  const headerButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const sending = useRef(false);
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [columnId, setColumnId] = useState('');
@@ -19,23 +47,43 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
   const safeColumns = board.columns.filter((column) => !column.startsAgent);
-  const selectedColumnId = safeColumns.some((column) => column.id === columnId) ? columnId : safeColumns[0]?.id ?? '';
+  const selectedColumnId = safeColumns.some((column) => column.id === columnId) ? columnId : '';
+  const ready = canCreate && !loading && !busy && !pending && !error && safeColumns.length > 0 && board.queueState !== 'running';
+  useLayoutEffect(() => { onAvailabilityChange?.(ready); }, [onAvailabilityChange, ready]);
+  useLayoutEffect(() => () => { onAvailabilityChange?.(false); }, [onAvailabilityChange]);
 
-  const loadPending = async () => {
-    setLoading(true); setError('');
-    try { setPending(await window.studio.pendingTeamCardCreate({ workspaceId, projectId })); }
-    catch (reason) { setError(messageOf(reason)); }
-    finally { setLoading(false); }
-  };
+  function focusTitle() {
+    titleField.current?.focus({ preventScroll: true });
+    titleField.current?.form?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+  function openForm(target?: string) {
+    if (!ready || sending.current || (target !== undefined && !safeColumns.some(column => column.id === target))) return;
+    opener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : headerButton.current;
+    // Pin even the default selection. A board refresh must never redirect an unfinished task.
+    setColumnId(target ?? (columnId || safeColumns[0]!.id));
+    setFormError('');
+    setOpen(true);
+    if (open) focusTitle();
+  }
+  useImperativeHandle(ref, () => ({ openInColumn: openForm }));
+
+  useLayoutEffect(() => {
+    if (open && !pending && !busy) focusTitle();
+    else if (!open && opener.current) {
+      (opener.current.isConnected ? opener.current : headerButton.current)?.focus();
+      opener.current = null;
+    }
+  }, [open, pending, busy]);
+
+  const [check, setCheck] = useState(0);
   useEffect(() => {
     let active = true;
-    setLoading(true); setPending(null); setError(''); setFormError('');
     if (!canCreate) return;
     void window.studio.pendingTeamCardCreate({ workspaceId, projectId })
       .then((item) => { if (active) { setPending(item); setLoading(false); } })
       .catch((reason: unknown) => { if (active) { setError(messageOf(reason)); setLoading(false); } });
     return () => { active = false; };
-  }, [workspaceId, projectId, canCreate]);
+  }, [workspaceId, projectId, canCreate, check]);
 
   const finish = async (command: PendingTeamCardCreate, cardId: string) => {
     await onCreated(cardId);
@@ -44,7 +92,8 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
     setPending(null); setOpen(false); setTitle(''); setColumnId('');
   };
   const resume = async (command: PendingTeamCardCreate) => {
-    if (busy) return;
+    if (busy || sending.current) return;
+    sending.current = true;
     setBusy(true); setError('');
     try {
       const cardId = command.cardId ?? (await window.studio.createTeamCard({ workspaceId, projectId,
@@ -55,17 +104,21 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
     } catch (reason) {
       try {
         const saved = await window.studio.pendingTeamCardCreate({ workspaceId, projectId });
-        if (!saved) { setPending(null); setOpen(true); setFormError(messageOf(reason)); return; }
+        if (!saved) {
+          setPending(null); setOpen(true); setTitle(command.title); setColumnId(command.columnId);
+          setFormError(messageOf(reason)); return;
+        }
         setPending(saved);
       } catch { /* Keep the uncertain command visible until storage and access can be checked. */ }
       setError(messageOf(reason));
     }
-    finally { setBusy(false); }
+    finally { sending.current = false; setBusy(false); }
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmedTitle = title.trim();
-    if (!canCreate || !trimmedTitle || !selectedColumnId || board.queueState === 'running' || busy || loading || pending || error) return;
+    if (!open || !ready || !trimmedTitle || !selectedColumnId || sending.current) return;
+    opener.current = null;
     const command: PendingTeamCardCreate = { workspaceId, projectId, memberId: '',
       columnId: selectedColumnId, title: trimmedTitle, mutationId: crypto.randomUUID(), cardId: null };
     setPending(command);
@@ -84,19 +137,28 @@ export function TeamCardCreateControl({ workspaceId, projectId, board, canCreate
           onClick={() => void resume(pending)}>{busy ? 'Wird geprüft…' : 'Anlage prüfen'}</button>
       </div> : error ? <div className="team-card-create-pending" role="alert">
         <p>Offene Anlagen konnten nicht geprüft werden. Bis dahin ist keine neue Anlage möglich. {error}</p>
-        <button type="button" className="secondary-button" onClick={() => void loadPending()}>Erneut prüfen</button>
-      </div> : open ? <form className="team-card-create-form" onSubmit={(event) => void submit(event)}>
-      <label>Aufgabe<input autoFocus required maxLength={160} value={title} disabled={busy}
-        onChange={(event) => { setTitle(event.target.value); setFormError(''); }} placeholder="Aufgabe benennen…" /></label>
-      <label>Spalte<select value={selectedColumnId} disabled={busy} onChange={(event) => { setColumnId(event.target.value); setFormError(''); }}>
+        <button type="button" className="secondary-button" onClick={() => {
+          setLoading(true); setError(''); setCheck(value => value + 1);
+        }}>{t('recheck')}</button>
+      </div> : open ? <form className="team-card-create-form" onSubmit={(event) => void submit(event)}
+        onKeyDown={event => {
+          if (event.key !== 'Escape' || event.nativeEvent.isComposing || sending.current) return;
+          event.preventDefault(); event.stopPropagation(); setOpen(false);
+        }}>
+      <label>{t('task')}<input ref={titleField} required maxLength={160} autoComplete="off" value={title} disabled={busy}
+        onChange={(event) => { setTitle(event.target.value); setFormError(''); }} placeholder={t('taskName')} /></label>
+      <label>{t('column')}<select required value={selectedColumnId} disabled={busy} aria-invalid={!selectedColumnId}
+        onChange={(event) => { setColumnId(event.target.value); setFormError(''); }}>
+        {!selectedColumnId && <option value="" disabled>{t('choose')}</option>}
         {safeColumns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
       </select></label>
-      <div className="team-card-create-actions"><button type="submit" className="primary-button" disabled={busy || !title.trim() || !selectedColumnId || board.queueState === 'running'}>{busy ? 'Wird angelegt…' : 'Aufgabe anlegen'}</button>
-        <button type="button" className="text-button" disabled={busy} onClick={() => { setOpen(false); setError(''); }}>Abbrechen</button></div>
+      <div className="team-card-create-actions"><button type="submit" className="primary-button" disabled={!ready || !title.trim() || !selectedColumnId}>{busy ? t('saving') : t('createTask')}</button>
+        <button type="button" className="text-button" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setOpen(false)}>{t('cancel')}</button></div>
+      {!selectedColumnId && <p className="inline-error" role="alert">{columnUnavailable[language ?? uiLanguage]}</p>}
       {board.queueState === 'running' ? <p>Projektlauf zuerst anhalten.</p> : null}
       {formError ? <p className="inline-error" role="alert">{formError} Angaben prüfen und erneut anlegen.</p> : null}
-    </form> : <><button type="button" className="primary-button team-card-create-trigger" disabled={!safeColumns.length || board.queueState === 'running'}
-      onClick={() => setOpen(true)}><Plus size={16} aria-hidden="true" />Neue Aufgabe</button>
+    </form> : <><button type="button" ref={headerButton} className="primary-button team-card-create-trigger" disabled={!ready}
+      onClick={() => openForm()}><Plus size={16} aria-hidden="true" />{t('newTask')}</button>
       {board.queueState === 'running' ? <p className="team-card-create-hint">Projektlauf zuerst anhalten.</p> : null}</>}
     {pending && error ? <p className="inline-error team-card-create-error" role="alert">{error}</p> : null}
   </div>;

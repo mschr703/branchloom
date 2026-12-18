@@ -6,7 +6,7 @@ import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Files, Layers2, MessageCircle, Play, Search } from 'lucide-react';
+import { Files, Layers2, MessageCircle, Play, Plus, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
@@ -19,7 +19,8 @@ import { publishBoardCardLocation } from '../team-presence-location';
 import { effectiveTeamBoardAssigneeFilter, readTeamBoardAssigneeFilter, saveTeamBoardAssigneeFilter,
   teamBoardAssigneeMatches, type TeamBoardAssigneeFilter } from '../team-board-assignee-filter';
 import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
-import { TeamCardCreateControl } from './TeamCardCreateControl';
+import { TeamCardCreateControl, type TeamCardCreateHandle } from './TeamCardCreateControl';
+import { useTeamBoardMoves } from './TeamBoardMoves';
 import { BoardScroll } from './BoardScroll';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamQuestionHint } from './TeamQuestionHint';
@@ -522,6 +523,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const effectiveAssigneeFilter = effectiveTeamBoardAssigneeFilter(assigneeFilter, ownMemberId,
     members?.map((member) => member.id) ?? null);
   const offline = Boolean(error && isTransportOutage(error));
+  const create = useRef<TeamCardCreateHandle>(null);
+  const [createReady, setCreateReady] = useState(false);
+  const editable = Boolean(board && ownMemberId && rights && !rights.archived && !error);
+  const { drag, movable, allowed, control, onKeyDown } = useTeamBoardMoves({
+    workspaceId, projectId, memberId: ownMemberId, board, language, reload,
+    enabled: editable && boardLayout === 'kanban' && !!rights?.canManageTask,
+    canStart: !!rights?.canStartAgent,
+  });
   const chooseAgent = (agentId: string) => {
     if (!ownMemberId || !rights?.canStartAgent || offline || workerBusy) return;
     setPreferredAgentId(agentId);
@@ -569,7 +578,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       <button className="text-button" type="button" onClick={() => onTeam()}>{t('rights')}</button>
       {board && rights && ownMemberId && !offline && (rights.canCreateCard || (rights.canProposePlan && onOpenWhiteboard)) ?
         <TeamCardCreateControl key={`${ownMemberId}:${rights.canCreateCard}`} workspaceId={workspaceId} projectId={projectId} board={board}
-          canCreate={rights.canCreateCard} canPropose={rights.canProposePlan}
+          ref={create} language={language} onAvailabilityChange={setCreateReady}
+          canCreate={rights.canCreateCard && !rights.archived} canPropose={rights.canProposePlan && !rights.archived}
           onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} /> : null}
     </div>
     {!offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'reported', running.length)}</span>
@@ -596,6 +606,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline
       ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} hasBoard={Boolean(board)} />
       : t('unreachable') + error}</p> : null}
+    {control}
     {focusNotice ? <p className="inline-note" role="status">{focusNotice}</p> : null}
     {board && !error && selectedId && !selected && <p className="inline-note" role="status">{t('loadingCard')}</p>}
     {!board && !error ? <p className="content-message" role="status">{t('loadingBoard')}</p> : null}
@@ -606,10 +617,24 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       reviewCoverage={pendingPlanningCoverage}
       onOpenProposal={(cardId) => { selectCard(cardId); setProposalFocusCardId(cardId); }}
       onReviewRequest={(cardId, requestId) => { selectCard(cardId); setReviewFocus({ cardId, requestId }); }}
-      onOpenCard={selectCard} /> : <BoardScroll columnsLabel={t('sharedColumns')}>{board.columns.map((column) => {
+      onOpenCard={selectCard} /> : <BoardScroll scrollRef={drag.boardScroll} columnsLabel={t('sharedColumns')}>{board.columns.map((column) => {
       const cards = matching.filter((card) => card.columnId === column.id);
-      return <section className="board-column" data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={t('columnTitle', column.name)}>
-        <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div></header>
+      const showCreate = editable && rights?.canCreateCard && !column.startsAgent;
+      const addHere = () => create.current?.openInColumn(column.id);
+      const isTarget = drag.dropTargetColumnId === column.id && allowed(column.id);
+      return <section className={`board-column${isTarget ? ' is-drop-target' : ''}`} data-column-id={column.id}
+        data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={t('columnTitle', column.name)}
+        onDragOver={event => {
+          if (!drag.allowDrop(column.id) || !event.dataTransfer.types.includes('text/card-id')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+        }} onDrop={event => void drag.onDrop(event, column.id)}>
+        <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div>
+          {showCreate && <div className="column-header-actions">
+            <button type="button" className="column-header-add" aria-label={t('newCardIn', column.name)}
+              title={t('newCardIn', column.name)} disabled={!createReady} onClick={addHere}><Plus size={16} aria-hidden /></button>
+          </div>}
+        </header>
         <div className="column-body">{cards.map((card) => {
           const report = reportedCardState(card, board.observedAt, offline);
           const people = presence.get(card.id);
@@ -617,15 +642,25 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             card.assigneeMemberId ? `team-card-assignee-${card.id}` : null,
             card.coordination?.openQuestions ? `team-question-${card.id}` : null,
             people?.length ? `team-card-presence-${card.id}` : null].filter(Boolean).join(' ');
-          return <div className="board-card-wrap" data-card-id={card.id} key={card.id}>
+          const canMove = movable(card);
+          return <div className={`board-card-wrap${drag.draggingCardId === card.id ? ' is-drag-origin' : ''}`} data-card-id={card.id} key={card.id}>
             <button type="button" className={`task-card${report === 'running' ? ' is-running' : ''}`}
+              draggable={canMove} aria-keyshortcuts={canMove ? 'M' : undefined} onKeyDown={e => onKeyDown(e, card)}
+              onDragStart={e => drag.beginCardDrag(e, card)} onDragEnd={drag.finishCardDrag}
+              onPointerDown={e => drag.beginTouchCardDrag(e, card)} onPointerMove={e => drag.moveTouchCardDrag(e, card)}
+              onPointerUp={e => void drag.endTouchCardDrag(e, card)} onPointerCancel={e => drag.cancelTouchCardDrag(e, card)}
+              onLostPointerCapture={e => drag.cancelTouchCardDrag(e, card)}
               data-priority={card.priority} data-run-state={report} aria-label={t('openCard', card.title, column.name)}
-              aria-describedby={describedBy || undefined} aria-pressed={selectedId === card.id} onClick={() => selectCard(card.id)}>
+              aria-describedby={describedBy || undefined} aria-pressed={selectedId === card.id} onClick={() => { if (drag.cardClickAllowed(card.id)) selectCard(card.id); }}>
               <TeamRunBlocker language={language} card={card} cards={board.cards} />
               <SharedCardSummary language={language} card={card} members={members} observedAt={board.observedAt} people={people} offline={offline} />
             </button>
           </div>;
         })}{cards.length === 0 ? <p className="empty-column">{query || effectiveAssigneeFilter !== 'all' ? t('noCards') : t('empty')}</p> : null}</div>
+        {showCreate && <footer className="column-footer">
+          <button type="button" className="column-add-task" aria-label={t('addCardIn', column.name)}
+            disabled={!createReady} onClick={addHere}><Plus size={17} aria-hidden /> {t('addTaskFooter')}</button>
+        </footer>}
       </section>;
     })}</BoardScroll>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}

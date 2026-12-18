@@ -161,3 +161,17 @@
 .team-planning-request-actions input{flex:1 1 130px}
 .team-planning-requests details{padding-top:8px;color:var(--muted)}
 .team-planning-requests summary{cursor:pointer}
+
+:root[data-theme] .remote-team-board .task-card[draggable="true"] { cursor: grab; }
+.remote-team-board .column-header-add:disabled,
+.remote-team-board .column-add-task:disabled { opacity: .48; cursor: default; }
+.team-move-choice {
+  width: min(390px, calc(100vw - 32px)); padding: 20px; color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+}
+.team-move-choice::backdrop { background: rgb(0 0 0 / 32%); }
+.team-move-choice form, .team-move-choice label { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.team-move-choice label { gap: 5px; font-size: 13px; }
+.team-move-choice select { width: 100%; min-width: 0; }
+.team-move-choice form > div { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.team-move-choice .team-card-start-warning { margin: 0; font-size: 14px; line-height: 1.45; }

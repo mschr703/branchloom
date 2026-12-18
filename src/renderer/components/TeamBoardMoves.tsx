@@ -1,0 +1,134 @@
+import { useEffect, useRef, useState } from 'react';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { boardLabels } from '../board-language';
+import type { LanguagePreference } from '../language';
+import { useBoardCardDrag } from '../use-board-card-drag';
+
+type Item = CollaborativeTeamBoard['cards'][number];
+type Lane = CollaborativeTeamBoard['columns'][number];
+type Move = { card: Item; to: string; memberId: string; mutationId: string };
+type Options = {
+  board: CollaborativeTeamBoard | null; workspaceId: string; projectId: string; memberId: string | null;
+  enabled: boolean; canStart: boolean; language: LanguagePreference; reload: () => Promise<void>;
+};
+
+function MoveChoice({ card, target, columns, cancel, confirm, language }: {
+  card: Item; target: string; columns: Lane[]; cancel: () => void; confirm: (id: string) => void; language: LanguagePreference;
+}) {
+  const t = boardLabels(language);
+  const ref = useRef<HTMLDialogElement>(null);
+  const [id, setId] = useState(target);
+  const selected = columns.find(c => c.id === id);
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return <dialog ref={ref} className="team-move-choice" aria-label={t('targetFor', card.title)}
+    onCancel={e => { e.preventDefault(); cancel(); }}>
+    <form onSubmit={e => { e.preventDefault(); if (selected) confirm(id); }}>
+      <strong><bdi>{card.title}</bdi></strong>
+      <label>{t('destination')}
+        <select autoFocus aria-label={t('targetFor', card.title)} value={selected ? id : ''} onChange={e => setId(e.currentTarget.value)}>
+          {!selected && <option value="" disabled>{t('destination')}</option>}
+          {columns.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
+        </select>
+      </label>
+      {selected?.startsAgent && <p className="team-card-start-warning" role="status">{t('teamMoveStarts')}</p>}
+      <div><button type="button" className="text-button" onClick={cancel}>{t('cancel')}</button>
+        <button type="submit" className="primary-button" disabled={!selected}>{t('move')}</button></div>
+    </form>
+  </dialog>;
+}
+
+export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, enabled, canStart, language, reload }: Options) {
+  const t = boardLabels(language);
+  const [choice, setChoice] = useState<Move | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; failed: boolean; quiet?: boolean } | null>(null);
+  const pending = useRef<Move | null>(null);
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const active = Boolean(enabled && memberId && board && board.queueState !== 'running');
+  const columns = board?.columns.filter(c => !c.startsAgent || canStart) ?? [];
+  const allowed = (id: string) => columns.some(c => c.id === id);
+  const movable = (card: Item) => active && !busy && !card.memberRun && !card.runningSince &&
+    columns.some(c => c.id !== card.columnId);
+  const available = (intent: Move) => {
+    const live = board?.cards.find(c => c.id === intent.card.id);
+    return live && intent.memberId === memberId && movable(live) && live.revision === intent.card.revision &&
+      live.columnId === intent.card.columnId;
+  };
+  useEffect(() => {
+    if (!active || (choice && !available(choice))) setChoice(null);
+  }, [active, board, memberId, choice, canStart]);
+  useEffect(() => { pending.current = null; setFeedback(null); }, [memberId]);
+  useEffect(() => {
+    if (!feedback || feedback.failed) return;
+    const timer = setTimeout(() => setFeedback(null), 2800);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  async function send(intent: Move) {
+    const { card, to, mutationId } = intent;
+    const target = columns.find(c => c.id === to);
+    if (!target || !available(intent) || sending.current || to === card.columnId) return false;
+    sending.current = true;
+    setBusy(true);
+    setFeedback(null);
+    pending.current = intent;
+    try {
+      const result = await window.studio.moveTeamCard({ workspaceId, projectId, cardId: card.id, columnId: to,
+        expectedRevision: card.revision, mutationId });
+      pending.current = null;
+      const state = result.agentLaunch?.state;
+      const suffix = state === 'started' ? t('autoStarted') : state === 'failed' ? t('startFailed') : state ? t('startRequested') : '';
+      setFeedback({ text: t('moved', card.title, target.name, suffix), failed: state === 'failed', quiet: !state });
+      return true;
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      const text = message.includes('changed') ? t('teamMoveStale')
+        : message.includes('Pause the project queue') ? t('teamMoveBusy')
+        : message.includes('Coordinator is unavailable') ? t('teamMoveUnknown')
+        : message.includes('worker is unavailable') ? t('teamMoveWorker')
+        : t('cannotMove', card.title);
+      setFeedback({ text, failed: true });
+      return false;
+    } finally {
+      // Read the authoritative position on success, on conflicts and when the reply was lost.
+      try { await reload(); } catch { /* The board shows its own connection status. */ }
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  function begin(card: Item, to: string): Move {
+    // Use the original key on a transport retry. A newer revision is a different action.
+    const old = pending.current;
+    if (old && old.memberId === memberId && old.to === to && old.card.id === card.id && old.card.revision === card.revision) return old;
+    return { card, to, memberId: memberId!, mutationId: crypto.randomUUID() };
+  }
+  async function move(card: Item, to: string): Promise<boolean> {
+    const intent = begin(card, to);
+    if (!available(intent)) { setFeedback({ text: t('teamMoveStale'), failed: true }); return false; }
+    if (columns.find(c => c.id === to)?.startsAgent) {
+      setChoice(intent);
+      return false;
+    }
+    return send(intent);
+  }
+  const drag = useBoardCardDrag(board?.cards ?? [], move, { enabled: active && !busy && !choice,
+    canLift: movable, canDrop: allowed });
+  const control = <>
+    {feedback && <p className={feedback.failed ? 'inline-error' : feedback.quiet ? 'sr-only' : 'inline-note'} role={feedback.failed ? 'alert' : 'status'}>{feedback.text}</p>}
+    {choice && available(choice) && <MoveChoice language={language} card={choice.card} target={choice.to}
+      columns={columns.filter(c => c.id !== choice.card.columnId)} cancel={() => setChoice(null)}
+      confirm={id => { setChoice(null); void send(begin(choice.card, id)); }} />}
+  </>;
+  function onKeyDown(event: React.KeyboardEvent, card: Item) {
+    if (!movable(card) || event.key.toLowerCase() !== 'm' || event.repeat ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    setChoice(begin(card, ''));
+  }
+  return { drag, movable, allowed, control, onKeyDown };
+}

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
-import { TeamCardCreateControl } from '../../src/renderer/components/TeamCardCreateControl';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { TeamCardCreateControl, type TeamCardCreateHandle } from '../../src/renderer/components/TeamCardCreateControl';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { PendingTeamCardCreate } from '../../src/main/team-card-create-outbox';
 
@@ -15,6 +15,146 @@ const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_EN
 afterEach(() => {
   if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
+});
+
+const review = { id: 'review', name: 'Review', startsAgent: false };
+const twoColumns = { ...board, columns: [...board.columns, review] };
+
+function columnForm() {
+  const pendingTeamCardCreate = vi.fn().mockResolvedValue(null);
+  const createTeamCard = vi.fn().mockResolvedValue({ cardId: 'made', repeated: false });
+  const acknowledgeTeamCardCreate = vi.fn().mockResolvedValue(undefined);
+  const onCreated = vi.fn().mockResolvedValue(undefined);
+  const available = vi.fn();
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate } });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let mounted = true;
+  const unmount = async () => {
+    if (mounted) await act(async () => { root.unmount(); });
+    mounted = false;
+  };
+  onTestFinished(async () => { await unmount(); host.remove(); });
+  const handle = createRef<TeamCardCreateHandle>();
+  const render = (current = twoColumns, canCreate = true, projectId = 'project') => act(async () => {
+    root.render(<>
+      <button type="button" className="plus" onClick={() => handle.current?.openInColumn(review.id)}>+</button>
+      <TeamCardCreateControl ref={handle} workspaceId="workspace" projectId={projectId} board={current}
+        canCreate={canCreate} canPropose onCreated={onCreated} onOpenWhiteboard={() => undefined}
+        onAvailabilityChange={available} />
+    </>);
+  });
+  const open = (id: string) => act(async () => { handle.current!.openInColumn(id); });
+  const input = () => host.querySelector<HTMLInputElement>('input')!;
+  const select = () => host.querySelector<HTMLSelectElement>('select')!;
+  const enter = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), value);
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const submit = () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  return { host, render, available, open, input, select, enter, submit, unmount,
+    pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate, onCreated };
+}
+
+it('uses one form and one outbox for all column buttons, keeps the title and restores focus on Escape', async () => {
+  const f = columnForm();
+  await f.render();
+  expect(f.available).toHaveBeenLastCalledWith(true);
+  await f.open('todo');
+  await f.enter('Prepare playtest');
+  const plus = f.host.querySelector<HTMLButtonElement>('.plus')!;
+  await act(async () => { plus.focus(); plus.click(); });
+  expect(f.host.querySelectorAll('form')).toHaveLength(1);
+  expect(f.select().value).toBe('review');
+  expect(f.input().value).toBe('Prepare playtest');
+  expect(document.activeElement).toBe(f.input());
+  await act(async () => { f.input().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })); });
+  expect(f.host.querySelector('form')).toBeNull();
+  expect(document.activeElement).toBe(plus);
+  expect(f.createTeamCard).not.toHaveBeenCalled();
+  await f.open('review');
+  expect(f.input().value).toBe('Prepare playtest');
+  await act(async () => { f.submit(); f.submit(); });
+  expect(f.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project',
+    columnId: 'review', title: 'Prepare playtest', mutationId: expect.any(String) });
+  expect(f.pendingTeamCardCreate).toHaveBeenCalledOnce();
+  expect(f.onCreated).toHaveBeenCalledExactlyOnceWith('made');
+  expect(f.acknowledgeTeamCardCreate).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project',
+    cardId: 'made', mutationId: f.createTeamCard.mock.calls[0]![0].mutationId });
+  await f.unmount();
+  expect(f.available).toHaveBeenLastCalledWith(false);
+});
+
+it.each(['deleted', 'automatic'])('requires a new destination if the chosen column becomes %s', async mode => {
+  const f = columnForm();
+  await f.render();
+  await f.open('review');
+  await f.enter('Keep this title');
+  await f.render(mode === 'deleted' ? board : { ...board, columns: [...board.columns, { ...review, startsAgent: true }] });
+  expect(f.select().value).toBe('');
+  expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('Spalte');
+  expect(f.host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  await act(async () => { f.submit(); });
+  expect(f.createTeamCard).not.toHaveBeenCalled();
+  await f.open('todo');
+  expect(f.input().value).toBe('Keep this title');
+  expect(f.select().value).toBe('todo');
+  expect(f.host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('prevents column shortcuts from bypassing permissions, auto-start, queue and pending checks', async () => {
+  const f = columnForm();
+  await f.render(twoColumns, false);
+  await f.open('todo');
+  expect(f.pendingTeamCardCreate).not.toHaveBeenCalled();
+  expect(f.input()).toBeNull();
+  await f.render({ ...twoColumns, queueState: 'running' });
+  await f.open('todo');
+  expect(f.available).toHaveBeenLastCalledWith(false);
+  expect(f.input()).toBeNull();
+  await f.render();
+  await f.open('running');
+  await f.open('unknown');
+  expect(f.input()).toBeNull();
+  let resolve!: (value: { cardId: string; repeated: boolean }) => void;
+  f.createTeamCard.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await f.open('todo');
+  await f.enter('Check once');
+  await act(async () => { f.submit(); });
+  expect(f.available).toHaveBeenLastCalledWith(false);
+  await f.open('review');
+  expect(f.input()).toBeNull();
+  expect(f.host.querySelector('.team-card-create-pending')?.textContent).toContain('Check once');
+  await act(async () => { resolve({ cardId: 'made', repeated: false }); });
+  expect(f.createTeamCard).toHaveBeenCalledOnce();
+  expect(f.available).toHaveBeenLastCalledWith(true);
+});
+
+it('waits for the outbox and never exposes a draft to a different project or permission scope', async () => {
+  const f = columnForm();
+  await f.render();
+  await f.open('review');
+  await f.enter('First project only');
+  let resolve!: (value: null) => void;
+  f.pendingTeamCardCreate.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await f.render(twoColumns, true, 'another-project');
+  expect(f.available).toHaveBeenLastCalledWith(false);
+  await f.open('review');
+  expect(f.input()).toBeNull();
+  await act(async () => { resolve(null); });
+  expect(f.available).toHaveBeenLastCalledWith(true);
+  expect(f.input()).toBeNull();
+  await f.open('todo');
+  expect(f.input().value).toBe('');
+  await f.enter('Second project only');
+  await f.render(twoColumns, false, 'another-project');
+  await f.render(twoColumns, true, 'another-project');
+  await f.open('review');
+  expect(f.input().value).toBe('');
+  expect(f.createTeamCard).not.toHaveBeenCalled();
 });
 
 it('resumes an uncertain card after remount and a failed board reload without creating a second card', async () => {
