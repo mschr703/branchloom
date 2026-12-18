@@ -125,6 +125,8 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     return [...unique.values()].sort((a, b) => a.localeCompare(b, languageLocale(language)));
   }, [snapshot.cards, language]);
   const visibleColumns = filterColumnId ? columns.filter((column) => column.id === filterColumnId) : columns;
+  const defaultCreateColumn = visibleColumns[0];
+  const draftColumn = creatingIn ? columns.find((column) => column.id === creatingIn) : undefined;
   const archivedCount = snapshot.cards.filter((card) => card.archivedAt).length;
   const activeCardCount = snapshot.cards.length - archivedCount;
   const runningSessions = snapshot.sessions.filter((session) => session.state === 'running');
@@ -170,6 +172,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   };
 
   useEffect(() => { if (filterLabel && !labels.some((label) => label.toLocaleLowerCase('de-DE') === filterLabel.toLocaleLowerCase('de-DE'))) setFilterLabel(''); }, [labels, filterLabel]);
+  useEffect(() => {
+    if (filterColumnId && !columns.some((column) => column.id === filterColumnId)) setFilterColumnId('');
+    if (creatingIn && !draftColumn) setCreatingIn(null);
+  }, [columns, filterColumnId, creatingIn, draftColumn]);
   useEffect(() => {
     let active = true;
     let loading = false;
@@ -253,7 +259,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     const created = await mutate(() => window.studio.createCard({ projectId: snapshot.project.id, columnId, title: title.trim() }));
     if (created) {
       setCreatingIn(null); setTitle('');
-      if (boardLayout === 'table') { setQuery(''); setFilterColumnId(''); setFilterPriority(''); setFilterLabel(''); setVisibility('active'); }
+      if (boardLayout === 'table') {
+        setQuery(''); setFilterPriority(''); setFilterLabel(''); setVisibility('active');
+        if (filterColumnId !== columnId) setFilterColumnId('');
+      }
       openBoardCard(created.id);
     }
   }
@@ -304,7 +313,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     const team = snapshot.team;
     const moved = team ? await mutate(() => window.studio.moveTeamCard({
       workspaceId: team.workspaceId, projectId: snapshot.project.id, cardId: card.id, columnId,
-      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!,
+      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart,
     })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId }));
     if (!moved) { setAnnouncement(t('cannotMove', card.title)); return false; }
     const launch = 'agentLaunch' in moved ? moved.agentLaunch?.state : destination.autoStart && destination.agentId ? 'started' : null;
@@ -392,7 +401,9 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     {runningSessions.length > 0 || Boolean(decisionCount) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'agents', runningSessions.length)}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> {card?.title ?? t('task')}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} {t('more')}</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className="board-toolbar board-header-actions">
       <nav className="board-view-tabs" data-planning-view="board" aria-label={t('views')}><span className="is-active" aria-current="page">{t('board')}</span><button type="button" onClick={() => onNavigate?.('ideas')}>{t('ideas')}</button><button type="button" onClick={() => onNavigate?.('workflows')}>{t('workflows')}</button></nav>
-      <div className="board-header-tools"><details className="board-more-tools"><summary><MoreHorizontal size={17} aria-hidden="true" /> {t('moreActions')}</summary><div className="board-more-tools-content"><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title={t('prepareHint')}><MessageCircle size={16} /> {t('prepare')}</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> {t('trello')}</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} /></div></details>{visibility !== 'archived' && columns[0] ? <button className="board-new-task primary-button" type="button" onClick={() => { setCreatingIn(columns[0]!.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />{t('newTask')}</button> : null}</div>
+      <div className="board-header-tools"><details className="board-more-tools"><summary><MoreHorizontal size={17} aria-hidden="true" /> {t('moreActions')}</summary><div className="board-more-tools-content"><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title={t('prepareHint')}><MessageCircle size={16} /> {t('prepare')}</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> {t('trello')}</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} /></div></details>
+        {visibility !== 'archived' && defaultCreateColumn ? <button className="board-new-task primary-button" type="button" onClick={() => { setCreatingIn(defaultCreateColumn.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />{t('newTask')}</button> : null}
+      </div>
     </div>
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label={t('filters')}>
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} language={language} />
@@ -448,8 +459,8 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       </BoardColumn>)}
       {visibility !== 'archived' && !filterColumnId ? <form className="new-column-form" onSubmit={(event) => void addColumn(event)}><span><Plus size={17} /> {t('addColumn')}</span><input value={newColumn} onChange={(event) => setNewColumn(event.target.value)} placeholder={t('columnName')} aria-label={t('newColumn')} maxLength={80} required /><button className="secondary-button small" type="submit">{t('create')}</button></form> : null}
     </BoardScroll> : <div className="board-table-content">
-      {creatingIn === columns[0]?.id && visibility !== 'archived' ? <form className="board-table-create" aria-label={t('createTask')} onSubmit={(event) => void addCard(event, columns[0]!.id)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setCreatingIn(null); setTitle(''); } }}>
-        <label><span>{t('newTaskIn', columns[0]!.name)}</span><input autoFocus required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('taskName')} /></label>
+      {draftColumn && visibility !== 'archived' ? <form className="board-table-create" aria-label={t('createTask')} onSubmit={(event) => void addCard(event, draftColumn.id)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setCreatingIn(null); setTitle(''); } }}>
+        <label><span>{t('newTaskIn', draftColumn.name)}</span><input autoFocus required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('taskName')} /></label>
         <button className="primary-button small" type="submit">{t('addTask')}</button>
         <button className="text-button" type="button" onClick={() => { setCreatingIn(null); setTitle(''); }}>{t('cancel')}</button>
       </form> : null}

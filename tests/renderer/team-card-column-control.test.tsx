@@ -14,7 +14,7 @@ it('sends a revisioned team move and exposes a stale-card conflict', async () =>
   const reload = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(window, 'studio', { configurable: true, value: { moveTeamCard: move } });
   try {
-    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project"
+    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project" canStartAgent={false}
       card={{ id: 'card', columnId: 'todo', revision: 4 }} columns={[{ id: 'todo', name: 'To Do' },
         { id: 'review', name: 'Review' }]} onReload={reload} />); });
     const select = host.querySelector<HTMLSelectElement>('select')!;
@@ -24,7 +24,7 @@ it('sends a revisioned team move and exposes a stale-card conflict', async () =>
     });
     await act(async () => { host.querySelector<HTMLButtonElement>('.secondary-button')!.click(); });
     expect(move).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'card', columnId: 'review',
-      expectedRevision: 4, mutationId: expect.any(String) }));
+      expectedRevision: 4, expectedAutoStart: false, mutationId: expect.any(String) }));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('inzwischen geändert');
     expect(reload).not.toHaveBeenCalled();
     await act(async () => { host.querySelector<HTMLButtonElement>('.inline-error button')!.click(); });
@@ -49,7 +49,7 @@ it('shows the host agent consequence and reports a confirmed launch', async () =
   const saved = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: { moveTeamCard: move } });
   try {
-    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project"
+    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project" canStartAgent
       card={{ id: 'card', columnId: 'todo', revision: 4 }} columns={[{ id: 'todo', name: 'To Do' },
         { id: 'run', name: 'Team run', startsAgent: true }]} onReload={async () => undefined} onSaved={saved} />); });
     const select = host.querySelector<HTMLSelectElement>('select')!;
@@ -59,6 +59,7 @@ it('shows the host agent consequence and reports a confirmed launch', async () =
     });
     expect(host.querySelector('.team-card-start-warning')?.textContent).toContain('Git-Worktree');
     await act(async () => { host.querySelector<HTMLButtonElement>('.secondary-button')!.click(); });
+    expect(move).toHaveBeenCalledWith(expect.objectContaining({ columnId: 'run', expectedAutoStart: true }));
     expect(saved).toHaveBeenCalledWith('started');
   } finally {
     await act(async () => { root.unmount(); });
@@ -81,7 +82,7 @@ it('reuses the move ID after a lost coordinator response', async () => {
   const saved = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: { moveTeamCard: move } });
   try {
-    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project"
+    await act(async () => { root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project" canStartAgent
       card={{ id: 'card', columnId: 'todo', revision: 4 }} columns={[{ id: 'todo', name: 'To Do' },
         { id: 'run', name: 'Run', startsAgent: true }]} onReload={async () => undefined} onSaved={saved} />); });
     const select = host.querySelector<HTMLSelectElement>('select')!;
@@ -104,3 +105,54 @@ it('reuses the move ID after a lost coordinator response', async () => {
     host.remove();
   }
 });
+
+it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision'] as const)(
+  'requires a fresh choice after a live update (%s)', async (change) => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const move = vi.fn().mockResolvedValue({ agentLaunch: null });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { moveTeamCard: move });
+    const render = (updated: boolean) => {
+      const target = { id: 'target', name: 'Target', startsAgent: change === 'revoked' || (updated && change === 'auto-start enabled') };
+      act(() => root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project"
+        card={{ id: 'card', columnId: 'todo', revision: updated && change === 'new revision' ? 5 : 4 }}
+        columns={[{ id: 'todo', name: 'To do' }, { id: 'manual', name: 'Review' },
+          ...(updated && change === 'removed' ? [] : [target])]}
+        canStartAgent={!(updated && change === 'revoked')} disabled={updated && change === 'disabled'}
+        onReload={async () => undefined} />));
+    };
+    try {
+      render(false);
+      const select = host.querySelector('select')!;
+      const button = host.querySelector('button')!;
+      const choose = (id: string) => act(() => {
+        select.value = id;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      choose('target');
+      expect(button.disabled).toBe(false);
+      render(true);
+      expect(select.disabled).toBe(change === 'disabled');
+      expect(select.value).toBe('todo');
+      expect(host.querySelector('.team-card-start-warning')).toBeNull();
+      expect(button.disabled).toBe(true);
+      if (change === 'revoked') expect(host.querySelector('option[value=target]')).toBeNull();
+      act(() => button.click());
+      render(false);
+      expect(button.disabled).toBe(true);
+      expect(move).not.toHaveBeenCalled();
+      render(true);
+      if (change === 'disabled') return;
+      const auto = change === 'auto-start enabled';
+      choose(auto ? 'target' : 'manual');
+      expect(Boolean(host.querySelector('.team-card-start-warning'))).toBe(auto);
+      await act(async () => { button.click(); button.click(); });
+      expect(move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        columnId: auto ? 'target' : 'manual', expectedAutoStart: auto, expectedRevision: change === 'new revision' ? 5 : 4,
+      }));
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });

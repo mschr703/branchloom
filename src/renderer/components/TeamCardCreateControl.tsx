@@ -20,7 +20,7 @@ const columnUnavailable = {
 
 type TeamCardCreateProps = {
   workspaceId: string; projectId: string; board: CollaborativeTeamBoard; canCreate: boolean; canPropose: boolean;
-  onOpenWhiteboard: () => void; onCreated: (cardId: string) => Promise<void>;
+  onOpenWhiteboard: () => void; onCreated: (cardId: string) => Promise<void>; offline?: boolean;
   ref?: Ref<TeamCardCreateHandle>; onAvailabilityChange?: (ready: boolean) => void; language?: LanguagePreference;
 };
 
@@ -31,7 +31,7 @@ export function TeamCardCreateControl(props: TeamCardCreateProps) {
 
 /** Direct acceptance is reserved for owner/admin; editors use the Whiteboard proposal route. */
 function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, onOpenWhiteboard, onCreated,
-  ref, onAvailabilityChange, language }: TeamCardCreateProps) {
+  ref, onAvailabilityChange, language, offline = false }: TeamCardCreateProps) {
   const uiLanguage = useUiLanguage();
   const t = boardLabels(language ?? uiLanguage);
   const titleField = useRef<HTMLInputElement>(null);
@@ -48,7 +48,7 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
   const [formError, setFormError] = useState('');
   const safeColumns = board.columns.filter((column) => !column.startsAgent);
   const selectedColumnId = safeColumns.some((column) => column.id === columnId) ? columnId : '';
-  const ready = canCreate && !loading && !busy && !pending && !error && safeColumns.length > 0 && board.queueState !== 'running';
+  const ready = canCreate && !offline && !loading && !busy && !pending && !error && safeColumns.length > 0 && board.queueState !== 'running';
   useLayoutEffect(() => { onAvailabilityChange?.(ready); }, [onAvailabilityChange, ready]);
   useLayoutEffect(() => () => { onAvailabilityChange?.(false); }, [onAvailabilityChange]);
 
@@ -75,15 +75,14 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
     }
   }, [open, pending, busy]);
 
-  const [check, setCheck] = useState(0);
   useEffect(() => {
     let active = true;
-    if (!canCreate) return;
+    if (!canCreate || !loading || offline) return;
     void window.studio.pendingTeamCardCreate({ workspaceId, projectId })
       .then((item) => { if (active) { setPending(item); setLoading(false); } })
       .catch((reason: unknown) => { if (active) { setError(messageOf(reason)); setLoading(false); } });
     return () => { active = false; };
-  }, [workspaceId, projectId, canCreate, check]);
+  }, [workspaceId, projectId, canCreate, loading, offline]);
 
   const finish = async (command: PendingTeamCardCreate, cardId: string) => {
     await onCreated(cardId);
@@ -92,7 +91,7 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
     setPending(null); setOpen(false); setTitle(''); setColumnId('');
   };
   const resume = async (command: PendingTeamCardCreate) => {
-    if (busy || sending.current) return;
+    if (offline || busy || sending.current) return;
     sending.current = true;
     setBusy(true); setError('');
     try {
@@ -125,6 +124,7 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
     await resume(command);
   };
 
+  if (offline && !open && !pending) return null;
   if (!canCreate) return canPropose ? <p className="team-card-create-proposal">Neue Aufgabe vorschlagen: <button type="button" className="text-button" onClick={onOpenWhiteboard}>Im Whiteboard entwerfen</button></p> : null;
   return <div className="team-card-create-area">
     {loading ? <p className="team-card-create-hint" role="status">Offene Anlage wird geprüft…</p> :
@@ -133,22 +133,22 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
           <p>{pending.title} · {board.columns.find((column) => column.id === pending.columnId)?.name ?? 'Spalte nicht mehr verfügbar'}</p>
           <p>{pending.cardId ? 'Die Karte ist bestätigt. Prüfe, ob sie im gemeinsamen Board angezeigt wird.' :
             'Die Antwort kann verloren gegangen sein. Prüfe dieselbe Anlage mit ihrer gespeicherten Kennung.'}</p></div>
-        <button type="button" className="secondary-button" disabled={busy}
+        <button type="button" className="secondary-button" disabled={busy || offline}
           onClick={() => void resume(pending)}>{busy ? 'Wird geprüft…' : 'Anlage prüfen'}</button>
       </div> : error ? <div className="team-card-create-pending" role="alert">
         <p>Offene Anlagen konnten nicht geprüft werden. Bis dahin ist keine neue Anlage möglich. {error}</p>
         <button type="button" className="secondary-button" onClick={() => {
-          setLoading(true); setError(''); setCheck(value => value + 1);
+          setLoading(true); setError('');
         }}>{t('recheck')}</button>
       </div> : open ? <form className="team-card-create-form" onSubmit={(event) => void submit(event)}
         onKeyDown={event => {
           if (event.key !== 'Escape' || event.nativeEvent.isComposing || sending.current) return;
           event.preventDefault(); event.stopPropagation(); setOpen(false);
         }}>
-      <label>{t('task')}<input ref={titleField} required maxLength={160} autoComplete="off" value={title} disabled={busy}
-        onChange={(event) => { setTitle(event.target.value); setFormError(''); }} placeholder={t('taskName')} /></label>
-      <label>{t('column')}<select required value={selectedColumnId} disabled={busy} aria-invalid={!selectedColumnId}
-        onChange={(event) => { setColumnId(event.target.value); setFormError(''); }}>
+      <label>{t('task')}<input ref={titleField} required maxLength={160} autoComplete="off" value={title} disabled={busy || offline}
+        onChange={(event) => { if (!offline && !busy) { setTitle(event.target.value); setFormError(''); } }} placeholder={t('taskName')} /></label>
+      <label>{t('column')}<select required value={selectedColumnId} disabled={busy || offline} aria-invalid={!selectedColumnId}
+        onChange={(event) => { if (!offline && !busy) { setColumnId(event.target.value); setFormError(''); } }}>
         {!selectedColumnId && <option value="" disabled>{t('choose')}</option>}
         {safeColumns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
       </select></label>

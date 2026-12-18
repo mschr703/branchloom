@@ -361,7 +361,8 @@ export interface StudioAPI {
   assignTeamCard(input: { workspaceId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
-  moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string;
+  changeTeamBoard(input: import('./team-board-change').TeamBoardChange): Promise<import('./team-board-change').TeamBoardReceipt>;
+  moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string; expectedAutoStart?: boolean;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
   teamCardDraft(input: DraftReadTarget): Promise<import('../main/team-card-draft').TeamCardDraft>;

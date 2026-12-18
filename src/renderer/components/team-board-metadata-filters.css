@@ -1,0 +1,13 @@
+.remote-team-metadata-filter .board-filter-fields { left: auto; right: 0; }
+.remote-team-metadata-filter .board-filter-fields label:only-child { grid-column: 1 / -1; }
+:root[data-theme] .remote-team-metadata-filter .board-filter-fields:has(label:only-child) { width: min(230px, calc(100vw - 40px)); }
+.remote-team-metadata-filter > summary:hover, .remote-team-metadata-filter[open] > summary { border-color: var(--accent); }
+.remote-team-metadata-filter select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 1120px) {
+  .board-filters .remote-team-metadata-filter { position: static; justify-self: end; }
+  .remote-team-metadata-filter .board-filter-fields { top: calc(100% - 8px); right: 16px; max-width: calc(100% - 16px); }
+}
+@media (max-width: 600px) {
+  .remote-team-metadata-filter > summary, .board-filters .remote-team-metadata-filter select { min-height: 44px; }
+  .remote-team-metadata-filter .board-filter-fields { grid-template-columns: minmax(0, 1fr); }
+}

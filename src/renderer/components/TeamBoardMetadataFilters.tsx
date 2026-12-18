@@ -1,0 +1,63 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { CARD_PRIORITIES } from '../../shared/card-metadata';
+import { boardLabels } from '../board-language';
+import { languageLocale, type LanguagePreference } from '../language';
+import './team-board-metadata-filters.css';
+
+type Metadata = Pick<CollaborativeTeamBoard['cards'][number], 'priority' | 'labels'>;
+const labelKey = (name: string) => name.toLocaleLowerCase('de-DE');
+
+/** Match only the current authenticated projection. Never persist project text as a preference. */
+export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefined, language: LanguagePreference) {
+  const t = boardLabels(language);
+  const [priority, setPriority] = useState<Metadata['priority'] | ''>('');
+  const [selected, setSelected] = useState('');
+  const labels = useMemo(() => {
+    const unique = new Map<string, string>();
+    for (const card of cards ?? []) for (const name of card.labels ?? []) {
+      const key = labelKey(name);
+      if (!unique.has(key)) unique.set(key, name);
+    }
+    return [...unique.values()].sort(new Intl.Collator(languageLocale(language)).compare);
+  }, [cards, language]);
+  const label = selected ? labels.find(name => labelKey(name) === selected) ?? '' : '';
+  useEffect(() => {
+    if (selected && !label) setSelected('');
+  }, [selected, label]);
+
+  const active = Boolean(priority || label);
+  const matches = (card: Metadata) => (!priority || priority === card.priority)
+    && (!label || Boolean(card.labels?.some(name => labelKey(name) === selected)));
+  const controls = <details className="board-filter-options remote-team-metadata-filter"
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+    }}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || !event.currentTarget.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector('summary')?.focus();
+    }}>
+    <summary>{t('filter')}{active ? ' · ' + t('active') : ''}</summary>
+    <div className="board-filter-fields">
+      <label>
+        <span>{t('priority')}</span>
+        <select aria-label={t('byPriority')} value={priority}
+          onChange={event => setPriority(event.currentTarget.value as Metadata['priority'] | '')}>
+          <option value="">{t('priorities')}</option>
+          {CARD_PRIORITIES.map(({ value }) => <option key={value} value={value}>{t(value)}</option>)}
+        </select>
+      </label>
+      {labels.length > 0 && <label>
+        <span>{t('label')}</span>
+        <select aria-label={t('byLabel')} value={label} onChange={event => setSelected(labelKey(event.currentTarget.value))}>
+          <option value="">{t('labels')}</option>
+          {labels.map(name => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label>}
+    </div>
+  </details>;
+  return { active, matches, controls, scopeKey: JSON.stringify([priority, label]) };
+}

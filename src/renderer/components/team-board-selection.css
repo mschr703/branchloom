@@ -1,0 +1,54 @@
+.remote-team-board .board-filters:has(.board-selection-toggle) { flex-wrap: wrap; }
+.team-selection-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0;
+  margin: 0 16px 8px 0; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.team-selection-tools > label {
+  display: inline-flex; gap: 8px; align-items: center; min-height: 36px; cursor: pointer;
+}
+.team-selection-tools > span { color: var(--muted); }
+.team-selection-tools button { min-height: 36px; font-size: 13px; white-space: normal; }
+.team-selection-tools button:enabled:active { transform: scale(.97); }
+.team-selection-tools input, .team-selection-card input { margin: 0; cursor: inherit; }
+.team-selection-card {
+  position: absolute; z-index: 1; left: 0; top: 0; display: grid; place-items: center;
+  height: 44px; width: 44px; cursor: pointer; user-select: none;
+}
+.team-selection-card:has(:disabled), .team-selection-tools label:has(input:disabled) { cursor: not-allowed; }
+.team-selection-card:hover input:enabled:not(:focus-visible) { outline: 1px solid var(--muted); outline-offset: 3px; }
+:root[data-theme] .remote-team-board .board-card-wrap[data-card-id]:has(> .team-selection-card) > .task-card[data-priority] {
+  padding-left: 44px; cursor: pointer;
+}
+.team-planner-table-task:has(.team-selection-card) { position: relative; }
+.team-planner-table-task > .team-selection-card { top: 50%; transform: translateY(-50%); }
+.team-planner-table-task > .team-selection-card + button { padding-left: 44px; min-height: 44px; }
+.remote-team-board .board-card-wrap:has(> .team-selection-card :checked) > .task-card:not(:focus-visible),
+.team-planner-table-task > .team-selection-card:has(:checked) + button:not(:focus-visible) {
+  outline: 2px solid var(--focus); outline-offset: -2px;
+}
+
+.team-selection-preview {
+  box-sizing: border-box; width: min(440px, calc(100vw - 32px)); padding: 20px;
+  border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface);
+  font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
+}
+.team-selection-preview::backdrop { background: rgb(0 0 0 / 32%); }
+.team-selection-preview h3 { margin: 0 0 16px; font-size: 16px; }
+.team-selection-preview label { display: grid; gap: 4px; font-size: 13px; }
+.team-selection-preview select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.team-selection-preview ul {
+  max-height: 36vh; overflow-y: auto; margin: 12px 0; padding: 0; list-style: none;
+  border-block: 1px solid var(--border); scrollbar-width: thin;
+}
+.team-selection-preview ul:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.team-selection-preview li { padding: 8px 4px; }
+.team-selection-preview li + li { border-top: 1px solid var(--border); }
+.team-selection-preview li span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.team-selection-preview small { display: block; color: var(--muted); font-size: 13px; }
+.team-selection-preview footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+@media (max-width: 640px) {
+  :root[data-theme] .remote-team-board .board-filters .board-selection-toggle {
+    grid-column: 1; min-height: 44px; white-space: normal; justify-self: start;
+  }
+  .team-selection-tools > label, .team-selection-tools button, .team-selection-preview select { min-height: 44px; }
+}

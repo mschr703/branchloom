@@ -1180,14 +1180,14 @@ function moveTeamCardPosition(store: StudioStore, cardId: string, columnId: stri
 
 export function moveTeamCard(store: StudioStore, input: {
   credential: string; projectId: string; cardId: string; columnId: string;
-  expectedRevision: number; mutationId: string; agentStarterAvailable?: boolean;
+  expectedRevision: number; mutationId: string; agentStarterAvailable?: boolean; expectedAutoStart?: boolean;
 }): { cardId: string; columnId: string; revision: number; repeated: boolean; agentLaunch: TeamAgentLaunch | null } {
   if (!input || typeof input.columnId !== 'string' || !input.columnId ||
     typeof input.mutationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.mutationId) ||
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid team card command.');
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'manage_task');
-    const payload = JSON.stringify({ columnId: input.columnId });
+    const payload = JSON.stringify({ columnId: input.columnId, expectedAutoStart: input.expectedAutoStart });
     const previous = store.db.prepare(`SELECT actor_id, project_id, card_id, command, payload_json, committed_revision
       FROM team_card_commands WHERE workspace_id = ? AND mutation_id = ?`)
       .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string; card_id: string;
@@ -1202,6 +1202,8 @@ export function moveTeamCard(store: StudioStore, input: {
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
     const column = store.column(input.columnId);
     if (column.projectId !== input.projectId) throw new Error('Team column is unavailable.');
+    if (input.expectedAutoStart !== undefined && input.expectedAutoStart !== column.autoStart)
+      throw new Error('Card changed. Reload before applying this team action.');
     assertNoTeamMemberRun(store.db, card.id);
     if (column.autoStart) {
       requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');

@@ -9,7 +9,7 @@ type Lane = CollaborativeTeamBoard['columns'][number];
 type Move = { card: Item; to: string; memberId: string; mutationId: string };
 type Options = {
   board: CollaborativeTeamBoard | null; workspaceId: string; projectId: string; memberId: string | null;
-  enabled: boolean; canStart: boolean; language: LanguagePreference; reload: () => Promise<void>;
+  enabled: boolean; canStart: boolean; onSending: (value: boolean) => void; busyCardIds: string[]; language: LanguagePreference; reload: () => Promise<void>;
 };
 
 function MoveChoice({ card, target, columns, cancel, confirm, language }: {
@@ -41,7 +41,7 @@ function MoveChoice({ card, target, columns, cancel, confirm, language }: {
   </dialog>;
 }
 
-export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, enabled, canStart, language, reload }: Options) {
+export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, enabled, canStart, language, reload, onSending, busyCardIds }: Options) {
   const t = boardLabels(language);
   const [choice, setChoice] = useState<Move | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; failed: boolean; quiet?: boolean } | null>(null);
@@ -51,7 +51,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
   const active = Boolean(enabled && memberId && board && board.queueState !== 'running');
   const columns = board?.columns.filter(c => !c.startsAgent || canStart) ?? [];
   const allowed = (id: string) => columns.some(c => c.id === id);
-  const movable = (card: Item) => active && !busy && !card.memberRun && !card.runningSince &&
+  const movable = (card: Item) => active && !busy && !card.memberRun && !card.runningSince && !busyCardIds.includes(card.id) &&
     columns.some(c => c.id !== card.columnId);
   const available = (intent: Move) => {
     const live = board?.cards.find(c => c.id === intent.card.id);
@@ -73,12 +73,12 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
     const target = columns.find(c => c.id === to);
     if (!target || !available(intent) || sending.current || to === card.columnId) return false;
     sending.current = true;
-    setBusy(true);
+    setBusy(true); onSending(true);
     setFeedback(null);
     pending.current = intent;
     try {
       const result = await window.studio.moveTeamCard({ workspaceId, projectId, cardId: card.id, columnId: to,
-        expectedRevision: card.revision, mutationId });
+        expectedRevision: card.revision, mutationId, expectedAutoStart: !!target.startsAgent });
       pending.current = null;
       const state = result.agentLaunch?.state;
       const suffix = state === 'started' ? t('autoStarted') : state === 'failed' ? t('startFailed') : state ? t('startRequested') : '';
@@ -97,7 +97,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
       // Read the authoritative position on success, on conflicts and when the reply was lost.
       try { await reload(); } catch { /* The board shows its own connection status. */ }
       sending.current = false;
-      setBusy(false);
+      setBusy(false); onSending(false);
     }
   }
 
@@ -130,5 +130,6 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
     event.preventDefault();
     setChoice(begin(card, ''));
   }
-  return { drag, movable, allowed, control, onKeyDown };
+  return { drag, movable, allowed, control, onKeyDown, busy: busy || !!choice,
+    openMove: (card: Item) => { if (movable(card)) setChoice(begin(card, '')); } };
 }

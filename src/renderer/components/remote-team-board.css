@@ -90,7 +90,8 @@
 .remote-open-card-run .remote-card-bot { width: 22px; height: 22px; }
 .remote-team-card-detail .team-card-presence { overflow-wrap: anywhere; }
 .remote-team-card-detail .team-card-presence-editing[data-together="true"] { flex-basis: 100%; }
-:root[data-theme] .remote-team-board .board-card-wrap > .task-card { padding-right: 12px; }
+:root[data-theme] .remote-team-board .board-card-wrap:not(:has(> .card-quick-trigger)) > .task-card { padding-right: 12px; }
+:root[data-theme] .remote-team-board .board-card-wrap:has(> .card-quick-trigger) > .task-card { padding-right: 44px; }
 :root[data-theme] .remote-team-board .board-card-wrap > .task-card .task-card-footer {
   flex-wrap: wrap; margin-right: -12px; padding-right: 12px; font-size: 12px;
 }

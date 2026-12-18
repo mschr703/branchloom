@@ -509,7 +509,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
                 <TeamCardPriorityControl workspaceId={workspaceId} projectId={card.projectId}
                   card={{ id: card.id, priority: card.priority, revision }} onReload={refreshTeamCard}
                   onSaved={() => setTeamNotice({ cardId: card.id, text: 'prioritySaved' })} />
-                <TeamCardColumnControl key={`${card.id}:${card.columnId}`} workspaceId={workspaceId} projectId={card.projectId}
+                <TeamCardColumnControl canStartAgent key={`${card.id}:${card.columnId}`} workspaceId={workspaceId} projectId={card.projectId}
                   card={{ id: card.id, columnId: card.columnId, revision }}
                   columns={snapshot.columns.map((item) => ({ id: item.id, name: item.name, startsAgent: item.autoStart }))}
                   onReload={refreshTeamCard} onSaved={(state) => setTeamNotice({ cardId: card.id, text: state === 'started'

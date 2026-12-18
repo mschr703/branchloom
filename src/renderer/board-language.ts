@@ -733,11 +733,11 @@ const labels = {
   },
   sharedReport: { de: 'Prüfbericht geteilt', en: 'Review report shared', fr: 'Rapport de vérification partagé', 'zh-CN': '已共享审核报告', ru: 'Отчёт о проверке опубликован' },
   discard: {
-    de: 'Ungespeicherte Team-Absprache verwerfen?',
-    en: 'Discard the unsaved team discussion?',
-    fr: 'Abandonner la discussion d’équipe non enregistrée ?',
-    'zh-CN': '放弃未保存的团队讨论吗？',
-    ru: 'Отменить несохранённые изменения в обсуждении команды?',
+    de: 'Ungespeicherte Änderungen an dieser Karte verwerfen?',
+    en: 'Discard unsaved changes to this card?',
+    fr: 'Abandonner les modifications non enregistrées de cette carte ?',
+    'zh-CN': '放弃对此卡片未保存的更改吗？',
+    ru: 'Отменить несохранённые изменения этой карточки?',
   },
   denied: {
     de: 'Kein Zugriff auf dieses Projekt.',

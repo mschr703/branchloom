@@ -39,11 +39,11 @@ function columnForm() {
   };
   onTestFinished(async () => { await unmount(); host.remove(); });
   const handle = createRef<TeamCardCreateHandle>();
-  const render = (current = twoColumns, canCreate = true, projectId = 'project') => act(async () => {
+  const render = (current = twoColumns, canCreate = true, projectId = 'project', offline = false) => act(async () => {
     root.render(<>
       <button type="button" className="plus" onClick={() => handle.current?.openInColumn(review.id)}>+</button>
       <TeamCardCreateControl ref={handle} workspaceId="workspace" projectId={projectId} board={current}
-        canCreate={canCreate} canPropose onCreated={onCreated} onOpenWhiteboard={() => undefined}
+        canCreate={canCreate} canPropose offline={offline} onCreated={onCreated} onOpenWhiteboard={() => undefined}
         onAvailabilityChange={available} />
     </>);
   });
@@ -86,6 +86,31 @@ it('uses one form and one outbox for all column buttons, keeps the title and res
     cardId: 'made', mutationId: f.createTeamCard.mock.calls[0]![0].mutationId });
   await f.unmount();
   expect(f.available).toHaveBeenLastCalledWith(false);
+});
+
+it('keeps unsent creation details locked during an outage without sending or redirecting the task', async () => {
+  const f = columnForm();
+  await f.render();
+  await f.open('review');
+  await f.enter('Compare builds');
+  await f.render(twoColumns, true, 'project', true);
+  expect(f.input().value).toBe('Compare builds');
+  expect(f.input().disabled).toBe(true);
+  expect(f.select().disabled).toBe(true);
+  expect(f.available).toHaveBeenLastCalledWith(false);
+  expect(f.host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  await f.open('todo');
+  await f.enter('Late input');
+  await act(async () => { f.submit(); });
+  expect(f.createTeamCard).not.toHaveBeenCalled();
+  await f.render();
+  expect(f.input().value).toBe('Compare builds');
+  expect(f.input().disabled).toBe(false);
+  expect(f.select().value).toBe('review');
+  expect(f.pendingTeamCardCreate).toHaveBeenCalledOnce();
+  expect(f.createTeamCard).not.toHaveBeenCalled();
+  await act(async () => { f.submit(); });
+  expect(f.createTeamCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Compare builds', columnId: 'review' }));
 });
 
 it.each(['deleted', 'automatic'])('requires a new destination if the chosen column becomes %s', async mode => {

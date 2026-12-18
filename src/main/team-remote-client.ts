@@ -30,6 +30,7 @@ import type { ActiveTeamInvitation, TeamMember, TeamRole, TeamMemberColor, TeamM
   TeamActiveMemberRunPage, TeamActiveMemberRunReport, TeamMemberRunCheckpoint } from './team-workspace';
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
+import { checkedTeamLabels } from './team-board-labels';
 import { checkedCoordinationText, validCoordinationExpectations } from './team-coordination';
 import { checkedManagerOverview, checkedManagerProposals } from './team-manager-response';
 import { validManagerCheck, validManagerProof } from '../shared/team-manager-check-validation';
@@ -58,6 +59,7 @@ import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from '.
 import { checkedTeamWhiteboardProjection, projectTeamNode } from './team-whiteboard-projection';
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-card-create-outbox';
+import { checkedBoardChange, checkedBoardReceipt, type TeamBoardChange, type TeamBoardReceipt } from '../shared/team-board-change';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
@@ -171,7 +173,9 @@ export class TeamRemoteAccessDeniedError extends Error {
 }
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
+  supportsBoardChanges?: boolean;
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
+    labels?: string[];
     coordination?: TeamCoordinationLink; runGate?: TeamRunGate;
     plannedDueDate: string | null; completedAt: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
@@ -603,7 +607,9 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       (run.stopRequestedAt != null && (typeof run.stopRequestedAt !== 'string' || !Number.isFinite(Date.parse(run.stopRequestedAt)))))) {
       throw new Error('Coordinator returned an invalid team board.');
     }
+    const labels = checkedTeamLabels(card.labels);
     return { id: card.id, columnId: card.columnId, title: card.title,
+      ...(labels ? { labels } : {}),
       ...(card.runGate !== undefined ? { runGate: checkedTeamRunGate(card.runGate, card.id) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
         ...(link.reportSharedAt ? { reportSharedAt: String(link.reportSharedAt) } : {}),
@@ -636,6 +642,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       exitCode: run.exitCode as number | null };
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
+    ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
     truncated: item.truncated, recentMemberRuns };
@@ -2475,7 +2482,18 @@ export class TeamRemoteClient {
       revision: value.revision as number, repeated: value.repeated };
   }
 
-  async moveCard(input: { workspaceId: string; projectId: string; cardId: string;
+  async changeBoard(input: TeamBoardChange): Promise<TeamBoardReceipt> {
+    const change = checkedBoardChange(input);
+    const { workspaceId, projectId, expectedMemberId } = change;
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const result = await this.authenticated(workspaceId, `/v1/projects/${projectId}/board/positions`,
+      { ...change }, 8192, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedBoardReceipt(result, change);
+  }
+
+  async moveCard(input: { workspaceId: string; projectId: string; cardId: string; expectedAutoStart?: boolean;
     columnId: string; expectedRevision: number; mutationId: string }): Promise<{
     cardId: string; columnId: string; revision: number; repeated: boolean; agentLaunch: TeamAgentLaunch | null;
   }> {
@@ -2486,6 +2504,7 @@ export class TeamRemoteClient {
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/column`, {
         columnId: input.columnId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+        expectedAutoStart: input.expectedAutoStart,
       }));
     if (!value || value.cardId !== input.cardId || value.columnId !== input.columnId ||
       !Number.isSafeInteger(value.revision) || Number(value.revision) < 0 || typeof value.repeated !== 'boolean') {

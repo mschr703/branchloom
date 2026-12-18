@@ -154,7 +154,7 @@ export function teamBoardSnapshot(store: StudioStore, projectId: string, focusCa
   const columns = store.db.prepare('SELECT id, name, auto_start AS autoStart FROM columns WHERE project_id = ? ORDER BY position, id')
     .all(projectId) as Array<{ id: string; name: string; autoStart: number }>;
   const first = store.db.prepare(`SELECT id, column_id, title, priority, planning_area, next_step FROM cards
-    WHERE project_id = ? AND archived_at IS NULL ORDER BY column_id, position, id LIMIT ?`)
+    WHERE project_id = ? AND archived_at IS NULL ORDER BY column_id, position, created_at, id LIMIT ?`)
     .all(projectId, MAX_CARDS + 1) as Array<{ id: string; column_id: string; title: string; priority: CardPriority;
       planning_area: string | null; next_step: string | null }>;
   const cards = first.slice(0, MAX_CARDS);

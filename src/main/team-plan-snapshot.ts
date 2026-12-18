@@ -92,7 +92,7 @@ const sensitiveText = [
   // Local Whiteboard tasks can have an automatically appended file origin in their description.
   /Whiteboard-Importbezug:|Whiteboard-Bezug:[^\n]*\((?:Datei|Ordner) [^)]+\)/i,
 ];
-function suspicious(text: string): boolean {
+export function suspiciousTeamPlanText(text: string): boolean {
   let value = text;
   for (let pass = 0; ; pass++) {
     value = value.normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '');
@@ -180,7 +180,7 @@ function readPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
   function text(value: string, max: number, area: Part, index: number, optional = false) {
     valid(typeof value === 'string' && value.length <= max && (optional || value.trim()) &&
       !/[\0\p{Cs}]/u.test(value));
-    if (!blockedAt && suspicious(value)) blockedAt = { area, index: index + 1 };
+    if (!blockedAt && suspiciousTeamPlanText(value)) blockedAt = { area, index: index + 1 };
   }
   const name = db.prepare('SELECT name FROM projects WHERE id = ?').pluck().get(projectId) as string;
   text(name, 80, 'project', 0);

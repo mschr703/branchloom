@@ -14,6 +14,8 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
+import { applyTeamBoardChange } from './team-board-change';
+import { checkedTeamLabels } from './team-board-labels';
 import { teamBoardSnapshot } from './team-board';
 import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from './team-design-proofs';
 import { PROOF_BODY_LIMIT, PROOF_UNAVAILABLE, type ProofCommand } from '../shared/team-design-proofs';
@@ -181,7 +183,9 @@ export class TeamCoordinatorHttp {
     private readonly liveState = new TeamCoordinatorLiveState(),
     private readonly managerExecutor: PlannerExecutor | null = executePlanner,
     private readonly hostedAccountsRequired = false,
-    private readonly allowProjectWrite?: (projectId: string, expectedRevision?: string) => boolean) {
+    private readonly allowProjectWrite?: (projectId: string, expectedRevision?: string) => boolean,
+    // Optional source of labels explicitly shared with the project. Local card metadata stays private.
+    private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
   }
 
@@ -817,6 +821,12 @@ export class TeamCoordinatorHttp {
           requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
           const snapshot = teamBoardSnapshot(this.store, board[1]!, focusValues[0]);
           const visibleCardIds = snapshot.cards.map((card) => card.id);
+          const labels = new Map<string, string[]>();
+          const shared = this.sharedLabels?.(board[1]!, visibleCardIds);
+          if (shared) for (const id of visibleCardIds) {
+            const values = checkedTeamLabels(shared.get(id));
+            if (values?.length) labels.set(id, values);
+          }
           // Only the authenticated project board carries group links. Shared viewer links stay unchanged.
           const groups = projectCoordinationLinks(this.store.db, board[1]!, visibleCardIds, this.now());
           const rows = visibleCardIds.length ? this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date, completed_at
@@ -849,7 +859,8 @@ export class TeamCoordinatorHttp {
             .all(board[1]!, ...visibleCardIds) as Array<{ runId: string; cardId: string;
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null }> : [];
-          return { ...snapshot, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
+          return { ...snapshot, supportsBoardChanges: true, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
+            ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
             ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
             assigneeMemberId: assignees.get(card.id) ?? null,
@@ -1120,13 +1131,23 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(assignment[1]!, assignment[2]!, result.revision);
         return;
       }
+      const positions = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/positions$/.exec(path);
+      if (request.method === 'POST' && positions) {
+        const input = await body(request, 8192);
+        if (input.projectId !== positions[1] || requestUrl.search) throw Error('Invalid request body');
+        const result = applyTeamBoardChange(this.store, actorCredential, input);
+        reply(response, 200, result);
+        if (!result.repeated) for (const card of result.cards)
+          this.broadcastCard(positions[1]!, card.cardId, card.revision);
+        return;
+      }
       const move = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/column$/.exec(path);
       if (request.method === 'POST' && move) {
         const value = await body(request);
         const result = moveTeamCard(this.store, { credential: actorCredential,
           projectId: move[1]!, cardId: move[2]!, columnId: value.columnId as string,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
-          agentStarterAvailable: Boolean(this.startAgent) });
+          expectedAutoStart: value.expectedAutoStart as boolean | undefined, agentStarterAvailable: Boolean(this.startAgent) });
         let launch = result.agentLaunch;
         if (!result.repeated && launch) {
           const actor = authenticateTeamMember(this.store.db, actorCredential);

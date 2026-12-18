@@ -24,6 +24,7 @@ interface Props {
   groupBy: TeamPlannerGrouping;
   sortBy?: BoardTableSort;
   language: LanguagePreference;
+  checkbox?: (card: TeamCard) => React.ReactNode;
   onOpenCard: (cardId: string) => void;
   canPropose?: boolean;
   canReview?: boolean;
@@ -88,7 +89,7 @@ function plannedDayLabel(value: string | null, language: LanguagePreference): st
   }).format(new Date(`${value}T00:00:00Z`));
 }
 
-export function TeamPlannerTableView({ board, allCards = board.cards, members, presence, groupBy, sortBy = 'board', language, onOpenCard,
+export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, members, presence, groupBy, sortBy = 'board', language, onOpenCard,
   canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
   onOpenProposal, onReviewRequest }: Props) {
   const t = boardLabels(language);
@@ -113,7 +114,7 @@ export function TeamPlannerTableView({ board, allCards = board.cards, members, p
               const people = presence?.get(card.id);
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
               return <tr key={card.id} data-card-id={card.id}>
-                <td className="team-planner-table-task"><button type="button" aria-describedby={[
+                <td className="team-planner-table-task">{checkbox?.(card)}<button type="button" aria-describedby={[
                   card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
                   people?.length ? 'team-card-presence-' + card.id : null,

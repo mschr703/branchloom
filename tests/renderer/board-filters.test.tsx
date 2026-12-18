@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import { filterBoardCards } from '../../src/renderer/board-filters';
 import { BoardView, boardEmptyMessage, isMoveShortcut, moveDestinations } from '../../src/renderer/components/BoardView';
@@ -16,6 +16,72 @@ const cards: Card[] = [
 ];
 
 describe('board filters and archive visibility', () => {
+  async function filteredBoard(layout: string) {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const projectId = 'column-filter-test';
+    const createCard = vi.fn().mockResolvedValue({ id: 'created' });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { createCard });
+    onTestFinished(async () => {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+      window.localStorage.removeItem(`branchloom:board-layout:v1:${projectId}`);
+      host.remove();
+    });
+    const snapshot = {
+      project: { id: projectId, name: 'Sample', path: 'C:\\sample', createdAt: stamp },
+      columns: ['todo', 'review'].map((id, position) => ({ id, projectId, position, name: position ? 'Review' : 'To Do',
+        autoStart: false, agentId: null, model: null, effort: null })),
+      cards: [{ ...cards[0]!, projectId }], agents: [], sessions: [], workflows: [], notes: [],
+    } as ProjectSnapshot;
+    const render = (columns = snapshot.columns) => act(async () => {
+      root.render(<BoardView snapshot={{ ...snapshot, columns }} mutate={(action) => action()} language="en" />);
+    });
+    await render();
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find(button => button.textContent === layout)!.click(); });
+    const filter = host.querySelector<HTMLSelectElement>('[aria-label="Filter by column"]')!;
+    await act(async () => { filter.value = 'review'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
+    return { host, filter, projectId, createCard, removeReview: () => render(snapshot.columns.slice(0, 1)) };
+  }
+
+  it.each(['Kanban', 'Table'])('creates a task in the filtered column from the %s toolbar', async (layout) => {
+    const { host, filter, projectId, createCard } = await filteredBoard(layout);
+    const form = host.querySelector<HTMLFormElement>('.new-card-form, .board-table-create')!;
+    expect(form).not.toBeNull();
+    if (layout === 'Table') expect(form.textContent).toContain('New task in Review');
+    else expect(form.closest('.board-column')?.getAttribute('data-column-id')).toBe('review');
+    const input = form.querySelector('input')!;
+    expect(document.activeElement).toBe(input);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Verify sign-in');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(createCard).toHaveBeenCalledExactlyOnceWith({ projectId, columnId: 'review', title: 'Verify sign-in' });
+    expect(filter.value).toBe('review');
+  });
+
+  it('keeps the original table draft destination if the column filter changes', async () => {
+    const { host, filter } = await filteredBoard('Table');
+    await act(async () => { filter.value = 'todo'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('.board-table-create')?.textContent).toContain('New task in Review');
+  });
+
+  it.each(['Kanban', 'Table'])('recovers the %s view when the filtered column disappears without redirecting a draft', async (layout) => {
+    const { host, filter, createCard, removeReview } = await filteredBoard(layout);
+    expect(host.querySelector('[data-card-id="active"]')).toBeNull();
+    await removeReview();
+    expect(filter.value).toBe('');
+    expect(host.querySelector('[data-card-id="active"]')).not.toBeNull();
+    expect(host.querySelector('.new-card-form, .board-table-create')).toBeNull();
+    expect(createCard).not.toHaveBeenCalled();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
+    if (layout === 'Table') expect(host.querySelector('.board-table-create')?.textContent).toContain('New task in To Do');
+    else expect(host.querySelector('[data-column-id="todo"] .new-card-form')).not.toBeNull();
+  });
+
   it('saves the table date through the canonical local card API', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
@@ -225,7 +291,7 @@ describe('board filters and archive visibility', () => {
       await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')].find((button) => button.textContent?.includes('Verschieben'))!.click(); });
       await act(async () => { document.querySelector<HTMLButtonElement>('.card-move-actions .primary-button')!.click(); });
       expect(moveTeamCard).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'p', cardId: 'active',
-        columnId: 'done', expectedRevision: 4, mutationId: expect.any(String) });
+        columnId: 'done', expectedRevision: 4, expectedAutoStart: false, mutationId: expect.any(String) });
     } finally {
       await act(async () => { root.unmount(); });
       if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);

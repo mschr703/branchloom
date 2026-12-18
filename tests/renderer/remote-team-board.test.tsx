@@ -1928,7 +1928,7 @@ it('moves the lifted team card once, updates from the server and ignores drops f
     view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [{ ...board.cards[0], columnId: secondLane.id, revision: 1 }] });
     await drag(lane(secondLane.id), 'drop');
     expect(move).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId, columnId: secondLane.id,
-      expectedRevision: 0, mutationId: expect.any(String) });
+      expectedAutoStart: false, expectedRevision: 0, mutationId: expect.any(String) });
     expect(lane(secondLane.id).querySelector('.task-card')).toBe(button());
     expect(document.querySelector('.board-drag-preview')).toBeNull();
     expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
@@ -2008,4 +2008,164 @@ it('explicitly confirms an agent start on drop and keeps the same id when its re
       else Reflect.deleteProperty(proto, name);
     }
   }
+});
+
+const positionsLayout = 'branchloom:board-layout:v1:' + encodeURIComponent(`team:${workspaceId}:${projectId}:${uuid('000000000097')}`);
+const boardWithPositions = {
+  ...sharedLanes, supportsBoardChanges: true,
+  cards: [{ ...board.cards[0]!, priority: 'high', labels: ['Access'] },
+    { ...board.cards[0]!, id: uuid('000000000323'), title: 'Review drafts', revision: 3 }],
+};
+
+it('uses the exact neighboring cards and revisions for a quick reorder and refreshes the same IDs in the table', async () => {
+  const view = setup(true);
+  view.teamBoard.mockResolvedValue(boardWithPositions);
+  const change = vi.fn().mockResolvedValue({});
+  window.studio.changeTeamBoard = change;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    const query = (sel: string) => view.host.querySelector<HTMLButtonElement>(sel)!;
+    await act(async () => query('.card-quick-trigger').click());
+    const down = [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')]
+      .find(button => button.textContent?.includes('Hinter „Review drafts“'));
+    expect(down).toBeTruthy();
+    view.teamBoard.mockResolvedValue({ ...boardWithPositions, cards: [...boardWithPositions.cards].reverse() });
+    await act(async () => down!.click());
+    expect(change).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
+      action: 'down', columnId, mutationId: expect.any(String),
+      cards: boardWithPositions.cards.map(c => ({ cardId: c.id, from: c.columnId, revision: c.revision })) });
+    expect(query('.task-card').textContent).toContain('Review drafts');
+    await act(async () => query('.board-layout-switch button:last-child').click());
+    expect(query('.team-planner-table-task').textContent).toContain('Review drafts');
+    expect(document.querySelector('.card-quick-actions')).toBeNull();
+  } finally { await view.cleanup(); localStorage.removeItem(positionsLayout); }
+});
+
+it('limits bulk moves to the visible cards across both layouts and clears a draft on filter changes', async () => {
+  const view = setup(true);
+  const change = vi.fn().mockResolvedValue({});
+  window.studio.changeTeamBoard = change;
+  view.teamBoard.mockResolvedValue(boardWithPositions);
+  const proto = HTMLDialogElement.prototype;
+  const show = proto.showModal, close = proto.close;
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    const button = (sel: string) => view.host.querySelector<HTMLButtonElement>(sel)!;
+    const set = (selector: string, value: string) => act(async () => {
+      const field = view.host.querySelector<HTMLSelectElement>(selector)!;
+      field.value = value;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => button('.board-selection-toggle').click());
+    await act(async () => button('.team-selection-tools input').click());
+    expect(view.host.querySelectorAll('.team-selection-card input:checked')).toHaveLength(2);
+    expect(button('.task-card').draggable).toBe(false);
+    await set('.remote-team-metadata-filter select', 'high');
+    expect(view.host.querySelector('.team-selection-tools')).toBeNull();
+    await set('.remote-team-metadata-filter label:last-child select', 'access');
+    expect(view.host.querySelectorAll('.task-card')).toHaveLength(1);
+    await act(async () => button('.board-selection-toggle').click());
+    await act(async () => button('.team-selection-card input').click());
+    await act(async () => button('.board-layout-switch button:last-child').click());
+    expect(view.host.querySelectorAll('.team-planner-table-task .team-selection-card input:checked')).toHaveLength(1);
+    await act(async () => button('.team-selection-tools button[aria-haspopup]').click());
+    await set('.team-selection-preview select', secondLane.id);
+    expect(change).not.toHaveBeenCalled();
+    await act(async () => button('.team-selection-preview button.primary-button').click());
+    expect(change).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
+      action: 'move', columnId: secondLane.id, mutationId: expect.any(String), cards: [{ cardId, from: columnId, revision: 0 }] });
+  } finally { proto.showModal = show; proto.close = close; await view.cleanup(); localStorage.removeItem(positionsLayout); }
+});
+
+it.each(['legacy', 'viewer', 'queue', 'archive'])('does not expose new write controls to %s', async mode => {
+  const view = setup(mode !== 'viewer');
+  view.teamBoard.mockResolvedValue({ ...boardWithPositions,
+    supportsBoardChanges: mode === 'legacy' ? undefined : true, queueState: mode === 'queue' ? 'running' : 'off' });
+  if (mode === 'archive') view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000097'), role: 'owner' },
+    projects: [{ id: projectId, name: 'Board', canManageTask: true, archived: true }] });
+  window.studio.changeTeamBoard = vi.fn();
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    expect(view.host.querySelector('.board-selection-toggle')).toBeNull();
+    if (mode === 'legacy') {
+      await act(async () => view.host.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click());
+      expect(document.querySelectorAll('.card-quick-actions button')).toHaveLength(1);
+      expect(document.querySelector('.card-quick-actions')?.textContent).toContain('Verschieben');
+    } else expect(view.host.querySelector('.card-quick-trigger')).toBeNull();
+    expect(window.studio.changeTeamBoard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); localStorage.removeItem(positionsLayout); }
+});
+
+it('locks and preserves new card, title and planning drafts during a transport outage, and detects a competing edit', async () => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  const live = { ...sharedLanes, cards: [{ ...board.cards[0]!, planningArea: 'Access', nextStep: 'Check roles' }] };
+  view.teamBoard.mockResolvedValue(live);
+  const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const create = '.team-card-create-form input', title = '.team-card-title-control input', area = '.team-card-planning input';
+  const field = (selector: string) => view.host.querySelector<HTMLInputElement>(selector)!;
+  const inputs = [[create, 'Next card'], [title, 'New title'], [area, 'Roles']] as const;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    await act(async () => cardGesture(view).lane(secondLane.id).querySelector<HTMLButtonElement>('.column-header-add')!.click());
+    await act(async () => field('.task-card').click());
+    await act(async () => {
+      for (const [selector, value] of inputs) {
+        const input = field(selector);
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    view.teamBoard.mockRejectedValue(new Error('Coordinator is unavailable.'));
+    await poll();
+    for (const [selector, value] of inputs) expect(field(selector)).toMatchObject({ value, disabled: true });
+    expect(field('.team-card-create-form select').value).toBe(secondLane.id);
+    view.teamBoard.mockResolvedValue(live);
+    await poll();
+    for (const [selector, value] of inputs) expect(field(selector)).toMatchObject({ value, disabled: false });
+    view.teamBoard.mockResolvedValue({ ...live, cards: [{ ...live.cards[0], priority: 'high', revision: 1 }] });
+    await poll();
+    expect(field(area).value).toBe('Roles');
+    expect(view.host.querySelector('.team-card-planning [role=status]')?.textContent).toContain('geändert');
+    expect(field('.team-card-planning button[type=submit]').disabled).toBe(true);
+    expect(view.createTeamCard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); localStorage.removeItem(positionsLayout); }
+});
+
+it('asks before losing unsaved title or planning changes when closing the shared card', async () => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    const click = (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+    await click('.task-card');
+    const title = view.host.querySelector<HTMLInputElement>('.team-card-title-control input')!;
+    const set = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, value);
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    await act(async () => set('Edited title'));
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(title.isConnected).toBe(true);
+    await act(async () => {
+      editBoardInput(view.host, 'Gemeinsamer nächster Schritt', 'Write test');
+      set(board.cards[0]!.title);
+    });
+    await click('.remote-team-card-detail > header > .icon-button');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(title.isConnected).toBe(true);
+    confirm.mockReturnValue(true);
+    await click('.remote-team-card-detail > header > .icon-button');
+    expect(title.isConnected).toBe(false);
+    await click('.task-card');
+    await click('.remote-team-card-detail > header > .icon-button');
+    expect(confirm).toHaveBeenCalledTimes(3);
+  } finally { confirm.mockRestore(); await view.cleanup(); }
 });
