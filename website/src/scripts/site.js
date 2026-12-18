@@ -1,4 +1,6 @@
 (() => {
+  document.documentElement.classList.add('has-js');
+
   const menuToggle = document.querySelector('[data-menu-toggle]');
   const navPanel = document.querySelector('[data-nav-panel]');
 
@@ -27,6 +29,29 @@
     });
   }
 
+  // Close open language switcher <details> on Escape or outside click
+  const langSwitchers = document.querySelectorAll('details.lang-switcher');
+  if (langSwitchers.length > 0) {
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      langSwitchers.forEach((details) => {
+        if (details.hasAttribute('open')) {
+          details.removeAttribute('open');
+          const summary = details.querySelector('summary');
+          if (summary) summary.focus();
+        }
+      });
+    });
+
+    document.addEventListener('click', (event) => {
+      langSwitchers.forEach((details) => {
+        if (details.hasAttribute('open') && event.target instanceof Node && !details.contains(event.target)) {
+          details.removeAttribute('open');
+        }
+      });
+    });
+  }
+
   // Fast WebP-first static posters with explicit play/pause for real animated GIF recordings
   document.querySelectorAll('[data-media-toggle]').forEach((button) => {
     const stage = button.closest('[data-media-stage]');
@@ -38,6 +63,9 @@
     const stillSrc = img.getAttribute('data-still');
     const stillWebp = img.getAttribute('data-still-webp');
     if (!animatedSrc || !stillSrc) return;
+
+    const playLabel = button.getAttribute('data-label-play') || 'Play recording';
+    const stillLabel = button.getAttribute('data-label-still') || 'Show still image';
 
     let playing = false;
 
@@ -55,7 +83,7 @@
       }
       img.setAttribute('src', playing ? animatedSrc : stillSrc);
       button.setAttribute('aria-pressed', playing ? 'true' : 'false');
-      button.textContent = playing ? 'Show still image' : 'Play recording';
+      button.textContent = playing ? stillLabel : playLabel;
     };
 
     syncState();

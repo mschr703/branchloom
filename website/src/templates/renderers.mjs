@@ -175,6 +175,7 @@ export function renderHomeBody() {
       <div class="hero-actions">
         <a class="btn btn--primary" href="${escapeHtml(hero.primaryCta.href)}" data-track="${escapeHtml(hero.primaryCta.track)}">${escapeHtml(hero.primaryCta.label)}</a>
         <a class="btn btn--secondary" href="${escapeHtml(hero.secondaryCta.href)}" target="_blank" rel="noopener noreferrer" data-track="${escapeHtml(hero.secondaryCta.track)}">${escapeHtml(hero.secondaryCta.label)}</a>
+        ${hero.demoLink ? `<a class="hero-demo-link" href="${escapeHtml(hero.demoLink.href)}">${escapeHtml(hero.demoLink.label)}</a>` : ''}
       </div>
       <p class="hero-meta">${escapeHtml(hero.metaNote)}</p>
     </div>
@@ -696,6 +697,65 @@ ${renderCtaBand({
 })}`;
 }
 
+export function renderDemoBody(demoContent, { links = { download: '/download/', docs: '/docs/' } } = {}) {
+  const safeConfigJson = JSON.stringify({
+    ui: demoContent.ui,
+    initialData: demoContent.initialData,
+    links,
+  }).replaceAll('</', '<\\/');
+
+  const noscriptStepsHtml = demoContent.noscriptWalkthrough.steps
+    .map(
+      (step) => `<article class="content-block">
+  <h3>${escapeHtml(step.title)}</h3>
+  <p>${escapeHtml(step.body)}</p>
+  <figure class="media-stage">
+    <div class="media-frame">
+      <picture>
+        <source type="image/webp" srcset="${escapeHtml(step.imgWebp)}">
+        <img src="${escapeHtml(step.imgStill)}" width="1384" height="884" alt="${escapeHtml(step.alt)}" loading="lazy" decoding="async">
+      </picture>
+    </div>
+  </figure>
+</article>`,
+    )
+    .join('');
+
+  return `<section class="page-hero page-hero--demo">
+  <div class="container">
+    <h1>${escapeHtml(demoContent.heading)}</h1>
+    <p>${escapeHtml(demoContent.lead)}</p>
+  </div>
+</section>
+
+<section class="section section--demo">
+  <div class="container">
+    <div class="demo-sim-banner" role="note">
+      <div class="demo-sim-badge">${escapeHtml(demoContent.simBanner)}</div>
+      <p class="demo-sim-disclaimer">${escapeHtml(demoContent.simDisclaimer)}</p>
+    </div>
+
+    <h2 class="sr-demo-heading">${escapeHtml(demoContent.ui.projectTitle)} — ${escapeHtml(demoContent.ui.projectMilestone)}</h2>
+    <div data-demo-root class="js-only"></div>
+    <script type="application/json" id="demo-config">${safeConfigJson}</script>
+
+    <noscript>
+      <div class="demo-noscript-grid">
+        <div class="content-block">
+          <h3>${escapeHtml(demoContent.noscriptWalkthrough.heading)}</h3>
+          <p>${escapeHtml(demoContent.noscriptWalkthrough.intro)}</p>
+        </div>
+        ${noscriptStepsHtml}
+        <div class="hero-actions">
+          <a class="btn btn--primary" href="${escapeHtml(links.download)}" data-track="download_page_click">${escapeHtml(demoContent.ui.review.downloadCta)}</a>
+          <a class="btn btn--secondary" href="${escapeHtml(links.docs)}">${escapeHtml(demoContent.ui.review.docsCta)}</a>
+        </div>
+      </div>
+    </noscript>
+  </div>
+</section>`;
+}
+
 export function renderNotFoundBody() {
   const page = PAGES.notFound;
   return `<section class="section">
@@ -705,8 +765,9 @@ export function renderNotFoundBody() {
       <p>${escapeHtml(page.lead)}</p>
       <div class="hero-actions">
         <a class="btn btn--primary" href="/">Go to homepage</a>
+        <a class="btn btn--secondary" href="/download/" data-track="download_page_click">Download for Windows</a>
         <a class="btn btn--secondary" href="/docs/">Documentation &amp; Facts</a>
-        <a class="btn btn--secondary" href="/download/">Download for Windows</a>
+        <a class="btn btn--secondary" href="/demo/">Try interactive demo</a>
       </div>
     </article>
   </div>

@@ -17,6 +17,7 @@ Source license: ${SITE_FACTS.licenseName} (source-available, not OSI open source
 ## Core Pages
 
 - [Product Overview](${url('/')}): Core positioning, dual pillars (agent orchestration + visual planning), real desktop demos (source checkout captures), and supported coding agents.
+- [Interactive Workspace Demo](${url('/demo/')}): Browser-based interactive simulation of the Atlas sample project (Kanban/Table, Whiteboard draft promotion, simulated parallel Codex & Claude Code runs, Conflict Radar, Decision Inbox, and sample Diff Review — sample data only, no real agent execution).
 - [Multi-Agent Orchestration on Windows](${url('/multi-agent-orchestration/')}): Parallel runs (1-4 agents), isolated Git worktrees per card, conflict radar, time-boxed queues, Decision Inbox, Codex session resume, diff review, and fast-forward integration queue.
 - [Collaborative Planning & Team Workflows](${url('/team-collaboration/')}): Kanban and Table views on one card ID, visual architecture whiteboards, project memory, and Team workspace preview (roles, member-owned CLI runs, quarantined bundle handoff, and internal read-only iPhone TestFlight preview).
 - [Codex CLI on Windows](${url('/integrations/codex/')}): OpenAI Codex CLI detection, WinGet setup, interactive & one-shot JSONL runs, column reasoning effort, verified session resume, read-only planner/reviewer gates, and Team Memory preview tools.

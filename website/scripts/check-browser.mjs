@@ -1,0 +1,433 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const websiteRoot = resolve(__dirname, '..');
+const buildScript = join(__dirname, 'build.mjs');
+const previewScript = join(__dirname, 'preview.mjs');
+
+function findChromeBinary() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  throw new Error('Could not find local Chrome/Edge binary for headless CDP verification.');
+}
+
+class CdpSession {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.listeners = new Map();
+  }
+
+  async connect() {
+    this.ws = new WebSocket(this.wsUrl);
+    await new Promise((resolveOpen, rejectOpen) => {
+      this.ws.addEventListener('open', resolveOpen, { once: true });
+      this.ws.addEventListener('error', rejectOpen, { once: true });
+    });
+    this.ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(String(event.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolveFn, rejectFn } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) rejectFn(new Error(`${msg.error.message} (${msg.error.code})`));
+        else resolveFn(msg.result);
+      } else if (msg.method) {
+        const handlers = this.listeners.get(msg.method) || [];
+        for (const h of handlers) h(msg.params);
+      }
+    });
+  }
+
+  on(method, fn) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(fn);
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolveFn, rejectFn) => {
+      this.pending.set(id, { resolveFn, rejectFn });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`Browser eval exception: ${res.exceptionDetails.text || JSON.stringify(res.exceptionDetails)}`);
+    }
+    return res.result ? res.result.value : undefined;
+  }
+
+  async navigate(url) {
+    const loaded = new Promise((resolveLoad) => {
+      const handler = () => resolveLoad();
+      this.on('Page.loadEventFired', handler);
+    });
+    await this.send('Page.navigate', { url });
+    await loaded;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+
+  async setViewport(width, height, mobile = false) {
+    await this.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: mobile ? 2 : 1,
+      mobile,
+    });
+    await new Promise((r) => setTimeout(r, 80));
+  }
+
+  async screenshot(outFile, { fullPage = false } = {}) {
+    const res = await this.send('Page.captureScreenshot', {
+      format: 'png',
+      captureBeyondViewport: fullPage,
+    });
+    writeFileSync(outFile, Buffer.from(res.data, 'base64'));
+  }
+
+  close() {
+    if (this.ws) this.ws.close();
+  }
+}
+
+async function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function waitForSelector(cdp, selector, timeoutMs = 4000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const found = await cdp.eval(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+    if (found) return;
+    await sleep(60);
+  }
+  throw new Error(`Timed out waiting for selector: ${selector}`);
+}
+
+async function startServer(distDir, port) {
+  const serverProc = spawn(process.execPath, [previewScript], {
+    cwd: websiteRoot,
+    env: { ...process.env, PORT: String(port), PREVIEW_DIST: distDir },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await new Promise((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error('Preview server startup timeout')), 8000);
+    serverProc.stdout.on('data', (chunk) => {
+      if (chunk.toString('utf8').includes('listening at')) {
+        clearTimeout(timer);
+        resolveReady();
+      }
+    });
+    serverProc.on('exit', (code) => {
+      clearTimeout(timer);
+      rejectReady(new Error(`Preview server exited early with code ${code}`));
+    });
+  });
+  return serverProc;
+}
+
+async function startChrome(debugPort, userDataDir) {
+  const chromeBin = findChromeBinary();
+  const proc = spawn(
+    chromeBin,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
+      `--remote-debugging-port=${debugPort}`,
+      `--user-data-dir=${userDataDir}`,
+      'about:blank',
+    ],
+    { stdio: 'ignore' },
+  );
+
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
+      if (res.ok) {
+        const targets = await res.json();
+        const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+        if (pageTarget) return { proc, wsUrl: pageTarget.webSocketDebuggerUrl };
+      }
+    } catch {
+      // retry until ready
+    }
+    await sleep(100);
+  }
+  proc.kill();
+  throw new Error('Timed out waiting for headless Chrome DevTools endpoint.');
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  let screenshotDir = null;
+  let customDist = null;
+  for (const arg of args) {
+    if (arg.startsWith('--screenshots=')) screenshotDir = resolve(arg.slice('--screenshots='.length));
+    if (arg.startsWith('--dist=')) customDist = resolve(arg.slice('--dist='.length));
+  }
+
+  const tempDir = mkdtempSync(join(tmpdir(), 'branchloom-browser-test-'));
+  const buildDir = customDist || join(tempDir, 'preview');
+  const chromeProfile = join(tempDir, 'chrome-profile');
+  mkdirSync(chromeProfile, { recursive: true });
+  if (screenshotDir) mkdirSync(screenshotDir, { recursive: true });
+
+  if (!customDist) {
+    execFileSync(process.execPath, [buildScript, '--mode=preview', `--out=${buildDir}`], {
+      cwd: websiteRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  }
+
+  const port = 4195;
+  const debugPort = 9335;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const server = await startServer(buildDir, port);
+  const { proc: chrome, wsUrl } = await startChrome(debugPort, chromeProfile);
+  const cdp = new CdpSession(wsUrl);
+
+  const consoleErrors = [];
+  const pageExceptions = [];
+  const externalRequests = [];
+  const failedRequests = [];
+
+  try {
+    await cdp.connect();
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Network.enable');
+
+    cdp.on('Runtime.exceptionThrown', (params) => {
+      pageExceptions.push(params.exceptionDetails?.text || 'Unknown exception');
+    });
+    cdp.on('Runtime.consoleAPICalled', (params) => {
+      if (params.type === 'error') {
+        consoleErrors.push(params.args.map((a) => a.value || a.description || '').join(' '));
+      }
+    });
+    cdp.on('Network.requestWillBeSent', (params) => {
+      const url = params.request?.url || '';
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        if (!url.startsWith(baseUrl)) externalRequests.push(url);
+      }
+    });
+    cdp.on('Network.responseReceived', (params) => {
+      const url = params.response?.url || '';
+      if (url.startsWith(baseUrl) && params.response.status >= 400 && !url.includes('missing')) {
+        failedRequests.push(`${params.response.status} ${url}`);
+      }
+    });
+
+    // 1. Interactive /demo/ full 6-step user cycle
+    console.log('1. Testing interactive /demo/ full 6-step cycle in headless Chrome...');
+    await cdp.setViewport(1440, 900, false);
+    await cdp.navigate(`${baseUrl}/demo/`);
+    await waitForSelector(cdp, '[data-demo-kanban]');
+
+    const simBanner = await cdp.eval(`document.querySelector('.demo-sim-badge')?.textContent || ''`);
+    assert.ok(simBanner.includes('Interactive simulation'), `Expected simulation badge, got: ${simBanner}`);
+
+    if (screenshotDir) {
+      await cdp.screenshot(join(screenshotDir, 'demo-desktop-1440.png'), { fullPage: false });
+    }
+
+    // Step 1: Add task, edit it, and move right
+    await cdp.eval(`(() => {
+      const input = document.querySelector('#demo-new-title');
+      input.value = 'Verify trail GPX cache';
+      document.querySelector('[data-demo-add-task-form]').requestSubmit();
+    })()`);
+    const addedCardExists = await cdp.eval(`Boolean(document.querySelector('[data-task-id="atlas-104"]'))`);
+    assert.equal(addedCardExists, true, 'New task #atlas-104 should appear on Kanban');
+
+    // Move atlas-104 right (todo -> planning)
+    await cdp.eval(`(() => {
+      const card = document.querySelector('[data-task-id="atlas-104"]');
+      const btns = card.querySelectorAll('.demo-mini-btn');
+      btns[1].click();
+    })()`);
+    const stageAfterMove = await cdp.eval(
+      `document.querySelector('[data-task-id="atlas-104"]')?.closest('[data-stage]')?.getAttribute('data-stage')`,
+    );
+    assert.equal(stageAfterMove, 'planning', 'Moved task should be in planning column');
+
+    // Step 2: Switch to Table view and confirm exact same task ID & stage
+    await cdp.eval(`document.querySelector('[data-demo-view="table"]').click()`);
+    await waitForSelector(cdp, '[data-demo-table]');
+    const tableRowPresent = await cdp.eval(`Boolean(document.querySelector('[data-table-task-id="atlas-104"]'))`);
+    assert.equal(tableRowPresent, true, 'Table view must show exact same task ID #atlas-104');
+    const tableStageVal = await cdp.eval(`document.querySelector('[data-table-task-id="atlas-104"] select')?.value`);
+    assert.equal(tableStageVal, 'planning', 'Table view must reflect planning stage from Kanban');
+
+    // Step 3: Whiteboard add note, nudge, connect, promote (no agent auto-start!)
+    await cdp.eval(`document.querySelector('[data-demo-tab="whiteboard"]').click()`);
+    await waitForSelector(cdp, '[data-demo-wb-grid]');
+    await cdp.eval(`(() => {
+      document.querySelector('#demo-wb-title').value = 'Low-battery map fallback';
+      document.querySelector('#demo-wb-detail').value = 'Use monochrome contour layer under 15%';
+      document.querySelector('[data-demo-wb-form]').requestSubmit();
+    })()`);
+    await cdp.eval(`document.querySelector('[data-demo-connect]').click()`);
+    await cdp.eval(`document.querySelector('[data-demo-promote]').click()`);
+    const promotedStatus = await cdp.eval(`document.querySelector('[data-demo-live]')?.textContent || ''`);
+    assert.ok(promotedStatus.includes('no agent started automatically'), `Expected no-auto-agent confirmation, got: ${promotedStatus}`);
+
+    // Step 4A: Mid-run Reset timer leak regression test
+    await cdp.eval(`document.querySelector('[data-demo-tab="runs"]').click()`);
+    await waitForSelector(cdp, '[data-demo-start-runs]');
+    await cdp.eval(`document.querySelector('[data-demo-start-runs]').click()`);
+    await sleep(120);
+    await cdp.eval(`document.querySelector('[data-demo-reset]').click()`);
+    await sleep(900); // Wait past the 680ms timer to prove 0 orphaned timers fired!
+    const afterResetTab = await cdp.eval(`document.querySelector('[data-demo-tab="board"]').getAttribute('aria-selected')`);
+    assert.equal(afterResetTab, 'true', 'Reset should return to initial board tab');
+    const leakedConflict = await cdp.eval(`Boolean(document.querySelector('[data-demo-conflict]'))`);
+    assert.equal(leakedConflict, false, 'Mid-run reset must cancel all timers cleanly');
+    const resetAtlas101Stage = await cdp.eval(
+      `document.querySelector('[data-task-id="atlas-101"]')?.closest('[data-stage]')?.getAttribute('data-stage')`,
+    );
+    assert.equal(resetAtlas101Stage, 'todo', 'Mid-run reset must restore initial task stages');
+
+    // Step 4B: Start 2 parallel runs, hit Conflict Radar + Decision Inbox, resolve
+    await cdp.eval(`document.querySelector('[data-demo-tab="runs"]').click()`);
+    await cdp.eval(`document.querySelector('[data-demo-start-runs]').click()`);
+    await waitForSelector(cdp, '[data-demo-conflict]', 3000);
+    await waitForSelector(cdp, '[data-demo-inbox]', 3000);
+    await cdp.eval(`document.querySelector('[data-demo-resolve="a"]').click()`);
+    await waitForSelector(cdp, '[data-demo-go-review]', 2000);
+
+    // Step 5 & 6: Diff Review -> Return one card with feedback -> Accept second card
+    await cdp.eval(`document.querySelector('[data-demo-go-review]').click()`);
+    await waitForSelector(cdp, '[data-demo-return]');
+    await cdp.eval(`(() => {
+      document.querySelector('#demo-review-feedback').value = 'Add corrupt tile checksum unit test';
+      document.querySelector('[data-demo-return]').click();
+    })()`);
+    const returnStatus = await cdp.eval(`document.querySelector('[data-demo-live]')?.textContent || ''`);
+    assert.ok(returnStatus.includes('Planning'), `Expected return-to-Planning status, got: ${returnStatus}`);
+
+    // Accept the remaining card in Review
+    await waitForSelector(cdp, '[data-demo-accept]');
+    await cdp.eval(`document.querySelector('[data-demo-accept]').click()`);
+    await waitForSelector(cdp, '[data-demo-complete]');
+
+    // Verify returned card actually shows feedback on the Board in Planning!
+    await cdp.eval(`document.querySelector('[data-demo-tab="board"]').click()`);
+    const feedbackVisible = await cdp.eval(`document.body.innerText.includes('Add corrupt tile checksum unit test')`);
+    assert.equal(feedbackVisible, true, 'Returned review feedback must appear on the Board card');
+
+    // Keyboard tablist ArrowRight navigation
+    await cdp.eval(`(() => {
+      const tab = document.querySelector('#demo-tab-board');
+      tab.focus();
+      tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    })()`);
+    const wbSelected = await cdp.eval(`document.querySelector('#demo-tab-whiteboard').getAttribute('aria-selected')`);
+    assert.equal(wbSelected, 'true', 'ArrowRight on tablist must move to Whiteboard tab');
+
+    // 2. Responsive overflow checks (390px and 320px) + mobile screenshot
+    console.log('2. Checking responsive horizontal overflow (1440px, 768px, 390px, 320px)...');
+    for (const [w, h, mobile] of [
+      [1440, 900, false],
+      [768, 1024, false],
+      [390, 844, true],
+      [320, 680, true],
+    ]) {
+      await cdp.setViewport(w, h, mobile);
+      for (const route of ['/', '/demo/']) {
+        await cdp.navigate(`${baseUrl}${route}`);
+        const metrics = await cdp.eval(`({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        })`);
+        assert.ok(
+          metrics.scrollWidth <= metrics.innerWidth + 1,
+          `Horizontal overflow on ${route} at ${w}px: scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
+        );
+        if (screenshotDir && route === '/demo/' && w === 390) {
+          await cdp.screenshot(join(screenshotDir, 'demo-mobile-390.png'), { fullPage: false });
+        }
+      }
+    }
+
+    // 3. Progressive JS-off checks (Section 6.C)
+    console.log('3. Checking JS-disabled fallback (hidden Play/Menu buttons + static /demo/ walkthrough)...');
+    await cdp.send('Emulation.setScriptExecutionDisabled', { value: true });
+    await cdp.setViewport(390, 844, true);
+    await cdp.navigate(`${baseUrl}/`);
+    const jsOffHome = await cdp.eval(`(() => {
+      const menuBtn = document.querySelector('[data-menu-toggle]');
+      const mediaBtn = document.querySelector('[data-media-toggle]');
+      const noscriptNav = document.querySelector('noscript');
+      return {
+        hasJsClass: document.documentElement.classList.contains('has-js'),
+        menuDisplay: menuBtn ? getComputedStyle(menuBtn).display : 'missing',
+        mediaDisplay: mediaBtn ? getComputedStyle(mediaBtn).display : 'missing',
+        hasNoscriptNav: Boolean(noscriptNav),
+      };
+    })()`);
+    assert.equal(jsOffHome.hasJsClass, false, 'html must not have has-js when JS is disabled');
+    assert.equal(jsOffHome.menuDisplay, 'none', 'Dead Menu button must be hidden when JS is disabled');
+    assert.equal(jsOffHome.mediaDisplay, 'none', 'Dead Play recording button must be hidden when JS is disabled');
+
+    await cdp.setViewport(1440, 900, false);
+    await cdp.navigate(`${baseUrl}/demo/`);
+    const jsOffDemo = await cdp.eval(`(() => {
+      const root = document.querySelector('[data-demo-root]');
+      const text = document.body.innerText || '';
+      return {
+        rootDisplay: root ? getComputedStyle(root).display : 'missing',
+        hasWalkthrough: text.includes('static walkthrough'),
+      };
+    })()`);
+    assert.equal(jsOffDemo.rootDisplay, 'none', 'Interactive demo root must be hidden when JS is disabled');
+    assert.equal(jsOffDemo.hasWalkthrough, true, 'Static <noscript> walkthrough must be visible on /demo/ when JS is disabled');
+
+    assert.deepEqual(consoleErrors, [], `Console errors encountered: ${consoleErrors.join('; ')}`);
+    assert.deepEqual(pageExceptions, [], `Uncaught page exceptions: ${pageExceptions.join('; ')}`);
+    assert.deepEqual(externalRequests, [], `Unexpected external requests: ${externalRequests.join('; ')}`);
+    assert.deepEqual(failedRequests, [], `Failed local requests: ${failedRequests.join('; ')}`);
+
+    console.log('All headless Chrome interactive /demo/, responsive, and JS-off checks passed (0 errors, 0 external requests).');
+  } finally {
+    cdp.close();
+    chrome.kill();
+    server.kill();
+    await sleep(350);
+    try {
+      rmSync(tempDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+    } catch {
+      // Best-effort Windows Chrome profile cleanup
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error(err.stack || err.message || err);
+  process.exit(1);
+});

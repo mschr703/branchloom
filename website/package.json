@@ -10,6 +10,7 @@
     "dev": "node scripts/build.mjs --mode=preview && node scripts/preview.mjs",
     "preview": "node scripts/preview.mjs",
     "check": "node scripts/check-site.mjs",
+    "check:browser": "node scripts/check-browser.mjs",
     "check:impeccable": "node scripts/build.mjs --mode=preview && impeccable detect src dist-preview",
     "check:impeccable:dom": "node scripts/check-impeccable-dom.mjs",
     "check:impeccable:all": "npm run check:impeccable && npm run check:impeccable:dom",

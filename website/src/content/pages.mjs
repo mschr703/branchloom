@@ -21,6 +21,10 @@ export const PAGES = {
         external: true,
         track: 'github_repository_click',
       },
+      demoLink: {
+        href: '/demo/',
+        label: 'Try interactive demo',
+      },
       metaNote:
         'Windows 11 desktop app · Bring your own CLI & provider account · PolyForm Noncommercial 1.0.0',
       media: {

@@ -69,6 +69,7 @@ export const SITE_FACTS = {
 };
 
 export const NAV_LINKS = [
+  { href: '/demo/', label: 'Demo' },
   { href: '/multi-agent-orchestration/', label: 'Orchestration' },
   { href: '/team-collaboration/', label: 'Planning & Teams' },
   { href: '/docs/', label: 'Docs' },
@@ -80,6 +81,7 @@ export const FOOTER_COLUMNS = [
     heading: 'Product',
     links: [
       { href: '/', label: 'Overview' },
+      { href: '/demo/', label: 'Interactive Demo' },
       { href: '/multi-agent-orchestration/', label: 'Multi-Agent Orchestration' },
       { href: '/team-collaboration/', label: 'Planning & Team Workflows' },
       { href: '/download/', label: 'Download for Windows', track: 'download_page_click' },

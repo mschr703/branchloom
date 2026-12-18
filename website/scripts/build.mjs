@@ -2,6 +2,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEMO_CONTENT_EN } from '../src/content/demo-content.mjs';
 import { buildLlmsTxt } from '../src/content/llms-content.mjs';
 import { PAGES } from '../src/content/pages.mjs';
 import { SITE_FACTS } from '../src/content/site-config.mjs';
@@ -9,6 +10,7 @@ import { renderPage } from '../src/templates/layout.mjs';
 import {
   renderCollaborationBody,
   renderCompareBody,
+  renderDemoBody,
   renderDocsBody,
   renderDownloadBody,
   renderHomeBody,
@@ -288,7 +290,9 @@ function copyStaticAssets(outDir) {
 
   cpSync(join(websiteRoot, 'src', 'assets'), assetsOut, { recursive: true });
   cpSync(join(websiteRoot, 'src', 'styles', 'styles.css'), join(assetsOut, 'styles.css'));
+  cpSync(join(websiteRoot, 'src', 'styles', 'demo.css'), join(assetsOut, 'demo.css'));
   cpSync(join(websiteRoot, 'src', 'scripts', 'site.js'), join(assetsOut, 'site.js'));
+  cpSync(join(websiteRoot, 'src', 'scripts', 'demo.js'), join(assetsOut, 'demo.js'));
 
   const fontPkgDir = join(
     websiteRoot,
@@ -344,6 +348,16 @@ function main() {
       ...PAGES.home,
       bodyHtml: renderHomeBody(),
       jsonLd: siteUrl ? [webSiteSchema(siteUrl), softwareApplicationSchema(siteUrl)] : [],
+    },
+    {
+      ...DEMO_CONTENT_EN,
+      breadcrumbLabel: DEMO_CONTENT_EN.breadcrumb,
+      bodyHtml: renderDemoBody(DEMO_CONTENT_EN),
+      extraStyles: ['/assets/demo.css'],
+      extraScripts: ['/assets/demo.js'],
+      jsonLd: siteUrl
+        ? [breadcrumbSchema(siteUrl, DEMO_CONTENT_EN.breadcrumb, DEMO_CONTENT_EN.route)]
+        : [],
     },
     {
       ...PAGES.orchestration,

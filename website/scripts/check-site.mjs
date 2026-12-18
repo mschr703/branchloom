@@ -17,6 +17,7 @@ const previewDistDir = join(websiteRoot, 'dist-preview');
 
 const EXPECTED_ROUTES = [
   '/',
+  '/demo/',
   '/multi-agent-orchestration/',
   '/team-collaboration/',
   '/integrations/codex/',
@@ -495,13 +496,30 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
   const scriptTags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   for (const [, attrs, content] of scriptTags) {
     const isJsonLd = /type="application\/ld\+json"/i.test(attrs);
+    const isJsonData = /type="application\/json"/i.test(attrs);
     const hasSrc = /\bsrc="/i.test(attrs);
     assert.equal(
-      isJsonLd || (hasSrc && content.trim() === ''),
+      isJsonLd || isJsonData || (hasSrc && content.trim() === ''),
       true,
       `${route}: inline executable <script> forbidden`,
     );
+    if (isJsonData) {
+      assert.doesNotThrow(() => JSON.parse(content), `${route}: invalid JSON in application/json data block`);
+    }
   }
+
+  // Demo CSS/JS must ONLY load on /demo/ routes, never on normal landing/docs pages
+  const isDemoRoute = route === '/demo/' || route.endsWith('/demo/');
+  assert.equal(
+    /\/assets\/demo(?:\.[0-9a-f]{8})?\.js/.test(html),
+    isDemoRoute,
+    `${route}: demo.js must load ONLY on /demo/ routes`,
+  );
+  assert.equal(
+    /\/assets\/demo(?:\.[0-9a-f]{8})?\.css/.test(html),
+    isDemoRoute,
+    `${route}: demo.css must load ONLY on /demo/ routes`,
+  );
 
   // Validate distinct tracking events and target alignment
   for (const match of html.matchAll(/<a\b([^>]*data-track="([^"]+)"[^>]*)>/gi)) {
@@ -670,6 +688,11 @@ async function checkHttpServer(distDir) {
     assert.equal(missing.status, 404, `Expected HTTP 404 for unknown route, got ${missing.status}`);
     const missingBody = await missing.text();
     assert.ok(missingBody.includes('Page not found'), '404 response should render custom 404 page');
+    assert.ok(missingBody.includes('href="/demo/"'), '404 page must link to interactive demo');
+
+    // Nested unknown path must also return real HTTP 404
+    const nestedMissing = await fetch(`http://127.0.0.1:${port}/integrations/does-not-exist/nested/`);
+    assert.equal(nestedMissing.status, 404, `Expected HTTP 404 for nested unknown route, got ${nestedMissing.status}`);
 
     // Canonical trailing-slash 301 redirect check
     const noSlash = await fetch(`http://127.0.0.1:${port}/download`, { redirect: 'manual' });
@@ -711,9 +734,11 @@ async function main() {
     checkSiteUrlValidation(tempProdOut);
 
     console.log('4. Testing CSS anti-slop discipline...');
-    const css = readFileSync(join(websiteRoot, 'src', 'styles', 'styles.css'), 'utf8');
-    assert.equal(/radial-gradient|linear-gradient/i.test(css), false, 'Decorative gradients are disallowed by design brief');
-    assert.equal(/#7c3aed|#6366f1|#a855f7|indigo/i.test(css), false, 'Generic purple/indigo AI palette forbidden');
+    for (const cssFile of ['styles.css', 'demo.css']) {
+      const css = readFileSync(join(websiteRoot, 'src', 'styles', cssFile), 'utf8');
+      assert.equal(/radial-gradient|linear-gradient/i.test(css), false, `${cssFile}: decorative gradients are disallowed`);
+      assert.equal(/#7c3aed|#6366f1|#a855f7|indigo/i.test(css), false, `${cssFile}: generic purple/indigo AI palette forbidden`);
+    }
 
     console.log('5. Building and auditing preview build in isolated temp dir (noindex)...');
     runBuild(['--mode=preview', `--out=${tempPreviewOut}`]);

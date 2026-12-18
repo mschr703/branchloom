@@ -38,7 +38,7 @@
   --accent-brand-hover: #1e4b3a;
   --accent-soft: #e7f0ec;
 
-  --font-sans: 'IBM Plex Sans Variable', 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: 'IBM Plex Sans Variable', 'IBM Plex Sans', 'Noto Sans SC', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans JP', 'Yu Gothic', 'Hiragino Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Cascadia Mono', 'Consolas', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --radius-sm: 6px;
@@ -513,6 +513,101 @@ pre code {
   color: var(--text-muted);
 }
 
+.hero-demo-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  font-size: 0.9375rem;
+  font-weight: 550;
+  color: var(--accent-brand);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.hero-demo-link:hover {
+  color: var(--accent-brand-hover);
+}
+
+/* Language switcher (<details> works without JavaScript) */
+.lang-switcher {
+  position: relative;
+}
+
+.lang-switcher summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lang-switcher summary::-webkit-details-marker {
+  display: none;
+}
+
+.lang-switcher summary:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.lang-switcher-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 150;
+  min-width: 170px;
+  list-style: none;
+  padding: 6px;
+  margin: 0;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(37, 38, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lang-switcher-menu a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-decoration: none;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.lang-switcher-menu a:hover {
+  background-color: var(--bg-muted);
+  color: var(--text-primary);
+}
+
+.lang-switcher-menu a[aria-current='true'] {
+  background-color: var(--accent-soft);
+  color: var(--accent-brand);
+  font-weight: 600;
+}
+
+.lang-switcher-code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
 .hero-media {
   margin-top: var(--space-10);
 }
@@ -530,11 +625,19 @@ pre code {
   border-color: var(--border-dark);
 }
 
+/* Progressive enhancement: hide JS-only interactive controls until site.js marks html.has-js */
+html:not(.has-js) [data-menu-toggle],
+html:not(.has-js) [data-media-toggle],
+html:not(.has-js) .js-only {
+  display: none;
+}
+
 .media-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+  min-height: 52px;
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
   background-color: var(--bg-muted);
@@ -1161,6 +1264,12 @@ pre code {
     margin-left: 0;
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .lang-switcher-menu {
+    position: static;
+    margin-top: 6px;
+    box-shadow: none;
   }
 
   .pillar-grid,
