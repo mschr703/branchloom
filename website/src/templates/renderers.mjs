@@ -464,8 +464,91 @@ export function renderDownloadBody() {
 </section>`;
 }
 
-export function renderDocsBody() {
-  const page = PAGES.docs;
+export function renderDocsBody({
+  docsPage = PAGES.docs,
+  docsHub,
+  searchIndexUrl = '/assets/search-index-en.json',
+  offlineHref = '/docs/branchloom-docs-offline.html',
+  labels = {},
+} = {}) {
+  const page = docsPage;
+  const L = {
+    symptom: 'Symptom',
+    cause: 'Cause',
+    fix: 'Fix',
+    verification: 'Verification',
+    sourcePrefix: 'Source:',
+    canonicalFactsHeading: 'Canonical product facts',
+    canonicalFactsSub: 'Stable reference summary verified against the public repository and latest Windows release.',
+    attrCol: 'Attribute',
+    statusCol: 'Verified status',
+    repoGuidesHeading: 'Repository documentation guides',
+    repoGuidesSub:
+      'Detailed engineering guides maintained alongside the Branchloom codebase on GitHub. Several technical feature guides in the repository are written in German while core README and licensing guides are in English.',
+    faqHeading: 'Frequently asked questions',
+    faqSub: 'Clear, verifiable answers about platform support, multi-agent workflows, team collaboration, and licensing.',
+    ...labels,
+  };
+
+  const searchConfigJson = JSON.stringify({
+    indexUrl: searchIndexUrl,
+    ui: docsHub.searchUi,
+  }).replaceAll('</', '<\\/');
+
+  const tocItems = [
+    ...docsHub.topicGroups.map((g) => ({ href: `#${g.id}`, label: g.category })),
+    { href: `#${docsHub.troubleshooting.id}`, label: docsHub.troubleshooting.heading },
+    { href: '#product-facts', label: L.canonicalFactsHeading },
+    { href: '#repository-guides', label: L.repoGuidesHeading },
+    { href: '#faq', label: L.faqHeading },
+  ];
+
+  const gs = docsHub.topicGroups[0];
+  const otherGroups = docsHub.topicGroups.slice(1);
+
+  const gsStepsHtml = (gs.steps || [])
+    .map(
+      (step) => `<li class="sequence-item">
+  <h3>${escapeHtml(step.title)}</h3>
+  <p>${escapeHtml(step.body)}</p>
+</li>`,
+    )
+    .join('');
+
+  const topicCardsHtml = otherGroups
+    .map(
+      (group) => `<article class="docs-topic-card" id="${escapeHtml(group.id)}">
+  <h3>${escapeHtml(group.heading)}</h3>
+  <p>${escapeHtml(group.summary)}</p>
+  <ul class="guide-list">
+    ${(group.links || [])
+      .map((link) => {
+        const ext = link.external ? ' target="_blank" rel="noopener noreferrer"' : '';
+        return `<li>
+      <a href="${escapeHtml(link.href)}"${ext}>${escapeHtml(link.label)}</a>
+      <span class="guide-note">${escapeHtml(link.note)}</span>
+    </li>`;
+      })
+      .join('')}
+  </ul>
+</article>`,
+    )
+    .join('');
+
+  const tsHtml = docsHub.troubleshooting.items
+    .map(
+      (item) => `<article class="ts-card" id="${escapeHtml(item.id)}">
+  <h3>${escapeHtml(item.title)}</h3>
+  <span class="ts-source">${escapeHtml(L.sourcePrefix)} ${escapeHtml(item.sourceRef)}</span>
+  <dl class="ts-dl">
+    <div><dt>${escapeHtml(L.symptom)}</dt><dd>${escapeHtml(item.symptom)}</dd></div>
+    <div><dt>${escapeHtml(L.cause)}</dt><dd>${escapeHtml(item.cause)}</dd></div>
+    <div><dt>${escapeHtml(L.fix)}</dt><dd>${escapeHtml(item.fix)}</dd></div>
+    <div><dt>${escapeHtml(L.verification)}</dt><dd>${escapeHtml(item.verification)}</dd></div>
+  </dl>
+</article>`,
+    )
+    .join('');
 
   const factsRows = page.productFacts
     .map(
@@ -510,18 +593,88 @@ export function renderDocsBody() {
   </div>
 </section>
 
-<section class="section" id="product-facts">
+<section class="section section--compact section--muted">
+  <div class="container">
+    <div class="docs-toolbar">
+      <div class="docs-search-card js-only" data-docs-search-root>
+        <h2>${escapeHtml(docsHub.searchUi.heading)}</h2>
+        <div class="docs-search-row">
+          <input class="docs-search-input" type="search" data-docs-search-input aria-label="${escapeHtml(docsHub.searchUi.heading)}" placeholder="${escapeHtml(docsHub.searchUi.placeholder)}" autocomplete="off">
+          <button class="btn btn--secondary btn--compact" type="button" data-docs-search-clear>${escapeHtml(docsHub.searchUi.clearBtn)}</button>
+        </div>
+        <p class="docs-search-hint">${escapeHtml(docsHub.searchUi.shortcutHint)}</p>
+        <div class="docs-search-status" role="status" aria-live="polite" data-docs-search-status></div>
+        <ul class="docs-search-results" data-docs-search-results></ul>
+        <div data-docs-search-empty></div>
+      </div>
+      <script type="application/json" id="docs-search-config">${searchConfigJson}</script>
+
+      <nav class="docs-toc-card" aria-label="${escapeHtml(docsHub.searchUi.tocHeading)}">
+        <h2>${escapeHtml(docsHub.searchUi.tocHeading)}</h2>
+        <ul class="docs-toc-list">
+          ${tocItems.map((it) => `<li><a href="${escapeHtml(it.href)}">${escapeHtml(it.label)}</a></li>`).join('')}
+        </ul>
+        ${
+          offlineHref
+            ? `<div class="docs-offline-box">
+          <a class="text-link" href="${escapeHtml(offlineHref)}" download="branchloom-docs-offline.html">${escapeHtml(docsHub.searchUi.offlineCtaLabel)}</a>
+          <p>${escapeHtml(docsHub.searchUi.offlineCtaNote)}</p>
+        </div>`
+            : ''
+        }
+      </nav>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="${escapeHtml(gs.id)}">
   <div class="container">
     <div class="section-header">
-      <h2>Canonical product facts</h2>
-      <p>Stable reference summary verified against the public repository and latest Windows release.</p>
+      <h2>${escapeHtml(gs.heading)}</h2>
+      <p>${escapeHtml(gs.summary)}</p>
     </div>
-    <div class="table-wrap table-wrap--facts" tabindex="0" role="region" aria-label="Canonical product facts">
+    <ol class="sequence-list">
+      ${gsStepsHtml}
+    </ol>
+  </div>
+</section>
+
+<section class="section section--muted" id="docs-topics">
+  <div class="container">
+    <div class="section-header">
+      <h2>Core documentation topics</h2>
+      <p>Direct pathways to canonical guides for coding-agent CLIs, visual planning, and isolated Git worktrees.</p>
+    </div>
+    <div class="docs-topic-grid">
+      ${topicCardsHtml}
+    </div>
+  </div>
+</section>
+
+<section class="section" id="${escapeHtml(docsHub.troubleshooting.id)}">
+  <div class="container">
+    <div class="section-header">
+      <h2>${escapeHtml(docsHub.troubleshooting.heading)}</h2>
+      <p>${escapeHtml(docsHub.troubleshooting.intro)}</p>
+    </div>
+    <div class="ts-list">
+      ${tsHtml}
+    </div>
+  </div>
+</section>
+
+<section class="section section--muted" id="product-facts">
+  <div class="container">
+    <div class="section-header">
+      <h2>${escapeHtml(L.canonicalFactsHeading)}</h2>
+      <p>${escapeHtml(L.canonicalFactsSub)}</p>
+    </div>
+    <div class="table-wrap table-wrap--facts" tabindex="0" role="region" aria-label="${escapeHtml(L.canonicalFactsHeading)}">
       <table class="data-table">
         <thead>
           <tr>
-            <th scope="col">Attribute</th>
-            <th scope="col">Verified status</th>
+            <th scope="col">${escapeHtml(L.attrCol)}</th>
+            <th scope="col">${escapeHtml(L.statusCol)}</th>
           </tr>
         </thead>
         <tbody>
@@ -532,11 +685,11 @@ export function renderDocsBody() {
   </div>
 </section>
 
-<section class="section section--muted" id="repository-guides">
+<section class="section" id="repository-guides">
   <div class="container">
     <div class="section-header">
-      <h2>Repository documentation guides</h2>
-      <p>Detailed engineering guides maintained alongside the Branchloom codebase on GitHub. Note that several technical feature guides in the repository are written in German while core README and licensing guides are in English. Dedicated workflow pages are also available for <a href="/integrations/codex/">Codex CLI</a> and <a href="/integrations/claude-code/">Claude Code</a>.</p>
+      <h2>${escapeHtml(L.repoGuidesHeading)}</h2>
+      <p>${escapeHtml(L.repoGuidesSub)}</p>
     </div>
     <div class="guide-grid">
       ${guidesHtml}
@@ -544,11 +697,11 @@ export function renderDocsBody() {
   </div>
 </section>
 
-<section class="section" id="faq">
+<section class="section section--muted" id="faq">
   <div class="container">
     <div class="section-header">
-      <h2>Frequently asked questions</h2>
-      <p>Clear, verifiable answers about platform support, multi-agent workflows, team collaboration, and licensing.</p>
+      <h2>${escapeHtml(L.faqHeading)}</h2>
+      <p>${escapeHtml(L.faqSub)}</p>
     </div>
     <div class="qa-list">
       ${faqHtml}

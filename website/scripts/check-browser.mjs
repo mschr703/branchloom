@@ -350,8 +350,45 @@ async function main() {
     const wbSelected = await cdp.eval(`document.querySelector('#demo-tab-whiteboard').getAttribute('aria-selected')`);
     assert.equal(wbSelected, 'true', 'ArrowRight on tablist must move to Whiteboard tab');
 
-    // 2. Responsive overflow checks (390px and 320px) + mobile screenshot
-    console.log('2. Checking responsive horizontal overflow (1440px, 768px, 390px, 320px)...');
+    // 2. Searchable /docs/ Hub + Keyboard nav + Empty state
+    console.log('2. Testing searchable /docs/ hub (hits, keyboard nav, empty state)...');
+    await cdp.setViewport(1440, 900, false);
+    await cdp.navigate(`${baseUrl}/docs/`);
+    await waitForSelector(cdp, '[data-docs-search-input]');
+    await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-docs-search-input]');
+      inp.value = 'divergent';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForSelector(cdp, '.docs-search-result-link', 3000);
+    const docsSearchHit = await cdp.eval(`({
+      count: document.querySelectorAll('.docs-search-result-link').length,
+      hasMark: Boolean(document.querySelector('.docs-search-result-link mark')),
+    })`);
+    assert.ok(docsSearchHit.count >= 1, 'Search for "divergent" must return at least 1 match');
+    assert.equal(docsSearchHit.hasMark, true, 'Search results should safely highlight matched token with <mark>');
+
+    // Keyboard ArrowDown activates first item
+    await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-docs-search-input]');
+      inp.focus();
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    })()`);
+    const activeFirst = await cdp.eval(`document.querySelector('[data-result-idx="0"]')?.classList.contains('is-active')`);
+    assert.equal(activeFirst, true, 'ArrowDown in docs search should highlight first result');
+
+    // Empty state + clickable suggestion button
+    await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-docs-search-input]');
+      inp.value = 'zzqxy999notfound';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForSelector(cdp, '.docs-suggestion-btn', 2000);
+    await cdp.eval(`document.querySelector('.docs-suggestion-btn').click()`);
+    await waitForSelector(cdp, '.docs-search-result-link', 2000);
+
+    // 3. Responsive overflow checks (390px and 320px) + mobile screenshot
+    console.log('3. Checking responsive horizontal overflow (1440px, 768px, 390px, 320px)...');
     for (const [w, h, mobile] of [
       [1440, 900, false],
       [768, 1024, false],
@@ -359,7 +396,7 @@ async function main() {
       [320, 680, true],
     ]) {
       await cdp.setViewport(w, h, mobile);
-      for (const route of ['/', '/demo/']) {
+      for (const route of ['/', '/demo/', '/docs/']) {
         await cdp.navigate(`${baseUrl}${route}`);
         const metrics = await cdp.eval(`({
           scrollWidth: document.documentElement.scrollWidth,
@@ -407,6 +444,40 @@ async function main() {
     })()`);
     assert.equal(jsOffDemo.rootDisplay, 'none', 'Interactive demo root must be hidden when JS is disabled');
     assert.equal(jsOffDemo.hasWalkthrough, true, 'Static <noscript> walkthrough must be visible on /demo/ when JS is disabled');
+
+    await cdp.navigate(`${baseUrl}/docs/`);
+    const jsOffDocs = await cdp.eval(`({
+      searchHidden: getComputedStyle(document.querySelector('[data-docs-search-root]')).display === 'none',
+      tocLinks: document.querySelectorAll('.docs-toc-list a').length,
+      tsCards: document.querySelectorAll('.ts-card').length,
+    })`);
+    assert.equal(jsOffDocs.searchHidden, true, 'JS-only docs search card must hide when JS is disabled');
+    assert.ok(jsOffDocs.tocLinks >= 6, 'Category TOC navigation must remain usable without JS');
+    assert.ok(jsOffDocs.tsCards >= 4, 'Troubleshooting cards must remain visible without JS');
+
+    // 5. Offline standalone HTML file:// test (no server, network offline!)
+    console.log('5. Verifying standalone offline HTML export directly via file:// with network offline...');
+    await cdp.send('Emulation.setScriptExecutionDisabled', { value: false });
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: true,
+      latency: 0,
+      downloadThroughput: 0,
+      uploadThroughput: 0,
+    });
+    const offlineFileUrl = `file:///${join(buildDir, 'docs', 'branchloom-docs-offline.html').replace(/\\/g, '/')}`;
+    await cdp.navigate(offlineFileUrl);
+    const offlineCheck = await cdp.eval(`({
+      title: document.title,
+      imgsLoaded: [...document.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0),
+      imgCount: document.querySelectorAll('img').length,
+      hasTroubleshootingAnchor: Boolean(document.querySelector('#troubleshooting')),
+      hasProductFactsAnchor: Boolean(document.querySelector('#product-facts')),
+    })`);
+    assert.ok(offlineCheck.title.includes('Offline'), `Expected offline docs title, got ${offlineCheck.title}`);
+    assert.equal(offlineCheck.imgCount, 2, 'Offline docs should include 2 embedded Atlas diagrams');
+    assert.equal(offlineCheck.imgsLoaded, true, 'Embedded data-URI images must load cleanly via file://');
+    assert.equal(offlineCheck.hasTroubleshootingAnchor, true, 'Offline docs must have #troubleshooting anchor');
+    assert.equal(offlineCheck.hasProductFactsAnchor, true, 'Offline docs must have #product-facts anchor');
 
     assert.deepEqual(consoleErrors, [], `Console errors encountered: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageExceptions, [], `Uncaught page exceptions: ${pageExceptions.join('; ')}`);

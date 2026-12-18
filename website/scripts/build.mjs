@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEMO_CONTENT_EN } from '../src/content/demo-content.mjs';
+import { buildDocsSearchIndex, DOCS_HUB_EN } from '../src/content/docs-hub.mjs';
 import { buildLlmsTxt } from '../src/content/llms-content.mjs';
 import { PAGES } from '../src/content/pages.mjs';
 import { SITE_FACTS } from '../src/content/site-config.mjs';
@@ -18,6 +19,7 @@ import {
   renderNotFoundBody,
   renderOrchestrationBody,
 } from '../src/templates/renderers.mjs';
+import { buildOfflineDocsHtml } from './offline-docs.mjs';
 import { validateCanonicalSiteUrl } from './url-validation.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -291,8 +293,10 @@ function copyStaticAssets(outDir) {
   cpSync(join(websiteRoot, 'src', 'assets'), assetsOut, { recursive: true });
   cpSync(join(websiteRoot, 'src', 'styles', 'styles.css'), join(assetsOut, 'styles.css'));
   cpSync(join(websiteRoot, 'src', 'styles', 'demo.css'), join(assetsOut, 'demo.css'));
+  cpSync(join(websiteRoot, 'src', 'styles', 'docs.css'), join(assetsOut, 'docs.css'));
   cpSync(join(websiteRoot, 'src', 'scripts', 'site.js'), join(assetsOut, 'site.js'));
   cpSync(join(websiteRoot, 'src', 'scripts', 'demo.js'), join(assetsOut, 'demo.js'));
+  cpSync(join(websiteRoot, 'src', 'scripts', 'docs-search.js'), join(assetsOut, 'docs-search.js'));
 
   const fontPkgDir = join(
     websiteRoot,
@@ -420,7 +424,14 @@ function main() {
     {
       ...PAGES.docs,
       breadcrumbLabel: PAGES.docs.breadcrumb,
-      bodyHtml: renderDocsBody(),
+      bodyHtml: renderDocsBody({
+        docsPage: PAGES.docs,
+        docsHub: DOCS_HUB_EN,
+        searchIndexUrl: '/assets/search-index-en.json',
+        offlineHref: '/docs/branchloom-docs-offline.html',
+      }),
+      extraStyles: ['/assets/docs.css'],
+      extraScripts: ['/assets/docs-search.js'],
       jsonLd: siteUrl
         ? [breadcrumbSchema(siteUrl, PAGES.docs.breadcrumb, PAGES.docs.route)]
         : [],
@@ -435,10 +446,30 @@ function main() {
     },
   ];
 
+  // Write per-language local docs search index
+  const enSearchIndex = buildDocsSearchIndex({
+    docsHub: DOCS_HUB_EN,
+    docsPage: PAGES.docs,
+    basePrefix: '',
+  });
+  writeFileSync(
+    join(outDir, 'assets', 'search-index-en.json'),
+    JSON.stringify(enSearchIndex),
+    'utf8',
+  );
+
   for (const page of publicRoutes) {
     const html = renderPage({ ...page, buildContext });
     writeRoute(outDir, page.route, html);
   }
+
+  // Write standalone offline readable HTML copy (excluded from sitemap.xml, noindex)
+  mkdirSync(join(outDir, 'docs'), { recursive: true });
+  writeFileSync(
+    join(outDir, 'docs', 'branchloom-docs-offline.html'),
+    buildOfflineDocsHtml(websiteRoot),
+    'utf8',
+  );
 
   const notFoundHtml = renderPage({
     ...PAGES.notFound,

@@ -508,7 +508,7 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
     }
   }
 
-  // Demo CSS/JS must ONLY load on /demo/ routes, never on normal landing/docs pages
+  // Demo & Docs page-specific CSS/JS must ONLY load on their respective routes
   const isDemoRoute = route === '/demo/' || route.endsWith('/demo/');
   assert.equal(
     /\/assets\/demo(?:\.[0-9a-f]{8})?\.js/.test(html),
@@ -519,6 +519,18 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
     /\/assets\/demo(?:\.[0-9a-f]{8})?\.css/.test(html),
     isDemoRoute,
     `${route}: demo.css must load ONLY on /demo/ routes`,
+  );
+
+  const isDocsRoute = route === '/docs/' || route.endsWith('/docs/');
+  assert.equal(
+    /\/assets\/docs-search(?:\.[0-9a-f]{8})?\.js/.test(html),
+    isDocsRoute,
+    `${route}: docs-search.js must load ONLY on /docs/ routes`,
+  );
+  assert.equal(
+    /\/assets\/docs(?:\.[0-9a-f]{8})?\.css/.test(html),
+    isDocsRoute,
+    `${route}: docs.css must load ONLY on /docs/ routes`,
   );
 
   // Validate distinct tracking events and target alignment
@@ -734,7 +746,7 @@ async function main() {
     checkSiteUrlValidation(tempProdOut);
 
     console.log('4. Testing CSS anti-slop discipline...');
-    for (const cssFile of ['styles.css', 'demo.css']) {
+    for (const cssFile of ['styles.css', 'demo.css', 'docs.css']) {
       const css = readFileSync(join(websiteRoot, 'src', 'styles', cssFile), 'utf8');
       assert.equal(/radial-gradient|linear-gradient/i.test(css), false, `${cssFile}: decorative gradients are disallowed`);
       assert.equal(/#7c3aed|#6366f1|#a855f7|indigo/i.test(css), false, `${cssFile}: generic purple/indigo AI palette forbidden`);
@@ -788,6 +800,22 @@ async function main() {
       assert.ok(sitemap.includes(`<loc>${testProdOrigin}${route}</loc>`), `sitemap.xml missing ${route}`);
     }
     assert.equal(sitemap.includes('404.html'), false, 'sitemap.xml must exclude 404.html');
+    assert.equal(sitemap.includes('branchloom-docs-offline.html'), false, 'sitemap.xml must exclude offline docs HTML export');
+
+    // Verify offline docs HTML export is standalone, noindex, and embeds data URIs cleanly
+    const offlineDocsPath = join(tempProdOut, 'docs', 'branchloom-docs-offline.html');
+    assert.equal(existsSync(offlineDocsPath), true, 'Missing standalone offline docs HTML export');
+    const offlineHtml = readFileSync(offlineDocsPath, 'utf8');
+    assert.ok(offlineHtml.includes('<meta name="robots" content="noindex, nofollow">'), 'Offline docs HTML must be noindex');
+    assert.ok(offlineHtml.includes('data:image/webp;base64,'), 'Offline docs HTML must embed images as data URIs');
+    assert.equal(/src="https?:\/\//i.test(offlineHtml), false, 'Offline docs HTML must not reference remote image/script URLs');
+    assert.equal(/src="\/assets\//i.test(offlineHtml), false, 'Offline docs HTML must not depend on server /assets/ paths');
+
+    // Verify local docs search index exists and is valid JSON
+    const searchIndexFiles = readdirSync(join(tempProdOut, 'assets')).filter((f) => /^search-index-en(?:\.[0-9a-f]{8})?\.json$/.test(f));
+    assert.equal(searchIndexFiles.length, 1, 'Expected exactly one EN docs search index JSON file');
+    const parsedIndex = JSON.parse(readFileSync(join(tempProdOut, 'assets', searchIndexFiles[0]), 'utf8'));
+    assert.ok(Array.isArray(parsedIndex) && parsedIndex.length >= 15, 'Docs search index must include >= 15 searchable sections');
 
     const prodRobots = readFileSync(join(tempProdOut, 'robots.txt'), 'utf8');
     assert.ok(prodRobots.includes('User-agent: Googlebot'), 'robots.txt must mention Googlebot');
