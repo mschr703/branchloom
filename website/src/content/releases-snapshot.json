@@ -1,0 +1,137 @@
+{
+  "repo": "mschr703/branchloom",
+  "syncedAt": "2026-12-18",
+  "latestTag": "v0.1.25",
+  "releases": [
+    {
+      "tag": "v0.1.25",
+      "version": "0.1.25",
+      "publishedAt": "2026-12-17",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.25",
+      "installerName": "Branchloom-Setup-0.1.25.exe",
+      "installerSizeLabel": "134.2 MiB",
+      "installerSha256": "ad9a13cca4347b51a8dad78a660ccfab5ebe00ce853cda149e96969af1c4e88f",
+      "summary": "Öffne Einladung einlösen, gib deinen Code ein und prüfe Projekt und Rolle. Ein bestehendes Konto kannst du direkt über Anmelden verwenden. Für lokale Projekte ist kein Konto erforderlich.",
+      "highlights": [
+        "Team-Owner können auf unterstützten Servern unter Team → Mitglieder → Teamprojekte verwalten weitere Projekte anlegen und einzeln freigeben.",
+        "Zusätzliche Projekte lassen sich archivieren und bei freiem Platz wiederherstellen. Berechtigte können archivierte Inhalte lesen. Offene Einladungen verfallen beim Archivieren.",
+        "Die Projektauswahl kennzeichnet Archive und prüft beim Wechsel erneut, welche Projekte für das Konto freigegeben sind.",
+        "Auch in zusätzlichen Teamprojekten kannst du den gemeinsamen Git-Startpunkt festlegen und den Agentenstart für einzelne Mitglieder erlauben."
+      ]
+    },
+    {
+      "tag": "v0.1.24",
+      "version": "0.1.24",
+      "publishedAt": "2026-12-16",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.24",
+      "installerName": "Branchloom-Setup-0.1.24.exe",
+      "installerSizeLabel": "134.2 MiB",
+      "installerSha256": "9db80b898bb022a363071a9083ae51ead3d9ead4c759082d9d8dfe680663bcf1",
+      "summary": "Du kannst mit derselben Windows-App allein arbeiten oder einem gehosteten Branchloom-Team beitreten. Für lokale Projekte brauchst du weiterhin kein Konto.",
+      "highlights": [
+        "Die Beitrittsseite kann auf deinen Klick das leere Einladungsfenster öffnen. Der Code bleibt aus dem Link heraus.",
+        "Die App verbirgt den Code standardmäßig. Das Anzeigen endet nach 15 Sekunden oder beim Fensterwechsel.",
+        "Die Projektsuche, „Sicher anhalten“ und das Teamprofil bleiben auch in schmalen Fenstern erreichbar."
+      ]
+    },
+    {
+      "tag": "v0.1.23",
+      "version": "0.1.23",
+      "publishedAt": "2026-12-16",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.23",
+      "installerName": "Branchloom-Setup-0.1.23.exe",
+      "installerSizeLabel": "134.2 MiB",
+      "installerSha256": "a8faa89683362d4ec530dae0bf9cf2883bab96a6e90200838c29363a7ed9d400",
+      "summary": "Für den Einstieg genügt ein lokaler Projektordner. Du kannst direkt eine Aufgabe anlegen, zwischen Kanban und Tabelle wechseln und Ideen auf dem Whiteboard sammeln. Für die lokale Planung brauchst du kein Konto.",
+      "highlights": [
+        "Das Whiteboard rückt ausgewählte Entwürfe ins Bild. Beim Zeichnen bleiben die Werkzeuge an ihrem Platz.",
+        "Im Kalender bleiben ungespeicherte Eingaben beim Wechsel zwischen Terminen geschützt.",
+        "Im Designbereich bleibt dein Text erhalten, wenn du zwischendurch einen Agenten einrichtest.",
+        "Die Projektansichten zeigen deutlicher, zu welcher Karte eine Aufnahme gehört und ob sie aus einer früheren Prüfung stammt."
+      ]
+    },
+    {
+      "tag": "v0.1.22",
+      "version": "0.1.22",
+      "publishedAt": "2026-12-13",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.22",
+      "installerName": "Branchloom-Setup-0.1.22.exe",
+      "installerSizeLabel": "133.7 MiB",
+      "installerSha256": "e6c9c35fb6096e32567bf482ad60e2c8f80005d405c10f7e73c8d42aababd697",
+      "summary": "",
+      "highlights": []
+    },
+    {
+      "tag": "v0.1.21",
+      "version": "0.1.21",
+      "publishedAt": "2026-12-05",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.21",
+      "installerName": "Branchloom-Setup-0.1.21.exe",
+      "installerSizeLabel": "133.6 MiB",
+      "installerSha256": "571252ad7b0de7d6ee2037846c8dbaeb000904bcb8fd098d112a9e35c9dd768d",
+      "summary": "",
+      "highlights": []
+    },
+    {
+      "tag": "v0.1.20",
+      "version": "0.1.20",
+      "publishedAt": "2026-12-05",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.20",
+      "installerName": "Branchloom-Setup-0.1.20.exe",
+      "installerSizeLabel": "133.6 MiB",
+      "installerSha256": "d09e91d3c4f16532c7f5cb9bc4d9c83478961d513248dbc8013385f7a20426e1",
+      "summary": "Branchloom 0.1.20 brings the planning board and the first team coordination flows into the Windows installer.",
+      "highlights": [
+        "Plan the same saved cards in Kanban or Table view, grouped by planning area or work stage. Local view choices stay in the current profile.",
+        "Share a team calendar and card planning fields; members can propose changes for an owner or project admin to review.",
+        "See source-linked team decisions, agent activity, saved run events, and personal calendar reminders in context.",
+        "Continue opted-in local project queues within a bounded time window. Agent steps, browser QA, and local integration remain subject to the configured gates.",
+        "Use the experimental iPhone companion and compatible over-the-air updates. The iPhone still needs its own installation and a reachable private team coordinator."
+      ]
+    },
+    {
+      "tag": "v0.1.19",
+      "version": "0.1.19",
+      "publishedAt": "2026-12-02",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.19",
+      "installerName": "Branchloom-Setup-0.1.19.exe",
+      "installerSizeLabel": "133.5 MiB",
+      "installerSha256": "1ddee6b62140c03d46a41d6ec1b62d6c5efd5159622d989f104e698d16f42e8c",
+      "summary": "",
+      "highlights": []
+    },
+    {
+      "tag": "v0.1.18",
+      "version": "0.1.18",
+      "publishedAt": "2026-12-02",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.18",
+      "installerName": "Branchloom-Setup-0.1.18.exe",
+      "installerSizeLabel": "133.5 MiB",
+      "installerSha256": "2981f99cc7b38b219c8689cbf1f8d2f659af1c9c7f6f9ee7bc9cfebc4040350c",
+      "summary": "",
+      "highlights": []
+    },
+    {
+      "tag": "v0.1.17",
+      "version": "0.1.17",
+      "publishedAt": "2026-12-01",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.17",
+      "installerName": "Branchloom-Setup-0.1.17.exe",
+      "installerSizeLabel": "133.5 MiB",
+      "installerSha256": "a5258fc72a927f67e0397d8ee8168d55e5370dd04570075be1d9f95d4aab3c8a",
+      "summary": "",
+      "highlights": []
+    },
+    {
+      "tag": "v0.1.16",
+      "version": "0.1.16",
+      "publishedAt": "2026-12-01",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.16",
+      "installerName": "Branchloom-Setup-0.1.16.exe",
+      "installerSizeLabel": "133.5 MiB",
+      "installerSha256": "67b68c498eaf05c6917f1930152c595339bab3a940e2781b4ef68a2b712be0dd",
+      "summary": "",
+      "highlights": []
+    }
+  ]
+}

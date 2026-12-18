@@ -909,6 +909,87 @@ export function renderDemoBody(demoContent, { links = { download: '/download/', 
 </section>`;
 }
 
+export function renderChangelogBody({
+  changelogPage = PAGES.changelog,
+  snapshot,
+  downloadHref = '/download/',
+  labels = {},
+} = {}) {
+  const L = {
+    latestBadge: 'Latest verified snapshot',
+    releasedLabel: 'Published',
+    installerLabel: 'Installer',
+    shaLabel: 'SHA-256',
+    viewOnGithub: 'View release on GitHub',
+    compareOnlyNote: 'Published on GitHub Releases as a tag/commit comparison without separate bullet notes.',
+    downloadLatestCta: `Download ${SITE_FACTS.releaseTag}`,
+    githubReleasesCta: 'All GitHub Releases',
+    snapshotMeta: `Snapshot synced ${snapshot.syncedAt} from official GitHub Releases (latest verified installer: ${SITE_FACTS.releaseTag}).`,
+    ctaHeading: `Install verified ${SITE_FACTS.releaseTag} or check GitHub Releases`,
+    ctaBody: 'Inspect the exact SHA-256 checksum and signing notes on the Download page, or check GitHub Releases for newer Windows packages.',
+    ...labels,
+  };
+
+  const entriesHtml = snapshot.releases
+    .map((rel, idx) => {
+      const latestPill = idx === 0 ? `<span class="release-latest-pill">${escapeHtml(L.latestBadge)}</span>` : '';
+      const summaryHtml = rel.summary ? `<p>${escapeHtml(rel.summary)}</p>` : '';
+      const highlightsHtml =
+        rel.highlights && rel.highlights.length > 0
+          ? `<ul class="clean-list">${rel.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
+          : !rel.summary
+            ? `<p>${escapeHtml(L.compareOnlyNote)}</p>`
+            : '';
+      return `<article class="release-entry" id="release-${escapeHtml(rel.tag)}">
+  <div class="release-entry-head">
+    <div class="release-entry-tag">
+      <h2>${escapeHtml(rel.tag)}</h2>
+      ${latestPill}
+    </div>
+    <span class="release-entry-date">${escapeHtml(L.releasedLabel)}: ${escapeHtml(rel.publishedAt)}</span>
+  </div>
+  ${summaryHtml}
+  ${highlightsHtml}
+  <div class="release-entry-meta tabular">
+    ${rel.installerName ? `<span>${escapeHtml(L.installerLabel)}: <code>${escapeHtml(rel.installerName)}</code>${rel.installerSizeLabel ? ` (${escapeHtml(rel.installerSizeLabel)})` : ''}</span>` : ''}
+    ${rel.installerSha256 ? `<span>${escapeHtml(L.shaLabel)}: <code>${escapeHtml(rel.installerSha256)}</code></span>` : ''}
+  </div>
+  <div class="demo-links">
+    <a class="text-link" href="${escapeHtml(rel.releaseUrl)}" target="_blank" rel="noopener noreferrer" data-track="github_release_click">${escapeHtml(L.viewOnGithub)}</a>
+  </div>
+</article>`;
+    })
+    .join('');
+
+  return `<section class="page-hero">
+  <div class="container">
+    <h1>${escapeHtml(changelogPage.heading)}</h1>
+    <p>${escapeHtml(changelogPage.lead)}</p>
+    <p class="hero-meta">${escapeHtml(L.snapshotMeta)}</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container content-stack">
+    <p class="callout callout--muted">${escapeHtml(changelogPage.notesLanguageDisclaimer)}</p>
+    <div class="changelog-list">
+      ${entriesHtml}
+    </div>
+  </div>
+</section>
+
+${renderCtaBand({
+  heading: L.ctaHeading,
+  body: L.ctaBody,
+  primaryHref: downloadHref,
+  primaryLabel: L.downloadLatestCta,
+  primaryTrack: 'download_page_click',
+  secondaryHref: SITE_FACTS.releasesUrl,
+  secondaryLabel: L.githubReleasesCta,
+  secondaryTrack: 'github_release_click',
+})}`;
+}
+
 export function renderNotFoundBody() {
   const page = PAGES.notFound;
   return `<section class="section">

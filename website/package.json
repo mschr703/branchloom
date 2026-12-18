@@ -16,6 +16,8 @@
     "check:impeccable:all": "npm run check:impeccable && npm run check:impeccable:dom",
     "sync:release": "node scripts/sync-release.mjs",
     "sync:release:dry-run": "node scripts/sync-release.mjs --dry-run",
+    "sync:changelog": "node scripts/sync-changelog.mjs",
+    "sync:changelog:dry-run": "node scripts/sync-changelog.mjs --dry-run",
     "indexnow:dry-run": "node scripts/indexnow.mjs --dry-run",
     "render:social": "node scripts/render-social-preview.mjs"
   },

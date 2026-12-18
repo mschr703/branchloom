@@ -6,9 +6,11 @@ import { DEMO_CONTENT_EN } from '../src/content/demo-content.mjs';
 import { buildDocsSearchIndex, DOCS_HUB_EN } from '../src/content/docs-hub.mjs';
 import { buildLlmsTxt } from '../src/content/llms-content.mjs';
 import { PAGES } from '../src/content/pages.mjs';
+import { getAllPublicRoutes, getHreflangAlternates, getLanguageSwitcher } from '../src/content/routes-registry.mjs';
 import { SITE_FACTS } from '../src/content/site-config.mjs';
 import { renderPage } from '../src/templates/layout.mjs';
 import {
+  renderChangelogBody,
   renderCollaborationBody,
   renderCompareBody,
   renderDemoBody,
@@ -19,6 +21,7 @@ import {
   renderNotFoundBody,
   renderOrchestrationBody,
 } from '../src/templates/renderers.mjs';
+import { emitHashedAsset, rewriteCssAssetUrls } from './asset-hash.mjs';
 import { buildOfflineDocsHtml } from './offline-docs.mjs';
 import { validateCanonicalSiteUrl } from './url-validation.mjs';
 
@@ -285,19 +288,17 @@ ${entries}
 `;
 }
 
-function copyStaticAssets(outDir) {
+function copyStaticAssets(outDir, searchIndexes = {}) {
   const assetsOut = join(outDir, 'assets');
   const fontsOut = join(assetsOut, 'fonts');
   mkdirSync(fontsOut, { recursive: true });
 
+  // Copy stable static media, icons, og-image
   cpSync(join(websiteRoot, 'src', 'assets'), assetsOut, { recursive: true });
-  cpSync(join(websiteRoot, 'src', 'styles', 'styles.css'), join(assetsOut, 'styles.css'));
-  cpSync(join(websiteRoot, 'src', 'styles', 'demo.css'), join(assetsOut, 'demo.css'));
-  cpSync(join(websiteRoot, 'src', 'styles', 'docs.css'), join(assetsOut, 'docs.css'));
-  cpSync(join(websiteRoot, 'src', 'scripts', 'site.js'), join(assetsOut, 'site.js'));
-  cpSync(join(websiteRoot, 'src', 'scripts', 'demo.js'), join(assetsOut, 'demo.js'));
-  cpSync(join(websiteRoot, 'src', 'scripts', 'docs-search.js'), join(assetsOut, 'docs-search.js'));
 
+  const manifest = new Map();
+
+  // 1. Emit content-hashed self-hosted fonts first so CSS can rewrite font URLs before hashing
   const fontPkgDir = join(
     websiteRoot,
     'node_modules',
@@ -313,13 +314,39 @@ function copyStaticAssets(outDir) {
     if (!existsSync(src)) {
       throw new Error(`Missing self-hosted font asset: ${src}. Run "npm ci" inside website/.`);
     }
-    cpSync(src, join(fontsOut, fontFile));
+    emitHashedAsset(outDir, `/assets/fonts/${fontFile}`, readFileSync(src), manifest);
   }
+
   const fontLicenseSrc = join(fontPkgDir, 'LICENSE');
   if (!existsSync(fontLicenseSrc)) {
     throw new Error(`Missing SIL OFL 1.1 font license file: ${fontLicenseSrc}. Run "npm ci" inside website/.`);
   }
   cpSync(fontLicenseSrc, join(fontsOut, 'OFL-1.1.txt'));
+
+  // 2. Emit content-hashed CSS (with hashed font URLs rewritten inside styles.css)
+  for (const cssFile of ['styles.css', 'demo.css', 'docs.css']) {
+    const rawCss = readFileSync(join(websiteRoot, 'src', 'styles', cssFile), 'utf8');
+    const rewritten = rewriteCssAssetUrls(rawCss, manifest);
+    emitHashedAsset(outDir, `/assets/${cssFile}`, rewritten, manifest);
+  }
+
+  // 3. Emit content-hashed JS
+  for (const jsFile of ['site.js', 'demo.js', 'docs-search.js']) {
+    const rawJs = readFileSync(join(websiteRoot, 'src', 'scripts', jsFile), 'utf8');
+    emitHashedAsset(outDir, `/assets/${jsFile}`, rawJs, manifest);
+  }
+
+  // 4. Emit content-hashed per-language docs search indexes
+  for (const [langCode, indexItems] of Object.entries(searchIndexes)) {
+    emitHashedAsset(
+      outDir,
+      `/assets/search-index-${langCode}.json`,
+      JSON.stringify(indexItems),
+      manifest,
+    );
+  }
+
+  return manifest;
 }
 
 function writeRoute(outDir, route, html) {
@@ -336,7 +363,6 @@ function writeRoute(outDir, route, html) {
 function main() {
   const { mode, outDir, isTempOut, needsClean } = parseArgs(process.argv.slice(2));
   const siteUrl = mode === 'production' ? validateCanonicalSiteUrl(process.env.SITE_URL, 'Production build') : null;
-  const buildContext = { mode, siteUrl };
 
   if (needsClean) {
     rmSync(outDir, { recursive: true, force: true });
@@ -345,16 +371,33 @@ function main() {
   if (isTempOut) {
     writeFileSync(join(outDir, TEMP_BUILD_MARKER), TEMP_BUILD_MARKER_CONTENT, 'utf8');
   }
-  copyStaticAssets(outDir);
+
+  const releasesSnapshot = JSON.parse(
+    readFileSync(join(websiteRoot, 'src', 'content', 'releases-snapshot.json'), 'utf8'),
+  );
+
+  const searchIndexes = {
+    en: buildDocsSearchIndex({
+      docsHub: DOCS_HUB_EN,
+      docsPage: PAGES.docs,
+      basePrefix: '',
+    }),
+  };
+
+  const assetManifest = copyStaticAssets(outDir, searchIndexes);
+  const assetUrl = (logicalPath) => assetManifest.get(logicalPath) || logicalPath;
+  const buildContext = { mode, siteUrl, assetUrl };
 
   const publicRoutes = [
     {
       ...PAGES.home,
+      basePath: '/',
       bodyHtml: renderHomeBody(),
       jsonLd: siteUrl ? [webSiteSchema(siteUrl), softwareApplicationSchema(siteUrl)] : [],
     },
     {
       ...DEMO_CONTENT_EN,
+      basePath: '/demo/',
       breadcrumbLabel: DEMO_CONTENT_EN.breadcrumb,
       bodyHtml: renderDemoBody(DEMO_CONTENT_EN),
       extraStyles: ['/assets/demo.css'],
@@ -365,6 +408,7 @@ function main() {
     },
     {
       ...PAGES.orchestration,
+      basePath: '/multi-agent-orchestration/',
       breadcrumbLabel: PAGES.orchestration.breadcrumb,
       bodyHtml: renderOrchestrationBody(),
       jsonLd: siteUrl
@@ -373,6 +417,7 @@ function main() {
     },
     {
       ...PAGES.collaboration,
+      basePath: '/team-collaboration/',
       breadcrumbLabel: PAGES.collaboration.breadcrumb,
       bodyHtml: renderCollaborationBody(),
       jsonLd: siteUrl
@@ -381,6 +426,7 @@ function main() {
     },
     {
       ...PAGES.codexIntegration,
+      basePath: '/integrations/codex/',
       breadcrumbLabel: PAGES.codexIntegration.breadcrumb,
       bodyHtml: renderIntegrationBody(PAGES.codexIntegration, {
         relatedHref: '/integrations/claude-code/',
@@ -396,6 +442,7 @@ function main() {
     },
     {
       ...PAGES.claudeCodeIntegration,
+      basePath: '/integrations/claude-code/',
       breadcrumbLabel: PAGES.claudeCodeIntegration.breadcrumb,
       bodyHtml: renderIntegrationBody(PAGES.claudeCodeIntegration, {
         relatedHref: '/integrations/codex/',
@@ -415,6 +462,7 @@ function main() {
     },
     {
       ...PAGES.download,
+      basePath: '/download/',
       breadcrumbLabel: PAGES.download.breadcrumb,
       bodyHtml: renderDownloadBody(),
       jsonLd: siteUrl
@@ -423,11 +471,12 @@ function main() {
     },
     {
       ...PAGES.docs,
+      basePath: '/docs/',
       breadcrumbLabel: PAGES.docs.breadcrumb,
       bodyHtml: renderDocsBody({
         docsPage: PAGES.docs,
         docsHub: DOCS_HUB_EN,
-        searchIndexUrl: '/assets/search-index-en.json',
+        searchIndexUrl: assetUrl('/assets/search-index-en.json'),
         offlineHref: '/docs/branchloom-docs-offline.html',
       }),
       extraStyles: ['/assets/docs.css'],
@@ -438,28 +487,43 @@ function main() {
     },
     {
       ...PAGES.compare,
+      basePath: '/compare/',
       breadcrumbLabel: PAGES.compare.breadcrumb,
       bodyHtml: renderCompareBody(),
       jsonLd: siteUrl
         ? [breadcrumbSchema(siteUrl, PAGES.compare.breadcrumb, PAGES.compare.route)]
         : [],
     },
+    {
+      ...PAGES.changelog,
+      basePath: '/changelog/',
+      breadcrumbLabel: PAGES.changelog.breadcrumb,
+      bodyHtml: renderChangelogBody({
+        changelogPage: PAGES.changelog,
+        snapshot: releasesSnapshot,
+      }),
+      jsonLd: siteUrl
+        ? [breadcrumbSchema(siteUrl, PAGES.changelog.breadcrumb, PAGES.changelog.route)]
+        : [],
+    },
   ];
 
-  // Write per-language local docs search index
-  const enSearchIndex = buildDocsSearchIndex({
-    docsHub: DOCS_HUB_EN,
-    docsPage: PAGES.docs,
-    basePrefix: '',
-  });
-  writeFileSync(
-    join(outDir, 'assets', 'search-index-en.json'),
-    JSON.stringify(enSearchIndex),
-    'utf8',
-  );
+  // Verify built route set matches dynamic route registry 1:1
+  const registryRoutes = getAllPublicRoutes();
+  const builtRoutes = publicRoutes.map((p) => p.route);
+  if (builtRoutes.length !== registryRoutes.length || !registryRoutes.every((r) => builtRoutes.includes(r))) {
+    throw new Error(
+      `Route registry mismatch: registry has ${registryRoutes.length} routes, build produced ${builtRoutes.length}.`,
+    );
+  }
 
   for (const page of publicRoutes) {
-    const html = renderPage({ ...page, buildContext });
+    const html = renderPage({
+      ...page,
+      hreflangLinks: getHreflangAlternates(page.basePath),
+      languageSwitcher: getLanguageSwitcher(page.lang || 'en', page.basePath),
+      buildContext,
+    });
     writeRoute(outDir, page.route, html);
   }
 
@@ -487,7 +551,7 @@ function main() {
       join(outDir, 'sitemap.xml'),
       buildSitemapXml({
         siteUrl,
-        routes: publicRoutes.map((p) => p.route),
+        routes: registryRoutes,
         lastmod: SITE_FACTS.verifiedDate,
       }),
       'utf8',

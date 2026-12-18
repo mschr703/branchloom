@@ -1,31 +1,27 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BASE_PAGE_DEFS, getAllPublicRoutes, getPublishedLanguages } from '../src/content/routes-registry.mjs';
+import { computeContentHash, rewriteCssAssetUrls } from './asset-hash.mjs';
+import { computeStablePageHash } from './indexnow.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = resolve(__dirname, '..');
 const buildScript = join(__dirname, 'build.mjs');
 const previewScript = join(__dirname, 'preview.mjs');
 const syncReleaseScript = join(__dirname, 'sync-release.mjs');
+const syncChangelogScript = join(__dirname, 'sync-changelog.mjs');
 const releaseJsonPath = join(websiteRoot, 'src', 'content', 'release.json');
+const releasesSnapshotPath = join(websiteRoot, 'src', 'content', 'releases-snapshot.json');
 const prodDistDir = join(websiteRoot, 'dist');
 const previewDistDir = join(websiteRoot, 'dist-preview');
 
-const EXPECTED_ROUTES = [
-  '/',
-  '/demo/',
-  '/multi-agent-orchestration/',
-  '/team-collaboration/',
-  '/integrations/codex/',
-  '/integrations/claude-code/',
-  '/download/',
-  '/docs/',
-  '/compare/',
-];
+const EXPECTED_ROUTES = getAllPublicRoutes();
+const EN_BASE_ROUTES = BASE_PAGE_DEFS.map((d) => d.path);
 
 const ALLOWED_TRACK_EVENTS = new Set([
   'download_page_click',
@@ -383,6 +379,114 @@ function checkReleaseSingleSourceOfTruth(tempWorkDir) {
   return release;
 }
 
+function checkChangelogSyncRegressions(tempWorkDir, release) {
+  const snapshot = JSON.parse(readFileSync(releasesSnapshotPath, 'utf8'));
+  assert.ok(Array.isArray(snapshot.releases) && snapshot.releases.length >= 5, 'releases-snapshot.json must list verified published releases');
+  assert.equal(snapshot.latestTag, release.tag, 'releases-snapshot.json latestTag must match release.json tag (single source of truth)');
+  assert.equal(snapshot.releases[0].tag, release.tag, 'First changelog entry must match release.json tag');
+  assert.equal(snapshot.releases[0].installerSha256, release.installerSha256, 'First changelog entry SHA-256 must match release.json');
+
+  const clDir = join(tempWorkDir, 'changelog-tests');
+  mkdirSync(clDir, { recursive: true });
+  const sentinelOut = join(clDir, 'snapshot-out.json');
+  const sentinelText = readFileSync(releasesSnapshotPath, 'utf8');
+  writeFileSync(sentinelOut, sentinelText, 'utf8');
+
+  const posFixture = join(clDir, 'pos-releases.json');
+  writeFileSync(
+    posFixture,
+    JSON.stringify([
+      { tag_name: 'v0.2.0-rc1', published_at: '2026-12-20T00:00:00Z', draft: false, prerelease: true, body: '- Draft', assets: [] },
+      { tag_name: 'v0.1.99', published_at: '2026-12-19T12:00:00Z', draft: false, prerelease: false, body: 'Summary line here.\n\n- Verified note one\n- Verified note two', assets: [] },
+      { tag_name: 'v0.1.98', published_at: '2026-12-18T12:00:00Z', draft: false, prerelease: false, body: '**Full Changelog**: https://github.com/mschr703/branchloom/compare/v0.1.97...v0.1.98', assets: [] },
+    ]),
+    'utf8',
+  );
+  const posOut = JSON.parse(
+    execFileSync(process.execPath, [syncChangelogScript, '--dry-run', `--fixture=${posFixture}`, `--out=${sentinelOut}`], {
+      cwd: websiteRoot,
+      encoding: 'utf8',
+    }),
+  );
+  assert.equal(posOut.latestTag, 'v0.1.99', 'sync-changelog must skip prereleases');
+  assert.equal(posOut.releases.length, 2);
+  assert.deepEqual(posOut.releases[1].highlights, [], 'Compare-only release must not get fabricated bullets');
+
+  // Negative cases: empty array, malformed tag, bad JSON, missing fixture -> must fail & preserve existing snapshot
+  const badCases = [
+    ['empty.json', '[]', 'empty releases array'],
+    ['bad-tag.json', JSON.stringify([{ tag_name: 'not-a-tag', published_at: '2026-12-18T00:00:00Z', draft: false, prerelease: false }]), 'invalid release tag'],
+    ['malformed.json', '{not valid json', 'malformed JSON payload'],
+  ];
+  for (const [name, raw, label] of badCases) {
+    const p = join(clDir, name);
+    writeFileSync(p, raw, 'utf8');
+    let failed = false;
+    try {
+      execFileSync(process.execPath, [syncChangelogScript, `--fixture=${p}`, `--out=${sentinelOut}`], {
+        cwd: websiteRoot,
+        stdio: 'pipe',
+      });
+    } catch {
+      failed = true;
+    }
+    assert.equal(failed, true, `Expected sync-changelog.mjs to fail for: ${label}`);
+    assert.equal(readFileSync(sentinelOut, 'utf8'), sentinelText, `Failed changelog sync (${label}) must leave existing snapshot untouched`);
+  }
+}
+
+function checkContentHashingRegressions(tempWorkDir, tempProdOut, testProdOrigin) {
+  const assetsDir = join(tempProdOut, 'assets');
+  const fontsDir = join(assetsDir, 'fonts');
+  const assetFiles = readdirSync(assetsDir);
+  const fontFiles = readdirSync(fontsDir);
+
+  const expectedHashedAssetRegexes = [
+    /^styles\.[0-9a-f]{8}\.css$/,
+    /^demo\.[0-9a-f]{8}\.css$/,
+    /^docs\.[0-9a-f]{8}\.css$/,
+    /^site\.[0-9a-f]{8}\.js$/,
+    /^demo\.[0-9a-f]{8}\.js$/,
+    /^docs-search\.[0-9a-f]{8}\.js$/,
+    /^search-index-en\.[0-9a-f]{8}\.json$/,
+  ];
+  for (const re of expectedHashedAssetRegexes) {
+    const matches = assetFiles.filter((f) => re.test(f));
+    assert.equal(matches.length, 1, `Expected exactly 1 content-hashed asset matching ${re}, found: ${matches.join(', ')}`);
+  }
+
+  // Ensure no unhashed duplicates exist for hashed assets
+  for (const unhashed of ['styles.css', 'demo.css', 'docs.css', 'site.js', 'demo.js', 'docs-search.js', 'search-index-en.json']) {
+    assert.equal(assetFiles.includes(unhashed), false, `Unhashed duplicate ${unhashed} must not remain in dist/assets/`);
+  }
+
+  const hashedLatinFont = fontFiles.find((f) => /^ibm-plex-sans-latin-wght-normal\.[0-9a-f]{8}\.woff2$/.test(f));
+  const hashedLatinExtFont = fontFiles.find((f) => /^ibm-plex-sans-latin-ext-wght-normal\.[0-9a-f]{8}\.woff2$/.test(f));
+  assert.ok(hashedLatinFont && hashedLatinExtFont, 'Expected content-hashed self-hosted woff2 fonts');
+
+  // Verify styles.<hash>.css rewrites @font-face URLs to the hashed woff2 filenames
+  const hashedStylesName = assetFiles.find((f) => /^styles\.[0-9a-f]{8}\.css$/.test(f));
+  const builtStyles = readFileSync(join(assetsDir, hashedStylesName), 'utf8');
+  assert.ok(builtStyles.includes(`/assets/fonts/${hashedLatinFont}`), 'Built styles.css must reference hashed latin woff2');
+  assert.ok(builtStyles.includes(`/assets/fonts/${hashedLatinExtFont}`), 'Built styles.css must reference hashed latin-ext woff2');
+
+  // Stability test: second clean build produces byte-identical hashed filenames
+  const tempProdOut2 = join(tempWorkDir, 'prod-stability');
+  runBuild(['--mode=production', `--out=${tempProdOut2}`], { SITE_URL: testProdOrigin });
+  assert.deepEqual(
+    readdirSync(join(tempProdOut2, 'assets')).sort(),
+    assetFiles.sort(),
+    'Content hashes must remain deterministic across unchanged rebuilds',
+  );
+
+  // Mutation sensitivity test: changing content bytes deterministically changes hash & CSS rewrite
+  const h1 = computeContentHash('body { color: #25262a; }');
+  const h2 = computeContentHash('body { color: #25262b; }');
+  assert.notEqual(h1, h2, 'Mutating content must produce a different SHA-256 hash');
+  const m = new Map([['/assets/fonts/a.woff2', `/assets/fonts/a.${h1}.woff2`]]);
+  assert.ok(rewriteCssAssetUrls("src: url('/assets/fonts/a.woff2')", m).includes(`/assets/fonts/a.${h1}.woff2`));
+}
+
 function checkUnsafeOutputDirectoryGuards(tempWorkDir) {
   const victimDir = join(tempWorkDir, 'safe-victim-dir');
   mkdirSync(victimDir, { recursive: true });
@@ -736,8 +840,9 @@ async function main() {
   const tempProdOut = join(tempWorkDir, 'prod');
 
   try {
-    console.log('1. Validating release.json single source of truth & strict SHA-256 sync regressions...');
+    console.log('1. Validating release.json & changelog snapshot single source of truth & strict SHA-256 sync regressions...');
     const release = checkReleaseSingleSourceOfTruth(tempWorkDir);
+    checkChangelogSyncRegressions(tempWorkDir, release);
 
     console.log('2. Testing safe build output-directory & symlink/junction guards...');
     checkUnsafeOutputDirectoryGuards(tempWorkDir);
@@ -825,8 +930,8 @@ async function main() {
     assert.ok(prodRobots.includes(`Sitemap: ${testProdOrigin}/sitemap.xml`), 'robots.txt must point to sitemap.xml');
 
     const llmsTxt = readFileSync(join(tempProdOut, 'llms.txt'), 'utf8');
-    for (const route of EXPECTED_ROUTES) {
-      assert.ok(llmsTxt.includes(`${testProdOrigin}${route}`), `llms.txt missing canonical route ${route}`);
+    for (const route of EN_BASE_ROUTES) {
+      assert.ok(llmsTxt.includes(`${testProdOrigin}${route}`), `llms.txt missing canonical EN route ${route}`);
     }
     assert.ok(llmsTxt.includes(release.tag), `llms.txt must reference verified release tag ${release.tag}`);
 
@@ -834,19 +939,87 @@ async function main() {
     assert.ok(prodHome.includes('"@type":"WebSite"'), 'Homepage must include WebSite JSON-LD');
     assert.ok(prodHome.includes('"@type":"SoftwareApplication"'), 'Homepage must include SoftwareApplication JSON-LD');
     assert.ok(prodHome.includes('/assets/media/atlas-board.webp'), 'Homepage hero must serve WebP still first');
+    assert.ok(/\/assets\/styles\.[0-9a-f]{8}\.css/.test(prodHome), 'Homepage must link content-hashed styles.css');
+    assert.ok(/\/assets\/site\.[0-9a-f]{8}\.js/.test(prodHome), 'Homepage must link content-hashed site.js');
     assert.ok(existsSync(join(tempProdOut, 'assets', 'media', 'atlas-board.webp')), 'WebP asset must exist in dist');
     assert.ok(existsSync(join(tempProdOut, 'assets', 'fonts', 'OFL-1.1.txt')), 'Production build must bundle SIL OFL 1.1 font license');
 
-    // Verify IndexNow dry-run works on production sitemap and fails on preview (no sitemap)
+    console.log('7b. Verifying deterministic SHA-256 asset hashing (stability + mutation sensitivity)...');
+    checkContentHashingRegressions(tempWorkDir, tempProdOut, testProdOrigin);
+
+    // Verify IndexNow content-hash diff (first run, unchanged, added/changed/removed, dry-run immutability, secret redaction)
+    console.log('7c. Verifying IndexNow content-hash diffing, dry-run safety & secret redaction...');
     const indexNowScript = join(__dirname, 'indexnow.mjs');
-    const dryRunOut = execFileSync(
+    const baselineFile = join(tempWorkDir, 'indexnow-baseline.json');
+    const fakeSecretKey = 'secret-indexnow-test-token-987654';
+
+    // First run (no baseline exists)
+    const dryRun1Raw = execFileSync(
       process.execPath,
-      [indexNowScript, '--dry-run', `--dist=${tempProdOut}`],
-      { cwd: websiteRoot, encoding: 'utf8' },
+      [indexNowScript, '--dry-run', `--dist=${tempProdOut}`, `--baseline=${baselineFile}`],
+      { cwd: websiteRoot, env: { ...process.env, INDEXNOW_KEY: fakeSecretKey }, encoding: 'utf8' },
     );
-    const dryRunJson = JSON.parse(dryRunOut);
-    assert.equal(dryRunJson.mode, 'dry-run');
-    assert.equal(dryRunJson.urlCount, EXPECTED_ROUTES.length);
+    assert.equal(dryRun1Raw.includes(fakeSecretKey), false, 'IndexNow dry-run must NEVER leak INDEXNOW_KEY in output');
+    assert.equal(existsSync(baselineFile), false, 'IndexNow dry-run must NEVER create or overwrite baseline file');
+    const dryRun1 = JSON.parse(dryRun1Raw);
+    assert.equal(dryRun1.mode, 'dry-run');
+    assert.equal(dryRun1.firstRun, true, 'First run without baseline must set firstRun=true');
+    assert.equal(dryRun1.added.length, EXPECTED_ROUTES.length);
+    assert.equal(dryRun1.urlCount, EXPECTED_ROUTES.length);
+
+    // Build baseline from current production output and verify unchanged run reports 0 changes
+    const baselineHashes = {};
+    for (const r of EXPECTED_ROUTES) {
+      const fullUrl = `${testProdOrigin}${r}`;
+      baselineHashes[fullUrl] = computeStablePageHash(tempProdOut, fullUrl);
+    }
+    const baselinePayload = JSON.stringify({ host: 'verify-branchloom-prod.org', updatedAt: '2026-12-18T00:00:00Z', hashes: baselineHashes }, null, 2);
+    writeFileSync(baselineFile, baselinePayload, 'utf8');
+
+    const dryRunUnchanged = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [indexNowScript, '--dry-run', `--dist=${tempProdOut}`, `--baseline=${baselineFile}`],
+        { cwd: websiteRoot, encoding: 'utf8' },
+      ),
+    );
+    assert.equal(dryRunUnchanged.firstRun, false);
+    assert.equal(dryRunUnchanged.urlCount, 0, 'Unchanged site must report 0 URLs to submit');
+    assert.equal(dryRunUnchanged.unchangedCount, EXPECTED_ROUTES.length);
+
+    // Mutate an isolated fixture copy: edit /compare/, remove /changelog/ from sitemap, add /new-test-page/
+    const mutatedDist = join(tempWorkDir, 'indexnow-mutated-dist');
+    cpSync(tempProdOut, mutatedDist, { recursive: true });
+    writeFileSync(
+      join(mutatedDist, 'compare', 'index.html'),
+      `${readFileSync(join(mutatedDist, 'compare', 'index.html'), 'utf8')}\n<!-- content change -->`,
+      'utf8',
+    );
+    mkdirSync(join(mutatedDist, 'new-test-page'), { recursive: true });
+    writeFileSync(join(mutatedDist, 'new-test-page', 'index.html'), '<!doctype html><html><body>New</body></html>', 'utf8');
+    let mutatedSitemap = readFileSync(join(mutatedDist, 'sitemap.xml'), 'utf8');
+    mutatedSitemap = mutatedSitemap.replace(
+      new RegExp(`\\s*<url>\\s*<loc>${testProdOrigin}/changelog/</loc>[\\s\\S]*?</url>`),
+      '',
+    );
+    mutatedSitemap = mutatedSitemap.replace(
+      '</urlset>',
+      `  <url>\n    <loc>${testProdOrigin}/new-test-page/</loc>\n    <lastmod>2026-12-18</lastmod>\n  </url>\n</urlset>`,
+    );
+    writeFileSync(join(mutatedDist, 'sitemap.xml'), mutatedSitemap, 'utf8');
+
+    const dryRunMutated = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [indexNowScript, '--dry-run', `--dist=${mutatedDist}`, `--baseline=${baselineFile}`],
+        { cwd: websiteRoot, encoding: 'utf8' },
+      ),
+    );
+    assert.deepEqual(dryRunMutated.added, [`${testProdOrigin}/new-test-page/`]);
+    assert.deepEqual(dryRunMutated.changed, [`${testProdOrigin}/compare/`]);
+    assert.deepEqual(dryRunMutated.removed, [`${testProdOrigin}/changelog/`]);
+    assert.equal(dryRunMutated.urlCount, 3);
+    assert.equal(readFileSync(baselineFile, 'utf8'), baselinePayload, 'Dry-run must leave baseline file byte-for-byte unchanged');
 
     let previewIndexNowFailed = false;
     try {
@@ -858,6 +1031,9 @@ async function main() {
       previewIndexNowFailed = true;
     }
     assert.equal(previewIndexNowFailed, true, 'IndexNow must refuse preview build without sitemap.xml');
+
+    // Keep published language count referenced cleanly
+    assert.ok(getPublishedLanguages().length >= 1);
 
     console.log('8. Verifying build-isolation guarantee (existing dist/ and dist-preview/ untouched)...');
     const afterProdDist = snapshotDirectory(prodDistDir);

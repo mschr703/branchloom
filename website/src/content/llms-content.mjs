@@ -25,6 +25,7 @@ Source license: ${SITE_FACTS.licenseName} (source-available, not OSI open source
 - [Download & Quickstart](${url('/download/')}): Stable GitHub Releases link, verified Windows 11 installer snapshot (${SITE_FACTS.installerName}), SHA-256 checksum, signing notice, update behavior, and build-from-source instructions.
 - [Documentation & Product Facts](${url('/docs/')}): Canonical product facts table, links to repository documentation, local-first storage and privacy boundaries, and technical FAQ.
 - [Compare Alternatives](${url('/compare/')}): Criteria-based comparison of Branchloom with Kangentic, Vibe Kanban, and Conductor across platform, license, agent support, worktrees, and team planning.
+- [Release Changelog](${url('/changelog/')}): Verified history of published Windows installer releases from GitHub Releases (latest snapshot ${SITE_FACTS.releaseTag}), file sizes, and SHA-256 digests; unreleased main commits are never marked as shipped.
 
 ## Key Repository Documentation
 

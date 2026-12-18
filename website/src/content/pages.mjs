@@ -679,6 +679,19 @@ export const PAGES = {
     ],
   },
 
+  changelog: {
+    route: '/changelog/',
+    title: 'Windows Release History & Changelog — Branchloom',
+    description:
+      `Published Windows installer history for Branchloom from GitHub Releases (latest verified snapshot: ${SITE_FACTS.releaseTag}), with release dates, file sizes, and SHA-256 digests.`,
+    breadcrumb: 'Changelog',
+    heading: 'Published Windows release history',
+    lead:
+      'Verified snapshot of published GitHub Releases for Branchloom on Windows 11. Only published installer releases are listed here — unreleased commits on main are never shown as shipped.',
+    notesLanguageDisclaimer:
+      'Release notes below are pulled verbatim from official GitHub Releases (some recent GitHub release notes were published in German, others in English). Releases containing only a GitHub commit comparison link directly to GitHub without invented bullet points.',
+  },
+
   notFound: {
     route: '/404.html',
     title: 'Page not found — Branchloom',

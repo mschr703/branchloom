@@ -103,6 +103,7 @@ export const FOOTER_COLUMNS = [
   {
     heading: 'Project',
     links: [
+      { href: '/changelog/', label: 'Release Changelog' },
       { href: SITE_FACTS.repoUrl, label: 'GitHub Repository', external: true, track: 'github_repository_click' },
       { href: SITE_FACTS.releasesUrl, label: 'Latest GitHub Releases', external: true, track: 'github_release_click' },
       { href: SITE_FACTS.licenseUrl, label: 'PolyForm Noncommercial 1.0.0', external: true },

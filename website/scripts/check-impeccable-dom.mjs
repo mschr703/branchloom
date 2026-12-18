@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BASE_PAGE_DEFS, getPublishedLanguages, localizeRoute } from '../src/content/routes-registry.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = resolve(__dirname, '..');
@@ -13,18 +14,33 @@ const impeccableBin = join(
   process.platform === 'win32' ? 'impeccable.cmd' : 'impeccable',
 );
 
-const PUBLIC_ROUTES = [
-  '/',
-  '/multi-agent-orchestration/',
-  '/team-collaboration/',
-  '/integrations/codex/',
-  '/integrations/claude-code/',
-  '/download/',
-  '/docs/',
-  '/compare/',
-];
+/**
+ * Selects routes to audit via full browser DOM Impeccable:
+ * - Default: ALL EN page types (every unique layout/template) + representative localized pages
+ *   (home, demo, docs for each additional published language) so audit stays fast and thorough.
+ * - Pass --all to scan every single published route across all languages.
+ */
+function selectRoutes(argv) {
+  const scanAll = argv.includes('--all');
+  const langs = getPublishedLanguages();
+  const routes = [];
+  for (const lang of langs) {
+    if (lang.code === 'en' || scanAll) {
+      for (const def of BASE_PAGE_DEFS) {
+        routes.push(localizeRoute(lang, def.path));
+      }
+    } else {
+      for (const key of ['home', 'demo', 'docs']) {
+        const def = BASE_PAGE_DEFS.find((d) => d.key === key);
+        if (def) routes.push(localizeRoute(lang, def.path));
+      }
+    }
+  }
+  return { routes, scanAll, totalPublished: langs.length * BASE_PAGE_DEFS.length };
+}
 
 async function main() {
+  const { routes, scanAll, totalPublished } = selectRoutes(process.argv.slice(2));
   console.log('1. Building isolated preview output (dist-preview/) for DOM-based Impeccable audit...');
   execFileSync(process.execPath, [buildScript, '--mode=preview'], {
     cwd: websiteRoot,
@@ -54,8 +70,10 @@ async function main() {
 
   let failures = 0;
   try {
-    console.log(`2. Running full browser DOM-based Impeccable audit across all ${PUBLIC_ROUTES.length} routes...`);
-    for (const route of PUBLIC_ROUTES) {
+    console.log(
+      `2. Running full browser DOM-based Impeccable audit across ${routes.length} routes (${scanAll ? 'all published routes' : `all ${BASE_PAGE_DEFS.length} unique EN page types + localized samples out of ${totalPublished} published routes`})...`,
+    );
+    for (const route of routes) {
       const targetUrl = `http://127.0.0.1:${port}${route}`;
       console.log(`--- IMPECCABLE DOM: ${route} ---`);
       try {
@@ -73,10 +91,10 @@ async function main() {
   }
 
   if (failures > 0) {
-    console.error(`DOM-based Impeccable audit failed on ${failures} of ${PUBLIC_ROUTES.length} routes.`);
+    console.error(`DOM-based Impeccable audit failed on ${failures} of ${routes.length} routes.`);
     process.exit(1);
   }
-  console.log(`Full browser DOM-based Impeccable audit passed on all ${PUBLIC_ROUTES.length} routes (0 anti-patterns).`);
+  console.log(`Full browser DOM-based Impeccable audit passed on all ${routes.length} audited routes (0 anti-patterns).`);
 }
 
 main().catch((err) => {
