@@ -408,7 +408,7 @@ export const PAGES = {
       { label: 'Local data & privacy', value: 'Local project metadata, whiteboards, notes, and logs are stored in local SQLite outside your Git repo. Agent browser access starts disabled and requires an explicit local address.' },
       { label: 'Team & mobile scope', value: `Preview: local team coordinator (owner PC online; optional Tailscale/LAN HTTPS) and quarantined handoff; hosted invite entry and shared-board updates are in current source (${SITE_FACTS.sourceAheadNote}); physical two-device acceptance pending. Internal TestFlight preview for read-only iPhone companion.` },
       { label: 'License', value: 'PolyForm Noncommercial License 1.0.0 (source-available, not OSI open source). Commercial use requires a separate written license; earlier MIT snapshots retain MIT terms.' },
-      { label: 'App UI languages', value: `Source checkout (${SITE_FACTS.sourceAheadNote}): German, English, French, Simplified Chinese, and Russian (coverage varies by view; some controls remain in German). README published in 8 languages.` },
+      { label: 'Language coverage', value: `Website: 8 languages (EN, DE, FR, ZH-CN, ES, JA, PT-BR, RU) · App UI in source checkout (${SITE_FACTS.sourceAheadNote}): 5 languages (DE, EN, FR, ZH-CN, RU; coverage varies by view, some controls remain in German) · GitHub README: 8 languages.` },
     ],
     guideGroups: [
       {

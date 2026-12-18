@@ -3,7 +3,12 @@ import { DOCS_HUB_EN } from '../docs-hub.mjs';
 import { PAGES } from '../pages.mjs';
 import { FOOTER_COLUMNS, NAV_LINKS, SUPPORTED_AGENTS } from '../site-config.mjs';
 import { LOCALE_DE } from './de.mjs';
+import { LOCALE_ES } from './es.mjs';
 import { LOCALE_FR } from './fr.mjs';
+import { LOCALE_JA } from './ja.mjs';
+import { LOCALE_PT_BR } from './pt-br.mjs';
+import { LOCALE_RU } from './ru.mjs';
+import { LOCALE_ZH_CN } from './zh-cn.mjs';
 
 const LOCALE_EN = {
   code: 'en',
@@ -28,6 +33,11 @@ export const LOCALE_BUNDLES = {
   en: LOCALE_EN,
   de: LOCALE_DE,
   fr: LOCALE_FR,
+  'zh-cn': LOCALE_ZH_CN,
+  es: LOCALE_ES,
+  ja: LOCALE_JA,
+  'pt-br': LOCALE_PT_BR,
+  ru: LOCALE_RU,
 };
 
 export function getLocaleBundle(code) {

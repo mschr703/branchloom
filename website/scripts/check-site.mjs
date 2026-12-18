@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASE_PAGE_DEFS, getAllPublicRoutes, getHreflangAlternates, getPublishedLanguages, getPublishedRouteEntries, localizeRoute } from '../src/content/routes-registry.mjs';
 import { computeContentHash, rewriteCssAssetUrls } from './asset-hash.mjs';
+import { verifyReleasePackage } from './check-release-package.mjs';
 import { computeStablePageHash } from './indexnow.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1074,6 +1075,33 @@ async function main() {
 
     // Keep published language count referenced cleanly
     assert.ok(getPublishedLanguages().length >= 1);
+
+    console.log('7d. Verifying local release-package checker (positive clean package + negative defects)...');
+    // Prepare a clean copy of tempProdOut WITHOUT .branchloom-temp-build-marker (simulating real dist/)
+    const cleanReleaseCopy = join(tempWorkDir, 'clean-release-pkg');
+    cpSync(tempProdOut, cleanReleaseCopy, { recursive: true });
+    rmSync(join(cleanReleaseCopy, '.branchloom-temp-build-marker'), { force: true });
+    const cleanRes = verifyReleasePackage(cleanReleaseCopy);
+    assert.equal(cleanRes.ok, true, `Expected clean release package to pass, got: ${cleanRes.errors.join('; ')}`);
+
+    // Negative 1: preview build must fail release-package verification
+    const previewPkgRes = verifyReleasePackage(tempPreviewOut);
+    assert.equal(previewPkgRes.ok, false, 'Preview build must fail check-release-package');
+
+    // Negative 2: temp build marker present must fail release-package verification
+    const markedPkgRes = verifyReleasePackage(tempProdOut);
+    assert.equal(markedPkgRes.ok, false, 'Package containing .branchloom-temp-build-marker must fail check-release-package');
+
+    // Negative 3: accidental noindex on a public route must fail
+    const badNoindexCopy = join(tempWorkDir, 'bad-noindex-pkg');
+    cpSync(cleanReleaseCopy, badNoindexCopy, { recursive: true });
+    writeFileSync(
+      join(badNoindexCopy, 'index.html'),
+      readFileSync(join(badNoindexCopy, 'index.html'), 'utf8').replace('index, follow', 'noindex, nofollow'),
+      'utf8',
+    );
+    const badNoindexRes = verifyReleasePackage(badNoindexCopy);
+    assert.equal(badNoindexRes.ok, false, 'Public route with accidental noindex must fail check-release-package');
 
     console.log('8. Verifying build-isolation guarantee (existing dist/ and dist-preview/ untouched)...');
     const afterProdDist = snapshotDirectory(prodDistDir);

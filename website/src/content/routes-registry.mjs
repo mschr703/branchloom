@@ -21,11 +21,11 @@ export const LANGUAGES = [
   { code: 'en', hreflang: 'en', htmlLang: 'en', prefix: '', nativeLabel: 'English', shortCode: 'EN', published: true },
   { code: 'de', hreflang: 'de', htmlLang: 'de', prefix: '/de', nativeLabel: 'Deutsch', shortCode: 'DE', published: true },
   { code: 'fr', hreflang: 'fr', htmlLang: 'fr', prefix: '/fr', nativeLabel: 'Français', shortCode: 'FR', published: true },
-  { code: 'zh-cn', hreflang: 'zh-Hans', htmlLang: 'zh-Hans', prefix: '/zh-cn', nativeLabel: '简体中文', shortCode: 'ZH', published: false },
-  { code: 'es', hreflang: 'es', htmlLang: 'es', prefix: '/es', nativeLabel: 'Español', shortCode: 'ES', published: false },
-  { code: 'ja', hreflang: 'ja', htmlLang: 'ja', prefix: '/ja', nativeLabel: '日本語', shortCode: 'JA', published: false },
-  { code: 'pt-br', hreflang: 'pt-BR', htmlLang: 'pt-BR', prefix: '/pt-br', nativeLabel: 'Português (BR)', shortCode: 'PT', published: false },
-  { code: 'ru', hreflang: 'ru', htmlLang: 'ru', prefix: '/ru', nativeLabel: 'Русский', shortCode: 'RU', published: false },
+  { code: 'zh-cn', hreflang: 'zh-Hans', htmlLang: 'zh-Hans', prefix: '/zh-cn', nativeLabel: '简体中文', shortCode: 'ZH', published: true },
+  { code: 'es', hreflang: 'es', htmlLang: 'es', prefix: '/es', nativeLabel: 'Español', shortCode: 'ES', published: true },
+  { code: 'ja', hreflang: 'ja', htmlLang: 'ja', prefix: '/ja', nativeLabel: '日本語', shortCode: 'JA', published: true },
+  { code: 'pt-br', hreflang: 'pt-BR', htmlLang: 'pt-BR', prefix: '/pt-br', nativeLabel: 'Português (BR)', shortCode: 'PT', published: true },
+  { code: 'ru', hreflang: 'ru', htmlLang: 'ru', prefix: '/ru', nativeLabel: 'Русский', shortCode: 'RU', published: true },
 ];
 
 export function localizeRoute(langDef, basePath) {

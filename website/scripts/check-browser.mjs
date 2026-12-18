@@ -387,9 +387,27 @@ async function main() {
     await cdp.eval(`document.querySelector('.docs-suggestion-btn').click()`);
     await waitForSelector(cdp, '.docs-search-result-link', 2000);
 
-    // 3. Responsive overflow checks (1440px, 768px, 390px, 320px) across EN + localized DE/FR routes
-    console.log('3. Checking responsive horizontal overflow (1440px, 768px, 390px, 320px) incl. DE/FR & tables...');
-    const responsiveRoutes = ['/', '/demo/', '/docs/', '/compare/', '/changelog/', '/de/', '/de/demo/', '/de/docs/', '/de/compare/', '/fr/', '/fr/docs/'];
+    // 3. Responsive overflow checks (1440px, 768px, 390px, 320px) across EN + ALL localized languages (Latin, CJK, Cyrillic) & tables
+    console.log('3. Checking responsive horizontal overflow (1440px, 768px, 390px, 320px) across all 8 languages & tables...');
+    const responsiveRoutes = [
+      '/',
+      '/demo/',
+      '/docs/',
+      '/compare/',
+      '/changelog/',
+      '/de/',
+      '/de/demo/',
+      '/de/docs/',
+      '/de/compare/',
+      '/fr/',
+      '/fr/docs/',
+      '/zh-cn/',
+      '/zh-cn/docs/',
+      '/es/',
+      '/ja/',
+      '/pt-br/',
+      '/ru/',
+    ];
     for (const [w, h, mobile] of [
       [1440, 900, false],
       [768, 1024, false],
