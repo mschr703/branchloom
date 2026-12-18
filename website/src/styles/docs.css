@@ -36,6 +36,11 @@
   font-size: 0.95rem;
 }
 
+.docs-search-input::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
 .docs-search-hint {
   font-size: 0.8125rem;
   color: var(--text-muted);
@@ -142,8 +147,10 @@
   gap: var(--space-3);
 }
 
-.docs-toc-card h2 {
-  font-size: 1rem;
+.docs-toc-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .docs-toc-list {
@@ -234,6 +241,7 @@
   margin: 2px 0 0;
   font-size: 0.92rem;
   color: var(--text-secondary);
+  text-wrap: pretty;
 }
 
 @media (max-width: 960px) {

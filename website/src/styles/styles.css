@@ -1119,6 +1119,11 @@ html:not(.has-js) .js-only {
   gap: var(--space-4);
 }
 
+.release-entry p,
+.release-entry li {
+  max-width: var(--measure-prose);
+}
+
 .release-entry-head {
   display: flex;
   flex-wrap: wrap;

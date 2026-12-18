@@ -46,17 +46,18 @@
 }
 
 .demo-shell {
-  margin-top: var(--space-4);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
+  margin-top: var(--space-5);
+  background-color: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
 }
 
 .demo-topbar {
-  background-color: var(--bg-muted);
+  background-color: transparent;
   border-bottom: 1px solid var(--border-subtle);
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-4) 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -85,9 +86,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-6);
+  padding: var(--space-3) 0;
   border-bottom: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
+  background-color: transparent;
 }
 
 .demo-tab {
@@ -115,8 +116,8 @@
 }
 
 .demo-progress-bar {
-  padding: var(--space-4) var(--space-6);
-  background-color: var(--bg-canvas);
+  padding: var(--space-4) 0;
+  background-color: transparent;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -149,9 +150,10 @@
 }
 
 .demo-status-live {
-  padding: var(--space-3) var(--space-6);
+  padding: var(--space-3) var(--space-4);
+  margin-top: var(--space-4);
   background-color: var(--accent-soft);
-  border-bottom: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent-brand);
   color: var(--accent-brand);
   font-size: 0.9rem;
   font-weight: 500;
@@ -165,7 +167,7 @@
 }
 
 .demo-panel {
-  padding: var(--space-6);
+  padding: var(--space-6) 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
@@ -208,12 +210,13 @@
   color: var(--bg-surface);
 }
 
-/* Forms */
+/* Forms (flat band inside demo-shell — avoids nested card boxes) */
 .demo-form {
-  background-color: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: var(--space-4);
+  background-color: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  padding: 0 0 var(--space-5);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-3);
@@ -249,24 +252,36 @@
   font-size: 0.9rem;
 }
 
-/* Kanban grid */
+.demo-field input::placeholder,
+.demo-field textarea::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+/* Kanban lanes (flat column dividers inside demo-shell so cards are not nested inside bordered cards) */
 .demo-kanban {
   display: grid;
   grid-template-columns: repeat(5, minmax(190px, 1fr));
-  gap: var(--space-3);
+  gap: var(--space-4);
   overflow-x: auto;
   padding-bottom: var(--space-2);
 }
 
 .demo-col {
-  background-color: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
+  background-color: transparent;
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  padding: 0 var(--space-3) 0 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   min-height: 240px;
+}
+
+.demo-col:last-child {
+  border-right: 0;
+  padding-right: 0;
 }
 
 .demo-col-head {
@@ -372,13 +387,15 @@
   font-size: 0.85rem;
 }
 
-/* Whiteboard */
+/* Whiteboard (flat canvas area inside demo-shell — avoids nested card boxes) */
 .demo-wb-canvas-wrap {
   position: relative;
-  background-color: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: var(--space-4);
+  background-color: transparent;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  padding: var(--space-5) 0;
 }
 
 .demo-wb-grid {
@@ -443,7 +460,7 @@
 }
 
 .demo-run-card {
-  background-color: var(--bg-canvas);
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: var(--space-5);
@@ -504,7 +521,7 @@
 
 /* Diff Review */
 .demo-diff-view {
-  background-color: var(--bg-canvas);
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: var(--space-4);
@@ -580,14 +597,6 @@
 }
 
 @media (max-width: 600px) {
-  .demo-topbar,
-  .demo-tablist,
-  .demo-progress-bar,
-  .demo-panel {
-    padding-left: var(--space-4);
-    padding-right: var(--space-4);
-  }
-
   .demo-checklist,
   .demo-form {
     grid-template-columns: 1fr;

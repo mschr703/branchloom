@@ -733,7 +733,7 @@ export function renderDocsBody({
       <script type="application/json" id="docs-search-config">${searchConfigJson}</script>
 
       <nav class="docs-toc-card" aria-label="${escapeHtml(docsHub.searchUi.tocHeading)}">
-        <h2>${escapeHtml(docsHub.searchUi.tocHeading)}</h2>
+        <p class="docs-toc-title">${escapeHtml(docsHub.searchUi.tocHeading)}</p>
         <ul class="docs-toc-list">
           ${tocItems.map((it) => `<li><a href="${escapeHtml(it.href)}">${escapeHtml(it.label)}</a></li>`).join('')}
         </ul>
@@ -1090,7 +1090,9 @@ export function renderChangelogBody({
 
 <section class="section">
   <div class="container content-stack">
-    <p class="callout callout--muted">${escapeHtml(changelogPage.notesLanguageDisclaimer)}</p>
+    <div class="callout callout--muted">
+      <p>${escapeHtml(changelogPage.notesLanguageDisclaimer)}</p>
+    </div>
     <div class="changelog-list">
       ${entriesHtml}
     </div>
