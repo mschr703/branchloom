@@ -1,4 +1,5 @@
 import { boardLabels, boardCount } from '../board-language';
+import { BoardCardLabels } from './BoardCardLabels';
 import { TeamRunBlocker } from './TeamRunDependencies';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { CardPresenceLines } from './RemoteTeamCardActivity';
@@ -115,10 +116,12 @@ export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, 
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
               return <tr key={card.id} data-card-id={card.id}>
                 <td className="team-planner-table-task">{checkbox?.(card)}<button type="button" aria-describedby={[
+                  card.labels?.length ? 'team-labels-' + card.id : null,
                   card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
                   people?.length ? 'team-card-presence-' + card.id : null,
                 ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+                  <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
                   <TeamRunBlocker card={card} cards={allCards} language={language} />
                   <TeamQuestionHint cardId={card.id} link={card.coordination} language={language} />
                   <CardPresenceLines cardId={card.id} people={people} members={members} language={language} />

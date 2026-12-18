@@ -869,7 +869,7 @@ function localProfiles(canStart = true) {
   const button = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!;
   const click = (selector: string) => act(async () => { button(selector).click(); });
   const field = (name: string) => host.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-    'dialog [name="' + name + '"]');
+    'dialog.member-profile-dialog [name="' + name + '"]');
   const fill = (name: string, value: string) => act(async () => {
     const node = field(name)!;
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value')!.set!.call(node, value);
@@ -900,9 +900,9 @@ it.each([['codex', 'codex'], ['claude', 'claude'], ['gemini', 'gemini'], ['antig
       expect(draft).toBeDefined();
       expect(v.button(startWorker).disabled).toBe(true);
       await v.click('.member-profile-add');
-      expect(v.host.querySelector('dialog')?.textContent).toContain('auf diesem Gerät in allen Projekten');
+      expect(v.host.querySelector('dialog.member-profile-dialog')?.textContent).toContain('auf diesem Gerät in allen Projekten');
       await v.fill('kind', kind);
-      expect(v.host.querySelector('dialog code')?.textContent).toBe(command);
+      expect(v.host.querySelector('dialog.member-profile-dialog code')?.textContent).toBe(command);
       expect(v.field('command')).toBeNull();
       expect(v.field('arguments')).toBeNull();
       await v.fill('name', '  My CLI  ');
@@ -915,7 +915,7 @@ it.each([['codex', 'codex'], ['claude', 'claude'], ['gemini', 'gemini'], ['antig
       expect(v.detectAgents).not.toHaveBeenCalled();
       expect(v.createProject).not.toHaveBeenCalled();
       expect(v.startTeamMemberAgent).not.toHaveBeenCalled();
-      expect(v.host.querySelector('dialog')).toBeNull();
+      expect(v.host.querySelector('dialog.member-profile-dialog')).toBeNull();
       expect(v.host.querySelector('.remote-team-card-detail')).toBe(card);
       expect(v.host.querySelector('.team-agent-setup')).toBe(checkout);
       expect(draft!.isConnected).toBe(true);
@@ -941,10 +941,10 @@ it('requires explicit local custom settings, keeps the prior selection on failur
     await v.fill('command', 'my-test-cli');
     await v.fill('arguments', '--one');
     await v.click(submitProfile);
-    expect(v.host.querySelector('dialog [role=alert]')?.textContent).toContain('{prompt}');
+    expect(v.host.querySelector('dialog.member-profile-dialog [role=alert]')?.textContent).toContain('{prompt}');
     await v.fill('arguments', '--api-key\nsynthetic-only\n{prompt}');
     await v.click(submitProfile);
-    expect(v.host.querySelector('dialog [role=alert]')?.textContent).toContain('Zugangsdaten');
+    expect(v.host.querySelector('dialog.member-profile-dialog [role=alert]')?.textContent).toContain('Zugangsdaten');
     expect(v.saveAgent).not.toHaveBeenCalled();
     await v.fill('arguments', ' --one \n\n {prompt} ');
     v.saveAgent.mockRejectedValueOnce(new Error('synthetic private detail'));
@@ -982,12 +982,13 @@ it('cancels the local editor with Escape without closing the shared card or repl
     const previous = v.selected();
     await v.click('.member-profile-add');
     await v.fill('name', 'Discard');
-    const dialog = v.host.querySelector('dialog')!;
+    const dialog = v.host.querySelector('dialog.member-profile-dialog')!;
     await act(async () => {
       v.field('name')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
       dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     });
-    expect(v.host.querySelector('dialog')).toBeNull();
+    expect(v.host.querySelector('dialog.member-profile-dialog')).toBeNull();
+    expect(v.host.querySelector('dialog.remote-team-card-backdrop[open]')).not.toBeNull();
     expect(v.selected()).toBe(previous);
     expect(v.saveAgent).not.toHaveBeenCalled();
     expect(v.startTeamMemberAgent).not.toHaveBeenCalled();
@@ -1006,7 +1007,7 @@ it('ignores a mismatched save result and requires another explicit submit to sel
     await v.fill('arguments', '--task\n{prompt}');
     v.saveAgent.mockImplementationOnce(async input => ({ ...input, command: 'other-cli', id: profileId }));
     await v.click(submitProfile);
-    expect(v.host.querySelector('dialog [role=alert]')?.textContent).toContain('Speichern nicht bestätigt');
+    expect(v.host.querySelector('dialog.member-profile-dialog [role=alert]')?.textContent).toContain('Speichern nicht bestätigt');
     expect(v.selected()).toBe(previous);
     expect(window.localStorage.getItem(profileKey)).toBeNull();
     await v.click(submitProfile);
@@ -1040,7 +1041,7 @@ it.each(['card', 'member', 'grant'])('drops a delayed profile selection when the
         projects: [{ id: projectId, canStartAgent: change !== 'grant' }] });
       await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     }
-    expect(v.host.querySelector('dialog')).toBeNull();
+    expect(v.host.querySelector('dialog.member-profile-dialog')).toBeNull();
     await act(async () => release());
     expect(v.selected()).not.toBe(profileId);
     expect(window.localStorage.getItem(profileKey)).toBeNull();
@@ -2168,4 +2169,37 @@ it('asks before losing unsaved title or planning changes when closing the shared
     await click('.remote-team-card-detail > header > .icon-button');
     expect(confirm).toHaveBeenCalledTimes(3);
   } finally { confirm.mockRestore(); await view.cleanup(); }
+});
+
+it('opens one modal over the toolbar and keeps its focus and labels stable on refresh', async () => {
+  const view = setup(true);
+  const proto = HTMLDialogElement.prototype;
+  const before = proto.showModal, close = proto.close;
+  const show = vi.fn(function (this: HTMLDialogElement) { this.open = true; });
+  proto.showModal = show;
+  proto.close = function () { this.open = false; };
+  const labels = ['Planning', 'Review', 'QA', 'Release'];
+  const live = { ...boardWithPositions, cards: [{ ...boardWithPositions.cards[0], labels }] };
+  view.teamBoard.mockResolvedValue(live);
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    const task = view.host.querySelector<HTMLButtonElement>('.task-card')!;
+    expect(task.querySelector('.card-label:last-child')?.textContent).toBe('+1');
+    expect(task.getAttribute('aria-describedby')).toContain('team-labels-' + cardId);
+    await act(async () => task.click());
+    const modal = view.host.querySelector<HTMLDialogElement>('dialog.remote-team-card-backdrop[open]')!;
+    expect(modal.getAttribute('aria-modal')).toBe('true');
+    const text = () => [...modal.querySelectorAll('.card-label')].map(e => e.textContent);
+    expect(text()).toEqual(labels);
+    const button = modal.querySelector<HTMLButtonElement>('header button.icon-button')!;
+    button.focus();
+    view.teamBoard.mockResolvedValue({ ...live, cards: [{ ...live.cards[0], labels: undefined }] });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button);
+    expect(text()).toEqual([]);
+    await act(async () => { modal.dispatchEvent(new Event('cancel', { cancelable: true })); });
+    expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
+  } finally { proto.showModal = before; proto.close = close; await view.cleanup(); }
 });

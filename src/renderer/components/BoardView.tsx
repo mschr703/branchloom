@@ -37,6 +37,7 @@ import '../column-settings.css';
 import '../board-refine.css';
 import '../board-card-actions.css';
 import { BoardScroll } from './BoardScroll';
+import { BoardCardLabels } from './BoardCardLabels';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
 
 interface Props {
@@ -712,10 +713,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       <strong>{card.title}</strong>
       <TeamQuestionHint cardId={card.id} link={coordination} language={language} />
       {card.archivedAt ? <span className="task-card-archive-label">{t('archived')}</span> : null}
-      {card.labels.length > 0 ? <span className="task-card-metadata">
-        {card.labels.slice(0, 3).map((label) => <span className="card-label" key={label}>{label}</span>)}
-        {card.labels.length > 3 ? <span className="card-label" title={card.labels.slice(3).join(', ')}>+{card.labels.length - 3}</span> : null}
-      </span> : null}
+      <BoardCardLabels labels={card.labels} />
       {card.description ? <span className="task-card-description" id={`board-card-description-${card.id}`}>{card.description}</span> : null}
       {card.assigneeMemberId ? <span id={`board-card-assignee-${card.id}`} className="task-card-assignee-row"><TeamCardAssigneeIdentity language={language} memberId={card.assigneeMemberId} members={projectMembers} /></span> : null}
       {!card.archivedAt || sessions.length > 0 ? <span className="task-card-footer">

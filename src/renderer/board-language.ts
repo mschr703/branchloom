@@ -732,6 +732,13 @@ const labels = {
     ru: ' Вы видите последнее подтверждённое состояние.',
   },
   sharedReport: { de: 'Prüfbericht geteilt', en: 'Review report shared', fr: 'Rapport de vérification partagé', 'zh-CN': '已共享审核报告', ru: 'Отчёт о проверке опубликован' },
+  draftsOffline: {
+    de: 'Verbindung unterbrochen. Lass die Karte offen, um deine Eingaben nach dem Verbinden zu speichern.',
+    en: 'Connection lost. Keep this card open to save your edits when you reconnect.',
+    fr: 'Connexion interrompue. Gardez cette carte ouverte pour enregistrer vos modifications après la reconnexion.',
+    'zh-CN': '连接已断开。请保持卡片打开，以便重新连接后保存修改。',
+    ru: 'Связь потеряна. Оставьте карточку открытой, чтобы сохранить правки после подключения.',
+  },
   discard: {
     de: 'Ungespeicherte Änderungen an dieser Karte verwerfen?',
     en: 'Discard unsaved changes to this card?',

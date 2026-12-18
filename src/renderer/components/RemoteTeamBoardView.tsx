@@ -5,7 +5,8 @@ import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { MemberAgentProfile } from './MemberAgentProfile';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BoardCardLabels } from './BoardCardLabels';
 import { Files, Layers2, MessageCircle, Play, Plus, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
@@ -100,6 +101,7 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
   return <>
     <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{t(card.priority)}</span> : null}</span>
     <strong>{card.title}</strong>
+    <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
     <TeamQuestionHint language={language} cardId={card.id} link={card.coordination} />
     {!offline && card.coordination?.reportSharedAt && <span className="joint-report-hint">
       <Files size={13} aria-hidden="true" /> {t('sharedReport')} </span>}
@@ -342,6 +344,17 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   }, [workspaceId, projectId, ownMemberId]);
 
   const selected = board?.cards.find((card) => card.id === selectedId);
+  const detail = useRef<HTMLDialogElement>(null);
+  const detailOpen = Boolean(selected && rights && board);
+  // A modal stays above the global search and makes background controls inert.
+  // Refreshes must not reopen the sheet, scroll it or steal the editing focus.
+  useLayoutEffect(() => {
+    const node = detail.current;
+    if (!detailOpen || !node) return;
+    if (typeof node.showModal === 'function') node.showModal();
+    else node.open = true;
+    return () => { if (node.open) node.close?.(); };
+  }, [detailOpen]);
   const agents = Array.isArray(agentList) ? agentList : [];
   const profile = agents.find((agent) => agent.id === preferredAgentId);
   const selectedAgentId = profile?.id ?? '';
@@ -399,7 +412,11 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   useEffect(() => {
     if (!selectedId) return;
     const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !event.repeat) closeDetails();
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
+      const owner = event.target instanceof Element ? event.target.closest('dialog[open]') : null;
+      if (owner && owner !== detail.current) return;
+      event.preventDefault();
+      closeDetails();
     };
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
@@ -665,7 +682,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         <div className="column-body">{cards.map((card) => {
           const report = reportedCardState(card, board.observedAt, offline);
           const people = presence.get(card.id);
-          const describedBy = [card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
+          const describedBy = [card.labels?.length ? 'team-labels-' + card.id : null,
+            card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
             card.assigneeMemberId ? `team-card-assignee-${card.id}` : null,
             card.coordination?.openQuestions ? `team-question-${card.id}` : null,
             people?.length ? `team-card-presence-${card.id}` : null].filter(Boolean).join(' ');
@@ -703,10 +721,16 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">{t('limitCards')}</p> : null}</> : null}
-    {selected && rights && board ? <div className="remote-team-card-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}><aside className="remote-team-card-detail" role="dialog" aria-modal="true" aria-label={t('cardTitle', selected.title)}>
+    {selected && rights && board ? <dialog ref={detail} className="remote-team-card-backdrop" role="dialog"
+      aria-modal="true" aria-label={t('cardTitle', selected.title)}
+      onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); closeDetails(); } }}
+      onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}>
+      <aside className="remote-team-card-detail">
       <header><div><small>{t('sharedId')}{selected.id.slice(0, 6)}{!matching.includes(selected) && t('outside')}</small><h3>{selected.title}</h3>
         {onOpenChat && !rights.archived && <button className="text-button" type="button" disabled={offline} onClick={() => { if (!hasDraft || window.confirm(t('discard'))) onOpenChat(selected.id); }}>
           <MessageCircle size={15} aria-hidden="true" /> {t('discuss')}</button>}</div><button className="icon-button" type="button" onClick={closeDetails} aria-label={t('closeCard')}>×</button></header>
+      <BoardCardLabels labels={selected.labels} expanded />
+      {offline && <p className="inline-note" role="status">{t('draftsOffline')}</p>}
       {!offline && <OpenCardActivity language={language} key={selected.id} card={selected} observedAt={board.observedAt}
         people={presence.get(selected.id)} members={members} />}
       <TeamRunDependencies language={language} card={selected} cards={board.cards} onOpenCard={offline ? undefined : switchDetail} offline={offline} />
@@ -833,6 +857,6 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         {selectedWorkerActivity?.state ? <p className="inline-note" role="status">{selectedWorkerActivity.state}</p> : null}
         {selectedWorkerActivity?.output ? <pre className="remote-member-worker-output" aria-label={t('localOutput')}>{selectedWorkerActivity.output}</pre> : null}
       </section> : null}
-    </aside></div> : null}
+    </aside></dialog> : null}
   </div>;
 }
