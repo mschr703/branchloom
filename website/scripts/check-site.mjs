@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BASE_PAGE_DEFS, getAllPublicRoutes, getPublishedLanguages } from '../src/content/routes-registry.mjs';
+import { BASE_PAGE_DEFS, getAllPublicRoutes, getHreflangAlternates, getPublishedLanguages, getPublishedRouteEntries, localizeRoute } from '../src/content/routes-registry.mjs';
 import { computeContentHash, rewriteCssAssetUrls } from './asset-hash.mjs';
 import { computeStablePageHash } from './indexnow.mjs';
 
@@ -646,7 +646,10 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
     assert.equal(ALLOWED_TRACK_EVENTS.has(track), true, `${route}: unexpected data-track="${track}"`);
     seenTrackEvents.add(track);
     if (track === 'download_page_click') {
-      assert.equal(href, '/download/', `${route}: download_page_click must point to /download/ (got ${href})`);
+      assert.ok(
+        href === '/download/' || /^\/[a-z-]+\/download\/$/.test(href),
+        `${route}: download_page_click must point to a localized /download/ route (got ${href})`,
+      );
     } else if (track === 'installer_download_click') {
       assert.ok(href.endsWith('.exe'), `${route}: installer_download_click must point to installer .exe (got ${href})`);
     } else if (track === 'github_release_click') {
@@ -656,16 +659,23 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
     }
   }
 
-  // Unique title & description
+  // Unique title & description (script-aware length bounds for CJK vs Latin/Cyrillic)
+  const isCjkRoute = route.startsWith('/zh-cn/') || route.startsWith('/ja/');
   const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
   assert.ok(titleMatch, `${route}: missing <title>`);
   const title = titleMatch[1].trim();
-  assert.ok(title.length >= 20 && title.length <= 80, `${route}: title length out of bounds (${title.length}): ${title}`);
+  assert.ok(
+    title.length >= (isCjkRoute ? 10 : 20) && title.length <= 95,
+    `${route}: title length out of bounds (${title.length}): ${title}`,
+  );
 
   const descMatch = html.match(/<meta name="description" content="([^"]+)"/i);
   assert.ok(descMatch, `${route}: missing meta description`);
   const desc = descMatch[1].trim();
-  assert.ok(desc.length >= 45 && desc.length <= 210, `${route}: description length out of bounds (${desc.length})`);
+  assert.ok(
+    desc.length >= (isCjkRoute ? 24 : 45) && desc.length <= 230,
+    `${route}: description length out of bounds (${desc.length})`,
+  );
 
   // Exactly one H1 & no skipped heading levels
   const headings = [...html.matchAll(/<h([1-6])\b[^>]*>/gi)].map((m) => Number(m[1]));
@@ -916,11 +926,41 @@ async function main() {
     assert.equal(/src="https?:\/\//i.test(offlineHtml), false, 'Offline docs HTML must not reference remote image/script URLs');
     assert.equal(/src="\/assets\//i.test(offlineHtml), false, 'Offline docs HTML must not depend on server /assets/ paths');
 
-    // Verify local docs search index exists and is valid JSON
-    const searchIndexFiles = readdirSync(join(tempProdOut, 'assets')).filter((f) => /^search-index-en(?:\.[0-9a-f]{8})?\.json$/.test(f));
-    assert.equal(searchIndexFiles.length, 1, 'Expected exactly one EN docs search index JSON file');
-    const parsedIndex = JSON.parse(readFileSync(join(tempProdOut, 'assets', searchIndexFiles[0]), 'utf8'));
-    assert.ok(Array.isArray(parsedIndex) && parsedIndex.length >= 15, 'Docs search index must include >= 15 searchable sections');
+    // Verify local docs search indexes exist for EVERY published language and are valid JSON
+    const publishedLangs = getPublishedLanguages();
+    for (const lang of publishedLangs) {
+      const idxFiles = readdirSync(join(tempProdOut, 'assets')).filter((f) =>
+        new RegExp(`^search-index-${lang.code}\\.[0-9a-f]{8}\\.json$`).test(f),
+      );
+      assert.equal(idxFiles.length, 1, `Expected exactly one hashed docs search index for ${lang.code}`);
+      const parsedIndex = JSON.parse(readFileSync(join(tempProdOut, 'assets', idxFiles[0]), 'utf8'));
+      assert.ok(Array.isArray(parsedIndex) && parsedIndex.length >= 15, `Docs search index (${lang.code}) must include >= 15 sections`);
+    }
+
+    // Verify full i18n parity: <html lang>, reciprocal hreflang + x-default, switcher links, product-fact parity, zero placeholders
+    const routeEntries = getPublishedRouteEntries();
+    for (const entry of routeEntries) {
+      const html = readRouteHtml(tempProdOut, entry.route);
+      assert.ok(html.includes(`<html lang="${entry.htmlLang}">`), `${entry.route}: expected <html lang="${entry.htmlLang}">`);
+      assert.equal(/\b(?:TODO:|FIXME|TBD|LOREM IPSUM)\b/.test(html), false, `${entry.route}: placeholder marker detected`);
+
+      if (publishedLangs.length > 1) {
+        const expectedAlts = getHreflangAlternates(entry.basePath);
+        for (const alt of expectedAlts) {
+          const tag = `<link rel="alternate" hreflang="${alt.hreflang}" href="${testProdOrigin}${alt.route}">`;
+          assert.ok(html.includes(tag), `${entry.route}: missing reciprocal hreflang tag ${tag}`);
+        }
+        assert.ok(html.includes('class="lang-switcher"'), `${entry.route}: missing language switcher`);
+      }
+
+      // Product-fact parity on every language's /download/ and /docs/
+      if (entry.key === 'download') {
+        assert.ok(html.includes(release.tag), `${entry.route}: missing release tag ${release.tag}`);
+        assert.ok(html.includes(release.installerSha256), `${entry.route}: missing exact SHA-256 ${release.installerSha256}`);
+        assert.ok(html.includes('PolyForm Noncommercial'), `${entry.route}: missing PolyForm Noncommercial license name`);
+        assert.ok(html.includes('Windows 11'), `${entry.route}: missing Windows 11 platform fact`);
+      }
+    }
 
     const prodRobots = readFileSync(join(tempProdOut, 'robots.txt'), 'utf8');
     assert.ok(prodRobots.includes('User-agent: Googlebot'), 'robots.txt must mention Googlebot');

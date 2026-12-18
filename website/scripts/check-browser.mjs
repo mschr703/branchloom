@@ -387,8 +387,9 @@ async function main() {
     await cdp.eval(`document.querySelector('.docs-suggestion-btn').click()`);
     await waitForSelector(cdp, '.docs-search-result-link', 2000);
 
-    // 3. Responsive overflow checks (390px and 320px) + mobile screenshot
-    console.log('3. Checking responsive horizontal overflow (1440px, 768px, 390px, 320px)...');
+    // 3. Responsive overflow checks (1440px, 768px, 390px, 320px) across EN + localized DE/FR routes
+    console.log('3. Checking responsive horizontal overflow (1440px, 768px, 390px, 320px) incl. DE/FR & tables...');
+    const responsiveRoutes = ['/', '/demo/', '/docs/', '/compare/', '/changelog/', '/de/', '/de/demo/', '/de/docs/', '/de/compare/', '/fr/', '/fr/docs/'];
     for (const [w, h, mobile] of [
       [1440, 900, false],
       [768, 1024, false],
@@ -396,7 +397,7 @@ async function main() {
       [320, 680, true],
     ]) {
       await cdp.setViewport(w, h, mobile);
-      for (const route of ['/', '/demo/', '/docs/']) {
+      for (const route of responsiveRoutes) {
         await cdp.navigate(`${baseUrl}${route}`);
         const metrics = await cdp.eval(`({
           scrollWidth: document.documentElement.scrollWidth,
@@ -411,6 +412,18 @@ async function main() {
         }
       }
     }
+
+    // 3b. Localized German /de/docs/ search check
+    console.log('3b. Checking localized /de/docs/ search index...');
+    await cdp.setViewport(1440, 900, false);
+    await cdp.navigate(`${baseUrl}/de/docs/`);
+    await waitForSelector(cdp, '[data-docs-search-input]');
+    await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-docs-search-input]');
+      inp.value = 'Konfliktprüfung';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForSelector(cdp, '.docs-search-result-link', 3000);
 
     // 3. Progressive JS-off checks (Section 6.C)
     console.log('3. Checking JS-disabled fallback (hidden Play/Menu buttons + static /demo/ walkthrough)...');

@@ -2,11 +2,17 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEMO_CONTENT_EN } from '../src/content/demo-content.mjs';
-import { buildDocsSearchIndex, DOCS_HUB_EN } from '../src/content/docs-hub.mjs';
+import { buildDocsSearchIndex } from '../src/content/docs-hub.mjs';
+import { getLocaleBundle } from '../src/content/i18n/index.mjs';
 import { buildLlmsTxt } from '../src/content/llms-content.mjs';
 import { PAGES } from '../src/content/pages.mjs';
-import { getAllPublicRoutes, getHreflangAlternates, getLanguageSwitcher } from '../src/content/routes-registry.mjs';
+import {
+  getAllPublicRoutes,
+  getHreflangAlternates,
+  getLanguageSwitcher,
+  getPublishedLanguages,
+  localizeRoute,
+} from '../src/content/routes-registry.mjs';
 import { SITE_FACTS } from '../src/content/site-config.mjs';
 import { renderPage } from '../src/templates/layout.mjs';
 import {
@@ -193,12 +199,12 @@ function parseArgs(argv) {
   return { mode, ...resolved };
 }
 
-function breadcrumbSchema(siteUrl, label, route) {
+function breadcrumbSchema(siteUrl, label, route, homeLabel = 'Home', homeRoute = '/') {
   return {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
     itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'Home', item: `${siteUrl}/` },
+      { '@type': 'ListItem', position: 1, name: homeLabel, item: `${siteUrl}${homeRoute}` },
       { '@type': 'ListItem', position: 2, name: label, item: `${siteUrl}${route}` },
     ],
   };
@@ -232,14 +238,14 @@ function softwareApplicationSchema(siteUrl) {
   };
 }
 
-function webSiteSchema(siteUrl) {
+function webSiteSchema(siteUrl, { inLanguage = 'en', route = '/', description = SITE_FACTS.shortDescription } = {}) {
   return {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
     name: SITE_FACTS.name,
-    url: `${siteUrl}/`,
-    description: SITE_FACTS.shortDescription,
-    inLanguage: 'en',
+    url: `${siteUrl}${route}`,
+    description,
+    inLanguage,
   };
 }
 
@@ -376,137 +382,239 @@ function main() {
     readFileSync(join(websiteRoot, 'src', 'content', 'releases-snapshot.json'), 'utf8'),
   );
 
-  const searchIndexes = {
-    en: buildDocsSearchIndex({
-      docsHub: DOCS_HUB_EN,
-      docsPage: PAGES.docs,
-      basePrefix: '',
-    }),
-  };
+  const publishedLangs = getPublishedLanguages();
+  const searchIndexes = {};
+  for (const langDef of publishedLangs) {
+    const bundle = getLocaleBundle(langDef.code);
+    searchIndexes[langDef.code] = buildDocsSearchIndex({
+      docsHub: bundle.docsHub,
+      docsPage: bundle.pages.docs,
+      basePrefix: langDef.prefix,
+    });
+  }
 
   const assetManifest = copyStaticAssets(outDir, searchIndexes);
   const assetUrl = (logicalPath) => assetManifest.get(logicalPath) || logicalPath;
   const buildContext = { mode, siteUrl, assetUrl };
 
-  const publicRoutes = [
-    {
-      ...PAGES.home,
-      basePath: '/',
-      bodyHtml: renderHomeBody(),
-      jsonLd: siteUrl ? [webSiteSchema(siteUrl), softwareApplicationSchema(siteUrl)] : [],
-    },
-    {
-      ...DEMO_CONTENT_EN,
-      basePath: '/demo/',
-      breadcrumbLabel: DEMO_CONTENT_EN.breadcrumb,
-      bodyHtml: renderDemoBody(DEMO_CONTENT_EN),
-      extraStyles: ['/assets/demo.css'],
-      extraScripts: ['/assets/demo.js'],
-      jsonLd: siteUrl
-        ? [breadcrumbSchema(siteUrl, DEMO_CONTENT_EN.breadcrumb, DEMO_CONTENT_EN.route)]
-        : [],
-    },
-    {
-      ...PAGES.orchestration,
-      basePath: '/multi-agent-orchestration/',
-      breadcrumbLabel: PAGES.orchestration.breadcrumb,
-      bodyHtml: renderOrchestrationBody(),
-      jsonLd: siteUrl
-        ? [breadcrumbSchema(siteUrl, PAGES.orchestration.breadcrumb, PAGES.orchestration.route)]
-        : [],
-    },
-    {
-      ...PAGES.collaboration,
-      basePath: '/team-collaboration/',
-      breadcrumbLabel: PAGES.collaboration.breadcrumb,
-      bodyHtml: renderCollaborationBody(),
-      jsonLd: siteUrl
-        ? [breadcrumbSchema(siteUrl, PAGES.collaboration.breadcrumb, PAGES.collaboration.route)]
-        : [],
-    },
-    {
-      ...PAGES.codexIntegration,
-      basePath: '/integrations/codex/',
-      breadcrumbLabel: PAGES.codexIntegration.breadcrumb,
-      bodyHtml: renderIntegrationBody(PAGES.codexIntegration, {
-        relatedHref: '/integrations/claude-code/',
-        relatedLabel: 'See Claude Code guide',
-        docHref: `${SITE_FACTS.docsBaseUrl}/SESSION_RESUME.md`,
-        docLabel: 'Read Codex session resume docs',
-      }),
-      jsonLd: siteUrl
-        ? [
-            breadcrumbSchema(siteUrl, PAGES.codexIntegration.breadcrumb, PAGES.codexIntegration.route),
-          ]
-        : [],
-    },
-    {
-      ...PAGES.claudeCodeIntegration,
-      basePath: '/integrations/claude-code/',
-      breadcrumbLabel: PAGES.claudeCodeIntegration.breadcrumb,
-      bodyHtml: renderIntegrationBody(PAGES.claudeCodeIntegration, {
-        relatedHref: '/integrations/codex/',
-        relatedLabel: 'See Codex CLI guide',
-        docHref: `${SITE_FACTS.docsBaseUrl}/AGENT_DIAGNOSTICS.md`,
-        docLabel: 'Read Agent diagnostics docs',
-      }),
-      jsonLd: siteUrl
-        ? [
-            breadcrumbSchema(
-              siteUrl,
-              PAGES.claudeCodeIntegration.breadcrumb,
-              PAGES.claudeCodeIntegration.route,
-            ),
-          ]
-        : [],
-    },
-    {
-      ...PAGES.download,
-      basePath: '/download/',
-      breadcrumbLabel: PAGES.download.breadcrumb,
-      bodyHtml: renderDownloadBody(),
-      jsonLd: siteUrl
-        ? [breadcrumbSchema(siteUrl, PAGES.download.breadcrumb, PAGES.download.route)]
-        : [],
-    },
-    {
-      ...PAGES.docs,
-      basePath: '/docs/',
-      breadcrumbLabel: PAGES.docs.breadcrumb,
-      bodyHtml: renderDocsBody({
-        docsPage: PAGES.docs,
-        docsHub: DOCS_HUB_EN,
-        searchIndexUrl: assetUrl('/assets/search-index-en.json'),
-        offlineHref: '/docs/branchloom-docs-offline.html',
-      }),
-      extraStyles: ['/assets/docs.css'],
-      extraScripts: ['/assets/docs-search.js'],
-      jsonLd: siteUrl
-        ? [breadcrumbSchema(siteUrl, PAGES.docs.breadcrumb, PAGES.docs.route)]
-        : [],
-    },
-    {
-      ...PAGES.compare,
-      basePath: '/compare/',
-      breadcrumbLabel: PAGES.compare.breadcrumb,
-      bodyHtml: renderCompareBody(),
-      jsonLd: siteUrl
-        ? [breadcrumbSchema(siteUrl, PAGES.compare.breadcrumb, PAGES.compare.route)]
-        : [],
-    },
-    {
-      ...PAGES.changelog,
-      basePath: '/changelog/',
-      breadcrumbLabel: PAGES.changelog.breadcrumb,
-      bodyHtml: renderChangelogBody({
-        changelogPage: PAGES.changelog,
-        snapshot: releasesSnapshot,
-      }),
-      jsonLd: siteUrl
-        ? [breadcrumbSchema(siteUrl, PAGES.changelog.breadcrumb, PAGES.changelog.route)]
-        : [],
-    },
-  ];
+  const publicRoutes = [];
+  for (const langDef of publishedLangs) {
+    const bundle = getLocaleBundle(langDef.code);
+    const p = bundle.pages;
+    const basePrefix = langDef.prefix;
+    const homeHref = localizeRoute(langDef, '/');
+    const downloadHref = localizeRoute(langDef, '/download/');
+    const docsHref = localizeRoute(langDef, '/docs/');
+    const homeLabel = bundle.chrome?.homeLabel || 'Home';
+    const common = {
+      lang: langDef.htmlLang,
+      langCode: langDef.code,
+      homeHref,
+      downloadHref,
+      navLinks: bundle.navLinks,
+      footerColumns: bundle.footerColumns,
+      chrome: bundle.chrome,
+    };
+
+    const langPages = [
+      {
+        ...common,
+        ...p.home,
+        route: localizeRoute(langDef, '/'),
+        basePath: '/',
+        bodyHtml: renderHomeBody({ page: p.home, agents: bundle.agents, basePrefix, ui: bundle.ui }),
+        jsonLd: siteUrl
+          ? [
+              webSiteSchema(siteUrl, { inLanguage: langDef.htmlLang, route: homeHref, description: p.home.description }),
+              ...(langDef.code === 'en' ? [softwareApplicationSchema(siteUrl)] : []),
+            ]
+          : [],
+      },
+      {
+        ...common,
+        ...bundle.demo,
+        route: localizeRoute(langDef, '/demo/'),
+        basePath: '/demo/',
+        breadcrumbLabel: bundle.demo.breadcrumb,
+        bodyHtml: renderDemoBody(bundle.demo, { links: { download: downloadHref, docs: docsHref } }),
+        extraStyles: ['/assets/demo.css'],
+        extraScripts: ['/assets/demo.js'],
+        jsonLd: siteUrl
+          ? [breadcrumbSchema(siteUrl, bundle.demo.breadcrumb, localizeRoute(langDef, '/demo/'), homeLabel, homeHref)]
+          : [],
+      },
+      {
+        ...common,
+        ...p.orchestration,
+        route: localizeRoute(langDef, '/multi-agent-orchestration/'),
+        basePath: '/multi-agent-orchestration/',
+        breadcrumbLabel: p.orchestration.breadcrumb,
+        bodyHtml: renderOrchestrationBody({ page: p.orchestration, agents: bundle.agents, basePrefix, ui: bundle.ui }),
+        jsonLd: siteUrl
+          ? [
+              breadcrumbSchema(
+                siteUrl,
+                p.orchestration.breadcrumb,
+                localizeRoute(langDef, '/multi-agent-orchestration/'),
+                homeLabel,
+                homeHref,
+              ),
+            ]
+          : [],
+      },
+      {
+        ...common,
+        ...p.collaboration,
+        route: localizeRoute(langDef, '/team-collaboration/'),
+        basePath: '/team-collaboration/',
+        breadcrumbLabel: p.collaboration.breadcrumb,
+        bodyHtml: renderCollaborationBody({
+          page: p.collaboration,
+          heroMedia: p.home.demos[0].media,
+          basePrefix,
+          ui: bundle.ui,
+        }),
+        jsonLd: siteUrl
+          ? [
+              breadcrumbSchema(
+                siteUrl,
+                p.collaboration.breadcrumb,
+                localizeRoute(langDef, '/team-collaboration/'),
+                homeLabel,
+                homeHref,
+              ),
+            ]
+          : [],
+      },
+      {
+        ...common,
+        ...p.codexIntegration,
+        route: localizeRoute(langDef, '/integrations/codex/'),
+        basePath: '/integrations/codex/',
+        breadcrumbLabel: p.codexIntegration.breadcrumb,
+        bodyHtml: renderIntegrationBody(p.codexIntegration, {
+          relatedHref: '/integrations/claude-code/',
+          relatedLabel: bundle.ui.relatedClaudeLabel || 'See Claude Code guide',
+          docHref: `${SITE_FACTS.docsBaseUrl}/SESSION_RESUME.md`,
+          docLabel: bundle.ui.docCodexResumeLabel || 'Read Codex session resume docs',
+          basePrefix,
+          ui: bundle.ui,
+        }),
+        jsonLd: siteUrl
+          ? [
+              breadcrumbSchema(
+                siteUrl,
+                p.codexIntegration.breadcrumb,
+                localizeRoute(langDef, '/integrations/codex/'),
+                homeLabel,
+                homeHref,
+              ),
+            ]
+          : [],
+      },
+      {
+        ...common,
+        ...p.claudeCodeIntegration,
+        route: localizeRoute(langDef, '/integrations/claude-code/'),
+        basePath: '/integrations/claude-code/',
+        breadcrumbLabel: p.claudeCodeIntegration.breadcrumb,
+        bodyHtml: renderIntegrationBody(p.claudeCodeIntegration, {
+          relatedHref: '/integrations/codex/',
+          relatedLabel: bundle.ui.relatedCodexLabel || 'See Codex CLI guide',
+          docHref: `${SITE_FACTS.docsBaseUrl}/AGENT_DIAGNOSTICS.md`,
+          docLabel: bundle.ui.docAgentDiagLabel || 'Read Agent diagnostics docs',
+          basePrefix,
+          ui: bundle.ui,
+        }),
+        jsonLd: siteUrl
+          ? [
+              breadcrumbSchema(
+                siteUrl,
+                p.claudeCodeIntegration.breadcrumb,
+                localizeRoute(langDef, '/integrations/claude-code/'),
+                homeLabel,
+                homeHref,
+              ),
+            ]
+          : [],
+      },
+      {
+        ...common,
+        ...p.download,
+        route: downloadHref,
+        basePath: '/download/',
+        breadcrumbLabel: p.download.breadcrumb,
+        bodyHtml: renderDownloadBody({ page: p.download, ui: bundle.ui }),
+        jsonLd: siteUrl
+          ? [breadcrumbSchema(siteUrl, p.download.breadcrumb, downloadHref, homeLabel, homeHref)]
+          : [],
+      },
+      {
+        ...common,
+        ...p.docs,
+        route: docsHref,
+        basePath: '/docs/',
+        breadcrumbLabel: p.docs.breadcrumb,
+        bodyHtml: renderDocsBody({
+          docsPage: p.docs,
+          docsHub: bundle.docsHub,
+          searchIndexUrl: assetUrl(`/assets/search-index-${langDef.code}.json`),
+          offlineHref: '/docs/branchloom-docs-offline.html',
+          basePrefix,
+          ui: bundle.ui,
+        }),
+        extraStyles: ['/assets/docs.css'],
+        extraScripts: ['/assets/docs-search.js'],
+        jsonLd: siteUrl
+          ? [breadcrumbSchema(siteUrl, p.docs.breadcrumb, docsHref, homeLabel, homeHref)]
+          : [],
+      },
+      {
+        ...common,
+        ...p.compare,
+        route: localizeRoute(langDef, '/compare/'),
+        basePath: '/compare/',
+        breadcrumbLabel: p.compare.breadcrumb,
+        bodyHtml: renderCompareBody({ page: p.compare, basePrefix, ui: bundle.ui }),
+        jsonLd: siteUrl
+          ? [
+              breadcrumbSchema(
+                siteUrl,
+                p.compare.breadcrumb,
+                localizeRoute(langDef, '/compare/'),
+                homeLabel,
+                homeHref,
+              ),
+            ]
+          : [],
+      },
+      {
+        ...common,
+        ...p.changelog,
+        route: localizeRoute(langDef, '/changelog/'),
+        basePath: '/changelog/',
+        breadcrumbLabel: p.changelog.breadcrumb,
+        bodyHtml: renderChangelogBody({
+          changelogPage: p.changelog,
+          snapshot: releasesSnapshot,
+          downloadHref,
+          ui: bundle.ui,
+        }),
+        jsonLd: siteUrl
+          ? [
+              breadcrumbSchema(
+                siteUrl,
+                p.changelog.breadcrumb,
+                localizeRoute(langDef, '/changelog/'),
+                homeLabel,
+                homeHref,
+              ),
+            ]
+          : [],
+      },
+    ];
+    publicRoutes.push(...langPages);
+  }
 
   // Verify built route set matches dynamic route registry 1:1
   const registryRoutes = getAllPublicRoutes();
@@ -521,7 +629,7 @@ function main() {
     const html = renderPage({
       ...page,
       hreflangLinks: getHreflangAlternates(page.basePath),
-      languageSwitcher: getLanguageSwitcher(page.lang || 'en', page.basePath),
+      languageSwitcher: getLanguageSwitcher(page.langCode || 'en', page.basePath),
       buildContext,
     });
     writeRoute(outDir, page.route, html);

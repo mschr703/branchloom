@@ -19,8 +19,8 @@ export const BASE_PAGE_DEFS = [
 
 export const LANGUAGES = [
   { code: 'en', hreflang: 'en', htmlLang: 'en', prefix: '', nativeLabel: 'English', shortCode: 'EN', published: true },
-  { code: 'de', hreflang: 'de', htmlLang: 'de', prefix: '/de', nativeLabel: 'Deutsch', shortCode: 'DE', published: false },
-  { code: 'fr', hreflang: 'fr', htmlLang: 'fr', prefix: '/fr', nativeLabel: 'Français', shortCode: 'FR', published: false },
+  { code: 'de', hreflang: 'de', htmlLang: 'de', prefix: '/de', nativeLabel: 'Deutsch', shortCode: 'DE', published: true },
+  { code: 'fr', hreflang: 'fr', htmlLang: 'fr', prefix: '/fr', nativeLabel: 'Français', shortCode: 'FR', published: true },
   { code: 'zh-cn', hreflang: 'zh-Hans', htmlLang: 'zh-Hans', prefix: '/zh-cn', nativeLabel: '简体中文', shortCode: 'ZH', published: false },
   { code: 'es', hreflang: 'es', htmlLang: 'es', prefix: '/es', nativeLabel: 'Español', shortCode: 'ES', published: false },
   { code: 'ja', hreflang: 'ja', htmlLang: 'ja', prefix: '/ja', nativeLabel: '日本語', shortCode: 'JA', published: false },
