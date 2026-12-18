@@ -2,7 +2,7 @@
   <img src="../../src/renderer/assets/branchloom-mark.svg" width="60" alt="">
 </p>
 <h1 align="center">Branchloom</h1>
-<p align="center"><strong>在 Windows 上使用自己的编程智能体开发软件。</strong></p>
+<p align="center"><strong>面向 Windows 的 AI 编程智能体编排与协作项目规划工作区。</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>下载 Windows 版</strong></a> &nbsp;·&nbsp;
   <a href="#start">快速上手</a> &nbsp;·&nbsp;
@@ -13,7 +13,7 @@
   <a href="../../README.md">English</a> · <a href="de.md">Deutsch</a> · <a href="fr.md">Français</a> · <strong>简体中文</strong> · <a href="ru.md">Русский</a> · <a href="es.md">Español</a> · <a href="pt-BR.md">Português (Brasil)</a> · <a href="ja.md">日本語</a>
 </p>
 
-每个任务都有一张卡片，方便你集中查看计划、智能体会话、Git 更改和审查记录。你可以独自在本地文件夹中工作，也可以邀请队友使用同一个看板。即使没有 AI 账号，也能规划任务。
+协作规划并用你自己的编程智能体构建软件——支持 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI 或自定义命令。每个任务都有一张卡片，集中管理计划、可视化白板、智能体会话、隔离的 Git 工作树和审查记录。你可以独自在本地文件夹中工作，也可以邀请队友使用同一个看板。即使没有 AI 账号，也能规划任务。
 
 ![将一项步道任务移至“规划”列，切换到表格视图，再按名称找到同一项任务](../assets/atlas-tasks.gif)
 
@@ -24,12 +24,12 @@
 
 1. **打开项目。** 从 [Windows 最新版发布页](https://github.com/mschr703/branchloom/releases/latest) 下载 `Branchloom-Setup-<version>.exe` 安装程序。打开存放代码的文件夹。如果需要在相互隔离的环境中并行工作，请选择已有初始提交的 Git 仓库。
 2. **试用看板。** 选择「**新建任务**」，输入“编写测试运行说明”，然后按 Enter 键。切换到「**表格**」，为同一张卡片设置下一步、截止日期或优先级。
-3. **配置智能体。** 单独安装命令行工具（CLI）并登录。在「**智能体**」中检查配置，为当前任务选择配置文件。Branchloom 支持 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI 和自定义命令。
+3. **配置智能体。** 单独安装命令行工具（CLI）并登录——Branchloom 不是模型提供商，账号、费用和用量限额均由你选择的 CLI 提供商管理。在「**智能体**」中通过[智能体诊断](../AGENT_DIAGNOSTICS.md)检查配置，为当前任务选择配置文件。Branchloom 支持 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI（预览版）和自定义命令。
 4. **选择工作目录。** 智能体默认在项目文件夹中工作。如果需要独立的代码副本，请在启动前启用单独的 [Git 工作树](../WORKTREES.md)。合并前请审查[代码更改](../DIFF_REVIEW.md)和测试结果。
 
 安装程序目前尚未签名。通过安装程序安装的应用会在应用更新前征求你的同意。便携版和源码版需要手动更新。录屏使用的是当前源码构建的版本，可能比已经发布的安装版更新。
 
-**应用语言** · 你可以在「设置」中选择德语、英语、法语、简体中文或俄语。不同视图的翻译进度有所不同，部分控件仍显示德语。页面上方列出了八种语言的 README，其中另外三种语言仅用于本文档。
+**应用语言（当前源码版本，领先于最新安装程序）** · 你可以在「设置」中选择德语、英语、法语、简体中文或俄语。不同视图的翻译进度有所不同，部分控件仍显示德语。页面上方列出了八种语言的 README，其中另外三种语言仅用于本文档。
 
 ## 先画出功能草图，再决定如何实现
 
@@ -39,11 +39,11 @@
 
 [查看静态图](../assets/atlas-whiteboard.png) · [白板指南](../WHITEBOARD.md) · [规划工作流](../WORKFLOW_PLANNING.md)
 
-## 协调团队工作
+## 协调团队工作（预览版）
 
 一个智能体可以准备地图数据，另一个负责构建离线视图。先约定好如何交接，让第二个智能体就数据格式提问，最后一起检查双方的成果。
 
-- **共享项目。** 在标准桌面版中输入邀请码，加入已有的托管项目，或[在本地运行团队工作区](../TEAM_LOCAL_PREVIEW.md)。成员只能看到获准访问的项目。
+- **共享项目。** 输入邀请码加入托管项目（当前源码版本，领先于最新安装程序），或[在本地运行团队工作区](../TEAM_LOCAL_PREVIEW.md)（所有者电脑需保持在线；双实体设备网络验收尚未完成）。成员只能看到获准访问的项目。
 - **共同规划。** 查看谁在线，围绕卡片展开讨论，并将更改提案提交给所有者或项目管理员审批。共享看板、对话和草稿都保存在项目中。
 - **在合适的设备上运行。** 每位成员都可以使用自己的代码副本和 CLI。启动智能体和共享其输出需要分别授权。
 - **检查结果。** 对比文件和修订版本，有共享预览时也请一并查看。仅凭数据字段一致，无法判断最终应用能否正常运行。
@@ -70,7 +70,7 @@
 | 回复等待答复的智能体 | [待决事项收件箱](../DECISION_INBOX.md)、关联问题、[任务修订](../TASK_REVISIONS.md)和会话恢复（需相关工具支持）。 |
 | 审查界面 | [线框图](../CARD_WIREFRAME.md)、[本地网页预览](../BROWSER.md)、截图记录和简短的[问题回放](../BUG_REPLAY.md)。 |
 | 追溯更改 | [活动](../ACTIVITY.md)、已保存的[会话记录](../SESSION_EVIDENCE.md)、Git 历史和[集成队列](../INTEGRATION_QUEUE.md)。 |
-| 用手机查看进展 | 通过独立的 [iPhone 配套应用预览版](../MOBILE_IOS.md)查看获准访问的团队信息。 |
+| 用手机查看进展 | 通过独立的只读 [iPhone 配套应用预览版](../MOBILE_IOS.md)（内部 TestFlight 预览；无法运行智能体或编辑卡片）查看获准访问的团队信息。 |
 
 ## 数据存储与运行权限
 
@@ -92,6 +92,8 @@ npm run dev
 开发命令会在 `127.0.0.1:5181` 启动 Vite 并打开 Electron。按 **Ctrl+C** 停止运行。如需构建生产版本，请先执行 `npm run build`，再执行 `npm start`。你可以用[智能体诊断](../AGENT_DIAGNOSTICS.md)查找已安装的工具。登录和服务商提供的使用额度需另行管理。
 
 [架构](../ARCHITECTURE.md) · [仓库导览](../REPO_MAP.md) · [贡献指南](../../CONTRIBUTING.md) · [发布指南](../RELEASE.md)
+
+正在关注或在 Windows 上试用 Branchloom？欢迎为仓库点 Star 以跟踪新版本，或提交 [Issue](https://github.com/mschr703/branchloom/issues) 反馈工作流建议和问题。
 
 ## 许可证
 

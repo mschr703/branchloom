@@ -2,7 +2,7 @@
   <img src="../../src/renderer/assets/branchloom-mark.svg" width="60" alt="">
 </p>
 <h1 align="center">Branchloom</h1>
-<p align="center"><strong>Un espacio de trabajo en Windows para desarrollar software con tus propios agentes de programación.</strong></p>
+<p align="center"><strong>Orquestación de agentes de programación con IA y planificación colaborativa de proyectos para Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Descargar para Windows</strong></a> &nbsp;·&nbsp;
   <a href="#tu-primera-tarea">Inicio rápido</a> &nbsp;·&nbsp;
@@ -13,7 +13,7 @@
   <a href="../../README.md">English</a> · <a href="de.md">Deutsch</a> · <a href="fr.md">Français</a> · <a href="zh-CN.md">简体中文</a> · <a href="ru.md">Русский</a> · <strong>Español</strong> · <a href="pt-BR.md">Português (Brasil)</a> · <a href="ja.md">日本語</a>
 </p>
 
-Cada tarea reúne su plan, la sesión del agente, los cambios en Git y la revisión. Trabaja por tu cuenta en una carpeta local o invita a alguien de tu equipo al mismo tablero. Puedes planificar sin tener una cuenta de IA.
+Planifica en equipo y construye con tus propios agentes — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI o comandos personalizados. Cada tarea reúne su plan, su pizarra visual, la sesión del agente, un árbol de trabajo de Git aislado y la revisión. Trabaja por tu cuenta en una carpeta local o invita a alguien de tu equipo al mismo tablero. Puedes planificar sin tener una cuenta de IA.
 
 ![Una tarea sobre rutas de senderismo pasa a la columna de planificación y luego se busca por nombre en la vista de tabla](../assets/atlas-tasks.gif)
 
@@ -23,12 +23,12 @@ Cada tarea reúne su plan, la sesión del agente, los cambios en Git y la revisi
 
 1. **Abre un proyecto.** Descarga el instalador `Branchloom-Setup-<version>.exe` de la [última versión para Windows](https://github.com/mschr703/branchloom/releases/latest). Abre una carpeta que contenga tu código. Si quieres trabajar en paralelo con copias aisladas, elige un repositorio Git que ya tenga un primer commit.
 2. **Prueba el tablero.** Con la interfaz en inglés, selecciona **New task**, escribe «Documentar cómo ejecutar las pruebas» y pulsa Intro. Cambia a **Table** para asignar a esa misma tarjeta un siguiente paso, una fecha o una prioridad.
-3. **Configura un agente.** Instala por separado una herramienta de línea de comandos (CLI) e inicia sesión en ella. En **Agents**, comprueba la configuración y elige un perfil para la tarea. Branchloom admite Codex CLI, Claude Code, Gemini CLI y Antigravity CLI, además de comandos personalizados.
+3. **Configura un agente.** Instala por separado una herramienta de línea de comandos (CLI) e inicia sesión en ella — Branchloom no es un proveedor de modelos, por lo que las cuentas, tarifas y límites siguen siendo de tu CLI. En **Agents**, comprueba la configuración con el [diagnóstico de agentes](../AGENT_DIAGNOSTICS.md) y elige un perfil para la tarea. Branchloom admite Codex CLI, Claude Code, Gemini CLI y Antigravity CLI (versión preliminar), además de comandos personalizados.
 4. **Elige dónde trabajará el agente.** Por defecto, usará la carpeta del proyecto. Si prefieres una copia de trabajo aislada, activa un [árbol de trabajo de Git](../WORKTREES.md) independiente antes de iniciar el agente. Revisa los [cambios](../DIFF_REVIEW.md) y los resultados de las pruebas antes de la integración.
 
 El instalador aún no está firmado. La aplicación instalada te pide confirmación antes de aplicar actualizaciones. Las versiones portátiles y las copias del código fuente se actualizan de forma manual. Las grabaciones muestran la versión del código fuente actual, que puede incluir cambios posteriores al instalador publicado.
 
-**Idiomas de la aplicación** · Alemán, inglés, francés, chino simplificado y ruso. Elige un idioma en los ajustes (**Settings** en inglés). El grado de traducción varía según la vista y algunos controles siguen en alemán. Los otros tres idiomas que aparecen al principio de esta página, incluido el español, solo están disponibles para el README.
+**Idiomas de la aplicación (código fuente actual, por delante del último instalador)** · Alemán, inglés, francés, chino simplificado y ruso. Elige un idioma en los ajustes (**Settings** en inglés). El grado de traducción varía según la vista y algunos controles siguen en alemán. Los otros tres idiomas que aparecen al principio de esta página, incluido el español, solo están disponibles para el README.
 
 ## Esboza una función antes de decidir si implementarla
 
@@ -38,11 +38,11 @@ Imagina que Atlas necesita un modo sin conexión. Dibuja lo que ocurre cuando al
 
 [Ver la imagen fija](../assets/atlas-whiteboard.png) · [Guía de la pizarra](../WHITEBOARD.md) · [Planificar flujos de trabajo](../WORKFLOW_PLANNING.md)
 
-## Coordina el trabajo en equipo
+## Coordina el trabajo en equipo (versión preliminar)
 
 Un agente puede preparar los datos del mapa mientras otro desarrolla la vista sin conexión. Acuerda con tu equipo qué debe entregar el primer agente y deja que el segundo pregunte por el formato de los datos. Después, revisa los resultados con el resto del equipo.
 
-- **Comparte un proyecto.** Desde la aplicación de escritorio estándar puedes unirte con un código de invitación a un proyecto ya alojado en un servidor o [poner en marcha un espacio de equipo local](../TEAM_LOCAL_PREVIEW.md). Cada miembro ve los proyectos a los que se le ha dado acceso.
+- **Comparte un proyecto.** Únete con un código de invitación a un proyecto alojado (código fuente actual, por delante del último instalador) o [pon en marcha un espacio de equipo local](../TEAM_LOCAL_PREVIEW.md) (el PC propietario debe permanecer en línea; validación física con dos dispositivos pendiente). Cada miembro ve los proyectos a los que se le ha dado acceso.
 - **Planifica en equipo.** Consulta quién está trabajando en el proyecto, comenta una tarjeta y envía una propuesta de cambio para que la apruebe el propietario o un administrador del proyecto. Los tableros, las conversaciones y los borradores compartidos quedan vinculados al proyecto.
 - **Elige el dispositivo de ejecución.** Cada miembro puede utilizar su propia copia de trabajo y su propia CLI. El permiso para iniciar un agente y el permiso para compartir sus resultados se conceden por separado.
 - **Comprueba el resultado.** Compara los archivos, las revisiones y, cuando esté disponible, la vista previa compartida. Que coincidan los campos de datos no basta para demostrar que la aplicación terminada funciona.
@@ -68,7 +68,7 @@ Vincula una nota de campo con el mapa sin conexión y con el commit de Git corre
 | Responder a un agente bloqueado | [Bandeja de decisiones](../DECISION_INBOX.md), preguntas vinculadas, [revisiones de tareas](../TASK_REVISIONS.md) y reanudación de sesiones cuando sea compatible. |
 | Revisar una interfaz | [Bocetos de interfaz](../CARD_WIREFRAME.md), [vista previa web local](../BROWSER.md), capturas de pantalla y una breve [reproducción del fallo](../BUG_REPLAY.md). |
 | Rastrear un cambio | [Actividad](../ACTIVITY.md), [registros de sesión](../SESSION_EVIDENCE.md) guardados, historial de Git y [cola de integración](../INTEGRATION_QUEUE.md). |
-| Consultar el proyecto desde el móvil | Una [aplicación complementaria para iPhone en versión preliminar](../MOBILE_IOS.md) que permite consultar la información autorizada del equipo. |
+| Consultar el proyecto desde el móvil | Una [aplicación complementaria para iPhone en versión preliminar](../MOBILE_IOS.md) de solo lectura (vista previa interna en TestFlight; no ejecuta agentes ni edita tarjetas) que permite consultar la información autorizada del equipo. |
 
 ## Dónde se guardan tus datos
 
@@ -89,6 +89,8 @@ npm run dev
 El comando de desarrollo inicia Vite en `127.0.0.1:5181` y abre Electron. Pulsa **Ctrl+C** para detenerlo. Para generar una versión de producción, ejecuta `npm run build` y después `npm start`. El [diagnóstico de agentes](../AGENT_DIAGNOSTICS.md) te ayuda a localizar las herramientas instaladas. El inicio de sesión y los créditos del proveedor se gestionan por separado.
 
 [Arquitectura](../ARCHITECTURE.md) · [Mapa del repositorio](../REPO_MAP.md) · [Cómo contribuir](../../CONTRIBUTING.md) · [Guía de versiones](../RELEASE.md)
+
+¿Sigues Branchloom o lo estás probando en Windows? Marca el repositorio con una estrella para seguir las versiones o abre una [issue](https://github.com/mschr703/branchloom/issues) con comentarios o informes de errores.
 
 ## Licencia
 

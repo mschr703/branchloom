@@ -2,7 +2,7 @@
   <img src="src/renderer/assets/branchloom-mark.svg" width="60" alt="">
 </p>
 <h1 align="center">Branchloom</h1>
-<p align="center"><strong>A Windows workspace for building software with your own coding agents.</strong></p>
+<p align="center"><strong>AI coding agent orchestration and collaborative project planning for Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Download for Windows</strong></a> &nbsp;·&nbsp;
   <a href="#your-first-task">Quick start</a> &nbsp;·&nbsp;
@@ -13,7 +13,7 @@
   <strong>English</strong> · <a href="docs/readme/de.md">Deutsch</a> · <a href="docs/readme/fr.md">Français</a> · <a href="docs/readme/zh-CN.md">简体中文</a> · <a href="docs/readme/ru.md">Русский</a> · <a href="docs/readme/es.md">Español</a> · <a href="docs/readme/pt-BR.md">Português (Brasil)</a> · <a href="docs/readme/ja.md">日本語</a>
 </p>
 
-Give each task a place for its plan, agent session, Git changes and review. Work solo in a local folder or invite a teammate to the same board. Planning works without an AI account.
+Plan together and build with your own coding agents — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, or custom commands. Give each task a place for its plan, visual whiteboard, agent session, isolated Git worktree and review. Work solo in a local folder or invite a teammate to the same board. Planning works without an AI account.
 
 ![Moving a trail task into Planning, switching to Table and finding the same task by name](docs/assets/atlas-tasks.gif)
 
@@ -23,12 +23,12 @@ Give each task a place for its plan, agent session, Git changes and review. Work
 
 1. **Open a project.** Get the `Branchloom-Setup-<version>.exe` installer from the [latest Windows release](https://github.com/mschr703/branchloom/releases/latest). Open a folder with your code. For isolated parallel work, choose a Git repository with an initial commit.
 2. **Try the board.** Select **New task**, type “Document how to run the tests” and press Enter. Switch to **Table** to give the same card a next step, date or priority.
-3. **Bring an agent.** Install and sign in to a CLI separately. In **Agents**, check your setup and pick a profile for this task. Branchloom supports Codex CLI, Claude Code, Gemini CLI and Antigravity CLI, plus custom commands.
+3. **Bring an agent.** Install and sign in to a CLI separately — Branchloom is not a model provider, so provider accounts, fees and limits stay with your chosen CLI. In **Agents**, check your setup with [agent diagnostics](docs/AGENT_DIAGNOSTICS.md) and pick a profile for this task. Branchloom supports Codex CLI, Claude Code, Gemini CLI and Antigravity CLI (preview), plus custom commands.
 4. **Choose where it works.** The default is your project folder. Enable a separate [Git worktree](docs/WORKTREES.md) before starting if you want an isolated checkout. Review the [changes](docs/DIFF_REVIEW.md) and test results before integrating them.
 
 The installer is currently unsigned. The installed app asks before applying updates. Portable builds and source checkouts require manual updates. The recordings show the current source, which can be ahead of the published installer.
 
-**App languages** · German, English, French, Simplified Chinese and Russian. Choose a language in Settings. Translation coverage varies by view, and some controls still appear in German. The extra languages in the row above are README translations.
+**App languages (current source, ahead of the latest installer)** · German, English, French, Simplified Chinese and Russian. Choose a language in Settings. Translation coverage varies by view, and some controls still appear in German. The extra languages in the row above are README translations.
 
 ## Sketch a feature before committing to it
 
@@ -38,11 +38,11 @@ Suppose Atlas needs an offline mode. Map out what happens when someone saves a t
 
 [Open the still image](docs/assets/atlas-whiteboard.png) · [Whiteboard guide](docs/WHITEBOARD.md) · [Planning workflows](docs/WORKFLOW_PLANNING.md)
 
-## Coordinate work across a team
+## Coordinate work across a team (preview)
 
 One agent can prepare map data while another builds the offline view. Agree on the handoff, let the second agent ask about the data format, then inspect the contributions together.
 
-- **Share a project.** Join an existing hosted project by invitation code in the standard desktop app, or [run a local team workspace](docs/TEAM_LOCAL_PREVIEW.md). Members see the projects they have been granted.
+- **Share a project.** Join an existing hosted project by invitation code (in the current source checkout, ahead of the latest installer), or [run a local team workspace](docs/TEAM_LOCAL_PREVIEW.md) (owner PC stays online; physical two-device network acceptance pending). Members see the projects they have been granted.
 - **Plan together.** See who is active, discuss a card and submit a proposed change for owner or project-admin approval. Shared boards, conversations and drafts stay with the project.
 - **Keep execution on the right device.** Each member can use their own checkout and CLI. Permission to start an agent and permission to share its output are separate.
 - **Check the result.** Compare files, revisions and a shared preview when available. Matching data fields alone cannot establish that the finished app works.
@@ -68,7 +68,7 @@ Link a field note to the offline map and to the relevant Git commit. Follow thos
 | Answer a blocked agent | The [decision inbox](docs/DECISION_INBOX.md), linked questions, [task revisions](docs/TASK_REVISIONS.md) and supported session resumes. |
 | Review an interface | [Wireframes](docs/CARD_WIREFRAME.md), the [local web preview](docs/BROWSER.md), screenshot evidence and a short [bug replay](docs/BUG_REPLAY.md). |
 | Trace a change | [Activity](docs/ACTIVITY.md), saved [session evidence](docs/SESSION_EVIDENCE.md), Git history and the [integration queue](docs/INTEGRATION_QUEUE.md). |
-| Check in from a phone | A separate [iPhone companion preview](docs/MOBILE_IOS.md) for permitted team information. |
+| Check in from a phone | A separate read-only [iPhone companion preview](docs/MOBILE_IOS.md) (internal TestFlight preview; cannot run agents or edit cards) for permitted team information. |
 
 ## Where your work goes
 
@@ -89,6 +89,8 @@ npm run dev
 The development command starts Vite on `127.0.0.1:5181` and opens Electron. Press **Ctrl+C** to stop. For a production build, run `npm run build` and then `npm start`. [Agent diagnostics](docs/AGENT_DIAGNOSTICS.md) help locate installed tools. Sign-in and provider credits are managed separately.
 
 [Architecture](docs/ARCHITECTURE.md) · [Repository map](docs/REPO_MAP.md) · [Contributing](CONTRIBUTING.md) · [Release guide](docs/RELEASE.md)
+
+Following Branchloom or trying it on Windows? Star the repository to keep track of releases, or open an [issue](https://github.com/mschr703/branchloom/issues) with workflow feedback and bug reports.
 
 ## License
 

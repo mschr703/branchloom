@@ -2,7 +2,7 @@
   <img src="../../src/renderer/assets/branchloom-mark.svg" width="60" alt="">
 </p>
 <h1 align="center">Branchloom</h1>
-<p align="center"><strong>Ein Windows-Arbeitsbereich für Softwareprojekte mit deinen eigenen Coding-Agenten.</strong></p>
+<p align="center"><strong>KI-Coding-Agenten-Orchestrierung und gemeinsame Projektplanung für Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Für Windows herunterladen</strong></a> &nbsp;·&nbsp;
   <a href="#start">Schnellstart</a> &nbsp;·&nbsp;
@@ -13,7 +13,7 @@
   <a href="../../README.md">English</a> · <strong>Deutsch</strong> · <a href="fr.md">Français</a> · <a href="zh-CN.md">简体中文</a> · <a href="ru.md">Русский</a> · <a href="es.md">Español</a> · <a href="pt-BR.md">Português (Brasil)</a> · <a href="ja.md">日本語</a>
 </p>
 
-Zu jeder Aufgabe gehören der Plan, die Agentensitzung, die Git-Änderungen und die Prüfung. Öffne einen lokalen Ordner oder lade jemanden zu deinem Board ein. Zum Planen brauchst du kein KI-Konto.
+Plant gemeinsam und baut mit euren eigenen Coding-Agenten – Codex CLI, Claude Code, Gemini CLI, Antigravity CLI oder eigenen Befehlen. Zu jeder Aufgabe gehören der Plan, das visuelle Whiteboard, die Agentensitzung, ein isolierter Git-Worktree und die Prüfung. Öffne einen lokalen Ordner oder lade jemanden zu deinem Board ein. Zum Planen brauchst du kein KI-Konto.
 
 ![Eine Wanderung in die Planung ziehen, zur Tabelle wechseln und die Aufgabe wiederfinden](../assets/atlas-tasks.gif)
 
@@ -24,12 +24,12 @@ Zu jeder Aufgabe gehören der Plan, die Agentensitzung, die Git-Änderungen und 
 
 1. **Projekt öffnen.** Lade `Branchloom-Setup-<version>.exe` aus dem [aktuellen Windows-Release](https://github.com/mschr703/branchloom/releases/latest) und öffne einen Ordner mit deinem Code. Für parallele Arbeit in getrennten Kopien brauchst du ein Git-Repository mit mindestens einem Commit.
 2. **Board ausprobieren.** Wähle **Neue Aufgabe**, schreibe „Den lokalen Testbefehl dokumentieren“ und drücke die Eingabetaste. Wechsle zur **Tabelle** und gib derselben Karte einen nächsten Schritt, ein Datum oder eine Priorität.
-3. **Agent einrichten.** Installiere ein Kommandozeilenprogramm und melde dich dort an. Prüfe unter **Agenten** die Einrichtung und wähle für deine Aufgabe ein Profil. Unterstützt werden Codex CLI, Claude Code, Gemini CLI, Antigravity CLI und eigene Befehle.
+3. **Agent einrichten.** Installiere ein Kommandozeilenprogramm und melde dich separat an – Branchloom ist kein Modellanbieter, sodass Konten, Kosten und Limits bei deiner gewählten CLI bleiben. Prüfe unter **Agenten** die Einrichtung über die [Agentendiagnose](../AGENT_DIAGNOSTICS.md) und wähle für deine Aufgabe ein Profil. Unterstützt werden Codex CLI, Claude Code, Gemini CLI, Antigravity CLI (Vorschau) und eigene Befehle.
 4. **Arbeitsort wählen.** Normalerweise arbeitet der Agent im Projektordner. Für eine getrennte Arbeitskopie aktivierst du vor dem Start einen [Git-Worktree](../WORKTREES.md). Sieh dir [Änderungen](../DIFF_REVIEW.md) und Testergebnisse vor der Übernahme an.
 
 Das Installationsprogramm ist derzeit unsigniert. Die installierte App fragt vor einem Update nach. Portable Ausgaben und Quellcode aktualisierst du selbst. Die Aufnahmen zeigen den aktuellen Quellstand, der dem Installer voraus sein kann.
 
-**App-Sprachen** · Deutsch, Englisch, Französisch, vereinfachtes Chinesisch und Russisch. Die Auswahl findest du in den Einstellungen. Einige Ansichten sind erst teilweise übersetzt und zeigen weiterhin deutsche Texte. Die zusätzlichen Sprachen oben gelten für die README.
+**App-Sprachen (aktueller Quellstand, dem letzten Installer voraus)** · Deutsch, Englisch, Französisch, vereinfachtes Chinesisch und Russisch. Die Auswahl findest du in den Einstellungen. Einige Ansichten sind erst teilweise übersetzt und zeigen weiterhin deutsche Texte. Die zusätzlichen Sprachen oben gelten für die README.
 
 ## Eine Idee skizzieren
 
@@ -39,11 +39,11 @@ Atlas soll auch ohne Netz funktionieren. Skizziere, was passiert, wenn jemand ei
 
 [Standbild](../assets/atlas-whiteboard.png) · [Whiteboard](../WHITEBOARD.md) · [Workflows planen](../WORKFLOW_PLANNING.md)
 
-## Gemeinsam arbeiten
+## Gemeinsam arbeiten (Vorschau)
 
 Ein Agent kann die Kartendaten vorbereiten, während ein zweiter die Offline-Ansicht entwickelt. Vereinbart eine Übergabe, lasst den zweiten Agenten nach dem Datenformat fragen und prüft beide Beiträge zusammen.
 
-- **Projekt teilen.** Mit einem Einladungscode kannst du einem gehosteten Projekt in der normalen Desktop-App beitreten. Alternativ kannst du [ein Team lokal betreiben](../TEAM_LOCAL_PREVIEW.md). Mitglieder sehen die ihnen freigegebenen Projekte.
+- **Projekt teilen.** Mit einem Einladungscode kannst du einem gehosteten Projekt beitreten (aktueller Quellstand, dem letzten Installer voraus). Alternativ kannst du [ein Team lokal betreiben](../TEAM_LOCAL_PREVIEW.md) (Owner-PC bleibt online; physische Zwei-Geräte-Abnahme steht noch aus). Mitglieder sehen die ihnen freigegebenen Projekte.
 - **Zusammen planen.** Sieh, wer gerade aktiv ist, besprecht eine Karte und schlagt eine Änderung zur Freigabe durch den Owner oder einen Projekt-Admin vor. Board, Gespräche und Entwürfe bleiben im Projekt.
 - **Eigene Geräte einsetzen.** Jedes Mitglied kann die eigene Arbeitskopie und CLI verwenden. Agenten zu starten und Ergebnisse zu teilen erfordert getrennte Rechte.
 - **Ergebnis prüfen.** Vergleicht Dateien, Revisionen und die gemeinsame Vorschau, sofern verfügbar. Übereinstimmende Datenfelder allein belegen noch keine funktionierende App.
@@ -70,7 +70,7 @@ Verknüpfe eine Notiz mit der Offline-Karte und dem passenden Git-Commit. Wird d
 | Rückfragen beantworten | [Entscheidungen](../DECISION_INBOX.md), verknüpfte Fragen, [Auftragsänderungen](../TASK_REVISIONS.md) und Fortsetzen unterstützter Sitzungen. |
 | Eine Oberfläche prüfen | [Wireframes](../CARD_WIREFRAME.md), [lokale Webvorschau](../BROWSER.md), Screenshots und [Fehlerwiedergabe](../BUG_REPLAY.md). |
 | Änderungen nachvollziehen | [Aktivität](../ACTIVITY.md), gespeicherte [Sitzungsbelege](../SESSION_EVIDENCE.md), Git-Verlauf und [Integrationswarteschlange](../INTEGRATION_QUEUE.md). |
-| Unterwegs nachsehen | Separate [iPhone-Vorschau](../MOBILE_IOS.md) für freigegebene Teaminformationen. |
+| Unterwegs nachsehen | Separate Nur-Lese-[iPhone-Vorschau](../MOBILE_IOS.md) (interne TestFlight-Vorschau; startet keine Agenten und bearbeitet keine Karten) für freigegebene Teaminformationen. |
 
 ## Speicherort und Zugriffe
 
@@ -92,6 +92,8 @@ npm run dev
 Der Entwicklungsbefehl startet Vite auf `127.0.0.1:5181` und öffnet Electron. Mit **Strg+C** beendest du ihn. Für einen Produktionsbuild nutze `npm run build` und anschließend `npm start`. Die [Agentendiagnose](../AGENT_DIAGNOSTICS.md) hilft bei der Programmsuche. Anmeldung und Guthaben verwaltest du beim Anbieter.
 
 [Architektur](../ARCHITECTURE.md) · [Übersicht](../REPO_MAP.md) · [Mitwirken](../../CONTRIBUTING.md) · [Releases](../RELEASE.md)
+
+Du nutzt Branchloom oder verfolgst die Entwicklung unter Windows? Ein Stern auf GitHub hilft dir, Releases im Blick zu behalten, und über [Issues](https://github.com/mschr703/branchloom/issues) freuen wir uns über sachliches Feedback und Fehlerberichte.
 
 ## Lizenz
 
