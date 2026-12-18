@@ -909,6 +909,8 @@ function installIpc(): void {
   const transfers = new TeamPlanTransfer(db, cloudAccounts, teamMemberDevice);
   bind('previewTeamTransfer', (input: Parameters<StudioAPI['previewTeamTransfer']>[0]) => transfers.preview(input));
   bind('confirmTeamTransfer', (input: Parameters<StudioAPI['confirmTeamTransfer']>[0]) => transfers.confirm(input));
+  bind('pendingTeamTransfers', () => transfers.pending());
+  bind('cancelTeamTransfer', (input: Parameters<StudioAPI['cancelTeamTransfer']>[0]) => transfers.cancel(input));
   bind('transferredProjects', () => transfers.backups());
   bind('projects', () => transfers.localProjects());
   bind('projectOrganization', () => db.projectOrganization());

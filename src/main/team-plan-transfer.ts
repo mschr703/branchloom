@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ImportTeamPlan, TransferConfirmation, TransferredProject, TransferPreview, TransferReceipt,
+import type { ImportTeamPlan, TransferCancellation, TransferConfirmation, TransferredProject, TransferPreview, TransferReceipt,
   TransferSource, TeamPlan } from '../shared/team-plan-transfer';
 import type { CloudAccountClient } from './cloud-account-client';
 import type { TeamMemberDevice } from './team-member-device';
@@ -12,8 +12,9 @@ const validId = (v: unknown) => typeof v === 'string' &&
 const fingerprint = (plan: TeamPlan) => createHash('sha256').update(JSON.stringify(plan)).digest('hex');
 const stale = (): never => { throw new Error('PLAN_CHANGED'); };
 type Pending = { requestId: string; workspaceId: string; memberId: string; digest: string; remoteId: string | null };
-type Proposal = { scope: TransferSource; digest: string; prior?: TransferReceipt; expires: number; git: string };
-type Remote = Pick<CloudAccountClient, 'teamProjectDirectory' | 'importPlan'>;
+type Proposal = { scope: TransferSource; digest: string; prior?: TransferReceipt; expires: number;
+  git: string; pendingId?: string; canConfirm: boolean };
+type Remote = Pick<CloudAccountClient, 'teamProjectDirectory' | 'importPlan' | 'cancelImport'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout'>;
 
 function source(input: TransferSource): TransferSource {
@@ -58,6 +59,11 @@ export class TeamPlanTransfer {
     CREATE TRIGGER IF NOT EXISTS prevent_double_host BEFORE INSERT ON team_projects
     WHEN EXISTS(SELECT 1 FROM project_team_transfers WHERE project_id=NEW.project_id)
     BEGIN SELECT RAISE(ABORT, 'PLAN_TRANSFER_PENDING'); END;`);
+  }
+
+  pending(): TransferSource[] {
+    return this.store.db.prepare(`SELECT project_id AS projectId, workspace_id AS workspaceId,
+      member_id AS expectedMemberId FROM project_team_transfers WHERE remote_id IS NULL`).all() as TransferSource[];
   }
 
   backups(): TransferredProject[] {
@@ -116,25 +122,53 @@ export class TeamPlanTransfer {
     for (const [key, p] of this.proposals) {
       if (p.expires <= Date.now() || p.scope.projectId === projectId) this.proposals.delete(key);
     }
-    if (!snapshot.blocked && (prior || used < directory.limit)) {
-      this.proposals.set(previewId, { scope, digest, prior, expires: Date.now() + 300000, git: JSON.stringify(git) });
+    const canCancel = !!previous && !prior;
+    // Do not change the digest under an outstanding id. The original POST may still be in flight.
+    const pendingChanges = canCancel && previous?.digest !== digest;
+    const canConfirm = !snapshot.blocked && !pendingChanges && (!!prior || used < directory.limit);
+    if (canConfirm || canCancel) {
+      this.proposals.set(previewId, { scope, digest, prior, expires: Date.now() + 300000, git: JSON.stringify(git),
+        pendingId: previous?.requestId, canConfirm });
     }
     return { ...scope, previewId, name: prior?.name ?? snapshot.plan.name, used, limit: directory.limit, git,
+      ...(canCancel ? { canCancel, pendingChanges } : {}),
       previouslyImported: !!prior, localChanged: !!prior && prior.digest !== digest,
       ...summarize(snapshot.plan), ...(snapshot.blocked ? { review: [] } : {}), excluded: snapshot.excluded, blocked: snapshot.blocked,
       ...(snapshot.blockedAt ? { blockedAt: snapshot.blockedAt } : {}) };
+  }
+
+  async cancel(input: TransferCancellation): Promise<void> {
+    const scope = source(input);
+    const { projectId } = scope;
+    const proposal = this.proposals.get(input.previewId);
+    if (!proposal?.pendingId || proposal.prior || input.confirmed !== true || proposal.expires <= Date.now() ||
+        this.sending.has(projectId) || JSON.stringify(scope) !== JSON.stringify(proposal.scope)) return stale();
+    this.proposals.delete(input.previewId);
+    this.sending.add(projectId);
+    try {
+      const row = this.existing(scope);
+      if (!row || row.requestId !== proposal.pendingId) return stale();
+      // A 404 alone cannot release the project. The server must first prevent
+      // any delayed POST for this exact id from consuming a slot.
+      await this.cloud.cancelImport(scope, { requestId: row.requestId, digest: row.digest });
+      const result = this.store.db.prepare(`DELETE FROM project_team_transfers WHERE project_id=? AND workspace_id=?
+        AND member_id=? AND request_id=? AND digest=? AND remote_id IS NULL`)
+        .run(projectId, scope.workspaceId, scope.expectedMemberId, row.requestId, row.digest);
+      if (result.changes !== 1) return stale();
+    } finally { this.sending.delete(projectId); }
   }
 
   async confirm(input: TransferConfirmation): Promise<TransferReceipt> {
     const scope = source(input);
     const { projectId, workspaceId, expectedMemberId } = scope;
     const proposal = this.proposals.get(input.previewId);
-    if (!proposal || input.confirmed !== true || proposal.expires <= Date.now() ||
+    if (!proposal?.canConfirm || input.confirmed !== true || proposal.expires <= Date.now() ||
         this.sending.has(projectId) || JSON.stringify(scope) !== JSON.stringify(proposal.scope)) return stale();
     this.proposals.delete(input.previewId);
     this.sending.add(projectId);
     try {
       const previous = this.existing(scope);
+      if (proposal.pendingId !== previous?.requestId) return stale();
       const project = this.store.project(projectId);
       const [directory, git] = await Promise.all([this.directory(scope), this.observeGit(project.path)]);
       if (proposal.git !== JSON.stringify(git)) return stale();
@@ -151,7 +185,7 @@ export class TeamPlanTransfer {
         const payload = { requestId, digest, plan };
         if (Buffer.byteLength(JSON.stringify(payload)) > 2 * 1024 * 1024) throw Error('PLAN_INVALID');
         this.store.db.prepare(`INSERT INTO project_team_transfers(project_id,workspace_id,member_id,request_id,digest)
-          VALUES(?,?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET digest=excluded.digest`)
+          VALUES(?,?,?,?,?) ON CONFLICT(project_id) DO NOTHING`)
           .run(projectId, workspaceId, expectedMemberId, requestId, digest);
         return payload;
       }).immediate();

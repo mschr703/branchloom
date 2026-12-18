@@ -472,6 +472,8 @@ export interface StudioAPI {
   createDevAccountSeed(input: { cardId: string; targetId: string; checkId: string }): Promise<import('./dev-account').DevAccountSeedAttempt>;
   previewTeamTransfer(input: import('./team-plan-transfer').TransferSource): Promise<import('./team-plan-transfer').TransferPreview>;
   confirmTeamTransfer(input: import('./team-plan-transfer').TransferConfirmation): Promise<import('./team-plan-transfer').TransferReceipt>;
+  pendingTeamTransfers(): Promise<import('./team-plan-transfer').TransferSource[]>;
+  cancelTeamTransfer(input: import('./team-plan-transfer').TransferCancellation): Promise<void>;
   transferredProjects(): Promise<import('./team-plan-transfer').TransferredProject[]>;
   projects(): Promise<Project[]>;
   projectOrganization(): Promise<ProjectOrganization>;

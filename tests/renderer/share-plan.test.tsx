@@ -23,25 +23,27 @@ const de = accountText('de');
 function setup(changes: Partial<TransferPreview> = {}) {
   const api = {
     previewTeamTransfer: vi.fn().mockResolvedValue({ ...preview, ...changes }),
+    cancelTeamTransfer: vi.fn().mockResolvedValue(undefined),
     confirmTeamTransfer: vi.fn().mockResolvedValue(receipt),
   };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', api);
   const host = document.createElement('div'), root = createRoot(host);
   document.body.append(host);
-  const busy = vi.fn(), onOpen = vi.fn();
+  const busy = vi.fn(), onOpen = vi.fn(), onStopped = vi.fn();
   const render = (identity = source, lang: LanguagePreference = 'de') => act(async () => {
     root.render(<UiLanguageContext.Provider value={lang}>
       <SharePlan team={{ workspaceId: identity.workspaceId, memberId: identity.expectedMemberId, role: 'owner',
         workspaceName: 'North Studio', source: 'personal', displayName: 'Alex', projects: [] }}
-        project={{ id: identity.projectId, name: preview.name }} busy={busy} onOpen={onOpen} />
+        project={{ id: identity.projectId, name: preview.name, path: '/drafts/release' }}
+        busy={busy} onOpen={onOpen} onStopped={onStopped} />
     </UiLanguageContext.Provider>);
   });
   const button = () => host.querySelector<HTMLButtonElement>('.primary-button')!;
   const click = (element: HTMLElement) => act(async () => { element.click(); });
   const alert = () => host.querySelector('[role="alert"]')?.textContent;
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  return { api, host, render, busy, onOpen, button, click, alert };
+  return { api, host, render, busy, onOpen, onStopped, button, click, alert };
 }
 
 it.each(LANGUAGE_OPTIONS)('reviews the local plan, omissions and Git status before sharing in $value', async ({ value }) => {
@@ -80,6 +82,18 @@ it('confirms only the reviewed identity and preview once, then opens the returne
   expect(onOpen).toHaveBeenCalledExactlyOnceWith({ workspaceId: source.workspaceId, workspaceName: 'North Studio',
     projectId: receipt.id, projectName: receipt.name, expectedMemberId: source.expectedMemberId }, false);
   expect(busy.mock.calls).toEqual([[true], [false]]);
+});
+
+it.each([true,false])('can stop a pending transfer at capacity without resending the plan, edited=%s', async edited => {
+  const { host, api, onStopped, render, button, click } = setup({ canCancel: true, pendingChanges: edited, used: 3 });
+  await render();
+  expect(host.textContent).toContain(edited ? de('edited') : de('notConfirmed'));
+  expect(host.textContent).toContain('/drafts/release');
+  expect(button().disabled).toBe(true);
+  await click(host.querySelector<HTMLButtonElement>('.secondary-button')!);
+  expect(api.cancelTeamTransfer).toHaveBeenCalledExactlyOnceWith({ ...source, previewId: preview.previewId, confirmed: true });
+  expect(onStopped).toHaveBeenCalledOnce();
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
 });
 
 it('keeps new transfers disabled when there is no project slot left', async () => {

@@ -33,6 +33,7 @@ const workspace = { workspaceName: 'Updated West', projects: [{ id: 'editor', na
 function setup(target: Props['target'] = { page: 'teams' }, initial: PersonalAccount | null = signedIn,
   language: LanguagePreference = 'de') {
   const api = {
+    pendingTeamTransfers: vi.fn().mockResolvedValue([]),
     localTeamDirectory: vi.fn().mockResolvedValue([]), transferredProjects: vi.fn().mockResolvedValue([]),
     cloudAccountOrigin: vi.fn().mockResolvedValue('https://account.example'), personalAccountSupported: vi.fn().mockResolvedValue(true),
     personalAccount: vi.fn().mockResolvedValue(signedIn), inspectAccountInvitation: vi.fn().mockResolvedValue(invite),
@@ -163,6 +164,18 @@ it('registers a personal profile without a team code only after checking passwor
   });
   expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
   expect(host.textContent).toContain('@alex_1');
+});
+
+it('distinguishes the local folder and restricts an interrupted transfer to its original owner', async () => {
+  const extra = { ...mine, workspaceId: 'ws-south', workspaceName: 'South Studio', memberId: 'new-id' };
+  const { host, api, render } = setup({ page: 'share', projectId: local.id }, { ...signedIn, teams: [mine, extra] });
+  api.pendingTeamTransfers.mockResolvedValue([{ projectId: local.id, workspaceId: mine.workspaceId, expectedMemberId: mine.memberId }]);
+  await render();
+  expect(host.textContent).toContain(local.path);
+  expect(host.textContent).toContain(t('pending'));
+  expect(host.textContent).toContain(mine.workspaceName);
+  expect(host.textContent).not.toContain(extra.workspaceName);
+  expect(host.textContent).not.toContain(t('localTeam'));
 });
 
 it('returns from sign-in to the pending role preview without joining or showing the invite code', async () => {

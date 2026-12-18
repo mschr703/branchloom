@@ -35,6 +35,7 @@ function fixture() {
   const replies: TransferReceipt[] = [];
   let drop = false;
   const cloud = {
+    cancelImport: vi.fn(async (_scope: unknown, _value: { requestId: string; digest: string }) => {}),
     teamProjectDirectory: vi.fn(async () => directory),
     importPlan: vi.fn(async (_scope: unknown, data: ImportTeamPlan | Omit<ImportTeamPlan, 'plan'>) => {
       if (!('plan' in data)) {
@@ -152,6 +153,93 @@ it.each([false,true])('resumes a lost response after restart without a second up
   expect(f.replies).toHaveLength(1);
   expect(reopened.localProjects()).toHaveLength(0);
   expect(reopened.backups()).toHaveLength(1);
+});
+
+it('retains the original id after a successful POST and an intervening local session change', async () => {
+  const f = fixture();
+  const origin = 'https://accounts.example.test';
+  const user = { workspaceId: f.scope.workspaceId, memberId: f.scope.expectedMemberId, role: 'owner',
+    credential: randomUUID(), coordinatorUrl: origin + '/cloud' };
+  const lookup = vi.fn(async () => ({ ...user }));
+  const client = new CloudAccountClient({ get: lookup } as unknown as TeamConnectionStore, origin,
+    async (_url, init) => {
+      const data = JSON.parse(String(init?.body)) as ImportTeamPlan;
+      const receipt = await f.cloud.importPlan(f.scope, data);
+      user.credential = randomUUID();
+      return Response.json(receipt, { status: 201 });
+    });
+  const manager = new TeamPlanTransfer(f.store, { ...f.cloud, importPlan: client.importPlan.bind(client) }, f.checkout, f.git);
+  const review = await manager.preview(f.scope);
+  await expect(manager.confirm({ ...f.scope, previewId: review.previewId, confirmed: true })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  const sent = f.cloud.importPlan.mock.calls[0]![1];
+  expect(manager.pending()).toEqual([f.scope]);
+  const reopened = f.restart();
+  const previous = await reopened.preview(f.scope);
+  expect(previous.previouslyImported).toBe(true);
+  expect(previous.canCancel).toBeFalsy();
+  await expect(reopened.cancel({ ...f.scope, previewId: previous.previewId, confirmed: true })).rejects.toThrow('PLAN_CHANGED');
+  await reopened.confirm({ ...f.scope, previewId: previous.previewId, confirmed: true });
+  expect(f.cloud.importPlan.mock.calls[1]![1]).toEqual({ requestId: sent.requestId, digest: sent.digest });
+  expect(f.replies).toHaveLength(1);
+  expect(reopened.pending()).toEqual([]);
+});
+
+it.each(['full', 'edited', 'unchanged'])('releases a %s interrupted transfer only after verified cancellation', async mode => {
+  const f = fixture();
+  const initial = await f.manager.preview(f.scope);
+  f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(f.manager.confirm({ ...f.scope, previewId: initial.previewId, confirmed: true })).rejects.toThrow();
+  const pending = f.cloud.importPlan.mock.calls[0]![1];
+  if (mode === 'edited') f.create('A newer local version');
+  if (mode === 'full') f.directory.limit = 1;
+  const manager = f.restart();
+  const secondTeam = { ...f.scope, workspaceId: randomUUID(), expectedMemberId: randomUUID() };
+  const review = await manager.preview(f.scope);
+  expect(review).toMatchObject({ canCancel: true, pendingChanges: mode === 'edited' });
+  const cancel = { ...f.scope, previewId: review.previewId, confirmed: true as const };
+  await expect(manager.cancel({ ...cancel, ...secondTeam })).rejects.toThrow('PLAN_CHANGED');
+  if (mode !== 'unchanged') await expect(manager.confirm(cancel)).rejects.toThrow('PLAN_CHANGED');
+  expect(f.cloud.cancelImport).not.toHaveBeenCalled();
+  f.cloud.cancelImport.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(manager.cancel(cancel)).rejects.toThrow('CLOUD_UNAVAILABLE');
+  expect(manager.pending()).toEqual([f.scope]);
+  await expect(manager.preview(secondTeam)).rejects.toThrow('PLAN_PENDING');
+  const updated = await manager.preview(f.scope);
+  await manager.cancel({ ...cancel, previewId: updated.previewId });
+  expect(f.cloud.cancelImport).toHaveBeenLastCalledWith(f.scope, { requestId: pending.requestId, digest: pending.digest });
+  expect(manager.pending()).toEqual([]);
+  expect(manager.localProjects()).toHaveLength(1);
+  expect(manager.backups()).toEqual([]);
+  expect(f.cloud.importPlan.mock.calls.filter(([,body]) => 'plan' in body)).toHaveLength(1);
+  f.directory.workspaceId = secondTeam.workspaceId;
+  f.directory.memberId = secondTeam.expectedMemberId;
+  f.directory.limit = 3;
+  const next = await manager.preview(secondTeam);
+  await manager.confirm({ ...secondTeam, previewId: next.previewId, confirmed: true });
+  expect(f.cloud.importPlan.mock.calls.at(-1)![1].requestId).not.toBe(pending.requestId);
+});
+
+it('cancels just the previous id and digest and requires an exact authenticated acknowledgement', async () => {
+  const f = fixture();
+  const origin = 'https://accounts.example.test';
+  const connection = { workspaceId: f.scope.workspaceId, memberId: f.scope.expectedMemberId,
+    credential: randomUUID(), role:'owner', coordinatorUrl:origin + '/cloud' };
+  const input = { requestId: randomUUID(), digest: 'c'.repeat(64) };
+  const ack = { ...input, cancelled: true };
+  const clientFetch = vi.fn(async (url: string, opts: RequestInit) => {
+    expect(url).toBe(origin + '/cloud/projects/import');
+    expect(new Headers(opts.headers).get('X-Branchloom-Workspace')).toBe(f.scope.workspaceId);
+    expect(JSON.parse(String(opts.body))).toEqual({ ...input, cancel: true });
+    return Response.json(ack);
+  });
+  const client = new CloudAccountClient({ get: async () => connection } as unknown as TeamConnectionStore, origin,
+    clientFetch as unknown as typeof fetch);
+  for (const bad of [{ ...ack, requestId: randomUUID() }, { ...ack, cancelled: false }, { ...ack, digest: 'x' }, { ...ack, id: 'a' }]) {
+    clientFetch.mockResolvedValueOnce(Response.json(bad));
+    await expect(client.cancelImport(f.scope, input)).rejects.toThrow('CLOUD_UNAVAILABLE');
+  }
+  await client.cancelImport(f.scope, input);
+  expect(clientFetch).toHaveBeenCalledTimes(5);
 });
 
 it('observes uncommitted changes and local upstream evidence without exposing the remote', async () => {

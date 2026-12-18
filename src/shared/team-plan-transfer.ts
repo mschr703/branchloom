@@ -47,6 +47,8 @@ export interface TransferPreview extends TransferSource {
   used: number;
   git: TransferGit;
   previouslyImported: boolean;
+  canCancel?: boolean;
+  pendingChanges?: boolean;
   localChanged: boolean;
   columns: number;
   cards: number;
@@ -64,8 +66,9 @@ export interface TransferPreview extends TransferSource {
   blockedAt?: { area: string; index: number };
   review: { title: string; detail: string }[];
 }
-export interface TransferConfirmation extends TransferSource {
-  previewId: string; confirmed: true; retainLocalChanges?: boolean;
+export interface TransferCancellation extends TransferSource { previewId: string; confirmed: true }
+export interface TransferConfirmation extends TransferCancellation {
+  retainLocalChanges?: boolean;
 }
 export interface TransferReceipt { id: string; name: string; digest: string }
 export interface TransferredProject extends TransferSource {

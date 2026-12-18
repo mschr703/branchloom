@@ -56,8 +56,8 @@ function Summary({ data }: { data: TransferPreview }) {
   </>;
 }
 
-export function SharePlan({ team, project, busy, onOpen }: {
-  team: AccountTeam; project: { id: string; name: string };
+export function SharePlan({ team, project, busy, onOpen, onStopped }: {
+  team: AccountTeam; project: { id: string; name: string; path?: string }; onStopped?: () => void;
   busy: (working: boolean) => void; onOpen: (project: SharedProjectTarget, manage: boolean) => void;
 }) {
   const language = useUiLanguage();
@@ -82,8 +82,19 @@ export function SharePlan({ team, project, busy, onOpen }: {
     }).catch(e => { if (live) fail(e); });
     return () => { live = false; };
   }, [projectId, workspaceId, expectedMemberId, attempt]);
+  async function stop() {
+    if (!data?.canCancel || data.previouslyImported || pending.current || !onStopped) return;
+    pending.current = true;
+    busy(true);
+    try {
+      await window.studio.cancelTeamTransfer({ projectId, workspaceId, expectedMemberId,
+        previewId: data.previewId, confirmed: true });
+      onStopped();
+    } catch (e) { fail(e); }
+    finally { pending.current = false; busy(false); }
+  }
   async function confirm() {
-    if (!data || pending.current || data.blocked || (data.localChanged && !retain)) return;
+    if (!data || pending.current || data.pendingChanges || data.blocked || (data.localChanged && !retain)) return;
     pending.current = true;
     busy(true);
     try {
@@ -102,6 +113,11 @@ export function SharePlan({ team, project, busy, onOpen }: {
   const full = !data.previouslyImported && data.used >= data.limit;
   return <div className="transfer-plan">
     <div className="account-line"><strong>{data.name || project.name}</strong><ArrowRight size={16} /><bdi>{team.label ?? team.workspaceName} · Cloud</bdi></div>
+    {project.path && <small className="account-path"><bdi>{project.path}</bdi></small>}
+    {data.canCancel && !data.previouslyImported && onStopped && <div className="account-line">
+      <span>{data.pendingChanges ? t('edited') : t('notConfirmed')}</span>
+      <button type="button" className="secondary-button" onClick={() => void stop()}>{t('stopTransfer')}</button>
+    </div>}
     <div className="transfer-stat">{t('slots')}<b>{data.used} / {data.limit}</b></div>
     {full && <p role="alert">{t('full')}</p>}
     {data.previouslyImported ? <>
@@ -114,7 +130,7 @@ export function SharePlan({ team, project, busy, onOpen }: {
       <div className="transfer-blocks"><Summary data={data} /></div>
       <p>{t('afterTransfer')}</p>
     </>}
-    <button type="button" className="primary-button" disabled={data.blocked || full || (data.localChanged && !retain)}
+    <button type="button" className="primary-button" disabled={data.blocked || data.pendingChanges || full || (data.localChanged && !retain)}
       onClick={() => void confirm()}>{data.previouslyImported ? t('open') : t('confirmTransfer')}</button>
   </div>;
 }

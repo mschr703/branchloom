@@ -1,44 +1,71 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Download } from 'lucide-react';
 import type { TransferredProject } from '../../shared/team-plan-transfer';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { teamAccessText } from './team-access-language';
+import { backupText } from './local-backup-language';
+import { LocalBackupReader, type BackupArea } from './LocalBackupReader';
+import './local-plan-backups.css';
 
 /** Local-only. The backup is deliberately outside the team directory and the active project picker. */
 export function LocalPlanBackups() {
   const language = useUiLanguage();
   const t = accountText(language);
   const a = teamAccessText[language];
+  const b = backupText(language);
+  const id = useId();
+  const [selected, setSelected] = useState<{ projectId: string; area: BackupArea }>();
   const [rows, setRows] = useState<TransferredProject[]>([]);
+  const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState('');
   useEffect(() => {
     let live = true;
+    setError(false);
     void window.studio.transferredProjects?.().then(result => { if (live) setRows(result); })
       .catch(() => { if (live) setError(true); });
     return () => { live = false; };
-  }, []);
-  if (!rows.length) return error ? <p role="alert">{t('backup')} · {a.retry}</p> : null;
+  }, [attempt]);
+  if (!rows.length) return error ? <div className="account-line">
+    <p role="alert">{t('backup')} · {b('failed')}</p>
+    <button className="text-button" type="button" onClick={() => setAttempt(n => n + 1)}>{a.retry}</button>
+  </div> : null;
   async function save(id: string) {
     if (saving) return;
-    setSaving(true); setError(false); setSaved(false);
-    try { setSaved(!!await window.studio.exportProjectPackage(id)); }
+    setSaving(true); setError(false); setSaved('');
+    try { if (await window.studio.exportProjectPackage(id)) setSaved(id); }
     catch { setError(true); }
     finally { setSaving(false); }
   }
-  return <details className="account-backups">
+  return <details className="account-backups" onToggle={event => {
+    if (event.target === event.currentTarget && !event.currentTarget.open) setSelected(undefined);
+  }}>
     <summary>{t('backup')} · {rows.length}</summary>
-    {rows.map(row => <div key={row.projectId} className="account-line">
-      <div className="account-primary"><strong>{row.name}</strong>
-        <small>{new Date(row.transferredAt).toLocaleString(languageLocale(language))} · <bdi>{row.path}</bdi></small></div>
-      <button type="button" disabled={saving} className="text-button" onClick={() => void save(row.projectId)}>
-        <Download size={15} />{t('export')}</button>
-    </div>)}
-    <p>{t('unencrypted')}</p>
+    <p className="backup-scope" id={id}>{b('package')}</p>
+    {rows.map(({ projectId, name, path, transferredAt }) => {
+      const active = selected?.projectId === projectId ? selected.area : null;
+      const panel = id + '-' + projectId;
+      return <section className="backup-project" aria-label={name} key={projectId}>
+        <strong><bdi>{name}</bdi></strong>
+        <small>{new Date(transferredAt).toLocaleString(languageLocale(language))} · <bdi>{path}</bdi></small>
+        <div className="backup-actions">
+          {(['ideas', 'whiteboard'] as const).map(area => <button key={area} type="button" className="text-button"
+            aria-expanded={active === area} aria-controls={panel}
+            onClick={() => setSelected(active === area ? undefined : { projectId, area })}>
+            {area === 'ideas' ? t('ideas') : b('whiteboard')}
+          </button>)}
+          <button type="button" disabled={saving} className="text-button" aria-describedby={id} onClick={() => void save(projectId)}>
+            <Download size={15} aria-hidden />{t('export')}</button>
+        </div>
+        {saved === projectId && <p role="status">{t('saved')}</p>}
+        <div id={panel} hidden={!active}>
+          {active && <LocalBackupReader key={active} projectId={projectId} area={active} />}
+        </div>
+      </section>;
+    })}
     {error && <p role="alert">{t('export')} · {a.retry}</p>}
-    {saved && <p role="status">{t('saved')}</p>}
   </details>;
 }

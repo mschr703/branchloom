@@ -262,6 +262,8 @@ const studio: StudioAPI = {
   },
   previewTeamTransfer: input => invoke('previewTeamTransfer', input),
   confirmTeamTransfer: input => invoke('confirmTeamTransfer', input),
+  pendingTeamTransfers: () => invoke('pendingTeamTransfers'),
+  cancelTeamTransfer: input => invoke('cancelTeamTransfer', input),
   transferredProjects: () => invoke('transferredProjects'),
   projects: () => invoke('projects'),
   projectOrganization: () => invoke('projectOrganization'),

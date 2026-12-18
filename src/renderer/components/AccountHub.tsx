@@ -58,6 +58,19 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const project = projects.find(p => p.id === projectId);
   const available = projects.filter(p => !local.some(team => team.projects.some(localProject => localProject.id === p.id)));
   const [attempt, setAttempt] = useState(0);
+  const [pending, setPending] = useState<Awaited<ReturnType<StudioAPI['pendingTeamTransfers']>>>([]);
+  useEffect(() => {
+    if (page !== 'share') return;
+    let live = true;
+    void window.studio.pendingTeamTransfers?.().then(rows => { if (live) setPending(rows); })
+      .catch(() => { if (live) setError(a.offline); });
+    return () => { live = false; };
+  }, [page, a.offline]);
+  const matches = (id: string, team: AccountTeam) => {
+    const row = pending.find(p => p.projectId === id);
+    return !row || (row.workspaceId === team.workspaceId && row.expectedMemberId === team.memberId);
+  };
+  const waiting = pending.some(p => p.projectId === projectId);
   const go = useCallback((next: Page) => {
     setError(''); setNotice('');
     setPage(next);
@@ -262,30 +275,37 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     if (page === 'localTeam' && project) return <TeamWorkspaceSettings projectId={project.id} projectName={project.name}
       mode="start" createOnly onBusyChange={setBusy} onConnectionChange={linked} />;
     if (page === 'confirmLocal' && selected && project) return <div className="account-form">
-      <strong>{project.name} → {selected.label ?? selected.workspaceName}</strong><p>{a.attachHelp}</p><p>{t('awake')}</p>
+      <strong>{project.name} → {selected.label ?? selected.workspaceName}</strong>
+      <small className="account-path"><bdi>{project.path}</bdi></small><p>{a.attachHelp}</p><p>{t('awake')}</p>
       <button className="primary-button" type="button" onClick={() => void run(async () => {
         await window.studio.addProjectToTeamWorkspace({ projectId: project.id, workspaceId: selected.workspaceId });
         linked(selected.workspaceId);
       })}>{a.confirmAdd}</button>
     </div>;
     if (page === 'transfer' && selected && project) return <SharePlan team={selected} project={project}
+      onStopped={() => { setSelected(null); setPending(rows => rows.filter(p => p.projectId !== project.id));
+        go('share'); setNotice(t('stopped')); }}
       busy={setBusy} onOpen={target => onTransferred ? onTransferred(target) : onOpen(target, false)} />;
     if (page === 'share') return !project ? <div className="account-form">
       <h3>{t('choose')}{selected ? ' · ' + (selected.label ?? selected.workspaceName) : ''}</h3>
       {available.map(p => <button key={p.id} type="button" className="account-project"
-        onClick={() => { setProjectId(p.id); if (selected) choose(selected); }}>
-        <Folder size={17} />{p.name}<ChevronRight size={16} /></button>)}
+        onClick={() => { setProjectId(p.id); if (selected && matches(p.id, selected)) choose(selected); else setSelected(null); }}>
+        <Folder size={17} /><span className="account-primary"><strong>{p.name}</strong>
+          <small className="account-path"><bdi>{p.path}</bdi></small>
+          {pending.some(row => row.projectId === p.id) && <small>{t('checkRequest')}</small>}
+        </span><ChevronRight size={16} /></button>)}
       <button className="text-button" type="button" onClick={() => onCreateLocal({ page: 'share', preferredTeamId: selected?.workspaceId })}><Plus size={16} />{a.addProject}</button>
     </div> : <div className="account-form">
-      <h3>{project.name}</h3><p>{connectingDevice ? t('awake') : t('privacy')}</p>
-      {[...owners].sort((a,b) => Number(b.workspaceId === target.preferredTeamId) - Number(a.workspaceId === target.preferredTeamId))
+      <h3>{project.name}</h3><small className="account-path"><bdi>{project.path}</bdi></small>
+      <p>{waiting ? t('pending') : connectingDevice ? t('awake') : t('privacy')}</p>
+      {owners.filter(team => matches(project.id, team)).sort((a,b) => Number(b.workspaceId === target.preferredTeamId) - Number(a.workspaceId === target.preferredTeamId))
         .map(team => <button className="account-project" type="button" key={team.workspaceId} data-workspace-id={team.workspaceId} onClick={() => choose(team)}>
         {team.source === 'local' ? <Laptop size={18} /> : <Cloud size={18} />}
         <span className="account-primary"><strong>{team.label ?? team.workspaceName}</strong>
           <small>{team.source === 'local' ? t('onDevice') : 'Cloud'} · {t('owner')}</small></span><ChevronRight size={16} /></button>)}
       {!person && !connectingDevice && !owners.some(team => team.source === 'cloud') &&
         <button type="button" className="secondary-button" onClick={() => go('login')}><Cloud size={16} />{t('login')}</button>}
-      <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>
+      {!waiting && <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>}
     </div>;
     return <AccountDirectory personal={personal} teams={teams} go={go} open={open}
       add={team => { setSelected(team); setProjectId(''); go('share'); }}

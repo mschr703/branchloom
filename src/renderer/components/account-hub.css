@@ -43,6 +43,7 @@
 }
 .account-team .account-project { padding-left: 32px; }
 .account-project svg { color: var(--muted); }
+.account-hub .account-path { color: var(--muted); overflow-wrap: anywhere; min-width: 0; font-size: 12.5px; }
 .account-project svg:last-child { margin-left: auto; }
 .account-hub .account-project:hover { background: var(--surface-3); }
 .account-team-tools { gap: 2px 6px; }

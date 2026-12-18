@@ -222,7 +222,14 @@ export class CloudAccountClient {
     const response = await this.call(route, body, initial.credential, workspaceId);
     // The full membership list and access matrix can exceed an ordinary account response.
     const value: unknown = await cloudJson(response, route === 'projects' && body === null ? 1024 * 1024 : undefined);
-    if ((await owner()).credential !== initial.credential) throw new Error('CLOUD_CONFLICT');
+    try {
+      if ((await owner()).credential !== initial.credential) throw new Error('CLOUD_CONFLICT');
+    } catch (error) {
+      // A completed import may have committed even if the local session expired
+      // while awaiting its reply. Keep the original request id for reconciliation.
+      if (route === 'projects/import') throw new Error('CLOUD_UNAVAILABLE');
+      throw error;
+    }
     return validate(value, initial);
   }
 
@@ -236,6 +243,15 @@ export class CloudAccountClient {
       if (!isRecord(value) || !isId(value.id) || !isName(value.name) || value.digest !== data.digest ||
           ('plan' in data && value.name !== data.plan.name)) throw new Error('CLOUD_UNAVAILABLE');
       return { id: value.id, name: value.name, digest: data.digest };
+    });
+  }
+
+  async cancelImport(scope: CloudUpdateScope, data: Omit<ImportTeamPlan, 'plan'>): Promise<void> {
+    const { requestId, digest } = data;
+    if (!isId(requestId) || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('CLOUD_INVALID');
+    return this.projectRequest(scope, 'projects/import', { requestId, digest, cancel: true }, value => {
+      if (!isRecord(value) || value.cancelled !== true || value.requestId !== requestId || value.digest !== digest ||
+          Object.keys(value).length !== 3) throw new Error('CLOUD_UNAVAILABLE');
     });
   }
 
