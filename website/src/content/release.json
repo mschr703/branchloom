@@ -1,0 +1,17 @@
+{
+  "tag": "v0.1.25",
+  "version": "0.1.25",
+  "publishedAt": "2026-12-17",
+  "installerName": "Branchloom-Setup-0.1.25.exe",
+  "installerUrl": "https://github.com/mschr703/branchloom/releases/download/v0.1.25/Branchloom-Setup-0.1.25.exe",
+  "installerSizeBytes": 140716118,
+  "installerSizeLabel": "134.2 MiB (140,716,118 bytes)",
+  "installerSha256": "ad9a13cca4347b51a8dad78a660ccfab5ebe00ce853cda149e96969af1c4e88f",
+  "latestReleaseUrl": "https://github.com/mschr703/branchloom/releases/latest",
+  "releaseNotesUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.25",
+  "signingState": "unsigned",
+  "signingStatus": "Unsigned community NSIS installer",
+  "sourceAuditCommit": "a7d8c37",
+  "sourceAheadBaselineTag": "v0.1.25",
+  "verifiedAt": "2026-12-18"
+}

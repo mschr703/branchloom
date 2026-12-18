@@ -1,0 +1,20 @@
+# Third-Party Notices (`website/`)
+
+This standalone marketing website bundles only self-hosted fonts from one runtime npm package and uses one local development-only design audit tool. No third-party tracking scripts, analytics SDKs, or external CDN fonts are loaded at runtime.
+
+## Runtime / Distributed Assets
+
+### IBM Plex Sans (`@fontsource-variable/ibm-plex-sans`)
+- **Copyright:** Copyright 2019 IBM Corp. All rights reserved.
+- **License:** SIL Open Font License, Version 1.1 (`OFL-1.1`)
+- **Upstream:** https://github.com/IBM/plex and https://fontsource.org/fonts/ibm-plex-sans
+- **Distribution note:** The static website build (`scripts/build.mjs`) copies the variable WOFF2 files (`ibm-plex-sans-latin-wght-normal.woff2`, `ibm-plex-sans-latin-ext-wght-normal.woff2`) together with the complete SIL Open Font License 1.1 text to `dist/assets/fonts/OFL-1.1.txt`.
+
+### Branchloom Original Assets
+- `src/assets/branchloom-mark.svg`, `src/assets/favicon.ico`, `src/assets/og-image.png`, and `src/assets/media/atlas-*` are original Branchloom project assets and desktop captures from this repository.
+
+## Development-Only Tooling (Not Bundled in `dist/`)
+
+### `impeccable`
+- **License:** Apache License 2.0 (`Apache-2.0`)
+- **Role:** Local `devDependency` used exclusively for design-quality checks (`npm run check:impeccable`); never shipped in `website/dist/`.
