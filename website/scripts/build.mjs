@@ -279,12 +279,12 @@ Sitemap: ${siteUrl}/sitemap.xml
 `;
 }
 
-function buildSitemapXml({ siteUrl, routes, lastmod }) {
+function buildSitemapXml({ siteUrl, routes }) {
+  // An installer check date is not a page modification date.
   const entries = routes
     .map(
       (route) => `  <url>
     <loc>${siteUrl}${route}</loc>
-    <lastmod>${lastmod}</lastmod>
   </url>`,
     )
     .join('\n');
@@ -303,6 +303,7 @@ function copyStaticAssets(outDir, searchIndexes = {}) {
 
   // Copy stable static media, icons, og-image
   cpSync(join(websiteRoot, 'src', 'assets'), assetsOut, { recursive: true });
+  cpSync(join(assetsOut, 'favicon.ico'), join(outDir, 'favicon.ico'));
 
   const manifest = new Map();
 
@@ -673,7 +674,6 @@ function main() {
       buildSitemapXml({
         siteUrl,
         routes: registryRoutes,
-        lastmod: SITE_FACTS.verifiedDate,
       }),
       'utf8',
     );

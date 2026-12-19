@@ -67,7 +67,7 @@ export function renderPage({
   const c = { ...DEFAULT_CHROME, ...chrome };
   const canonicalUrl = isProd && !noIndex && siteUrl ? `${siteUrl}${route}` : null;
   const ogImageUrl = isProd && siteUrl ? `${siteUrl}${SITE_FACTS.ogImagePath}` : null;
-  const robotsContent = !isProd || noIndex ? 'noindex, nofollow' : 'index, follow';
+  const robotsContent = !isProd || noIndex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
 
   const navHtml = navLinks
     .map((item) => {
@@ -161,6 +161,7 @@ export function renderPage({
   if (ogImageUrl) {
     metaTags.push(
       `<meta property="og:image" content="${escapeHtml(ogImageUrl)}">`,
+      '<meta property="og:image:type" content="image/png">',
       `<meta property="og:image:width" content="${SITE_FACTS.ogImageWidth}">`,
       `<meta property="og:image:height" content="${SITE_FACTS.ogImageHeight}">`,
       `<meta property="og:image:alt" content="${escapeHtml(c.ogImageAlt)}">`,
@@ -168,6 +169,7 @@ export function renderPage({
       `<meta name="twitter:title" content="${escapeHtml(title)}">`,
       `<meta name="twitter:description" content="${escapeHtml(description)}">`,
       `<meta name="twitter:image" content="${escapeHtml(ogImageUrl)}">`,
+      `<meta name="twitter:image:alt" content="${escapeHtml(c.ogImageAlt)}">`,
     );
   }
 

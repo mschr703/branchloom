@@ -159,7 +159,7 @@ export const LOCALE_JA = {
     home: {
       route: '/ja/',
       title: 'Branchloom — Windows 向け AI エージェント連携・計画ワークスペース',
-      description: 'Windows 上で視覚的に計画し、自分の AI コーディングエージェント（Codex CLI、Claude Code、Gemini CLI、Antigravity）をカンバン・ホワイトボード・Git worktree で連携。',
+      description: 'Windows 11 で開発タスクを分担し、Codex CLI と Claude Code を別々の Git worktree で並行実行。競合を確認し、マージ前に差分をレビューできます。',
       hero: {
         heading: '一緒に計画し、自分のエージェントでつくる。',
         lead: 'AI コーディングエージェント連携とビジュアルプロジェクト計画を 1 つにまとめた Windows デスクトップワークスペース。Codex CLI、Claude Code、Gemini CLI、Antigravity CLI や独自コマンドを分離 Git worktree で実行でき、計画だけなら AI アカウントも不要です。',
@@ -357,7 +357,7 @@ export const LOCALE_JA = {
     ...DEMO_CONTENT_EN,
     route: '/ja/demo/',
     title: 'インタラクティブデモ（Atlas サンプル）— Branchloom',
-    description: 'ブラウザー内で Atlas サンプルを体験：カンバンと表、ホワイトボード昇格、Codex と Claude Code 並列実行、競合受信トレイ、差分レビュー。',
+    description: 'ブラウザーで Branchloom を体験。Atlas のサンプルデータでタスクを計画し、Codex と Claude Code の並行実行をシミュレートして、差分を確認できます。',
     breadcrumb: 'インタラクティブデモ',
     heading: 'インタラクティブワークスペース体験',
     lead: '架空の Atlas Trail Guide（オフライン登山地図機能）を使い、ブラウザー内のメモリ上だけで一連のタスクサイクルを体験できます。',

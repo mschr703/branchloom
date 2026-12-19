@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAllOfflineDocsEntries } from '../src/content/routes-registry.mjs';
+import { validateCanonicalSiteUrl } from './url-validation.mjs';
+import { verifyReleasePackage } from './check-release-package.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = resolve(__dirname, '..');
@@ -82,12 +84,18 @@ class CdpSession {
   }
 
   async navigate(url) {
-    const loaded = new Promise((resolveLoad) => {
-      const handler = () => resolveLoad();
-      this.on('Page.loadEventFired', handler);
-    });
-    await this.send('Page.navigate', { url });
-    await loaded;
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const event = 'Page.loadEventFired';
+    const timer = setTimeout(() => reject(new Error(`Navigation timed out: ${url}`)), 30000);
+    this.on(event, resolve);
+    try {
+      const [navigation] = await Promise.all([this.send('Page.navigate', { url }), promise]);
+      assert(!navigation.errorText, `${url}: ${navigation.errorText}`);
+      assert.equal(await this.eval('location.href'), url, 'Unexpected navigation or redirect');
+    } finally {
+      clearTimeout(timer);
+      this.listeners.set(event, this.listeners.get(event).filter((fn) => fn !== resolve));
+    }
     await new Promise((r) => setTimeout(r, 120));
   }
 
@@ -187,11 +195,23 @@ async function main() {
   const args = process.argv.slice(2);
   let screenshotDir = null;
   let customDist = null;
+  const live = args.includes('--live');
   for (const arg of args) {
     if (arg.startsWith('--screenshots=')) screenshotDir = resolve(arg.slice('--screenshots='.length));
     if (arg.startsWith('--dist=')) customDist = resolve(arg.slice('--dist='.length));
   }
 
+  const liveOrigin = live ? validateCanonicalSiteUrl(process.env.SITE_URL, 'Live browser checks') : null;
+  if (live) {
+    customDist ||= join(websiteRoot, 'dist');
+    const release = verifyReleasePackage(customDist, {
+      allowGptBot: process.env.ALLOW_GPTBOT === 'true',
+      expectedOrigin: liveOrigin,
+      noticeFile: process.env.SITE_NOTICE_FILE,
+    });
+    assert(release.ok && release.originConfirmed, release.errors.join('\n'));
+    console.log(`Checking public pages at ${liveOrigin} and offline exports in the verified package.`);
+  }
   const tempDir = mkdtempSync(join(tmpdir(), 'branchloom-browser-test-'));
   const buildDir = customDist || join(tempDir, 'preview');
   const chromeProfile = join(tempDir, 'chrome-profile');
@@ -207,8 +227,8 @@ async function main() {
 
   const port = 4195;
   const debugPort = 9335;
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const server = await startServer(buildDir, port);
+  const baseUrl = liveOrigin || `http://127.0.0.1:${port}`;
+  const server = live ? null : await startServer(buildDir, port);
   const { proc: chrome, wsUrl } = await startChrome(debugPort, chromeProfile);
   const cdp = new CdpSession(wsUrl);
 
@@ -222,6 +242,12 @@ async function main() {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Network.enable');
+    await cdp.send('Log.enable');
+    cdp.on('Log.entryAdded', ({ entry }) => {
+      if (entry.level === 'error' || entry.source === 'security') {
+        consoleErrors.push(`${entry.url || 'page'}: ${entry.text}`);
+      }
+    });
 
     cdp.on('Runtime.exceptionThrown', (params) => {
       pageExceptions.push(params.exceptionDetails?.text || 'Unknown exception');
@@ -234,7 +260,7 @@ async function main() {
     cdp.on('Network.requestWillBeSent', (params) => {
       const url = params.request?.url || '';
       if (url.startsWith('http://') || url.startsWith('https://')) {
-        if (!url.startsWith(baseUrl)) externalRequests.push(url);
+        if (new URL(url).origin !== baseUrl) externalRequests.push(url);
       }
     });
     cdp.on('Network.responseReceived', (params) => {
@@ -393,6 +419,12 @@ async function main() {
     const responsiveRoutes = [
       '/',
       '/demo/',
+      '/download/',
+      '/team-collaboration/',
+      '/multi-agent-orchestration/',
+      '/integrations/codex/',
+      '/integrations/claude-code/',
+      ...(live && process.env.SITE_NOTICE_FILE ? ['/legal.html'] : []),
       '/docs/',
       '/compare/',
       '/changelog/',
@@ -418,6 +450,24 @@ async function main() {
       await cdp.setViewport(w, h, mobile);
       for (const route of responsiveRoutes) {
         await cdp.navigate(`${baseUrl}${route}`);
+        if (route === '/' && (w === 390 || w === 1440)) {
+          const poster = await cdp.eval(`(async () => {
+            const stage = document.querySelector('[data-media-stage]');
+            const button = stage.querySelector('[data-media-toggle]');
+            const image = stage.querySelector('img[data-animated]');
+            await image.decode();
+            const still = new URL(image.currentSrc).pathname;
+            button.click();
+            await image.decode();
+            const animation = new URL(image.currentSrc).pathname;
+            button.click();
+            await image.decode();
+            return { still, animation, reset: new URL(image.currentSrc).pathname };
+          })()`);
+          assert.equal(poster.still, `/assets/media/atlas-board${w === 390 ? '-720' : ''}.webp`);
+          assert.equal(poster.animation, '/assets/media/atlas-tasks.gif');
+          assert.equal(poster.reset, poster.still);
+        }
         const metrics = await cdp.eval(`({
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
@@ -543,7 +593,7 @@ async function main() {
   } finally {
     cdp.close();
     chrome.kill();
-    server.kill();
+    server?.kill();
     await sleep(350);
     try {
       rmSync(tempDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });

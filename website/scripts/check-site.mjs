@@ -685,7 +685,7 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
   assert.ok(descMatch, `${route}: missing meta description`);
   const desc = descMatch[1].trim();
   assert.ok(
-    desc.length >= (isCjkRoute ? 24 : 45) && desc.length <= 230,
+    desc.length >= (isCjkRoute ? 25 : 45) && Array.from(desc.replace(/&(?:amp|lt|gt|quot|#39);/g, 'x')).length <= 160,
     `${route}: description length out of bounds (${desc.length})`,
   );
 
@@ -747,7 +747,7 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
     assert.ok(html.includes('<meta name="robots" content="noindex, nofollow">'), `${route}: expected noindex, nofollow`);
     assert.equal(html.includes('rel="canonical"'), false, `${route}: unexpected canonical on preview/404 page`);
   } else {
-    assert.ok(html.includes('<meta name="robots" content="index, follow">'), `${route}: expected index, follow`);
+    assert.ok(html.includes('<meta name="robots" content="index, follow, max-image-preview:large">'), `${route}: expected indexable page with large previews`);
     assert.ok(html.includes(`<link rel="canonical" href="${siteUrl}${route}">`), `${route}: missing/mismatched canonical`);
     assert.ok(html.includes(`<meta property="og:url" content="${siteUrl}${route}">`), `${route}: missing og:url`);
     assert.ok(html.includes(`<meta property="og:image" content="${siteUrl}/assets/og-image.png">`), `${route}: missing og:image`);
@@ -1373,6 +1373,24 @@ async function main() {
     };
 
     // P0-1 artifact-specific origin mismatch checks (robots, llms, og:image, hreflang, JSON-LD)
+    for (const [agent, from, to] of [
+      ['Googlebot', 'Allow', 'Disallow'],
+      ['Bingbot', 'Allow', 'Disallow'],
+      ['OAI-SearchBot', 'Allow', 'Disallow'],
+      ['GPTBot', 'Disallow', 'Allow'],
+    ]) {
+      const badPolicy = makeMutatedRelease(`wrong-policy-${agent}`, (d) => {
+        const path = join(d, 'robots.txt');
+        const original = readFileSync(path, 'utf8');
+        writeFileSync(path, original.replace(`User-agent: ${agent}\n${from}: /`, `User-agent: ${agent}\n${to}: /`));
+      });
+      assert.equal(badPolicy.ok, false);
+      assert.ok(badPolicy.errors.some((msg) => msg.includes(`for ${agent}.`)));
+    }
+    const missingIcon = makeMutatedRelease('missing-root-icon', (d) => {
+      rmSync(join(d, 'favicon.ico'));
+    });
+    assert.match(missingIcon.errors.join('\n'), /root favicon\.ico/);
     assert.equal(
       makeMutatedRelease('bad-robots-origin', (d) => {
         writeFileSync(join(d, 'robots.txt'), readFileSync(join(d, 'robots.txt'), 'utf8').replace(testProdOrigin, otherValidOrigin), 'utf8');

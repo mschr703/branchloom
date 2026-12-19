@@ -12,6 +12,7 @@ This standalone marketing website bundles only self-hosted fonts from one runtim
 
 ### Branchloom Original Assets
 - `src/assets/branchloom-mark.svg`, `src/assets/favicon.ico`, `src/assets/og-image.png`, and `src/assets/media/atlas-*` are original Branchloom project assets and desktop captures from this repository.
+- Mobile WebP posters use the corresponding Atlas PNG captures at 720 pixels wide. They were exported with Sharp 0.35.6 (Apache-2.0) at quality 86, effort 6 and smart subsampling. The encoder is not distributed with the site.
 
 ## Development-Only Tooling (Not Bundled in `dist/`)
 

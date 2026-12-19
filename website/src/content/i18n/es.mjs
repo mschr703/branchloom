@@ -159,7 +159,7 @@ export const LOCALE_ES = {
     home: {
       route: '/es/',
       title: 'Branchloom — Orquestación de agentes IA y planificación para Windows',
-      description: 'Planifica visualmente y orquesta tus propios agentes de programación en Windows: Codex CLI, Claude Code, Gemini CLI, Antigravity, Kanban, pizarra y Git worktrees.',
+      description: 'Planifica tareas en equipo en Windows 11. Ejecuta Codex CLI y Claude Code en worktrees de Git separados y revisa los cambios antes de integrarlos.',
       hero: {
         heading: 'Planifica en equipo. Construye con tus agentes.',
         lead: 'Un espacio de escritorio para Windows que une orquestación de agentes de código y planificación visual. Ejecuta Codex CLI, Claude Code, Gemini CLI, Antigravity CLI o comandos propios en árboles de trabajo Git aislados — o planifica sin cuenta de IA.',
@@ -193,7 +193,7 @@ export const LOCALE_ES = {
     orchestration: {
       route: '/es/multi-agent-orchestration/',
       title: 'Orquestación multiagente en Windows — Branchloom',
-      description: 'Ejecuta varios agentes IA en paralelo en Windows con Git worktrees aislados, detección de conflictos, colas temporizadas, reanudación de Codex e integración fast-forward.',
+      description: 'Ejecuta agentes en paralelo en Windows 11. Aísla las tareas en worktrees de Git, detecta conflictos y revisa los cambios antes de integrarlos.',
       breadcrumb: 'Orquestación multiagente',
       heading: 'Orquestación multiagente en Windows',
       lead: 'Ejecuta Codex CLI, Claude Code, Gemini CLI, Antigravity CLI o comandos propios lado a lado sin perderte entre pestañas de terminal. Cada tarjeta reúne brief, worktree aislado, terminal y revisión.',
@@ -309,7 +309,7 @@ export const LOCALE_ES = {
     compare: {
       route: '/es/compare/',
       title: 'Comparar Branchloom vs Kangentic, Vibe Kanban y Conductor',
-      description: 'Comparativa justa basada en criterios entre Branchloom, Kangentic, Vibe Kanban y Conductor: OS, agentes, worktrees Git, planificación visual, equipo y licencia.',
+      description: 'Compara Branchloom, Kangentic, Vibe Kanban y Conductor por sistema operativo, agentes, worktrees de Git, herramientas de planificación y licencia.',
       breadcrumb: 'Comparar',
       heading: 'Cómo se compara Branchloom con otros espacios multiagente',
       lead: 'Cada herramienta hace concesiones distintas en sistema operativo, licencia, adaptadores y profundidad de planificación. Datos públicos verificados en diciembre de 2026.',
@@ -382,7 +382,7 @@ export const LOCALE_ES = {
     ...DEMO_CONTENT_EN,
     route: '/es/demo/',
     title: 'Demo interactiva del espacio de trabajo (Atlas) — Branchloom',
-    description: 'Prueba Branchloom en tu navegador con el proyecto Atlas: Kanban y Tabla, Pizarra, runs paralelos Codex y Claude Code, bandeja de decisiones y revisión de diff.',
+    description: 'Prueba Branchloom con datos de ejemplo en el navegador. Planifica una tarea, simula el trabajo de Codex y Claude Code en paralelo y revisa los cambios.',
     breadcrumb: 'Demo interactiva',
     heading: 'Simulación interactiva del espacio de trabajo',
     lead: 'Recorre un ciclo completo en tu navegador con el proyecto ficticio Atlas Trail Guide (mapa de rutas sin conexión). Todo funciona en memoria con datos de ejemplo.',

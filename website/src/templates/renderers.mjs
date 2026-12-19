@@ -130,6 +130,7 @@ function renderMediaFigure(media, { eager = false, darkStage = false, ui = DEFAU
 
   const imgHtml = media.stillWebp
     ? `<picture>
+        <source type="image/webp" media="(max-width: 480px) and (max-resolution: 2dppx), (max-width: 760px) and (max-resolution: 1dppx)" srcset="${escapeHtml(media.stillWebp.replace(/\.webp$/, '-720.webp'))}">
         <source type="image/webp" srcset="${escapeHtml(media.stillWebp)}">
         <img src="${escapeHtml(media.still)}"${dataAttrs} width="${media.width}" height="${media.height}" alt="${escapeHtml(media.alt)}" decoding="async" ${loadingAttr}>
       </picture>`

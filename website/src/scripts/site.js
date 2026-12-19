@@ -61,7 +61,10 @@
 
     const animatedSrc = img.getAttribute('data-animated');
     const stillSrc = img.getAttribute('data-still');
-    const stillWebp = img.getAttribute('data-still-webp');
+    const sources = Array.from(picture?.querySelectorAll('source') || [], (source) => ({
+      source,
+      media: source.getAttribute('media'),
+    }));
     if (!animatedSrc || !stillSrc) return;
 
     const playLabel = button.getAttribute('data-label-play') || 'Play recording';
@@ -70,16 +73,10 @@
     let playing = false;
 
     const syncState = () => {
-      if (picture) {
-        const webpSource = picture.querySelector('source[type="image/webp"]');
-        if (webpSource) {
-          if (playing) {
-            webpSource.setAttribute('media', 'not all');
-          } else {
-            webpSource.removeAttribute('media');
-            if (stillWebp) webpSource.setAttribute('srcset', stillWebp);
-          }
-        }
+      for (const { source, media } of sources) {
+        if (playing) source.setAttribute('media', 'not all');
+        else if (media === null) source.removeAttribute('media');
+        else source.setAttribute('media', media);
       }
       img.setAttribute('src', playing ? animatedSrc : stillSrc);
       button.setAttribute('aria-pressed', playing ? 'true' : 'false');

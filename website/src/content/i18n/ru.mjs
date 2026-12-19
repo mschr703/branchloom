@@ -159,7 +159,7 @@ export const LOCALE_RU = {
     home: {
       route: '/ru/',
       title: 'Branchloom — Оркестрация ИИ-агентов и планирование для Windows',
-      description: 'Планируйте визуально и оркестрируйте своих ИИ-агентов в Windows: Codex CLI, Claude Code, Gemini CLI, Antigravity, Канбан, доска, Git worktree и проверка изменений.',
+      description: 'Планируйте задачи в Windows 11, запускайте Codex CLI и Claude Code параллельно в отдельных рабочих деревьях Git и проверяйте изменения перед слиянием.',
       hero: {
         heading: 'Планируйте вместе. Создавайте со своими агентами.',
         lead: 'Настольная среда для Windows, объединяющая оркестрацию ИИ-агентов программирования и визуальное планирование. Запускайте Codex CLI, Claude Code, Gemini CLI, Antigravity CLI или свои команды в изолированных Git worktree — или планируйте без аккаунта ИИ.',
@@ -193,7 +193,7 @@ export const LOCALE_RU = {
     orchestration: {
       route: '/ru/multi-agent-orchestration/',
       title: 'Оркестрация нескольких агентов в Windows — Branchloom',
-      description: 'Параллельный запуск ИИ-агентов на Windows: изолированные Git worktree, проверка конфликтов, очереди с лимитом времени, возобновление Codex и безопасное слияние.',
+      description: 'Запускайте агентов параллельно в Windows 11. Выделите каждой задаче рабочее дерево Git, найдите конфликты и проверьте изменения перед слиянием.',
       breadcrumb: 'Оркестрация агентов',
       heading: 'Оркестрация нескольких агентов на Windows',
       lead: 'Запускайте Codex CLI, Claude Code, Gemini CLI, Antigravity CLI или свои команды параллельно без хаоса вкладок терминала. Каждая карточка связывает задачу, worktree, терминал и ревью.',
@@ -357,7 +357,7 @@ export const LOCALE_RU = {
     ...DEMO_CONTENT_EN,
     route: '/ru/demo/',
     title: 'Интерактивное демо рабочей среды (Atlas) — Branchloom',
-    description: 'Попробуйте Branchloom в браузере на примере Atlas: Канбан и Таблица, Доска, параллельные запуски Codex и Claude Code, Запросы решений и проверка диффа.',
+    description: 'Попробуйте Branchloom в браузере на примере Atlas. Разделите задачи, смоделируйте параллельную работу Codex и Claude Code и проверьте изменения.',
     breadcrumb: 'Интерактивное демо',
     heading: 'Интерактивная симуляция рабочей среды',
     lead: 'Пройдите полный цикл задачи в браузере на вымышленном проекте Atlas Trail Guide (автономная карта маршрутов). Всё работает локально в памяти с демонстрационными данными.',

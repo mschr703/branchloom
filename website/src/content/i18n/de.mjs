@@ -254,9 +254,9 @@ export const LOCALE_DE = {
   pages: {
     home: {
       route: '/de/',
-      title: 'Branchloom — Coding-Agenten-Orchestrierung & Planung für Windows',
+      title: 'Branchloom — KI-Coding-Agenten unter Windows 11 steuern',
       description:
-        'Plane Software visuell und orchestriere eigene KI-Coding-Agenten auf Windows. Nutze Codex CLI, Claude Code, Gemini CLI und Antigravity mit Kanban, Whiteboard, Git-Worktrees und Team-Review.',
+        'Plane Aufgaben unter Windows 11 im Team. Lass Codex CLI und Claude Code in getrennten Git-Worktrees laufen und prüfe Änderungen vor dem Zusammenführen.',
       hero: {
         heading: 'Gemeinsam planen. Mit deinen Agenten bauen.',
         lead:
@@ -414,7 +414,7 @@ export const LOCALE_DE = {
       route: '/de/multi-agent-orchestration/',
       title: 'Multi-Agenten-Orchestrierung unter Windows — Branchloom',
       description:
-        'Starte mehrere KI-Coding-Agenten parallel auf Windows mit isolierten Git-Worktrees, Konfliktprüfung, zeitlich begrenzten Warteschlangen, Codex Session-Resume und Diff-geprüfter Integration.',
+        'Starte mehrere Coding-Agenten parallel unter Windows 11. Trenne Aufgaben mit Git-Worktrees und prüfe Konflikte und Diffs vor der Übernahme.',
       breadcrumb: 'Multi-Agenten-Orchestrierung',
       heading: 'Multi-Agenten-Orchestrierung unter Windows',
       lead:
@@ -496,7 +496,7 @@ export const LOCALE_DE = {
       route: '/de/team-collaboration/',
       title: 'Visuelle Projektplanung & Team-Zusammenarbeit — Branchloom',
       description:
-        'Plane Software auf Kanban-Boards, Tabellen, visuellen Whiteboards und in Project Memory — allein ohne KI-Konto oder im Team (Vorschau) mit eigenen Coding-Agenten.',
+        'So teilen zwei Entwickler Aufgaben auf einem Kanban-Board auf und prüfen Änderungen in der Teamvorschau. Lokal kannst du ohne KI-Konto planen.',
       breadcrumb: 'Planung & Team-Workflows',
       heading: 'Visuelle Projektplanung und Team-Zusammenarbeit',
       lead:
@@ -569,8 +569,8 @@ export const LOCALE_DE = {
 
     download: {
       route: '/de/download/',
-      title: `Branchloom ${SITE_FACTS.releaseTag} für Windows laden — Branchloom`,
-      description: `Lade den verifizierten Branchloom-${SITE_FACTS.releaseTag}-Installer für Windows 11, prüfe die SHA-256-Prüfsumme, ${SIGNING_META_DE[SITE_FACTS.signingState] || SIGNING_META_DE.unverified}, oder baue aus dem Quellcode.`,
+      title: `Branchloom ${SITE_FACTS.releaseTag} für Windows 11 herunterladen`,
+      description: `Branchloom ${SITE_FACTS.releaseTag} für Windows 11 herunterladen, SHA-256 vergleichen und ${SIGNING_META_DE[SITE_FACTS.signingState] || SIGNING_META_DE.unverified}. Mit Anleitung zum Selbstbauen.`,
       breadcrumb: 'Download',
       heading: 'Branchloom für Windows herunterladen',
       lead:
@@ -632,7 +632,7 @@ export const LOCALE_DE = {
       route: '/de/docs/',
       title: 'Dokumentation, Produktfakten & FAQ — Branchloom',
       description:
-        'Durchsuchbare Branchloom-Dokumentation: Einstieg auf Windows 11, unterstützte Coding-Agenten-CLIs, verifizierte Fehlerbehebung, Produktfakten, Repository-Leitfäden und FAQ.',
+        'Durchsuche die Branchloom-Doku nach Anleitungen zu Windows 11, Codex CLI, Claude Code und Git-Worktrees. Finde Antworten zu Einrichtung und Fehlern.',
       breadcrumb: 'Dokumentation & Fakten',
       heading: 'Dokumentation und verifizierte Produktfakten',
       lead:
@@ -716,7 +716,7 @@ export const LOCALE_DE = {
       route: '/de/compare/',
       title: 'Branchloom im Vergleich zu Kangentic, Vibe Kanban & Conductor',
       description:
-        'Kriterienbasierter, fairer Vergleich von Branchloom, Kangentic, Vibe Kanban und Conductor nach Plattform, Agenten-CLIs, Git-Worktrees, visueller Planung, Teams und Lizenz.',
+        'Vergleiche Branchloom, Kangentic, Vibe Kanban und Conductor nach Betriebssystem, Coding-Agenten, Git-Worktrees, Teamfunktionen und Lizenz.',
       breadcrumb: 'Vergleich',
       heading: 'Wie Branchloom im Vergleich zu anderen Coding-Agenten-Workspaces abschneidet',
       lead:
@@ -790,7 +790,7 @@ export const LOCALE_DE = {
       route: '/de/integrations/codex/',
       title: 'Codex CLI auf Windows mit Kanban & Git-Worktrees — Branchloom',
       description:
-        'Starte OpenAI Codex CLI unter Windows in Branchloom mit isolierten Git-Worktrees, Reasoning-Effort pro Spalte, verifiziertem Session-Resume, Nur-Lese-Planung und Diff-Review.',
+        'Richte Codex CLI unter Windows 11 ein, starte eine Aufgabe im eigenen Git-Worktree, setze die Sitzung fort und prüfe die Änderungen.',
       breadcrumb: 'Codex CLI Integration',
       heading: 'Codex CLI unter Windows mit Kanban und isolierten Git-Worktrees',
       lead:
@@ -854,7 +854,7 @@ export const LOCALE_DE = {
       route: '/de/integrations/claude-code/',
       title: 'Claude Code auf Windows mit Kanban & Git-Worktrees — Branchloom',
       description:
-        'Nutze Anthropic Claude Code unter Windows in Branchloom mit Kanban-Board, isolierten Git-Worktrees, Modellauswahl pro Spalte, Diff-Review und transparenten Adapter-Grenzen.',
+        'Nutze Claude Code unter Windows 11 vom Kanban-Board aus. Wähle das Modell, arbeite in getrennten Git-Worktrees und prüfe den Diff.',
       breadcrumb: 'Claude Code Integration',
       heading: 'Claude Code unter Windows mit Kanban und isolierten Git-Worktrees',
       lead:
@@ -938,7 +938,7 @@ export const LOCALE_DE = {
     route: '/de/demo/',
     title: 'Interaktive Workspace-Demo (Atlas-Beispiel) — Branchloom',
     description:
-      'Teste Branchloom direkt im Browser am Beispielprojekt Atlas: Kanban & Tabelle, Whiteboard-Übernahme, parallele Codex- und Claude-Code-Läufe, Konfliktprüfung und Diff-Review.',
+      'Probiere Branchloom im Browser aus. Plane mit Beispieldaten, simuliere parallele Läufe mit Codex und Claude Code und prüfe den Diff.',
     breadcrumb: 'Interaktive Demo',
     heading: 'Interaktive Arbeitsbereich-Simulation',
     lead:

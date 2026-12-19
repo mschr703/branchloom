@@ -12,6 +12,8 @@ Standalone static site for Branchloom (`website/`), completely independent from 
 - **Searchable Documentation Hub (`/docs/`) & Localized Offline Exports:** Fast local full-text search per language (`docs.css` and `docs-search.js` load only on `/docs/` routes), verified troubleshooting entries, and standalone offline HTML snapshots for all 8 languages (`/docs/branchloom-docs-offline.html` plus `/<lang>/docs/branchloom-docs-offline.html`, all `noindex` and excluded from `sitemap.xml`) usable directly via `file://`.
 - **Multilingual Release Changelog (`/changelog/`):** Verified snapshot of published Windows releases (`releases-snapshot.json`) paired with fingerprint-verified short summaries in all 8 languages (`changelog-translations.mjs`) and collapsible verbatim GitHub notes marked with their original HTML `lang`. Unmatched future releases automatically fall back to marked original notes without reusing outdated translations.
 - **Deterministic SHA-256 Asset Hashing:** `build.mjs` emits content-hashed CSS, JS, self-hosted `.woff2` fonts (rewritten in CSS before hashing), and per-language search indexes (`*.<8-hex>.*`) suitable for `Cache-Control: public, max-age=31536000, immutable`.
+- Mobile layouts can use 720-pixel WebP stills. Playback temporarily disables both poster sizes. The full-resolution Atlas screenshots and recordings remain available.
+- The sitemap omits modification dates because the installer verification date does not track individual page edits.
 
 ## Output Directory Isolation
 
@@ -80,6 +82,7 @@ For deployments with an operator notice, set `SITE_NOTICE_FILE` to an approved s
 ```powershell
 npm run check                  # Build isolation, rmSync guards, SHA-256/changelog sync, SITE_URL, i18n, hashes, IndexNow diff, release-pkg tests
 npm run check:browser          # Headless Chrome interactive /demo/, /docs/ search, responsive overflow (all 8 langs), JS-off & offline file:// test
+npm run check:browser -- --live  # Opt in after deployment. Checks SITE_URL against the release package before browsing the public site.
 npm run check:release          # Verifies dist/ origin consistency, exact 80-URL sitemap set (no duplicates), offline exports & privacy
 npm run check:impeccable       # Static regex scan (src + dist-preview, works without Chrome)
 npm run check:impeccable:dom   # Browser DOM scan across all EN page types + localized samples (pass -- --all for all 80 routes)

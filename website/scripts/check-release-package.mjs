@@ -467,8 +467,14 @@ export function verifyReleasePackage(distDir, options = {}) {
     if (/User-agent:\s*\*\s*\r?\nDisallow:\s*\/\s*$/m.test(robots)) {
       fail('robots.txt globally disallows indexing (looks like a preview build).');
     }
-    if (!robots.includes('User-agent: OAI-SearchBot')) {
-      fail('robots.txt missing OAI-SearchBot rule.');
+    const groups = robots.replace(/#.*$/gm, '').split(/(?=^User-agent:)/im).map((group) => group.trim());
+    for (const agent of ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'GPTBot', '*']) {
+      const expected = agent === 'GPTBot' && !options.allowGptBot ? 'Disallow: /' : 'Allow: /';
+      const matching = groups.filter((group) => group.split('\n')[0].trim().toLowerCase() === `user-agent: ${agent.toLowerCase()}`);
+      const rules = matching.flatMap((group) => group.split('\n').map((line) => line.trim()).filter((line) => /^(?:dis)?allow:/i.test(line)));
+      if (matching.length !== 1 || rules.length !== 1 || rules[0] !== expected) {
+        fail(`robots.txt must declare a single ${expected} rule for ${agent}.`);
+      }
     }
     const sitemapLines = [...robots.matchAll(/^Sitemap:\s*(.+)$/gim)].map((m) => m[1].trim());
     if (sitemapLines.length !== 1) {
@@ -508,6 +514,13 @@ export function verifyReleasePackage(distDir, options = {}) {
 
   if (!existsSync(join(distDir, 'assets', 'fonts', 'OFL-1.1.txt'))) {
     fail('Missing SIL OFL 1.1 font license (assets/fonts/OFL-1.1.txt)');
+  }
+
+  const fallbackIcon = join(distDir, 'favicon.ico');
+  const siteIcon = join(distDir, 'assets', 'favicon.ico');
+  if (!existsSync(fallbackIcon) || !existsSync(siteIcon) ||
+      !readFileSync(fallbackIcon).equals(readFileSync(siteIcon))) {
+    fail('The root favicon.ico must match the packaged site icon.');
   }
 
   // 5. Public route HTML, OG/Twitter images, JSON-LD assets, CSS/JS/media/favicon/JSON-config verification
@@ -866,6 +879,7 @@ function main() {
   }
 
   const result = verifyReleasePackage(args.distDir, {
+    allowGptBot: process.env.ALLOW_GPTBOT === 'true',
     noticeFile: process.env.SITE_NOTICE_FILE,
     expectedOrigin: args.expectedOrigin,
     envSiteUrl: process.env.SITE_URL ?? null,

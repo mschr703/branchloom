@@ -190,7 +190,7 @@ export const LOCALE_ZH_CN = {
     home: {
       route: '/zh-cn/',
       title: 'Branchloom — Windows 编程智能体编排与协作规划工作区',
-      description: '在 Windows 上可视化规划项目并编排你自己的 AI 编程智能体：支持 Codex CLI、Claude Code、Gemini CLI、Antigravity、看板、白板、Git 工作树与审查。',
+      description: '在 Windows 11 上用看板和白板分配开发任务。在独立的 Git 工作树中并行运行 Codex CLI 和 Claude Code，检查冲突并在合并前审查差异。',
       hero: {
         heading: '协作规划，用你的智能体构建。',
         lead: '将 AI 编程智能体编排与可视化项目规划融为一体的 Windows 桌面工作区。在隔离的 Git 工作树中运行 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI 或自定义命令——没有 AI 账号也能规划任务。',
@@ -423,7 +423,7 @@ export const LOCALE_ZH_CN = {
     ...DEMO_CONTENT_EN,
     route: '/zh-cn/demo/',
     title: '互动工作区演示（Atlas 示例）— Branchloom',
-    description: '在浏览器中体验 Atlas 示例项目：看板与表格切换、白板草稿提升、Codex 与 Claude Code 并行模拟、冲突收件箱与差异审查。',
+    description: '在浏览器中使用 Atlas 示例数据体验 Branchloom。规划任务，模拟 Codex 和 Claude Code 并行执行，发现冲突并审查差异，无需安装。',
     breadcrumb: '互动演示',
     heading: '互动工作区模拟体验',
     lead: '使用虚构的 Atlas Trail Guide（离线步道地图）项目，在浏览器内存中走完一次完整的 Branchloom 任务闭环。',

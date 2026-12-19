@@ -159,7 +159,7 @@ export const LOCALE_PT_BR = {
     home: {
       route: '/pt-br/',
       title: 'Branchloom — Orquestração de agentes IA e planejamento para Windows',
-      description: 'Planeje visualmente e orquestre seus próprios agentes de código no Windows: Codex CLI, Claude Code, Gemini CLI, Antigravity, Kanban, quadro branco e Git worktrees.',
+      description: 'Planeje tarefas em equipe no Windows 11. Execute Codex CLI e Claude Code em worktrees separados do Git e revise as alterações antes da integração.',
       hero: {
         heading: 'Planeje em conjunto. Desenvolva com seus agentes.',
         lead: 'Um espaço de trabalho desktop para Windows que reúne orquestração de agentes de programação com IA e planejamento visual. Execute Codex CLI, Claude Code, Gemini CLI, Antigravity CLI ou comandos próprios em árvores de trabalho Git isoladas — ou planeje sem conta de IA.',
@@ -193,7 +193,7 @@ export const LOCALE_PT_BR = {
     orchestration: {
       route: '/pt-br/multi-agent-orchestration/',
       title: 'Orquestração multiagente no Windows — Branchloom',
-      description: 'Execute vários agentes de código em paralelo no Windows com Git worktrees isolados, verificação de conflitos, filas temporizadas, retomada Codex e integração fast-forward.',
+      description: 'Execute agentes em paralelo no Windows 11. Isole tarefas com worktrees do Git, identifique conflitos e revise as alterações antes de integrar.',
       breadcrumb: 'Orquestração multiagente',
       heading: 'Orquestração multiagente no Windows',
       lead: 'Rode Codex CLI, Claude Code, Gemini CLI, Antigravity CLI ou comandos próprios lado a lado sem se perder em abas de terminal. Cada cartão conecta escopo, worktree isolado, terminal e revisão.',
@@ -357,7 +357,7 @@ export const LOCALE_PT_BR = {
     ...DEMO_CONTENT_EN,
     route: '/pt-br/demo/',
     title: 'Demo interativa do espaço de trabalho (Atlas) — Branchloom',
-    description: 'Teste o Branchloom no navegador com o projeto Atlas: Kanban e Tabela, Quadro branco, execuções paralelas Codex e Claude Code, caixa de decisões e revisão de diff.',
+    description: 'Experimente o Branchloom no navegador com dados de exemplo. Planeje uma tarefa, simule o trabalho paralelo do Codex e do Claude Code e revise as alterações.',
     breadcrumb: 'Demo interativa',
     heading: 'Simulação interativa do espaço de trabalho',
     lead: 'Percorra um ciclo completo no navegador usando o projeto fictício Atlas Trail Guide (mapa de trilhas offline). Tudo roda localmente em memória com dados de exemplo.',
