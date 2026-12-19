@@ -5,6 +5,8 @@
 <p align="center"><strong>Оркестрация ИИ-агентов для программирования и совместное планирование проектов для Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Скачать для Windows</strong></a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/ru/">Сайт</a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/ru/demo/">Интерактивная демоверсия</a> &nbsp;·&nbsp;
   <a href="#start">Быстрый старт</a> &nbsp;·&nbsp;
   <a href="#features">Возможности</a> &nbsp;·&nbsp;
   <a href="#source">Сборка из исходников</a>
@@ -15,9 +17,12 @@
 
 Планируйте вместе и разрабатывайте с вашими собственными агентами — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI или пользовательскими командами. План задачи, визуальная доска, сеанс агента, изолированный Git worktree и результаты проверки собраны в одном месте. Работайте в локальной папке или пригласите коллегу на общую доску. Для планирования учётная запись у поставщика ИИ не нужна.
 
-![Перенос задачи в планирование, переход к таблице и поиск той же задачи по названию](../assets/atlas-tasks.gif)
+[![Перенос задачи в планирование, переход к таблице и поиск той же задачи по названию](../assets/atlas-tasks.gif)](https://gitbranchloom.com/ru/demo/)
 
 *Atlas — пример путеводителя по пешеходным маршрутам. На записях показано настольное приложение с вымышленными задачами и профилями агентов. [Доска](../assets/atlas-board.png) · [Таблица](../assets/atlas-table.png)*
+
+[Попробовать Atlas в браузере](https://gitbranchloom.com/ru/demo/) · [Поиск по документации](https://gitbranchloom.com/ru/docs/)<br>
+В симуляции используются тестовые данные, агенты не запускаются.
 
 <a id="start"></a>
 ## Первая задача

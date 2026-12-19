@@ -5,6 +5,8 @@
 <p align="center"><strong>KI-Coding-Agenten-Orchestrierung und gemeinsame Projektplanung für Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Für Windows herunterladen</strong></a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/de/">Website</a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/de/demo/">Interaktive Demo</a> &nbsp;·&nbsp;
   <a href="#start">Schnellstart</a> &nbsp;·&nbsp;
   <a href="#features">Funktionen</a> &nbsp;·&nbsp;
   <a href="#source">Aus dem Quellcode starten</a>
@@ -15,9 +17,12 @@
 
 Plant gemeinsam und baut mit euren eigenen Coding-Agenten – Codex CLI, Claude Code, Gemini CLI, Antigravity CLI oder eigenen Befehlen. Zu jeder Aufgabe gehören der Plan, das visuelle Whiteboard, die Agentensitzung, ein isolierter Git-Worktree und die Prüfung. Öffne einen lokalen Ordner oder lade jemanden zu deinem Board ein. Zum Planen brauchst du kein KI-Konto.
 
-![Eine Wanderung in die Planung ziehen, zur Tabelle wechseln und die Aufgabe wiederfinden](../assets/atlas-tasks.gif)
+[![Eine Wanderung in die Planung ziehen, zur Tabelle wechseln und die Aufgabe wiederfinden](../assets/atlas-tasks.gif)](https://gitbranchloom.com/de/demo/)
 
 *Atlas ist ein Beispielprojekt für einen Wanderführer. Die Aufnahmen zeigen die Desktop-App mit erfundenen Aufgaben und Agentenprofilen. [Board ansehen](../assets/atlas-board.png) · [Tabelle ansehen](../assets/atlas-table.png)*
+
+[Atlas im Browser ausprobieren](https://gitbranchloom.com/de/demo/) · [Doku durchsuchen](https://gitbranchloom.com/de/docs/)<br>
+Die Simulation verwendet Beispieldaten und startet keine Agenten.
 
 <a id="start"></a>
 ## Deine erste Aufgabe

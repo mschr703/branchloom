@@ -5,6 +5,8 @@
 <p align="center"><strong>AI coding agent orchestration and collaborative project planning for Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Download for Windows</strong></a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/">Website</a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/demo/">Interactive demo</a> &nbsp;·&nbsp;
   <a href="#your-first-task">Quick start</a> &nbsp;·&nbsp;
   <a href="#what-else-can-i-do">Features</a> &nbsp;·&nbsp;
   <a href="#run-from-source">Build from source</a>
@@ -15,9 +17,12 @@
 
 Plan together and build with your own coding agents — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, or custom commands. Give each task a place for its plan, visual whiteboard, agent session, isolated Git worktree and review. Work solo in a local folder or invite a teammate to the same board. Planning works without an AI account.
 
-![Moving a trail task into Planning, switching to Table and finding the same task by name](docs/assets/atlas-tasks.gif)
+[![Moving a trail task into Planning, switching to Table and finding the same task by name](docs/assets/atlas-tasks.gif)](https://gitbranchloom.com/demo/)
 
 *Atlas is a sample trail guide. These recordings use the desktop app with fictional tasks and agent profiles. [View the board](docs/assets/atlas-board.png) · [View the table](docs/assets/atlas-table.png)*
+
+[Try Atlas in your browser](https://gitbranchloom.com/demo/) · [Search the docs](https://gitbranchloom.com/docs/)<br>
+The simulation uses sample data and runs no agents.
 
 ## Your first task
 

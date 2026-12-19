@@ -5,6 +5,8 @@
 <p align="center"><strong>Orchestration d’agents de programmation IA et planification collaborative de projets pour Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Télécharger pour Windows</strong></a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/fr/">Site web</a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/fr/demo/">Démo interactive</a> &nbsp;·&nbsp;
   <a href="#votre-première-tâche">Démarrage rapide</a> &nbsp;·&nbsp;
   <a href="#autres-fonctionnalités">Fonctionnalités</a> &nbsp;·&nbsp;
   <a href="#lancer-depuis-les-sources">Compiler à partir des sources</a>
@@ -15,9 +17,12 @@
 
 Planifiez ensemble et développez avec vos propres agents — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI ou commandes personnalisées. Chaque tâche réunit son plan, son tableau blanc visuel, la session de l’agent, un worktree Git isolé et sa revue. Travaillez en solo dans un dossier local ou invitez un collègue à partager votre tableau. Vous pouvez planifier le travail sans compte auprès d’un fournisseur d’IA.
 
-![Déplacement d’une tâche liée à un sentier vers la colonne de planification, passage à la vue en tableau et recherche de la tâche par son nom](../assets/atlas-tasks.gif)
+[![Déplacement d’une tâche liée à un sentier vers la colonne de planification, passage à la vue en tableau et recherche de la tâche par son nom](../assets/atlas-tasks.gif)](https://gitbranchloom.com/fr/demo/)
 
 *Atlas est un exemple de guide de randonnée. Ces captures montrent l’application de bureau avec des tâches et des profils d’agents fictifs. [Voir le tableau Kanban](../assets/atlas-board.png) · [Voir la table](../assets/atlas-table.png)*
+
+[Essayer Atlas dans le navigateur](https://gitbranchloom.com/fr/demo/) · [Rechercher dans la documentation](https://gitbranchloom.com/fr/docs/)<br>
+La simulation utilise des données fictives et ne lance aucun agent.
 
 ## Votre première tâche
 
