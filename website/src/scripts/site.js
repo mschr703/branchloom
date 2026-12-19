@@ -86,8 +86,8 @@
       button.textContent = playing ? stillLabel : playLabel;
     };
 
-    syncState();
-
+    // Static HTML already renders the WebP still poster and initial play label;
+    // avoid redundant DOM mutations on load and update only when toggled.
     button.addEventListener('click', () => {
       playing = !playing;
       syncState();

@@ -9,6 +9,7 @@ import { LOCALE_JA } from './ja.mjs';
 import { LOCALE_PT_BR } from './pt-br.mjs';
 import { LOCALE_RU } from './ru.mjs';
 import { LOCALE_ZH_CN } from './zh-cn.mjs';
+import { applyLocaleSupplement } from './locale-supplements.mjs';
 
 const LOCALE_EN = {
   code: 'en',
@@ -45,5 +46,5 @@ export function getLocaleBundle(code) {
   if (!bundle) {
     throw new Error(`Missing i18n locale bundle for language "${code}".`);
   }
-  return bundle;
+  return applyLocaleSupplement(code, bundle);
 }

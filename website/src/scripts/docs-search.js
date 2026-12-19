@@ -25,11 +25,20 @@
   let activeIdx = -1;
   let currentMatches = [];
 
+  let indexLoadFailed = false;
   function loadIndex() {
     if (!indexPromise) {
+      indexLoadFailed = false;
       indexPromise = fetch(indexUrl, { credentials: 'same-origin' })
-        .then((res) => (res.ok ? res.json() : []))
-        .catch(() => []);
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .catch(() => {
+          indexLoadFailed = true;
+          indexPromise = null;
+          return null;
+        });
     }
     return indexPromise;
   }
@@ -128,6 +137,11 @@
 
     const tokens = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
     const docs = await loadIndex();
+    if (!Array.isArray(docs) || indexLoadFailed) {
+      statusEl.textContent =
+        UI.loadError || 'Could not load the local search index. Use the topic links on this page instead.';
+      return;
+    }
     const scored = docs
       .map((item) => ({ item, score: scoreItem(item, tokens) }))
       .filter((x) => x.score > 0)

@@ -11,6 +11,7 @@
       "installerName": "Branchloom-Setup-0.1.25.exe",
       "installerSizeLabel": "134.2 MiB",
       "installerSha256": "ad9a13cca4347b51a8dad78a660ccfab5ebe00ce853cda149e96969af1c4e88f",
+      "originalLang": "de",
       "summary": "Öffne Einladung einlösen, gib deinen Code ein und prüfe Projekt und Rolle. Ein bestehendes Konto kannst du direkt über Anmelden verwenden. Für lokale Projekte ist kein Konto erforderlich.",
       "highlights": [
         "Team-Owner können auf unterstützten Servern unter Team → Mitglieder → Teamprojekte verwalten weitere Projekte anlegen und einzeln freigeben.",
@@ -27,6 +28,7 @@
       "installerName": "Branchloom-Setup-0.1.24.exe",
       "installerSizeLabel": "134.2 MiB",
       "installerSha256": "9db80b898bb022a363071a9083ae51ead3d9ead4c759082d9d8dfe680663bcf1",
+      "originalLang": "de",
       "summary": "Du kannst mit derselben Windows-App allein arbeiten oder einem gehosteten Branchloom-Team beitreten. Für lokale Projekte brauchst du weiterhin kein Konto.",
       "highlights": [
         "Die Beitrittsseite kann auf deinen Klick das leere Einladungsfenster öffnen. Der Code bleibt aus dem Link heraus.",
@@ -42,6 +44,7 @@
       "installerName": "Branchloom-Setup-0.1.23.exe",
       "installerSizeLabel": "134.2 MiB",
       "installerSha256": "a8faa89683362d4ec530dae0bf9cf2883bab96a6e90200838c29363a7ed9d400",
+      "originalLang": "de",
       "summary": "Für den Einstieg genügt ein lokaler Projektordner. Du kannst direkt eine Aufgabe anlegen, zwischen Kanban und Tabelle wechseln und Ideen auf dem Whiteboard sammeln. Für die lokale Planung brauchst du kein Konto.",
       "highlights": [
         "Das Whiteboard rückt ausgewählte Entwürfe ins Bild. Beim Zeichnen bleiben die Werkzeuge an ihrem Platz.",
@@ -80,6 +83,7 @@
       "installerName": "Branchloom-Setup-0.1.20.exe",
       "installerSizeLabel": "133.6 MiB",
       "installerSha256": "d09e91d3c4f16532c7f5cb9bc4d9c83478961d513248dbc8013385f7a20426e1",
+      "originalLang": "en",
       "summary": "Branchloom 0.1.20 brings the planning board and the first team coordination flows into the Windows installer.",
       "highlights": [
         "Plan the same saved cards in Kanban or Table view, grouped by planning area or work stage. Local view choices stay in the current profile.",

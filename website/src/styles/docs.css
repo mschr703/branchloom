@@ -241,7 +241,6 @@
   margin: 2px 0 0;
   font-size: 0.92rem;
   color: var(--text-secondary);
-  text-wrap: pretty;
 }
 
 @media (max-width: 960px) {

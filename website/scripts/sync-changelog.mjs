@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { detectOriginalReleaseLang } from '../src/content/changelog-translations.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = resolve(__dirname, '..');
@@ -122,6 +123,10 @@ export function buildChangelogSnapshot(rawReleases, { repo, limit = 12, currentR
         ? rel.html_url
         : `https://github.com/${repo}/releases/tag/${tag}`;
 
+    const summary = extractFirstSummaryParagraph(rel.body || '');
+    const highlights = extractVerifiedHighlights(rel.body || '');
+    const originalLang = summary || highlights.length > 0 ? detectOriginalReleaseLang({ summary, highlights }) : null;
+
     entries.push({
       tag,
       version,
@@ -130,8 +135,9 @@ export function buildChangelogSnapshot(rawReleases, { repo, limit = 12, currentR
       installerName: installer ? installer.name : null,
       installerSizeLabel: installer ? formatByteSize(Number(installer.size)) : null,
       installerSha256,
-      summary: extractFirstSummaryParagraph(rel.body || ''),
-      highlights: extractVerifiedHighlights(rel.body || ''),
+      originalLang,
+      summary,
+      highlights,
     });
   }
 

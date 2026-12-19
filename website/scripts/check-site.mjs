@@ -5,10 +5,21 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BASE_PAGE_DEFS, getAllPublicRoutes, getHreflangAlternates, getPublishedLanguages, getPublishedRouteEntries, localizeRoute } from '../src/content/routes-registry.mjs';
+import { resolveReleaseLocalization } from '../src/content/changelog-translations.mjs';
+import { getLocaleBundle } from '../src/content/i18n/index.mjs';
+import {
+  BASE_PAGE_DEFS,
+  getAllOfflineDocsEntries,
+  getAllPublicRoutes,
+  getHreflangAlternates,
+  getOfflineDocsRoute,
+  getPublishedLanguages,
+  getPublishedRouteEntries,
+  localizeRoute,
+} from '../src/content/routes-registry.mjs';
 import { computeContentHash, rewriteCssAssetUrls } from './asset-hash.mjs';
-import { verifyReleasePackage } from './check-release-package.mjs';
-import { computeStablePageHash } from './indexnow.mjs';
+import { parseReleaseCheckArgs, verifyReleasePackage } from './check-release-package.mjs';
+import { computeStablePageHash, parseIndexNowArgs, runIndexNow } from './indexnow.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = resolve(__dirname, '..');
@@ -918,16 +929,22 @@ async function main() {
     assert.equal(sitemap.includes('404.html'), false, 'sitemap.xml must exclude 404.html');
     assert.equal(sitemap.includes('branchloom-docs-offline.html'), false, 'sitemap.xml must exclude offline docs HTML export');
 
-    // Verify offline docs HTML export is standalone, noindex, and embeds data URIs cleanly
-    const offlineDocsPath = join(tempProdOut, 'docs', 'branchloom-docs-offline.html');
-    assert.equal(existsSync(offlineDocsPath), true, 'Missing standalone offline docs HTML export');
-    const offlineHtml = readFileSync(offlineDocsPath, 'utf8');
-    assert.ok(offlineHtml.includes('<meta name="robots" content="noindex, nofollow">'), 'Offline docs HTML must be noindex');
-    assert.ok(offlineHtml.includes('data:image/webp;base64,'), 'Offline docs HTML must embed images as data URIs');
-    assert.equal(/src="https?:\/\//i.test(offlineHtml), false, 'Offline docs HTML must not reference remote image/script URLs');
-    assert.equal(/src="\/assets\//i.test(offlineHtml), false, 'Offline docs HTML must not depend on server /assets/ paths');
+    // Verify ALL 8 localized offline docs HTML exports are standalone, noindex, UTF-8, embedded data-URIs, and excluded from sitemap
+    for (const offEntry of getAllOfflineDocsEntries()) {
+      assert.equal(sitemap.includes(offEntry.route), false, `sitemap.xml must exclude ${offEntry.route}`);
+      const offDiskPath = join(tempProdOut, ...offEntry.route.replace(/^\/+/, '').split('/'));
+      assert.equal(existsSync(offDiskPath), true, `Missing standalone offline docs HTML export ${offEntry.route}`);
+      const offlineHtml = readFileSync(offDiskPath, 'utf8');
+      assert.ok(offlineHtml.includes(`<html lang="${offEntry.htmlLang}">`), `${offEntry.route}: expected <html lang="${offEntry.htmlLang}">`);
+      assert.ok(offlineHtml.includes('<meta charset="utf-8">'), `${offEntry.route}: expected UTF-8 meta charset`);
+      assert.ok(offlineHtml.includes('<meta name="robots" content="noindex, nofollow">'), `${offEntry.route}: must be noindex`);
+      assert.ok(offlineHtml.includes('data:image/webp;base64,'), `${offEntry.route}: must embed images as data URIs`);
+      assert.equal(/src="https?:\/\//i.test(offlineHtml), false, `${offEntry.route}: must not reference remote image/script URLs`);
+      assert.equal(/src="\/assets\//i.test(offlineHtml), false, `${offEntry.route}: must not depend on server /assets/ paths`);
+    }
 
-    // Verify local docs search indexes exist for EVERY published language and are valid JSON
+    // Verify local docs search indexes exist for EVERY published language, are valid JSON,
+    // AND every localized suggestion chip matches >= 1 section in its own language index!
     const publishedLangs = getPublishedLanguages();
     for (const lang of publishedLangs) {
       const idxFiles = readdirSync(join(tempProdOut, 'assets')).filter((f) =>
@@ -936,14 +953,38 @@ async function main() {
       assert.equal(idxFiles.length, 1, `Expected exactly one hashed docs search index for ${lang.code}`);
       const parsedIndex = JSON.parse(readFileSync(join(tempProdOut, 'assets', idxFiles[0]), 'utf8'));
       assert.ok(Array.isArray(parsedIndex) && parsedIndex.length >= 15, `Docs search index (${lang.code}) must include >= 15 sections`);
+
+      const bundle = getLocaleBundle(lang.code);
+      for (const term of bundle.docsHub.searchUi.suggestions || []) {
+        const tok = term.toLowerCase();
+        const hit = parsedIndex.some(
+          (item) =>
+            (item.title || '').toLowerCase().includes(tok) ||
+            (item.category || '').toLowerCase().includes(tok) ||
+            (item.keywords || '').toLowerCase().includes(tok),
+        );
+        assert.equal(hit, true, `Localized docs suggestion "${term}" (${lang.code}) must match >= 1 entry in search-index-${lang.code}`);
+      }
     }
 
-    // Verify full i18n parity: <html lang>, reciprocal hreflang + x-default, switcher links, product-fact parity, zero placeholders
+    // Verify full i18n parity across ALL 80 routes: <html lang>, reciprocal hreflang + x-default,
+    // exact sibling language-switcher targets, footer signing localization, changelog summaries & fallbacks,
+    // localized offline docs links, localized demo runtime config, and product-fact parity
     const routeEntries = getPublishedRouteEntries();
     for (const entry of routeEntries) {
       const html = readRouteHtml(tempProdOut, entry.route);
+      const langDef = publishedLangs.find((l) => l.code === entry.lang);
       assert.ok(html.includes(`<html lang="${entry.htmlLang}">`), `${entry.route}: expected <html lang="${entry.htmlLang}">`);
       assert.equal(/\b(?:TODO:|FIXME|TBD|LOREM IPSUM)\b/.test(html), false, `${entry.route}: placeholder marker detected`);
+
+      if (entry.lang !== 'en') {
+        // Guard against English footer signing status leaking into non-EN footers
+        assert.equal(
+          html.includes(`(${release.publishedAt}, unsigned)`),
+          false,
+          `${entry.route}: untranslated English footer signing status leaked`,
+        );
+      }
 
       if (publishedLangs.length > 1) {
         const expectedAlts = getHreflangAlternates(entry.basePath);
@@ -952,9 +993,47 @@ async function main() {
           assert.ok(html.includes(tag), `${entry.route}: missing reciprocal hreflang tag ${tag}`);
         }
         assert.ok(html.includes('class="lang-switcher"'), `${entry.route}: missing language switcher`);
+
+        // Verify language switcher links map to exact localized sibling route for EVERY published language
+        for (const targetLang of publishedLangs) {
+          const expectedHref = localizeRoute(targetLang, entry.basePath);
+          const expectedCurrent = targetLang.code === entry.lang ? ' aria-current="true"' : '';
+          const switcherLink = `<a href="${expectedHref}" hreflang="${targetLang.hreflang}" lang="${targetLang.hreflang}"${expectedCurrent}>`;
+          assert.ok(html.includes(switcherLink), `${entry.route}: missing exact language-switcher sibling link ${switcherLink}`);
+        }
       }
 
-      // Product-fact parity on every language's /download/ and /docs/
+      if (entry.key === 'docs') {
+        const expectedOffHref = getOfflineDocsRoute(langDef);
+        assert.ok(html.includes(`href="${expectedOffHref}"`), `${entry.route}: must link to localized offline docs ${expectedOffHref}`);
+      }
+
+      if (entry.key === 'demo') {
+        const cfgMatch = html.match(/<script type="application\/json" id="demo-config">([\s\S]*?)<\/script>/);
+        assert.ok(cfgMatch, `${entry.route}: missing demo-config JSON`);
+        const demoCfg = JSON.parse(cfgMatch[1]);
+        assert.ok(demoCfg.ui?.runtime?.boardModeAria, `${entry.route}: missing localized demo runtime strings`);
+        if (entry.lang !== 'en') {
+          assert.notEqual(demoCfg.ui.runtime.boardModeAria, 'Board display mode', `${entry.route}: untranslated demo runtime boardModeAria`);
+          assert.notEqual(demoCfg.ui.runtime.noAiManual, 'No AI (manual)', `${entry.route}: untranslated demo runtime noAiManual`);
+        }
+      }
+
+      if (entry.key === 'changelog') {
+        assert.ok(html.includes(release.tag), `${entry.route}: changelog missing latest tag ${release.tag}`);
+        assert.ok(html.includes(release.installerName), `${entry.route}: changelog missing exact installer filename`);
+        assert.ok(html.includes(release.installerSha256), `${entry.route}: changelog missing exact SHA-256`);
+        if (entry.lang !== 'de') {
+          // v0.1.25 original notes are German; non-DE pages must include translated summary + accessible original in lang="de"
+          assert.ok(html.includes('class="release-original"'), `${entry.route}: changelog missing collapsible original release notes`);
+          assert.ok(html.includes('lang="de"'), `${entry.route}: changelog missing lang="de" marker on German original notes`);
+        }
+        if (entry.lang !== 'en') {
+          assert.ok(html.includes('lang="en"'), `${entry.route}: changelog missing lang="en" marker on English v0.1.20 original notes`);
+        }
+      }
+
+      // Product-fact parity on every language's /download/
       if (entry.key === 'download') {
         assert.ok(html.includes(release.tag), `${entry.route}: missing release tag ${release.tag}`);
         assert.ok(html.includes(release.installerSha256), `${entry.route}: missing exact SHA-256 ${release.installerSha256}`);
@@ -962,6 +1041,21 @@ async function main() {
         assert.ok(html.includes('Windows 11'), `${entry.route}: missing Windows 11 platform fact`);
       }
     }
+
+    // Changelog translation fallback safety: mutated or future releases NEVER inherit stale translations
+    const staleFallback = resolveReleaseLocalization(
+      { tag: 'v0.1.25', summary: 'Updated official release notes that differ from hash.', highlights: [] },
+      'ja',
+    );
+    assert.equal(staleFallback.kind, 'fallback-original', 'Edited release text must fall back to original instead of reusing mismatched translation');
+    assert.equal(staleFallback.originalLang, 'en');
+    const futureFallback = resolveReleaseLocalization(
+      { tag: 'v0.1.99', summary: 'Brand new future release notes.', highlights: ['Added verified feature X'] },
+      'de',
+    );
+    assert.equal(futureFallback.kind, 'fallback-original', 'Future release without translation must fall back cleanly to marked original notes');
+    const emptyRel = resolveReleaseLocalization({ tag: 'v0.1.22', summary: '', highlights: [] }, 'ja');
+    assert.equal(emptyRel.kind, 'empty', 'Release without notes must stay empty without invented copy');
 
     const prodRobots = readFileSync(join(tempProdOut, 'robots.txt'), 'utf8');
     assert.ok(prodRobots.includes('User-agent: Googlebot'), 'robots.txt must mention Googlebot');
@@ -988,13 +1082,50 @@ async function main() {
     console.log('7b. Verifying deterministic SHA-256 asset hashing (stability + mutation sensitivity)...');
     checkContentHashingRegressions(tempWorkDir, tempProdOut, testProdOrigin);
 
-    // Verify IndexNow content-hash diff (first run, unchanged, added/changed/removed, dry-run immutability, secret redaction)
-    console.log('7c. Verifying IndexNow content-hash diffing, dry-run safety & secret redaction...');
+    // Verify IndexNow domain isolation, CLI fail-safe, baseline validation, mocked submit & secret redaction (100% offline!)
+    console.log('7c. Verifying IndexNow domain isolation, CLI fail-safe, baseline guards & mocked submit...');
     const indexNowScript = join(__dirname, 'indexnow.mjs');
     const baselineFile = join(tempWorkDir, 'indexnow-baseline.json');
     const fakeSecretKey = 'secret-indexnow-test-token-987654';
 
-    // First run (no baseline exists)
+    // P1-4 CLI Fail-Safe negative tests
+    assert.throws(() => parseIndexNowArgs(['--dry-run', '--submit']), /conflicting/i, '--dry-run and --submit together MUST fail');
+    assert.throws(() => parseIndexNowArgs(['--submit', '--dry-run']), /conflicting/i, '--submit and --dry-run together MUST fail');
+    assert.throws(() => parseIndexNowArgs(['--unknown-flag']), /unknown CLI argument/i, 'Unknown CLI flag MUST fail');
+    assert.throws(() => parseIndexNowArgs(['']), /empty CLI argument/i, 'Empty CLI arg MUST fail');
+    assert.throws(() => parseIndexNowArgs(['--dist=']), /must not be empty/i, 'Empty --dist= MUST fail');
+    assert.throws(() => parseIndexNowArgs(['--baseline=']), /must not be empty/i, 'Empty --baseline= MUST fail');
+    assert.throws(() => parseIndexNowArgs(['--dry-run', '--dry-run']), /duplicate/i, 'Duplicate --dry-run MUST fail');
+    assert.throws(() => parseIndexNowArgs(['--submit', '--submit']), /duplicate/i, 'Duplicate --submit MUST fail');
+
+    // Confirm CLI subprocess ALSO rejects --dry-run --submit immediately (even without INDEXNOW_KEY!)
+    let conflictCliFailed = false;
+    try {
+      execFileSync(process.execPath, [indexNowScript, '--dry-run', '--submit', `--dist=${tempProdOut}`], {
+        cwd: websiteRoot,
+        stdio: 'pipe',
+      });
+    } catch {
+      conflictCliFailed = true;
+    }
+    assert.equal(conflictCliFailed, true, 'CLI subprocess must fail immediately on --dry-run --submit');
+
+    // Default (no --submit flag) MUST stay in dry-run, perform 0 network calls, and NOT create baseline
+    let mockFetchCalls = 0;
+    const blockingFetch = async () => {
+      mockFetchCalls += 1;
+      throw new Error('Network call forbidden during dry-run');
+    };
+    const defaultDryRes = await runIndexNow([`--dist=${tempProdOut}`, `--baseline=${baselineFile}`], {
+      env: { INDEXNOW_KEY: fakeSecretKey },
+      fetchImpl: blockingFetch,
+    });
+    assert.equal(defaultDryRes.mode, 'dry-run');
+    assert.equal(defaultDryRes.firstRun, true);
+    assert.equal(mockFetchCalls, 0, 'Dry-run must make 0 network requests');
+    assert.equal(existsSync(baselineFile), false, 'Dry-run must NEVER create baseline file');
+
+    // First run via CLI subprocess (secret redaction check)
     const dryRun1Raw = execFileSync(
       process.execPath,
       [indexNowScript, '--dry-run', `--dist=${tempProdOut}`, `--baseline=${baselineFile}`],
@@ -1008,100 +1139,397 @@ async function main() {
     assert.equal(dryRun1.added.length, EXPECTED_ROUTES.length);
     assert.equal(dryRun1.urlCount, EXPECTED_ROUTES.length);
 
-    // Build baseline from current production output and verify unchanged run reports 0 changes
+    // Build valid baseline from current production output
     const baselineHashes = {};
     for (const r of EXPECTED_ROUTES) {
       const fullUrl = `${testProdOrigin}${r}`;
       baselineHashes[fullUrl] = computeStablePageHash(tempProdOut, fullUrl);
     }
-    const baselinePayload = JSON.stringify({ host: 'verify-branchloom-prod.org', updatedAt: '2026-12-18T00:00:00Z', hashes: baselineHashes }, null, 2);
+    const baselinePayload = JSON.stringify(
+      { origin: testProdOrigin, host: 'verify-branchloom-prod.org', updatedAt: '2026-12-18T00:00:00Z', hashes: baselineHashes },
+      null,
+      2,
+    );
     writeFileSync(baselineFile, baselinePayload, 'utf8');
 
-    const dryRunUnchanged = JSON.parse(
-      execFileSync(
-        process.execPath,
-        [indexNowScript, '--dry-run', `--dist=${tempProdOut}`, `--baseline=${baselineFile}`],
-        { cwd: websiteRoot, encoding: 'utf8' },
-      ),
-    );
+    // Second run without content changes -> 0 submit URLs
+    const dryRunUnchanged = await runIndexNow(['--dry-run', `--dist=${tempProdOut}`, `--baseline=${baselineFile}`], {
+      fetchImpl: blockingFetch,
+    });
     assert.equal(dryRunUnchanged.firstRun, false);
     assert.equal(dryRunUnchanged.urlCount, 0, 'Unchanged site must report 0 URLs to submit');
     assert.equal(dryRunUnchanged.unchangedCount, EXPECTED_ROUTES.length);
 
-    // Mutate an isolated fixture copy: edit /compare/, remove /changelog/ from sitemap, add /new-test-page/
-    const mutatedDist = join(tempWorkDir, 'indexnow-mutated-dist');
-    cpSync(tempProdOut, mutatedDist, { recursive: true });
+    // P0-3 Negative 1: Foreign baseline domain -> MUST refuse (and NEVER alter baseline!)
+    const foreignBaselinePath = join(tempWorkDir, 'indexnow-foreign-baseline.json');
+    const foreignBaselineText = JSON.stringify({
+      origin: 'https://old-other-domain.org',
+      host: 'old-other-domain.org',
+      updatedAt: '2026-12-01T00:00:00Z',
+      hashes: { 'https://old-other-domain.org/removed-old/': 'a'.repeat(64) },
+    });
+    writeFileSync(foreignBaselinePath, foreignBaselineText, 'utf8');
+    await assert.rejects(
+      () => runIndexNow(['--dry-run', `--dist=${tempProdOut}`, `--baseline=${foreignBaselinePath}`], { fetchImpl: blockingFetch }),
+      /does not match current build/i,
+      'Foreign baseline domain must be rejected',
+    );
+    assert.equal(readFileSync(foreignBaselinePath, 'utf8'), foreignBaselineText, 'Failed run must leave foreign baseline untouched');
+
+    // P0-3 Negative 2: Mixed domains inside same baseline (matching host field, 1 foreign URL key) -> MUST refuse
+    const mixedBaselinePath = join(tempWorkDir, 'indexnow-mixed-baseline.json');
     writeFileSync(
-      join(mutatedDist, 'compare', 'index.html'),
-      `${readFileSync(join(mutatedDist, 'compare', 'index.html'), 'utf8')}\n<!-- content change -->`,
+      mixedBaselinePath,
+      JSON.stringify({
+        origin: testProdOrigin,
+        host: 'verify-branchloom-prod.org',
+        hashes: { ...baselineHashes, 'https://other-host.org/': 'b'.repeat(64) },
+      }),
       'utf8',
     );
-    mkdirSync(join(mutatedDist, 'new-test-page'), { recursive: true });
-    writeFileSync(join(mutatedDist, 'new-test-page', 'index.html'), '<!doctype html><html><body>New</body></html>', 'utf8');
-    let mutatedSitemap = readFileSync(join(mutatedDist, 'sitemap.xml'), 'utf8');
-    mutatedSitemap = mutatedSitemap.replace(
-      new RegExp(`\\s*<url>\\s*<loc>${testProdOrigin}/changelog/</loc>[\\s\\S]*?</url>`),
-      '',
+    await assert.rejects(
+      () => runIndexNow(['--dry-run', `--dist=${tempProdOut}`, `--baseline=${mixedBaselinePath}`], { fetchImpl: blockingFetch }),
+      /foreign-domain URL/i,
+      'Mixed-domain baseline must be rejected',
     );
-    mutatedSitemap = mutatedSitemap.replace(
-      '</urlset>',
-      `  <url>\n    <loc>${testProdOrigin}/new-test-page/</loc>\n    <lastmod>2026-12-18</lastmod>\n  </url>\n</urlset>`,
-    );
-    writeFileSync(join(mutatedDist, 'sitemap.xml'), mutatedSitemap, 'utf8');
 
-    const dryRunMutated = JSON.parse(
-      execFileSync(
-        process.execPath,
-        [indexNowScript, '--dry-run', `--dist=${mutatedDist}`, `--baseline=${baselineFile}`],
-        { cwd: websiteRoot, encoding: 'utf8' },
+    // P0-3 Negative 3: Removed URL belonging to a foreign domain -> MUST refuse
+    const foreignRemovedBaselinePath = join(tempWorkDir, 'indexnow-foreign-removed.json');
+    writeFileSync(
+      foreignRemovedBaselinePath,
+      JSON.stringify({
+        host: 'verify-branchloom-prod.org',
+        hashes: { ...baselineHashes, 'https://stale-foreign.org/deleted-page/': 'c'.repeat(64) },
+      }),
+      'utf8',
+    );
+    await assert.rejects(
+      () => runIndexNow(['--dry-run', `--dist=${tempProdOut}`, `--baseline=${foreignRemovedBaselinePath}`], { fetchImpl: blockingFetch }),
+      /foreign-domain URL/i,
+      'Foreign removed URL in baseline must be rejected',
+    );
+
+    // P0-3 Negative 4: Invalid stored SHA-256 hash -> MUST refuse
+    const badHashBaselinePath = join(tempWorkDir, 'indexnow-bad-hash.json');
+    writeFileSync(
+      badHashBaselinePath,
+      JSON.stringify({
+        origin: testProdOrigin,
+        host: 'verify-branchloom-prod.org',
+        hashes: { ...baselineHashes, [`${testProdOrigin}/`]: 'not-a-valid-sha256-digest' },
+      }),
+      'utf8',
+    );
+    await assert.rejects(
+      () => runIndexNow(['--dry-run', `--dist=${tempProdOut}`, `--baseline=${badHashBaselinePath}`], { fetchImpl: blockingFetch }),
+      /invalid stored SHA-256 hash/i,
+      'Invalid SHA-256 in baseline must be rejected',
+    );
+
+    // P0-3 Negative 5: Corrupted JSON file -> MUST refuse
+    const corruptBaselinePath = join(tempWorkDir, 'indexnow-corrupt.json');
+    writeFileSync(corruptBaselinePath, '{ "host": "verify-branchloom-prod.org", broken', 'utf8');
+    await assert.rejects(
+      () => runIndexNow(['--dry-run', `--dist=${tempProdOut}`, `--baseline=${corruptBaselinePath}`], { fetchImpl: blockingFetch }),
+      /corrupted baseline JSON/i,
+      'Corrupted JSON baseline must be rejected',
+    );
+
+    // Positive: One genuinely changed page -> submits ONLY that 1 URL
+    const oneChangedDist = join(tempWorkDir, 'indexnow-one-changed');
+    cpSync(tempProdOut, oneChangedDist, { recursive: true });
+    writeFileSync(
+      join(oneChangedDist, 'compare', 'index.html'),
+      `${readFileSync(join(oneChangedDist, 'compare', 'index.html'), 'utf8')}\n<!-- one edit -->`,
+      'utf8',
+    );
+    const dryOneChanged = await runIndexNow(['--dry-run', `--dist=${oneChangedDist}`, `--baseline=${baselineFile}`], {
+      fetchImpl: blockingFetch,
+    });
+    assert.deepEqual(dryOneChanged.changed, [`${testProdOrigin}/compare/`]);
+    assert.deepEqual(dryOneChanged.added, []);
+    assert.deepEqual(dryOneChanged.removed, []);
+    assert.equal(dryOneChanged.urlCount, 1);
+
+    // Positive: One removed page of the SAME domain -> submits ONLY that removed URL
+    const oneRemovedDist = join(tempWorkDir, 'indexnow-one-removed');
+    cpSync(tempProdOut, oneRemovedDist, { recursive: true });
+    writeFileSync(
+      join(oneRemovedDist, 'sitemap.xml'),
+      readFileSync(join(oneRemovedDist, 'sitemap.xml'), 'utf8').replace(
+        new RegExp(`\\s*<url>\\s*<loc>${testProdOrigin}/changelog/</loc>[\\s\\S]*?</url>`),
+        '',
       ),
+      'utf8',
     );
-    assert.deepEqual(dryRunMutated.added, [`${testProdOrigin}/new-test-page/`]);
-    assert.deepEqual(dryRunMutated.changed, [`${testProdOrigin}/compare/`]);
-    assert.deepEqual(dryRunMutated.removed, [`${testProdOrigin}/changelog/`]);
-    assert.equal(dryRunMutated.urlCount, 3);
-    assert.equal(readFileSync(baselineFile, 'utf8'), baselinePayload, 'Dry-run must leave baseline file byte-for-byte unchanged');
+    const dryOneRemoved = await runIndexNow(['--dry-run', `--dist=${oneRemovedDist}`, `--baseline=${baselineFile}`], {
+      fetchImpl: blockingFetch,
+    });
+    assert.deepEqual(dryOneRemoved.removed, [`${testProdOrigin}/changelog/`]);
+    assert.deepEqual(dryOneRemoved.added, []);
+    assert.deepEqual(dryOneRemoved.changed, []);
+    assert.equal(dryOneRemoved.urlCount, 1);
+    assert.equal(readFileSync(baselineFile, 'utf8'), baselinePayload, 'Dry-run must leave baseline byte-for-byte unchanged');
 
-    let previewIndexNowFailed = false;
-    try {
-      execFileSync(process.execPath, [indexNowScript, '--dry-run', `--dist=${tempPreviewOut}`], {
-        cwd: websiteRoot,
-        stdio: 'pipe',
-      });
-    } catch {
-      previewIndexNowFailed = true;
-    }
-    assert.equal(previewIndexNowFailed, true, 'IndexNow must refuse preview build without sitemap.xml');
+    // Mocked authorized --submit (HTTP 500 failure must redact key AND leave baseline untouched; HTTP 200 updates baseline!)
+    const submitBaselinePath = join(tempWorkDir, 'indexnow-submit-baseline.json');
+    writeFileSync(submitBaselinePath, baselinePayload, 'utf8');
+    await assert.rejects(
+      () =>
+        runIndexNow(['--submit', `--dist=${oneChangedDist}`, `--baseline=${submitBaselinePath}`], {
+          env: { INDEXNOW_KEY: fakeSecretKey },
+          fetchImpl: async () => ({
+            ok: false,
+            status: 500,
+            text: async () => `Upstream error echoing ${fakeSecretKey}`,
+          }),
+        }),
+      (err) => {
+        assert.equal(err.message.includes(fakeSecretKey), false, 'Error message must redact INDEXNOW_KEY');
+        assert.ok(err.message.includes('<REDACTED>'));
+        return true;
+      },
+    );
+    assert.equal(readFileSync(submitBaselinePath, 'utf8'), baselinePayload, 'Failed submit must NOT modify baseline');
 
-    // Keep published language count referenced cleanly
+    let capturedSubmitBody = null;
+    const submitOk = await runIndexNow(['--submit', `--dist=${oneChangedDist}`, `--baseline=${submitBaselinePath}`], {
+      env: { INDEXNOW_KEY: fakeSecretKey },
+      fetchImpl: async (url, init) => {
+        assert.equal(url, 'https://api.indexnow.org/IndexNow');
+        capturedSubmitBody = JSON.parse(init.body);
+        return { ok: true, status: 200, text: async () => '' };
+      },
+    });
+    assert.equal(submitOk.submitted, true);
+    assert.deepEqual(capturedSubmitBody.urlList, [`${testProdOrigin}/compare/`]);
+    assert.equal(capturedSubmitBody.host, 'verify-branchloom-prod.org');
+    assert.notEqual(readFileSync(submitBaselinePath, 'utf8'), baselinePayload, 'Successful authorized submit must update baseline');
+
+    // Preview build without sitemap.xml must still fail
+    await assert.rejects(
+      () => runIndexNow(['--dry-run', `--dist=${tempPreviewOut}`], { fetchImpl: blockingFetch }),
+      /missing .*sitemap\.xml/i,
+      'IndexNow must refuse preview build without sitemap.xml',
+    );
+
     assert.ok(getPublishedLanguages().length >= 1);
 
-    console.log('7d. Verifying local release-package checker (positive clean package + negative defects)...');
+    console.log('7d. Verifying release-package origin confirmation & all 9 sitemap regression scenarios...');
     // Prepare a clean copy of tempProdOut WITHOUT .branchloom-temp-build-marker (simulating real dist/)
     const cleanReleaseCopy = join(tempWorkDir, 'clean-release-pkg');
     cpSync(tempProdOut, cleanReleaseCopy, { recursive: true });
     rmSync(join(cleanReleaseCopy, '.branchloom-temp-build-marker'), { force: true });
-    const cleanRes = verifyReleasePackage(cleanReleaseCopy);
-    assert.equal(cleanRes.ok, true, `Expected clean release package to pass, got: ${cleanRes.errors.join('; ')}`);
 
-    // Negative 1: preview build must fail release-package verification
+    // P0-1 CLI arg guards
+    assert.throws(() => parseReleaseCheckArgs(['--unknown-flag']), /Unknown CLI argument/i);
+    assert.throws(() => parseReleaseCheckArgs(['--expected-origin=']), /must not be empty/i);
+    assert.throws(() => parseReleaseCheckArgs(['--expected-origin=https://a.org', '--expected-origin=https://b.org']), /Duplicate/i);
+
+    // P0-1 Positive: structure-only check (no SITE_URL / no --expected-origin) passes with originConfirmed=false
+    const unconfirmedRes = verifyReleasePackage(cleanReleaseCopy);
+    assert.equal(unconfirmedRes.ok, true, `Clean package structure check failed: ${unconfirmedRes.errors.join('; ')}`);
+    assert.equal(unconfirmedRes.originConfirmed, false, 'Without expected origin, originConfirmed must be false');
+
+    // P0-1 Positive: confirmed via SITE_URL env and/or --expected-origin matching built origin
+    const envConfirmedRes = verifyReleasePackage(cleanReleaseCopy, { envSiteUrl: testProdOrigin });
+    assert.equal(envConfirmedRes.ok, true, `Matching SITE_URL failed: ${envConfirmedRes.errors.join('; ')}`);
+    assert.equal(envConfirmedRes.originConfirmed, true);
+
+    const cliConfirmedRes = verifyReleasePackage(cleanReleaseCopy, { expectedOrigin: `${testProdOrigin}/` });
+    assert.equal(cliConfirmedRes.ok, true, `Matching --expected-origin failed: ${cliConfirmedRes.errors.join('; ')}`);
+    assert.equal(cliConfirmedRes.originConfirmed, true);
+
+    const bothMatchingRes = verifyReleasePackage(cleanReleaseCopy, {
+      expectedOrigin: testProdOrigin,
+      envSiteUrl: `${testProdOrigin}/`,
+    });
+    assert.equal(bothMatchingRes.ok, true);
+
+    // P0-1 Negative: DIFFERENT valid SITE_URL or --expected-origin MUST FAIL!
+    const otherValidOrigin = 'https://other-branchloom-prod.org';
+    const mismatchEnvRes = verifyReleasePackage(cleanReleaseCopy, { envSiteUrl: otherValidOrigin });
+    assert.equal(mismatchEnvRes.ok, false, 'Mismatched SITE_URL must fail release-package check');
+    const mismatchCliRes = verifyReleasePackage(cleanReleaseCopy, { expectedOrigin: otherValidOrigin });
+    assert.equal(mismatchCliRes.ok, false, 'Mismatched --expected-origin must fail release-package check');
+    const conflictingOptsRes = verifyReleasePackage(cleanReleaseCopy, {
+      expectedOrigin: testProdOrigin,
+      envSiteUrl: otherValidOrigin,
+    });
+    assert.equal(conflictingOptsRes.ok, false, 'Conflicting --expected-origin and SITE_URL must fail');
+    const invalidOriginRes = verifyReleasePackage(cleanReleaseCopy, { expectedOrigin: 'http://localhost' });
+    assert.equal(invalidOriginRes.ok, false, 'Invalid --expected-origin must fail');
+
+    // Helper for isolated release-package mutations (cleans up each temp copy immediately)
+    const makeMutatedRelease = (name, mutator) => {
+      const dir = join(tempWorkDir, `rel-${name}`);
+      cpSync(cleanReleaseCopy, dir, { recursive: true });
+      try {
+        mutator(dir);
+        return verifyReleasePackage(dir, { expectedOrigin: testProdOrigin });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    // P0-1 artifact-specific origin mismatch checks (robots, llms, og:image, hreflang, JSON-LD)
+    assert.equal(
+      makeMutatedRelease('bad-robots-origin', (d) => {
+        writeFileSync(join(d, 'robots.txt'), readFileSync(join(d, 'robots.txt'), 'utf8').replace(testProdOrigin, otherValidOrigin), 'utf8');
+      }).ok,
+      false,
+      'robots.txt with wrong Sitemap origin must fail',
+    );
+    assert.equal(
+      makeMutatedRelease('bad-llms-origin', (d) => {
+        writeFileSync(join(d, 'llms.txt'), readFileSync(join(d, 'llms.txt'), 'utf8').replace(testProdOrigin, otherValidOrigin), 'utf8');
+      }).ok,
+      false,
+      'llms.txt with wrong origin must fail',
+    );
+    assert.equal(
+      makeMutatedRelease('bad-og-image-origin', (d) => {
+        writeFileSync(
+          join(d, 'index.html'),
+          readFileSync(join(d, 'index.html'), 'utf8').replace(`property="og:image" content="${testProdOrigin}`, `property="og:image" content="${otherValidOrigin}`),
+          'utf8',
+        );
+      }).ok,
+      false,
+      'og:image with wrong origin must fail',
+    );
+    assert.equal(
+      makeMutatedRelease('bad-hreflang-origin', (d) => {
+        writeFileSync(
+          join(d, 'index.html'),
+          readFileSync(join(d, 'index.html'), 'utf8').replace(`hreflang="x-default" href="${testProdOrigin}`, `hreflang="x-default" href="${otherValidOrigin}`),
+          'utf8',
+        );
+      }).ok,
+      false,
+      'hreflang x-default with wrong origin must fail',
+    );
+    assert.equal(
+      makeMutatedRelease('bad-jsonld-origin', (d) => {
+        writeFileSync(
+          join(d, 'index.html'),
+          readFileSync(join(d, 'index.html'), 'utf8').replace(`"screenshot":"${testProdOrigin}`, `"screenshot":"${otherValidOrigin}`),
+          'utf8',
+        );
+      }).ok,
+      false,
+      'JSON-LD internal URL with wrong origin must fail',
+    );
+
+    // P0-2 ALL 9 Sitemap Regression Scenarios (Scenario 1 already verified by envConfirmedRes.ok === true above!)
+    // 2. Missing one URL (79 URLs)
+    assert.equal(
+      makeMutatedRelease('sm-missing', (d) => {
+        const sm = readFileSync(join(d, 'sitemap.xml'), 'utf8');
+        writeFileSync(join(d, 'sitemap.xml'), sm.replace(new RegExp(`\\s*<url>\\s*<loc>${testProdOrigin}/compare/</loc>[\\s\\S]*?</url>`), ''), 'utf8');
+      }).ok,
+      false,
+      'Sitemap missing 1 URL must fail',
+    );
+    // 3. Duplicate URL added (81 URLs)
+    assert.equal(
+      makeMutatedRelease('sm-duplicate-extra', (d) => {
+        const sm = readFileSync(join(d, 'sitemap.xml'), 'utf8');
+        writeFileSync(
+          join(d, 'sitemap.xml'),
+          sm.replace('</urlset>', `  <url>\n    <loc>${testProdOrigin}/</loc>\n    <lastmod>2026-12-18</lastmod>\n  </url>\n</urlset>`),
+          'utf8',
+        );
+      }).ok,
+      false,
+      'Sitemap with duplicate URL added must fail',
+    );
+    // 4. One URL replaced by duplicate of another existing URL (SAME count = 80, only 79 unique!)
+    assert.equal(
+      makeMutatedRelease('sm-replaced-with-dup', (d) => {
+        const sm = readFileSync(join(d, 'sitemap.xml'), 'utf8');
+        writeFileSync(join(d, 'sitemap.xml'), sm.replace(`<loc>${testProdOrigin}/compare/</loc>`, `<loc>${testProdOrigin}/docs/</loc>`), 'utf8');
+      }).ok,
+      false,
+      'Sitemap with 80 entries where 1 URL was replaced by a duplicate (79 unique) MUST fail',
+    );
+    // 5. Foreign domain in sitemap
+    assert.equal(
+      makeMutatedRelease('sm-foreign-domain', (d) => {
+        const sm = readFileSync(join(d, 'sitemap.xml'), 'utf8');
+        writeFileSync(join(d, 'sitemap.xml'), sm.replace(`<loc>${testProdOrigin}/compare/</loc>`, `<loc>${otherValidOrigin}/compare/</loc>`), 'utf8');
+      }).ok,
+      false,
+      'Sitemap containing a foreign domain must fail',
+    );
+    // 6. Wrong language path in sitemap
+    assert.equal(
+      makeMutatedRelease('sm-wrong-lang', (d) => {
+        const sm = readFileSync(join(d, 'sitemap.xml'), 'utf8');
+        writeFileSync(join(d, 'sitemap.xml'), sm.replace(`<loc>${testProdOrigin}/de/docs/</loc>`, `<loc>${testProdOrigin}/zz/docs/</loc>`), 'utf8');
+      }).ok,
+      false,
+      'Sitemap with wrong language path must fail',
+    );
+    // 7. Sitemap URL pointing to non-existent HTML file on disk
+    assert.equal(
+      makeMutatedRelease('sm-missing-html', (d) => {
+        rmSync(join(d, 'compare', 'index.html'), { force: true });
+      }).ok,
+      false,
+      'Sitemap pointing to missing HTML document must fail',
+    );
+    // 8. HTML document with mismatched canonical vs sitemap <loc>
+    assert.equal(
+      makeMutatedRelease('sm-bad-canonical', (d) => {
+        const htmlPath = join(d, 'compare', 'index.html');
+        writeFileSync(
+          htmlPath,
+          readFileSync(htmlPath, 'utf8').replace(`rel="canonical" href="${testProdOrigin}/compare/"`, `rel="canonical" href="${testProdOrigin}/docs/"`),
+          'utf8',
+        );
+      }).ok,
+      false,
+      'HTML with canonical mismatching sitemap <loc> must fail',
+    );
+    // 9a/9b/9c. Unexpected query string, fragment, or missing trailing slash in sitemap
+    assert.equal(
+      makeMutatedRelease('sm-query', (d) => {
+        const sm = readFileSync(join(d, 'sitemap.xml'), 'utf8');
+        writeFileSync(join(d, 'sitemap.xml'), sm.replace(`<loc>${testProdOrigin}/compare/</loc>`, `<loc>${testProdOrigin}/compare/?utm=1</loc>`), 'utf8');
+      }).ok,
+      false,
+      'Sitemap URL with query string must fail',
+    );
+    assert.equal(
+      makeMutatedRelease('sm-fragment', (d) => {
+        const sm = readFileSync(join(d, 'sitemap.xml'), 'utf8');
+        writeFileSync(join(d, 'sitemap.xml'), sm.replace(`<loc>${testProdOrigin}/compare/</loc>`, `<loc>${testProdOrigin}/compare/#top</loc>`), 'utf8');
+      }).ok,
+      false,
+      'Sitemap URL with fragment must fail',
+    );
+    assert.equal(
+      makeMutatedRelease('sm-no-slash', (d) => {
+        const sm = readFileSync(join(d, 'sitemap.xml'), 'utf8');
+        writeFileSync(join(d, 'sitemap.xml'), sm.replace(`<loc>${testProdOrigin}/compare/</loc>`, `<loc>${testProdOrigin}/compare</loc>`), 'utf8');
+      }).ok,
+      false,
+      'Sitemap URL missing trailing slash must fail',
+    );
+
+    // Existing structural negatives (preview build, temp build marker, accidental noindex)
     const previewPkgRes = verifyReleasePackage(tempPreviewOut);
     assert.equal(previewPkgRes.ok, false, 'Preview build must fail check-release-package');
-
-    // Negative 2: temp build marker present must fail release-package verification
-    const markedPkgRes = verifyReleasePackage(tempProdOut);
+    const markedPkgRes = verifyReleasePackage(tempProdOut, { expectedOrigin: testProdOrigin });
     assert.equal(markedPkgRes.ok, false, 'Package containing .branchloom-temp-build-marker must fail check-release-package');
-
-    // Negative 3: accidental noindex on a public route must fail
-    const badNoindexCopy = join(tempWorkDir, 'bad-noindex-pkg');
-    cpSync(cleanReleaseCopy, badNoindexCopy, { recursive: true });
-    writeFileSync(
-      join(badNoindexCopy, 'index.html'),
-      readFileSync(join(badNoindexCopy, 'index.html'), 'utf8').replace('index, follow', 'noindex, nofollow'),
-      'utf8',
+    assert.equal(
+      makeMutatedRelease('bad-noindex', (d) => {
+        writeFileSync(join(d, 'index.html'), readFileSync(join(d, 'index.html'), 'utf8').replace('index, follow', 'noindex, nofollow'), 'utf8');
+      }).ok,
+      false,
+      'Public route with accidental noindex must fail check-release-package',
     );
-    const badNoindexRes = verifyReleasePackage(badNoindexCopy);
-    assert.equal(badNoindexRes.ok, false, 'Public route with accidental noindex must fail check-release-package');
 
     console.log('8. Verifying build-isolation guarantee (existing dist/ and dist-preview/ untouched)...');
     const afterProdDist = snapshotDirectory(prodDistDir);

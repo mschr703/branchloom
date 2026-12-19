@@ -70,6 +70,23 @@ export function getHreflangAlternates(basePath) {
   return list;
 }
 
+export function getOfflineDocsRoute(langDef) {
+  return `${localizeRoute(langDef, '/docs/')}branchloom-docs-offline.html`;
+}
+
+export function getOfflineDocsFilename(langDef) {
+  return langDef.code === 'en' ? 'branchloom-docs-offline.html' : `branchloom-docs-offline-${langDef.code}.html`;
+}
+
+export function getAllOfflineDocsEntries() {
+  return getPublishedLanguages().map((langDef) => ({
+    code: langDef.code,
+    htmlLang: langDef.htmlLang,
+    route: getOfflineDocsRoute(langDef),
+    filename: getOfflineDocsFilename(langDef),
+  }));
+}
+
 export function getLanguageSwitcher(currentLangCode, basePath) {
   const langs = getPublishedLanguages();
   if (langs.length <= 1) return null;

@@ -1,18 +1,52 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getAllPublicRoutes } from '../src/content/routes-registry.mjs';
+import {
+  BASE_PAGE_DEFS,
+  getAllOfflineDocsEntries,
+  getHreflangAlternates,
+  getPublishedRouteEntries,
+} from '../src/content/routes-registry.mjs';
 import { validateCanonicalSiteUrl } from './url-validation.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = resolve(__dirname, '..');
 
-function parseArgs(argv) {
+const ALLOWED_EXTERNAL_HOSTS = new Set([
+  'github.com',
+  'raw.githubusercontent.com',
+  'schema.org',
+  'polyformproject.org',
+]);
+
+export function parseReleaseCheckArgs(argv) {
   let distDir = join(websiteRoot, 'dist');
+  let expectedOrigin = null;
+  let seenDist = false;
+  let seenOrigin = false;
+
   for (const arg of argv) {
-    if (arg.startsWith('--dist=')) distDir = resolve(websiteRoot, arg.slice('--dist='.length));
+    if (arg === '') {
+      throw new Error('Empty CLI argument is not allowed.');
+    }
+    if (arg.startsWith('--dist=')) {
+      if (seenDist) throw new Error('Duplicate --dist parameter.');
+      const val = arg.slice('--dist='.length).trim();
+      if (!val) throw new Error('--dist parameter must not be empty.');
+      distDir = resolve(websiteRoot, val);
+      seenDist = true;
+    } else if (arg.startsWith('--expected-origin=')) {
+      if (seenOrigin) throw new Error('Duplicate --expected-origin parameter.');
+      const val = arg.slice('--expected-origin='.length).trim();
+      if (!val) throw new Error('--expected-origin parameter must not be empty.');
+      expectedOrigin = val;
+      seenOrigin = true;
+    } else {
+      throw new Error(`Unknown CLI argument "${arg}". Supported flags: --dist=<dir>, --expected-origin=<https://origin>.`);
+    }
   }
-  return { distDir };
+
+  return { distDir, expectedOrigin };
 }
 
 function walkFiles(dir, prefix = '', out = []) {
@@ -26,20 +60,242 @@ function walkFiles(dir, prefix = '', out = []) {
   return out;
 }
 
-export function verifyReleasePackage(distDir) {
+function collectHttpUrlsFromJson(node, out = []) {
+  if (typeof node === 'string') {
+    if (/^https?:\/\//i.test(node)) out.push(node);
+    return out;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectHttpUrlsFromJson(item, out);
+    return out;
+  }
+  if (node && typeof node === 'object') {
+    for (const value of Object.values(node)) collectHttpUrlsFromJson(value, out);
+  }
+  return out;
+}
+
+function isAllowedExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return ALLOWED_EXTERNAL_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function resolveExpectedOrigin({ expectedOrigin = null, envSiteUrl = null } = {}) {
+  const hasCli = typeof expectedOrigin === 'string' && expectedOrigin.trim() !== '';
+  const hasEnv = typeof envSiteUrl === 'string' && envSiteUrl.trim() !== '';
+
+  if (expectedOrigin !== null && !hasCli) {
+    throw new Error('Expected origin (--expected-origin) must not be empty.');
+  }
+
+  let cliNormalized = null;
+  let envNormalized = null;
+
+  if (hasCli) {
+    cliNormalized = validateCanonicalSiteUrl(expectedOrigin, 'Release package --expected-origin');
+  }
+  if (hasEnv) {
+    envNormalized = validateCanonicalSiteUrl(envSiteUrl, 'Release package SITE_URL');
+  }
+
+  if (cliNormalized && envNormalized && cliNormalized !== envNormalized) {
+    throw new Error(
+      `Conflicting production origin configuration: --expected-origin="${cliNormalized}" does not match SITE_URL="${envNormalized}".`,
+    );
+  }
+
+  return cliNormalized || envNormalized || null;
+}
+
+function extractCanonicalHrefs(html) {
+  const out = [];
+  for (const match of html.matchAll(/<link\b([^>]*\brel="canonical"[^>]*)>/gi)) {
+    const hrefMatch = match[1].match(/\bhref="([^"]*)"/i);
+    if (hrefMatch) out.push(hrefMatch[1]);
+  }
+  return out;
+}
+
+function extractHreflangMap(html) {
+  const map = new Map();
+  const duplicates = [];
+  for (const match of html.matchAll(/<link\b([^>]*\brel="alternate"[^>]*)>/gi)) {
+    const attrs = match[1];
+    const langMatch = attrs.match(/\bhreflang="([^"]*)"/i);
+    const hrefMatch = attrs.match(/\bhref="([^"]*)"/i);
+    if (!langMatch || !hrefMatch) continue;
+    const key = langMatch[1];
+    if (map.has(key)) duplicates.push(key);
+    map.set(key, hrefMatch[1]);
+  }
+  return { map, duplicates };
+}
+
+function extractMetaContent(html, attrName, attrValue) {
+  const re = new RegExp(`<meta\\b[^>]*\\b${attrName}="${attrValue}"[^>]*>`, 'gi');
+  const results = [];
+  for (const match of html.matchAll(re)) {
+    const contentMatch = match[0].match(/\bcontent="([^"]*)"/i);
+    if (contentMatch) results.push(contentMatch[1]);
+  }
+  return results;
+}
+
+function routeToHtmlFile(distDir, routePath) {
+  const rel = routePath.replace(/^\/+/, '').replace(/\/+$/, '');
+  return rel ? join(distDir, rel, 'index.html') : join(distDir, 'index.html');
+}
+
+export function verifyReleasePackage(distDir, options = {}) {
   const errors = [];
   const fail = (msg) => errors.push(msg);
+
+  let confirmedExpectedOrigin = null;
+  try {
+    confirmedExpectedOrigin = resolveExpectedOrigin({
+      expectedOrigin: options.expectedOrigin ?? null,
+      envSiteUrl: options.envSiteUrl ?? null,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      origin: null,
+      expectedOrigin: null,
+      originConfirmed: false,
+      routeCount: 0,
+      errors: [err.message],
+    };
+  }
 
   if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
     throw new Error(`Release package directory does not exist: ${distDir}`);
   }
 
-  // 1. Refuse leftover temporary build markers or dot-junk
+  // 1. Refuse leftover temporary build markers
   if (existsSync(join(distDir, '.branchloom-temp-build-marker'))) {
     fail('Temp build marker (.branchloom-temp-build-marker) must not exist in a release package.');
   }
 
-  // 2. robots.txt checks
+  const routeEntries = getPublishedRouteEntries();
+  const expectedRoutes = routeEntries.map((e) => e.route);
+  const expectedRouteSet = new Set(expectedRoutes);
+
+  // 2. sitemap.xml — strict completeness, uniqueness, trailing slash, no query/hash, file & canonical match
+  const sitemapPath = join(distDir, 'sitemap.xml');
+  let discoveredOrigin = null;
+  const sitemapLocs = [];
+  const seenSitemapLocs = new Set();
+
+  if (!existsSync(sitemapPath)) {
+    fail('Missing sitemap.xml (production build required).');
+  } else {
+    const sitemap = readFileSync(sitemapPath, 'utf8');
+    const rawLocs = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/gi)].map((m) => m[1].trim());
+    if (rawLocs.length === 0) {
+      fail('sitemap.xml contains no <loc> URLs.');
+    }
+
+    const sitemapOrigins = new Set();
+    for (const loc of rawLocs) {
+      sitemapLocs.push(loc);
+
+      if (loc.includes('404.html') || /branchloom-docs-offline/i.test(loc)) {
+        fail(`sitemap.xml must exclude 404.html and offline docs exports ("${loc}").`);
+      }
+
+      if (loc.includes('?') || loc.includes('#')) {
+        fail(`sitemap.xml URL must not contain query string or fragment: "${loc}".`);
+      }
+
+      if (seenSitemapLocs.has(loc)) {
+        fail(`Duplicate URL in sitemap.xml: "${loc}".`);
+      }
+      seenSitemapLocs.add(loc);
+
+      let parsed;
+      try {
+        parsed = new URL(loc);
+        validateCanonicalSiteUrl(parsed.origin, 'Release package sitemap');
+      } catch (err) {
+        fail(`Invalid URL in sitemap.xml ("${loc}"): ${err.message}`);
+        continue;
+      }
+
+      if (parsed.username !== '' || parsed.password !== '' || parsed.port !== '') {
+        fail(`sitemap.xml URL must use clean HTTPS origin without credentials or port: "${loc}".`);
+      }
+      if (parsed.search !== '' || parsed.hash !== '') {
+        fail(`sitemap.xml URL must not contain query or fragment: "${loc}".`);
+      }
+      if (!parsed.pathname.endsWith('/')) {
+        fail(`sitemap.xml URL missing canonical trailing slash: "${loc}".`);
+      }
+      if (`${parsed.origin}${parsed.pathname}` !== loc) {
+        fail(`sitemap.xml URL is not normalized cleanly: "${loc}".`);
+      }
+
+      sitemapOrigins.add(parsed.origin);
+
+      if (confirmedExpectedOrigin && parsed.origin !== confirmedExpectedOrigin) {
+        fail(
+          `sitemap.xml URL origin mismatch: found "${parsed.origin}" in "${loc}", expected "${confirmedExpectedOrigin}".`,
+        );
+      }
+
+      if (!expectedRouteSet.has(parsed.pathname)) {
+        fail(`Unexpected or invalid route path in sitemap.xml: "${parsed.pathname}" ("${loc}").`);
+      }
+
+      // Every sitemap URL must resolve to an existing HTML file on disk whose canonical matches <loc>
+      const diskHtmlPath = routeToHtmlFile(distDir, parsed.pathname);
+      if (!existsSync(diskHtmlPath)) {
+        fail(`sitemap.xml URL "${loc}" does not map to an existing HTML document (${diskHtmlPath}).`);
+      } else {
+        const docHtml = readFileSync(diskHtmlPath, 'utf8');
+        const canonicals = extractCanonicalHrefs(docHtml);
+        if (canonicals.length !== 1 || canonicals[0] !== loc) {
+          fail(
+            `sitemap.xml URL "${loc}" does not match HTML canonical (${canonicals.join(', ') || 'missing'}).`,
+          );
+        }
+      }
+    }
+
+    if (sitemapOrigins.size !== 1) {
+      fail(`sitemap.xml must use exactly one canonical HTTPS origin (got ${[...sitemapOrigins].join(', ') || 'none'}).`);
+    } else {
+      discoveredOrigin = [...sitemapOrigins][0];
+    }
+
+    const originForSetCheck = confirmedExpectedOrigin || discoveredOrigin;
+    if (originForSetCheck) {
+      const expectedUrlSet = new Set(expectedRoutes.map((r) => `${originForSetCheck}${r}`));
+      for (const expectedUrl of expectedUrlSet) {
+        if (!seenSitemapLocs.has(expectedUrl)) {
+          fail(`Missing expected URL in sitemap.xml: "${expectedUrl}".`);
+        }
+      }
+      for (const actualUrl of seenSitemapLocs) {
+        if (!expectedUrlSet.has(actualUrl)) {
+          fail(`Extra unexpected URL in sitemap.xml: "${actualUrl}".`);
+        }
+      }
+    }
+  }
+
+  const targetOrigin = confirmedExpectedOrigin || discoveredOrigin;
+  if (confirmedExpectedOrigin && discoveredOrigin && confirmedExpectedOrigin !== discoveredOrigin) {
+    fail(
+      `Release package origin mismatch: built sitemap origin is "${discoveredOrigin}", expected "${confirmedExpectedOrigin}".`,
+    );
+  }
+
+  // 3. robots.txt checks (including exact Sitemap origin match)
   const robotsPath = join(distDir, 'robots.txt');
   if (!existsSync(robotsPath)) {
     fail('Missing robots.txt');
@@ -48,54 +304,53 @@ export function verifyReleasePackage(distDir) {
     if (/User-agent:\s*\*\s*\r?\nDisallow:\s*\/\s*$/m.test(robots)) {
       fail('robots.txt globally disallows indexing (looks like a preview build).');
     }
-    if (!/^Sitemap:\s*https:\/\//m.test(robots)) {
-      fail('robots.txt missing HTTPS Sitemap directive.');
-    }
     if (!robots.includes('User-agent: OAI-SearchBot')) {
       fail('robots.txt missing OAI-SearchBot rule.');
     }
+    const sitemapLines = [...robots.matchAll(/^Sitemap:\s*(.+)$/gim)].map((m) => m[1].trim());
+    if (sitemapLines.length !== 1) {
+      fail(`robots.txt must contain exactly one Sitemap directive (found ${sitemapLines.length}).`);
+    } else if (targetOrigin && sitemapLines[0] !== `${targetOrigin}/sitemap.xml`) {
+      fail(`robots.txt Sitemap mismatch: found "${sitemapLines[0]}", expected "${targetOrigin}/sitemap.xml".`);
+    } else if (!/^https:\/\//i.test(sitemapLines[0])) {
+      fail(`robots.txt Sitemap must use https:// (found "${sitemapLines[0]}").`);
+    }
   }
 
-  // 3. sitemap.xml & origin validation
-  const sitemapPath = join(distDir, 'sitemap.xml');
-  let origin = null;
-  const expectedRoutes = getAllPublicRoutes();
-  if (!existsSync(sitemapPath)) {
-    fail('Missing sitemap.xml (production build required).');
-  } else {
-    const sitemap = readFileSync(sitemapPath, 'utf8');
-    const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/gi)].map((m) => m[1].trim());
-    if (locs.length !== expectedRoutes.length) {
-      fail(`sitemap.xml contains ${locs.length} URLs, expected ${expectedRoutes.length}.`);
-    }
-    const origins = new Set();
-    for (const loc of locs) {
-      try {
-        const parsed = new URL(loc);
-        validateCanonicalSiteUrl(parsed.origin, 'Release package sitemap');
-        origins.add(parsed.origin);
-      } catch (err) {
-        fail(`Invalid URL in sitemap.xml ("${loc}"): ${err.message}`);
+  // 4. Required non-HTML artifacts & llms.txt origin check
+  const llmsPath = join(distDir, 'llms.txt');
+  if (!existsSync(llmsPath)) {
+    fail('Missing llms.txt');
+  } else if (targetOrigin) {
+    const llmsTxt = readFileSync(llmsPath, 'utf8');
+    for (const def of BASE_PAGE_DEFS) {
+      const expectedRouteUrl = `${targetOrigin}${def.path}`;
+      if (!llmsTxt.includes(expectedRouteUrl)) {
+        fail(`llms.txt missing expected canonical route URL "${expectedRouteUrl}".`);
       }
     }
-    if (origins.size !== 1) {
-      fail(`sitemap.xml must use exactly one canonical HTTPS origin (got ${[...origins].join(', ')}).`);
-    } else {
-      origin = [...origins][0];
-    }
-    if (sitemap.includes('404.html') || sitemap.includes('branchloom-docs-offline.html')) {
-      fail('sitemap.xml must exclude 404.html and offline docs export.');
+    const llmsUrls = [...llmsTxt.matchAll(/https?:\/\/[^\s)>\]]+/gi)].map((m) => m[0].replace(/[.,;:]+$/, ''));
+    for (const u of llmsUrls) {
+      if (isAllowedExternalUrl(u)) continue;
+      try {
+        const parsed = new URL(u);
+        if (parsed.origin !== targetOrigin) {
+          fail(`llms.txt contains mismatched origin URL "${u}" (expected "${targetOrigin}").`);
+        }
+      } catch {
+        fail(`llms.txt contains malformed URL "${u}".`);
+      }
     }
   }
 
-  // 4. Required non-HTML artifacts
-  if (!existsSync(join(distDir, 'llms.txt'))) fail('Missing llms.txt');
-  if (!existsSync(join(distDir, 'assets', 'fonts', 'OFL-1.1.txt'))) fail('Missing SIL OFL 1.1 font license (assets/fonts/OFL-1.1.txt)');
+  if (!existsSync(join(distDir, 'assets', 'fonts', 'OFL-1.1.txt'))) {
+    fail('Missing SIL OFL 1.1 font license (assets/fonts/OFL-1.1.txt)');
+  }
 
-  // 5. Public route HTML verification
-  for (const route of expectedRoutes) {
-    const rel = route.replace(/^\/+/, '').replace(/\/+$/, '');
-    const htmlPath = rel ? join(distDir, rel, 'index.html') : join(distDir, 'index.html');
+  // 5. Public route HTML verification (canonical, hreflang, x-default, OG, Twitter, JSON-LD, local assets)
+  for (const entry of routeEntries) {
+    const { route, basePath } = entry;
+    const htmlPath = routeToHtmlFile(distDir, route);
     if (!existsSync(htmlPath)) {
       fail(`Missing built HTML for route ${route}`);
       continue;
@@ -107,8 +362,80 @@ export function verifyReleasePackage(distDir) {
     if (html.includes('class="preview-banner"')) {
       fail(`Public route ${route} accidentally contains preview banner.`);
     }
-    if (origin && !html.includes(`<link rel="canonical" href="${origin}${route}">`)) {
-      fail(`Public route ${route} missing expected canonical ${origin}${route}.`);
+
+    if (targetOrigin) {
+      const expectedCanonical = `${targetOrigin}${route}`;
+      const canonicals = extractCanonicalHrefs(html);
+      if (canonicals.length !== 1 || canonicals[0] !== expectedCanonical) {
+        fail(
+          `Public route ${route} canonical mismatch: expected "${expectedCanonical}", got "${canonicals.join(', ') || 'missing'}".`,
+        );
+      }
+
+      // Reciprocal hreflang + x-default check
+      const expectedAlts = getHreflangAlternates(basePath);
+      const { map: actualHreflangs, duplicates: dupHreflangs } = extractHreflangMap(html);
+      if (dupHreflangs.length > 0) {
+        fail(`Public route ${route} has duplicate hreflang entries: ${dupHreflangs.join(', ')}.`);
+      }
+      if (actualHreflangs.size !== expectedAlts.length) {
+        fail(
+          `Public route ${route} has ${actualHreflangs.size} hreflang links, expected ${expectedAlts.length}.`,
+        );
+      }
+      for (const alt of expectedAlts) {
+        const expectedHref = `${targetOrigin}${alt.route}`;
+        const actualHref = actualHreflangs.get(alt.hreflang);
+        if (actualHref !== expectedHref) {
+          fail(
+            `Public route ${route} hreflang="${alt.hreflang}" mismatch: expected "${expectedHref}", got "${actualHref || 'missing'}".`,
+          );
+        }
+      }
+
+      // Open Graph & social preview URLs
+      const ogUrls = extractMetaContent(html, 'property', 'og:url');
+      if (ogUrls.length !== 1 || ogUrls[0] !== expectedCanonical) {
+        fail(`Public route ${route} og:url mismatch: expected "${expectedCanonical}", got "${ogUrls.join(', ') || 'missing'}".`);
+      }
+      const expectedOgImage = `${targetOrigin}/assets/og-image.png`;
+      const ogImages = extractMetaContent(html, 'property', 'og:image');
+      if (ogImages.length !== 1 || ogImages[0] !== expectedOgImage) {
+        fail(`Public route ${route} og:image mismatch: expected "${expectedOgImage}", got "${ogImages.join(', ') || 'missing'}".`);
+      }
+      const twitterImages = extractMetaContent(html, 'name', 'twitter:image');
+      if (twitterImages.length !== 1 || twitterImages[0] !== expectedOgImage) {
+        fail(
+          `Public route ${route} twitter:image mismatch: expected "${expectedOgImage}", got "${twitterImages.join(', ') || 'missing'}".`,
+        );
+      }
+
+      // JSON-LD internal absolute URL validation (legitimate external hosts remain allowed)
+      const ldMatches = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
+      if (ldMatches.length === 0) {
+        fail(`Public route ${route} missing JSON-LD structured data.`);
+      }
+      for (const ldMatch of ldMatches) {
+        let parsedLd;
+        try {
+          parsedLd = JSON.parse(ldMatch[1]);
+        } catch (err) {
+          fail(`Public route ${route} contains invalid JSON-LD: ${err.message}`);
+          continue;
+        }
+        const ldUrls = collectHttpUrlsFromJson(parsedLd);
+        for (const u of ldUrls) {
+          if (isAllowedExternalUrl(u)) continue;
+          try {
+            const parsedUrl = new URL(u);
+            if (parsedUrl.origin !== targetOrigin) {
+              fail(`Public route ${route} JSON-LD contains mismatched origin URL "${u}" (expected "${targetOrigin}").`);
+            }
+          } catch {
+            fail(`Public route ${route} JSON-LD contains malformed URL "${u}".`);
+          }
+        }
+      }
     }
 
     // Verify all local asset/link refs exist on disk
@@ -122,7 +449,7 @@ export function verifyReleasePackage(distDir) {
     }
   }
 
-  // 6. 404.html and offline docs export must stay noindex
+  // 6. 404.html and ALL localized offline docs exports must exist and stay noindex
   const notFoundPath = join(distDir, '404.html');
   if (!existsSync(notFoundPath)) {
     fail('Missing 404.html');
@@ -130,17 +457,28 @@ export function verifyReleasePackage(distDir) {
     fail('404.html must carry noindex, nofollow.');
   }
 
-  const offlinePath = join(distDir, 'docs', 'branchloom-docs-offline.html');
-  if (!existsSync(offlinePath)) {
-    fail('Missing docs/branchloom-docs-offline.html');
-  } else if (!readFileSync(offlinePath, 'utf8').includes('content="noindex, nofollow"')) {
-    fail('docs/branchloom-docs-offline.html must carry noindex, nofollow.');
+  for (const offlineEntry of getAllOfflineDocsEntries()) {
+    const offlinePath = join(distDir, ...offlineEntry.route.replace(/^\/+/, '').split('/'));
+    if (!existsSync(offlinePath)) {
+      fail(`Missing localized offline docs export ${offlineEntry.route}`);
+      continue;
+    }
+    const offlineHtml = readFileSync(offlinePath, 'utf8');
+    if (!offlineHtml.includes('content="noindex, nofollow"')) {
+      fail(`${offlineEntry.route} must carry noindex, nofollow.`);
+    }
+    if (!offlineHtml.includes(`<html lang="${offlineEntry.htmlLang}">`)) {
+      fail(`${offlineEntry.route} missing expected <html lang="${offlineEntry.htmlLang}">.`);
+    }
+    if (/src="https?:\/\//i.test(offlineHtml) || /src="\/assets\//i.test(offlineHtml)) {
+      fail(`${offlineEntry.route} must be fully self-contained without external or /assets/ src dependencies.`);
+    }
   }
 
   // 7. Privacy & leakage sweep across all text files in dist
   const textExt = /\.(?:html|css|js|xml|txt|json|svg)$/i;
   const leakPatterns = [
-    [/[A-Z]:\\Users\\[^\\\s"']+/i, 'local Windows user path'],
+    [/[A-Z]:[\\/]Users[\\/][^\\/\s"']+/i, 'local Windows user path'],
     [/\/home\/[a-z0-9._-]+\//i, 'local Linux user path'],
     [/branchloom-private-planning/i, 'private planning repo name'],
     [/\bnetcup\b/i, 'internal hosting provider name'],
@@ -155,20 +493,48 @@ export function verifyReleasePackage(distDir) {
     }
   }
 
-  return { ok: errors.length === 0, origin, routeCount: expectedRoutes.length, errors };
+  return {
+    ok: errors.length === 0,
+    origin: targetOrigin,
+    expectedOrigin: confirmedExpectedOrigin,
+    originConfirmed: Boolean(confirmedExpectedOrigin),
+    routeCount: expectedRoutes.length,
+    errors,
+  };
 }
 
 function main() {
-  const { distDir } = parseArgs(process.argv.slice(2));
-  const result = verifyReleasePackage(distDir);
+  let args;
+  try {
+    args = parseReleaseCheckArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`Release package check argument error: ${err.message}`);
+    process.exit(1);
+  }
+
+  const result = verifyReleasePackage(args.distDir, {
+    expectedOrigin: args.expectedOrigin,
+    envSiteUrl: process.env.SITE_URL ?? null,
+  });
+
   if (!result.ok) {
     console.error(`Release package verification FAILED (${result.errors.length} issue(s)):`);
     for (const err of result.errors) console.error(`  - ${err}`);
     process.exit(1);
   }
-  console.log(
-    `Release package verification PASSED: ${distDir} (${result.routeCount} indexed routes, origin ${result.origin}, 0 noindex/preview/privacy defects).`,
-  );
+
+  if (result.originConfirmed) {
+    console.log(
+      `Release package verification PASSED: ${args.distDir} (${result.routeCount} indexed routes, confirmed target origin ${result.origin}, 0 noindex/preview/sitemap/origin/privacy defects).`,
+    );
+  } else {
+    console.log(
+      `Release package structure verification PASSED (UNCONFIRMED TARGET DOMAIN): ${args.distDir} (${result.routeCount} indexed routes, built origin ${result.origin}, 0 structural defects).`,
+    );
+    console.log(
+      'NOTE: No expected production domain was confirmed. Before final deployment, run with SITE_URL=https://<confirmed-domain> or --expected-origin=https://<confirmed-domain>.',
+    );
+  }
 }
 
 const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

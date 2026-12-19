@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getAllOfflineDocsEntries } from '../src/content/routes-registry.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const websiteRoot = resolve(__dirname, '..');
@@ -486,8 +487,9 @@ async function main() {
     assert.ok(jsOffDocs.tocLinks >= 6, 'Category TOC navigation must remain usable without JS');
     assert.ok(jsOffDocs.tsCards >= 4, 'Troubleshooting cards must remain visible without JS');
 
-    // 5. Offline standalone HTML file:// test (no server, network offline!)
-    console.log('5. Verifying standalone offline HTML export directly via file:// with network offline...');
+    // 5. Offline standalone HTML file:// test across ALL 8 languages (no server, network offline!)
+    const offlineEntries = getAllOfflineDocsEntries();
+    console.log(`5. Verifying all ${offlineEntries.length} localized standalone offline HTML exports directly via file:// with network offline...`);
     await cdp.send('Emulation.setScriptExecutionDisabled', { value: false });
     await cdp.send('Network.emulateNetworkConditions', {
       offline: true,
@@ -495,20 +497,42 @@ async function main() {
       downloadThroughput: 0,
       uploadThroughput: 0,
     });
-    const offlineFileUrl = `file:///${join(buildDir, 'docs', 'branchloom-docs-offline.html').replace(/\\/g, '/')}`;
-    await cdp.navigate(offlineFileUrl);
-    const offlineCheck = await cdp.eval(`({
-      title: document.title,
-      imgsLoaded: [...document.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0),
-      imgCount: document.querySelectorAll('img').length,
-      hasTroubleshootingAnchor: Boolean(document.querySelector('#troubleshooting')),
-      hasProductFactsAnchor: Boolean(document.querySelector('#product-facts')),
-    })`);
-    assert.ok(offlineCheck.title.includes('Offline'), `Expected offline docs title, got ${offlineCheck.title}`);
-    assert.equal(offlineCheck.imgCount, 2, 'Offline docs should include 2 embedded Atlas diagrams');
-    assert.equal(offlineCheck.imgsLoaded, true, 'Embedded data-URI images must load cleanly via file://');
-    assert.equal(offlineCheck.hasTroubleshootingAnchor, true, 'Offline docs must have #troubleshooting anchor');
-    assert.equal(offlineCheck.hasProductFactsAnchor, true, 'Offline docs must have #product-facts anchor');
+    for (const entry of offlineEntries) {
+      const diskPath = join(buildDir, ...entry.route.replace(/^\/+/, '').split('/'));
+      assert.equal(existsSync(diskPath), true, `Missing offline HTML on disk: ${entry.route}`);
+      const offlineFileUrl = `file:///${diskPath.replace(/\\/g, '/')}`;
+      await cdp.navigate(offlineFileUrl);
+      const offlineCheck = await cdp.eval(`(() => {
+        const navLinks = [...document.querySelectorAll('header nav a[href^="#"]')];
+        const allAnchorsResolve = navLinks.length >= 4 && navLinks.every((a) => {
+          const id = a.getAttribute('href').slice(1);
+          return Boolean(document.getElementById(id));
+        });
+        const tsNav = document.querySelector('header nav a[href="#troubleshooting"]');
+        if (tsNav) tsNav.click();
+        return {
+          lang: document.documentElement.lang,
+          charset: document.characterSet,
+          title: document.title,
+          h1: document.querySelector('h1')?.textContent?.trim() || '',
+          imgsLoaded: [...document.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0),
+          imgCount: document.querySelectorAll('img').length,
+          tsCards: document.querySelectorAll('.ts-card').length,
+          topicCards: document.querySelectorAll('.docs-topic-card').length,
+          allAnchorsResolve,
+          hashAfterClick: location.hash,
+        };
+      })()`);
+      assert.equal(offlineCheck.lang, entry.htmlLang, `${entry.route}: expected html lang="${entry.htmlLang}", got "${offlineCheck.lang}"`);
+      assert.equal(offlineCheck.charset.toLowerCase(), 'utf-8', `${entry.route}: expected UTF-8 charset`);
+      assert.ok(offlineCheck.h1.length >= 8, `${entry.route}: missing localized h1`);
+      assert.equal(offlineCheck.imgCount, 2, `${entry.route}: expected 2 embedded Atlas diagrams`);
+      assert.equal(offlineCheck.imgsLoaded, true, `${entry.route}: embedded data-URI images must load via file://`);
+      assert.ok(offlineCheck.tsCards >= 4, `${entry.route}: expected >= 4 troubleshooting cards`);
+      assert.ok(offlineCheck.topicCards >= 3, `${entry.route}: expected >= 3 topic cards`);
+      assert.equal(offlineCheck.allAnchorsResolve, true, `${entry.route}: all internal header nav anchors must resolve to existing IDs`);
+      assert.equal(offlineCheck.hashAfterClick, '#troubleshooting', `${entry.route}: internal anchor click must jump to #troubleshooting`);
+    }
 
     assert.deepEqual(consoleErrors, [], `Console errors encountered: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageExceptions, [], `Uncaught page exceptions: ${pageExceptions.join('; ')}`);

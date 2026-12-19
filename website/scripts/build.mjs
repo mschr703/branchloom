@@ -10,6 +10,8 @@ import {
   getAllPublicRoutes,
   getHreflangAlternates,
   getLanguageSwitcher,
+  getOfflineDocsFilename,
+  getOfflineDocsRoute,
   getPublishedLanguages,
   localizeRoute,
 } from '../src/content/routes-registry.mjs';
@@ -559,7 +561,8 @@ function main() {
           docsPage: p.docs,
           docsHub: bundle.docsHub,
           searchIndexUrl: assetUrl(`/assets/search-index-${langDef.code}.json`),
-          offlineHref: '/docs/branchloom-docs-offline.html',
+          offlineHref: getOfflineDocsRoute(langDef),
+          offlineFilename: getOfflineDocsFilename(langDef),
           basePrefix,
           ui: bundle.ui,
         }),
@@ -598,6 +601,7 @@ function main() {
           changelogPage: p.changelog,
           snapshot: releasesSnapshot,
           downloadHref,
+          langCode: langDef.code,
           ui: bundle.ui,
         }),
         jsonLd: siteUrl
@@ -635,13 +639,14 @@ function main() {
     writeRoute(outDir, page.route, html);
   }
 
-  // Write standalone offline readable HTML copy (excluded from sitemap.xml, noindex)
-  mkdirSync(join(outDir, 'docs'), { recursive: true });
-  writeFileSync(
-    join(outDir, 'docs', 'branchloom-docs-offline.html'),
-    buildOfflineDocsHtml(websiteRoot),
-    'utf8',
-  );
+  // Write standalone offline readable HTML copies for ALL published languages (excluded from sitemap.xml, noindex)
+  for (const langDef of publishedLangs) {
+    const bundle = getLocaleBundle(langDef.code);
+    const offlineRoute = getOfflineDocsRoute(langDef);
+    const offlineDiskPath = join(outDir, ...offlineRoute.replace(/^\/+/, '').split('/'));
+    mkdirSync(dirname(offlineDiskPath), { recursive: true });
+    writeFileSync(offlineDiskPath, buildOfflineDocsHtml(websiteRoot, langDef, bundle), 'utf8');
+  }
 
   const notFoundHtml = renderPage({
     ...PAGES.notFound,

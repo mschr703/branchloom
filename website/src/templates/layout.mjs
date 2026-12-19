@@ -23,6 +23,7 @@ const DEFAULT_CHROME = {
   footerSummary:
     'Windows desktop workspace for AI coding agent orchestration and collaborative visual project planning.',
   footerReleasePrefix: 'Verified Windows release snapshot:',
+  footerSigningLabel: SITE_FACTS.footerSigningLabel,
   footerLatestLink: 'Check latest on GitHub',
   footerLicenseNote: `Source license: ${SITE_FACTS.licenseName} · Not OSI open source`,
   ogImageAlt: 'Branchloom desktop workspace showing Kanban columns and planning sidebar',
@@ -242,7 +243,7 @@ export function renderPage({
         ${footerColumnsHtml}
       </div>
       <div class="footer-bottom">
-        <span>${escapeHtml(c.footerReleasePrefix)} ${escapeHtml(SITE_FACTS.releaseTag)} (${escapeHtml(SITE_FACTS.releaseDate)}, ${escapeHtml(SITE_FACTS.footerSigningLabel)}) · <a href="${escapeHtml(SITE_FACTS.releasesUrl)}" target="_blank" rel="noopener noreferrer" data-track="github_release_click">${escapeHtml(c.footerLatestLink)}</a></span>
+        <span>${escapeHtml(c.footerReleasePrefix)} ${escapeHtml(SITE_FACTS.releaseTag)} (${escapeHtml(SITE_FACTS.releaseDate)}, ${escapeHtml(c.footerSigningLabel)}) · <a href="${escapeHtml(SITE_FACTS.releasesUrl)}" target="_blank" rel="noopener noreferrer" data-track="github_release_click">${escapeHtml(c.footerLatestLink)}</a></span>
         <span>${escapeHtml(c.footerLicenseNote)}</span>
       </div>
     </div>

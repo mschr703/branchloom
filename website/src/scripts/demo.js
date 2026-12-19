@@ -11,7 +11,24 @@
   }
 
   const UI = config.ui;
+  const RT = UI.runtime || {
+    boardModeAria: 'Board display mode',
+    unassigned: 'Unassigned',
+    noAiManual: 'No AI (manual)',
+    priorities: { High: 'High', Medium: 'Medium', Low: 'Low' },
+    newTaskNextStep: 'Ready for scoping or worktree run',
+    promotedNextStep: 'Refined from Whiteboard draft',
+    runsActiveStatus: '{aOwner} ({aAgent}) & {bOwner} ({bAgent}) running in 2 isolated simulated worktrees.',
+    defaultReturnFeedback: 'Needs revision before merge',
+    gridPos: 'Grid ({col}, {row})',
+    progressAria: '{owner} ({agent}) progress',
+    touchedFilesPrefix: 'Touched (simulated):',
+  };
   const INITIAL = config.initialData;
+  const displayOwner = (val) => (val === 'Unassigned' ? RT.unassigned : val);
+  const displayAgent = (val) => (val === 'No AI (manual)' ? RT.noAiManual : val);
+  const displayPriority = (val) => (RT.priorities && RT.priorities[val]) || val;
+  const formatGridPos = (col, row) => RT.gridPos.replace('{col}', String(col)).replace('{row}', String(row));
   const STAGES = ['todo', 'planning', 'executing', 'review', 'done'];
   const prefersReducedMotion =
     typeof window.matchMedia === 'function' &&
@@ -145,7 +162,7 @@
       owner: 'Alex',
       agent: 'No AI (manual)',
       priority: 'Medium',
-      nextStep: note.detail || 'Refined from Whiteboard draft',
+      nextStep: note.detail || RT.promotedNextStep,
       worktree: '',
       feedback: '',
     });
@@ -177,7 +194,11 @@
       resolutionChoice: '',
     };
     state.checklist.parallelStarted = true;
-    state.statusMessage = `${alexTask.owner} (${alexTask.agent}) & ${miraTask.owner} (${miraTask.agent}) running in 2 isolated simulated worktrees.`;
+    state.statusMessage = RT.runsActiveStatus
+      .replace('{aOwner}', displayOwner(alexTask.owner))
+      .replace('{aAgent}', displayAgent(alexTask.agent))
+      .replace('{bOwner}', displayOwner(miraTask.owner))
+      .replace('{bAgent}', displayAgent(miraTask.agent));
     render();
 
     scheduleTimer(() => {
@@ -231,7 +252,7 @@
     const task = state.tasks.find((t) => t.id === taskId);
     if (!task) return;
     task.stage = 'planning';
-    task.feedback = (feedbackText || '').trim() || 'Needs revision before merge';
+    task.feedback = (feedbackText || '').trim() || RT.defaultReturnFeedback;
     state.checklist.reviewCompleted = true;
     state.statusMessage = UI.review.returnedStatus.replace('{title}', task.title);
     render();
@@ -247,7 +268,7 @@
     });
 
     // Toolbar: Kanban / Table switcher
-    const switcher = el('div', { className: 'demo-segmented', role: 'group', 'aria-label': 'Board display mode' }, [
+    const switcher = el('div', { className: 'demo-segmented', role: 'group', 'aria-label': RT.boardModeAria }, [
       el('button', {
         type: 'button',
         'data-demo-view': 'kanban',
@@ -285,17 +306,17 @@
     const ownerSelect = el('select', { id: 'demo-new-owner' }, [
       el('option', { value: 'Alex', textContent: 'Alex' }),
       el('option', { value: 'Mira', textContent: 'Mira' }),
-      el('option', { value: 'Unassigned', textContent: 'Unassigned' }),
+      el('option', { value: 'Unassigned', textContent: RT.unassigned }),
     ]);
     const agentSelect = el('select', { id: 'demo-new-agent' }, [
       el('option', { value: 'Codex CLI', textContent: 'Codex CLI' }),
       el('option', { value: 'Claude Code', textContent: 'Claude Code' }),
-      el('option', { value: 'No AI (manual)', textContent: 'No AI (manual)' }),
+      el('option', { value: 'No AI (manual)', textContent: RT.noAiManual }),
     ]);
     const prioritySelect = el('select', { id: 'demo-new-priority' }, [
-      el('option', { value: 'High', textContent: 'High' }),
-      el('option', { value: 'Medium', textContent: 'Medium' }),
-      el('option', { value: 'Low', textContent: 'Low' }),
+      el('option', { value: 'High', textContent: displayPriority('High') }),
+      el('option', { value: 'Medium', textContent: displayPriority('Medium') }),
+      el('option', { value: 'Low', textContent: displayPriority('Low') }),
     ]);
 
     const addForm = el(
@@ -315,7 +336,7 @@
             owner: ownerSelect.value,
             agent: agentSelect.value,
             priority: prioritySelect.value,
-            nextStep: 'Ready for scoping or worktree run',
+            nextStep: RT.newTaskNextStep,
             worktree: '',
             feedback: '',
           });
@@ -366,7 +387,7 @@
             el('div', { className: 'demo-card-title', textContent: task.title }),
             el('div', {
               className: 'demo-card-meta',
-              textContent: `${task.owner} · ${task.agent} · ${task.priority}`,
+              textContent: `${displayOwner(task.owner)} · ${displayAgent(task.agent)} · ${displayPriority(task.priority)}`,
             }),
             task.nextStep
               ? el('div', { className: 'demo-card-meta', textContent: task.nextStep })
@@ -411,7 +432,7 @@
             const editStep = el('input', { type: 'text', value: task.nextStep || '', 'aria-label': UI.board.nextStepLabel });
             const editAgent = el('select', { 'aria-label': UI.board.agentLabel }, [
               'Codex CLI', 'Claude Code', 'No AI (manual)',
-            ].map((opt) => el('option', { value: opt, selected: task.agent === opt, textContent: opt })));
+            ].map((opt) => el('option', { value: opt, selected: task.agent === opt, textContent: displayAgent(opt) })));
             card.appendChild(
               el('div', { className: 'demo-edit-box' }, [
                 editTitle,
@@ -476,9 +497,9 @@
               el('span', { className: 'demo-card-id', textContent: `#${task.id}` }),
             ]),
             el('td', {}, [stageSelect]),
-            el('td', { textContent: task.owner }),
-            el('td', { textContent: task.agent }),
-            el('td', { textContent: task.priority }),
+            el('td', { textContent: displayOwner(task.owner) }),
+            el('td', { textContent: displayAgent(task.agent) }),
+            el('td', { textContent: displayPriority(task.priority) }),
             el('td', {}, [
               el('button', {
                 type: 'button',
@@ -611,7 +632,7 @@
             }),
           ]),
           el('p', { className: 'demo-card-meta', textContent: note.detail || '' }),
-          el('span', { className: 'demo-card-id', textContent: `Grid (${note.col + 1}, ${note.row + 1})` }),
+          el('span', { className: 'demo-card-id', textContent: formatGridPos(note.col + 1, note.row + 1) }),
         ],
       );
       grid.appendChild(card);
@@ -642,7 +663,7 @@
       if (!selectedNote) return;
       selectedNote.col = Math.max(0, Math.min(2, selectedNote.col + dc));
       selectedNote.row = Math.max(0, Math.min(1, selectedNote.row + dr));
-      state.statusMessage = `${selectedNote.title} -> Grid (${selectedNote.col + 1}, ${selectedNote.row + 1})`;
+      state.statusMessage = `${selectedNote.title} -> ${formatGridPos(selectedNote.col + 1, selectedNote.row + 1)}`;
       render();
     };
 
@@ -769,7 +790,7 @@
       );
 
       return el('article', { className: 'demo-run-card', 'data-run-slot': slotKey }, [
-        el('strong', { textContent: `${task.owner} · ${task.agent}` }),
+        el('strong', { textContent: `${displayOwner(task.owner)} · ${displayAgent(task.agent)}` }),
         el('div', { className: 'demo-field' }, [
           el('label', { for: `demo-run-task-${slotKey}`, textContent: UI.board.tableHeaders.task }),
           taskSelect,
@@ -784,9 +805,11 @@
           className: 'demo-progress-meter',
           value: String(progress),
           max: '100',
-          'aria-label': `${task.owner} (${task.agent}) progress`,
+          'aria-label': RT.progressAria
+            .replace('{owner}', displayOwner(task.owner))
+            .replace('{agent}', displayAgent(task.agent)),
         }),
-        el('div', { className: 'demo-card-meta', textContent: `Touched (simulated): ${touchedFiles}` }),
+        el('div', { className: 'demo-card-meta', textContent: `${RT.touchedFilesPrefix} ${touchedFiles}` }),
       ]);
     };
 
@@ -913,7 +936,7 @@
           el('option', {
             value: t.id,
             selected: t.id === current.id,
-            textContent: `#${t.id} — ${t.title} (${t.owner} · ${t.agent})`,
+            textContent: `#${t.id} — ${t.title} (${displayOwner(t.owner)} · ${displayAgent(t.agent)})`,
           }),
         ),
       );
@@ -1080,10 +1103,19 @@
       }),
     );
 
-    shell.appendChild(renderBoardPanel());
-    shell.appendChild(renderWhiteboardPanel());
-    shell.appendChild(renderRunsPanel());
-    shell.appendChild(renderReviewPanel());
+    const makeHiddenStub = (key) =>
+      el('section', {
+        className: 'demo-panel',
+        id: `demo-panel-${key}`,
+        role: 'tabpanel',
+        'aria-labelledby': `demo-tab-${key}`,
+        hidden: true,
+      });
+
+    shell.appendChild(state.activeTab === 'board' ? renderBoardPanel() : makeHiddenStub('board'));
+    shell.appendChild(state.activeTab === 'whiteboard' ? renderWhiteboardPanel() : makeHiddenStub('whiteboard'));
+    shell.appendChild(state.activeTab === 'runs' ? renderRunsPanel() : makeHiddenStub('runs'));
+    shell.appendChild(state.activeTab === 'review' ? renderReviewPanel() : makeHiddenStub('review'));
 
     root.appendChild(shell);
   }

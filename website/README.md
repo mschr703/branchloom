@@ -9,7 +9,8 @@ Standalone static site for Branchloom (`website/`), completely independent from 
   - Localized routes under `/de/`, `/fr/`, `/zh-cn/`, `/es/`, `/ja/`, `/pt-br/`, `/ru/` with per-language `<html lang>`, canonical URLs, reciprocal `hreflang` alternates + `x-default`, static no-JS `<details>` language switcher, and per-language docs search indexes.
   - Shared dynamic route registry (`src/content/routes-registry.mjs`) drives the build, `sitemap.xml`, `hreflang`, and checks with no hardcoded route limit.
 - **Interactive Browser Demo (`/demo/`):** Standalone in-memory simulation of the fictional Atlas Trail Guide project (`demo.css` and `demo.js` load only on `/demo/` routes), plus a complete `<noscript>` static walkthrough.
-- **Searchable Documentation Hub (`/docs/`) & Offline Export:** Fast local full-text search per language (`docs.css` and `docs-search.js` load only on `/docs/` routes), verified troubleshooting entries, and a standalone offline HTML snapshot (`docs/branchloom-docs-offline.html`, `noindex`, excluded from `sitemap.xml`) usable via `file://`.
+- **Searchable Documentation Hub (`/docs/`) & Localized Offline Exports:** Fast local full-text search per language (`docs.css` and `docs-search.js` load only on `/docs/` routes), verified troubleshooting entries, and standalone offline HTML snapshots for all 8 languages (`/docs/branchloom-docs-offline.html` plus `/<lang>/docs/branchloom-docs-offline.html`, all `noindex` and excluded from `sitemap.xml`) usable directly via `file://`.
+- **Multilingual Release Changelog (`/changelog/`):** Verified snapshot of published Windows releases (`releases-snapshot.json`) paired with fingerprint-verified short summaries in all 8 languages (`changelog-translations.mjs`) and collapsible verbatim GitHub notes marked with their original HTML `lang`. Unmatched future releases automatically fall back to marked original notes without reusing outdated translations.
 - **Deterministic SHA-256 Asset Hashing:** `build.mjs` emits content-hashed CSS, JS, self-hosted `.woff2` fonts (rewritten in CSS before hashing), and per-language search indexes (`*.<8-hex>.*`) suitable for `Cache-Control: public, max-age=31536000, immutable`.
 
 ## Output Directory Isolation
@@ -62,7 +63,11 @@ npm run sync:changelog
 $env:SITE_URL = "https://your-confirmed-domain"
 npm run build
 npm run check:release
+# Or explicitly confirm the expected origin via CLI flag (conflicting SITE_URL vs --expected-origin fails immediately):
+# node scripts/check-release-package.mjs --expected-origin="https://your-confirmed-domain"
 ```
+
+Note: Running `npm run check:release` without `SITE_URL` or `--expected-origin` runs a structural check only and clearly reports that no target production domain was confirmed. Before deploying, always confirm the expected origin explicitly.
 
 Optional `GPTBot` policy for `robots.txt`:
 - Default: `GPTBot` is disallowed while `Googlebot`, `Bingbot`, and `OAI-SearchBot` are allowed.
@@ -73,11 +78,11 @@ Optional `GPTBot` policy for `robots.txt`:
 ```powershell
 npm run check                  # Build isolation, rmSync guards, SHA-256/changelog sync, SITE_URL, i18n, hashes, IndexNow diff, release-pkg tests
 npm run check:browser          # Headless Chrome interactive /demo/, /docs/ search, responsive overflow (all 8 langs), JS-off & offline file:// test
-npm run check:release          # Verifies existing dist/ has 0 noindex/preview/privacy defects before deploy
+npm run check:release          # Verifies dist/ origin consistency, exact 80-URL sitemap set (no duplicates), offline exports & privacy
 npm run check:impeccable       # Static regex scan (src + dist-preview, works without Chrome)
 npm run check:impeccable:dom   # Browser DOM scan across all EN page types + localized samples (pass -- --all for all 80 routes)
 npm run check:impeccable:all   # Runs both static regex scan and browser DOM scan
-npm run indexnow:dry-run       # Content-hash diff preview against .indexnow-baseline.json (never submits or overwrites baseline)
+npm run indexnow:dry-run       # Domain-isolated content-hash diff preview (never submits/mutates baseline; --dry-run and --submit are mutually exclusive)
 ```
 
 ### Re-rendering social preview images

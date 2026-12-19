@@ -152,13 +152,11 @@ h3 {
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
-  text-wrap: balance;
 }
 
 p,
 li {
   color: var(--text-secondary);
-  text-wrap: pretty;
 }
 
 code,
@@ -899,7 +897,6 @@ html:not(.has-js) .js-only {
   padding: var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: top;
-  text-wrap: pretty;
 }
 
 .data-table thead th {
@@ -1019,7 +1016,6 @@ html:not(.has-js) .js-only {
 .release-specs dd {
   margin: 0;
   color: var(--text-primary);
-  text-wrap: pretty;
 }
 
 .release-specs dd code {
@@ -1166,6 +1162,43 @@ html:not(.has-js) .js-only {
 .release-entry-meta code {
   font-size: 0.78rem;
   word-break: break-all;
+}
+
+.release-lang-note {
+  font-size: 0.8125rem;
+  font-weight: 550;
+  color: var(--text-muted);
+}
+
+.release-original {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-3);
+}
+
+.release-original summary {
+  font-size: 0.875rem;
+  font-weight: 550;
+  color: var(--accent-brand);
+  cursor: pointer;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.release-original summary:hover {
+  color: var(--accent-brand-hover);
+  text-decoration: underline;
+}
+
+.release-original-body {
+  margin-top: var(--space-3);
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
 }
 
 /* Closing CTA band */
