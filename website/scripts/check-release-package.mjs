@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PNG } from 'pngjs';
+import { computeContentHash, toHashedLogicalPath } from './asset-hash.mjs';
 import {
   BASE_PAGE_DEFS,
   getAllOfflineDocsEntries,
@@ -174,7 +176,7 @@ function assetPathToDisk(distDir, webPath) {
 }
 
 /**
- * Lightweight zero-dependency binary/format validation for static web assets.
+ * Binary/format validation for static web assets.
  * Returns { ok, width?, height?, error? }.
  */
 function inspectStaticAssetFile(diskPath) {
@@ -194,8 +196,16 @@ function inspectStaticAssetFile(diskPath) {
     }
     const width = buf.readUInt32BE(16);
     const height = buf.readUInt32BE(20);
-    if (width <= 0 || height <= 0) {
+    if (!width || !height || width * height > 16_777_216) {
       return { ok: false, error: `invalid PNG dimensions (${width}x${height})` };
+    }
+    try {
+      const decoded = PNG.sync.read(buf, { checkCRC: true });
+      if (decoded.width !== width || decoded.height !== height || decoded.data.length !== width * height * 4) {
+        return { ok: false, error: 'incomplete PNG pixel data' };
+      }
+    } catch (err) {
+      return { ok: false, error: `PNG decode failed: ${err.message}` };
     }
     return { ok: true, width, height };
   }
@@ -692,7 +702,12 @@ export function verifyReleasePackage(distDir, options = {}) {
     const idxDiskPath = assetPathToDisk(distDir, ref.indexUrl);
     let parsedIdx;
     try {
-      parsedIdx = JSON.parse(readFileSync(idxDiskPath, 'utf8'));
+      const bytes = readFileSync(idxDiskPath);
+      const actualPath = toHashedLogicalPath(`/assets/search-index-${langDef.code}.json`, computeContentHash(bytes));
+      if (actualPath !== ref.indexUrl) {
+        fail(`Search index content hash mismatch for "${ref.indexUrl}": expected "${actualPath}".`);
+      }
+      parsedIdx = JSON.parse(bytes.toString('utf8'));
     } catch (err) {
       fail(`Corrupted search index JSON "${ref.indexUrl}": ${err.message}`);
       continue;
@@ -788,6 +803,25 @@ export function verifyReleasePackage(distDir, options = {}) {
     }
   }
 
+  const noticePath = join(distDir, 'legal.html');
+  if (existsSync(noticePath) || options.noticeFile) {
+    const notice = existsSync(noticePath) ? readFileSync(noticePath, 'utf8') : '';
+    if (!notice.includes('<meta name="robots" content="noindex, follow">') || /<script\b|\{\{styles\}\}/i.test(notice)) {
+      fail('Missing or invalid static noindex legal notice.');
+    }
+    if (options.noticeFile) {
+      const style = assetsListing.find((f) => /^styles\.[a-f0-9]{8}\.css$/.test(f));
+      const approved = readFileSync(options.noticeFile, 'utf8').replaceAll('{{styles}}', `/assets/${style}`);
+      if (!style || approved !== notice) fail('Legal notice does not match the approved file and current stylesheet.');
+    }
+    for (const { route } of routeEntries) {
+      const path = join(distDir, route, 'index.html');
+      if (existsSync(path) && !readFileSync(path, 'utf8').includes('href="/legal.html"')) {
+        fail(`Missing legal notice link on ${route}.`);
+      }
+    }
+  }
+
   // 7. Privacy & leakage sweep across all text files in dist
   const textExt = /\.(?:html|css|js|xml|txt|json|svg)$/i;
   const leakPatterns = [
@@ -799,8 +833,12 @@ export function verifyReleasePackage(distDir, options = {}) {
   for (const { rel, full } of walkFiles(distDir)) {
     if (!textExt.test(rel)) continue;
     const text = readFileSync(full, 'utf8');
+    // Only the declared company name in a byte-verified disclosure is intentional.
+    const content = full === noticePath && options.noticeFile
+      ? text.replace(/<strong>[\p{L} .-]+ GmbH<\/strong>/u, '')
+      : text;
     for (const [re, label] of leakPatterns) {
-      if (re.test(text)) {
+      if (re.test(content)) {
         fail(`Privacy/leakage match (${label}) in ${rel}`);
       }
     }
@@ -828,6 +866,7 @@ function main() {
   }
 
   const result = verifyReleasePackage(args.distDir, {
+    noticeFile: process.env.SITE_NOTICE_FILE,
     expectedOrigin: args.expectedOrigin,
     envSiteUrl: process.env.SITE_URL ?? null,
   });

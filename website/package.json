@@ -26,6 +26,7 @@
     "@fontsource-variable/ibm-plex-sans": "^5.2.8"
   },
   "devDependencies": {
-    "impeccable": "^4.13.16"
+    "impeccable": "^4.13.16",
+    "pngjs": "7.0.0"
   }
 }

@@ -73,6 +73,8 @@ Optional `GPTBot` policy for `robots.txt`:
 - Default: `GPTBot` is disallowed while `Googlebot`, `Bingbot`, and `OAI-SearchBot` are allowed.
 - Set `$env:ALLOW_GPTBOT = "true"` before `npm run build` if you explicitly choose to allow `GPTBot`.
 
+For deployments with an operator notice, set `SITE_NOTICE_FILE` to an approved static HTML file outside the repository during both build and release verification. Include `<meta name="robots" content="noindex, follow">`, use `{{styles}}` for the shared stylesheet URL, and omit scripts. Production builds add a localized footer link and copy the page to `/legal.html` outside the sitemap. Leave this variable unset for development checks.
+
 ### Verification & quality checks
 
 ```powershell

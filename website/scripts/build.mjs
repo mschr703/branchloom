@@ -397,7 +397,15 @@ function main() {
 
   const assetManifest = copyStaticAssets(outDir, searchIndexes);
   const assetUrl = (logicalPath) => assetManifest.get(logicalPath) || logicalPath;
-  const buildContext = { mode, siteUrl, assetUrl };
+  const noticePath = mode === 'production' && !isTempOut && process.env.SITE_NOTICE_FILE;
+  const buildContext = { mode, siteUrl, assetUrl, hasNotice: Boolean(noticePath) };
+  if (noticePath) {
+    const notice = readFileSync(noticePath, 'utf8');
+    if (!notice.includes('<meta name="robots" content="noindex, follow">') || /<script\b/i.test(notice)) {
+      throw new Error('Provide a static noindex HTML document for the legal notice.');
+    }
+    writeFileSync(join(outDir, 'legal.html'), notice.replaceAll('{{styles}}', assetUrl('/assets/styles.css')));
+  }
 
   const publicRoutes = [];
   for (const langDef of publishedLangs) {

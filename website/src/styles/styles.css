@@ -92,6 +92,26 @@ main {
   flex: 1 0 auto;
 }
 
+.container.legal-notice {
+  max-inline-size: 68ch;
+  padding-block: var(--space-8);
+}
+
+.legal-notice > * + *,
+.legal-notice section > * + * {
+  margin-block-start: var(--space-4);
+}
+
+.legal-notice section {
+  padding-block-start: var(--space-6);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.legal-notice a {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
 img,
 svg {
   display: block;

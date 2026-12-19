@@ -1587,6 +1587,31 @@ async function main() {
       'Search index referencing non-existent anchor must fail check-release-package',
     );
 
+    const noticeFixture = join(tempWorkDir, 'approved-notice.html');
+    writeFileSync(noticeFixture, '<meta name="robots" content="noindex, follow"><p>Contact</p>');
+    const missingNotice = verifyReleasePackage(cleanReleaseCopy, {
+      expectedOrigin: testProdOrigin,
+      noticeFile: noticeFixture,
+    });
+    assert.equal(missingNotice.ok, false);
+    assert.match(missingNotice.errors.join('\n'), /Missing or invalid static noindex legal notice/);
+
+    const staleIndex = makeMutatedRelease('stale-search-index-hash', (d) => {
+      const file = findAssetMatching(d, /^search-index-de\.[0-9a-f]{8}\.json$/);
+      const items = JSON.parse(readFileSync(file, 'utf8'));
+      items[0].title += ' (updated)';
+      writeFileSync(file, JSON.stringify(items), 'utf8');
+    });
+    assert.equal(staleIndex.ok, false);
+    assert.match(staleIndex.errors.join('\n'), /Search index content hash mismatch.*search-index-de/);
+
+    const truncatedOg = makeMutatedRelease('truncated-og-header', (d) => {
+      const file = join(d, 'assets', 'og-image.png');
+      writeFileSync(file, readFileSync(file).subarray(0, 24));
+    });
+    assert.equal(truncatedOg.ok, false);
+    assert.match(truncatedOg.errors.join('\n'), /og-image\.png.*PNG decode failed/);
+
     // 4. Missing OG image -> MUST fail
     assert.equal(
       makeMutatedRelease('missing-og-image', (d) => {

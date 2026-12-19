@@ -1,5 +1,16 @@
 import { FOOTER_COLUMNS, NAV_LINKS, SITE_FACTS } from '../content/site-config.mjs';
 
+const noticeLabels = {
+  en: 'Legal notice and privacy',
+  de: 'Impressum und Datenschutz',
+  fr: 'Mentions légales et confidentialité',
+  'zh-Hans': '法律声明和隐私政策',
+  es: 'Aviso legal y privacidad',
+  ja: '法的情報とプライバシー',
+  'pt-BR': 'Aviso legal e privacidade',
+  ru: 'Правовая информация и конфиденциальность',
+};
+
 export function escapeHtml(value) {
   return String(value)
     .replaceAll('&', '&amp;')
@@ -245,6 +256,7 @@ export function renderPage({
       <div class="footer-bottom">
         <span>${escapeHtml(c.footerReleasePrefix)} ${escapeHtml(SITE_FACTS.releaseTag)} (${escapeHtml(SITE_FACTS.releaseDate)}, ${escapeHtml(c.footerSigningLabel)}) · <a href="${escapeHtml(SITE_FACTS.releasesUrl)}" target="_blank" rel="noopener noreferrer" data-track="github_release_click">${escapeHtml(c.footerLatestLink)}</a></span>
         <span>${escapeHtml(c.footerLicenseNote)}</span>
+        ${buildContext.hasNotice ? `<a href="/legal.html">${noticeLabels[lang] || noticeLabels.en}</a>` : ''}
       </div>
     </div>
   </footer>

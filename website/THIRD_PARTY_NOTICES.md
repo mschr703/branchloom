@@ -1,6 +1,6 @@
 # Third-Party Notices (`website/`)
 
-This standalone marketing website bundles only self-hosted fonts from one runtime npm package and uses one local development-only design audit tool. No third-party tracking scripts, analytics SDKs, or external CDN fonts are loaded at runtime.
+This standalone marketing website bundles only self-hosted fonts from one runtime npm package. No third-party tracking scripts, analytics SDKs, or external CDN fonts are loaded at runtime.
 
 ## Runtime / Distributed Assets
 
@@ -14,6 +14,10 @@ This standalone marketing website bundles only self-hosted fonts from one runtim
 - `src/assets/branchloom-mark.svg`, `src/assets/favicon.ico`, `src/assets/og-image.png`, and `src/assets/media/atlas-*` are original Branchloom project assets and desktop captures from this repository.
 
 ## Development-Only Tooling (Not Bundled in `dist/`)
+
+### `pngjs`
+- **License:** MIT (see `node_modules/pngjs/LICENSE`)
+- **Role:** Decodes PNG pixels and checks CRCs during release verification.
 
 ### `impeccable`
 - **License:** Apache License 2.0 (`Apache-2.0`)
