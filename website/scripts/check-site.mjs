@@ -1531,6 +1531,121 @@ async function main() {
       'Public route with accidental noindex must fail check-release-package',
     );
 
+    // 7e. Localized search-index, OG/Twitter image & indirectly referenced asset regression tests
+    console.log('7e. Verifying search-index, OG image & indirect-asset release-package regressions...');
+    assert.equal(envConfirmedRes.verifiedSearchIndexes, 8, 'Clean release package must verify all 8 localized search indexes');
+    assert.ok(envConfirmedRes.verifiedAssets >= 25, 'Clean release package must verify all direct and indirect assets');
+
+    const findAssetMatching = (dir, re) => {
+      const assetsDir = join(dir, 'assets');
+      const hit = readdirSync(assetsDir).find((f) => re.test(f));
+      assert.ok(hit, `Expected asset matching ${re} in ${assetsDir}`);
+      return join(assetsDir, hit);
+    };
+
+    // 1. Missing German search index -> MUST fail
+    assert.equal(
+      makeMutatedRelease('missing-search-de', (d) => {
+        rmSync(findAssetMatching(d, /^search-index-de\.[0-9a-f]{8}\.json$/), { force: true });
+      }).ok,
+      false,
+      'Missing German search index must fail check-release-package',
+    );
+
+    // 2. Missing Japanese search index -> MUST fail
+    assert.equal(
+      makeMutatedRelease('missing-search-ja', (d) => {
+        rmSync(findAssetMatching(d, /^search-index-ja\.[0-9a-f]{8}\.json$/), { force: true });
+      }).ok,
+      false,
+      'Missing Japanese search index must fail check-release-package',
+    );
+
+    // 3a/3b/3c. Corrupted search index JSON, empty search index, and broken internal anchor -> ALL MUST fail
+    assert.equal(
+      makeMutatedRelease('corrupt-search-fr', (d) => {
+        writeFileSync(findAssetMatching(d, /^search-index-fr\.[0-9a-f]{8}\.json$/), '{ broken json', 'utf8');
+      }).ok,
+      false,
+      'Corrupted search index JSON must fail check-release-package',
+    );
+    assert.equal(
+      makeMutatedRelease('empty-search-es', (d) => {
+        writeFileSync(findAssetMatching(d, /^search-index-es\.[0-9a-f]{8}\.json$/), '[]', 'utf8');
+      }).ok,
+      false,
+      'Empty search index JSON must fail check-release-package',
+    );
+    assert.equal(
+      makeMutatedRelease('bad-anchor-search-de', (d) => {
+        const p = findAssetMatching(d, /^search-index-de\.[0-9a-f]{8}\.json$/);
+        const arr = JSON.parse(readFileSync(p, 'utf8'));
+        arr[0].href = '/de/docs/#does-not-exist-anchor';
+        writeFileSync(p, JSON.stringify(arr), 'utf8');
+      }).ok,
+      false,
+      'Search index referencing non-existent anchor must fail check-release-package',
+    );
+
+    // 4. Missing OG image -> MUST fail
+    assert.equal(
+      makeMutatedRelease('missing-og-image', (d) => {
+        rmSync(join(d, 'assets', 'og-image.png'), { force: true });
+      }).ok,
+      false,
+      'Missing assets/og-image.png must fail check-release-package',
+    );
+
+    // 5a/5b. Empty OG image (0 bytes) & dimension mismatch -> MUST fail
+    assert.equal(
+      makeMutatedRelease('empty-og-image', (d) => {
+        writeFileSync(join(d, 'assets', 'og-image.png'), Buffer.alloc(0));
+      }).ok,
+      false,
+      'Empty 0-byte assets/og-image.png must fail check-release-package',
+    );
+    assert.equal(
+      makeMutatedRelease('wrong-dim-og-image', (d) => {
+        // Replace og-image.png with valid PNG that has different dimensions (atlas-board.png is 1384x884 vs 1200x630)
+        cpSync(join(d, 'assets', 'media', 'atlas-board.png'), join(d, 'assets', 'og-image.png'));
+      }).ok,
+      false,
+      'OG image whose pixel dimensions disagree with og:image:width/height must fail check-release-package',
+    );
+
+    // 6a/6b/6c/6d. Missing indirectly referenced assets (CSS url() font, data-animated GIF, favicon, JSON-LD screenshot) -> ALL MUST fail
+    assert.equal(
+      makeMutatedRelease('missing-css-font', (d) => {
+        const fontsDir = join(d, 'assets', 'fonts');
+        const woff = readdirSync(fontsDir).find((f) => f.endsWith('.woff2'));
+        assert.ok(woff);
+        rmSync(join(fontsDir, woff), { force: true });
+      }).ok,
+      false,
+      'Missing CSS url() self-hosted font must fail check-release-package',
+    );
+    assert.equal(
+      makeMutatedRelease('missing-data-animated-gif', (d) => {
+        rmSync(join(d, 'assets', 'media', 'atlas-tasks.gif'), { force: true });
+      }).ok,
+      false,
+      'Missing indirectly referenced data-animated GIF must fail check-release-package',
+    );
+    assert.equal(
+      makeMutatedRelease('missing-favicon', (d) => {
+        rmSync(join(d, 'assets', 'favicon.ico'), { force: true });
+      }).ok,
+      false,
+      'Missing favicon.ico must fail check-release-package',
+    );
+    assert.equal(
+      makeMutatedRelease('missing-jsonld-screenshot', (d) => {
+        rmSync(join(d, 'assets', 'media', 'atlas-board.png'), { force: true });
+      }).ok,
+      false,
+      'Missing JSON-LD referenced screenshot PNG must fail check-release-package',
+    );
+
     console.log('8. Verifying build-isolation guarantee (existing dist/ and dist-preview/ untouched)...');
     const afterProdDist = snapshotDirectory(prodDistDir);
     const afterPreviewDist = snapshotDirectory(previewDistDir);
