@@ -39,10 +39,10 @@ function columnForm() {
   };
   onTestFinished(async () => { await unmount(); host.remove(); });
   const handle = createRef<TeamCardCreateHandle>();
-  const render = (current = twoColumns, canCreate = true, projectId = 'project', offline = false) => act(async () => {
+  const render = (current = twoColumns, canCreate = true, projectId = 'project', offline = false, memberId = 'owner') => act(async () => {
     root.render(<>
       <button type="button" className="plus" onClick={() => handle.current?.openInColumn(review.id)}>+</button>
-      <TeamCardCreateControl ref={handle} workspaceId="workspace" projectId={projectId} board={current}
+      <TeamCardCreateControl ref={handle} workspaceId="workspace" projectId={projectId} board={current} expectedMemberId={memberId}
         canCreate={canCreate} canPropose offline={offline} onCreated={onCreated} onOpenWhiteboard={() => undefined}
         onAvailabilityChange={available} />
     </>);
@@ -79,13 +79,53 @@ it('uses one form and one outbox for all column buttons, keeps the title and res
   expect(f.input().value).toBe('Prepare playtest');
   await act(async () => { f.submit(); f.submit(); });
   expect(f.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project',
-    columnId: 'review', title: 'Prepare playtest', mutationId: expect.any(String) });
-  expect(f.pendingTeamCardCreate).toHaveBeenCalledOnce();
+    expectedMemberId: 'owner', columnId: 'review', title: 'Prepare playtest', mutationId: expect.any(String) });
+  expect(f.pendingTeamCardCreate).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'owner' });
   expect(f.onCreated).toHaveBeenCalledExactlyOnceWith('made');
   expect(f.acknowledgeTeamCardCreate).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project',
-    cardId: 'made', mutationId: f.createTeamCard.mock.calls[0]![0].mutationId });
+    expectedMemberId: 'owner', cardId: 'made', mutationId: f.createTeamCard.mock.calls[0]![0].mutationId });
   await f.unmount();
   expect(f.available).toHaveBeenLastCalledWith(false);
+});
+
+it('drops an unsent draft when another member opens the same board and rejects a mismatched recovery', async () => {
+  const f = columnForm();
+  await f.render();
+  await f.open('todo');
+  await f.enter('Unsent title');
+  f.pendingTeamCardCreate.mockResolvedValueOnce({ workspaceId: 'workspace', projectId: 'project', memberId: 'owner',
+    title: 'Earlier title', mutationId: 'first', cardId: null, columnId: 'todo' });
+  await f.render(twoColumns, true, 'project', false, 'admin');
+  expect(f.pendingTeamCardCreate).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'admin' });
+  expect(f.host.querySelector('input')).toBeNull();
+  expect(f.host.textContent).not.toContain('Earlier title');
+  expect(f.host.querySelector('[role=alert]')).toBeTruthy();
+  await act(async () => f.host.querySelector<HTMLButtonElement>('[role=alert] button')!.click());
+  await f.open('todo');
+  expect(f.input().value).toBe('');
+  expect(f.createTeamCard).not.toHaveBeenCalled();
+  expect(f.acknowledgeTeamCardCreate).not.toHaveBeenCalled();
+});
+
+it.each(['accepted', 'failed'])('ignores a late %s retry when the member changes', async result => {
+  const f = columnForm();
+  f.pendingTeamCardCreate.mockResolvedValueOnce({ workspaceId: 'workspace', projectId: 'project', memberId: 'owner',
+    title: 'Earlier title', mutationId: 'first', cardId: null, columnId: 'todo' });
+  let settle!: () => void;
+  f.createTeamCard.mockReturnValueOnce(new Promise((resolve, reject) => {
+    settle = () => result === 'accepted' ? resolve({ cardId: 'made' }) : reject(new Error('Late error'));
+  }));
+  await f.render();
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click());
+  expect(f.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'owner',
+    title: 'Earlier title', columnId: 'todo', mutationId: 'first' });
+  await f.render(twoColumns, true, 'project', false, 'admin');
+  await act(async () => settle());
+  expect(f.onCreated).not.toHaveBeenCalled();
+  expect(f.acknowledgeTeamCardCreate).not.toHaveBeenCalled();
+  expect(f.pendingTeamCardCreate).toHaveBeenCalledTimes(2);
+  expect(f.host.textContent).not.toContain('Earlier title');
+  expect(f.host.querySelector('[role=alert]')).toBeNull();
 });
 
 it('rechecks a recovered prerequisite only through the ordered route and only after a click', async () => {
@@ -222,7 +262,7 @@ it('resumes an uncertain card after remount and a failed board reload without cr
     .mockResolvedValue(undefined);
   const onOpenWhiteboard = vi.fn();
   const render = (canCreate: boolean, canPropose: boolean, currentBoard = board) =>
-    <TeamCardCreateControl workspaceId="workspace" projectId="project" board={currentBoard}
+    <TeamCardCreateControl workspaceId="workspace" projectId="project" board={currentBoard} expectedMemberId="owner"
       canCreate={canCreate} canPropose={canPropose} onCreated={onCreated} onOpenWhiteboard={onOpenWhiteboard} />;
   let root = createRoot(host);
   try {
@@ -249,7 +289,7 @@ it('resumes an uncertain card after remount and a failed board reload without cr
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click(); });
     expect(createTeamCard).toHaveBeenCalledTimes(2);
     expect(acknowledgeTeamCardCreate).toHaveBeenCalledWith({ workspaceId: 'workspace',
-      projectId: 'project', mutationId: firstMutation, cardId: 'created-card' });
+      projectId: 'project', expectedMemberId: 'owner', mutationId: firstMutation, cardId: 'created-card' });
     expect(host.querySelector('.team-card-create-trigger')).not.toBeNull();
     await act(async () => { root.render(render(false, true)); });
     expect(host.querySelector('.team-card-create-trigger')).toBeNull();
@@ -271,7 +311,7 @@ it('blocks creation if the protected pending-command check fails', async () => {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project"
+    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project" expectedMemberId="owner"
       board={board} canCreate canPropose={false} onCreated={async () => undefined} onOpenWhiteboard={() => undefined} />); });
     expect(host.querySelector('.team-card-create-trigger')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Protected storage unavailable');
@@ -289,7 +329,7 @@ it('returns to editable details after a definite server rejection cleared the co
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project"
+    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project" expectedMemberId="owner"
       board={board} canCreate canPropose={false} onCreated={async () => undefined} onOpenWhiteboard={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-trigger')!.click(); });
     const input = host.querySelector<HTMLInputElement>('input')!;
@@ -314,7 +354,7 @@ it('opens an already confirmed card during a running queue without another POST'
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project"
+    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project" expectedMemberId="owner"
       board={{ ...board, queueState: 'running' }} canCreate canPropose={false}
       onCreated={onCreated} onOpenWhiteboard={() => undefined} />); });
     const button = host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!;
@@ -337,14 +377,14 @@ it('checks an uncertain card during a running queue with its original mutation',
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project"
+    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project" expectedMemberId="owner"
       board={{ ...board, queueState: 'running' }} canCreate canPropose={false}
       onCreated={onCreated} onOpenWhiteboard={() => undefined} />); });
     const button = host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!;
     expect(button.disabled).toBe(false);
     await act(async () => { button.click(); });
     expect(createTeamCard).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project',
-      columnId: 'todo', title: 'Uncertain task', mutationId: 'mutation' });
+      expectedMemberId: 'owner', columnId: 'todo', title: 'Uncertain task', mutationId: 'mutation' });
     expect(onCreated).toHaveBeenCalledWith('card');
     expect(acknowledgeTeamCardCreate).toHaveBeenCalledOnce();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
@@ -360,7 +400,7 @@ it('keeps a confirmed card visible when the limited board does not include it', 
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project"
+    await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project" expectedMemberId="owner"
       board={{ ...board, truncated: true }} canCreate canPropose={false}
       onCreated={async () => { throw new Error('Aufgabe angelegt, im begrenzten Team-Board aber noch nicht sichtbar.'); }}
       onOpenWhiteboard={() => undefined} />); });

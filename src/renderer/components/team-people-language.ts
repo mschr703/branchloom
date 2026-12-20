@@ -273,6 +273,13 @@ const labels = {
     'zh-CN': '消息已保留。请检查记录或使用相同 ID 重新发送。',
     ru: 'Сообщение сохранено здесь. Проверьте историю или отправьте его снова с тем же ID.',
   },
+  draftRetry: {
+    de: 'Die Antwort bleibt privat. Du kannst den Entwurf erneut vorbereiten, ohne den Manager noch einmal zu fragen.',
+    en: 'The answer stays private. You can prepare the draft again without asking the manager again.',
+    fr: 'La réponse reste privée. Vous pouvez préparer à nouveau le brouillon sans solliciter le gestionnaire.',
+    'zh-CN': '回复仍为私密内容。可以重新准备草稿，无需再次询问管理器。',
+    ru: 'Ответ остаётся личным. Можно снова подготовить черновик без нового запроса менеджеру.',
+  },
   draftChanged: {
     de: 'Der Kanal oder dein Entwurf hat sich geändert. Es wurde nichts eingefügt.',
     en: 'Channel or draft changed. Nothing inserted.',

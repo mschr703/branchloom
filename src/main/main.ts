@@ -148,6 +148,7 @@ import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
 import { markDirectSessionForReview } from './session-finalization';
 import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
+import { reviewedWorkflows } from './workflow-card-review';
 import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { setProjectRunPause } from './project-pause';
@@ -604,7 +605,7 @@ function installIpc(): void {
     'inviteCode' in input ? { ...readTeamInviteCode(input.inviteCode), displayName: input.displayName } : input));
   bind('connectHostedOwner', (input: Parameters<StudioAPI['connectHostedOwner']>[0]) => teamRemoteClient.connectHostedOwner(input));
   bind('inviteHostedMember', (input: Parameters<StudioAPI['inviteHostedMember']>[0]) => teamRemoteClient.inviteHostedMember(input));
-  bind('teamInvitations', (workspaceId: string) => teamRemoteClient.teamInvitations(workspaceId));
+  bind('teamInvitations', (input: Parameters<StudioAPI['teamInvitations']>[0]) => teamRemoteClient.teamInvitations(input));
   bind('revokeTeamInvitation', (input: Parameters<StudioAPI['revokeTeamInvitation']>[0]) => teamRemoteClient.revokeTeamInvitation(input));
   bind('revokeHostedMember', (input: Parameters<StudioAPI['revokeHostedMember']>[0]) => teamRemoteClient.revokeHostedMember(input));
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
@@ -1055,7 +1056,8 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
+    return { ...snapshot, workflows: reviewedWorkflows(db, projectId, snapshot.workflows),
+      directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
   bind('apiContractOverview', (projectId: string) => apiContractOverview(db, projectId));
@@ -1462,7 +1464,7 @@ function installIpc(): void {
         return db.workflow(before.id);
       }
     }
-    const workflow = workflowEngine.setState(input);
+    const workflow = workflowEngine.setStateFromView(input);
     queueEngine.onBoardChanged(workflow.projectId);
     return workflow;
   });

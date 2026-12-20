@@ -18,6 +18,7 @@ type Props = {
   focus?: QuestionFocus;
   select: (focus?: QuestionFocus) => void;
   onWork?: (held: boolean) => void;
+  onError: (reason: unknown, affected: QuestionFocus) => void;
   onAnswer: () => void;
 };
 
@@ -98,7 +99,7 @@ function QuestionList({ scope, messages, muted, ready, blocked, select }: Props)
   </div>;
 }
 
-function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, onAnswer, messages }: Props & { focus: QuestionFocus }) {
+function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, onError, onAnswer, messages }: Props & { focus: QuestionFocus }) {
   const language = useUiLanguage();
   const t = questionLabel(language);
   const [body, setBody] = useState(focus.prepared ?? '');
@@ -106,7 +107,8 @@ function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, on
   const [full, setFull] = useState(false);
   const [mode, setMode] = useState<'checking' | 'ready' | 'missing' | 'sending' | 'unknown' | 'failed'>('checking');
   const attempt = useRef<ManagerQuestionPost | undefined>(undefined);
-  const posting = useRef(false);
+  const posting = useRef<ReturnType<typeof window.studio.answerTeamManagerQuestion> | undefined>(undefined);
+  const digest = useRef(focus.digest);
   const request = useRef(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const source = focus.source;
@@ -114,6 +116,9 @@ function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, on
   const own = !!current?.answer && current.answer.mutationId === attempt.current?.mutationId &&
     current.answer.authorId === scope.expectedMemberId && current.answer.body === attempt.current?.body;
   const held = !!body.trim() && !own;
+  useLayoutEffect(() => {
+    if (own) setBody('');
+  }, [own]);
   useLayoutEffect(() => {
     onWork?.(held);
     return () => onWork?.(false);
@@ -123,19 +128,26 @@ function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, on
     const token = ++request.current;
     setMode('checking');
     try {
+      // A settings refresh may finish before an in-flight answer. Check the
+      // source only once that POST has settled, never replay the command.
+      if (posting.current) {
+        await posting.current.catch(() => undefined);
+        if (token !== request.current) return;
+      }
       const page = await window.studio.listTeamManagerQuestions({ ...scope, source: source.id });
       if (token !== request.current) return;
       const item = page.items[0];
       if (!item || item.source.id !== source.id || item.source.projectId !== scope.projectId ||
         item.source.topicCardId !== topic || item.source.authorId !== source.authorId ||
         item.source.body !== source.body || item.source.mutationId !== source.mutationId ||
-        item.source.createdAt !== source.createdAt || (focus.digest && focus.digest !== item.sourceDigest) ||
-        (attempt.current && attempt.current.sourceDigest !== item.sourceDigest)) {
+        item.source.createdAt !== source.createdAt || (digest.current && digest.current !== item.sourceDigest)) {
         setCurrent(undefined); setMode('missing'); return;
       }
+      digest.current = item.sourceDigest;
       setCurrent(item); setMode('ready'); setFull(page.full);
       if (item.answer) onAnswer();
-    } catch {
+    } catch (reason) {
+      onError(reason, focus);
       if (token === request.current) { setCurrent(undefined); setMode(attempt.current ? 'unknown' : 'failed'); }
     }
   }
@@ -162,23 +174,25 @@ function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, on
       mutationId: attempt.current?.body === body.trim() ? attempt.current.mutationId : crypto.randomUUID(),
       sourceDigest: current.sourceDigest, body: body.trim() };
     attempt.current = command;
-    posting.current = true;
     setMode('sending');
     try {
-      const { message } = await window.studio.answerTeamManagerQuestion(command);
+      posting.current = window.studio.answerTeamManagerQuestion(command);
+      const { message } = await posting.current;
       if (token !== request.current) return;
       if (message.managerQuestionId !== source.id || message.authorId !== scope.expectedMemberId ||
         message.projectId !== scope.projectId || message.topicCardId !== topic || message.body !== command.body ||
         message.mutationId !== command.mutationId) throw Error();
       setCurrent({ ...current, answer: message }); setMode('ready');
       onAnswer();
-    } catch {
+    } catch (reason) {
       // A server may already have committed this answer. Only a source read can unlock another explicit attempt.
+      onError(reason, focus);
       if (token === request.current) { setCurrent(undefined); setMode('unknown'); }
-    } finally { posting.current = false; }
+    } finally { posting.current = undefined; }
   }
   return <section className="manager-questions manager-question-answer" aria-label={t('answer')}>
-    {!allowed || mode === 'missing' ? <p role="status">{t('missing')}</p>
+    {!ready ? <p role="status">{t('unavailable')}</p>
+      : !allowed || mode === 'missing' ? <p role="status">{t('missing')}</p>
       : mode === 'checking' ? <p role="status">{t('loading')}</p>
       : mode === 'unknown' || mode === 'failed' ? <>
         <p role="alert">{t(mode === 'unknown' ? 'uncertain' : 'unavailable')}</p>

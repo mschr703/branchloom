@@ -2,6 +2,9 @@ import { useLayoutEffect, useState, type ComponentProps } from 'react';
 import { PrivateManagerChat } from './PrivateManagerChat';
 import { TeamProjectDiscussion, type ManagerDraft } from './TeamProjectDiscussion';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
+import { deviceManagerErrors as codes, type DeviceManagerSettings } from '../../shared/device-manager';
+import { teamPeopleText } from './team-people-language';
+import { useUiLanguage } from '../ui-language';
 
 type Props = ComponentProps<typeof TeamProjectDiscussion> & {
   deviceMode?: 'inline' | 'manage';
@@ -19,31 +22,38 @@ export function TeamChatChannel(props: Props) {
 
 function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPrivateWork, onDeviceManager, onRecheck, onOpenCard, ...channel }: Props) {
   const { active, workspaceId, projectId, memberId, canAskManager, canPost, focusTopic, deviceDeputy } = channel;
-  const [device, setDevice] = useState<{ name?: string; version: number }>();
-  const [question, setQuestion] = useState<{ source?: TeamProjectMessage; topicCardId?: string }>();
-  const [draft, setDraft] = useState<ManagerDraft>();
+  const t = teamPeopleText[useUiLanguage()];
+  const [device, setDevice] = useState<{ name?: string }>();
+  const [question, setQuestion] = useState<{ source?: TeamProjectMessage; topicCardId?: string;
+    agent?: import('../../shared/manager-agent-question').AgentQuestionSelection }>();
+  const [transfer, setTransfer] = useState<{ draft: ManagerDraft; verified: boolean }>();
+  const [retry, setRetry] = useState(false);
+  const [reveal, setReveal] = useState<import('../../shared/manager-agent-question').AgentQuestionRef>();
   const [version, setVersion] = useState(0);
   const available = !!(active && (canAskManager || deviceDeputy) && deviceMode);
   const inPrivate = !!(available && deviceMode === 'inline' && question);
+  const draft = inPrivate && transfer?.verified ? transfer.draft : undefined;
+  const sameManager = (settings: DeviceManagerSettings) =>
+    settings.workspaceId === workspaceId && settings.projectId === projectId && settings.memberId === memberId &&
+    settings.deputy?.id === deviceDeputy?.id && settings.assignmentRevision === deviceDeputyRevision &&
+    (!deviceDeputy || (settings.deputy?.active && settings.deputy.deputyId === memberId &&
+      settings.deputy.ownerId === deviceDeputy.ownerId && settings.deputy.expiresAt === deviceDeputy.expiresAt &&
+      settings.deputy.expiresAt > Date.now()));
   useLayoutEffect(() => {
     setDevice(undefined);
     setQuestion(undefined);
+    setTransfer(undefined); setRetry(false);
     if (!available || !window.studio.supportsDeviceManager?.()) return;
     let live = true;
     void window.studio.deviceManagerSettings({ workspaceId, projectId, memberId }).then(settings => {
-      if (!live) return;
-      if (settings.workspaceId !== workspaceId || settings.projectId !== projectId || settings.memberId !== memberId ||
-        settings.deputy?.id !== deviceDeputy?.id || settings.assignmentRevision !== deviceDeputyRevision ||
-        (deviceDeputy && (!settings.deputy?.active || settings.deputy.deputyId !== memberId ||
-          settings.deputy.ownerId !== deviceDeputy.ownerId || settings.deputy.expiresAt !== deviceDeputy.expiresAt ||
-          settings.deputy.expiresAt <= Date.now()))) { setDraft(undefined); return; }
+      if (!live || !sameManager(settings)) return;
       const name = settings.profiles.find(profile => profile.id === settings.agentId)?.name;
-      if (!name) setDraft(undefined);
-      setDevice({ name, version });
-    }).catch(() => { if (live) setDraft(undefined); });
+      setDevice({ name });
+    }).catch(() => undefined);
     return () => { live = false; };
   }, [available, workspaceId, projectId, memberId, focusTopic?.token, version, deviceDeputy?.id, deviceDeputyRevision]);
-  useLayoutEffect(() => { setDraft(undefined); }, [focusTopic?.token, canAskManager, canPost, deviceMode, deviceDeputy?.id, deviceDeputyRevision]);
+  useLayoutEffect(() => { setTransfer(undefined); setRetry(false); setReveal(undefined); },
+    [focusTopic?.token, canAskManager, canPost, deviceMode, deviceDeputy?.id, deviceDeputyRevision]);
   useLayoutEffect(() => {
     if (!inPrivate) { onPrivateChange?.(false); return; }
     onPrivateChange?.(true);
@@ -51,26 +61,65 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
   }, [inPrivate, onPrivateChange]);
 
   const back = () => {
+    setTransfer(undefined); setRetry(false);
+    setReveal(question?.agent?.ref);
     setQuestion(undefined);
     setVersion(value => value + 1);
     onRecheck?.();
   };
+  // Keep the paid private result mounted until a fresh, authorized channel
+  // read can accept the draft. No message is sent by this transition.
+  useLayoutEffect(() => {
+    if (!transfer || transfer.verified || !inPrivate) return;
+    let live = true;
+    const { sender } = transfer.draft;
+    void Promise.all([window.studio.teamWorkspace(workspaceId),
+      window.studio.deviceManagerSettings({ workspaceId, projectId, memberId })]).then(([access, settings]) => {
+      if (!live) return;
+      const project = access.projects.find(item => item.id === projectId);
+      const name = settings.profiles.find(profile => profile.id === sender.agentId)?.name;
+      if (!sender.current() || access.member.id !== memberId || access.member.workspaceId !== workspaceId ||
+        access.member.revokedAt !== null || access.member.role !== (deviceDeputy ? 'admin' : 'owner') ||
+        !project?.canEditDraft || !project.canManageTask || !project.canAcceptPlan || !project.canStartAgent || project.archived ||
+        !sameManager(settings) || !name || settings.agentId !== sender.agentId || settings.revision !== sender.revision) {
+        back(); return;
+      }
+      setDevice({ name });
+      setTransfer({ ...transfer, verified: true });
+    }).catch(reason => {
+      if (!live) return;
+      if (String(reason).includes(codes.denied) || /Team access was revoked|Team action is not permitted|Team account changed/.test(String(reason)))
+        back();
+      else { setTransfer(undefined); setRetry(true); }
+    });
+    return () => { live = false; };
+  }, [transfer, inPrivate, workspaceId, projectId, memberId, deviceDeputy?.id, deviceDeputyRevision]);
   const source = question?.source;
   return <>
+    {inPrivate && (transfer || retry) && <p role="status">{transfer ? t.loading : t.draftRetry}</p>}
     {inPrivate && <PrivateManagerChat workspaceId={workspaceId} projectId={projectId} memberId={memberId}
       onManage={onDeviceManager} onOpenCard={onOpenCard} onBack={back} deputy={deviceDeputy}
       onPrivateWork={onPrivateWork} onManagerNavigate={channel.onManagerNavigate}
-      deputyRevision={deviceDeputyRevision}
+      deputyRevision={deviceDeputyRevision} agentQuestion={question?.agent}
       topicCardId={source?.topicCardId ?? question?.topicCardId} initialQuestion={source?.body.replace(/\s+/gu, ' ').trim()}
-      onPrepareReply={source && canPost ? answer => {
-        setDraft({ source, memberId, workspaceId, answer });
-        back();
+      transferring={!!transfer}
+      onPrepareReply={source && canPost ? (answer, sender) => {
+        setRetry(false);
+        setTransfer({ draft: { source, memberId, workspaceId, answer, sender }, verified: false });
       } : undefined} />}
-    <TeamProjectDiscussion {...channel} active={active && !inPrivate} onOpenCard={onOpenCard} deviceDeputyRevision={deviceDeputyRevision}
+    <TeamProjectDiscussion {...channel} active={active && (!inPrivate || !!draft)} onOpenCard={onOpenCard} deviceDeputyRevision={deviceDeputyRevision}
+      revealAgentQuestion={reveal} onRevealed={() => setReveal(undefined)}
       onDeviceManager={available && device ? (deviceMode === 'inline' ? () => setQuestion({}) : onDeviceManager) : undefined}
       onDiscussCard={available && device && deviceMode === 'inline' ? topicCardId => setQuestion({ topicCardId }) : undefined}
+      onClarify={available && device && deviceMode === 'inline'
+        ? agent => setQuestion({ agent, topicCardId: agent.ref.cardId }) : undefined}
       onDiscussMessage={available && device?.name && deviceMode === 'inline' ? message => setQuestion({ source: message }) : undefined}
-      deviceManagerName={device?.name} managerDraft={device?.version === version && device.name ? draft : undefined}
-      onDraftHandled={() => setDraft(undefined)} />
+      deviceManagerName={device?.name} managerDraft={draft}
+      onDraftHandled={result => {
+        setTransfer(undefined);
+        if (result === 'retry') setRetry(true);
+        else if (result === 'denied') back();
+        else setQuestion(undefined);
+      }} />
   </>;
 }

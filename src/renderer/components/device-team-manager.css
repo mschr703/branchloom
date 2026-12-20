@@ -45,6 +45,23 @@
 .device-manager p, .device-manager-preview li span { color: var(--muted); font-weight: 400; }
 .device-manager p[role="alert"] { color: var(--text); }
 .device-manager .device-manager-profile { align-items: center; }
+.manager-in-chat .manager-agent-question {
+  margin-bottom: 16px;
+  border-left: 2px solid var(--focus);
+  padding-left: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.manager-agent-question p { margin: 4px 0; white-space: pre-wrap; }
+.manager-agent-question time { color: var(--muted); margin-left: 6px; font-size: 12px; }
+.manager-agent-question button { min-height: 34px; margin-right: 12px; white-space: normal; text-align: left; }
+.device-manager .agent-question-controls label:has(input) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+}
 .device-manager .device-manager-profile:has(select) { align-items: flex-end; }
 .device-manager-profile .agent-identity { font-size: 14px; }
 .device-manager-profile > span { color: var(--muted); }

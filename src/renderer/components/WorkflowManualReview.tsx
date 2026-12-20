@@ -19,6 +19,11 @@ export function hasManualIssue(snapshot: ProjectSnapshot, flow: Workflow) {
   return !!relevant(snapshot, flow);
 }
 
+export function reviewedStep(flow: Workflow) {
+  const { state, currentStep, pauseReason, updatedAt, cardReview } = flow;
+  return { state, currentStep, pauseReason, updatedAt, ...(cardReview && { cardStamp: cardReview.stamp }) };
+}
+
 /** Let the user inspect the current predecessor directly from an affected successor. */
 export function WorkflowManualReview({ snapshot, flow, language, mutate }: {
   snapshot: ProjectSnapshot; flow: Workflow; language: LanguagePreference; mutate: Mutate;
@@ -29,7 +34,18 @@ export function WorkflowManualReview({ snapshot, flow, language, mutate }: {
   const [failed, fail] = useState(false);
   const issue = relevant(snapshot, flow);
   useEffect(() => { inspect(''); fail(false); }, [issue?.stamp]);
-  if (!issue) return null;
+  if (!issue) {
+    const review = flow.cardReview;
+    if (!review || !flow.plan || flow.cardIds[0] !== review.cardId) return null;
+    const target = snapshot.cards.find(item => item.id === review.cardId);
+    if (!target) return null;
+    return <details key={review.stamp} open={flow.state === 'paused'} className="wf-card-review">
+      <summary>{t('version')} {review.revision} · <bdi>{target.title}</bdi> · #{target.id.slice(0, 6)}</summary>
+      {target.description && <p className="wf-plan-instruction">{target.description}</p>}
+      <small>{[target.planningArea, target.nextStep, target.plannedDueDate, ...target.labels].filter(Boolean).join(' · ')}</small>
+      {review.criteria.length > 0 && <ul>{review.criteria.map((line, i) => <li key={i}>{line}</li>)}</ul>}
+    </details>;
+  }
   const card = snapshot.cards.find(item => item.id === issue.cardId);
   const parent = snapshot.workflows.find(item => item.id === issue.workflowId);
   const blocked = !card || card.archivedAt || !parent || snapshot.queue.state !== 'off' ||

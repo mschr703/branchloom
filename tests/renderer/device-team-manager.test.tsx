@@ -208,6 +208,51 @@ it('shows a private editable manager draft and submits only the reviewed new tas
   expect(host.textContent).toContain('Aufgabe als Vorgänger angelegt');
 });
 
+it.each(['first', 'after', 'unconfirmed', 'account changed'] as const)(
+  'keeps only verified prerequisite status when the updated board arrives %s', async mode => {
+    const { api, click, host, render, button } = await setup();
+    let finish!: () => void;
+    const wait = new Promise<void>(resolve => { finish = resolve; });
+    const insert = vi.fn(async () => {
+      await wait;
+      if (mode === 'unconfirmed') throw Error('Coordinator unavailable');
+      return { prerequisiteCardId: 'new-card', childCardId: 'Shop', revision: 3, action: 'add', repeated: false };
+    });
+    const acknowledge = vi.fn(async () => undefined);
+    Object.assign(api, { teamBoard: vi.fn(async () => board), insertTeamCardBefore: insert, acknowledgeTeamCardCreate: acknowledge });
+    api.startDeviceManager.mockResolvedValueOnce({ ...answer,
+      draft: { kind: 'before', cardId: 'Shop', revision: 2, text: 'Neue Aufgabe' } });
+    await click('Vorschau ansehen');
+    await click('An Codex senden');
+    await click('Änderung prüfen');
+    await click('Aufgabe anlegen und verknüpfen');
+    if (mode === 'after') await act(async () => { finish(); });
+    await render({ ...board, cards: [{ ...board.cards[0]!, revision: 3 }, board.cards[1]!,
+      { ...board.cards[0]!, id: 'new-card', title: 'Neue Aufgabe' }] });
+    expect(host.textContent).not.toContain(answer.answer);
+    expect(host.textContent).not.toContain('Erstelle eine neue Vorschau');
+    if (mode !== 'after') {
+      expect(button('Vorschau ansehen').disabled).toBe(true);
+      expect(host.textContent).not.toContain('Aufgabe als Vorgänger angelegt');
+      if (mode === 'account changed') await render(board, { ...scope, memberId: 'another' });
+      await act(async () => { finish(); });
+    }
+    if (mode === 'account changed') expect(host.textContent).not.toContain('new-card');
+    else if (mode === 'unconfirmed') {
+      expect(host.textContent).toContain('Bestätigung fehlt');
+      expect(host.textContent).not.toContain('Aufgabe als Vorgänger angelegt');
+      expect(acknowledge).not.toHaveBeenCalled();
+    } else {
+      expect(host.textContent).toContain('Aufgabe als Vorgänger angelegt · #new-card');
+      await click('Zur Karte');
+      expect(api.onOpenCard).toHaveBeenCalledExactlyOnceWith('new-card');
+      expect(acknowledge).toHaveBeenCalledExactlyOnceWith({ workspaceId: scope.workspaceId, projectId: scope.projectId,
+        expectedMemberId: scope.memberId, mutationId: expect.any(String), cardId: 'new-card' });
+    }
+    expect(api.startDeviceManager).toHaveBeenCalledOnce();
+    expect(insert).toHaveBeenCalledOnce();
+  });
+
 it.each([
   ['de', 'Vorschau ansehen', 'An Codex senden', 'Das Ziel ist nicht eindeutig', 'Änderung prüfen', 'Aufgabe anlegen und verknüpfen'],
   ['en', 'View preview', 'Send to Codex', 'The target is unclear', 'Review change', 'Create and link task'],
@@ -422,7 +467,8 @@ it('shows per-call input, output and cached subsets, with a consultation total s
   ]);
   expect(usage.textContent).not.toMatch(/[€$]/);
   await click('Rückfrage im Chat vorbereiten');
-  expect(api.onPrepareReply).toHaveBeenCalledExactlyOnceWith('Auswahl · ' + reply.question);
+  expect(api.onPrepareReply).toHaveBeenCalledExactlyOnceWith('Auswahl · ' + reply.question,
+    { agentId: settings.agentId, revision: settings.revision, current: expect.any(Function) });
   expect(api.startDeviceManager).toHaveBeenCalledTimes(1);
   expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
 });
@@ -481,7 +527,8 @@ it('shows who owns the card and the next step, opts in to one role only and prep
   await click('Vorgänger öffnen');
   expect(api.onOpenCard.mock.calls).toEqual([['Shop'], ['Inventar']]);
   await click('Rückfrage im Chat vorbereiten');
-  expect(api.onPrepareReply).toHaveBeenCalledExactlyOnceWith('Auswahl · ' + reply.question);
+  expect(api.onPrepareReply).toHaveBeenCalledExactlyOnceWith('Auswahl · ' + reply.question,
+    { agentId: settings.agentId, revision: settings.revision, current: expect.any(Function) });
   expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
   expect(api.saveTeamCoordination).not.toHaveBeenCalled();
 });

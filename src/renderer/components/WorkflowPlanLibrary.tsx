@@ -7,12 +7,14 @@ import type { Mutate } from './shared';
 import { agentRoleName } from './AgentIdentity';
 import { WorkflowPlanRoute } from './WorkflowPlanRoute';
 import { WorkflowLinkReview, matchingLinks } from './WorkflowLinkReview';
-import { WorkflowManualReview, hasManualIssue } from './WorkflowManualReview';
+import { WorkflowManualReview, hasManualIssue, reviewedStep } from './WorkflowManualReview';
 import { WorkflowOrder } from './WorkflowOrder';
 import { WorkflowCardCount, WorkflowCardLink } from './WorkflowCardLink';
 import { linkLabels } from './workflow-link-language';
 import { WorkflowPlanStart } from './WorkflowPlanStart';
 import { workflowPlanAgentReady } from '../../shared/workflow-plan';
+import { copyWorkflowDraft } from './workflow-draft';
+import { draftLabels } from './workflow-draft-language';
 import { WorkflowPlanEditor } from './WorkflowPlanEditor';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
 import { WorkflowRound } from './WorkflowRound';
@@ -199,7 +201,9 @@ function StepAction({ flow, language, disabled, mutate, label, action }: {
     onClick={async () => { await action(); if (check) refresh(value => value + 1); }}>{label}</button>;
 }
 
-function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSession, onOpenWorktree, preferred }: Props & { preferred: string }) {
+function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSession, onOpenWorktree, preferred, copy }: Props & {
+  preferred: string; copy?: (source: WorkflowPlan, applied: boolean) => void;
+}) {
   const t = workflowPlanLabels(language);
   const w = workflowLabels(language);
   const groups = new Map<string, Workflow[]>();
@@ -235,7 +239,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSess
     select(current.id);
     try {
       await mutate(() => window.studio.setWorkflowState({ id: current.id, state: active ? 'paused' : 'running',
-        expected: { state: current.state, currentStep: current.currentStep, pauseReason: current.pauseReason, updatedAt: current.updatedAt } }));
+        expected: reviewedStep(current) }));
     } finally { setBusy(false); }
   }
   const removeAllowed = snapshot.queue.state === 'off' && flows.every(flow => flow.state === 'draft');
@@ -253,6 +257,8 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSess
           {items[0]!.plan!.name} · {new Date(items[0]!.createdAt).toLocaleString(languageLocale(language))} · #{id.slice(0, 6)}
         </option>)}
       </select></label>
+      {copy && <button type="button" className="text-button" disabled={busy}
+        onClick={() => copy({ name: current.plan!.name, tasks }, true)}>{draftLabels(language)('copy')}</button>}
       {removeAllowed && <button className="text-button" type="button" disabled={busy} onClick={() => void remove()}>{t('clear')}</button>}
     </div>
     {ended && <p role="status">{w('cancelled')} · {new Date(ended.updatedAt).toLocaleString(languageLocale(language))}</p>}
@@ -292,7 +298,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSess
         {!ended && current.startError && <p role="alert">{current.startError.message}</p>}
         {!ended && <WorkflowManualReview key={current.id} language={language} snapshot={snapshot} flow={current} mutate={mutate} />}
         <div className="wf-plan-tools">
-          {!ended && current.state !== 'done' && <StepAction key={[current.id, current.currentStep, current.updatedAt, current.state].join('/')}
+          {!ended && current.state !== 'done' && <StepAction key={[current.id, current.currentStep, current.updatedAt, current.state, current.cardReview?.stamp].join('/')}
             flow={current} language={language} mutate={mutate} action={action}
             disabled={busy || !!activeRun || waiting.length > 0 || (!active && (hasManualIssue(snapshot, current) || !!card?.archivedAt || snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'))}
             label={active ? w('pause') : current.state === 'paused' ? pause.action : w('start')} />}
@@ -314,6 +320,7 @@ export function WorkflowPlanLibrary(props: Props) {
   const w = workflowLabels(language);
   const [items, setItems] = useState<SavedWorkflowPlan[]>([]);
   const [example, setExample] = useState<WorkflowPlan>();
+  const [copied, setCopied] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const locked = snapshot.queue?.state === 'running' || (!!snapshot.runPause && snapshot.runPause.state !== 'active');
@@ -346,6 +353,14 @@ export function WorkflowPlanLibrary(props: Props) {
     return () => { closed = true; };
   }, [projectId, refresh]);
 
+  function copy(source: WorkflowPlan, applied: boolean) {
+    if (edit || review || pairing || unlinking || loading || failed || snapshot.team) return;
+    setLinked(undefined);
+    setExample(copyWorkflowDraft(source, draftLabels(language)('prefix'), 'local', applied));
+    setCopied(true);
+    setEdit('new');
+  }
+
   async function remove(item: SavedWorkflowPlan) {
     if (!window.confirm(t('deleteQuestion'))) return;
     try {
@@ -366,13 +381,14 @@ export function WorkflowPlanLibrary(props: Props) {
           await props.mutate(async () => saved);
         }}
         onPlan={(plan, selection) => { setLinked(selection); setExample(plan); setPairing(false); setEdit('new'); }} />
-      : edit ? <WorkflowPlanEditor linked={linked} suggestionScope={{ projectId }} initialPlan={edit === 'new' ? example : edit} columns={snapshot.columns} agents={snapshot.agents}
-        language={language} onCancel={() => { setEdit(undefined); setLinked(undefined); setRefresh(value => value + 1); }} registerLeaveGuard={registerLeaveGuard}
+      : edit ? <WorkflowPlanEditor copied={copied} linked={linked} suggestionScope={{ projectId }} initialPlan={edit === 'new' ? example : edit} columns={snapshot.columns} agents={snapshot.agents}
+        language={language} onCancel={() => { setEdit(undefined); setCopied(false); setLinked(undefined); setRefresh(value => value + 1); }} registerLeaveGuard={registerLeaveGuard}
         onSave={async plan => {
           const saved = await window.studio.saveWorkflowPlan({ projectId, plan,
             previous: edit === 'new' ? null : { id: edit.id, revision: edit.revision } });
           setItems(old => [saved, ...old.filter(item => item.id !== saved.id)]);
           setEdit(undefined);
+          setCopied(false);
           if (linked) setReview(saved);
         }} />
         : review ? <Review {...props} plan={review} linked={linked} onCancel={() => { setLinked(undefined); setReview(undefined); setRefresh(value => value + 1); }}
@@ -403,11 +419,14 @@ export function WorkflowPlanLibrary(props: Props) {
               <ArrowUpRight size={16} />{t('review')}</button>
             <button type="button" className="text-button" onClick={() => setEdit(item)} disabled={loading || unlinking}>
               <Pencil size={14} />{t('edit')}</button>
+            {!snapshot.team && <button type="button" className="text-button" disabled={loading || unlinking || failed}
+              onClick={() => copy(item, false)}>{draftLabels(language)('copy')}</button>}
             <button type="button" className="icon-button" disabled={loading || unlinking} title={t('delete')} aria-label={t('delete') + ' · ' + item.name}
               onClick={() => void remove(item)}><Trash2 size={15} /></button>
           </div>)}
         </>}
     </section>
-    <Applied {...props} key={preferred} preferred={preferred} />
+    <Applied {...props} key={preferred} preferred={preferred}
+      copy={edit || review || pairing || unlinking || loading || failed || snapshot.team ? undefined : copy} />
   </>;
 }

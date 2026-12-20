@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type CardTitle = { id: string; title: string; revision: number };
 type Edit = { cardId: string; title: string; baseTitle: string; baseRevision: number };
 
 /** A canonical title needs an explicit owner/admin decision; shared prose remains in the live draft. */
-export function TeamCardTitleControl({ workspaceId, projectId, card, offline = false, onReload, onSaved, onEditing }: {
-  workspaceId: string; projectId: string; card: CardTitle; offline?: boolean;
+export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId, card, offline = false, onReload, onSaved, onEditing }: {
+  workspaceId: string; projectId: string; expectedMemberId?: string; card: CardTitle; offline?: boolean;
   onReload: () => Promise<void>; onSaved?: () => void; onEditing?: (dirty: boolean) => void;
 }) {
   const [edit, setEdit] = useState<Edit>({ cardId: card.id, title: card.title,
@@ -17,6 +17,8 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, offline = f
   const pending = useRef<{ title: string; expectedRevision: number; mutationId: string } | null>(null);
   const latestCard = useRef(card);
   latestCard.current = card;
+  const mounted = useRef(false);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   useEffect(() => {
     setEdit((current) => {
@@ -45,7 +47,8 @@ export function TeamCardTitleControl({ workspaceId, projectId, card, offline = f
     pending.current = request;
     setOperation('saving'); setError('');
     try {
-      const saved = await window.studio.setTeamCardTitle({ workspaceId, projectId, cardId: card.id, ...request });
+      const saved = await window.studio.setTeamCardTitle({ workspaceId, projectId, expectedMemberId, cardId: card.id, ...request });
+      if (!mounted.current) return;
       setEdit({ cardId: card.id, title: saved.title, baseTitle: saved.title, baseRevision: saved.revision });
       pending.current = null;
       setUncertain(false);

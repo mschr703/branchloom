@@ -32,7 +32,8 @@ function initials(name: string): string {
   return words.length > 1 ? `${words[0]![0]}${words.at(-1)![0]}`.toLocaleUpperCase() : (words[0] ?? '?').slice(0, 2).toLocaleUpperCase();
 }
 
-export type ManagerDraft = { source: TeamProjectMessage; memberId: string; workspaceId: string; answer: string };
+export type ManagerDraft = { source: TeamProjectMessage; memberId: string; workspaceId: string; answer: string;
+  sender: import('./DeviceTeamManager').ReplySource };
 type PendingSend = { mutationId: string; body: string; topicCardId: string | null };
 
 /** A human conversation in one authenticated team project. AI Project Chat is separate. */
@@ -48,10 +49,13 @@ type DiscussionProps = {
   deviceDeputyRevision?: number;
   onQuestionWork?: (held: boolean) => void;
   onDiscussCard?: (cardId: string) => void;
+  onClarify?: (selection: import('../../shared/manager-agent-question').AgentQuestionSelection) => void;
+  revealAgentQuestion?: import('../../shared/manager-agent-question').AgentQuestionRef;
+  onRevealed?: () => void;
   deviceManagerName?: string;
   onDiscussMessage?: (message: TeamProjectMessage) => void;
   managerDraft?: ManagerDraft | null;
-  onDraftHandled?: () => void;
+  onDraftHandled?: (result: 'ready' | 'retry' | 'denied') => void;
   focusTopic?: { cardId: string | null; token: number; runId?: string | null } | null;
 };
 
@@ -63,8 +67,8 @@ const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards = [], focusTopic, onDeviceManager, deviceManagerName,
-  onDiscussMessage, onDiscussCard, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
-  onManagerNavigate, onOpenCard, canDecide, handoffs, onQuestionWork }: DiscussionProps) {
+  onDiscussMessage, onDiscussCard, onClarify, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
+  onManagerNavigate, onOpenCard, canDecide, handoffs, onQuestionWork, revealAgentQuestion, onRevealed }: DiscussionProps) {
   const language = useUiLanguage();
   const t = teamPeopleText[language];
   const entryText = managerEntry[language];
@@ -91,7 +95,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const [readError, setReadError] = useState('');
   const portraits = useChatPortraits(active && !readError && !loading, workspaceId, projectId, memberId, messages);
   const [manager, setManager] = useState<TeamManagerSettings | null>(null);
-  const [managerUnavailable, setManagerUnavailable] = useState(false);
+  const [managerUnavailable, setManagerUnavailable] = useState<'denied' | 'offline' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [managerReload, setManagerReload] = useState(0);
   const generation = useRef(0);
@@ -108,12 +112,19 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const [readingEarlier, setReadingEarlier] = useState(false);
   const appliedFocus = useRef(focusTopic);
   const polling = useRef(false);
-  const mayAnswer = Boolean(active && supportsQuestions && canPost && !accountDenied(readError) &&
-    manager?.repliesSupported === false && (canAskManager || (deviceDeputy?.active && deviceDeputyRevision &&
-      deviceDeputy.deputyId === memberId && deviceDeputy.expiresAt > Date.now())) &&
+  // Keep the scoped editor mounted across a settings outage. It hides the draft and
+  // checks the exact source again before unlocking, even after an uncertain POST.
+  const managerRole = Boolean(canAskManager || (deviceDeputy?.active && deviceDeputyRevision &&
+    deviceDeputy.deputyId === memberId && deviceDeputy.expiresAt > Date.now()));
+  const keepQuestion = Boolean(active && supportsQuestions && canPost && !accountDenied(readError) &&
+    (!manager || manager.repliesSupported === false) && managerRole &&
     typeof window.studio.listTeamManagerQuestions === 'function' && typeof window.studio.answerTeamManagerQuestion === 'function');
-  const answering = mayAnswer && !!questionFocus;
-  useLayoutEffect(() => { setQuestionFocus(undefined); }, [mayAnswer, deviceDeputy?.id, deviceDeputyRevision]);
+  const mayAnswer = keepQuestion && manager?.repliesSupported === false;
+  const answering = keepQuestion && !!questionFocus;
+  useLayoutEffect(() => { setQuestionFocus(undefined); }, [keepQuestion, deviceDeputy?.id, deviceDeputyRevision]);
+  function checkQuestionAccess(reason: unknown, affected?: QuestionFocus) {
+    if (accountDenied(reason)) setQuestionFocus(current => !affected || current === affected ? undefined : current);
+  }
 
   useLayoutEffect(() => {
     if (!focusTopic || (canPost && pendingRef.current) || managerBusy || answering ||
@@ -129,7 +140,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   }, [focusTopic?.token, focusTopic?.cardId, pending, managerBusy, canPost, answering]);
 
   useLayoutEffect(() => {
-    setManager(null); setManagerUnavailable(false); setSettingsOpen(false);
+    setManager(null); setManagerUnavailable(null); setSettingsOpen(false);
     if (!active) return;
     let alive = true;
     let sequence = 0;
@@ -138,11 +149,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       try {
         const settings = await window.studio.teamManagerSettings(workspaceId, memberId);
         if (!alive || current !== sequence) return;
-        if (settings.workspaceId !== workspaceId) throw new Error('Unbekanntes Team');
-        setManager(settings); setManagerUnavailable(false);
-      } catch {
+        if (settings.workspaceId !== workspaceId) throw new Error('Team account changed.');
+        setManager(settings); setManagerUnavailable(null);
+      } catch (reason) {
         if (!alive || current !== sequence) return;
-        setManager(null); setManagerUnavailable(true);
+        checkQuestionAccess(reason);
+        setManager(null); setManagerUnavailable(accountDenied(reason) ? 'denied' : 'offline');
       }
     };
     void loadManager();
@@ -390,33 +402,41 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   useEffect(() => {
     if (!managerDraft || !active || loading) return;
-    if (readError) { onDraftHandled?.(); return; }
-    if (lastRead !== generation.current) return;
+    if (accountDenied(readError) || managerUnavailable === 'denied' || !managerRole || !managerDraft.sender.current()) {
+      onDraftHandled?.('denied'); return;
+    }
+    if (readError || managerUnavailable) { onDraftHandled?.('retry'); return; }
+    if (!manager || lastRead !== generation.current) return;
     const { source, answer } = managerDraft;
-    if (supportsQuestions && isManagerQuestion(source.body) && !manager && !managerUnavailable) return;
+    const linked = isManagerQuestion(source.body) && (supportsQuestions || source.managerAnswerId !== undefined);
+    const visible = messages.find(row => row.id === source.id);
+    // Older marked messages need not be in the last page. Answer fetches the
+    // exact source independently before exposing any text or enabling a post.
     const exact = managerDraft.memberId === memberId && managerDraft.workspaceId === workspaceId &&
       source.projectId === projectId && source.topicCardId === topicCardId &&
-      messages.some(row => row.id === source.id && row.authorId === source.authorId && row.body === source.body &&
-        row.projectId === projectId && row.topicCardId === topicCardId && row.createdAt === source.createdAt &&
-        row.mutationId === source.mutationId);
-    onDraftHandled?.();
-    if (!exact || !(canAskManager || (deviceDeputy && managerHostDisabled)) || !canPost || readError || busy || pending || bodyRef.current) {
+      (visible ? visible.authorId === source.authorId && visible.body === source.body &&
+        visible.projectId === projectId && visible.topicCardId === topicCardId && visible.createdAt === source.createdAt &&
+        visible.mutationId === source.mutationId : linked && mayAnswer);
+    onDraftHandled?.('ready');
+    if (!exact || manager.repliesSupported !== false || !canPost || busy || pending || bodyRef.current) {
       setNotice(t.draftChanged);
       return;
     }
     const prepared = entryText.proposal + '\n' + answer;
     if (prepared.length > MAX_BODY) { setNotice(t.draftChanged); return; }
-    if (isManagerQuestion(source.body) && (supportsQuestions || source.managerAnswerId !== undefined)) {
-      if (mayAnswer && !mutedTopics.includes(source.topicCardId)) setQuestionFocus({ source, prepared });
+    if (linked) {
+      if (mayAnswer && source.authorId !== memberId && !mutedTopics.includes(source.topicCardId)) setQuestionFocus({ source, prepared });
       else setNotice(t.draftChanged);
       return;
     }
     setBody(prepared);
     setNotice(t.inserted);
-    document.getElementById('team-discussion-body')?.focus();
   }, [managerDraft, active, loading, lastRead, readError, workspaceId, memberId, projectId, topicCardId, messages,
-    canAskManager, canPost, pending, busy, onDraftHandled, deviceDeputy, managerHostDisabled, supportsQuestions,
+    managerRole, canPost, pending, busy, onDraftHandled, supportsQuestions,
     mayAnswer, manager, managerUnavailable, mutedTopics]);
+  useLayoutEffect(() => {
+    if (!managerDraft && active && notice === t.inserted) document.getElementById('team-discussion-body')?.focus();
+  }, [managerDraft, active, notice, t.inserted]);
 
   const trimmed = body.trim();
   const muted = mutedTopics.includes(topicCardId);
@@ -499,7 +519,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     setTopicCardId(next); setBody(drafts.current.get(next ?? '') ?? '');
     setNotice(''); setError(''); nearBottom.current = true;
   };
-  if (!active) return null;
+  if (!active || managerDraft) return null;
   const title = topicCardId ? topicOptions.find(card => card.id === topicCardId)?.title ?? t.cardChat : t.general;
   const muteLabel = muted ? t.enable : t.mute;
   if (accountDenied(readError)) return <section className="team-project-discussion" aria-label={t.teamChat}>
@@ -537,15 +557,18 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             aria-label={t.refreshChat} title={t.refreshChat}><RefreshCw size={16} aria-hidden="true" /></button>
         </header>
         {managerControl}
-        {mayAnswer && <ManagerQuestions scope={{ workspaceId, projectId, expectedMemberId: memberId,
+        {(mayAnswer || answering) && <ManagerQuestions scope={{ workspaceId, projectId, expectedMemberId: memberId,
           ...(deviceDeputy ? { assignmentId: deviceDeputy.id, assignmentRevision: deviceDeputyRevision } : {}) }}
-          topic={topicCardId} muted={mutedTopics} messages={messages} ready={!readError && !loading && lastRead === generation.current}
+          topic={topicCardId} muted={mutedTopics} messages={messages} ready={mayAnswer && !readError && !loading && lastRead === generation.current}
           blocked={!!(pending || busy || planningSource || muteBusy)} focus={questionFocus}
           select={focus => { if (focus) switchTopic(focus.source.topicCardId); setQuestionFocus(focus); }}
-          onWork={onQuestionWork} onAnswer={() => void load()} />}
+          onWork={onQuestionWork} onError={checkQuestionAccess} onAnswer={() => void load()} />}
     {topicCardId && !readError && !loading && <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId}
       expectedMemberId={memberId} cardId={topicCardId} cards={topicCards} canManage={false}
-      discussion={{ onAsk: managerHostDisabled && (canAskManager || deviceDeputy) ? onDiscussCard : undefined }} />}
+      discussion={manager?.repliesSupported === false && (canAskManager || deviceDeputy) && !answering &&
+        !pending && !busy && !muteBusy && !planningSource
+        ? { onAsk: onDiscussCard, onClarify: muted ? undefined : onClarify, muted: mutedTopics,
+          reveal: muted ? undefined : revealAgentQuestion, onRevealed } : {}} />}
     {topicCardId && !readError ? <TeamCardRunUpdates expectedMemberId={memberId} workspaceId={workspaceId} projectId={projectId}
       cardId={topicCardId} active={active}
       focusRun={focusTopic?.cardId === topicCardId && focusTopic.runId

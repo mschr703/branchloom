@@ -321,7 +321,7 @@ export function App() {
     const team = teamProjects.checked.get(workspaceId);
     if (!team) { setError(text.teamUnavailable); return; }
     const options = teamProjects.projects.filter(item => item.workspaceId === workspaceId);
-    if (options.length > 1) chooseSharedProject(null);
+    if (options.length > 1 || options[0]?.archived) chooseSharedProject(null);
     else chooseSharedProject(options[0] ?? { workspaceId, expectedMemberId: team.memberId,
       projectId: '', projectName: team.workspaceName ?? viewName('team', language) }, 'team');
   }, [teamProjects.checked, teamProjects.loading]);
@@ -341,7 +341,8 @@ export function App() {
     if (!firstProjectLoad.current || loading || teamProjects.loading) return;
     firstProjectLoad.current = false;
     if (!teamEpoch && !projectId && !projects.length && !remoteBoard && view === 'board' &&
-      !teamProjects.unavailable && teamProjects.projects.length === 1) setRemoteBoard(teamProjects.projects[0]!);
+      !teamProjects.unavailable && teamProjects.projects.length === 1 && !teamProjects.projects[0]!.archived)
+      setRemoteBoard(teamProjects.projects[0]!);
   }, [loading, projectId, projects.length, remoteBoard, view, teamEpoch, teamProjects]);
 
   const openProjectCard = (cardId: string, requestId?: string) => {
@@ -1059,6 +1060,8 @@ export function App() {
     {identity.target && <Suspense fallback={null}><AccountHub key={JSON.stringify([identity.target.page, identity.target.projectId])}
       target={identity.target} personal={identity.personal} replace={identity.replace} reload={identity.reload}
       projects={projects} activeId={projectId} connections={teamProjects.connections} teamProjects={teamProjects.projects}
+      checked={teamProjects.checked}
+      activeShared={activeTeamProject && connection ? { ...activeTeamProject, personal: Boolean(connection.personal) } : null}
       close={() => identity.open(null)} refresh={() => setTeamEpoch(v => v + 1)}
       beforeTransfer={canLeaveCurrentView}
       onTransferred={target => {

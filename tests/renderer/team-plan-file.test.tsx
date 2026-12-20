@@ -11,7 +11,7 @@ const team: AccountTeam = { source: 'personal', workspaceId: 'ws', workspaceName
 function setup() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const api = { saveTeamPlanCopy: vi.fn(), openTeamPlanCopy: vi.fn(),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'local-owner' } }) };
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { workspaceId: 'ws', id: 'owner', role: 'owner' }, projects: team.projects }) };
   vi.stubGlobal('studio', api);
   const parent = document.createElement('main');
   document.body.append(parent);
@@ -34,6 +34,8 @@ it('saves only on request, pins the selected project and distinguishes existing 
     expect(document.querySelector('button')).toBeNull();
     await f.render(team);
     const select = document.querySelector('select')!;
+    expect(select.value).toBe('');
+    expect(document.querySelector('button')!.disabled).toBe(true);
     await act(async () => { select.value = 'two'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(f.api.saveTeamPlanCopy).not.toHaveBeenCalled();
     f.api.saveTeamPlanCopy.mockRejectedValueOnce(Error('PLAN_COPY_EXISTS local path'));
@@ -43,9 +45,30 @@ it('saves only on request, pins the selected project and distinguishes existing 
     expect(document.body.textContent).not.toContain('local path');
     f.api.saveTeamPlanCopy.mockResolvedValueOnce({ cards: 2, nodes: 1, omissions: ['local-attachments'] });
     await f.render({ ...team, source: 'local', memberId: '' });
+    const changed = document.querySelector('select')!;
+    expect(changed.value).toBe('');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => { changed.value = 'two'; changed.dispatchEvent(new Event('change', { bubbles: true })); });
+    f.api.teamWorkspace.mockResolvedValueOnce({ member: { workspaceId: 'ws', id: 'local-owner', role: 'owner' }, projects: team.projects });
     await f.click('button');
     expect(f.api.saveTeamPlanCopy).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'two', expectedMemberId: 'local-owner' });
     expect(document.querySelector('[role="status"]')?.textContent).toContain('Lokale Anhänge');
+    expect(f.busy).toHaveBeenLastCalledWith(false);
+  } finally { await f.unmount(); }
+});
+
+it.each(['archived', 'missing', 'revoked', 'member', 'role', 'team'])('does not open a file dialog for a changed target (%s)', async change => {
+  const f = setup();
+  try {
+    await f.render({ ...team, projects: team.projects.slice(0, 1) });
+    f.api.teamWorkspace.mockResolvedValueOnce({
+      member: { id: change === 'member' ? 'other' : 'owner', workspaceId: change === 'team' ? 'other' : 'ws',
+        revokedAt: change === 'revoked' ? '2026-01-01' : null, role: change === 'role' ? 'admin' : 'owner' },
+      projects: change === 'missing' ? [] : [{ ...team.projects[0], archived: change === 'archived' }],
+    });
+    await f.click('button');
+    expect(f.api.saveTeamPlanCopy).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
     expect(f.busy).toHaveBeenLastCalledWith(false);
   } finally { await f.unmount(); }
 });

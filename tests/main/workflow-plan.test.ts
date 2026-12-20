@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { applyWorkflowPlan, deleteWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan, workflowPlans } from '../../src/main/workflow-plan';
 import { queueStartPreview } from '../../src/main/queue-start-review';
+import { reviewedWorkflows } from '../../src/main/workflow-card-review';
+import { createCardCriterion, updateCardCriterion } from '../../src/main/card-acceptance';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
@@ -32,6 +34,119 @@ function setup() {
   return { store, root, projectId, todo: todo!, testing: testing!, agent, plan, saved, input, flow,
     reopen: () => { store.close(); store = new StudioStore(file); return store; } };
 }
+
+describe('local workflow card review', () => {
+  function prepare(automatic = false) {
+    const f = setup();
+    if (automatic) {
+      const task = f.plan.tasks[0]!;
+      const first = task.steps[0]!;
+      const saved = saveWorkflowPlan(f.store, { projectId: f.projectId, previous: null, plan: { name: 'Two agent stages',
+        tasks: [{ ...task, steps: [first, { ...first, columnId: f.testing.id, requireApproval: false }] }] } });
+      applyWorkflowPlan(f.store, { ...saved, requestId: 'stages', bindings: [{ taskId: task.id, card: null }] });
+    } else applyWorkflowPlan(f.store, f.input);
+    const spawn = vi.fn();
+    const start = vi.fn((input: Parameters<SessionRunner['start']>[0]) => {
+      const session = reserveCardSession(f.store, { cardId: input.cardId, agentId: input.agentId! });
+      try { input.beforePlanSpawn!(session.id); }
+      catch (reason) { f.store.finishSession(session.id, 'failed', null); throw reason; }
+      spawn();
+      return session;
+    });
+    const engine = new WorkflowEngine(f.store, { start } as unknown as SessionRunner);
+    function request(task: string) {
+      const [flow] = reviewedWorkflows(f.store, f.projectId, [f.flow(task)]);
+      expect(flow?.cardReview).toBeTruthy();
+      return { id: flow!.id, state: 'running' as const, expected: { state: flow!.state, currentStep: flow!.currentStep,
+        pauseReason: flow!.pauseReason, updatedAt: flow!.updatedAt, cardStamp: flow!.cardReview!.stamp } };
+    }
+    return { ...f, engine, request, start, spawn };
+  }
+
+  it('rejects missing, cross-card and stale approvals without moving a card or granting a step', () => {
+    const f = prepare();
+    const original = f.request('setup'), other = f.request('docs');
+    const cardId = f.flow('setup').cardIds[0]!;
+    expect(() => f.engine.setStateFromView({ id: original.id, state: 'running' })).toThrow('Kartenstand');
+    expect(() => f.engine.setStateFromView({ ...original, expected: { ...original.expected, cardStamp: other.expected.cardStamp } })).toThrow('Kartenstand');
+    f.store.updateCard({ id: cardId, description: 'Revised' });
+    expect(() => f.engine.setStateFromView(original)).toThrow('Kartenstand');
+    expect(f.engine.setStateFromView(f.request('setup')).pauseReason).toBe('approval');
+    const paused = f.request('setup');
+    f.store.updateCard({ id: cardId, description: 'Another change' });
+    f.store.updateCard({ id: cardId, description: 'Revised' });
+    expect(() => f.engine.setStateFromView(paused)).toThrow('Kartenstand');
+    expect(f.store.isStepApproved(original.id, 0)).toBe(false);
+    expect(f.store.card(cardId).columnId).toBe(f.todo.id);
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.engine.setStateFromView(f.request('setup')).state).toBe('running');
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(f.start.mock.calls[0]![0].prompt).toContain('Revised');
+  });
+
+  it('binds manual confirmation to the visible criteria, movement and completion history even after undo', () => {
+    const f = prepare();
+    const cardId = f.flow('docs').cardIds[0]!;
+    expect(f.engine.setStateFromView(f.request('docs')).pauseReason).toBe('manual');
+    const before = f.request('docs');
+    const [criterion] = createCardCriterion(f.store, { cardId, text: 'Verify settings' });
+    expect(() => f.engine.setStateFromView(before)).toThrow('Kartenstand');
+    const revised = f.request('docs');
+    updateCardCriterion(f.store, { cardId, criterionId: criterion!.id, text: 'Verify again' });
+    expect(() => f.engine.setStateFromView(revised)).toThrow('Kartenstand');
+    const moved = f.request('docs');
+    f.store.moveCard({ id: cardId, columnId: f.todo.id });
+    f.store.moveCard({ id: cardId, columnId: f.testing.id });
+    expect(() => f.engine.setStateFromView(moved)).toThrow('Kartenstand');
+    const completed = f.request('docs');
+    f.store.setCardCompleted({ id: cardId, completed: true });
+    f.store.setCardCompleted({ id: cardId, completed: false });
+    expect(() => f.engine.setStateFromView(completed)).toThrow('Kartenstand');
+    expect(f.store.workflowProgress(before.id, 0)[0]?.state).toBe('manual_wait');
+    expect(f.store.db.prepare('SELECT * FROM workflow_plan_manual_results').all()).toEqual([]);
+    const current = reviewedWorkflows(f.store, f.projectId, [f.flow('docs')])[0]!;
+    expect(current.cardReview?.criteria).toEqual(['Verify again']);
+    expect(f.engine.setStateFromView(f.request('docs')).state).toBe('done');
+    expect(f.start).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('keeps the reviewed card through automatic follow-up (edited=%s)', edited => {
+    const f = prepare(true);
+    f.engine.setStateFromView(f.request('setup'));
+    f.engine.setStateFromView(f.request('setup'));
+    const session = f.start.mock.results[0]!.value;
+    if (edited) {
+      f.store.updateCard({ id: session.cardId, title: 'Edited while working' });
+      f.store.updateCard({ id: session.cardId, title: 'setup' });
+    }
+    f.store.appendOutput(session.id, DONE_MARKER);
+    f.engine.onSessionFinished(f.store.finishSession(session.id, 'exited', 0));
+    expect(f.spawn).toHaveBeenCalledTimes(edited ? 1 : 2);
+    expect(f.flow('setup').state).toBe(edited ? 'paused' : 'running');
+    expect(f.flow('setup').currentStep).toBe(edited ? 0 : 1);
+    expect(f.store.card(session.cardId).columnId === f.testing.id).toBe(!edited);
+  });
+
+  it('cancels a late spawn after a revision change and requires a fresh approval', () => {
+    const f = prepare();
+    f.engine.setStateFromView(f.request('setup'));
+    const approved = f.request('setup');
+    f.start.mockImplementationOnce(input => {
+      const session = reserveCardSession(f.store, { cardId: input.cardId, agentId: input.agentId! });
+      f.store.updateCard({ id: input.cardId, description: 'Changed during preparation' });
+      try { input.beforePlanSpawn!(session.id); }
+      catch (reason) { f.store.finishSession(session.id, 'failed', null); throw reason; }
+      f.spawn();
+      return session;
+    });
+    expect(() => f.engine.setStateFromView(approved)).toThrow('Kartenstand');
+    expect(f.store.isStepApproved(approved.id, 0)).toBe(false);
+    expect(f.flow('setup').pauseReason).toBe('approval');
+    expect(f.spawn).not.toHaveBeenCalled();
+    expect(f.engine.setStateFromView(f.request('setup')).state).toBe('running');
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('reusable project workflows', () => {
   it('protects applied routes, waits for entire branches, survives a restart and asks for every task start', () => {

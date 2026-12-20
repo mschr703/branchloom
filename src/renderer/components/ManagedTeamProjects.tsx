@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { teamProjectText } from './team-project-language';
+import { choiceLabels } from '../project-choice';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { MAX_TEAM_DIRECTORY_PROJECTS, type ManagedProjectAccessChange, type TeamProjectAccessLevel as Access,
@@ -18,6 +19,9 @@ type Props = {
   onChanged: () => void;
   expanded?: boolean;
   onWorking?: (working: boolean) => void;
+  onSelect?: (projectId: string) => void;
+  onDirectory?: (projects: TeamProjectDirectory['projects']) => void;
+  activeProjects?: ReadonlyArray<{ id: string }>;
 };
 
 function ProjectArchive({ project, disabled, full, onBegin, onConfirm }: {
@@ -111,12 +115,15 @@ export function ManagedTeamProjects(props: Props) {
     {...props} offline={props.offline || Boolean(failed)} />;
 }
 
-function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, offline, onChanged, expanded, onWorking }: Props) {
+function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, offline, onChanged, expanded, onWorking,
+  onSelect, onDirectory, activeProjects }: Props) {
   const t = teamProjectText[useUiLanguage()];
   const scope = { workspaceId, expectedMemberId };
   const [open, setOpen] = useState(!!expanded);
   const [directory, setDirectory] = useState<TeamProjectDirectory | null>(null);
-  const [selectedId, setSelectedId] = useState(projectId);
+  const [localId, setLocalId] = useState(projectId);
+  const selectedId = onSelect ? projectId : localId;
+  const setSelectedId = onSelect ?? setLocalId;
   const [draft, setDraft] = useState('');
   const [retry, setRetry] = useState<{ requestId: string; name: string } | null>(null);
   const [feedback, setFeedback] = useState<{ error?: boolean; text: string } | null>(null);
@@ -139,11 +146,11 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
     setDirectory(null); setReadFailed(false);
     void window.studio.teamProjectDirectory({ workspaceId, expectedMemberId }).then(data => {
       if (!current) return;
-      if (data.workspaceId !== workspaceId || data.memberId !== expectedMemberId) { setReadFailed(true); return; }
-      setDirectory(data);
-    }).catch(() => { if (current) setReadFailed(true); });
+      if (data.workspaceId !== workspaceId || data.memberId !== expectedMemberId) throw Error('CLOUD_CONFLICT');
+      setDirectory(data); onDirectory?.(data.projects);
+    }).catch(() => { if (current) { setReadFailed(true); onDirectory?.([]); } });
     return () => { current = false; };
-  }, [workspaceId, expectedMemberId, active, saving, reload]);
+  }, [workspaceId, expectedMemberId, active, saving, reload, onDirectory]);
 
   useLayoutEffect(() => {
     if (!active || readFailed) returnToPicker.current = false;
@@ -152,7 +159,9 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
     if (document.activeElement === document.body) projectPicker.current?.focus();
   }, [directory, active, readFailed]);
 
-  const selected = directory?.projects.find(item => item.id === selectedId);
+  const selectable = (item: Project) => item.archived || !activeProjects || activeProjects.some(p => p.id === item.id);
+  const selected = directory?.projects.find(item => item.id === selectedId && selectable(item));
+  const names = choiceLabels(directory?.projects ?? []);
   const name = draft.trim();
   const valid = name.length > 0 && name.length <= 80 && !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(draft);
   const repeat = retry?.name === name;
@@ -182,6 +191,7 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
         if (!live.current) return;
         if (updated.projectId !== selected.id || updated.archived !== archived || updated.revision !== expectedRevision + 1)
           throw new Error('CLOUD_CONFLICT');
+        if (archived) onDirectory?.(directory!.projects.map(item => item.id === selected.id ? { ...item, archived } : item));
         setFeedback({ text: archived ? t.archived : t.restored });
       } else if (selected && typeof change === 'object') {
         const updated = await window.studio.changeManagedProjectAccess({ ...scope, projectId: selected.id, ...change });
@@ -253,8 +263,8 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
               setSelectedId(event.currentTarget.value); setFeedback(null);
             }}>
               {!selected && <option value="">{t.chooseProject}</option>}
-              {directory.projects.map(item => <option value={item.id} key={item.id}>
-                {item.archived && t.archiveTag + ' '}{item.name}{item.primary ? ' ' + t.primary : ''}
+              {directory.projects.filter(selectable).map(item => <option value={item.id} key={item.id}>
+                {item.archived && t.archiveTag + ' '}{names.get(item.id)}{item.primary ? ' ' + t.primary : ''}
               </option>)}
             </select>
           </label>

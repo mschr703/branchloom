@@ -230,6 +230,221 @@ const flow = (id: string, after: string[]): Workflow => ({
   plan: { runId: 'run', name: 'Tasks', task: id, after, instructions: ['Read inputs'] },
 });
 
+it('derives an independent fork and join from the displayed run without importing card or agent state', async () => {
+  const f = setup();
+  const original = flow('A', []);
+  original.cardIds = ['existing'];
+  original.steps[0] = { ...original.steps[0]!, useWorktree: true, requireApproval: false };
+  original.state = 'done';
+  original.currentStep = 1;
+  const manual = (id: string, after: string[]) => ({ ...flow(id, after),
+    steps: [{ id: 'hidden-step', columnId: 'step1', agentId: null, requireApproval: false }] });
+  f.snapshot.workflows = [original, manual('B', ['A']), manual('C', ['A']), manual('D', ['B', 'C'])];
+  await f.render();
+  await f.click('Copy as template');
+  const editor = () => f.host.querySelector('.wf-plan-editor')!;
+  expect(editor().textContent).toContain('no linked cards or approvals');
+  expect(editor().textContent).not.toContain('Board card');
+  expect(editor().querySelector<HTMLInputElement>('input')!.value).toBe('Copy · Tasks');
+  expect(editor().querySelectorAll('[data-plan-node]')).toHaveLength(4);
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  await f.click('Save template');
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  expect(editor().querySelector<HTMLSelectElement>('.wf-plan-step label:nth-of-type(2) select')!.value).toBe('unassigned');
+  await f.change('.wf-plan-step label:nth-of-type(2) select', 'builder');
+  // A later poll must neither edit the source nor silently replace the user's copy.
+  f.snapshot.workflows = [];
+  await f.render();
+  await f.click('Save template');
+  const sent = f.api.saveWorkflowPlan.mock.calls[0]![0];
+  expect(sent.previous).toBeNull();
+  const tasks = sent.plan.tasks as SavedWorkflowPlan['tasks'];
+  expect(new Set(tasks.map(item => item.id)).size).toBe(4);
+  for (const task of tasks) expect(task.id).toMatch(/^[a-f0-9-]{36}$/);
+  expect(tasks.map(task => task.after)).toEqual([[], [tasks[0]!.id], [tasks[0]!.id], [tasks[1]!.id, tasks[2]!.id]]);
+  expect(tasks[0]!.steps).toEqual([{ columnId: 'step0', role: 'coding', agentId: 'builder', instruction: 'Read inputs', requireApproval: true }]);
+  expect(JSON.stringify(sent.plan)).not.toMatch(/hidden-step|existing|Board card|Original|useWorktree|currentStep|runId|approvals/);
+  expect(original.steps[0]?.requireApproval).toBe(false);
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+function draftFixture(n = 3) {
+  const f = setup();
+  const draft: SavedWorkflowPlan = { name: 'Release', projectId, id: 'source', revision: 3,
+    importedCards: [{ taskId: 'A', cardId: 'existing' }],
+    tasks: Array.from({ length: n }, (_, index) => {
+      const id = index < 26 ? String.fromCharCode(65 + index) : 'item-' + index;
+      return { id, title: 'Task ' + id, description: 'Visible text', after: index === 2 ? ['A', 'B'] : [],
+        steps: [{ columnId: 'step1', role: null, requireApproval: false, instruction: 'Check the result' }] };
+    }) };
+  f.api.workflowPlans.mockResolvedValue([draft]);
+  return { ...f, draft };
+}
+
+it('never carries an imported card suggestion into a copy and requires a removed column to be replaced', async () => {
+  const f = draftFixture();
+  f.draft.tasks[0]!.steps[0]!.columnId = 'removed';
+  await f.render();
+  await f.click('Copy as template');
+  await f.click('Save template');
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  await f.change('.wf-plan-step select', 'step0');
+  await f.click('Save template');
+  const sent = f.api.saveWorkflowPlan.mock.calls[0]![0];
+  expect(sent).toMatchObject({ previous: null, plan: { name: 'Copy · Release' } });
+  expect(sent.plan.tasks[0].description).toBe('Visible text');
+  expect(sent.plan).not.toHaveProperty('importedCards');
+  expect(f.draft.tasks[0]?.steps[0]?.columnId).toBe('removed');
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+});
+
+it('inserts on just one edge of a join and can undo separation and removal without touching the source', async () => {
+  const f = draftFixture();
+  await f.render();
+  await f.click('Edit');
+  const wires = f.host.querySelectorAll('.wf-draft-wire');
+  await act(async () => { wires[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const selected = () => f.host.querySelector<HTMLSelectElement>('.wf-draft-links select')!;
+  expect(selected().value).toBe(JSON.stringify(['B', 'C']));
+  expect(f.host.querySelector('.wf-draft-links p')?.textContent).toContain('Task C · Waits for · Task A · Task B');
+  await f.click('Insert task between');
+  const input = f.host.querySelector<HTMLInputElement>('.wf-plan-inspector input')!;
+  expect(document.activeElement).toBe(input);
+  await f.change('.wf-plan-inspector input', 'Extra');
+  const inserted = f.host.querySelector<HTMLButtonElement>('.wf-plan-node[aria-pressed=true]')!.dataset.planNode;
+  await f.click('Task C');
+  await f.change('.wf-draft-links select', JSON.stringify([inserted, 'C']));
+  expect(f.host.querySelector('.wf-draft-links small')?.textContent).toContain('Waits for · Task A');
+  await f.click('Disconnect in draft');
+  expect(selected().options).toHaveLength(1);
+  await f.click('Undo');
+  expect(selected().options).toHaveLength(2);
+  await f.click('Extra');
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal('confirm', confirm);
+  await f.click('Remove task');
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Task C · Waits for · Task A'));
+  expect(f.host.querySelectorAll('[data-plan-node]')).toHaveLength(3);
+  await f.click('Undo');
+  await f.click('Save template');
+  const sent = f.api.saveWorkflowPlan.mock.calls[0]![0];
+  expect(sent.previous).toEqual({ id: 'source', revision: 3 });
+  expect(sent.plan.tasks.map((item: { after: string[] }) => item.after)).toEqual([[], [], ['B'], ['A', inserted]]);
+  expect(f.draft.tasks[2]?.after).toEqual(['A', 'B']);
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+});
+
+it('fits two parallel nodes in 350px without hiding a branch behind the scrollbar', async () => {
+  const f = draftFixture();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(view: HTMLElement) {
+      Object.defineProperty(view, 'clientWidth', { configurable: true, value: 350 });
+      this.callback();
+    }
+    disconnect() {}
+  });
+  await f.render();
+  await f.click('Edit');
+  const graph = f.host.querySelector<HTMLElement>('.wf-plan-graph')!;
+  expect(graph.querySelectorAll('.wf-plan-node')).toHaveLength(3);
+  expect(parseFloat(graph.querySelector<HTMLElement>(':scope > div')!.style.width)).toBeLessThanOrEqual(graph.clientWidth);
+  expect(parseFloat(graph.querySelector<HTMLElement>('.wf-plan-node')!.style.width)).toBeGreaterThanOrEqual(144);
+});
+
+it('keeps equal long names distinguishable and the selected connection stable in a narrow canvas', async () => {
+  const f = draftFixture();
+  const title = 'Long label '.repeat(9).trim();
+  f.draft.tasks[0]!.title = title;
+  f.draft.tasks[1]!.title = title;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(view: HTMLElement) {
+      Object.defineProperty(view, 'clientWidth', { configurable: true, value: 280 });
+      this.callback();
+    }
+    disconnect() {}
+  });
+  await f.render();
+  await f.click('Edit');
+  await f.click('Task C');
+  expect(f.host.querySelector<HTMLElement>('.wf-plan-graph .wf-plan-node')!.style.width).toBe('144px');
+  const select = f.host.querySelector<HTMLSelectElement>('.wf-draft-links select')!;
+  expect(select.options[0]?.textContent).toContain('Task 1 · ' + title);
+  expect(select.options[1]?.textContent).toContain('Task 2 · ' + title);
+  await f.change('.wf-draft-links select', JSON.stringify(['B', 'C']));
+  await f.change('.wf-plan-inspector input', 'Reviewed');
+  expect(select.title).toBe('Task 2 · ' + title + ' → Reviewed');
+  expect(select.value).toBe(JSON.stringify(['B', 'C']));
+});
+
+it('groups typing, handles keyboard undo and redo in the editor only and clears obsolete redo', async () => {
+  const f = draftFixture();
+  await f.render();
+  await f.click('Edit');
+  const selector = '.wf-plan-inspector input';
+  const field = f.host.querySelector<HTMLInputElement>(selector)!;
+  const key = async (target: EventTarget, code: string, extra?: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key: code, ...extra });
+    await act(async () => { target.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  await f.change(selector, 'O');
+  await f.change(selector, 'On');
+  await f.change(selector, 'One');
+  expect(await key(document, 'z')).toBe(false);
+  expect(await key(field, 'z', { isComposing: true })).toBe(false);
+  expect(field.value).toBe('One');
+  expect(await key(field, 'z')).toBe(true);
+  expect(field.value).toBe('Task A');
+  expect(f.leave()).toBe(true);
+  await key(field, 'z', { shiftKey: true });
+  expect(field.value).toBe('One');
+  await f.click('Link a follow-up · One');
+  await key(field, 'z', { ctrlKey: false, metaKey: true });
+  expect(f.host.querySelector('[data-link]')).toBeNull();
+  await key(field, 'y');
+  expect(field.value).toBe('One');
+  await f.click('Undo');
+  await f.change(selector, 'Other');
+  await f.click('Redo');
+  expect(field.value).toBe('Other');
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+});
+
+it('keeps task and predecessor limits and the cycle guard intact after an undo', async () => {
+  const f = draftFixture(30);
+  f.draft.tasks[2]!.after = ['A', 'B', 'D', 'E', 'F', 'G', 'H', 'I'];
+  await f.render();
+  await f.click('Edit');
+  const node = (id: string) => f.host.querySelector<HTMLButtonElement>('[data-plan-node="' + id + '"]')!;
+  await f.click('Insert task between');
+  expect(f.host.querySelectorAll('[data-plan-node]')).toHaveLength(30);
+  await f.click('Disconnect in draft');
+  await f.click('Undo');
+  await f.click('Link a follow-up · Task C');
+  expect(node('A').disabled).toBe(true);
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+  await f.click('Link a follow-up · Task J');
+  expect(node('C').disabled).toBe(true);
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+});
+
+it('shows card context and forwards only the displayed stamp for a plan confirmation', async () => {
+  const f = setup();
+  const task = { ...flow('existing', []), state: 'paused' as const, pauseReason: 'approval' as const,
+    cardReview: { stamp: 'displayed', revision: 3, cardId: 'existing', criteria: ['Check this version'] } };
+  f.snapshot.workflows = [task];
+  await f.render();
+  expect(f.host.querySelector('.wf-card-review')?.textContent).toContain('Check this version');
+  expect(f.host.querySelector('.wf-card-review')?.textContent).toContain('Original');
+  await f.click('Allow');
+  expect(f.api.setWorkflowState).toHaveBeenCalledWith({ id: task.id, state: 'running', expected: {
+    state: 'paused', pauseReason: 'approval', currentStep: 0, updatedAt: time, cardStamp: 'displayed',
+  } });
+});
+
 it('requires a separate start, blocks a waiting branch and passes the reviewed workflow state', async () => {
   const f = setup();
   f.snapshot.workflows = [flow('Prepare', []), flow('Verify', ['Prepare'])];

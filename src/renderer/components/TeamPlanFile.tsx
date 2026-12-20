@@ -7,6 +7,7 @@ import { useUiLanguage } from '../ui-language';
 import type { AccountTeam } from './AccountDirectory';
 import { teamAccessText } from './team-access-language';
 import { teamProjectText } from './team-project-language';
+import { choiceLabels, currentOwnerProject } from '../project-choice';
 import { copyText } from './team-plan-file-language';
 import './team-plan-file.css';
 
@@ -17,46 +18,65 @@ function Omissions({ values }: { values: TeamPlanOmission[] }) {
 
 type Receipt = { cards: number; nodes: number; omissions: TeamPlanOmission[] };
 
-export function SavePlanCopy({ team, busy }: { team: AccountTeam; busy: (value: boolean) => void }) {
+interface SaveProps {
+  team: AccountTeam;
+  busy: (value: boolean) => void;
+  projectId?: string;
+  onSelect?: (id: string) => void;
+}
+
+export function SavePlanCopy(props: SaveProps) {
+  const { team } = props;
+  if (!team.projects.length || team.role !== 'owner') return null;
+  return <ExportForm key={JSON.stringify([team.source, team.workspaceId, team.memberId])} {...props} />;
+}
+
+function ExportForm({ team, busy, projectId, onSelect }: SaveProps) {
   const language = useUiLanguage();
   const t = copyText(language);
   const p = teamProjectText[language];
-  const [selected, select] = useState(team.projects[0]?.id ?? '');
+  const [localId, setLocalId] = useState(team.projects.length === 1 ? team.projects[0]!.id : '');
+  const selected = onSelect ? projectId : localId;
+  const labels = choiceLabels(team.projects);
   const project = team.projects.find(item => item.id === selected);
   const [saved, setSaved] = useState<Receipt>();
   const [error, setError] = useState('');
   const pending = useRef(false);
-  const mounted = useRef(false);
+  const generation = useRef(0);
   useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; if (pending.current) busy(false); };
-  }, []);
-  if (!team.projects.length || team.role !== 'owner') return null;
+    setSaved(undefined); setError('');
+    return () => {
+      generation.current++;
+      if (pending.current) { pending.current = false; busy(false); }
+    };
+  }, [project?.id]);
 
   async function save() {
-    if (!project || pending.current || !mounted.current) return;
+    if (!project || pending.current) return;
+    const request = generation.current;
     pending.current = true; busy(true); setError(''); setSaved(undefined);
     try {
-      const expectedMemberId = team.source === 'local'
-        ? (await window.studio.teamWorkspace(team.workspaceId)).member.id : team.memberId;
-      if (!mounted.current) return;
+      const state = await window.studio.teamWorkspace(team.workspaceId);
+      if (request !== generation.current) return;
+      const expectedMemberId = team.source === 'local' && !team.memberId ? state.member.id : team.memberId;
+      if (!currentOwnerProject(state, team.workspaceId, project.id, expectedMemberId)) throw Error('PLAN_COPY_ACCESS');
       const result = await window.studio.saveTeamPlanCopy({
         workspaceId: team.workspaceId, projectId: project.id, expectedMemberId,
       });
-      if (mounted.current && result) setSaved(result);
+      if (request === generation.current && result) setSaved(result);
     } catch (reason) {
-      if (mounted.current) setError(t(String(reason).includes('PLAN_COPY_EXISTS') ? 'exists' :
+      if (request === generation.current) setError(t(String(reason).includes('PLAN_COPY_EXISTS') ? 'exists' :
         String(reason).includes('PLAN_COPY_FILE') ? 'file' : String(reason).includes('PLAN_COPY_LIMIT') ? 'limit' : 'access'));
-    } finally { pending.current = false; if (mounted.current) busy(false); }
+    } finally { if (request === generation.current) { pending.current = false; busy(false); } }
   }
   return <details className="team-copy-export">
     <summary>{t('preparing')}</summary>
     <div>
       <label>{p.project}<select value={project?.id ?? ''} onChange={event => {
-        select(event.target.value); setSaved(undefined); setError('');
+        (onSelect ?? setLocalId)(event.target.value);
       }}>
         {!project && <option value="">{p.chooseProject}</option>}
-        {team.projects.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+        {team.projects.map(item => <option value={item.id} key={item.id}>{labels.get(item.id)}</option>)}
       </select></label>
       <p>{t('notice')}</p>
       <small>{t('scope')}</small>

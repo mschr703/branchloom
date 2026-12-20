@@ -8,7 +8,7 @@ export type FollowupRole = TeamSpecialistRole;
 export type FollowupFocus = NonNullable<TeamSpecialistTask['focus']>;
 export type FollowupScope = DeviceManagerScope & { viewId: string };
 export type FollowupAction =
-  | { action: 'inspect' | 'stop' }
+  | { action: 'inspect' | 'stop' | 'suspend' }
   | { action: 'arm'; approval: string; confirmed: true; role: FollowupRole; minutes: 15; attempts: 1 | 2 }
   | { action: 'poll'; permit: string }
   | { action: 'ask'; approval: string; confirmed: true };

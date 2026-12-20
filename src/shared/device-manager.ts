@@ -28,11 +28,14 @@ export interface ManagerFocus { cardId: string; revision: number }
 
 export interface DeviceManagerRequest extends DeviceManagerScope {
   focus?: ManagerFocus;
+  agentQuestion?: import('./manager-agent-question').AgentQuestionAdvice;
   question: string;
 }
 
 export interface DeviceManagerPreview extends DeviceManagerSettings {
   focus?: ManagerFocus;
+  agentQuestion?: import('./manager-agent-question').AgentQuestionAdvice;
+  agentQuestionText?: string;
   /** Device-side binding for a focused preview. Never sent to a specialist or a model. */
   focusSources?: ManagerFocus[];
   question: string;

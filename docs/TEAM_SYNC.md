@@ -46,6 +46,8 @@ For new handoffs, choose one profile and one or two attempts, then **Enable for 
 
 The owner or an acting deputy who accepted the appointment on this device can choose **Prepare review task** while the handoff is current. If automatic questions are still active, choose **Stop automatic questions and keep answers** first. Enter a check in your own words or select **Use specialist question** and edit it. Choose a member with edit access, a column before Review without automatic starts, a priority and optionally a due date.
 
+If you switch windows while drafting, choose **Check access and reopen specialist answers** when you return to the same view. If your access and the handoff are still current, you can continue the draft and preview it again or check an outstanding receipt. Automatic questions stay off.
+
 **Preview for team** shows the text, assignee, destination and source that everyone with project access will see. Only **Create team review task** creates the card. The private observation and consultation history stay on this device for the current view. Creating the task leaves the original cards, review decisions and workflow order unchanged and starts no agent.
 
 Use **Check receipt** if the connection drops during confirmation. This only looks up the previous request. A run can have one linked review task. Open it on the board to see the original handoff revision, event and run. The source link shows when the original card has changed. If the team service lacks this feature, update it before creating a linked task.

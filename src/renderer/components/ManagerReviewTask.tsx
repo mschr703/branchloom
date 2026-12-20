@@ -11,14 +11,14 @@ import { ReviewTaskSource } from './ReviewTaskSource';
 
 type Props = {
   scope: FollowupScope; answer: FollowupOpinion; board: CollaborativeTeamBoard; members: TeamProjectMember[];
-  editing: boolean; blocked: boolean; choose: (id?: string) => void; onOpenCard?: (cardId: string) => void;
+  editing: boolean; suspended: boolean; blocked: boolean; choose: (id?: string) => void; onOpenCard?: (cardId: string) => void;
 };
 
 const priorities: CardPriority[] = ['none', 'low', 'medium', 'high', 'urgent'];
 const recipient = (m: TeamProjectMember) => JSON.stringify([m.id, m.displayName, m.roleRevision, m.profileRevision ?? 0]);
 const destination = (column: CollaborativeTeamBoard['columns'][number]) => JSON.stringify([column.id, column.name]);
 
-export function ManagerReviewTask({ scope, answer, board, members, editing, blocked, choose, onOpenCard }: Props) {
+export function ManagerReviewTask({ scope, answer, board, members, editing, suspended, blocked, choose, onOpenCard }: Props) {
   const language = useUiLanguage();
   const t = taskLabels(language);
   const b = boardLabels(language);
@@ -49,9 +49,17 @@ export function ManagerReviewTask({ scope, answer, board, members, editing, bloc
   const disabled = busy || blocked;
   const enabled = !!person && !!target && !!text.trim() && !!title.trim();
   const uncertain = notice === 'uncertain' || notice === 'absent';
+  const generation = useRef(0);
+  useLayoutEffect(() => {
+    if (!suspended) return;
+    ++generation.current;
+    // Drop any unspent approval, retaining editable fields or an unresolved receipt.
+    if (!uncertain && !waiting.current) setPreview(undefined);
+  }, [suspended, uncertain]);
 
   async function send(action: 'prepare' | 'create' | 'status') {
-    if (waiting.current || disabled || document.hidden) return;
+    if (waiting.current || disabled || suspended || document.hidden) return;
+    const token = generation.current;
     waiting.current = true;
     setBusy(true);
     try {
@@ -65,7 +73,7 @@ export function ManagerReviewTask({ scope, answer, board, members, editing, bloc
           value.source.sequence !== answer.sequence || value.source.revision !== answer.revision ||
           value.source.grouped !== answer.grouped || value.source.occurredAt !== answer.occurredAt ||
           JSON.stringify(fields) !== JSON.stringify(value.fields)) throw Error();
-        if (current.current) { setPreview(value); setNotice(undefined); }
+        if (current.current && generation.current === token) { setPreview(value); setNotice(undefined); }
         return;
       }
       if (!preview || (action === 'create' && (!enabled || uncertain))) return;
@@ -86,6 +94,7 @@ export function ManagerReviewTask({ scope, answer, board, members, editing, bloc
     } finally { waiting.current = false; if (current.current) setBusy(false); }
   }
 
+  if (suspended) return null;
   if (!editing && taskId) return <div className="device-manager-actions">
     <strong role="status">{t('created')}</strong>
     {onOpenCard && <button className="text-button" type="button" disabled={disabled}

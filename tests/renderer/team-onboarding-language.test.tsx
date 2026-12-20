@@ -33,7 +33,7 @@ function setup(language: LanguagePreference) {
     inspectTeamInviteCode: vi.fn(async () => ({ coordinatorUrl: origin })),
     previewCloudInvitation: vi.fn(async () => team),
     connectCloudAccount: vi.fn(),
-    teamWorkspace: async () => ({ member: { role: 'owner' }, projects: [shared] }),
+    teamWorkspace: async () => ({ member: { id: 'owner', workspaceId: scope.workspaceId, role: 'owner' }, projects: [shared] }),
     cloudTeamCapacity: async () => ({ used: 1, seats: 4, endsAt: expiresAt, projectManagement: true }),
     teamProjectDirectory: async () => ({ workspaceId: 'ws', memberId: 'owner', projects: [shared], limit: 3, members: [] }),
     createManagedTeamProject: vi.fn(async () => ({ id: 'new' })),
@@ -97,7 +97,7 @@ it.each(cases)('keeps project creation and invitations scoped to the owner in %s
     await render(<TeamWorkspaceSettings {...scope} mode="invite" projectName={team.projectName} />);
     expect(host.querySelector('.team-workspace-invite .primary-button')?.textContent).toBe(invite);
     await click('.team-workspace-invite .primary-button');
-    expect(api.inviteHostedMember).toHaveBeenCalledExactlyOnceWith({ ...scope, role: 'editor' });
+    expect(api.inviteHostedMember).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'owner', role: 'editor' });
     expect(host.querySelector('.team-copy-invitation')?.getAttribute('aria-label')).toBe(copy);
     await render(<TeamMemberOverview hosted={null} projectMembers={[]} />);
     expect(host.querySelector('.team-members-overview')?.getAttribute('aria-label')).toBe(members);

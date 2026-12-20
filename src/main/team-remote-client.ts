@@ -210,7 +210,7 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'>
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
     archiveStamp?: string;
     labels?: string[];
-    coordination?: TeamCoordinationLink; runGate?: TeamRunGate; workflowStep?: StepRef;
+    coordination?: TeamCoordinationLink; runGate?: TeamRunGate; workflowStep?: StepRef; workflowBound?: boolean;
     supplement?: SupplementLink;
     reviewSource?: ReviewSource;
     plannedDueDate: string | null; completedAt: string | null;
@@ -627,6 +627,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       (card.runningSince !== null && (typeof card.runningSince !== 'string' || Number.isNaN(Date.parse(card.runningSince)))) ||
       typeof card.revision !== 'number' || !Number.isSafeInteger(card.revision) || card.revision < 0 ||
       (archive && !validArchiveStamp(card.archiveStamp)) ||
+      (card.workflowBound !== undefined && typeof card.workflowBound !== 'boolean') ||
+      (card.workflowBound === false && card.workflowStep !== undefined) ||
       (card.assigneeMemberId !== null &&
         (typeof card.assigneeMemberId !== 'string' || !UUID.test(card.assigneeMemberId)))) {
       throw new Error('Coordinator returned an invalid team board.');
@@ -653,6 +655,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     return { id: card.id, columnId: card.columnId, title: card.title,
       ...(archive && validArchiveStamp(card.archiveStamp) ? { archiveStamp: card.archiveStamp } : {}),
       ...(labels ? { labels } : {}),
+      ...(typeof card.workflowBound === 'boolean' ? { workflowBound: card.workflowBound } : {}),
       ...(card.workflowStep !== undefined ? { workflowStep: checkedStepRef(card.workflowStep) } : {}),
       ...(card.runGate !== undefined ? { runGate: checkedTeamRunGate(card.runGate, card.id) } : {}),
       ...(card.supplement !== undefined ? { supplement: checkedSupplementLink(card.supplement) } : {}),
@@ -1021,11 +1024,13 @@ export class TeamRemoteClient {
       displayName: member.displayName, role: member.role, coordinatorUrl, credential: input.credential });
   }
 
-  async inviteHostedMember(input: { workspaceId: string; projectId?: string; role: Exclude<TeamRole, 'owner'> }):
+  async inviteHostedMember(input: { workspaceId: string; projectId?: string; expectedMemberId?: string; role: Exclude<TeamRole, 'owner'> }):
     Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }> {
     if (!['admin', 'editor', 'developer', 'viewer'].includes(input.role)) throw new Error('Invalid invited team role.');
     const connection = await this.connections.get(input.workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
+    if (input.expectedMemberId !== undefined && connection.memberId !== input.expectedMemberId)
+      throw new TeamRemoteAccessDeniedError(403);
     if (input.projectId !== undefined && (typeof input.projectId !== 'string' || !UUID.test(input.projectId)))
       throw new Error('Invalid invitation project.');
     const endpoint = input.projectId ? `/v1/projects/${input.projectId}/invitations` : '/v1/workspace/invitations';
@@ -1045,8 +1050,10 @@ export class TeamRemoteClient {
       coordinatorUrl: connection.coordinatorUrl, expiresAt: value.expiresAt };
   }
 
-  async teamInvitations(workspaceId: string): Promise<ActiveTeamInvitation[]> {
-    const value = record(await this.authenticated(workspaceId, '/v1/workspace/invitations'));
+  async teamInvitations(input: Parameters<StudioAPI['teamInvitations']>[0]): Promise<ActiveTeamInvitation[]> {
+    if (typeof input !== 'string' && !input?.expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    const scope = typeof input === 'string' ? { workspaceId: input } : input;
+    const value = record(await this.projectRead(scope, '/v1/workspace/invitations'));
     if (!value || !Array.isArray(value.invitations) || value.invitations.length > 20)
       throw new Error('Coordinator returned an invalid invitation list.');
     return value.invitations.map((item) => {
@@ -1063,16 +1070,16 @@ export class TeamRemoteClient {
     });
   }
 
-  async revokeTeamInvitation(input: { workspaceId: string; inviteId: string }): Promise<void> {
+  async revokeTeamInvitation(input: { workspaceId: string; expectedMemberId?: string; inviteId: string }): Promise<void> {
     if (!UUID.test(input.inviteId)) throw new Error('Invalid team invitation.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/workspace/invitations/${input.inviteId}/revoke`, {}));
     if (value?.revoked !== true) throw new Error('Coordinator did not confirm invitation revocation.');
   }
 
-  async revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void> {
+  async revokeHostedMember(input: { workspaceId: string; expectedMemberId?: string; memberId: string }): Promise<void> {
     if (!UUID.test(input.memberId)) throw new Error('Invalid team member.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/workspace/members/${input.memberId}/revoke`, {}));
     if (value?.revoked !== true) throw new Error('Coordinator did not confirm member revocation.');
   }
@@ -1145,9 +1152,11 @@ export class TeamRemoteClient {
     return pending ? { coordinatorUrl: pending.coordinatorUrl, displayName: pending.displayName } : null;
   }
 
-  async workspace(workspaceId: string): ReturnType<StudioAPI['teamWorkspace']> {
+  async workspace(workspaceId: string, expectedSession?: { memberId: string; fingerprint: string }): ReturnType<StudioAPI['teamWorkspace']> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
+    if (expectedSession && expectedSession.fingerprint !== sessionFingerprint(connection))
+      throw new Error('Team account changed before the request was sent.');
     let response: Response;
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}/v1/workspace`, { method: 'GET',
@@ -1626,21 +1635,27 @@ export class TeamRemoteClient {
     return checkedBoard(await this.projectRead(input, `/v1/projects/${input.projectId}/board${focus}`));
   }
 
-  async createCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;
+  private async cardCreationSession({ workspaceId, expectedMemberId }: { workspaceId: string; expectedMemberId?: string }) {
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== undefined && session.memberId !== expectedMemberId)
+      throw new TeamRemoteAccessDeniedError(403);
+    return session;
+  }
+
+  async createCard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; columnId: string; title: string;
     mutationId: string }): Promise<{ cardId: string; repeated: boolean }> {
     if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
       typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
       /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
-    const connection = await this.connections.get(input.workspaceId);
-    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    const session = await this.cardCreationSession(input);
     const scope = { workspaceId: input.workspaceId, projectId: input.projectId,
-      memberId: connection.memberId, mutationId: input.mutationId };
+      memberId: session.memberId, mutationId: input.mutationId };
     if (this.cardCreateOutbox) await this.cardCreateOutbox.enqueue({ ...scope,
       columnId: input.columnId, title: input.title.trim(), cardId: null });
     let response: unknown;
     try { response = await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards`, { columnId: input.columnId,
-        title: input.title.trim(), mutationId: input.mutationId }, MAX_RESPONSE, connection.memberId); }
+        title: input.title.trim(), mutationId: input.mutationId }, MAX_RESPONSE, session.memberId, 15_000, session); }
     catch (error) {
       // HTTP 400 is a definitive validation rejection: the server transaction never created a card.
       if (this.cardCreateOutbox && error instanceof Error &&
@@ -1648,11 +1663,15 @@ export class TeamRemoteClient {
         await this.cardCreateOutbox.reject(scope);
       throw error;
     }
+    await this.checkoutSession(input.workspaceId, session);
     const value = record(response);
     if (!value || typeof value.cardId !== 'string' || !UUID.test(value.cardId) ||
       typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid team card creation result.');
-    if (this.cardCreateOutbox) await this.cardCreateOutbox.confirm(scope, value.cardId);
+    if (this.cardCreateOutbox) {
+      await this.cardCreateOutbox.confirm(scope, value.cardId);
+      await this.checkoutSession(input.workspaceId, session);
+    }
     return { cardId: value.cardId, repeated: value.repeated };
   }
 
@@ -1698,31 +1717,34 @@ export class TeamRemoteClient {
     return result;
   }
 
-  async pendingCardCreate(input: { workspaceId: string; projectId: string }): Promise<PendingTeamCardCreate | null> {
+  async pendingCardCreate(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<PendingTeamCardCreate | null> {
     if (!UUID.test(input.projectId) || !this.cardCreateOutbox) throw new Error('Team card recovery is unavailable.');
-    const connection = await this.connections.get(input.workspaceId);
-    if (!connection) throw new Error('This team workspace is not saved on this device.');
-    const pending = await this.cardCreateOutbox.get({ ...input, memberId: connection.memberId });
-    if (!pending) return null;
+    const session = await this.cardCreationSession(input);
+    const pending = await this.cardCreateOutbox.get({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: session.memberId });
+    if (!pending) {
+      await this.checkoutSession(input.workspaceId, session);
+      return null;
+    }
     // A saved local command must not reveal a title after access or plan-acceptance was revoked.
-    const workspace = await this.workspace(input.workspaceId);
-    if (workspace.member.id !== connection.memberId ||
-      (await this.connections.get(input.workspaceId))?.memberId !== connection.memberId)
+    const workspace = await this.workspace(input.workspaceId, session);
+    if (workspace.member.id !== session.memberId ||
+      (await this.checkoutSession(input.workspaceId)).fingerprint !== session.fingerprint)
       throw new Error('Team account changed before the request was sent.');
     if (!['owner', 'admin'].includes(workspace.member.role) ||
-      !workspace.projects.some((project) => project.id === input.projectId && project.canAcceptPlan
+      !workspace.projects.some((project) => project.id === input.projectId && !project.archived && project.canAcceptPlan
         && (!pending.before || project.canManageTask)))
       throw new Error('Team card creation is no longer permitted.');
     return pending;
   }
 
-  async acknowledgeCardCreate(input: { workspaceId: string; projectId: string;
+  async acknowledgeCardCreate(input: { workspaceId: string; projectId: string; expectedMemberId?: string;
     mutationId: string; cardId: string }): Promise<void> {
     if (![input.projectId, input.mutationId, input.cardId].every((id) => UUID.test(id)) || !this.cardCreateOutbox)
       throw new Error('Invalid team card recovery.');
-    const connection = await this.connections.get(input.workspaceId);
-    if (!connection) throw new Error('This team workspace is not saved on this device.');
-    await this.cardCreateOutbox.acknowledge({ ...input, memberId: connection.memberId });
+    const session = await this.cardCreationSession(input);
+    await this.cardCreateOutbox.acknowledge({ workspaceId: input.workspaceId, projectId: input.projectId,
+      memberId: session.memberId, mutationId: input.mutationId, cardId: input.cardId });
+    await this.checkoutSession(input.workspaceId, session);
   }
 
   private calendarRequest(scope: TeamCalendarScope, body?: Record<string, unknown>) {
@@ -1792,9 +1814,12 @@ export class TeamRemoteClient {
     if (!UUID.test(expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
     const session = await this.checkoutSession(workspaceId);
     if (session.memberId !== expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
-    const data = await this.authenticated(workspaceId, path, query, limit, expectedMemberId, timeout, session, scope.includeWorkAreas === true);
-    await this.checkoutSession(workspaceId, session);
-    return data;
+    try {
+      return await this.authenticated(workspaceId, path, query, limit, expectedMemberId, timeout, session, scope.includeWorkAreas === true);
+    } finally {
+      // Even a transport error must not leave the previous member's data visible after a switch.
+      await this.checkoutSession(workspaceId, session);
+    }
   }
 
   async teamManagerCoordination(input: TeamManagerScope & { expectedMemberId?: string; includeWorkAreas?: true }) {
@@ -2545,7 +2570,7 @@ export class TeamRemoteClient {
     return { memberId: input.memberId, role: input.role, revision: value.revision, repeated: value.repeated };
   }
 
-  async setCardTitle(input: { workspaceId: string; projectId: string; cardId: string;
+  async setCardTitle(input: { workspaceId: string; projectId: string; expectedMemberId?: string; cardId: string;
     title: string; expectedRevision: number; mutationId: string }): Promise<{
     cardId: string; title: string; revision: number; repeated: boolean;
   }> {
@@ -2554,7 +2579,7 @@ export class TeamRemoteClient {
       /[\x00-\x1f\x7f]/.test(input.title) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
       throw new Error('Invalid team card title command.');
     const title = input.title.trim();
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/title`, {
         title, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
       }));

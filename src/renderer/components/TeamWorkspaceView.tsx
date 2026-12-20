@@ -708,6 +708,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         </div>}
       </>}
       {access && access !== 'start' && owner && selectedProject && !archived ? <TeamAccessDialog key={access} mode={access} teamName={teamName}
+        expectedMemberId={localOwner ? undefined : memberId}
         workspaceId={workspaceId} projectId={selectedProject.id} projectName={selectedProject.name}
         onDismiss={() => { if (access === 'rights') refreshMembers(); setAccess(null); }} /> : null}
     </div>

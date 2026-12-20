@@ -22,11 +22,11 @@ import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace, claimHostedTeamInvite, requireHostedAccount } from '../../src/main/team-hosted-accounts';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
-import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { checkedBoard, TeamRemoteClient } from '../../src/main/team-remote-client';
 import { teamRunGate, teamRunGates } from '../../src/main/team-run-gate';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/main/team-member-review-route';
 import { setProjectRunPause } from '../../src/main/project-pause';
-import { teamWorkflowPlans } from '../../src/main/team-workflow-plan';
+import { teamWorkflowPlans, workflowBoundCards } from '../../src/main/team-workflow-plan';
 import { createTeamMemberInvite, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { checkedPlanLibrary, checkedPlanRequest, type TeamPlanOperation } from '../../src/shared/team-workflow-plan';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../../src/shared/team-run-order';
@@ -97,6 +97,9 @@ it('shares a fork and join across authenticated clients, retains existing conten
     const board = await reader.board({ projectId, workspaceId });
     expect(board.supportsWorkflowPlans).toBe(true);
     expect(board.cards).toHaveLength(4);
+    // Waiting cards have no selected step yet. Only the binding hint is shared.
+    expect(board.cards.every(card => card.workflowBound === true && !card.workflowStep)).toBe(true);
+    expect(JSON.stringify(board.cards)).not.toContain('Check the layout');
     expect(f.store.card(existing.cardId).title).toBe('Existing title');
     const last = board.cards.find(item => item.id === active.cards[3]!.cardId)!;
     expect(last.runGate?.canStart).toBe(false);
@@ -111,6 +114,44 @@ it('shares a fork and join across authenticated clients, retains existing conten
     expect(f.store.runningSessionsForProject(projectId)).toHaveLength(0);
     expect(teamRunGate(f.store, projectId, last.id, true).canStart).toBe(false);
   } finally { await server.close(); }
+});
+
+it('scopes workflow occupancy to requested project cards and rechecks it inside the apply transaction', () => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const local = f.create('Local'), unused = f.create('Free'), known = f.create('Waiting');
+  const operation = f.apply();
+  const visible = [local.cardId, unused.cardId, known.cardId];
+  const bound = () => workflowBoundCards(f.store.db, projectId, visible);
+  expect(bound()).toEqual(new Set());
+  const draft = f.store.createWorkflow({ projectId, name: 'Private route', cardIds: [local.cardId],
+    steps: [{ id: randomUUID(), columnId: f.target, agentId: null, requireApproval: false }] });
+  const active = f.run({ ...operation, bindings: [known, null, null, null] }).selected!;
+  expect(bound()).toEqual(new Set([local.cardId, known.cardId]));
+  expect(workflowBoundCards(f.store.db, randomUUID(), visible)).toEqual(new Set());
+  expect(workflowBoundCards(f.store.db, projectId, [])).toEqual(new Set());
+  for (const card of [local, known]) {
+    expect(() => f.run({ ...operation, ...mutation(), bindings: [null, card, null, null] })).toThrow(TEAM_ORDER_LOCKED);
+  }
+  expect(f.store.snapshot(projectId).cards).toHaveLength(6);
+  f.run({ action: 'archive', ...mutation(), source: active });
+  expect(bound()).toEqual(new Set([local.cardId]));
+  f.store.deleteDraftWorkflow(draft.id);
+  expect(bound()).toEqual(new Set());
+  expect(f.run({ ...operation, ...mutation(), bindings: [local, null, null, null] }).selected?.active).toBe(true);
+});
+
+it('keeps older board replies usable without trusting malformed occupancy data', () => {
+  const columnId = randomUUID();
+  const card = { id: randomUUID(), columnId, title: 'Review', priority: 'high', runningSince: null,
+    revision: 1, assigneeMemberId: null };
+  const board = { projectName: 'Synthetic', observedAt: new Date().toISOString(), queueState: 'off', projectPauseState: 'active',
+    truncated: false, recentMemberRuns: [], columns: [{ id: columnId, name: 'To Do' }], cards: [card] };
+  expect(checkedBoard(board).cards[0]).not.toHaveProperty('workflowBound');
+  const read = (workflowBound: unknown) => checkedBoard({ ...board, cards: [{ ...card, workflowBound }] }).cards[0]!;
+  expect(read(false).workflowBound).toBe(false);
+  expect(read(true).workflowBound).toBe(true);
+  for (const bad of [null, 1, 'false', {}]) expect(() => read(bad)).toThrow('invalid team board');
 });
 
 it('rolls back all new cards and edges on a stale binding or an existing reverse edge', () => {

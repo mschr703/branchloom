@@ -38,6 +38,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
   const [view, setView] = useState<FollowupView>();
   const [busy, setBusy] = useState<FollowupAction['action']>();
   const [ended, setEnded] = useState(false);
+  const [suspended, setSuspended] = useState(false);
   const [drafting, setDrafting] = useState<string>();
   const [closing, setClosing] = useState(false);
   const [role, setRole] = useState<FollowupRole>();
@@ -52,6 +53,8 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
   const offers = view?.offers.filter(valid) ?? [];
   const opinions = view?.opinions.filter(valid) ?? [];
   const held = !!opinions.length;
+  const canSuspend = useRef(false);
+  canSuspend.current = held && !active && (!busy || busy === 'inspect' || suspended);
   const locked = Boolean(active || busy === 'ask' || busy === 'arm' || held);
   useLayoutEffect(() => {
     onPrivateAnswers?.(held);
@@ -68,6 +71,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
   function stop(close = false) {
     ++generation.current;
     pending.current = false;
+    setSuspended(false);
     setBusy(undefined); setView(undefined); setEnded(!close);
     setDrafting(undefined); setClosing(false);
     setRole(undefined); setCount(undefined);
@@ -76,7 +80,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
   }
 
   async function send(action: FollowupAction) {
-    if (pending.current || document.hidden) return;
+    if (pending.current || document.hidden || (suspended && action.action !== 'inspect')) return;
     pending.current = true;
     const token = ++generation.current;
     setBusy(action.action); setEnded(false);
@@ -86,7 +90,8 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
       if (!current || current.viewId !== viewId || current.workspaceId !== workspaceId || current.projectId !== projectId ||
         current.memberId !== memberId || current.managerId !== settings.agentId || current.managerRevision !== settings.revision ||
         current.assignmentId !== settings.deputy?.id || current.assignmentRevision !== settings.assignmentRevision) throw Error();
-      setView(current);
+      if (suspended && current.window) throw Error();
+      setView(current); setSuspended(false);
       onBudget(current.attempts);
       last.current = Date.now();
       if (!current.window) { setRole(undefined); setCount(undefined); }
@@ -96,7 +101,16 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
 
   useLayoutEffect(() => {
     if (!open) return;
-    const leave = () => stop();
+    const leave = () => {
+      if (!canSuspend.current) { stop(); return; }
+      const token = ++generation.current;
+      pending.current = true;
+      setBusy('suspend'); setSuspended(true); setClosing(false);
+      setRole(undefined); setCount(undefined);
+      void window.studio.deviceManagerFollowup({ ...scope, action: 'suspend' }).then(() => {
+        if (token === generation.current) { pending.current = false; setBusy(undefined); }
+      }).catch(() => { if (token === generation.current) stop(); });
+    };
     const hidden = () => { if (document.hidden) leave(); };
     window.addEventListener('blur', leave);
     document.addEventListener('visibilitychange', hidden);
@@ -121,7 +135,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
     if (!open && !pending.current) { setOpen(true); void send({ action: 'inspect' }); }
   }, [onFocusHandoffs, open]);
   useEffect(() => {
-    if (!view) return;
+    if (!view || suspended) return;
     const remaining = active ? active.expiresAt - Date.now() : 60_000;
     const timer = setTimeout(() => {
       if (held && !pending.current && !drafting) void send({ action: 'inspect' });
@@ -130,7 +144,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
       else if (!pending.current) { setView(undefined); setRole(undefined); setCount(undefined); }
     }, Math.max(0, remaining));
     return () => clearTimeout(timer);
-  }, [view, held, drafting]);
+  }, [view, held, drafting, suspended]);
   const left = view ? view.limit - view.attempts : 0;
   const auto = view ? Math.min(left, automaticDailyLimit - view.automaticAttempts) : 0;
   const expiring = !!settings.deputy && settings.deputy.expiresAt < Date.now() + followupMinutes * 60_000;
@@ -157,41 +171,49 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
       </div>}
       {ended && <p role="status">{t('ended')}</p>}
       {busy && <p role="status">{t(busy === 'ask' ? 'running' : 'pending')}</p>}
-      {(active || busy) && <div>
+      {suspended && !busy && <button className="secondary-button small" type="button"
+        onClick={() => void send({ action: 'inspect' })}>{task('resume')}</button>}
+      {!suspended && (active || busy) && <div>
         {active && <strong>{t(active.role)} · {active.remaining} {t('remaining')} {time(active.expiresAt)}</strong>}
         {active && held && !busy ? <button className="secondary-button small" type="button"
           onClick={() => void send({ action: 'inspect' })}>{task('stop')}</button>
           : <button className="secondary-button small" type="button" onClick={() => stop()}>{t('stop')}</button>}
       </div>}
       {view && <>
-        <p>{t('scope')}</p>
-        <p>{t('quota')} · {view.attempts}/{view.limit} {t('all')} · {t('auto')} {view.automaticAttempts}/{automaticDailyLimit}</p>
+        {!suspended && <>
+          <p>{t('scope')}</p>
+          <p>{t('quota')} · {view.attempts}/{view.limit} {t('all')} · {t('auto')} {view.automaticAttempts}/{automaticDailyLimit}</p>
+        </>}
         {!view.profiles.length ? <p>{t('configure')}</p> : <>
-          {view.profiles.map(profile => <div key={profile.role}>
-            <strong>{t(profile.role)} · <bdi>{profile.name}</bdi> · Codex{profile.model && ' · ' + profile.model}</strong>
-            {profile.criteria.map(line => <small key={line} dir="auto">{line}</small>)}
-          </div>)}
-          <p>{t('warning')}</p>
-          {!offers.length && !opinions.length && !active && <p>{t('empty')} {t('route')}</p>}
-          {held && <p>{task('hold')}</p>}
-          {opinions.map(item => <article key={item.runId}>
-            {source(item)}
-            <p>{t(item.role)} · <bdi>{view.profiles.find(p => p.role === item.role)?.name}</bdi>
-              {item.automatic && ' · ' + t('automatic')} · {time(item.finishedAt)} · {displayTokens(includeTokens(undefined, item.tokens), 1, language)}</p>
-            <p lang="de">{item.observation}</p><strong lang="de">{item.question}</strong>
-            <small>{task('until')} {time(Date.parse(item.occurredAt) + followupMinutes * 60_000)}</small>
+          {!suspended && <>
+            {view.profiles.map(profile => <div key={profile.role}>
+              <strong>{t(profile.role)} · <bdi>{profile.name}</bdi> · Codex{profile.model && ' · ' + profile.model}</strong>
+              {profile.criteria.map(line => <small key={line} dir="auto">{line}</small>)}
+            </div>)}
+            <p>{t('warning')}</p>
+            {!offers.length && !opinions.length && !active && <p>{t('empty')} {t('route')}</p>}
+            {held && <p>{task('hold')}</p>}
+          </>}
+          {opinions.map(item => <article key={item.runId} hidden={suspended}>
+            {!suspended && <>
+              {source(item)}
+              <p>{t(item.role)} · <bdi>{view.profiles.find(p => p.role === item.role)?.name}</bdi>
+                {item.automatic && ' · ' + t('automatic')} · {time(item.finishedAt)} · {displayTokens(includeTokens(undefined, item.tokens), 1, language)}</p>
+              <p lang="de">{item.observation}</p><strong lang="de">{item.question}</strong>
+              <small>{task('until')} {time(Date.parse(item.occurredAt) + followupMinutes * 60_000)}</small>
+            </>}
             {!active && <ManagerReviewTask scope={scope} answer={item} board={board} members={members} onOpenCard={onOpenCard}
-              editing={drafting === item.runId} choose={setDrafting} blocked={!!busy || (!!drafting && drafting !== item.runId)} />}
+              suspended={suspended} editing={drafting === item.runId} choose={setDrafting} blocked={!!busy || (!!drafting && drafting !== item.runId)} />}
           </article>)}
-          {!drafting && offers.map(item => <article key={item.approval}>
+          {!suspended && !drafting && offers.map(item => <article key={item.approval}>
             {source(item)}
             <button type="button" className="secondary-button small" disabled={!!busy || left < 1}
               onClick={() => void send({ action: 'ask', approval: item.approval, confirmed: true })}>
               {t('ask')} <bdi>{view.profiles.find(p => p.role === item.role)?.name}</bdi> · {t('cost')}
             </button>
           </article>)}
-          {!active && auto > 0 && expiring && <p>{t('expiry')}</p>}
-          {!active && auto > 0 && !expiring && !drafting && view.approval && <details>
+          {!suspended && !active && auto > 0 && expiring && <p>{t('expiry')}</p>}
+          {!suspended && !active && auto > 0 && !expiring && !drafting && view.approval && <details>
             <summary>{t('rule')}</summary>
             <p>{t('terms')}</p>
             <div>
@@ -213,7 +235,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
           </details>}
         </>}
       </>}
-      {!active && !busy && !drafting && <button className="text-button" type="button" onClick={() => void send({ action: 'inspect' })}>
+      {!suspended && !active && !busy && !drafting && <button className="text-button" type="button" onClick={() => void send({ action: 'inspect' })}>
         {t('refresh')}</button>}
     </>}
   </section>;

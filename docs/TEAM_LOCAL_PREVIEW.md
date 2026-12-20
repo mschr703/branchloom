@@ -10,6 +10,8 @@ This preview runs one authenticated coordinator on the owner's laptop. Its defau
 
 On servers supporting personal accounts, the same person can own a team and join projects elsewhere. Change your name and picture in your profile and choose each team where you want them shown. Team settings let owners manage projects, invitations and access. Older servers use their existing team-specific sign-in.
 
+In **Profile and teams → Manage**, the project selection also applies to invitations, permissions and the reading copy. Check the project name and the short ID shown for duplicate names. If several projects are available and the current project cannot be confirmed for that membership, choose a project first. Choosing a project sends no invitation. Archived projects remain available for explicit viewing where allowed. To invite someone or save a reading copy, choose an active project.
+
 ## Protect a personal sign-in
 
 Open your profile and select **Password and sessions**. If the server offers **Two-step sign-in**, enter your current password, add the displayed key to your authenticator and verify a fresh six-digit code. Save the single-use recovery code outside the project. Enabling or removing the factor ends the other sessions.

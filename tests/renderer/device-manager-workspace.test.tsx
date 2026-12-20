@@ -73,6 +73,7 @@ async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported' | 'd
     host.remove(); vi.unstubAllGlobals();
   });
   const click = (sel: string) => act(async () => host.querySelector<HTMLButtonElement>(sel)!.click());
+  const openCard = vi.fn();
   if (viaAgents) {
     Object.assign(service, {
       projects: async () => [], agents: async () => [], pendingTeamJoin: async () => null,
@@ -87,10 +88,10 @@ async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported' | 'd
     await click('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Agenten"]');
     await act(async () => { await import('../../src/renderer/components/SharedAgentView'); });
   } else {
-    await act(async () => root.render(<TeamWorkspaceView {...scope} onSignedOut={vi.fn()} registerLeaveGuard={register}/>));
+    await act(async () => root.render(<TeamWorkspaceView {...scope} onSignedOut={vi.fn()} onOpenCard={openCard} registerLeaveGuard={register}/>));
     await click('[data-area=manager]');
   }
-  return { host, service, click, confirm, leave: () => guard?.() ?? true };
+  return { host, service, click, confirm, openCard, leave: () => guard?.() ?? true };
 }
 
 it.each(['restricted','server','unsupported'] as const)('leaves the existing manager available for %s', async mode => {
@@ -376,4 +377,155 @@ it('guards an in-flight default manager question and requests a stop only on con
   await click('[data-area=members]');
   expect(stop).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws', projectId: 'game', memberId: 'owner' });
   expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
+async function discussionQuestion() {
+  const view = await load('owner');
+  const { host, service, click } = view;
+  const snapshot = await service.teamCoordination();
+  const board = await service.teamBoard();
+  board.observedAt = '2026-03-01T10:06:00Z';
+  const cards = board.cards.map((row: { id: string }) => ({ ...row, coordination: { id: 'group', openQuestions: 1 },
+    memberRun: row.id === 'Inventar' ? { runId: 'provider', actorId: 'owner', actorName: 'Ada', state: 'running',
+      updatedAt: board.observedAt, stopRequestedAt: null } : null }));
+  service.teamBoard.mockResolvedValue({ ...board, cards });
+  service.teamCoordination.mockImplementation(async ({ cardId }: { cardId: string }) => structuredClone({ ...snapshot, cardId }));
+  const start = vi.fn(async () => ({ workspaceId: 'ws', projectId: 'game', memberId: 'owner', attempts: 1, limit: 5,
+    references: ['Inventar'], answer: 'Die Partnerkarte kennt die vereinbarte Menge.', proposals: [] }));
+  const read = vi.fn();
+  const post = vi.fn();
+  Object.assign(service, { startDeviceManager: start, readTeamRunCoordination: read, postTeamCoordination: post });
+  const settings = await service.deviceManagerSettings();
+  service.previewDeviceManager.mockImplementation(async (request: { question: string; agentQuestion: { includeText: boolean } }) => ({
+    ...settings, ...request, approval: 'verified', ...(request.agentQuestion.includeText ? { agentQuestionText: 'Offene Frage aus dem Lauf' } : {}),
+    focusSources: [{ cardId: 'Inventar', revision: 1 }, { cardId: 'Shop', revision: 1 }],
+    cards: [{ number: 1, title: 'Inventar', column: 'In Arbeit', linked: true, activity: 'Frage' },
+      { number: 2, title: 'Shop', column: 'In Arbeit', linked: true, activity: 'Geplant' }] }));
+  await click('[data-area=discussion]');
+  await click('.team-discussion-channels button[title=Shop]');
+  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.device-manager button')]
+    .find(item => item.textContent?.trim() === label)!;
+  const refresh = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const quiet = () => {
+    expect(read).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+    expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
+    expect(service.saveTeamCoordination).not.toHaveBeenCalled();
+  };
+  return { ...view, snapshot, cards, start, button, refresh, quiet };
+}
+
+it('opens the actual asking card from its peer, shows a targeted preview and offers only safe navigation', async () => {
+  const { host, service, click, openCard, button, start, quiet } = await discussionQuestion();
+  expect(host.querySelectorAll('.agent-question-clarify')).toHaveLength(1);
+  await click('.agent-question-clarify');
+  expect(service.teamCoordination).toHaveBeenLastCalledWith({
+    workspaceId: 'ws', projectId: 'game', cardId: 'Inventar', expectedMemberId: 'owner' });
+  expect(host.querySelector('.manager-agent-question')?.textContent).toContain('Inventar');
+  expect(host.querySelector('.manager-agent-question')?.textContent).toContain('Offene Frage aus dem Lauf');
+  expect(host.querySelector('.manager-agent-question')?.textContent).not.toContain('Welche Menge?');
+  expect(host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')?.value).not.toContain('Offene Frage aus dem Lauf');
+  const include = host.querySelector<HTMLInputElement>('.agent-question-controls input')!;
+  expect(include.checked).toBe(false);
+  expect(service.previewDeviceManager).not.toHaveBeenCalled();
+  await act(async () => button('Vorschau ansehen').click());
+  const first = service.previewDeviceManager.mock.calls[0]![0];
+  expect(first).toMatchObject({ focus: { cardId: 'Inventar', revision: 1 }, agentQuestion: {
+    topic: 'coordination', includeText: false, ref: { cardId: 'Inventar', cardRevision: 1, runId: 'provider',
+      questionId: 'q2', groupId: 'group', revision: 1 } } });
+  expect(JSON.stringify(first)).not.toContain('Offene Frage aus dem Lauf');
+  expect(host.querySelector('.device-manager-preview')?.textContent).not.toContain('Offene Frage aus dem Lauf');
+  expect(start).not.toHaveBeenCalled();
+  await click('.device-manager-actions .text-button');
+  const select = host.querySelector<HTMLSelectElement>('.agent-question-controls select')!;
+  await act(async () => {
+    select.value = 'disclosure';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('.agent-question-controls input');
+  await act(async () => button('Vorschau ansehen').click());
+  expect(host.querySelector('.device-manager-preview')?.textContent).toContain('Offene Frage aus dem Lauf');
+  expect(host.querySelector('.device-manager-preview')?.textContent).toContain('Kein eindeutiges separates Fachprofil');
+  expect(start).not.toHaveBeenCalled();
+  await act(async () => button('An Codex senden').click());
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ confirmed: true, approval: 'verified',
+    focus: first.focus, agentQuestion: { ...first.agentQuestion, topic: 'disclosure', includeText: true } }));
+  expect(host.querySelector('.device-manager-answer')?.textContent).toContain('Partnerkarte');
+  expect(host.querySelector('.manager-plan-action, .team-run-write, .team-manager-coordination')).toBeNull();
+  expect(host.querySelector('.manager-in-chat')?.textContent).not.toContain('Antwort im Teamchat vorbereiten');
+  await click('.manager-agent-question button');
+  expect(openCard).toHaveBeenCalledWith('Shop');
+  quiet();
+});
+
+it('returns from a private consultation to the exact original question and keeps the ordinary channel draft', async () => {
+  const { host, click, quiet } = await discussionQuestion();
+  const field = host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Separater Teamtext');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.agent-question-clarify');
+  expect(host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')?.value).not.toContain('Separater Teamtext');
+  await click('.manager-in-chat nav button');
+  expect(host.querySelector<HTMLDetailsElement>('.team-discussion-coordination')?.open).toBe(true);
+  expect(document.activeElement?.textContent).toContain('Offene Frage aus dem Lauf');
+  expect(host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value).toBe('Separater Teamtext');
+  quiet();
+});
+
+it.each(['waiting', 'missed', 'fetched', 'unknown', 'ended', 'missing', 'changed', 'mute', 'stale', 'replacement'] as const)(
+  'reports only verified coordination state and closes the old advisory preview on %s', async mode => {
+    const { host, service, click, snapshot, button, refresh, quiet, start, cards } = await discussionQuestion();
+    await click('.agent-question-clarify');
+    await act(async () => button('Vorschau ansehen').click());
+    expect(host.querySelector('.device-manager-preview')).toBeTruthy();
+    const question = snapshot.group.messages[2]!;
+    if (mode === 'ended' || mode === 'missed') question.askingRunEnded = true;
+    if (mode === 'missing') snapshot.group.messages.pop();
+    if (mode === 'changed') question.text = 'Neue Frage';
+    if (mode === 'mute') service.listTeamTopicMutes.mockResolvedValue(['Inventar']);
+    if (mode === 'stale') snapshot.group.stale = true;
+    if (mode === 'replacement') cards[1]!.memberRun!.runId = 'new-run';
+    if (['waiting', 'missed', 'fetched', 'unknown'].includes(mode)) snapshot.group.messages.push({
+      id: 'a2', cardId: 'Shop', runId: 'peer', kind: 'answer', text: 'Vier', replyTo: 'q2',
+      ...(mode === 'unknown' ? {} : { fetchedAt: mode === 'fetched' ? '2026-03-01T10:06:00Z' : null }),
+      createdAt: '2026-03-01T10:05:00Z' });
+    await refresh();
+    expect(host.querySelector('.device-manager')).toBeNull();
+    const text = host.querySelector('.manager-in-chat')!.textContent;
+    if (mode === 'ended') expect(text).toContain('fragende Lauf ist beendet');
+    else if (mode === 'waiting') expect(text).toContain('noch nicht belegt');
+    else if (mode === 'missed') expect(text).toContain('Abruf der Antwort ist nicht belegt');
+    else if (mode === 'fetched') expect(text).toContain('Die Umsetzung bleibt zu prüfen');
+    else if (mode === 'unknown') expect(text).toContain('keinen Abrufstatus');
+    else if (mode === 'replacement') expect(text).toContain('nicht mehr als aktuell bestätigt');
+    else expect(text).not.toContain('Offene Frage aus dem Lauf');
+    expect(start).not.toHaveBeenCalled();
+    quiet();
+  });
+
+it('keeps the active public human reply draft isolated from both coordination shortcuts', async () => {
+  const { host, service, click, quiet } = await discussionQuestion();
+  const source = { id: 'public', projectId: 'game', topicCardId: 'Shop', authorId: 'mate', authorName: 'Jo',
+    mutationId: 'client', body: '@Manager Aufgabe prüfen?', createdAt: '2026-03-01T10:00:00Z', managerAnswerId: null };
+  const publish = vi.fn();
+  Object.assign(service, { teamDiscussionPage: async () => ({ messages: [source], supportsManagerQuestions: true }),
+    listTeamManagerQuestions: async () => ({ items: [{ source, topicTitle: 'Shop', sourceDigest: 'proof', answer: null }],
+      full: false, hasMore: false }), answerTeamManagerQuestion: publish });
+  await click('.team-discussion-refresh');
+  await click('.team-owner-question .team-manager-ask-link');
+  const input = host.querySelector<HTMLTextAreaElement>('.manager-question-answer textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Menschlicher Entwurf');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(host.querySelector('.team-discussion-coordination .agent-question-clarify')).toBeNull();
+  expect(host.querySelector('.team-discussion-coordination')?.textContent).not.toContain('Blockade privat');
+  await click('[data-area=manager]');
+  expect(host.querySelector('.manager-question-answer textarea')).toBe(input);
+  expect(input.value).toBe('Menschlicher Entwurf');
+  expect(publish).not.toHaveBeenCalled();
+  expect(service.previewDeviceManager).not.toHaveBeenCalled();
+  quiet();
 });

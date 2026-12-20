@@ -673,7 +673,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         onSaved={() => { void reload().catch(() => undefined); }} />}
       <button className="text-button" type="button" onClick={() => onTeam()}>{t('rights')}</button>
       {board && rights && ownMemberId && (rights.canCreateCard || (!offline && rights.canProposePlan && onOpenWhiteboard)) ?
-        <TeamCardCreateControl key={`${ownMemberId}:${rights.canCreateCard}`} workspaceId={workspaceId} projectId={projectId} board={board}
+        <TeamCardCreateControl expectedMemberId={ownMemberId} workspaceId={workspaceId} projectId={projectId} board={board}
           ref={create} language={language} offline={offline} onAvailabilityChange={setCreateReady}
           canCreate={rights.canCreateCard && !rights.archived} canPropose={rights.canProposePlan && !rights.archived}
           onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} /> : null}
@@ -827,7 +827,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       {rights.canAcceptPlan && rights.canManageTask && canApplyPlanning && ownMemberId && !offline &&
         <TeamRunOrderEditor workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
           card={selected} board={board} onReload={reload} />}
-      {rights.canAcceptPlan && canApplyPlanning ? <TeamCardTitleControl onEditing={setTitleEditing} key={`title:${ownMemberId}:${selected.id}`}
+      {rights.canAcceptPlan && canApplyPlanning && ownMemberId ? <TeamCardTitleControl expectedMemberId={ownMemberId}
+        onEditing={setTitleEditing} key={`title:${ownMemberId}:${selected.id}`}
         workspaceId={workspaceId} projectId={projectId} card={selected} offline={offline} onReload={reload}
         onSaved={() => setNotice(t('savedTitle'))} /> : null}
       <TeamCardPlanLinks workspaceId={workspaceId} projectId={projectId} cardId={selected.id} offline={offline}

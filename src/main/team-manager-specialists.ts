@@ -56,7 +56,8 @@ export function specialistStep(card: Card, group?: TeamManagerGroupStatus): Team
 /** Choose one current source per discipline. A named card outranks a blocker, then keep board order. */
 export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview,
   roster: TeamProjectMember[], cards: DeviceManagerCard[], question: string, manager: AgentPreset,
-  agents: AgentPreset[], truncated: boolean, topicId?: string, preferences: import('../shared/review-skills').ReviewerPreference = {}): Profile[] {
+  agents: AgentPreset[], truncated: boolean, topicId?: string, preferences: import('../shared/review-skills').ReviewerPreference = {},
+  selectedTopic?: 'coordination' | TeamSpecialistRole): Profile[] {
   const available = agents.filter(isVisualReviewer);
   const groups = new Map(overview.groups.flatMap(group => group.cardIds.map(id => [id, group] as const)));
   const normalized = normalize(question);
@@ -74,11 +75,12 @@ export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: Tea
   }).sort((a, b) => b.rank - a.rank);
   const named = candidates.filter(item => item.named);
   return roles.flatMap(role => {
+    if (selectedTopic && selectedTopic !== role) return [];
     const matches = (text: string) => signals[role].test(text.normalize('NFKC'));
     const interested = requested.includes(role);
     const eligible = candidates.filter(({ card, row, named }) =>
       matches(row.title) || card.labels?.some(matches) || (interested && named));
-    const item = eligible[0];
+    const item = selectedTopic ? named.find(candidate => candidate.card.id === topicId) : eligible[0];
     if (!item) return [];
     const { card, row, blocker } = item;
     const focus = reviewFocus(role, normalized);
@@ -91,10 +93,11 @@ export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: Tea
     const preferred = preferences[role];
     const agent = (preferred === undefined ? eligibleProfiles.length === 1 ? eligibleProfiles[0] : undefined
       : eligibleProfiles.find(candidate => candidate.id === preferred)) ?? manager;
+    if (selectedTopic && agent.id === manager.id) return [];
     let automaticReason: TeamSpecialistReason | undefined;
     // Automatic routing never guesses a source, silently substitutes the manager or interprets a suggestion as consent.
     const review = requestReview.test(normalized);
-    if (!truncated && agent.id !== manager.id && (!progressQuestion.test(normalized) || review) &&
+    if (!selectedTopic && !truncated && agent.id !== manager.id && (!progressQuestion.test(normalized) || review) &&
       (interested || (!requested.length && review))) {
       if (item.named && named.length === 1) {
         if (!topicId) automaticReason = 'named';

@@ -5,6 +5,7 @@ import { PLAN_LIMITS, type WorkflowPlan, type WorkflowPlanTask } from '../../sha
 import type { LanguagePreference } from '../language';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
+import { draftLabels } from './workflow-draft-language';
 import { linkLabels } from './workflow-link-language';
 import './workflow-card-link.css';
 
@@ -48,7 +49,10 @@ export function WorkflowCardLink<C extends Choice>(props: Props<C>) {
     && c.revision === card.revision && c.columnId === card.columnId && c.title === card.title);
   const stale = changed(first) || changed(next);
   const disabled = !first || !next || first.id === next.id || saving || stale || props.locked;
-  const canPlan = !!columns.length && !!first && !!next && props.canPlan(first) && props.canPlan(next);
+  // Assignment may change without a new card revision. Preserve the selected
+  // revision for confirmation but check binding availability on the latest board.
+  const bound = [first, next].some(value => value && cards.some(card => card.id === value.id && !props.canPlan(card)));
+  const canPlan = !!columns.length && !!first && !!next && !bound;
   useLayoutEffect(() => registerLeaveGuard?.(() => !pending.current), [registerLeaveGuard]);
   function choose(a: C | null, b: C | null) {
     if (pending.current) return;
@@ -109,6 +113,7 @@ export function WorkflowCardLink<C extends Choice>(props: Props<C>) {
         aria-label={t('swap')} onClick={() => choose(next, first)}><ArrowRightLeft size={17} /></button>
       {picker('next', next, first)}
     </div>
+    {!message && bound && <p role="status">{draftLabels(language)('boundHint')}</p>}
     {message && <div role="alert">{message} {stale && <button type="button" className="text-button"
       onClick={() => choose(null, null)}>{w('refresh')}</button>}</div>}
     <div className="wf-plan-tools">

@@ -4,6 +4,7 @@ import type { AgentPreset } from '../../shared/types';
 import { workflowPlanAgentReady, workflowPlanLevels, type WorkflowPlanTask } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
 import { AgentIdentity, AgentRoleMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
+import { draftLabels } from './workflow-draft-language';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
 import './workflow-plan.css';
@@ -17,7 +18,11 @@ export interface WorkflowPlanGraphProps {
   status?: (task: WorkflowPlanTask) => string;
   activeStep?: (task: WorkflowPlanTask) => number | undefined;
   card?: (task: WorkflowPlanTask) => { id: string; title: string } | undefined;
-  connect?: { can: (from: string, to: string) => boolean; add: (from: string, to: string) => void };
+  connect?: {
+    can: (from: string, to: string) => boolean; add: (from: string, to: string) => void;
+    edit: (from: string, to: string, insert: boolean) => void;
+    full: boolean; linked: boolean; reset: number;
+  };
   agents?: AgentPreset[];
 }
 
@@ -27,7 +32,12 @@ export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSele
   const vertical = height + 48;
   const t = workflowPlanLabels(language);
   const w = workflowLabels(language);
+  const d = draftLabels(language);
   const marker = useId();
+  const [picked, pick] = useState('');
+  const connections = connect ? tasks.flatMap(to => to.after.flatMap(from =>
+    to.id === selectedId || from === selectedId ? [{ from: tasks.find(item => item.id === from)!, to, key: JSON.stringify([from, to.id]) }] : [])) : [];
+  const edge = connections.find(item => item.key === picked) ?? connections[0];
   const viewport = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(196);
   const horizontal = width + 16;
@@ -40,13 +50,14 @@ export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSele
     const view = viewport.current;
     if (!view || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      if (view.clientWidth) setWidth(Math.max(144, Math.min(196, Math.floor((view.clientWidth - 80) / 2))));
+      // Two nodes need one 16px gap and a 20px channel on either side for long links.
+      if (view.clientWidth) setWidth(Math.max(144, Math.min(196, Math.floor((view.clientWidth - 56) / 2))));
     });
     observer.observe(view);
     return () => observer.disconnect();
   }, []);
   const levels = workflowPlanLevels(tasks);
-  const extent = Math.max(1, ...levels.map(level => level.length)) * horizontal + 48;
+  const extent = Math.max(1, ...levels.map(level => level.length)) * horizontal + 24;
   const positions = new Map(levels.flatMap((level, depth) => level.map((task, i) => [task.id, {
     x: extent / 2 + (i - (level.length - 1) / 2) * horizontal,
     y: 12 + depth * vertical,
@@ -61,8 +72,21 @@ export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSele
     cancel();
     if (connect?.can(from, to)) connect.add(from, to);
   }
+  useLayoutEffect(() => {
+    cancel();
+  }, [connect?.reset]);
   const taskTitle = (item: WorkflowPlanTask) => card?.(item)?.title || item.title.trim()
     || t('title') + ' ' + (tasks.indexOf(item) + 1);
+  const edgeTitle = (item: WorkflowPlanTask) => {
+    const title = taskTitle(item);
+    const bound = card?.(item);
+    const repeated = tasks.some(other => other !== item && taskTitle(other) === title);
+    return repeated ? (bound ? '#' + bound.id.slice(0, 6) : t('title') + ' ' + (tasks.indexOf(item) + 1)) + ' · ' + title : title;
+  };
+  const afterLabel = (task: WorkflowPlanTask, omit?: string) => {
+    const ids = task.after.filter(id => id !== omit);
+    return [edgeTitle(task), ...(ids.length ? [t('after'), ...ids.map(id => edgeTitle(tasks.find(item => item.id === id)!))] : [t('independent')])].join(' · ');
+  };
   useLayoutEffect(() => {
     if (!armed && !end) return;
     const escape = (event: KeyboardEvent) => {
@@ -97,8 +121,18 @@ export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSele
           const path = end.y - start.y > vertical
             ? `M${start.x} ${bottom} v16 H${side} V${end.y - 16} H${end.x} V${end.y - 2}`
             : `M${start.x} ${bottom} C${start.x} ${bottom + 28} ${end.x} ${end.y - 28} ${end.x} ${end.y - 2}`;
-          return <path key={JSON.stringify([parent, task.id])} d={path} fill="none" strokeWidth={1.75}
-            data-selected={task.id === selectedId || parent === selectedId} markerEnd={`url(#${marker})`} />;
+          const key = JSON.stringify([parent, task.id]);
+          return <Fragment key={key}>
+            <path d={path} fill="none" strokeWidth={1.75} data-picked={edge?.key === key}
+              data-selected={task.id === selectedId || parent === selectedId} markerEnd={`url(#${marker})`} />
+            {connect && !linking && <path d={path} className="wf-draft-wire" fill="none" stroke="transparent" strokeWidth={12}
+              onClick={event => {
+                if (viewport.current?.closest('fieldset:disabled')) return;
+                event.stopPropagation();
+                pick(key);
+                onSelect(task.id);
+              }} />}
+          </Fragment>;
         }))}
         {source && end && <path className="wf-plan-wire" d={'M' + source.x + ' ' + (source.y + height) +
           ' L' + end.x + ' ' + end.y} fill="none" strokeWidth="2" markerEnd={'url(#' + marker + ')'} />}
@@ -171,5 +205,22 @@ export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSele
     </div>
   </div>
   {linking && <div className="wf-plan-tools" role="status"><small>{t('linkTarget')}</small>
-    <button className="text-button" type="button" onClick={cancel}>{w('cancel')}</button></div>}</>;
+    <button className="text-button" type="button" onClick={cancel}>{w('cancel')}</button></div>}
+  {connect && edge && !linking && <div className="wf-draft-links">
+    <label>{d('connections')}
+      <select value={edge.key} title={edgeTitle(edge.from) + ' → ' + edgeTitle(edge.to)} onChange={event => pick(event.target.value)}>
+        {connections.map(item => <option key={item.key} value={item.key}>
+          {edgeTitle(item.from)} → {edgeTitle(item.to)}
+        </option>)}
+      </select>
+    </label>
+    <p aria-live="polite"><bdi>{afterLabel(edge.to)}</bdi></p>
+    <div className="wf-plan-tools">
+      <button type="button" className="text-button" disabled={connect.full}
+        onClick={() => connect.edit(edge.from.id, edge.to.id, true)}>{d('insert')}</button>
+      <button type="button" className="text-button"
+        onClick={() => connect.edit(edge.from.id, edge.to.id, false)}>{d('disconnect')}</button>
+    </div>
+    <small>{d('remaining')} · <bdi>{afterLabel(edge.to, edge.from.id)}</bdi>{connect.linked && ' · ' + d('unchanged')}</small>
+  </div>}</>;
 }

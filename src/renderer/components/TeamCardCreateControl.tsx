@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react';
 import { Plus } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { PendingTeamCardCreate } from '../../main/team-card-create-outbox';
@@ -19,18 +19,18 @@ const columnUnavailable = {
 };
 
 type TeamCardCreateProps = {
-  workspaceId: string; projectId: string; board: CollaborativeTeamBoard; canCreate: boolean; canPropose: boolean;
+  workspaceId: string; projectId: string; expectedMemberId: string; board: CollaborativeTeamBoard; canCreate: boolean; canPropose: boolean;
   onOpenWhiteboard: () => void; onCreated: (cardId: string) => Promise<void>; offline?: boolean;
   ref?: Ref<TeamCardCreateHandle>; onAvailabilityChange?: (ready: boolean) => void; language?: LanguagePreference;
 };
 
 /** Never carry a draft or an in-flight recovery into another project or permission scope. */
 export function TeamCardCreateControl(props: TeamCardCreateProps) {
-  return <CardCreation key={JSON.stringify([props.workspaceId, props.projectId, props.canCreate])} {...props} />;
+  return <CardCreation key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId, props.canCreate])} {...props} />;
 }
 
 /** Direct acceptance is reserved for owner/admin; editors use the Whiteboard proposal route. */
-function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, onOpenWhiteboard, onCreated,
+function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCreate, canPropose, onOpenWhiteboard, onCreated,
   ref, onAvailabilityChange, language, offline = false }: TeamCardCreateProps) {
   const uiLanguage = useUiLanguage();
   const t = boardLabels(language ?? uiLanguage);
@@ -38,6 +38,8 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
   const headerButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const sending = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [columnId, setColumnId] = useState('');
@@ -77,18 +79,27 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
     }
   }, [open, pending, busy]);
 
+  const denied = t('denied');
+  const readPending = useCallback(async () => {
+    const item = await window.studio.pendingTeamCardCreate({ workspaceId, projectId, expectedMemberId });
+    if (item && (item.workspaceId !== workspaceId || item.projectId !== projectId || item.memberId !== expectedMemberId))
+      throw new Error(denied);
+    return item;
+  }, [workspaceId, projectId, expectedMemberId, denied]);
+
   useEffect(() => {
     let active = true;
     if (!canCreate || !loading || offline) return;
-    void window.studio.pendingTeamCardCreate({ workspaceId, projectId })
+    void readPending()
       .then((item) => { if (active) { setPending(item); setLoading(false); } })
       .catch((reason: unknown) => { if (active) { setError(messageOf(reason)); setLoading(false); } });
     return () => { active = false; };
-  }, [workspaceId, projectId, canCreate, loading, offline]);
+  }, [readPending, canCreate, loading, offline]);
 
   const finish = async (command: PendingTeamCardCreate, cardId: string) => {
     await onCreated(cardId);
-    await window.studio.acknowledgeTeamCardCreate({ workspaceId, projectId,
+    if (!mounted.current) return;
+    await window.studio.acknowledgeTeamCardCreate({ workspaceId, projectId, expectedMemberId,
       mutationId: command.mutationId, cardId });
     setPending(null); setOpen(false); setTitle(''); setColumnId('');
   };
@@ -97,16 +108,18 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
     sending.current = true;
     setBusy(true); setError('');
     try {
-      const fields = { workspaceId, projectId, columnId: command.columnId, title: command.title, mutationId: command.mutationId };
+      const fields = { workspaceId, projectId, expectedMemberId, columnId: command.columnId, title: command.title, mutationId: command.mutationId };
       const cardId = command.cardId ?? (command.before
-        ? (await window.studio.insertTeamCardBefore({ ...fields, ...command.before, expectedMemberId: command.memberId, confirmed: true })).prerequisiteCardId
+        ? (await window.studio.insertTeamCardBefore({ ...fields, ...command.before, confirmed: true })).prerequisiteCardId
         : (await window.studio.createTeamCard(fields)).cardId);
+      if (!mounted.current) return;
       const confirmed = { ...command, cardId };
       setPending(confirmed);
       await finish(confirmed, cardId);
     } catch (reason) {
+      if (!mounted.current) return;
       try {
-        const saved = await window.studio.pendingTeamCardCreate({ workspaceId, projectId });
+        const saved = await readPending();
         if (!saved) {
           if (command.before) { setPending(null); setOrderRejected(true); setOpen(false); return; }
           setPending(null); setOpen(true); setTitle(command.title); setColumnId(command.columnId);
@@ -123,7 +136,7 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
     const trimmedTitle = title.trim();
     if (!open || !ready || !trimmedTitle || !selectedColumnId || sending.current) return;
     opener.current = null;
-    const command: PendingTeamCardCreate = { workspaceId, projectId, memberId: '',
+    const command: PendingTeamCardCreate = { workspaceId, projectId, memberId: expectedMemberId,
       columnId: selectedColumnId, title: trimmedTitle, mutationId: crypto.randomUUID(), cardId: null };
     setPending(command);
     await resume(command);

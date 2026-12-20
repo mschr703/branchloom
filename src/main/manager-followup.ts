@@ -39,7 +39,7 @@ type Window = NonNullable<FollowupView['window']> & {
 };
 type Session = {
   scope: FollowupScope; control: AbortController; visible: () => boolean; busy: boolean;
-  identity?: string; approval?: string; until: number; window?: Window;
+  identity?: string; approval?: string; until: number; window?: Window; suspended?: boolean;
   pending: Map<string, string>; opinions: Array<{ opinion: FollowupOpinion; seal: string }>;
   task?: { approval: string; until: number; command: ReviewTaskCreate };
   issued?: { mutationId: string; runId: string; digest: string };
@@ -109,7 +109,7 @@ function requestValid(input: FollowupRequest) {
   const uuid = (value: string) => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
   if (!uuid(input.viewId)) return false;
   switch (input.action) {
-    case 'inspect': case 'stop': return exact();
+    case 'inspect': case 'stop': case 'suspend': return exact();
     case 'ask': return exact('approval', 'confirmed') && input.confirmed === true && uuid(input.approval);
     case 'arm': return exact('approval', 'confirmed', 'role', 'minutes', 'attempts') && input.confirmed === true &&
       uuid(input.approval) && (input.role === 'design' || input.role === 'disclosure') &&
@@ -131,6 +131,18 @@ export class ManagerFollowups {
     this.session = undefined;
     clearTimeout(current.window?.timer);
     current.control.abort(errors.cancelled);
+  }
+
+  /** Losing focus revokes all approvals. Only a fresh inspection in the same
+   * view can recover a verified opinion and its last receipt lookup. */
+  suspend(scope?: FollowupScope) {
+    const previous = this.session;
+    if (!previous || (scope && digest(scope) !== digest(previous.scope))) return;
+    this.stop();
+    if (previous.window || !previous.opinions.length || !previous.identity) return;
+    this.session = { scope: previous.scope, visible: previous.visible, identity: previous.identity,
+      control: new AbortController(), busy: false, pending: new Map(), until: 0, suspended: true,
+      opinions: previous.opinions, issued: previous.issued };
   }
 
   private assert(session: Session) {
@@ -159,7 +171,8 @@ export class ManagerFollowups {
     if (!extra.length || !validManagerId(viewId) ||
       Object.keys(input).some(k => !['action', 'workspaceId', 'projectId', 'memberId', 'viewId', ...extra].includes(k)))
       throw Error(errors.input);
-    if (!session || session.window || session.busy || digest(session.scope) !== digest({ workspaceId, projectId, memberId, viewId }))
+    if (session?.suspended && input.action === 'create') throw Error(reviewTaskNotSent);
+    if (!session || session.suspended || session.window || session.busy || digest(session.scope) !== digest({ workspaceId, projectId, memberId, viewId }))
       throw Error(errors.changed);
     session.busy = true;
     let dispatched = false;
@@ -224,6 +237,7 @@ export class ManagerFollowups {
     const { workspaceId, projectId, memberId, viewId } = input;
     const scope = { workspaceId, projectId, memberId, viewId };
     if (input.action === 'stop') { this.stop(scope); return null; }
+    if (input.action === 'suspend') { this.suspend(scope); return null; }
     if (!visible()) { this.stop(scope); throw Error(errors.denied); }
     if (this.session?.busy) throw Error(errors.busy);
     if (input.action === 'inspect' && (!this.session || digest(this.session.scope) !== digest(scope))) {
@@ -231,7 +245,7 @@ export class ManagerFollowups {
       this.session = { scope, visible, control: new AbortController(), busy: false, pending: new Map(), opinions: [], until: 0 };
     }
     const session = this.session;
-    if (!session || digest(scope) !== digest(session.scope)) throw Error(errors.changed);
+    if (!session || digest(scope) !== digest(session.scope) || (session.suspended && input.action !== 'inspect')) throw Error(errors.changed);
     session.busy = true;
     try {
       const automatic = input.action === 'poll';
@@ -246,6 +260,7 @@ export class ManagerFollowups {
           Date.now() - session.window.last > 35_000 || Date.now() < session.window.last) stale();
       } else if (session.window || (input.action !== 'inspect' && Date.now() >= session.until)) stale();
       let snapshot = await this.read(session);
+      session.suspended = false;
       const { facts, observed } = snapshot;
       const cursor = facts.events.at(-1)?.sequence ?? 0;
       const remaining = Math.min(automaticDailyLimit - facts.automaticAttempts, facts.settings.limit - facts.settings.attempts);

@@ -173,3 +173,38 @@ it('keeps a visible private answer across approval timeout and asks before closi
   expect(ui.host.textContent).not.toContain(ui.question);
   expect(ui.onPrivateAnswers).toHaveBeenLastCalledWith(false);
 });
+
+it.each(['preview', 'uncertain', 'revoked'] as const)(
+  'conceals a suspended task and never reuses a write approval or a specialist call (%s)', async mode => {
+    const ui = await open('de', mode === 'uncertain' ? 'disconnect' : 'normal');
+    await ui.prepare();
+    if (mode === 'uncertain') await ui.click('confirm');
+    await act(async () => { window.dispatchEvent(new Event('blur')); });
+    expect(ui.host.textContent).not.toContain('Private observation');
+    expect(ui.host.textContent).not.toContain(ui.question);
+    expect(ui.host.textContent).not.toContain('Bei Tab den Fokus prüfen');
+    expect(ui.host.querySelector('textarea')).toBeNull();
+    expect(ui.button('confirm')).toBeUndefined();
+    expect(ui.onPrivateAnswers).toHaveBeenLastCalledWith(true);
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(ui.inspect.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect', 'suspend']);
+    if (mode === 'revoked') ui.inspect.mockRejectedValueOnce(Error('Access denied'));
+    await ui.click('resume');
+    expect(ui.button('confirm')).toBeUndefined();
+    if (mode === 'revoked') {
+      expect(ui.host.textContent).not.toContain(ui.question);
+      expect(ui.host.querySelector('textarea')).toBeNull();
+      expect(ui.onPrivateAnswers).toHaveBeenLastCalledWith(false);
+    } else if (mode === 'uncertain') {
+      await ui.click('lookup');
+      expect(ui.task.mock.calls.map(([cmd]) => cmd.action)).toEqual(['prepare', 'create', 'status']);
+      expect(ui.host.textContent).toContain(ui.t('created'));
+    } else {
+      expect(ui.host.querySelector('textarea')?.value).toBe('Bei Tab den Fokus prüfen');
+      expect(ui.host.querySelector('select')?.selectedOptions[0]?.textContent).toContain('Alice');
+      expect(ui.task.mock.calls.map(([cmd]) => cmd.action)).toEqual(['prepare']);
+      await ui.click('preview');
+      expect(ui.button('confirm')).toBeDefined();
+    }
+    expect(ui.inspect.mock.calls.every(([cmd]) => ['inspect', 'suspend', 'stop'].includes(cmd.action))).toBe(true);
+  });

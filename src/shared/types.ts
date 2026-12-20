@@ -86,7 +86,7 @@ export interface CommandTerminalEvent { terminalId: string; projectId: string; t
 export interface SessionSearchHit { sessionId: string; cardId: string; cardTitle: string; agentName: string; startedAt: string; snippet: string }
 export interface WorkflowStep { id: string; columnId: string; agentId: string | null; requireApproval: boolean; model?: string | null; effort?: ColumnEffort | null; useWorktree?: boolean; parallel?: boolean; qualityReview?: boolean }
 export interface WorkflowStepHaltpoint { id: string; afterStepIndex: number; stepId: string; state: 'requested' | 'reached'; requestedAt: string; reachedAt: string | null }
-export interface Workflow { plan?: import('./workflow-plan').WorkflowPlanMember; id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; createdAt: string; updatedAt: string }
+export interface Workflow { cardReview?: { stamp: string; cardId: string; revision: number; criteria: string[] }; plan?: import('./workflow-plan').WorkflowPlanMember; id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; createdAt: string; updatedAt: string }
 export interface ProjectQueue { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; pauseReason: string | null; completedCount: number; updatedAt: string | null; continueBlocked?: boolean; autoResumeIdle?: boolean; autoResumeAfterRestart?: boolean; autoTest?: boolean; autoQa?: boolean; autoIntegrateUnreviewed?: boolean; autoApproveRouteSteps?: boolean; runUntil?: string | null }
 export interface ProjectRunPauseActivity { kind: 'agent' | 'team-agent' | 'integration-test' | 'integration'; id: string; cardId: string; title: string; startedAt: string }
 export interface ProjectRunPause { projectId: string; state: 'active' | 'requested' | 'paused'; requestedAt: string | null; running: ProjectRunPauseActivity[] }
@@ -265,10 +265,10 @@ export interface StudioAPI {
   inspectTeamInviteCode(inviteCode: string): Promise<{ coordinatorUrl: string }>;
   joinTeam(input: { inviteCode: string; displayName: string } | { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   connectHostedOwner(input: { coordinatorUrl: string; credential: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
-  inviteHostedMember(input: { workspaceId: string; projectId?: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }>;
-  teamInvitations(workspaceId: string): Promise<import('../main/team-workspace').ActiveTeamInvitation[]>;
-  revokeTeamInvitation(input: { workspaceId: string; inviteId: string }): Promise<void>;
-  revokeHostedMember(input: { workspaceId: string; memberId: string }): Promise<void>;
+  inviteHostedMember(input: { workspaceId: string; projectId?: string; expectedMemberId?: string; role: 'admin' | 'editor' | 'developer' | 'viewer' }): Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }>;
+  teamInvitations(input: string | { workspaceId: string; expectedMemberId: string }): Promise<import('../main/team-workspace').ActiveTeamInvitation[]>;
+  revokeTeamInvitation(input: { workspaceId: string; expectedMemberId?: string; inviteId: string }): Promise<void>;
+  revokeHostedMember(input: { workspaceId: string; expectedMemberId?: string; memberId: string }): Promise<void>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
   teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; projects: Array<{ id: string; name: string; archived?: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
@@ -289,11 +289,11 @@ export interface StudioAPI {
     Promise<import('./team-member-review-route').TeamMemberReviewRoute>;
   saveTeamMemberReviewRoute(input: import('./team-member-review-route').SaveTeamMemberReviewRoute):
     Promise<import('./team-member-review-route').TeamMemberReviewRoute>;
-  createTeamCard(input: { workspaceId: string; projectId: string; columnId: string; title: string;
+  createTeamCard(input: { workspaceId: string; projectId: string; expectedMemberId: string; columnId: string; title: string;
     mutationId: string }): Promise<{ cardId: string; repeated: boolean }>;
-  pendingTeamCardCreate(input: { workspaceId: string; projectId: string }):
+  pendingTeamCardCreate(input: { workspaceId: string; projectId: string; expectedMemberId: string }):
     Promise<import('../main/team-card-create-outbox').PendingTeamCardCreate | null>;
-  acknowledgeTeamCardCreate(input: { workspaceId: string; projectId: string;
+  acknowledgeTeamCardCreate(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     mutationId: string; cardId: string }): Promise<void>;
   teamCalendarEvents(input: import('./team-calendar').TeamCalendarScope): Promise<import('./team-calendar').TeamCalendarSnapshot>;
   saveTeamCalendarEvent(input: import('./team-calendar').TeamCalendarScope &
@@ -354,7 +354,7 @@ export interface StudioAPI {
     actorId: string; runId: string; type: 'state' | 'output' | 'raw'; data: string }) => void): () => void;
   setTeamCardPriority(input: { workspaceId: string; projectId: string; expectedMemberId?: string; cardId: string; priority: CardPriority;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; revision: number; priority: CardPriority; repeated: boolean }>;
-  setTeamCardTitle(input: { workspaceId: string; projectId: string; cardId: string; title: string;
+  setTeamCardTitle(input: { workspaceId: string; projectId: string; expectedMemberId?: string; cardId: string; title: string;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; title: string; revision: number; repeated: boolean }>;
   setTeamCardPlanning(input: { workspaceId: string; projectId: string; expectedMemberId?: string; cardId: string;
     plannedDueDate?: string | null; expectedPlannedDueDate?: string | null;
@@ -702,7 +702,7 @@ export interface StudioAPI {
   createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
   updateDraftWorkflow(input: { id: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
   deleteDraftWorkflow(id: string): Promise<string>;
-  setWorkflowState(input: { id: string; state: 'running' | 'paused'; expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> }): Promise<Workflow>;
+  setWorkflowState(input: { id: string; state: 'running' | 'paused'; expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } }): Promise<Workflow>;
   setWorkflowStepHaltpoint(input: { id: string; afterStepIndex: number | null }): Promise<Workflow>;
   workflowRunEvidence(input: { projectId: string; workflowId: string }): Promise<import('./workflow-evidence').WorkflowRunEvidence>;
   queueStartPreview(input: { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string }): Promise<import('./queue-start-review').QueueStartReview>;

@@ -61,6 +61,21 @@ function checkCard(store: StudioStore, projectId: string, input: CardBinding) {
   return card.column_id;
 }
 
+/** One lookup for a board page or an entire apply. Never expose the local
+ * workflow's identity, instructions or state to another member. */
+export function workflowBoundCards(db: Database.Database, projectId: string, ids: readonly string[]): Set<string> {
+  if (!ids.length) return new Set();
+  const result = db.prepare(`WITH visible(id) AS (
+      SELECT id FROM cards WHERE project_id = @projectId AND archived_at IS NULL
+        AND id IN (SELECT value FROM json_each(@ids))
+    )
+    SELECT card_id FROM team_workflow_bindings WHERE card_id IN (SELECT id FROM visible)
+    UNION SELECT c.value FROM workflows w, json_each(w.card_ids_json) c
+      WHERE w.project_id = @projectId AND w.state NOT IN ('done','cancelled') AND c.value IN (SELECT id FROM visible)`)
+    .pluck().all({ projectId, ids: JSON.stringify(ids) }) as string[];
+  return new Set(result);
+}
+
 function apply(store: StudioStore, scope: PlanScope, plan: PlanDetail, command: Extract<Command, { action: 'apply' }>) {
   const { db } = store;
   const { projectId } = scope;
@@ -69,14 +84,12 @@ function apply(store: StudioStore, scope: PlanScope, plan: PlanDetail, command: 
   const safeColumn = db.prepare('SELECT 1 FROM columns WHERE project_id = ? AND id = ? AND auto_start = 0');
   if (!safeColumn.get(projectId, command.columnId) ||
     tasks.some(task => task.steps.some(step => !safeColumn.get(projectId, step.columnId)))) return changed();
-  const taken = db.prepare(`SELECT 1 FROM team_workflow_bindings WHERE card_id = ?
-    UNION ALL SELECT 1 FROM workflows w, json_each(w.card_ids_json) c
-    WHERE w.project_id = ? AND c.value = ? AND w.state NOT IN ('done','cancelled') LIMIT 1`);
+  const taken = workflowBoundCards(db, projectId, command.bindings.flatMap(item => item ? [item.cardId] : []));
   const cards = tasks.map((task, i) => {
     const binding = command.bindings[i];
     if (binding) {
       checkCard(store, projectId, binding);
-      if (taken.get(binding.cardId, projectId, binding.cardId)) return locked();
+      if (taken.has(binding.cardId)) return locked();
       return { cardId: binding.cardId, step: 0 };
     }
     const card = store.createCard({ projectId, columnId: command.columnId, title: task.title, description: task.description });

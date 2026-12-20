@@ -108,6 +108,25 @@
 }
 .wf-plan-graph .wf-plan-port:is(:hover, :focus-visible, [aria-pressed="true"]) { color: var(--focus, var(--accent)); }
 .wf-plan-graph .wf-plan-wire { stroke: var(--focus, var(--accent)); }
+.wf-plan-graph .wf-draft-wire { pointer-events: stroke; cursor: pointer; }
+.wf-plan-graph path[data-picked="true"] { stroke-width: 3; }
+.wf-plan-graph:has(.wf-draft-wire:hover) path[data-picked="true"] { stroke-width: 1.75; }
+.wf-plan-graph path[data-selected]:has(+ .wf-draft-wire:hover) { stroke-width: 3; stroke: var(--focus, var(--accent)); }
+.wf-draft-history { justify-content: flex-end; }
+.wf-draft-links { display: grid; min-width: 0; gap: 6px; }
+.wf-draft-links select { width: 100%; max-width: 100%; text-overflow: ellipsis; }
+.wf-plan-editor .wf-plan-overview:has(.wf-draft-links) { position: static; }
+.wf-draft-links bdi { overflow-wrap: anywhere; }
+.wf-plan-editor .wf-plan-graph { max-height: min(54vh, 500px); }
+.wf-plan-library .wf-plan-tools button { max-width: 100%; overflow-wrap: anywhere; min-height: 36px; white-space: normal; }
+.wf-plan-library .wf-plan-tools button > svg { flex: none; }
+@media (max-height: 760px) {
+  .wf-plan-editor .wf-plan-overview { position: static; }
+}
+@container (max-width: 740px) {
+  .wf-plan-editor .wf-plan-graph { max-height: min(54vh, 476px); }
+  .wf-plan-library .wf-plan-tools button { min-height: 44px; }
+}
 .wf-plan-graph .wf-plan-node[data-link="off"] { opacity: .58; }
 .wf-plan-graph .wf-plan-node[data-link="target"] { border-color: var(--focus, var(--accent)); cursor: crosshair; }
 .wf-plan-graph button:hover { border-color: var(--accent); }

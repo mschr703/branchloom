@@ -249,7 +249,7 @@ export class SessionRunner {
     else this.pendingGitCaptures.delete(key);
   }
 
-  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; previewApproval?: string; memory?: CardMemorySelection; memoryGit?: MemoryGitInspection; overrides?: { model: string | null; effort: ColumnEffort | null }; beforeRoundSpawn?: () => void }): Session {
+  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; previewApproval?: string; memory?: CardMemorySelection; memoryGit?: MemoryGitInspection; overrides?: { model: string | null; effort: ColumnEffort | null }; beforeRoundSpawn?: () => void; beforePlanSpawn?: (sessionId: string) => void }): Session {
     const card = this.store.card(input.cardId);
     if (!input.beforeRoundSpawn) assertNoWorkflowRound(this.store.db, card.projectId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
@@ -393,6 +393,7 @@ export class SessionRunner {
       };
       // Worktree preparation can outlast the explicitly authorized window.
       input.beforeRoundSpawn?.();
+      input.beforePlanSpawn?.(row.id);
       attempted = true;
       child = agent.kind === 'codex' && input.mode === 'one-shot'
         ? new CodexPipeProcess(launcher.executable, args, options)

@@ -34,7 +34,7 @@ import type { TeamCoordinationPost } from '../shared/team-coordination';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from './team-card-planning-requests';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
-import { teamWorkflowPlans } from './team-workflow-plan';
+import { teamWorkflowPlans, workflowBoundCards } from './team-workflow-plan';
 import { checkedPlanRequest, sharedPlanBytes } from '../shared/team-workflow-plan';
 import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM_ORDER_CHANGED, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED } from './team-run-order';
@@ -941,6 +941,7 @@ export class TeamCoordinatorHttp {
               planned_due_date: string | null; completed_at: string | null; archiveStamp: string | null }> : [];
           const stamps = new Map(rows.map(row => [row.id, row.archiveStamp]));
           const steps = selectedWorkerSteps(this.store.db, reader.workspaceId, board[1]!, visibleCardIds);
+          const workflowCards = workflowBoundCards(this.store.db, board[1]!, visibleCardIds);
           const gates = teamRunGates(this.store, board[1]!, visibleCardIds, this.hostedAccountsRequired);
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
           const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
@@ -980,6 +981,7 @@ export class TeamCoordinatorHttp {
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
             ...(supplements.has(card.id) ? { supplement: supplements.get(card.id) } : {}),
             ...(reviewSources.has(card.id) ? { reviewSource: reviewSources.get(card.id) } : {}),
+            workflowBound: workflowCards.has(card.id),
             ...(steps.has(card.id) ? { workflowStep: steps.get(card.id) } : {}),
             ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
             assigneeMemberId: assignees.get(card.id) ?? null,

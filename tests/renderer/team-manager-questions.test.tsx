@@ -13,10 +13,10 @@ async function setup(language: LanguagePreference = 'de', supported = true) {
     authorId: 'author', authorName: 'Jo', createdAt: '2026-03-01T10:00:00.000Z', body: '@Manager Wie prüfen wir das HUD?', managerAnswerId: null };
   const message: TeamProjectMessage = { ...question, id: 'answer-id', authorId: 'owner', authorName: 'Sam',
     body: 'Bitte mobil prüfen.', managerAnswerId: undefined, managerQuestionId: question.id, mutationId: 'answered' };
-  const current = { question, answer: null as TeamProjectMessage | null, muted: false, removed: false, available: true };
+  const current = { question, answer: null as TeamProjectMessage | null, muted: false, removed: false, available: true, digest: 'proof' };
   const page = (source?: string) => ({ ...scope, full: false, hasMore: false, items:
     current.removed || current.muted || (!source && current.answer) ? [] :
-      [{ source: { ...current.question, managerAnswerId: current.answer?.id ?? null }, sourceDigest: 'proof', topicTitle: 'HUD', answer: current.answer }] });
+      [{ source: { ...current.question, managerAnswerId: current.answer?.id ?? null }, sourceDigest: current.digest, topicTitle: 'HUD', answer: current.answer }] });
   const api = {
     teamDiscussionPage: vi.fn(async (input: { topicCardId: string | null }) => {
       if (!current.available) throw Error('Team access was revoked');
@@ -24,7 +24,7 @@ async function setup(language: LanguagePreference = 'de', supported = true) {
     }),
     listTeamTopicMutes: vi.fn(async () => current.muted ? ['hud'] : []),
     pendingTeamProjectMessages: async () => [], listTeamManagerReplies: async () => [],
-    teamManagerSettings: async () => ({ workspaceId: 'ws', repliesSupported: false }),
+    teamManagerSettings: vi.fn(async () => ({ workspaceId: 'ws', repliesSupported: false })),
     teamCardRunEvents: async () => ({ events: [], hasMore: false, observedAt: new Date().toISOString() }),
     listTeamManagerQuestions: vi.fn(async (input: ManagerQuestionQuery) => page(input.source)),
     answerTeamManagerQuestion: vi.fn(async (input: ManagerQuestionPost) => {
@@ -189,3 +189,122 @@ it('does not send twice even if the answer button is activated twice in one even
   expect(f.api.answerTeamManagerQuestion).toHaveBeenCalledOnce();
   expect(f.host.textContent).toContain('Antwort bestätigt');
 });
+
+async function openDraft(inThread = false) {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  onTestFinished(() => { visibility.mockRestore(); vi.useRealTimers(); });
+  const f = await setup();
+  if (inThread) {
+    f.api.teamDiscussionPage.mockResolvedValue({ supportsManagerQuestions: true, messages: [f.current.question] });
+    await f.click('.team-discussion-channels button[title="HUD"]');
+    await f.click('#team-message-public-question .team-manager-ask-link');
+  } else await f.open();
+  await f.type(f.message.body);
+  const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  const interrupt = async (reason = 'Coordinator is unavailable.') => {
+    const healthy = f.api.teamManagerSettings.getMockImplementation()!;
+    f.api.teamManagerSettings.mockRejectedValue(Error(reason));
+    await poll();
+    f.api.teamManagerSettings.mockImplementation(healthy);
+    expect(f.host.querySelector('.manager-question-answer textarea')).toBeNull();
+    expect(f.host.querySelector(submit)).toBeNull();
+    expect(f.host.textContent).not.toContain(f.message.body);
+    expect(f.host.querySelector('.manager-question-answer')?.textContent ?? '').not.toContain(f.current.question.body);
+  };
+  return { ...f, poll, interrupt };
+}
+
+it('holds the human draft through a settings timeout and checks the same source before continuing', async () => {
+  const f = await openDraft();
+  await f.interrupt();
+  expect(f.host.querySelector('#team-discussion-body')).toBeNull();
+  expect(f.onWork).toHaveBeenLastCalledWith(true);
+  expect(f.host.textContent).toContain('gerade nicht prüfen');
+  const reads = f.api.listTeamManagerQuestions.mock.calls.length;
+  await f.poll();
+  expect(f.api.listTeamManagerQuestions).toHaveBeenCalledTimes(reads + 1);
+  expect(f.api.listTeamManagerQuestions).toHaveBeenLastCalledWith({ ...f.scope, source: f.current.question.id });
+  expect(f.host.querySelector<HTMLTextAreaElement>('.manager-question-answer textarea')?.value).toBe(f.message.body);
+  expect(f.api.answerTeamManagerQuestion).not.toHaveBeenCalled();
+  await f.click(submit);
+  expect(f.api.answerTeamManagerQuestion).toHaveBeenCalledOnce();
+  expect(f.host.textContent).toContain('Antwort bestätigt');
+});
+
+it('keeps the first verified source digest even when entering directly from a thread', async () => {
+  const f = await openDraft(true);
+  await f.interrupt();
+  f.current.digest = 'renamed-topic';
+  await f.poll();
+  expect(f.host.querySelector('.manager-question-answer')?.textContent).toContain('nicht mehr verfügbar');
+  expect(f.host.textContent).not.toContain(f.message.body);
+  expect(f.host.querySelector(submit)).toBeNull();
+  expect(f.api.answerTeamManagerQuestion).not.toHaveBeenCalled();
+});
+
+it('drops a draft when the in-flight answer returns a denial while settings are unavailable', async () => {
+  const f = await openDraft();
+  let deny!: () => void;
+  f.api.answerTeamManagerQuestion.mockImplementationOnce(() => new Promise((_, reject) => {
+    deny = () => reject(Error('Team action is not permitted for this project.'));
+  }));
+  await f.click(submit);
+  await f.interrupt();
+  await act(async () => { deny(); });
+  expect(f.onWork).toHaveBeenLastCalledWith(false);
+  await f.poll();
+  expect(f.host.querySelector('.manager-question-answer')).toBeNull();
+  expect(f.api.answerTeamManagerQuestion).toHaveBeenCalledOnce();
+});
+
+it.each(['settings', 'source', 'member', 'other workspace'] as const)(
+  'discards the scoped draft after confirmed loss of access via %s', async mode => {
+    const f = await openDraft();
+    if (mode === 'settings') await f.interrupt('Team access was revoked or is unavailable.');
+    else {
+      await f.interrupt();
+      if (mode === 'source') f.api.listTeamManagerQuestions.mockRejectedValueOnce(Error('Team action is not permitted for this project.'));
+      if (mode === 'member') await f.render(false);
+      if (mode === 'other workspace') f.api.teamManagerSettings.mockResolvedValue({ workspaceId: 'other', repliesSupported: false });
+      await f.poll();
+      f.api.teamManagerSettings.mockResolvedValue({ workspaceId: 'ws', repliesSupported: false });
+    }
+    expect(f.onWork).toHaveBeenLastCalledWith(false);
+    await f.render();
+    await f.poll();
+    expect(f.host.querySelector('.manager-question-answer')).toBeNull();
+    await f.open();
+    expect(f.host.querySelector<HTMLTextAreaElement>('.manager-question-answer textarea')?.value).toBe('');
+    expect(f.api.answerTeamManagerQuestion).not.toHaveBeenCalled();
+  });
+
+it.each(['before', 'during'] as const)(
+  'reconciles an unconfirmed POST completed %s recovery without ever resending', async timing => {
+    const f = await openDraft();
+    let finish!: () => void;
+    const wait = new Promise<void>(resolve => { finish = resolve; });
+    f.api.answerTeamManagerQuestion.mockImplementationOnce(async input => {
+      await wait;
+      f.current.answer = { ...f.message, mutationId: input.mutationId };
+      throw Error('Coordinator is unavailable.');
+    });
+    await f.click(submit);
+    if (timing === 'before') await act(async () => { finish(); });
+    const reads = f.api.listTeamManagerQuestions.mock.calls.length;
+    // Exclude the public transcript until an exact source lookup confirms the receipt.
+    f.api.teamDiscussionPage.mockResolvedValue({ supportsManagerQuestions: true, messages: [] });
+    await f.interrupt();
+    await f.poll();
+    if (timing === 'during') {
+      expect(f.api.listTeamManagerQuestions).toHaveBeenCalledTimes(reads);
+      expect(f.host.querySelector(submit)).toBeNull();
+      await act(async () => { finish(); });
+    }
+    expect(f.api.listTeamManagerQuestions).toHaveBeenCalledTimes(reads + 1);
+    expect(f.api.listTeamManagerQuestions).toHaveBeenLastCalledWith({ ...f.scope, source: f.current.question.id });
+    expect(f.api.answerTeamManagerQuestion).toHaveBeenCalledOnce();
+    expect(f.host.textContent).toContain('Antwort bestätigt');
+    expect(f.onWork).toHaveBeenLastCalledWith(false);
+    expect(f.host.querySelector(submit)).toBeNull();
+  });

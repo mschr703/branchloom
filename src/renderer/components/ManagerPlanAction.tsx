@@ -11,6 +11,10 @@ import { TeamRunSupplement } from './TeamRunSupplement';
 import { checkRunRecipient, runOffer, transmitRunOffer } from './DirectRunSupplement';
 import { useUiLanguage } from '../ui-language';
 
+export type PrerequisiteStatus = { mutationId: string } & (
+  { state: 'saving' | 'recovery' | 'changed' | 'upgrade' } | { state: 'created'; cardId: string }
+);
+
 type Props = {
   scope: DeviceManagerScope;
   settings: DeviceManagerSettings | null;
@@ -19,6 +23,7 @@ type Props = {
   disabled: boolean;
   topicCardId?: string | null;
   onEditing: (value: boolean) => void;
+  onPrerequisite: (status: PrerequisiteStatus) => void;
   onOpenCard?: (id: string) => void;
 };
 type Card = CollaborativeTeamBoard['cards'][number];
@@ -32,7 +37,7 @@ const safeColumns = (board: CollaborativeTeamBoard) => board.columns.filter(colu
 const occupied = (card: Card) => !!(card.memberRun || card.runningSince);
 
 /** Only the current private answer can prepare a change. The historical transcript stays display-only. */
-export function ManagerPlanAction({ scope, settings, answer, board, topicCardId, disabled, onEditing, onOpenCard }: Props) {
+export function ManagerPlanAction({ scope, settings, answer, board, topicCardId, disabled, onEditing, onPrerequisite, onOpenCard }: Props) {
   const t = managerPlanLabels(useUiLanguage());
   const s = supplementLabels(useUiLanguage());
   const referenced = board.cards.filter(card => answer.references.includes(card.id));
@@ -131,11 +136,15 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
           !safeColumns(fresh).some(item => item.id === column?.id && item.name === column.name)) throw Error(TEAM_ORDER_LOCKED);
         sent = true;
         const command = review.command;
+        // The committed edge itself invalidates the private answer and can
+        // unmount this form before the receipt arrives.
+        onPrerequisite({ mutationId: command.mutationId, state: 'saving' });
         const result = await window.studio.insertTeamCardBefore(command);
         if (result.childCardId !== command.childCardId || result.action !== 'add' || !result.prerequisiteCardId ||
           result.revision !== command.expectedChildRevision + 1) throw Error();
-        await window.studio.acknowledgeTeamCardCreate({ workspaceId, projectId,
+        await window.studio.acknowledgeTeamCardCreate({ workspaceId, projectId, expectedMemberId: memberId,
           mutationId: command.mutationId, cardId: result.prerequisiteCardId });
+        onPrerequisite({ mutationId: command.mutationId, state: 'created', cardId: result.prerequisiteCardId });
         if (alive.current) setReceipt({ id: result.prerequisiteCardId, card: true });
       } else if (review.kind === 'live') {
         const command = review.command;
@@ -155,13 +164,15 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
       }
       if (alive.current) choose(null);
     } catch (error) {
-      if (!alive.current) return;
       const message = String(error);
       const rejected = [TEAM_ORDER_CHANGED, TEAM_ORDER_LOCKED, TEAM_ORDER_INVALID, 'HTTP 404', 'HTTP 405'].some(x => message.includes(x));
       const unknown = sent && !rejected;
+      const failure = /HTTP 40[45]/.test(message) ? 'upgrade' : 'changed';
+      if (sent && review.kind === 'before') onPrerequisite({ mutationId: review.command.mutationId,
+        state: unknown ? 'recovery' : failure });
+      if (!alive.current) return;
       setUncertain(unknown);
-      setNotice(unknown ? (before ? t('recovery') : t('uncertain'))
-        : /HTTP 40[45]/.test(message) ? t('upgrade') : t('changed'));
+      setNotice(t(unknown ? (before ? 'recovery' : 'uncertain') : failure));
     } finally { writing.current = false; if (alive.current) setBusy(false); }
   }
 

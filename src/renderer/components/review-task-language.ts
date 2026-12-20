@@ -2,6 +2,8 @@ import type { LanguagePreference } from '../language';
 
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const labels = {
+  resume: line('Zugriff prüfen und Fachantworten öffnen', 'Check access and reopen specialist answers',
+    'Vérifier l’accès et rouvrir les avis', '检查权限并重新打开专家回复', 'Проверить доступ и открыть ответы специалистов'),
   draft: line('Prüfaufgabe vorbereiten', 'Prepare review task', 'Préparer une tâche de vérification', '准备检查任务', 'Подготовить задачу проверки'),
   name: line('Prüfaufgabe', 'Review task', 'Vérification', '检查任务', 'Проверка'),
   title: line('Kartentitel', 'Card title', 'Titre de la carte', '卡片标题', 'Название карточки'),

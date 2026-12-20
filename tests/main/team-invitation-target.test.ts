@@ -139,6 +139,72 @@ it('prevents a duplicate member before claiming, accepts another team on this ho
   } finally { await close(); }
 });
 
+it('stops an old invite dialog before sending under a different saved member and keeps the guard local', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-invite-actor-'));
+  try {
+    const workspaceId = randomUUID(), projectId = randomUUID();
+    const connections = new TeamConnectionStore(root, secure);
+    const previous = { workspaceId, memberId: randomUUID(), role: 'owner' as const, displayName: 'Owner',
+      coordinatorUrl: 'https://team.example.org/cloud', credential: randomBytes(32).toString('base64url') };
+    await connections.save(previous);
+    const calls: unknown[] = [];
+    const client = new TeamRemoteClient(connections, new TeamJoinAttemptStore(root, secure), async (_target, init) => {
+      calls.push(JSON.parse(String(init?.body)));
+      return Response.json({ inviteId: randomUUID(), projectId, secret: randomBytes(32).toString('base64url'),
+        expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    });
+    const input = { workspaceId, projectId, expectedMemberId: previous.memberId, role: 'viewer' as const };
+    await connections.remove(workspaceId);
+    const current = { ...previous, memberId: randomUUID(), credential: randomBytes(32).toString('base64url') };
+    await connections.save(current);
+    await expect(client.inviteHostedMember(input)).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+    expect(calls).toEqual([]);
+    await client.inviteHostedMember({ ...input, expectedMemberId: current.memberId });
+    expect(calls).toEqual([{ role: 'viewer' }]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(['members', 'invitations', 'remove', 'revoke'] as const)(
+  'pins %s to the saved owner before sending and after a late success or lost reply', async action => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-invite-scope-'));
+    try {
+      const workspaceId = randomUUID(), projectId = randomUUID(), inviteId = randomUUID(), memberId = randomUUID();
+      const connections = new TeamConnectionStore(root, secure);
+      const owner = { workspaceId, memberId: randomUUID(), role: 'owner' as const, displayName: 'Owner',
+        coordinatorUrl: 'https://team.example.org/cloud', credential: randomBytes(32).toString('base64url') };
+      const scope = { workspaceId, expectedMemberId: owner.memberId };
+      const calls: unknown[] = [];
+      let outcome: 'success' | 'offline' | 'switch' | 'lost' = 'success';
+      const client = new TeamRemoteClient(connections, new TeamJoinAttemptStore(root, secure), async (target, init) => {
+        calls.push({ path: String(target).slice(owner.coordinatorUrl.length), method: init?.method, body: init?.body });
+        if (outcome === 'switch' || outcome === 'lost') {
+          await connections.remove(workspaceId);
+          await connections.save({ ...owner, memberId: randomUUID(), credential: randomBytes(32).toString('base64url') });
+        }
+        if (outcome === 'lost' || outcome === 'offline') throw new Error('Dropped response');
+        return Response.json({ members: [], invitations: [], revoked: true });
+      });
+      const invoke = () => action === 'members' ? client.projectMembers({ ...scope, projectId })
+        : action === 'invitations' ? client.teamInvitations(scope)
+        : action === 'remove' ? client.revokeHostedMember({ ...scope, memberId })
+        : client.revokeTeamInvitation({ ...scope, inviteId });
+      const path = action === 'members' ? `/v1/projects/${projectId}/members` : action === 'invitations' ? '/v1/workspace/invitations'
+        : action === 'remove' ? `/v1/workspace/members/${memberId}/revoke` : `/v1/workspace/invitations/${inviteId}/revoke`;
+      const write = action === 'remove' || action === 'revoke';
+      await connections.save({ ...owner, memberId: randomUUID() });
+      await expect(invoke()).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+      expect(calls).toEqual([]);
+      for (outcome of ['success', 'offline', 'switch', 'lost'] as const) {
+        await connections.remove(workspaceId);
+        await connections.save(owner);
+        if (outcome === 'success') await expect(invoke()).resolves.toEqual(write ? undefined : []);
+        else if (outcome === 'offline') await expect(invoke()).rejects.toThrow('Coordinator is unavailable');
+        else await expect(invoke()).rejects.toBeInstanceOf(TeamRemoteAccessDeniedError);
+        expect(calls.splice(0)).toEqual([{ path, method: write ? 'POST' : 'GET', body: write ? '{}' : undefined }]);
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
 it.each(['sign out', 'rotate credentials'] as const)('withholds late invitation replies after %s', async change => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-target-session-'));
   try {

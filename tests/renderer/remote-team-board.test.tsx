@@ -243,11 +243,12 @@ it.each(['owner', 'admin'])('opens a newly created %s card outside the first pag
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-form button[type="submit"]')!.click());
-    expect(view.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, columnId, title: createdCard.title, mutationId: expect.any(String) });
+    expect(view.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
+      columnId, title: createdCard.title, mutationId: expect.any(String) });
     expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId, expectedMemberId: uuid('000000000097') });
     expect(view.host.querySelector('[aria-label="Karte Verify search"]')).not.toBeNull();
     expect(view.acknowledgeTeamCardCreate).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId,
-      cardId: createdId, mutationId: view.createTeamCard.mock.calls[0]![0].mutationId });
+      expectedMemberId: uuid('000000000097'), cardId: createdId, mutationId: view.createTeamCard.mock.calls[0]![0].mutationId });
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
     await act(async () => view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click());
     expect(view.host.querySelector('[aria-label="Karte Verify search"]')).not.toBeNull();

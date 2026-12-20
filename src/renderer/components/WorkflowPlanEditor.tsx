@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, GitBranch, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GitBranch, Plus, Redo2, Trash2, Undo2 } from 'lucide-react';
 import { AGENT_ROLES, type AgentPreset, type AgentRole } from '../../shared/types';
 import { PLAN_LIMITS, validateWorkflowPlan, workflowPlanAgentReady, type WorkflowPlan, type WorkflowPlanStep, type WorkflowPlanTask, type WorkflowSuggestionScope } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
 import { agentOptionLabel, agentRoleName } from './AgentIdentity';
 import { linkLabels } from './workflow-link-language';
+import { changeDraftLink, useWorkflowDraft } from './workflow-draft';
+import { draftLabels } from './workflow-draft-language';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
 import { WorkflowPlanSuggestion } from './WorkflowPlanSuggestion';
 import { workflowPlanLabels } from './workflow-plan-language';
@@ -15,6 +17,9 @@ export interface WorkflowPlanEditorProps {
   columns: { id: string; name: string }[];
   agents?: AgentPreset[];
   initialPlan?: WorkflowPlan;
+  copied?: boolean;
+  protectDraft?: boolean;
+  recovery?: { label: string; open: (draft: WorkflowPlan) => void };
   linked?: ReadonlyMap<string, { id: string }>;
 
   suggestionScope?: WorkflowSuggestionScope;
@@ -37,27 +42,38 @@ function downstream(tasks: WorkflowPlanTask[], id: string): Set<string> {
   return result;
 }
 
-export function WorkflowPlanEditor({ language, columns, agents, initialPlan, linked, suggestionScope, onSave, onCancel, registerLeaveGuard }: WorkflowPlanEditorProps) {
+export function WorkflowPlanEditor({ language, columns, agents, initialPlan, copied, protectDraft, recovery, linked,
+  suggestionScope, onSave, onCancel, registerLeaveGuard }: WorkflowPlanEditorProps) {
   const w = workflowLabels(language);
   const t = workflowPlanLabels(language);
   const [original] = useState<WorkflowPlan>(() => initialPlan ?? { name: '', tasks: [newTask(columns[0]?.id ?? '')] });
-  const [plan, setPlan] = useState(original);
+  const d = draftLabels(language);
+  const { plan, selection, select, update: commit, endTyping, canUndo, canRedo, restore } = useWorkflowDraft(original);
   const [suggesting, setSuggesting] = useState(false);
-  const [selection, select] = useState(plan.tasks[0]!.id);
+  const [graphReset, resetGraph] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const titleField = useRef<HTMLInputElement>(null);
   const task = plan.tasks.find(item => item.id === selection)!;
   const sourceCard = linked?.get(task.id);
   const excluded = downstream(plan.tasks, task.id);
-  const dirty = suggesting || JSON.stringify(plan) !== JSON.stringify(original);
+  const dirty = !!protectDraft || suggesting || JSON.stringify(plan) !== JSON.stringify(original);
   const profiles = agents?.filter(workflowPlanAgentReady);
 
   function canLeave() { return !saving && (!dirty || window.confirm(w('discard'))); }
   useLayoutEffect(() => registerLeaveGuard?.(canLeave), [registerLeaveGuard, dirty, saving, language]);
-  function update(next: WorkflowPlan) { setPlan(next); setError(''); }
-  function change(partial: Partial<WorkflowPlanTask>) {
-    update({ ...plan, tasks: plan.tasks.map(item => item === task ? { ...item, ...partial } : item) });
+  function reset() { resetGraph(value => value + 1); setError(''); }
+  function history(redo: boolean) {
+    if (saving || (redo ? !canRedo : !canUndo)) return;
+    reset();
+    restore(redo);
+  }
+  function update(next: WorkflowPlan, selectedId = selection, field?: string) {
+    reset();
+    commit(next, selectedId, field);
+  }
+  function change(partial: Partial<WorkflowPlanTask>, field?: string) {
+    update({ ...plan, tasks: plan.tasks.map(item => item === task ? { ...item, ...partial } : item) }, selection, field);
   }
   function canLink(from: string, to: string) {
     const target = plan.tasks.find(item => item.id === to);
@@ -66,11 +82,18 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
   }
   function link(from: string, to: string) {
     if (!canLink(from, to)) return;
-    update({ ...plan, tasks: plan.tasks.map(item => item.id === to ? { ...item, after: [...item.after, from] } : item) });
-    select(to);
+    update({ ...plan, tasks: plan.tasks.map(item => item.id === to ? { ...item, after: [...item.after, from] } : item) }, to);
+  }
+  function editLink(from: string, to: string, insert: boolean) {
+    const added = insert ? newTask(columns[0]?.id ?? '', from) : undefined;
+    const next = changeDraftLink(plan, from, to, added);
+    if (!next) return;
+    update(next, added?.id ?? to);
+    titleField.current?.focus();
   }
   function setStep(index: number, patch: Partial<WorkflowPlanStep>) {
-    change({ steps: task.steps.map((step, i) => index === i ? { ...step, ...patch } : step) });
+    change({ steps: task.steps.map((step, i) => index === i ? { ...step, ...patch } : step) },
+      patch.instruction === undefined ? undefined : 'instruction-' + index);
   }
   function moveStep(index: number, by: number) {
     const steps = [...task.steps];
@@ -80,15 +103,17 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
   }
   function addTask(parent?: string) {
     const added = newTask(columns[0]?.id ?? '', parent);
-    update({ ...plan, tasks: [...plan.tasks, added] });
-    select(added.id);
+    update({ ...plan, tasks: [...plan.tasks, added] }, added.id);
     titleField.current?.focus();
   }
   function removeTask() {
-    if (!window.confirm(t('removeLinks'))) return;
+    const affected = plan.tasks.filter(item => item.after.includes(task.id)).map(item =>
+      (item.title || t('title')) + ' · ' + (item.after.length === 1 ? t('independent') :
+        [t('after'), ...item.after.filter(id => id !== task.id).map(id => plan.tasks.find(row => row.id === id)?.title)].join(' · ')));
+    if (!window.confirm([t('removeLinks'), ...(affected.length ? [d('affected'), ...affected] : []),
+      ...(linked ? [d('unchanged')] : [])].join('\n'))) return;
     const tasks = plan.tasks.filter(item => item !== task).map(item => ({ ...item, after: item.after.filter(id => id !== task.id) }));
-    update({ ...plan, tasks });
-    select(tasks[0]!.id);
+    update({ ...plan, tasks }, tasks[0]!.id);
   }
 
   function invalidStep(step: WorkflowPlanStep) {
@@ -97,7 +122,7 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
       : !!step.agentId);
   }
   async function save() {
-    if (saving) return;
+    if (saving || recovery) return;
     const invalid = plan.tasks.find(item => !item.title.trim() || item.steps.some(invalidStep));
     if (invalid) select(invalid.id);
     let valid: WorkflowPlan;
@@ -113,25 +138,44 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
   }
   if (suggesting && suggestionScope && !initialPlan) return <WorkflowPlanSuggestion
     scope={suggestionScope} language={language} columns={columns} agents={agents} onCancel={() => setSuggesting(false)}
-    onUse={value => { update(value); select(value.tasks[0]!.id); setSuggesting(false); }} />;
+    onUse={value => { update(value, value.tasks[0]!.id); setSuggesting(false); }} />;
   const full = plan.tasks.length >= PLAN_LIMITS.tasks;
-  return <fieldset className="wf-plan-editor" disabled={saving} aria-label={t('library')} aria-busy={saving}>
+  return <fieldset className="wf-plan-editor" disabled={saving} aria-label={t('library')} aria-busy={saving} onBlur={endTyping}
+    onKeyDown={event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.nativeEvent.isComposing || event.defaultPrevented ||
+        event.currentTarget.matches(':disabled')) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault(); event.stopPropagation();
+      history(key === 'y' || event.shiftKey);
+    }}>
     <div className="wf-plan-tools">
       <label>{t('name')}<input maxLength={PLAN_LIMITS.name} autoFocus autoComplete="off" value={plan.name}
-        onChange={event => update({ ...plan, name: event.target.value })} /></label>
+        onChange={event => update({ ...plan, name: event.target.value }, selection, 'name')} /></label>
       {!initialPlan && suggestionScope && !dirty && <button type="button" className="secondary-button"
         onClick={() => setSuggesting(true)}>{t('fromGoal')}</button>}
       <button type="button" className="text-button" onClick={() => { if (canLeave()) onCancel(); }}>{w('cancel')}</button>
-      <button type="button" className="primary-button" onClick={() => void save()}>{saving ? t('saving') : linked ? linkLabels(language)('preview') : t('save')}</button>
+      {!recovery && <button type="button" className="primary-button" onClick={() => void save()}>
+        {saving ? t('saving') : linked ? linkLabels(language)('preview') : t('save')}</button>}
     </div>
-    {error && <p role="alert">{error}</p>}
+    {recovery && <div className="wf-plan-tools">
+      <button type="button" className="secondary-button" onClick={() => recovery.open(plan)}>{recovery.label}</button>
+    </div>}
+    {copied && <p>{d('detached')}{plan.tasks.some(row => row.steps.some(step => step.unassigned)) && ' ' + d('assign')}</p>}
+    {error && !recovery && <p role="alert">{error}</p>}
     <div className="wf-plan-split">
       <div className="wf-plan-overview">
+        <div className="wf-plan-tools wf-draft-history">
+          <button type="button" className="text-button" disabled={!canUndo} aria-keyshortcuts="Control+z Meta+z"
+            onClick={() => history(false)}><Undo2 size={15} aria-hidden />{d('undo')}</button>
+          <button type="button" className="text-button" disabled={!canRedo} aria-keyshortcuts="Control+y Control+Shift+z Meta+Shift+z"
+            onClick={() => history(true)}><Redo2 size={15} aria-hidden />{d('redo')}</button>
+        </div>
         <WorkflowPlanGraph language={language} tasks={plan.tasks} columns={columns} agents={profiles} selectedId={task.id} onSelect={select}
           card={item => {
             const bound = linked?.get(item.id);
             return bound ? { id: bound.id, title: item.title } : undefined;
-          }} connect={{ can: canLink, add: link }} />
+          }} connect={{ can: canLink, add: link, edit: editLink, full, linked: !!linked, reset: graphReset }} />
         <div className="wf-plan-tools">
           <button type="button" className="secondary-button" disabled={full} onClick={() => addTask()}>
             <Plus size={15} />{t('add')}</button>
@@ -142,13 +186,13 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
       <div className="wf-plan-inspector">
         <div className="wf-plan-tools">
           <label>{t('title')}<input ref={titleField} value={task.title} maxLength={PLAN_LIMITS.title} autoComplete="off"
-            onChange={event => change({ title: event.target.value })} /></label>
+            onChange={event => change({ title: event.target.value }, 'title')} /></label>
           <button type="button" className="icon-button" disabled={plan.tasks.length === 1} aria-label={t('remove')} title={t('remove')}
             onClick={removeTask}><Trash2 size={16} /></button>
         </div>
         {sourceCard ? <p className="wf-link-identity">#{sourceCard.id.slice(0, 6)} · {linkLabels(language)('bound')}</p>
           : <label>{t('description')}<textarea value={task.description} rows={2} maxLength={PLAN_LIMITS.description}
-            onChange={event => change({ description: event.target.value })} /></label>}
+            onChange={event => change({ description: event.target.value }, 'description')} /></label>}
         {plan.tasks.length > 1 && <fieldset className="wf-plan-links">
           <legend>{excluded.size === plan.tasks.length ? t('independent') : t('after')}</legend>
           {excluded.size !== plan.tasks.length && <>
@@ -164,7 +208,8 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
         {task.steps.map((step, index) => {
           const number = index + 1;
           const previous = task.steps[index - 1];
-          const missing = profiles && (step.unassigned || (step.agentId && !profiles.some(agent => agent.id === step.agentId)));
+          const missing = profiles && (step.unassigned || (step.agentId &&
+            !profiles.some(agent => agent.id === step.agentId && (agent.role ?? null) === step.role)));
           return <div key={index} role="group" aria-label={t('step') + ' ' + number} className="wf-plan-step">
             <div className="wf-plan-tools">
               <strong>{t('step')} {number}</strong>
