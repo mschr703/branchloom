@@ -243,6 +243,68 @@ it('focuses only the visible composer and respects inner Escape, native dialogs,
   expect(f.close).toHaveBeenCalledOnce();
 });
 
+it('docks on release when the floating window reaches the right edge before the pointer does', async () => {
+  const f = await chatWindow();
+  await f.pointer('pointerdown', 720, 100, f.get('.project-chat-drag'));
+  await f.pointer('pointermove', 1000, 100);
+  const [left, , width] = f.rect();
+  expect(left + width).toBe(1440);
+  expect(f.changeSide).not.toHaveBeenCalled();
+  await f.pointer('pointerup', 1000, 100);
+  expect(f.changeSide.mock.calls).toEqual([[true]]);
+});
+
+it('does not dock on cancellation, retreat, resizing to the edge or dragging vertically along it', async () => {
+  const f = await chatWindow();
+  const bar = f.get('.project-chat-drag');
+  const original = f.rect();
+  await f.pointer('pointerdown', 720, 100, bar);
+  await f.pointer('pointerup', 720, 100);
+  await f.click('.project-chat-drag');
+  expect(f.rect()).toEqual(original);
+  await f.pointer('pointerdown', 720, 100, bar);
+  await f.pointer('pointermove', 1000, 100);
+  await f.pointer('pointercancel', 1000, 100);
+  expect(f.rect()).toEqual(original);
+  await f.pointer('pointerdown', 720, 100, bar);
+  await f.pointer('pointermove', 1000, 100);
+  await f.pointer('pointermove', 730, 100);
+  await f.pointer('pointerup', 730, 100);
+  await f.drag('[data-edge="right"]', 1000, 0);
+  const [left, top, width] = f.rect();
+  expect(left + width).toBe(1440);
+  await f.pointer('pointerdown', 720, 100, bar);
+  await f.pointer('pointermove', 720, 140);
+  await f.pointer('pointerup', 720, 140);
+  expect(f.rect()[1]).toBe(top + 40);
+  expect(f.changeSide).not.toHaveBeenCalled();
+});
+
+it('undocks only after a leftward pull and continues moving the floating chat in the same gesture', async () => {
+  const f = await chatWindow();
+  await f.render({ side: true });
+  const bar = f.get('.project-chat-drag');
+  const field = f.get('#project-chat-message');
+  await f.pointer('pointerdown', 1220, 24, bar);
+  await f.pointer('pointerup', 1220, 24);
+  await f.click('.project-chat-drag');
+  await f.pointer('pointerdown', 1220, 24, bar);
+  await f.pointer('pointermove', 1212, 48);
+  expect(f.changeSide).not.toHaveBeenCalled();
+  await f.pointer('pointermove', 850, 48);
+  expect(f.changeSide.mock.calls).toEqual([[false]]);
+  await f.render();
+  const [left] = f.rect();
+  await f.pointer('pointermove', 700, 60);
+  expect(f.rect()[0]).toBeLessThan(left);
+  await f.pointer('pointerup', 700, 60);
+  const released = f.rect();
+  await f.pointer('pointermove', 550, 80);
+  expect(f.rect()).toEqual(released);
+  expect(f.get('#project-chat-message')).toBe(field);
+  expect(f.changeSide.mock.calls).toEqual([[false]]);
+});
+
 it('docks the same conversation beside the board without a backdrop or global Escape interception', async () => {
   const f = await chatWindow();
   const field = f.get<HTMLTextAreaElement>('#project-chat-message');

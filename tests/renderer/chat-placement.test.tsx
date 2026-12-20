@@ -21,7 +21,8 @@ async function workspace() {
   });
   let controls!: ReturnType<typeof useChatPlacement>;
   function Card({ visible }: { visible: boolean }) {
-    return <span data-beside={useChatBesideCard(visible)} />;
+    const sharesFocus = useChatBesideCard(visible);
+    return visible ? <span data-beside={sharesFocus} /> : null;
   }
   function Workspace({ open, card }: { open: boolean; card: Detail }) {
     controls = useChatPlacement(open);
@@ -42,9 +43,9 @@ async function workspace() {
   return { render, size, get controls() { return controls; },
     discuss: () => act(async () => controls.onBoardDiscussion()),
     pin: (value: boolean) => act(async () => controls.onSideChange!(value)),
-    check(side: boolean) {
+    check(side: boolean, sharesFocus = side) {
       expect(controls.side).toBe(side);
-      if (area.firstElementChild) expect(area.firstElementChild.getAttribute('data-beside')).toBe(String(side));
+      if (area.firstElementChild) expect(area.firstElementChild.getAttribute('data-beside')).toBe(String(sharesFocus));
     } };
 }
 
@@ -90,11 +91,11 @@ it('preserves a manual pin across a card and resize, and honors an explicit undo
   f.check(true);
   await f.render('visible');
   await f.pin(false);
-  f.check(false);
+  f.check(false, true);
   await f.discuss();
   await f.render('closed');
   await f.render('visible');
-  f.check(false);
+  f.check(false, true);
   await f.render('visible', false);
   f.check(false);
   await f.render('visible');
@@ -119,6 +120,19 @@ it('never revives a closed card on a wider screen or retains a pin across chat s
   await f.pin(true);
   await f.render('closed', false);
   f.check(false);
+  await f.render('closed');
+  f.check(false);
+});
+
+it('restores temporary docking after an aborted pull without pinning the chat', async () => {
+  const f = await workspace();
+  await f.render('visible');
+  const change = f.controls.onSideChange!;
+  let undo!: () => void;
+  await act(async () => { undo = change(false); });
+  f.check(false, true);
+  await act(async () => { undo(); });
+  f.check(true);
   await f.render('closed');
   f.check(false);
 });

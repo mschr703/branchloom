@@ -33,6 +33,19 @@
   pointer-events: none;
 }
 .project-chat-layer.dock > * { pointer-events: auto; }
+.project-chat-layer.dock > .project-chat-snap-preview {
+  position: absolute;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--focus) 8%, transparent);
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.project-chat-snap-preview + .project-chat-host.dock {
+  border-color: var(--focus);
+}
+.project-chat-snap-preview + .project-chat-host .project-chat-side-toggle {
+  background: var(--accent);
+  color: var(--surface);
+}
 .project-chat-host[hidden], .project-chat-host > div[hidden] { display: none; }
 .project-chat-host {
   container: chat-window / inline-size;
@@ -103,6 +116,7 @@
 .project-chat-host.dock[data-maximized] { border: 0; border-radius: 0; box-shadow: none; }
 @media (prefers-reduced-motion: no-preference) {
   .project-chat-layer .project-chat-host.dock:not([hidden]) { animation: project-chat-float 200ms cubic-bezier(.2,.8,.2,1); }
+  .project-chat-layer .project-chat-host.dock[data-drag-out] { animation: none; }
   .project-chat-layer.side[open] .project-chat-host.side { animation: project-chat-enter 170ms ease-out; }
   @keyframes project-chat-float { from { translate: var(--chat-entry, 0 3px); opacity: .8; } }
   @keyframes project-chat-enter { from { translate: 22px 0; opacity: .7; } }
@@ -154,14 +168,16 @@
   user-select: none;
   color: var(--muted);
 }
-.project-chat-drag[tabindex] { cursor: grab; touch-action: none; }
-.project-chat-drag[tabindex]:active { cursor: grabbing; }
+.project-chat-drag[tabindex], .project-chat-host.side .project-chat-drag { cursor: grab; touch-action: none; }
+.project-chat-drag[tabindex]:active, .project-chat-host.side .project-chat-drag:active { cursor: grabbing; }
 .chat-window-grip {
   position: absolute; left: 50%; transform: translateX(-50%);
   width: 36px; height: 4px; background: var(--border); border-radius: 2px; pointer-events: none;
 }
 .project-chat-drag:is(:hover, :focus-visible) .chat-window-grip { background: var(--muted); }
-@container chat-window (max-width: 550px) { .chat-window-grip { display: none; } }
+@container chat-window (max-width: 550px) {
+  .chat-window-grip { position: static; transform: none; width: min(32px, 85%); }
+}
 .project-chat-drag:hover { color: var(--text); }
 .project-chat-edge, .project-chat-resize {
   position: absolute;

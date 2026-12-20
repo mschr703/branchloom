@@ -452,7 +452,9 @@ function installIpc(): void {
   };
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
-  bind('hostedTeamMemberActivity', (projectId: string) => teamLocalService!.hostedMemberActivity(projectId));
+  // A final board poll can race service disposal during shutdown.
+  bind('hostedTeamMemberActivity', async (projectId: string) =>
+    teamLocalService ? teamLocalService.hostedMemberActivity(projectId) : null);
   bind('hostedProjectMembers', (projectId: string) => teamLocalService!.hostedProjectMembers(projectId));
   bind('hostedCardAssigneeOptions', (input: Parameters<StudioAPI['hostedCardAssigneeOptions']>[0]) =>
     teamLocalService!.hostedCardAssigneeOptions(input.projectId, input.cardId));

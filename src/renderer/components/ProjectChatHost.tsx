@@ -1,7 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { projectChatText } from './project-chat-language';
 import { chatWindowText } from './project-chat-window-language';
-import { useProjectChatWindow } from './useProjectChatWindow';
+import { useProjectChatWindow, type ChangeChatSide } from './useProjectChatWindow';
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { LockKeyhole, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, UsersRound, X } from 'lucide-react';
 
@@ -9,7 +9,7 @@ interface Props {
   page: boolean;
   open: boolean;
   side?: boolean;
-  onSideChange?: (side: boolean) => void;
+  onSideChange?: ChangeChatSide;
   onClose: () => void;
   children: ReactNode;
   projectName?: string;
@@ -31,17 +31,17 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
   const attached = !!side && open && !page;
   const floating = open && !page && !attached;
   const mode = page ? 'page' : attached ? 'side' : 'dock';
-  const frame = useProjectChatWindow(floating || attached, attached, layer);
+  const frame = useProjectChatWindow(floating || attached, attached, layer, onSideChange);
   const sideAction = text(attached ? 'float' : 'dock');
   const movable = floating && !frame.maximized;
   const maximize = text(frame.maximized ? 'restore' : 'maximize');
   useLayoutEffect(() => {
     const dialog = layer.current!;
     const previous = document.activeElement;
-    const focusChat = floating || (attached && (hadChatFocus.current || dialog.contains(previous)));
+    const focusChat = (floating && !frame.isPulling()) || (attached && (hadChatFocus.current || dialog.contains(previous)));
     hadChatFocus.current = false;
     if (page) dialog.show?.();
-    else if (floating || attached) {
+    else if ((floating || attached) && !dialog.open) {
       // show() normally focuses its first control. An automatically opened
       // column must leave an ongoing edit on the board undisturbed.
       if (!focusChat) dialog.inert = true;
@@ -52,6 +52,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
     if (floating) {
       const from = lastColumn.current;
       const panel = dialog.querySelector<HTMLElement>('.project-chat-host')!;
+      panel.toggleAttribute('data-drag-out', frame.isPulling());
       // Slide the title bar from the former column to the saved floating frame.
       const dx = from ? from.left + from.width / 2 - panel.offsetLeft - panel.offsetWidth / 2 : 0;
       const dy = from ? from.top - panel.offsetTop : 3;
@@ -67,7 +68,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
     }
     return () => {
       hadChatFocus.current = (page || floating || attached) && dialog.contains(document.activeElement);
-      if (dialog.open) dialog.close();
+      if (dialog.open && !frame.isPulling()) dialog.close();
       // React may restore the old selection during this commit. Return focus
       // afterwards, unless another dialog or a new destination took it.
       if (floating && previous instanceof HTMLElement) queueMicrotask(() => {
@@ -107,6 +108,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
       event.preventDefault();
       if (event.currentTarget.contains(document.activeElement)) closeOrCancelDrag();
     }}>
+    {frame.preview && floating && <div className="project-chat-snap-preview" aria-hidden="true" style={frame.preview} />}
     <div className={`project-chat-host ${mode}`} hidden={!page && !open}
       style={floating ? frame.rect : undefined} data-maximized={floating && frame.maximized ? 'true' : undefined}>
       <div className="project-chat-bar">
@@ -119,13 +121,13 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
           </> : privateManager ? <strong><LockKeyhole size={15} aria-hidden="true" />{t.privateManager}</strong>
             : <strong><UsersRound size={17} aria-hidden="true" />{t.teamChat}</strong>}
         </nav>}
-        {floating && <div className="project-chat-drag" role="group" tabIndex={movable ? 0 : undefined}
-          aria-label={movable ? text('move') : undefined} aria-keyshortcuts={movable ? keys : undefined}
+        {(floating || (attached && onSideChange)) && <div className="project-chat-drag" role="group" tabIndex={movable ? 0 : undefined}
+          aria-label={attached ? text('pull') : movable ? text('move') : undefined} aria-keyshortcuts={movable ? keys : undefined}
           aria-description={movable ? text('moveKeys') : undefined}
-          title={movable ? text('move') + ' · ' + text('moveKeys') : maximize}
-          onPointerDown={event => frame.begin('move', event)} onDoubleClick={frame.toggle}
-          onKeyDown={event => frame.keyboard('move', event)}>
-          {movable && <span className="chat-window-grip" aria-hidden="true" />}
+          title={attached ? text('pull') : movable ? text('move') + ' · ' + text('moveKeys') : maximize}
+          onPointerDown={event => frame.begin('move', event)} onDoubleClick={attached ? () => onSideChange?.(false) : frame.toggle}
+          onKeyDown={movable ? event => frame.keyboard('move', event) : undefined}>
+          {(movable || attached) && <span className="chat-window-grip" aria-hidden="true" />}
         </div>}
         {(floating || attached) && <div className="project-chat-window-actions">
           {onSideChange && <button type="button" className="project-chat-side-toggle icon-button" aria-label={sideAction}

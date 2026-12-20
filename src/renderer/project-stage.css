@@ -9,6 +9,10 @@
 .project-stage.has-side-chat { flex-direction: row; }
 .project-stage > .view-area { min-width: 0; }
 .project-stage.has-side-chat > .project-chat-layer.side { max-width: min(700px, 100% - 480px); }
+/* A freely moved chat stays reachable above the card sheet, below confirmation dialogs. */
+.project-stage > .view-area:has(.card-drawer:not([aria-modal]), .remote-team-card-backdrop[open]:not([aria-modal])) ~ .project-chat-layer.dock {
+  z-index: 61;
+}
 /* Confine only the card sheet to the board. Confirmation dialogs stay modal across both panes. */
 .project-stage.has-side-chat > .view-area:has(:is(.card-drawer, .remote-team-card-backdrop[open])) {
   position: relative; overflow: hidden;

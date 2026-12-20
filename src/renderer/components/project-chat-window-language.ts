@@ -8,6 +8,8 @@ const labels = {
   dock: line('Chat rechts andocken', 'Dock chat on the right', 'Ancrer la discussion à droite', '将聊天固定在右侧', 'Закрепить чат справа'),
   float: line('Chat als Fenster öffnen', 'Open chat in a floating window', 'Ouvrir la discussion en fenêtre flottante',
     '在浮动窗口中打开聊天', 'Открыть чат в плавающем окне'),
+  pull: line('Zum Abdocken nach links ziehen', 'Drag left to undock', 'Faire glisser vers la gauche pour détacher',
+    '向左拖动以取消停靠', 'Потяните влево, чтобы открепить'),
   width: line('Breite der Chatspalte', 'Chat panel width', 'Largeur de la discussion', '聊天栏宽度', 'Ширина панели чата'),
   widthKeys: line('Mit Pfeil links verbreitern, mit Pfeil rechts verkleinern. Pos1 setzt die Breite zurück.',
     'Use Left to widen and Right to narrow. Home resets the width.',
