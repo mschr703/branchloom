@@ -49,6 +49,7 @@ const smokeFlag = f01 ? '--studio-smoke-f01' : f03 ? '--studio-smoke-f03' : f06 
   : g02Auto ? '--studio-smoke-g02-auto' : queueAutoQa ? '--studio-smoke-queue-auto-qa' : usage ? '--studio-smoke-usage' : changelog ? '--studio-smoke-changelog' : whiteboard ? '--studio-smoke-whiteboard' : ideaSelection ? '--studio-smoke-idea-selection' : cardLifecycle ? '--studio-smoke-card-lifecycle' : chatCanvas ? '--studio-smoke-chat-canvas' : chatIdea ? '--studio-smoke-chat-idea' : memoryLink ? '--studio-smoke-memory-link' : teamWorkspace ? '--studio-smoke-team-workspace' : '--studio-smoke';
 const selectedSmokeFlag = designPreview ? '--studio-smoke-design-preview' : smokeFlag;
 const args = packaged ? [selectedSmokeFlag] : ['.', selectedSmokeFlag];
+if (process.argv.includes('--reduced-motion')) args.unshift('--force-prefers-reduced-motion');
 const child = spawn(executable, args, {
   cwd: process.cwd(), windowsHide: true,
   env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', ...(designPreview ? { BRANCHLOOM_DESIGN_PREVIEW_SCREENSHOT: desktopPreview, BRANCHLOOM_DESIGN_PREVIEW_MOBILE_SCREENSHOT: mobilePreview } : {}),

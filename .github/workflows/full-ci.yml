@@ -105,7 +105,9 @@ jobs:
             Start-Sleep -Seconds (5 * $attempt)
           }
       - run: npm run make:win
-      - run: npm run smoke:package
+      # Exercise the same keyboard and layout assertions without transitions.
+      # The installer job uses the runner's default motion preference.
+      - run: npm run smoke:package -- --reduced-motion
       - run: node scripts/check-package.mjs
       - uses: actions/upload-artifact@v4
         with:

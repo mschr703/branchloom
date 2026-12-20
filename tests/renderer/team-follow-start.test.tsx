@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TeamFollowNotice, TeamFollowStart } from '../../src/renderer/components/TeamFollowStart';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import type { FollowActivity, FollowConsent, FollowView } from '../../src/shared/team-follow';
 import type { FollowStatus } from '../../src/shared/team-follow-start';
 import { TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
@@ -52,6 +53,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  localStorage.removeItem(memberAgentPreferenceKey(scope.workspaceId, scope.projectId, scope.memberId));
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -367,6 +369,8 @@ it.each([true, false])('keeps the real board controls scoped to the start permis
   const startTeamMemberAgent = vi.fn();
   Object.assign(api, {
     startTeamMemberAgent, agents: async () => [profile], teamBoard: async () => board,
+    locateAgents: async () => [{ profileId: profile.id, kind: profile.kind, command: profile.command,
+      available: true, status: 'found', version: null }],
     teamWorkspace: async () => ({ member, workspaceName: 'Team', projects: [rights] }),
     teamProjectMembers: async () => [member], teamProjectPresence: async () => [], teamCardPlanningRequests: async () => [],
     teamWhiteboard: async () => ({ projectId: scope.projectId, revision: 0, nodes: [], edges: [] }),
@@ -390,6 +394,15 @@ it.each([true, false])('keeps the real board controls scoped to the start permis
     expect(startTeamMemberAgent).not.toHaveBeenCalled();
     return;
   }
+  const select = host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
+  expect(select.value).toBe('');
+  expect(element(authorize)).toBeNull();
+  expect(api.startTeamFollow).not.toHaveBeenCalled();
+  await act(async () => {
+    select.value = profile.id;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(select.value).toBe(profile.id);
   const order = [...host.querySelectorAll('.remote-member-worker-agent, .team-follow-start, .remote-member-worker-actions')];
   expect(order.map(node => node.className)).toEqual(['remote-member-worker-agent', 'team-follow-start', 'remote-member-worker-actions']);
   expect(host.querySelector<HTMLButtonElement>('.remote-member-worker-actions button')?.disabled).toBe(true);
