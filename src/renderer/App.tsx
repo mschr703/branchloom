@@ -1042,10 +1042,7 @@ export function App() {
         }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')}
         onOpenAgents={() => { if (setView('agents')) setChatDockOpen(false); }}
         onOpenCard={id => {
-          if (navigateToEntity('card', id)) {
-            if (chatWindow.onSideChange) chatWindow.onSideChange(true);
-            else setChatDockOpen(false);
-          }
+          if (navigateToEntity('card', id) && !chatWindow.onSideChange) setChatDockOpen(false);
         }}
         onOpenSession={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }}
         onOpenIdea={(id, placement) => {
@@ -1086,10 +1083,7 @@ export function App() {
               onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
               onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined}
               onOpenCard={id => {
-                if (openProjectCard(id)) {
-                  if (chatWindow.onSideChange) chatWindow.onSideChange(true);
-                  else setChatDockOpen(false);
-                }
+                if (openProjectCard(id) && !chatWindow.onSideChange) setChatDockOpen(false);
               }}
               active={chatScope === 'team' && (chatDockOpen || view === 'chat')}
               onDeviceManager={openTeamManager} />

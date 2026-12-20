@@ -134,6 +134,6 @@ export function useProjectChatWindow(active: boolean, side: boolean, layer: RefO
     finish();
     setMaximized(value => !value);
   }
-  return { rect, column, maximized, begin, keyboard, toggle, resetWidth: () => setPreferredWidth(undefined),
+  return { view, rect, column, maximized, begin, keyboard, toggle, resetWidth: () => setPreferredWidth(undefined),
     cancel: () => finish(true) };
 }

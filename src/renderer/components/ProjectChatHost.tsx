@@ -27,6 +27,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
   const text = chatWindowText(language);
   const layer = useRef<HTMLDialogElement>(null);
   const hadChatFocus = useRef(false);
+  const lastColumn = useRef<DOMRect | null>(null);
   const attached = !!side && open && !page;
   const floating = open && !page && !attached;
   const mode = page ? 'page' : attached ? 'side' : 'dock';
@@ -48,6 +49,15 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
       if (!focusChat && previous instanceof HTMLElement && document.activeElement !== previous)
         previous.focus({ preventScroll: true });
     }
+    if (floating) {
+      const from = lastColumn.current;
+      const panel = dialog.querySelector<HTMLElement>('.project-chat-host')!;
+      // Slide the title bar from the former column to the saved floating frame.
+      const dx = from ? from.left + from.width / 2 - panel.offsetLeft - panel.offsetWidth / 2 : 0;
+      const dy = from ? from.top - panel.offsetTop : 3;
+      panel.style.setProperty('--chat-entry', dx + 'px ' + dy + 'px');
+    }
+    lastColumn.current = null;
     if (focusChat) {
       // Prefer the composer, or a toolbar control while a team is checking access.
       const fields = dialog.querySelectorAll<HTMLElement>('#project-chat-message:enabled, #team-discussion-body:enabled');
@@ -67,6 +77,12 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
       });
     };
   }, [page, floating, attached]);
+
+  // At cleanup React has already switched the dialog to its full-screen layer.
+  // Read the column while it is visible, including after a resize.
+  useLayoutEffect(() => {
+    if (attached) lastColumn.current = layer.current!.getBoundingClientRect();
+  }, [attached, frame.column.width, frame.view]);
 
   function innerPanel() {
     const overlays = layer.current?.querySelectorAll('dialog[open], [aria-modal="true"], [role="dialog"], .project-chat-info[aria-expanded="true"]');
