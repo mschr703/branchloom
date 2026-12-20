@@ -330,3 +330,55 @@ it('cannot replace an open editor with a late library poll', async () => {
   await act(async () => { resolve({ entries: [], selected: null, receipt: null }); });
   expect(f.host.querySelector('.wf-plan-editor input')).toBe(input);
 });
+
+async function choosePair() {
+  const f = templates();
+  await f.render();
+  await f.click('Vorhandene Karten verbinden');
+  await f.select('.wf-link-order label:first-child select', 'first');
+  await f.select('.wf-link-order label:last-child select', 'next');
+  return f;
+}
+
+it('adds exactly the selected team prerequisite with an idempotent retry, without an agent start', async () => {
+  const f = await choosePair();
+  f.api.changeTeamRunOrder.mockRejectedValueOnce(new Error('lost response'));
+  expect(f.api.changeTeamRunOrder).not.toHaveBeenCalled();
+  await f.click('Verbinden');
+  expect(f.host.querySelector('[role="alert"]')).toBeTruthy();
+  await f.click('Verbinden');
+  const command = f.api.changeTeamRunOrder.mock.calls[0]![0];
+  expect(command).toEqual({ ...scope, childCardId: 'next', expectedChildRevision: 3, prerequisiteCardId: 'first',
+    expectedPrerequisiteRevision: 2, action: 'add', mutationId: expect.any(String), confirmed: true });
+  expect(f.api.changeTeamRunOrder).toHaveBeenNthCalledWith(2, command);
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+  expect(f.plans.mock.calls.every(([request]) => request.operation.action === 'read')).toBe(true);
+});
+
+it('keeps the team draft and the binding decision separate, including after a lost save acknowledgement', async () => {
+  const f = await choosePair();
+  await f.click('Schritte planen');
+  f.plans.mockRejectedValueOnce(new Error('lost response')).mockImplementationOnce(async ({ operation }) => ({
+    entries: [], selected: { ...f.selected, plan: operation.plan }, receipt: { mutationId: operation.mutationId, repeated: true },
+  }));
+  await f.click('Vorlage speichern und prüfen');
+  const save = f.plans.mock.calls.at(-1)![0];
+  expect(save.operation.action).toBe('save');
+  expect(save.operation.plan.tasks[1].after).toEqual([save.operation.plan.tasks[0].id]);
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.wf-plan-library [role="alert"] button')!.click());
+  expect(f.plans.mock.calls.at(-1)![0]).toEqual(save);
+  expect(f.host.querySelector('.wf-card-total')?.textContent).toContain('Neue Karten 0');
+  expect(f.host.querySelector('.wf-plan-review')?.textContent).not.toContain('Startspalte für neue Karten');
+  await f.click('Karten und Ablauf übernehmen');
+  expect(f.plans.mock.calls.at(-1)![0].operation).toMatchObject({ action: 'apply',
+    bindings: [{ cardId: 'first', revision: 2 }, { cardId: 'next', revision: 3 }] });
+  expect(f.api.changeTeamRunOrder).not.toHaveBeenCalled();
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+});
+
+it('does not expose the pair command to a member who cannot accept a plan', async () => {
+  const f = templates('developer');
+  await f.render();
+  expect(f.button('Vorhandene Karten verbinden')).toBeUndefined();
+});

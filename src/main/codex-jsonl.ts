@@ -80,7 +80,8 @@ export class CodexJsonlOutput {
   private trimmedReceipt = false;
   private usage: CodexTokenUsage | null | undefined;
 
-  constructor(private readonly ephemeral = false) {}
+  constructor(private readonly ephemeral = false,
+    private readonly displayEvent?: (event: Record<string, unknown>) => string) {}
 
   /** One-shot worker receipt, independent of how often the bounded event history was drained. */
   tokenUsage(): CodexTokenUsage | null {
@@ -148,7 +149,7 @@ export class CodexJsonlOutput {
     const bracketedDiagnostic = /^\[[A-Z][A-Z0-9 _-]{1,20}\](?:\s|$)/.test(normalized);
     const looksStructured = normalized.startsWith('{') || normalized.startsWith('[') && !bracketedDiagnostic;
     try { event = JSON.parse(normalized); }
-    catch { return { display: looksStructured ? MALFORMED_EVENT_MESSAGE : `${line}\r\n`, threadId: null }; }
+    catch { return { display: this.displayEvent ? '' : looksStructured ? MALFORMED_EVENT_MESSAGE : `${line}\r\n`, threadId: null }; }
     if (!event || typeof event !== 'object' || !('type' in event))
       return { display: MALFORMED_EVENT_MESSAGE, threadId: null };
     const record = event as Record<string, unknown>;
@@ -164,6 +165,7 @@ export class CodexJsonlOutput {
       if (this.observed.length >= 100 && this.observed.shift()?.tokens) this.trimmedReceipt = true;
       this.observed.push(observed);
     }
+    if (this.displayEvent) return { display: this.displayEvent(record), threadId: null };
     if (record.type === 'thread.started' && typeof record.thread_id === 'string' && UUID.test(record.thread_id)) {
       if (this.threadId && this.threadId !== record.thread_id) return { display: '[Codex meldete eine weitere Gesprächs-ID; Zuordnung bleibt unverändert.]\r\n', threadId: null };
       if (this.threadId) return { display: '', threadId: null };

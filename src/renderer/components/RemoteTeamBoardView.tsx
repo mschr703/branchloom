@@ -39,6 +39,8 @@ import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
+import { TeamRunSupplement } from './TeamRunSupplement';
+import { supplementLabels } from './team-run-supplement-language';
 import { TeamMemberStopControl } from './TeamMemberStopControl';
 import { TeamMemberResultPreview } from './TeamMemberResultPreview';
 import { TeamFollowNotice, TeamFollowStart } from './TeamFollowStart';
@@ -105,6 +107,8 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
     <strong>{card.title}</strong>
     <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
     <TeamQuestionHint language={language} cardId={card.id} link={card.coordination} />
+    {!offline && card.supplement && ['offered','review','rework'].includes(card.supplement.state) &&
+      <span className="joint-report-hint">{supplementLabels(language)(card.supplement.state)}</span>}
     {!offline && card.coordination?.reportSharedAt && <span className="joint-report-hint">
       <Files size={13} aria-hidden="true" /> {t('sharedReport')} </span>}
     {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span>{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
@@ -141,6 +145,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [canApplyPlanning, setCanApplyPlanning] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
   const [modelOverride, setModelOverride] = useState('');
+  const supplementOptIn = useRef<HTMLInputElement>(null);
   const [agentList, setAgentList] = useState<AgentPreset[] | 'error' | null>(null);
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
@@ -785,6 +790,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         onOpenNode={(nodeId) => onTeam(nodeId)} />
       <TeamCardAssigneeControl key={`assignee:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
         card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
+      {ownMemberId && <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId}
+        cardId={selected.id} link={selected.supplement} offline={offline} onChanged={() => void reload()} />}
       <TeamCardPlanningControl onEditing={setPlanningEditing} key={`planning:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
         card={selected} expectedMemberId={ownMemberId ?? undefined} canApply={canApplyPlanning} offline={offline} onReload={reload} onSaved={() => setNotice(t('savedPlan'))} />
       <TeamCardPlanningRequests key={`planning-requests:${selected.id}`} workspaceId={workspaceId}
@@ -853,6 +860,13 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             value={modelOverride} placeholder={profile.model || t('defaultCli')} autoComplete="off" spellCheck={false}
             onChange={(event) => setModelOverride(event.currentTarget.value)} /></label>
         </details>}
+        {ownMemberId && profile?.kind === 'codex' && profile.enabled && board.supportsRunSupplements && !offline &&
+          !workerBusy && !selected.memberRun && !selected.runningSince && !selected.completedAt &&
+          (!selected.assigneeMemberId || selected.assigneeMemberId === ownMemberId) &&
+          profile.args?.every(arg => arg === '--ignore-user-config' || arg === '--skip-git-repo-check') &&
+          <label className="run-supplement-choice" key={JSON.stringify([ownMemberId, selected.id, selected.revision, profile.id, modelOverride])}>
+            <input ref={supplementOptIn} type="checkbox" />{supplementLabels(language)('opt')}
+          </label>}
         {ownMemberId && selected.coordination && selected.runGate?.dependencies.length === 1 && <TeamFollowStart
           key={ownMemberId + selected.id} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
           card={selected} cards={board.cards} profile={profile} offline={offline} hasCheckout={Boolean(checkoutPath)}
@@ -860,11 +874,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
           if (!ownMemberId) return;
           const actorIdAtStart = ownMemberId;
+          const allowSupplements = supplementOptIn.current?.checked;
+          if (supplementOptIn.current) supplementOptIn.current.checked = false;
           setBusyWorkerCards((current) => [...new Set([...current, selected.id])]);
           setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
           try {
             const result = await window.studio.startTeamMemberAgent({ workspaceId, projectId, cardId: selected.id,
               expectedRevision: selected.revision, expectedMemberId: actorIdAtStart, agentId: selectedAgentId,
+              ...(allowSupplements && { allowSupplements: true as const }),
               ...(profile?.kind === 'codex' && modelOverride.trim() ? { model: modelOverride.trim() } : {}) });
             setWorkerActivity((current) => {
               const previous = current[selected.id];

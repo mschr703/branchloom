@@ -5,6 +5,9 @@
   "license": "SEE LICENSE IN LICENSE",
   "description": "Local command center for AI development",
   "main": "dist-main/main/main.js",
+  "engines": {
+    "node": "^24.15.0 || >=26.0.0"
+  },
   "scripts": {
     "dev": "npm run build:main && concurrently -k \"vite --host 127.0.0.1 --port 5181\" \"wait-on http://127.0.0.1:5181 && node scripts/launch-electron.mjs --dev\"",
     "build:main": "tsc -p tsconfig.main.json",
@@ -83,11 +86,9 @@
     "wait-on": "9.0.3"
   },
   "overrides": {
-    "electron-updater": {
-      "semver@~7.7.3": "7.8.6"
-    },
-    "app-builder-lib": {
-      "semver@~7.7.3": "7.8.6"
-    }
+    "semver@7": "7.8.6",
+    "node-gyp@12": "13.2.0",
+    "tar@>=7 <9": "8.1.10",
+    "minimatch@11": "11.0.13"
   }
 }

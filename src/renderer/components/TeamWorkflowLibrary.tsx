@@ -7,6 +7,7 @@ import type { WorkflowPlanTask, WorkflowPlan } from '../../shared/workflow-plan'
 import { useUiLanguage } from '../ui-language';
 import { agentRoleName } from './AgentIdentity';
 import { WorkflowPlanRoute } from './WorkflowPlanRoute';
+import { WorkflowCardCount, WorkflowCardLink } from './WorkflowCardLink';
 import { WorkflowPlanStart } from './WorkflowPlanStart';
 import { WorkflowPlanEditor } from './WorkflowPlanEditor';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
@@ -22,28 +23,34 @@ type Props = PlanScope & {
 type Change = Exclude<TeamPlanOperation, { action: 'read' }>;
 type Binding = CollaborativeTeamBoard['cards'][number];
 type Apply = (change: Change) => Promise<boolean>;
-type Mode = 'list' | 'new' | 'edit' | 'review' | 'view';
+type Mode = 'list' | 'pair' | 'new' | 'edit' | 'review' | 'view';
 const mutation = () => ({ mutationId: crypto.randomUUID(), confirmed: true as const });
 const version = ({ id, revision }: PlanVersion) => ({ id, revision });
 const bind = (card: Binding) => ({ cardId: card.id, revision: card.revision });
 const available = (card: Binding) => !card.completedAt && !card.memberRun && !card.runningSince;
 
-function Assign({ board, detail, apply, back }: Pick<Props, 'board'> & { detail: PlanDetail; apply: Apply; back: () => void }) {
+type Linked = Map<string, Binding>;
+function Assign({ board, detail, apply, back, linked }: Pick<Props, 'board'> & {
+  detail: PlanDetail; apply: Apply; back: () => void; linked?: Linked;
+}) {
   const language = useUiLanguage();
   const t = workflowPlanLabels(language), w = workflowLabels(language), s = teamPlanText(language);
   const columns = board.columns.filter(item => item.startsAgent === false);
   const [columnId, setColumnId] = useState(columns[0]?.id ?? '');
-  const [bindings, setBindings] = useState<(CardBinding | null)[]>(() => detail.plan.tasks.map(() => null));
+  const [bindings, setBindings] = useState<(CardBinding | null)[]>(() => detail.plan.tasks.map(task => {
+    const source = linked?.get(task.id);
+    return source ? bind(source) : null;
+  }));
   const choices = board.cards.filter(available);
   const stale = bindings.some(item => item && !choices.some(card => card.id === item.cardId && card.revision === item.revision))
     || !columns.some(column => column.id === columnId)
     || detail.plan.tasks.some(task => task.steps.some(step => !columns.some(column => column.id === step.columnId)));
   return <div className="wf-plan-review">
     <strong>{detail.name}</strong><p>{s('policy')}</p>
-    <label>{s('start')}<select value={columnId} onChange={event => setColumnId(event.target.value)}>
+    {bindings.includes(null) && <label>{s('start')}<select value={columnId} onChange={event => setColumnId(event.target.value)}>
       {!columns.some(item => item.id === columnId) && <option value={columnId} disabled>{t('missing')}</option>}
       {columns.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
-    </select></label>
+    </select></label>}
     {detail.plan.tasks.map((task, index) => {
       const current = bindings[index];
       const shown = choices.find(card => card.id === current?.cardId);
@@ -70,6 +77,7 @@ function Assign({ board, detail, apply, back }: Pick<Props, 'board'> & { detail:
         </div>
       </div>;
     })}
+    <WorkflowCardCount language={language} items={bindings} />
     {stale && <p role="alert">{s('stale')}</p>}
     <div className="wf-plan-tools">
       <button type="button" className="secondary-button" onClick={back}>{w('cancel')}</button>
@@ -147,13 +155,14 @@ export function TeamWorkflowLibrary(props: Props) {
   const columns = board.columns.filter(item => item.startsAgent === false);
   const [library, setLibrary] = useState<TeamPlanLibrary>();
   const [example, setExample] = useState<WorkflowPlan>();
+  const [linked, setLinked] = useState<Linked>();
   const [mode, setMode] = useState<Mode>('list');
   const [alert, setAlert] = useState('');
   const [retry, setRetry] = useState<Change>();
   const [pending, setPending] = useState(false);
   const sequence = useRef(0);
   const writing = useRef(false);
-  const editing = mode === 'new' || mode === 'edit' || mode === 'review';
+  const editing = mode === 'pair' || mode === 'new' || mode === 'edit' || mode === 'review';
   const detail = library?.selected;
   useLayoutEffect(() => { onEditing(editing || !!retry); }, [editing, retry, onEditing]);
   useLayoutEffect(() => () => { sequence.current++; }, []);
@@ -198,7 +207,9 @@ export function TeamWorkflowLibrary(props: Props) {
     try {
       const result = await window.studio.teamWorkflowPlans({ ...scope, operation: command });
       if (seq !== sequence.current) return false;
-      setRetry(undefined); setLibrary(result); setMode(result.selected ? 'view' : 'list');
+      const assign = command.action === 'save' && linked && result.selected && !result.selected.active;
+      if (!assign) setLinked(undefined);
+      setRetry(undefined); setLibrary(result); setMode(assign ? 'review' : result.selected ? 'view' : 'list');
       if (command.action === 'apply' || command.action === 'advance') props.reload();
       return true;
     } catch (reason) {
@@ -211,10 +222,10 @@ export function TeamWorkflowLibrary(props: Props) {
   }
 
   // A poll started in the list or preview must never close a newer edit.
-  function enter(next: 'new' | 'review' | 'edit') {
+  function enter(next: 'pair' | 'new' | 'review' | 'edit') {
     sequence.current++; setAlert(''); setPending(false); setMode(next);
   }
-  const back = () => { setAlert(''); setMode('list'); void read(null, 'list'); };
+  const back = () => { setLinked(undefined); setAlert(''); setMode('list'); void read(null, 'list'); };
   const remove = (entry: PlanSummary) => {
     if (!window.confirm(entry.active ? s('question') : t('deleteQuestion'))) return;
     void apply({ action: entry.active ? 'archive' : 'remove', ...mutation(), source: version(entry) });
@@ -226,16 +237,25 @@ export function TeamWorkflowLibrary(props: Props) {
         : !editing && <button type="button" className="text-button" disabled={pending} onClick={back}>{w('refresh')}</button>}
     </div>}
     <fieldset className="team-plan-content" disabled={pending || props.disabled || !!retry || props.offline} aria-busy={pending}>
-      {mode === 'new' || mode === 'edit' ? <>
+      {mode === 'pair' ? <WorkflowCardLink language={language} cards={board.cards.filter(available)} columns={columns}
+        locked={props.offline || board.projectPauseState !== 'active' || board.queueState === 'running' || !manage}
+        onSaving={onSaving} canPlan={() => true} onBack={back} onOpen={props.onOpenCard} onDenied={onAccessDenied}
+        onPlan={(plan, selection) => { setExample(plan); setLinked(selection); enter('new'); }}
+        onConnect={async (first, next, mutationId) => {
+          await window.studio.changeTeamRunOrder({ ...scope, mutationId, action: 'add', confirmed: true,
+            childCardId: next.id, prerequisiteCardId: first.id, expectedChildRevision: next.revision,
+            expectedPrerequisiteRevision: first.revision });
+          props.reload();
+        }} /> : mode === 'new' || mode === 'edit' ? <>
         <p>{s('draft')} {s('role')}</p>
         <WorkflowPlanEditor key={mode === 'new' ? 'new' : detail?.id} language={language} columns={columns}
           suggestionScope={manage ? { projectId, team: { workspaceId, expectedMemberId } } : undefined}
-          initialPlan={mode === 'edit' ? detail?.plan : example} onCancel={back}
+          initialPlan={mode === 'edit' ? detail?.plan : example} linked={linked} onCancel={back}
           onSave={async plan => {
             if (!await apply({ action: 'save', ...mutation(), plan, previous: mode === 'edit' && detail ? version(detail) : null }))
               throw new Error(t('failed'));
           }} />
-      </> : mode === 'review' && detail ? <Assign board={board} detail={detail} apply={apply} back={back} />
+      </> : mode === 'review' && detail ? <Assign board={board} detail={detail} apply={apply} back={back} linked={linked} />
         : mode === 'view' && detail ? <>
           <div className="wf-plan-tools">
             <button type="button" className="text-button" onClick={back}>{t('library')}</button>
@@ -247,6 +267,7 @@ export function TeamWorkflowLibrary(props: Props) {
             review={() => enter('review')} />
         </> : <>
           {manage ? <WorkflowPlanStart language={language} columns={columns} disabled={!library}
+            onLink={() => enter('pair')}
             onCreate={plan => { setExample(plan); enter('new'); }} />
             : <div><h3>{t('library')}</h3><p>{s('role')}</p></div>}
           {!library && !alert && <p role="status">{w('loading')}</p>}

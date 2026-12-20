@@ -9,6 +9,9 @@ import type {
   TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal, TeamManagerScope,
 } from '../../shared/team-manager-coordination';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
+import { TeamJointReview } from './TeamJointResults';
+import { useUiLanguage } from '../ui-language';
+import { jointDiscrepancy, jointLabels } from '../manager-joint-checks';
 import { AgentIdentity } from './AgentIdentity';
 import './team-manager-coordination.css';
 
@@ -101,7 +104,8 @@ function waitingFor(group: TeamManagerGroupStatus, cards: Map<string, Card>) {
   return '';
 }
 
-function GroupEvidence({ group, cards }: { group: TeamManagerGroupStatus; cards: Map<string, Card> }) {
+function GroupEvidence({ group, cards, issue }: { group: TeamManagerGroupStatus; cards: Map<string, Card>;
+  issue?: ReturnType<typeof jointDiscrepancy> }) {
   const waiting = waitingFor(group, cards);
   const check = group.check;
   const blocked = group.runs.find(r => r.state === 'waiting' && cards.get(r.cardId)?.runGate?.canStart === false);
@@ -110,7 +114,7 @@ function GroupEvidence({ group, cards }: { group: TeamManagerGroupStatus; cards:
     ? 'Zuerst „' + label(predecessor.prerequisiteCardId, cards) + '“, danach „' + label(blocked.cardId, cards) + '“.'
     : null;
   return <>
-    <p>{next ?? group.detail}</p>
+    <p>{issue ? issue.reason + ' ' + issue.next : next ?? group.detail}</p>
     {!next && waiting && <p className="manager-wait">{waiting}</p>}
     <details className="manager-evidence">
       <summary>Absprache und Belege · Version {group.revision}</summary>
@@ -223,6 +227,8 @@ export function TeamManagerCoordination(props: Props) {
 function ProjectManager({ workspaceId, projectId, memberId, canManage: workspaceAllows, board, offline, refresh, cardEditing, onEditing, onOpenCard,
   onSelect, onSaved, onAccessDenied, deviceSuggestions, onOverview, review, standalone = false, workflow = false, canReorder = true, onSaving }: Props) {
   const panelId = useId();
+  const language = useUiLanguage();
+  const [joint, setJoint] = useState<string>();
   const [expanded, setExpanded] = useState(standalone || workflow);
   useEffect(() => { if (deviceSuggestions?.length) setExpanded(true); }, [deviceSuggestions]);
   const [more, setMore] = useState(false);
@@ -241,6 +247,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   const writing = useRef(false);
   const scope = { workspaceId, projectId, expectedMemberId: memberId };
   const ready = state === 'ready' && !offline;
+  useEffect(() => { if (!ready) setJoint(undefined); }, [ready]);
   useLayoutEffect(() => {
     onOverview?.(ready ? report : null);
     return () => onOverview?.(null);
@@ -410,6 +417,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     const group = 'groupId' in item ? item : null;
     const stale = unavailable(item, cards) || group?.stale;
     const busy = running(item, cards);
+    const issue = ready && group && !stale && !busy ? jointDiscrepancy(group, cards, language) : undefined;
     const matching = group?.check && group.cardIds.every(id =>
       group.runs.some(run => run.cardId === id && run.state === 'finished' && run.digest));
     const stateLabel = !ready ? 'Letzter Stand' : stale ? 'Erneut prüfen' :
@@ -429,9 +437,12 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
               aria-label={'Karte „' + label(id, cards) + '“ öffnen · #' + id.slice(0, 6)}>
               <span>{label(id, cards)}</span><ArrowUpRight size={14} aria-hidden="true" />
             </button> : <strong key={id}>{label(id, cards)}</strong>)}</div>
-          <small>{'source' in item ? item.source === 'manager' ? 'KI-Vorschlag' : 'Automatisch erkannt' : stateLabel}</small>
+          <small>{'source' in item ? item.source === 'manager' ? 'KI-Vorschlag' : 'Automatisch erkannt' : issue?.title ?? stateLabel}</small>
         </div>
         <div className="manager-actions">
+          {issue && group && typeof window.studio.teamJointOverview === 'function' &&
+            <button type="button" className="text-button" disabled={cardEditing} aria-haspopup="dialog"
+              onClick={() => setJoint(group.groupId)}>{jointLabels(language).open}</button>}
           {inspect && !standalone && <button className="text-button" type="button" disabled={cardEditing || !ready}
             onClick={() => { onSelect(inspect); setExpanded(false); }}>Verlauf</button>}
           {canManage && (!group || item.cardIds.length === 2) &&
@@ -446,7 +457,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
         {advised && !fixed && !full(advised) && <p>Vorschlag für den Start&ensp;
           <bdi>{cardName(advised.before, advised.after)}</bdi> vor <bdi>{cardName(advised.after, advised.before)}</bdi>
         </p>}
-      </> : <GroupEvidence group={item} cards={cards} />}
+      </> : <GroupEvidence group={item} cards={cards} issue={issue} />}
       {group && ready && <TeamManagerNextStep group={group} cards={board.cards}
         onOpenCard={!cardEditing ? onOpenCard : undefined} />}
       {busy && canManage && <p>Änderungen sind nach dem Lauf möglich.</p>}
@@ -460,6 +471,9 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     : [proposals.length && proposals.length + (proposals.length === 1 ? ' Vorschlag' : ' Vorschläge'),
       groups.length && groups.length + (groups.length === 1 ? ' Absprache' : ' Absprachen')].filter(Boolean).join(' · ');
   return <section className="team-manager-coordination" aria-label={standalone ? 'Kartenabsprachen' : 'Team-Manager'}>
+    {joint && ready && <TeamJointReview workspaceId={workspaceId} projectId={projectId}
+      memberId={memberId} members={null} board={board} groupId={joint} onCard={onOpenCard}
+      close={() => { setJoint(undefined); setRetry(current => current + 1); }} />}
     <button className="manager-toggle" type="button" aria-expanded={expanded} aria-controls={panelId}
       disabled={Boolean(draft)} onClick={() => setExpanded(!expanded)}>
       <ChevronRight size={14} aria-hidden="true" /><Network size={16} aria-hidden="true" />{standalone ? 'Kartenabsprachen' : 'Team-Manager'}

@@ -25,7 +25,7 @@ export function guardSharedArchive(db: Database.Database, projectId: string, car
       UNION ALL SELECT child.card_id,parent.card_id FROM workflow_plan_members child
         JOIN workflows w ON w.id=child.workflow_id JOIN json_each(child.after_json) edge
         JOIN workflow_plan_members parent ON parent.workflow_id=edge.value AND parent.run_id=child.run_id
-        WHERE w.project_id=@projectId AND w.state!='done'
+        WHERE w.project_id=@projectId AND w.state NOT IN ('done','cancelled')
     ), related(id) AS (
       SELECT @cardId UNION SELECT child FROM edges WHERE parent=@cardId UNION SELECT parent FROM edges WHERE child=@cardId
       UNION SELECT card_id FROM team_coordination_cards

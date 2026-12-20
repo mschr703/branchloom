@@ -157,6 +157,15 @@ it('blocks a join when an isolated branch has an unintegrated file despite succe
   expect(existsSync(join(f.checkout, 'unshared.txt'))).toBe(false);
   expect(existsSync(join(f.checkout, 'out', 'join'))).toBe(false);
   expect(f.flow('join').startError?.message).toContain('Worktree');
+  // Neither the workflow button nor a direct card launch may bypass the blocked join.
+  const joinFlow = f.flow('join');
+  const cardId = joinFlow.cardIds[0]!;
+  const before = f.store.card(cardId).columnId;
+  expect(() => f.engine.setState({ id: joinFlow.id, state: 'running' })).toThrow('Worktree');
+  expect(() => f.runner.start({ cardId, agentId: joinFlow.steps[0]!.agentId!, mode: 'one-shot' })).toThrow('Worktree');
+  expect(f.store.card(cardId).columnId).toBe(before);
+  expect(f.store.latestSession(cardId)).toBeNull();
+  expect(f.trace()).toEqual(fork);
   expect(f.git('rev-parse','HEAD')).toBe(f.baseline);
 }, 180_000);
 

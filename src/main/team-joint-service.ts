@@ -7,7 +7,8 @@ import { installLocalReviewBase, rememberStage, reviewPacket, stageKey } from '.
 import { randomUUID } from 'node:crypto';
 import { TeamJointWatch } from './team-joint-watch';
 import { JointProjectSnapshot } from './team-joint-project';
-import { inspectJointCheck, jointCheckHistory } from './team-joint-checks';
+import { validJointCheckStatus, validJointCheckSummary, type JointCheckSummary, type SetJointCheckStatus } from '../shared/team-joint-check-status';
+import { inspectJointCheck, jointCheckHistory, localCheckSelection } from './team-joint-checks';
 import type { JointCheckRequest, JointChecks } from '../shared/team-joint-checks';
 import type { JointProjectRequest, JointProjectPreview } from '../shared/team-joint-project';
 import type { JointProject, JointWatchRequest, JointCancelWatch, JointBranchConsent, JointBranchCreate,
@@ -75,6 +76,10 @@ export function checkedJointOverview(raw: unknown, scope: JointScope): JointOver
       throw Error(INVALID);
     view.report = { checkedAt: report.checkedAt, sharedAt: report.sharedAt, commit: report.commit,
       outcome: report.outcome as NonNullable<JointOverview['report']>['outcome'] };
+  }
+  if (raw.checkStatus !== undefined) {
+    if (!view.report || !validJointCheckStatus(raw.checkStatus)) throw Error(INVALID);
+    view.checkStatus = raw.checkStatus;
   }
   if (parts.some(p => p.branchConsent) && (!view.report || view.report.outcome === 'fields-failed'
     || parts.some(p => !p.branchConsent))) throw Error(INVALID);
@@ -342,7 +347,8 @@ export class TeamJointService {
         } });
       signal?.throwIfAborted();
       this.db.prepare('INSERT OR REPLACE INTO local_joint_previews (id, receipt) VALUES (?, ?)').run(id, JSON.stringify(receipt));
-      return result;
+      const localChecks = localCheckSelection(this.db, scope, receipt);
+      return localChecks ? { ...result, localChecks } : result;
     } finally { this.active.delete(id); }
   }
 
@@ -413,6 +419,42 @@ export class TeamJointService {
     const next = checkedJointOverview(value, scope);
     if (next.fingerprint !== receipt.fingerprint || next.report?.commit !== receipt.commit ||
       next.report.checkedAt !== receipt.builtAt || next.report.outcome !== receipt.outcome) throw Error(INVALID);
+    return next;
+  }
+
+  async setCheckStatus(input: SetJointCheckStatus): Promise<JointOverview> {
+    const scope = jointScope(input);
+    if (input.confirmed !== true || input.localOnly !== undefined || !validHash(input.fingerprint)
+      || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0
+      || (input.action !== 'share-checks' && input.action !== 'withdraw-checks')) throw Error(INVALID);
+    const actor = await this.actor(scope);
+    let overview: JointOverview;
+    let summary: JointCheckSummary | null = null;
+    if (input.action === 'share-checks') {
+      const current = await this.verified(input);
+      if (actor.fingerprint !== current.actor.fingerprint || current.overview.report?.checkedAt !== current.receipt.builtAt
+        || current.overview.report?.outcome !== current.receipt.outcome) throw Error(CHANGED);
+      overview = current.overview;
+      const local = localCheckSelection(this.db, scope, current.receipt);
+      if (!local || JSON.stringify(local) !== JSON.stringify(input.reviewed)
+        || !validJointCheckSummary(local.summary, Date.now())) throw Error(CHANGED);
+      summary = local.summary;
+    } else {
+      // Revocation must also work during a pause and after the local checkout was removed.
+      overview = await this.status(scope, actor);
+    }
+    const { expectedRevision, action, fingerprint, commit } = input;
+    if (!overview.owner || !overview.checkStatus || overview.report?.commit !== commit ||
+      overview.fingerprint !== fingerprint || (overview.checkStatus.revision !== expectedRevision &&
+        (overview.checkStatus.revision !== expectedRevision + 1 ||
+          JSON.stringify(overview.checkStatus.summary) !== JSON.stringify(summary)))) throw Error(CHANGED);
+    // Construct a new request. Never pass the renderer payload, local attempt IDs, file paths or text.
+    const raw = await this.remote.jointResult(scope, { action, confirmed: true, fingerprint, commit,
+      selection: overview.selection, expectedRevision, ...(summary && { summary }) }, actor);
+    const next = checkedJointOverview(raw, scope);
+    if (!next.owner || next.fingerprint !== fingerprint || next.report?.commit !== commit ||
+      next.checkStatus?.revision !== expectedRevision + 1 ||
+      JSON.stringify(next.checkStatus.summary) !== JSON.stringify(summary)) throw Error(CHANGED);
     return next;
   }
 

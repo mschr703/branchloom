@@ -6,6 +6,8 @@ import { expect, it, onTestFinished } from 'vitest';
 import { changeTeamRunOrder } from '../../src/main/team-run-order';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
+import { WorkflowEngine } from '../../src/main/workflows';
+import type { SessionRunner } from '../../src/main/cli';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace, claimHostedTeamInvite, requireHostedAccount } from '../../src/main/team-hosted-accounts';
@@ -166,6 +168,31 @@ it('rejects malformed or unconfirmed data, duplicate bindings and mismatched ser
   expect(() => checkedPlanLibrary({ ...result, receipt: null }, save)).toThrow(TEAM_ORDER_INVALID);
 });
 
+it('holds team cards out of local draft edits and old conflicting routes until the team workflow is removed', () => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const free = f.create('Another card').cardId;
+  const draft = f.store.createWorkflow({ projectId, name: 'Local route', cardIds: [free],
+    steps: [{ id: randomUUID(), columnId: f.target, agentId: null, requireApproval: false }] });
+  const active = f.run(f.apply()).selected!;
+  const bound = active.cards[0]!.cardId;
+  const edit = { id: draft.id, name: 'New route', steps: draft.steps, cardIds: [bound] };
+  expect(() => f.store.updateDraftWorkflow(edit)).toThrow('gemeinsamen Ablauf');
+  expect(f.store.workflow(draft.id)).toEqual(draft);
+  // A pre-upgrade client could save this conflict. Reopening must not let it move the shared card.
+  f.store.db.prepare('UPDATE workflows SET card_ids_json=? WHERE id=?').run(JSON.stringify([bound]), draft.id);
+  f.restart();
+  const engine = new WorkflowEngine(f.store, {} as SessionRunner);
+  const start = () => engine.setState({ id: draft.id, state: 'running' });
+  expect(start).toThrow('gemeinsamen Ablauf');
+  expect(f.store.workflow(draft.id).state).toBe('draft');
+  expect(f.store.card(bound).columnId).toBe(f.columnId);
+  f.run({ action: 'archive', ...mutation(), source: active });
+  expect(f.store.updateDraftWorkflow(edit).cardIds).toEqual([bound]);
+  expect(start().pauseReason).toBe('manual');
+  expect(f.store.card(bound).columnId).toBe(f.target);
+});
+
 it('protects links and excludes active team tasks from local queue claiming until explicitly released', () => {
   const f = fixture();
   const active = f.run(f.apply()).selected!;
@@ -179,7 +206,7 @@ it('protects links and excludes active team tasks from local queue claiming unti
   expect(remove).toThrow(TEAM_ORDER_CHANGED);
   expect(() => setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [] })).toThrow('Workflow-Vorlage');
   expect(() => f.store.createWorkflow({ projectId: f.scope.projectId, name: 'Another route', cardIds: [child],
-    steps: [{ id: randomUUID(), columnId: f.columnId, agentId: null, requireApproval: false }] })).toThrow('shared workflow');
+    steps: [{ id: randomUUID(), columnId: f.columnId, agentId: null, requireApproval: false }] })).toThrow('gemeinsamen Ablauf');
   f.run({ action: 'archive', ...mutation(), source: active });
   expect(f.store.queueCandidates(f.scope.projectId)).toHaveLength(4);
   expect(teamRunGate(f.store, f.scope.projectId, child, true)).toMatchObject({

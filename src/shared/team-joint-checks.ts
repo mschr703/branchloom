@@ -25,6 +25,7 @@ export type JointCheck = (RouteCheck | { source: 'manual'; steps: ManualStep[] }
   contributions: JointResult['contributions'];
 };
 export interface JointChecks {
+  localChecks?: import('./team-joint-check-status').LocalCheckSelection | null;
   commit: string;
   fingerprint: string;
   pages: string[];

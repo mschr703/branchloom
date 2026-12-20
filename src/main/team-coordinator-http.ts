@@ -9,6 +9,7 @@ import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, listActiveTeamMemberInvites, teamInviteWorkspaceId,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember, revokeTeamMemberInvite,
+  teamMemberHasProjectCapability,
   createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   changeTeamMemberColor, type TeamMemberColor, readTeamAgentBase, changeTeamAgentBase, changeTeamAgentStart,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
@@ -24,6 +25,9 @@ import { teamBoardSnapshot } from './team-board';
 import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from './team-design-proofs';
 import { PROOF_BODY_LIMIT, PROOF_UNAVAILABLE, type ProofCommand } from '../shared/team-design-proofs';
 import { postTeamCoordination, projectCoordinationLinks, readTeamRunCoordination, saveTeamCoordination, teamCoordination } from './team-coordination';
+import { handleRunSupplement } from './team-run-supplement';
+import { supplementLinks } from './team-run-supplement-store';
+import { supplementDenied, supplementChanged, type SupplementCommand } from '../shared/team-run-supplement';
 import type { TeamCoordinationPost } from '../shared/team-coordination';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from './team-card-planning-requests';
@@ -53,6 +57,7 @@ import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
+import { MANAGER_CHECKS_ACCEPT } from '../shared/team-manager-joint-checks';
 import { teamHandoffPreview } from './team-handoff-preview';
 import { reviewBaseHistory } from './team-review-base';
 import { grantResultSharing, jointResultRequest } from './team-joint-results';
@@ -892,6 +897,9 @@ export class TeamCoordinatorHttp {
           }
           // Only the authenticated project board carries group links. Shared viewer links stay unchanged.
           const groups = projectCoordinationLinks(this.store.db, board[1]!, visibleCardIds, this.now());
+          const supplements = supplementLinks(this.store.db, board[1]!, reader.id,
+            reader.role === 'owner' || reader.role === 'admin' && teamMemberHasProjectCapability(this.store.db, reader.id, board[1]!, 'accept_plan'),
+            visibleCardIds, this.now());
           const rows = visibleCardIds.length ? this.store.db.prepare(`SELECT id, content_revision, assignee_member_id,
               planned_due_date, completed_at, s.stamp AS archiveStamp
             FROM cards c LEFT JOIN team_card_archive_states s ON s.card_id=c.id
@@ -927,12 +935,14 @@ export class TeamCoordinatorHttp {
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null }> : [];
           return { ...snapshot, supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
+            supportsRunSupplements: true,
             cardArchiveVersion: ARCHIVE_VERSION,
             ...(hasArchiveRequests(this.store.db, reader, board[1]!) ? { pendingArchiveRequests: true } : {}),
             cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             archiveStamp: stamps.get(card.id),
             ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
+            ...(supplements.has(card.id) ? { supplement: supplements.get(card.id) } : {}),
             ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
@@ -940,6 +950,14 @@ export class TeamCoordinatorHttp {
             memberRun: memberRuns.get(card.id) ?? null })), recentMemberRuns };
         })();
         return reply(response, 200, view);
+      }
+      const supplement = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/run-supplement$/.exec(path);
+      if (request.method === 'POST' && supplement) {
+        const command = await body(request, 4096);
+        if (requestUrl.search || command.projectId !== supplement[1] || command.cardId !== supplement[2])
+          throw Error('Invalid request body');
+        return reply(response, 200, handleRunSupplement(this.store, actorCredential, command as SupplementCommand,
+          this.hostedAccountsRequired, this.now()));
       }
       const memberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-runs$/.exec(path);
       if (memberRuns && request.method === 'GET') {
@@ -996,7 +1014,8 @@ export class TeamCoordinatorHttp {
         const projectId = coordinationManager[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid team coordination request.');
         if (request.method === 'GET') return reply(response, 200,
-          teamManagerCoordination(this.store, actorCredential, projectId, this.managerExecutor !== null, this.hostedAccountsRequired));
+          teamManagerCoordination(this.store, actorCredential, projectId, this.managerExecutor !== null,
+            this.hostedAccountsRequired, request.headers.accept === MANAGER_CHECKS_ACCEPT, this.now()));
         const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         if (actor.role !== 'owner') return reply(response, 403, { error: 'Team action is not permitted' });
         const value = await body(request);
@@ -1072,7 +1091,8 @@ export class TeamCoordinatorHttp {
         const input = { credential: actorCredential, projectId: memberRunAction[1]!,
           runId: memberRunAction[2]!, deviceId: value.deviceId as string };
         if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, {
-          ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined },
+          ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined,
+          supplementDigest: value.supplementDigest as string | undefined },
           this.hostedAccountsRequired));
         if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
@@ -1267,6 +1287,8 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: message });
       } else if (message === 'Pause the project queue before promoting a Whiteboard draft.') {
         reply(response, 423, { error: message });
+      } else if (message === supplementDenied || message === supplementChanged) {
+        reply(response, message === supplementDenied ? 403 : 409, { error: message });
       } else if (message === deputyDenied || message === deputyChanged) {
         reply(response, message === deputyDenied ? 403 : 409, { error: message });
       } else if (message === TEAM_ORDER_INVALID || message === TEAM_ORDER_DENIED || message === TEAM_ORDER_CYCLE ||

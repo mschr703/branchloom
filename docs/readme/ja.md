@@ -79,7 +79,7 @@ Atlas にオフラインモードを追加するとします。登山ルート�
 <a id="source"></a>
 ## ソースから実行する
 
-Windows 11、Node.js 24、Git を使います。環境に合うビルド済みバイナリがない場合、ネイティブ依存関係のビルドに Visual Studio C++ Build Tools が必要になることがあります。
+Windows 11、Node.js 24.15+、Git を使います。環境に合うビルド済みバイナリがない場合、ネイティブ依存関係のビルドに Visual Studio C++ Build Tools が必要になることがあります。
 
 ```powershell
 git clone https://github.com/mschr703/branchloom.git

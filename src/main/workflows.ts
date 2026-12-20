@@ -1,6 +1,7 @@
 import type { Session, Workflow } from '../shared/types';
 import { assertWorkflowPlanProfile } from './workflow-plan';
 import { WorkflowRounds } from './workflow-round';
+import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { DONE_MARKER, SessionRunner } from './cli';
 import { StudioStore } from './store';
@@ -65,7 +66,13 @@ export class WorkflowEngine {
       this.rounds.stopFor(paused);
       return paused;
     }
-    assertNoWorkflowRound(this.store.db, this.store.workflow(input.id).projectId);
+    const flow = this.store.workflow(input.id);
+    assertNoWorkflowRound(this.store.db, flow.projectId);
+    // A resume can record a manual completion or release an approval before pump runs.
+    if (flow.state === 'paused') {
+      for (const cardId of flow.cardIds)
+        checkPlanCardInputs(this.store, cardId, !!flow.steps[flow.currentStep]?.useWorktree);
+    }
     return this.claim(input);
   }
 
@@ -78,6 +85,7 @@ export class WorkflowEngine {
   }
 
   private checkPlanStep(workflow: Workflow): void {
+    this.store.assertLocalWorkflowCards(workflow.cardIds);
     if (!workflow.plan) return;
     if (busyCards(this.store.db, new Set(workflow.cardIds)))
       throw new Error('Die Workflow-Karte ist für einen anderen Lauf reserviert oder bereits aktiv.');
@@ -95,6 +103,7 @@ export class WorkflowEngine {
       || expected.pauseReason !== old.pauseReason || expected.updatedAt !== old.updatedAt))
       throw new Error('Workflow changed. Review the current step before continuing.');
     if (old.queueSkip && input.state !== 'paused') throw new Error('Dieser Queue-Workflow wurde übersprungen und kann nicht erneut gestartet werden. Sein Verlauf bleibt erhalten.');
+    if (old.state === 'cancelled') throw new Error('Dieser Ablauf wurde beendet. Übernimm die Vorlage für einen neuen Ablauf.');
     if (old.state === 'done') throw new Error('Completed workflows cannot be restarted');
     if (old.state === 'draft' && input.state === 'paused') throw new Error('Ein ungestarteter Workflow kann nicht pausiert werden.');
     if (input.state === 'running') {
@@ -266,6 +275,9 @@ export class WorkflowEngine {
             // Automatic follow-up steps also use the current profile and occupancy of this card.
             this.checkPlanStep(workflow);
             if (workflow.plan && step.agentId) attempt = this.rounds.reserve(workflow);
+            // The round already verified its inputs. Individual and legacy routes must do so
+            // before a column move, including a manual step with no process to launch.
+            if (!attempt) checkPlanCardInputs(this.store, card.id, !!step.useWorktree);
             if (card.columnId !== step.columnId) this.store.moveCard({ id: card.id, columnId: step.columnId });
           } catch (error) {
             this.pauseAfterError(id, error);

@@ -5,7 +5,7 @@ Describe the user flow, affected modules, and any limitations.
 ## Verification
 
 - [ ] Relevant tests and `npm run typecheck` passed.
-- [ ] `npm run build`, `npm audit --audit-level=critical`, and `node scripts/check-public.mjs` passed, or I explain why they could not run.
+- [ ] `npm run build`, `npm audit --audit-level=high`, and `node scripts/check-public.mjs` passed, or I explain why they could not run.
 - [ ] I disclosed any third-party code, assets, or generated material and its source/license.
 - [ ] I did not include secrets, private data, browser profiles, or real user content.
 

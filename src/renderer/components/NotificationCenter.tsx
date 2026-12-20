@@ -1,5 +1,5 @@
 import { AgentIdentity } from './AgentIdentity';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Bell, SlidersHorizontal, X } from 'lucide-react';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import type { ReleaseUpdateState } from '../../shared/release-update';
@@ -16,7 +16,7 @@ import { dismissTeamCardDueNotice, dueAssignedTeamCards, loadTeamCardDueNotices,
   type TeamCardDueNotice } from '../team-card-due-notices';
 import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeamReminderState,
   readTeamReminderPreferences, saveTeamReminderPreferences, snoozeTeamReminder,
-  type TeamReminderPreferences } from '../team-calendar-reminders';
+  type TeamReminderAccount, type TeamReminderPreferences } from '../team-calendar-reminders';
 import { readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification,
   type NotificationPreferences } from '../notification-preferences';
 import { ReleaseUpdateNotice } from './ReleaseUpdateNotice';
@@ -155,7 +155,8 @@ const preferenceOptions = ['teamMessages', 'teamCardDue', 'agentRuns', 'workflow
 type NotificationError = '' | 'calendarError' | 'teamError' | 'runError' | 'eventStale' | 'teamStale' | 'runStale' | 'accessError';
 
 export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard,
-  activeProjectId, language = 'de' }: {
+  activeProjectId, reminderAccount, language = 'de' }: {
+  reminderAccount?: TeamReminderAccount | null;
   onOpenItem: (item: GlobalInboxItem) => void;
   onOpenInbox: () => void;
   onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string; topicCardId: string | null;
@@ -217,26 +218,37 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const dueCardRefresh = useRef<(() => void) | null>(null);
   const currentTeamProject = useRef(activeProjectId);
   currentTeamProject.current = activeProjectId;
+  // A project can remain selected while its saved account changes. Invalidate old reads
+  // and pending navigation before a new account can see the previous member's reminders.
+  const reminderEpoch = useRef(0);
+  const reminderIdentity = JSON.stringify([activeProjectId, reminderAccount?.workspaceId,
+    reminderAccount?.memberId, reminderAccount === null]);
+  useLayoutEffect(() => {
+    setCalendarNotices([]); setCalendarError(''); setCalendarLimited(false); setCalendarOpening('');
+    setDueCards([]); setDueCardsError(''); setDueCardsLimited(false); setDueCardOpening('');
+    return () => { reminderEpoch.current++; };
+  }, [reminderIdentity]);
 
   useEffect(() => {
-    if (!activeProjectId || !onOpenTeamCard || !preferences.teamCardDue ||
+    if (reminderAccount === null || !activeProjectId || !onOpenTeamCard || !preferences.teamCardDue ||
       typeof window.studio?.teamConnections !== 'function') {
       setDueCards([]); setDueCardsLimited(false); setDueCardsError(''); dueCardRefresh.current = null; return;
     }
+    const epoch = reminderEpoch.current;
     let active = true;
     let generation = 0;
     const refresh = () => {
-      if (document.hidden) return;
+      if (document.hidden || epoch !== reminderEpoch.current) return;
       const requestId = ++generation;
       setDueCards([]); setDueCardsLimited(false); setDueCardsError('');
       void loadTeamCardDueNotices(activeProjectId, true,
         { start: reminderPreferences.quietStart, end: reminderPreferences.quietEnd },
-        availableStorage()).then((page) => {
-          if (active && requestId === generation) {
+        availableStorage(), undefined, reminderAccount).then((page) => {
+          if (active && epoch === reminderEpoch.current && requestId === generation) {
             setDueCards(page.items); setDueCardsLimited(page.limited);
           }
         }).catch(() => {
-          if (active && requestId === generation) setDueCardsError('load');
+          if (active && epoch === reminderEpoch.current && requestId === generation) setDueCardsError('load');
         });
     };
     dueCardRefresh.current = refresh;
@@ -246,21 +258,22 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; generation++; clearInterval(timer); dueCardRefresh.current = null;
       document.removeEventListener('visibilitychange', visible); };
-  }, [activeProjectId, Boolean(onOpenTeamCard), preferences.teamCardDue,
+  }, [reminderIdentity, Boolean(onOpenTeamCard), preferences.teamCardDue,
     reminderPreferences.quietStart, reminderPreferences.quietEnd]);
 
   useEffect(() => {
-    if (!activeProjectId || !onOpenTeamCalendar || typeof window.studio?.teamConnections !== 'function') {
+    if (reminderAccount === null || !activeProjectId || !onOpenTeamCalendar || typeof window.studio?.teamConnections !== 'function') {
       setCalendarNotices([]); setCalendarLimited(false); setCalendarError(''); calendarRefresh.current = null; return;
     }
+    const epoch = reminderEpoch.current;
     let active = true;
     let generation = 0;
     const refresh = () => {
-      if (document.hidden) return;
+      if (document.hidden || epoch !== reminderEpoch.current) return;
       const requestId = ++generation;
       setCalendarNotices([]); setCalendarLimited(false); setCalendarError('');
-      void loadTeamCalendarNotices(activeProjectId, reminderPreferences, availableStorage()).then((page) => {
-        if (active && requestId === generation) {
+      void loadTeamCalendarNotices(activeProjectId, reminderPreferences, availableStorage(), undefined, reminderAccount).then((page) => {
+        if (active && epoch === reminderEpoch.current && requestId === generation) {
           const currentTime = Date.now();
           const storage = availableStorage();
           setCalendarNotices(page.items.filter((item) => {
@@ -270,7 +283,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           setCalendarLimited(page.limited);
         }
       }).catch(() => {
-        if (active && requestId === generation) setCalendarError('calendarError');
+        if (active && epoch === reminderEpoch.current && requestId === generation) setCalendarError('calendarError');
       });
     };
     calendarRefresh.current = refresh;
@@ -283,7 +296,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; generation++; clearInterval(timer); calendarRefresh.current = null;
       document.removeEventListener('visibilitychange', visible); };
-  }, [activeProjectId, Boolean(onOpenTeamCalendar), reminderPreferences]);
+  }, [reminderIdentity, Boolean(onOpenTeamCalendar), reminderPreferences]);
 
   useEffect(() => {
     if (!activeProjectId || !onOpenTeamDiscussion || typeof window.studio?.teamConnections !== 'function') {
@@ -537,18 +550,19 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           className="notification-item notification-reminder">
           <button type="button" className="notification-reminder-open" disabled={calendarOpening === item.key}
             onClick={() => {
+              const epoch = reminderEpoch.current;
               setCalendarOpening(item.key);
-              void Promise.all([
-                window.studio.teamWorkspace(item.scope.workspaceId),
-                window.studio.teamCalendarEvents({ workspaceId: item.scope.workspaceId,
-                  projectId: item.scope.projectId, expectedMemberId: item.scope.memberId }),
-              ]).then(([workspace, page]) => {
+              void window.studio.teamWorkspace(item.scope.workspaceId).then(async workspace => {
+                if (epoch !== reminderEpoch.current) return;
+                const page = await window.studio.teamCalendarEvents({ workspaceId: item.scope.workspaceId,
+                  projectId: item.scope.projectId, expectedMemberId: item.scope.memberId });
+                if (epoch !== reminderEpoch.current) return;
                 const current = page.events.find((event) => event.id === item.event.id &&
                   event.startsAt === item.event.startsAt && !event.cancelledAt &&
                   event.participantIds.includes(item.scope.memberId));
                 if (currentTeamProject.current !== item.scope.projectId ||
                   workspace.member.id !== item.scope.memberId ||
-                  !workspace.projects.some((project) => project.id === item.scope.projectId) || !current) {
+                  !workspace.projects.some((project) => project.id === item.scope.projectId && !project.archived) || !current) {
                   if (workspace.member.id !== item.scope.memberId ||
                     !workspace.projects.some((project) => project.id === item.scope.projectId)) {
                     clearTeamReminderState(availableStorage(), item.scope);
@@ -563,12 +577,13 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
                 onOpenTeamCalendar({ workspaceId: item.scope.workspaceId, projectId: item.scope.projectId,
                   eventId: item.event.id, startsAt: item.event.startsAt });
               }).catch((reason: unknown) => {
+                if (epoch !== reminderEpoch.current) return;
                 if (/access was revoked|not permitted/i.test(reason instanceof Error ? reason.message : String(reason))) {
                   clearTeamReminderState(availableStorage(), item.scope);
                 }
                 setCalendarNotices([]);
                 setCalendarError('accessError');
-              }).finally(() => setCalendarOpening(''));
+              }).finally(() => { if (epoch === reminderEpoch.current) setCalendarOpening(''); });
             }}>
             <span className="notification-item-meta"><span>{item.event.kind === 'review' ? t.review : t.meeting} · {runNoticeTime(item.event.startsAt, language)}</span>
               <span className="notification-new">{item.late ? t.missed : t.due}</span></span>
@@ -596,16 +611,18 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           className="notification-item notification-reminder notification-due-card">
           <button type="button" className="notification-reminder-open" disabled={dueCardOpening === item.key}
             onClick={() => {
+              const epoch = reminderEpoch.current;
               setDueCardOpening(item.key);
-              void Promise.all([
-                window.studio.teamWorkspace(item.scope.workspaceId),
-                window.studio.teamBoard({ workspaceId: item.scope.workspaceId, projectId: item.scope.projectId }),
-              ]).then(([workspace, board]) => {
+              void window.studio.teamWorkspace(item.scope.workspaceId).then(async workspace => {
+                if (epoch !== reminderEpoch.current) return;
+                const board = await window.studio.teamBoard({ workspaceId: item.scope.workspaceId, projectId: item.scope.projectId,
+                  expectedMemberId: item.scope.memberId });
+                if (epoch !== reminderEpoch.current) return;
                 const current = dueAssignedTeamCards(board, item.scope, [], new Date())
                   .find((entry) => entry.key === item.key);
                 const project = workspace.projects.find((entry) => entry.id === item.scope.projectId);
                 if (currentTeamProject.current !== item.scope.projectId ||
-                  workspace.member.id !== item.scope.memberId || !project || !current) {
+                  workspace.member.id !== item.scope.memberId || !project || project.archived || !current) {
                   setDueCards((entries) => entries.filter((entry) =>
                     !(entry.scope.workspaceId === item.scope.workspaceId && entry.key === item.key)));
                   setDueCardsError('stale');
@@ -618,8 +635,9 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
                 onOpenTeamCard({ workspaceId: item.scope.workspaceId, projectId: item.scope.projectId,
                   projectName: project.name, cardId: item.card.id });
               }).catch(() => {
+                if (epoch !== reminderEpoch.current) return;
                 setDueCards([]); setDueCardsError('access');
-              }).finally(() => setDueCardOpening(''));
+              }).finally(() => { if (epoch === reminderEpoch.current) setDueCardOpening(''); });
             }}>
             <span className="notification-item-meta"><span>{item.overdue ? t.overdue : t.dueToday}
               {item.card.plannedDueDate && <> · <time dateTime={item.card.plannedDueDate}>

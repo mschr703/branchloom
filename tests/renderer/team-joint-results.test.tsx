@@ -88,6 +88,7 @@ async function setup(status = draft, groups = [group]) {
       ...draft, parts: [{ ...draft.parts[0]!, generation: 5 }, draft.parts[1]!],
     }),
     prepareTeamJointResult: vi.fn<StudioAPI['prepareTeamJointResult']>().mockResolvedValue(result),
+    setTeamJointCheckStatus: vi.fn<StudioAPI['setTeamJointCheckStatus']>(),
     checkTeamJointResult: vi.fn<StudioAPI['checkTeamJointResult']>(),
     openTeamJointResult: vi.fn<StudioAPI['openTeamJointResult']>().mockResolvedValue(true),
     setTeamResultSharing: vi.fn<StudioAPI['setTeamResultSharing']>().mockResolvedValue(true),
@@ -125,6 +126,80 @@ const edit = (selector: string, value: string) => act(async () => {
   const input = find<HTMLInputElement | HTMLSelectElement>(selector)!;
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
   input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+});
+
+const checkReport = { checkedAt: result.builtAt, sharedAt: stamp, commit: result.commit, outcome: 'fields-passed' as const };
+const localChecks = { manualId: 'private-local-id', routeId: 'private-route-id', summary: {
+  manual: { checkedAt: stamp, counts: { passed: 1, failed: 1, open: 1 } },
+  route: { checkedAt: stamp, desktop: { passed: 2, failed: 0, open: 0 }, mobile: { passed: 0, failed: 1, open: 1 } },
+} };
+const noChecks = { revision: 0, sharedAt: null, summary: null };
+const sharedChecks = { revision: 1, sharedAt: stamp, summary: localChecks.summary };
+
+it('shares a separate preview only on confirmation and allows withdrawal during a pause without opening files', async () => {
+  const overview = { ...complete, report: checkReport };
+  const { api, open, render } = await setup({ ...overview, checkStatus: noChecks });
+  api.prepareTeamJointResult.mockResolvedValue({ ...result, localChecks });
+  api.setTeamJointCheckStatus.mockResolvedValueOnce({ ...overview, checkStatus: sharedChecks })
+    .mockResolvedValueOnce({ ...overview, checkStatus: { ...noChecks, revision: 2 } });
+  await open();
+  await click(find('.joint-build'));
+  expect(text()).toContain('Letzte lokale Proben');
+  expect(text()).toContain('1 abweichend');
+  expect(text()).not.toContain('private-local-id');
+  await click(button('Prüfstatus teilen …'));
+  expect(text()).toContain('Notizen, Bilder und Pfade bleiben lokal');
+  expect(api.setTeamJointCheckStatus).not.toHaveBeenCalled();
+  await click(button('Jetzt teilen'));
+  expect(api.setTeamJointCheckStatus).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: owner, fingerprint,
+    commit: result.commit, confirmed: true, expectedRevision: 0, action: 'share-checks', reviewed: localChecks });
+  expect(text()).toContain('Vom Owner gemeldete Proben');
+  expect(text()).not.toContain('Letzte lokale Proben');
+  expect(text()).toContain('JSON-Test bestanden');
+  await render({ board: { ...board, projectPauseState: 'paused' } });
+  await click(button('Prüfstatus zurückziehen …'));
+  expect(api.setTeamJointCheckStatus).toHaveBeenCalledTimes(1);
+  await click(button('Prüfstatus zurückziehen'));
+  expect(api.setTeamJointCheckStatus).toHaveBeenLastCalledWith({ ...scope, memberId: owner, fingerprint,
+    commit: result.commit, confirmed: true, expectedRevision: 1, action: 'withdraw-checks' });
+  expect(text()).not.toContain('Vom Owner gemeldete Proben');
+  expect(text()).toContain('Letzte lokale Proben');
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+});
+
+it('limits a second member to the shared status and removes it when the source becomes stale', async () => {
+  const { api, open } = await setup({ ...shared, report: checkReport, checkStatus: sharedChecks });
+  await open();
+  expect(text()).toContain('Vom Owner gemeldete Proben');
+  expect(text()).toContain('Mobil · statische Seiten');
+  expect(text()).toContain('1 abweichend');
+  expect(text()).not.toContain('private-route-id');
+  expect(text()).not.toContain('routes.json');
+  expect(button('Prüfstatus zurückziehen …')).toBeUndefined();
+  expect(button('Prüfstatus teilen …')).toBeUndefined();
+  api.teamJointOverview.mockResolvedValue(draft);
+  await tick();
+  expect(text()).not.toContain('Vom Owner gemeldete Proben');
+  expect(api.setTeamJointCheckStatus).not.toHaveBeenCalled();
+});
+
+it('keeps observations private on legacy coordinators and closes a stale confirmation when the status changes', async () => {
+  const overview = { ...complete, report: checkReport };
+  const { api, open } = await setup(overview);
+  api.prepareTeamJointResult.mockResolvedValue({ ...result, localChecks });
+  await open();
+  await click(find('.joint-build'));
+  expect(text()).toContain('Auf diesem Server bleiben die Proben lokal.');
+  expect(button('Prüfstatus teilen …')).toBeUndefined();
+  api.teamJointOverview.mockResolvedValue({ ...overview, checkStatus: noChecks });
+  await tick();
+  await click(button('Prüfstatus teilen …'));
+  expect(button('Jetzt teilen')).toBeTruthy();
+  api.teamJointOverview.mockResolvedValue({ ...overview, checkStatus: { ...noChecks, revision: 2 } });
+  await tick();
+  expect(button('Jetzt teilen')).toBeUndefined();
+  expect(api.setTeamJointCheckStatus).not.toHaveBeenCalled();
 });
 
 it('keeps individual observations local, explicitly confirmed, and clears prior outcomes before repeating', async () => {

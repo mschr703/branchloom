@@ -79,7 +79,7 @@
 <a id="source"></a>
 ## 从源码运行
 
-请使用 Windows 11、Node.js 24 和 Git。如果没有匹配的预编译二进制文件，安装原生依赖时可能还需要 Visual Studio C++ Build Tools。
+请使用 Windows 11、Node.js 24.15+ 和 Git。如果没有匹配的预编译二进制文件，安装原生依赖时可能还需要 Visual Studio C++ Build Tools。
 
 ```powershell
 git clone https://github.com/mschr703/branchloom.git

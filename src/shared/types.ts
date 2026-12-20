@@ -37,7 +37,7 @@ import type { AgentQuestion, AnswerAgentQuestions } from './agent-questions';
 import type { ConfirmTaskRevisionInput, TaskRevisionCleanupPreview, TaskRevisionHistory } from './task-revisions';
 
 export type SessionState = 'running' | 'exited' | 'failed' | 'stopped';
-export type WorkflowState = 'draft' | 'running' | 'paused' | 'done';
+export type WorkflowState = 'draft' | 'running' | 'paused' | 'done' | 'cancelled';
 export type QueueState = 'off' | 'running' | 'paused';
 export type CardPriority = 'none' | 'low' | 'medium' | 'high' | 'urgent';
 export type ColumnEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
@@ -160,6 +160,7 @@ export interface StudioAPI {
     Promise<import('./team-joint-result').JointResult>;
   publishTeamJointReport(input: import('./team-joint-result').JointOpen):
     Promise<import('./team-joint-result').JointOverview>;
+  setTeamJointCheckStatus(input: import('./team-joint-check-status').SetJointCheckStatus): Promise<import('./team-joint-result').JointOverview>;
   checkTeamJointResult(input: import('./team-joint-checks').JointCheckRequest): Promise<import('./team-joint-checks').JointChecks>;
   previewTeamJointProject(input: import('./team-joint-project').JointProjectRequest): Promise<import('./team-joint-project').JointProjectPreview>;
   cardSpecialists(cardId: string): Promise<import('./card-specialists').CardSpecialistPreview>;
@@ -337,7 +338,8 @@ export interface StudioAPI {
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string;
-    expectedRevision: number; agentId: string; model?: string }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
+    expectedRevision: number; agentId: string; model?: string; allowSupplements?: true }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
+  teamRunSupplement(input: import('./team-run-supplement').SupplementAction): Promise<import('./team-run-supplement').SupplementReport>;
   stopTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string }): Promise<boolean>;
   openTeamMemberWorktree(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<string | null>;
   onTeamMemberWorkerEvent(callback: (event: { workspaceId: string; projectId: string; cardId: string;
@@ -633,6 +635,7 @@ export interface StudioAPI {
     expectedColumnId: string; expectedCardUpdatedAt: string }): Promise<Card>;
   cardRunGate(cardId: string): Promise<CardRunGate>;
   setProjectRunCapacity(input: { projectId: string; capacity: number }): Promise<number>;
+  linkWorkflowCards(input: import('./parallel-runs').WorkflowCardLink): Promise<CardRunGate>;
   setCardRunDependencies(input: { cardId: string; prerequisiteCardIds: string[] }): Promise<CardRunGate>;
   approveCardDependency(input: { cardId: string; prerequisiteCardId?: string; qaReportId: string; note: string }): Promise<CardRunGate>;
   saveAgent(input: Omit<AgentPreset, 'id'> & { id?: string }): Promise<AgentPreset>;
@@ -676,6 +679,7 @@ export interface StudioAPI {
   deleteWorkflowPlan(input: import('./workflow-plan').WorkflowPlanRef): Promise<void>;
   applyWorkflowPlan(input: import('./workflow-plan').ApplyWorkflowPlan): Promise<string>;
   confirmWorkflowPlanProfile(input: import('./workflow-plan').WorkflowProfileRequest): Promise<import('./workflow-plan').WorkflowProfileReview | null>;
+  endWorkflowPlanRun(input: import('./workflow-plan-end').WorkflowPlanEndRequest): Promise<import('./workflow-plan-end').WorkflowPlanEndReview>;
   discardWorkflowPlanRun(input: { projectId: string; runId: string }): Promise<string>;
   createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
   updateDraftWorkflow(input: { id: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;

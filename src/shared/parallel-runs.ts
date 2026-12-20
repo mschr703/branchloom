@@ -7,6 +7,13 @@ export interface RunDependency {
   reports: Array<{ id: string; endedAt: string }>;
 }
 
+export interface WorkflowCardLink {
+  projectId: string;
+  first: { id: string; updatedAt: string };
+  next: { id: string; updatedAt: string };
+  confirmed: true;
+}
+
 export interface CardRunGate {
   cardId: string;
   projectId: string;

@@ -26,6 +26,7 @@ export const TEAM_RUN_READY = {
   member: 'Das Gerät meldet den erfolgreichen Vorgängerlauf. Dateien werden nicht automatisch übernommen.',
 } as const;
 export const TEAM_RUN_WAITING = {
+  supplement: 'Der Nachtrag zum Vorgänger braucht noch eine bestätigte Prüfung.',
   plan: 'Der vorherige Ablauf ist noch nicht vollständig abgeschlossen.',
   missing: 'Für den Vorgänger fehlt ein aktueller Laufbeleg.',
   archived: 'Der Vorgänger ist archiviert. Prüft die Abhängigkeit.',

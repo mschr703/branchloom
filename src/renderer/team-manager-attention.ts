@@ -3,11 +3,13 @@ import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManag
 import { finishedGroup, jointTest, reportTime, reviewableGroup } from './team-manager-evidence';
 import { TEAM_RUN_WAITING } from '../shared/team-run-gate';
 import { obviousTerminalColumnName } from '../shared/review-destination';
+import type { LanguagePreference } from './language';
+import { jointDiscrepancy } from './manager-joint-checks';
 
 type Card = CollaborativeTeamBoard['cards'][number];
 export type ManagerSignal = {
   id: string;
-  kind: 'uncertain' | 'question' | 'failed' | 'changed' | 'blocked' | 'duplicate' | 'related' | 'handoff' | 'check';
+  kind: 'uncertain' | 'question' | 'failed' | 'joint' | 'changed' | 'blocked' | 'duplicate' | 'related' | 'handoff' | 'check';
   title: string;
   reason: string;
   next: string;
@@ -18,12 +20,12 @@ export type ManagerSignal = {
   results?: 'review' | 'report';
 };
 const priority: Record<ManagerSignal['kind'], number> = {
-  uncertain: 0, question: 1, failed: 2, changed: 3, blocked: 4, duplicate: 5, related: 6, handoff: 7, check: 8,
+  uncertain: 0, question: 1, failed: 2, joint: 2, changed: 3, blocked: 4, duplicate: 5, related: 6, handoff: 7, check: 8,
 };
 const normal = (text: string) => text.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 const occupied = (c: Card) => Boolean(c.runningSince || c.memberRun);
 
-function problem(group: TeamManagerGroupStatus, cards: Card[]): ManagerSignal | null {
+function problem(group: TeamManagerGroupStatus, cards: Card[], language: LanguagePreference): ManagerSignal | null {
   const { groupId, runs, detail, check, combinedTest } = group;
   const item = (kind: ManagerSignal['kind'], title: string, next: string, target = cards[0]!.id): ManagerSignal =>
     ({ id: 'group/' + groupId, kind, title, reason: detail, next, target, cards, group });
@@ -48,6 +50,8 @@ function problem(group: TeamManagerGroupStatus, cards: Card[]): ManagerSignal | 
   if ((group.state === 'unchecked' || group.state === 'passed') && finishedGroup(group) && !jointTest(group)) {
     if (!reviewableGroup(group)) return item('check', 'Prüfnachweis fehlt',
       'Öffne die beteiligten Karten und prüfe, welche Nachweise zum aktuellen Stand vorliegen.');
+    const discrepancy = jointDiscrepancy(group, new Map(cards.map(c => [c.id, c])), language);
+    if (discrepancy) return { ...item('joint', discrepancy.title, discrepancy.next), reason: discrepancy.reason, results: 'report' };
     const shared = reportTime(group, new Map(cards.map(c => [c.id, c.coordination])));
     if (shared) return {
       ...item('check', 'Prüfbericht geteilt', 'Prüfe im Bericht, welche Dateien und Felder gemeinsam geprüft wurden.'),
@@ -63,7 +67,8 @@ function problem(group: TeamManagerGroupStatus, cards: Card[]): ManagerSignal | 
 }
 
 /** All references must still belong to this board. Never infer a launch, a defect or completion from a title. */
-export function managerSignals(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview | null): ManagerSignal[] {
+export function managerSignals(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview | null,
+  language: LanguagePreference = 'de'): ManagerSignal[] {
   const terminal = new Set(board.columns.filter(c => obviousTerminalColumnName(c.name)).map(c => c.id));
   const active = board.cards.filter(c => !c.completedAt && !terminal.has(c.columnId));
   const cards = new Map(active.map(c => [c.id, c]));
@@ -107,7 +112,7 @@ export function managerSignals(board: CollaborativeTeamBoard, overview: TeamMana
       return !c.runningSince || run.state === 'running';
     });
     if (!aligned) continue;
-    const signal = problem(group, linked);
+    const signal = problem(group, linked, language);
     if (signal) add(signal);
   }
   for (const matches of byTitle.values()) {

@@ -39,6 +39,7 @@ export interface JointReport {
 export interface JointOverview extends JointScope {
   /** An explicit report from the owner. Never an independently verified merge or release. */
   report?: JointReport;
+  checkStatus?: import('./team-joint-check-status').JointCheckStatus;
   baseCommit: string;
   owner: boolean;
   parts: JointPart[];
@@ -86,6 +87,7 @@ export interface JointResultFile extends JointFileInfo {
   truncated: boolean;
 }
 export interface JointResult {
+  localChecks?: import('./team-joint-check-status').LocalCheckSelection;
   fingerprint: string;
   baseCommit: string;
   commit: string;

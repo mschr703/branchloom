@@ -300,3 +300,62 @@ it('shows only a private profile check and requires a separate click for resumin
   await f.click('Allow');
   expect(f.api.setWorkflowState).toHaveBeenCalledTimes(1);
 });
+
+async function startPair() {
+  const f = setup();
+  const link = vi.fn().mockResolvedValue({ canStart: false });
+  Object.assign(f.api, { linkWorkflowCards: link });
+  f.snapshot.cards.push({ ...f.snapshot.cards[0]!, id: 'later', title: 'Board card', description: 'Private detail' });
+  await f.render();
+  await f.click('Connect existing cards');
+  await f.change('.wf-link-order label:first-child select', 'existing');
+  expect(f.host.querySelector<HTMLOptionElement>('.wf-link-order label:last-child [value="existing"]')?.disabled).toBe(true);
+  await f.change('.wf-link-order label:last-child select', 'later');
+  return { ...f, link };
+}
+
+it('links distinct IDs with matching titles in the chosen direction without a template or launch', async () => {
+  const f = await startPair();
+  await f.click('Reverse order');
+  expect(f.link).not.toHaveBeenCalled();
+  await f.click('Connect');
+  expect(f.link).toHaveBeenCalledExactlyOnceWith({ projectId, first: { id: 'later', updatedAt: time },
+    next: { id: 'existing', updatedAt: time }, confirmed: true });
+  expect(f.host.textContent).toContain('Cards connected');
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('does not silently refresh the selected card version or reuse a preview after editing', async () => {
+  const f = await startPair();
+  f.snapshot.cards[0] = { ...f.snapshot.cards[0]!, updatedAt: '2026-03-01T10:01:00Z' };
+  await f.render();
+  expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('selection changed');
+  await f.click('Connect');
+  await f.click('Plan steps');
+  expect(f.link).not.toHaveBeenCalled();
+  expect(f.host.querySelector('.wf-plan-editor')).toBeNull();
+});
+
+it('carries the exact two cards through a graph edit and creates only explicitly added work', async () => {
+  const f = await startPair();
+  await f.click('Plan steps');
+  expect(f.host.querySelectorAll('.wf-plan-graph .wf-plan-node')).toHaveLength(2);
+  expect(f.host.querySelector('.wf-link-identity')?.textContent).toContain('#existi');
+  expect(f.host.querySelector('.wf-plan-inspector > label textarea')).toBeNull();
+  await f.change('.wf-plan-step textarea', 'Check the restocking rule');
+  await f.click('Save template and review');
+  const { plan } = f.api.saveWorkflowPlan.mock.calls[0]![0];
+  expect(plan.tasks[1].after).toEqual([plan.tasks[0].id]);
+  expect(plan.tasks[0].steps[0].instruction).toBe('Check the restocking rule');
+  expect(JSON.stringify(plan)).not.toContain('Private detail');
+  expect(f.host.querySelector('.wf-card-total')?.textContent).toContain('New cards 0');
+  expect(f.link).not.toHaveBeenCalled();
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  await f.click('Create drafts');
+  expect(f.api.applyWorkflowPlan).toHaveBeenCalledWith(expect.objectContaining({ bindings: [
+    { taskId: plan.tasks[0].id, card: { id: 'existing', updatedAt: time } },
+    { taskId: plan.tasks[1].id, card: { id: 'later', updatedAt: time } },
+  ] }));
+});

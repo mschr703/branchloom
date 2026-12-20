@@ -7,7 +7,7 @@ import { applyWorkflowPlan, deleteWorkflowPlan, discardWorkflowPlanRun, saveWork
 import { queueStartPreview } from '../../src/main/queue-start-review';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
-import { cardRunGate, setCardRunDependencies } from '../../src/main/parallel-runs';
+import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { validateWorkflowPlan, workflowPlanLevels, type WorkflowPlan, type WorkflowPlanStep } from '../../src/shared/workflow-plan';
 
 const cleanups: (() => void)[] = [];
@@ -43,7 +43,7 @@ describe('reusable project workflows', () => {
     expect(f.store.queueCandidates(f.projectId)).toHaveLength(0);
     const store = f.reopen();
     expect(workflowPlans(store, f.projectId)).toEqual([f.saved]);
-    const start = vi.fn(({ cardId, agentId }: { cardId: string; agentId: string }) => store.createSession({ cardId, agentId }));
+    const start = vi.fn(({ cardId, agentId }: { cardId: string; agentId: string }) => reserveCardSession(store, { cardId, agentId }));
     const engine = new WorkflowEngine(store, { start } as unknown as SessionRunner);
     const run = (task: string) => engine.setState({ id: f.flow(task).id, state: 'running' });
     const first = f.flow('setup');
@@ -245,6 +245,33 @@ it('rejects concurrent reservations before moving, approving or confirming a man
   f.store.finishSession(other.id, 'exited', 0);
   expect(run(manual.id).state).toBe('done');
   expect(start).not.toHaveBeenCalled();
+});
+
+it('checks a changed predecessor before both entering and confirming a manual successor after restart', () => {
+  const f = setup();
+  applyWorkflowPlan(f.store, f.input);
+  const start = vi.fn(({ cardId, agentId }: { cardId: string; agentId: string }) =>
+    reserveCardSession(f.store, { cardId, agentId }));
+  let engine = new WorkflowEngine(f.store, { start } as unknown as SessionRunner);
+  const run = (task: string) => engine.setState({ id: f.flow(task).id, state: 'running' });
+  expect(run('setup').pauseReason).toBe('approval');
+  expect(run('setup').state).toBe('running');
+  const session = start.mock.results[0]!.value;
+  f.store.appendOutput(session.id, DONE_MARKER);
+  engine.onSessionFinished(f.store.finishSession(session.id, 'exited', 0));
+  expect(run('setup').state).toBe('done');
+  expect(run('A').pauseReason).toBe('manual');
+  const store = f.reopen();
+  engine = new WorkflowEngine(store, { start } as unknown as SessionRunner);
+  store.updateCard({ id: f.flow('setup').cardIds[0]!, title: 'Revised parent' });
+  expect(() => run('A')).toThrow('Abschluss');
+  expect(store.workflowProgress(f.flow('A').id, 0)[0]?.state).toBe('manual_wait');
+  expect(run('B').startError?.message).toContain('Vorgängerkarte');
+  expect(store.card(f.flow('B').cardIds[0]!).columnId).toBe(f.todo.id);
+  // A stale branch does not block unrelated manual work.
+  expect(run('docs').pauseReason).toBe('manual');
+  expect(run('docs').state).toBe('done');
+  expect(start).toHaveBeenCalledTimes(1);
 });
 
 it('pauses a failed card move without a launch and requires a deliberate retry', () => {

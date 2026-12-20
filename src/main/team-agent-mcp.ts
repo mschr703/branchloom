@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { TEAM_HISTORY_LIMIT, TEAM_MESSAGE_LIMIT } from '../shared/team-coordination';
 import { checkedCoordinationText } from './team-coordination';
+import { supplementOutcomes, validSupplementReply, type SupplementReply } from '../shared/team-run-supplement';
+import type { SupplementExchange } from './team-run-supplement-channel';
 
 const versions = ['2025-03-26', '2025-06-18', '2025-11-25'];
 const maxBytes = 64 * 1024;
@@ -29,6 +31,15 @@ const tools = [
       },
     },
   },
+];
+
+const supplementTools = [
+  { name: 'team_change_read', description: 'Check the one optional request approved by the manager and this member for this run. No polling.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} } },
+  { name: 'team_change_reply', description: 'Reply once to this exact request. Never send paths, credentials or logs. A reply is not proof of completion.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['requestId','receipt','outcome','text'],
+      properties: { requestId: { type: 'string', format: 'uuid' }, receipt: { type: 'string', format: 'uuid' },
+        outcome: { type: 'string', enum: supplementOutcomes }, text: { type: 'string', minLength: 1, maxLength: 240 } } } },
 ];
 
 type JsonObject = Record<string, unknown>;
@@ -75,7 +86,8 @@ function post(args: JsonObject) {
 }
 
 /** Stateless MCP dispatch. Authentication and the run-scoped public view belong to the transport. */
-export async function teamAgentRpc(body: unknown, exchange: (message?: unknown, after?: number) => Promise<unknown>): Promise<unknown | undefined> {
+export async function teamAgentRpc(body: unknown, exchange: (message?: unknown, after?: number) => Promise<unknown>,
+  supplement?: SupplementExchange, grouped = true): Promise<unknown | undefined> {
   const request = object(body) ? body : null;
   const id = requestId(request?.id);
   const failure = (code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
@@ -101,12 +113,23 @@ export async function teamAgentRpc(body: unknown, exchange: (message?: unknown, 
         capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'branchloom-team', version: '1.0.0' } });
     }
     case 'ping': return only(params, ['_meta']) ? success({}) : invalidParams();
-    case 'tools/list': return only(params, ['_meta']) ? success({ tools }) : invalidParams();
+    case 'tools/list': return only(params, ['_meta'])
+      ? success({ tools: [...(grouped ? tools : []), ...(supplement ? supplementTools : [])] }) : invalidParams();
     case 'tools/call': break;
     default: return failure(-32601, 'Method not found.');
   }
   const args = params.arguments === undefined ? {} : params.arguments;
   if (!only(params, ['name', 'arguments', '_meta']) || !object(args)) return invalidParams();
+  if (supplement && (params.name === 'team_change_read' || params.name === 'team_change_reply')) {
+    const reply = params.name === 'team_change_reply' ? args as SupplementReply : undefined;
+    if (reply ? !only(args, ['requestId','receipt','outcome','text']) || !validSupplementReply(reply)
+      : Object.keys(args).length) return invalidParams();
+    try {
+      const result = await supplement(reply);
+      return success({ content: [{ type: 'text', text: JSON.stringify(result) }], isError: false });
+    } catch { return success({ content: [{ type: 'text', text: 'Change unavailable. Do not assume delivery.' }], isError: true }); }
+  }
+  if (!grouped) return invalidParams();
   const read = params.name === 'team_read';
   const message = params.name === 'team_post' ? post(args) : null;
   if (params.name === 'team_post' && !message)

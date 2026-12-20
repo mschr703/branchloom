@@ -14,6 +14,7 @@ import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import * as git from '../../src/main/git-worktree';
+import { teamRunGate, TEAM_RUN_BLOCKED } from '../../src/main/team-run-gate';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -278,6 +279,9 @@ describe('explicit local workflow rounds', () => {
     f.finish();
     expect(f.status().reason).toBe('blocked');
     expect(f.flow('join').startError?.message).toContain('Abschluss');
+    expect(() => f.engine.setState({ id: f.flow('join').id, state: 'running' })).toThrow('Abschluss');
+    expect(() => reserveCardSession(f.store, { cardId: f.card('join'), agentId: f.agent.id })).toThrow('Abschluss');
+    expect(() => teamRunGate(f.store, f.projectId, f.card('join'))).toThrow(TEAM_RUN_BLOCKED);
     expect(f.start).toHaveBeenCalledTimes(4);
     const g = setup();
     g.confirm();
@@ -340,7 +344,20 @@ describe('explicit local workflow rounds', () => {
     f.finish();
     expect(f.flow('join').startError?.message).toContain('Worktree');
     expect(f.status().reason).toBe('blocked');
-    expect(merge).not.toHaveBeenCalled();
+    const step = f.flow('join');
+    const before = f.store.card(f.card('join')).columnId;
+    const run = () => f.engine.setState({ id: step.id, state: 'running' });
+    expect(run).toThrow('Worktree');
+    expect(f.store.card(f.card('join')).columnId).toBe(before);
     expect(f.start).toHaveBeenCalledTimes(4);
+    // Once the owner has integrated the work, one explicit retry can proceed.
+    vi.mocked(git.reviewCardWorktree).mockReturnValue(null);
+    f.start.mockImplementationOnce(input => reserveCardSession(f.store, { cardId: input.cardId, agentId: input.agentId! }));
+    expect(run().state).toBe('running');
+    expect(f.store.card(f.card('join')).columnId).toBe(step.steps[0]!.columnId);
+    f.finish();
+    expect(f.flow('join').state).toBe('done');
+    expect(merge).not.toHaveBeenCalled();
+    expect(f.start).toHaveBeenCalledTimes(5);
   });
 });

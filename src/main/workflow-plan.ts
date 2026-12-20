@@ -27,6 +27,9 @@ export function installWorkflowPlans(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS workflow_plan_run ON workflow_plan_members(run_id);
     CREATE INDEX IF NOT EXISTS workflow_plan_card ON workflow_plan_members(card_id);
+    CREATE TRIGGER IF NOT EXISTS workflow_cancelled_final BEFORE UPDATE OF state ON workflows
+      WHEN OLD.state = 'cancelled' AND NEW.state <> OLD.state
+      BEGIN SELECT RAISE(ABORT, 'Cancelled workflow cannot be resumed'); END;
     CREATE TABLE IF NOT EXISTS workflow_template_profiles (
       plan_id TEXT PRIMARY KEY REFERENCES workflow_plans(id) ON DELETE CASCADE, digest TEXT NOT NULL
     );
@@ -213,7 +216,7 @@ export function applyWorkflowPlan(store: StudioStore, input: ApplyWorkflowPlan):
     const snapshot = store.snapshot(projectId);
     const start = snapshot.columns.find(column => column.name.trim().toLowerCase() === 'to do') ?? snapshot.columns[0];
     if (!start) throw new Error('Project needs a board column.');
-    const busy = new Set(snapshot.workflows.filter(flow => flow.state !== 'done' && !flow.queueSkip).flatMap(flow => flow.cardIds));
+    const busy = new Set(snapshot.workflows.filter(flow => flow.state !== 'done' && flow.state !== 'cancelled' && !flow.queueSkip).flatMap(flow => flow.cardIds));
     for (const session of store.runningSessionsForProject(projectId)) busy.add(session.cardId);
     const members = new Map(plan.tasks.map(task => {
       const match = input.bindings.find(binding => binding?.taskId === task.id);

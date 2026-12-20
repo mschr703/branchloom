@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
+import type { JointCheckStatus } from '../../shared/team-joint-check-status';
 import { jointMessage } from '../../shared/team-joint-messages';
 import type { JointResult, JointScope } from '../../shared/team-joint-result';
 import { MAX_MANUAL_STEPS, MAX_ROUTE_PAGES, type JointCheck, type JointCheckRequest, type JointChecks,
@@ -49,7 +51,8 @@ function Record({ item, current, onRepeat, busy }: {
   </details>;
 }
 
-export function TeamJointChecks({ scope, result, disabled, onBusy, invalidate }: {
+export function TeamJointChecks({ scope, result, disabled, onBusy, invalidate, status, reported, changeStatus }: {
+  status?: JointCheckStatus; reported?: boolean; changeStatus?: SetChecks;
   scope: JointScope; result: JointResult; disabled: boolean; onBusy: (busy: boolean) => void; invalidate: (reason: unknown) => void;
 }) {
   const [book, setBook] = useState<JointChecks>();
@@ -119,13 +122,17 @@ export function TeamJointChecks({ scope, result, disabled, onBusy, invalidate }:
   const valid = mode === 'manual' ? witnessed && steps.some(step => step.state !== 'open') &&
     steps.every(step => step.expected.trim() && (step.state === 'open' || step.observed.trim())) :
     pages.every((page, index) => !!page && book?.pages.includes(page) && pages[index - 1] !== page);
+  const local = book ? book.localChecks : result.localChecks;
   return <section className="joint-checks" aria-label="Lokales Prüfprotokoll">
+    {local && <JointCheckSummaryView key={[commit, fingerprint, local.manualId, local.routeId, status?.revision].join('/')}
+      scope={scope} commit={commit} fingerprint={fingerprint} status={status} reported={reported}
+      local={local} disabled={blocked} submit={changeStatus} />}
     <button type="button" className="text-button" aria-expanded={open} disabled={blocked}
       onClick={() => open ? setOpen(false) : void submit({ ...target, action: 'list' })}>
       {open ? 'Prüfprotokoll schließen' : 'Linkfolge prüfen oder eigene Probe dokumentieren'}
     </button>
     {open && book && <>
-      <p>Nur auf diesem Gerät. Die Probe ändert weder den Teambericht noch die Freigabe.</p>
+      <p>Die Details bleiben auf diesem Gerät. Einen Kurzbeleg teilst du separat. Die Freigabe bleibt unverändert.</p>
       <fieldset disabled={blocked} ref={first}>
         {book.pages.length >= 2 && <label>Prüfart
           <select value={mode} onChange={event => {

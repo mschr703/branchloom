@@ -80,7 +80,7 @@
 <a id="source"></a>
 ## Сборка из исходников
 
-Понадобятся Windows 11, Node.js 24 и Git. Если для нативных зависимостей нет подходящих готовых сборок, могут потребоваться Visual Studio C++ Build Tools.
+Понадобятся Windows 11, Node.js 24.15+ и Git. Если для нативных зависимостей нет подходящих готовых сборок, могут потребоваться Visual Studio C++ Build Tools.
 
 ```powershell
 git clone https://github.com/mschr703/branchloom.git

@@ -384,6 +384,7 @@ const labels = {
   steps: { de: 'Schritte', en: 'Steps', fr: 'Étapes', 'zh-CN': '步骤', ru: 'Шаги' },
   running: { de: 'Läuft', en: 'Running', fr: 'En cours', 'zh-CN': '运行中', ru: 'Выполняется' },
   skipped: { de: 'Übersprungen', en: 'Skipped', fr: 'Ignoré', 'zh-CN': '已跳过', ru: 'Пропущено' },
+  cancelled: { de: 'Abgebrochen', en: 'Cancelled', fr: 'Annulé', 'zh-CN': '已取消', ru: 'Отменено' },
   done: { de: 'Fertig', en: 'Done', fr: 'Terminé', 'zh-CN': '已完成', ru: 'Готово' },
   draft: { de: 'Entwurf', en: 'Draft', fr: 'Brouillon', 'zh-CN': '草稿', ru: 'Черновик' },
   removedColumn: { de: 'Entfernte Spalte', en: 'Removed column', fr: 'Colonne supprimée', 'zh-CN': '已删除的列', ru: 'Удалённый столбец' },

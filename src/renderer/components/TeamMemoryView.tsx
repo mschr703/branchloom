@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
+import { TeamRunSupplement } from './TeamRunSupplement';
+import { supplementLabels } from './team-run-supplement-language';
+import { useUiLanguage } from '../ui-language';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
 import './team-memory.css';
 
@@ -39,6 +42,7 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
   const pinned = useRef<Item | undefined>(undefined);
   const [refresh, setRefresh] = useState(0);
   const [offline, setOffline] = useState(false);
+  const supplement = supplementLabels(useUiLanguage());
   const [failed, setFailed] = useState(false);
   // Only reconcile detail updates received while this particular index request was in flight.
   const pendingIndex = useRef<Map<string, number> | null>(null);
@@ -126,6 +130,7 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
         return <button type="button" key={card.id} aria-current={active?.id === card.id ? 'true' : undefined}
           disabled={editing && active?.id !== card.id} onClick={() => setChosen(card.id)}>
           <span>{card.title}</span>
+          {card.supplement && card.supplement.state !== 'available' && <small>{supplement(card.supplement.state)}</small>}
           <small>#{card.id.slice(0, 6)}{count ? ` · ${count} ${count === 1 ? 'offene Frage' : 'offene Fragen'}` :
             card.runningSince || card.memberRun ? ' · Lauf gemeldet' : ''}</small>
         </button>;
@@ -167,6 +172,8 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
             {onOpenCard && <button className="text-button" type="button" disabled={editing}
               onClick={() => onOpenCard(active.id)}>Zur Karte <ArrowUpRight size={14} aria-hidden="true" /></button>}
           </header>
+          <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={reader.memberId}
+            cardId={active.id} link={active.supplement} offline={offline} onChanged={reload} />
           <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId} cardId={active.id} cards={cards}
             expectedMemberId={reader.memberId} canManage={reader.canManage} previewGate={active.runGate}
             offline={offline} initiallyOpen onEditing={setCardEditing} onSaved={reload} onOpenCard={onOpenCard}

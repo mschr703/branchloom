@@ -61,6 +61,7 @@ describe('assigned team card in the notification center', () => {
       expect(host.textContent).toContain('Synthetic assigned task');
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-due-card .notification-reminder-open')!.click(); });
       expect(api.teamBoard).toHaveBeenCalledTimes(2);
+      expect(api.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId });
       expect(onOpenTeamCard).toHaveBeenCalledWith({ workspaceId, projectId,
         projectName: 'Synthetic project', cardId });
       expect(host.querySelector('.notification-count')).toBeNull();
@@ -70,6 +71,36 @@ describe('assigned team card in the notification center', () => {
       else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
       host.remove();
     }
+  });
+
+  it('drops a pending click and old title when the account changes inside the same project', async () => {
+    saveTeamReminderPreferences(window.localStorage,
+      { ...DEFAULT_TEAM_REMINDER_PREFERENCES, quietStart: '00:00', quietEnd: '00:00' });
+    window.localStorage.setItem('branchloom:notification-preferences:v1', JSON.stringify({ teamCardDue: true }));
+    const api = installStudio(), onOpenTeamCard = vi.fn();
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const render = (memberId: string) => act(async () => {
+      root.render(<NotificationCenter activeProjectId={projectId} reminderAccount={{ workspaceId, memberId }}
+        onOpenItem={() => undefined} onOpenInbox={() => undefined} onOpenTeamCard={onOpenTeamCard} />);
+    });
+    try {
+      await render(memberId);
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      expect(host.textContent).toContain('Synthetic assigned task');
+      let finish!: (value: CollaborativeTeamBoard) => void;
+      api.teamBoard.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await act(async () => { host.querySelector<HTMLButtonElement>('.notification-due-card .notification-reminder-open')!.click(); });
+      expect(api.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId });
+      await render('66666666-6666-4666-8666-666666666666');
+      expect(host.textContent).not.toContain('Synthetic assigned task');
+      await act(async () => { finish(board()); });
+      expect(onOpenTeamCard).not.toHaveBeenCalled();
+      expect(host.querySelector('.notification-count')).toBeNull();
+      await render(memberId);
+      expect(host.textContent).toContain('Synthetic assigned task');
+    } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); host.remove(); }
   });
 
   it('does not open a task that was completed after the notice was shown', async () => {

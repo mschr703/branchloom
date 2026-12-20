@@ -1,3 +1,4 @@
+import { jointCheckStatus } from './team-joint-check-status';
 import { createHash } from 'node:crypto';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { StudioStore } from './store';
@@ -56,36 +57,42 @@ function checkFiles(scope: JointScope, base: string, part: JointPart, paths: str
  * A separate bilateral permission is required for delivery to the second original author.
  */
 export function jointResultRequest(store: StudioStore, credential: string, projectId: string,
-  hosted: boolean, input: Request, now = Date.now()) {
+  hosted: boolean, input: Request, now = Date.now(),
+  // Internal snapshot from the same transaction. Never read this from a network request.
+  managerRead?: { group: NonNullable<ReturnType<typeof coordinationForCard>>; status: ReturnType<typeof managerGroupResult>;
+    base: () => ReturnType<typeof resolveTeamAgentBase> }) {
   const scope = jointScope({ ...input, projectId } as JointScope);
   const { action } = input;
+  if (managerRead && action !== 'status') throw Error(JOINT_INVALID);
   const review = reviewBaseAction(action);
-  if (!review && action !== 'status' && action !== 'verify' && action !== 'publish' && action !== 'share'
+  const checks = action === 'share-checks' || action === 'withdraw-checks';
+  if (!review && !checks && action !== 'status' && action !== 'verify' && action !== 'publish' && action !== 'share'
     && action !== 'collect' && action !== 'withdraw' && action !== 'branch-consent')
     throw Error(JOINT_INVALID);
   const db = store.db;
   return db.transaction(() => {
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
     if (actor.workspaceId !== scope.workspaceId || actor.id !== scope.memberId ||
-      ((action === 'collect' || action === 'verify' || action === 'publish') && actor.role !== 'owner')) throw Error(JOINT_DENIED);
+      ((checks || action === 'collect' || action === 'verify' || action === 'publish') && actor.role !== 'owner')) throw Error(JOINT_DENIED);
     if (action === 'review-base-active') return activeReviewBase(store, credential, hosted, scope, input);
-    if (action === 'share' || action === 'collect' || action === 'verify' || action === 'publish') assertProjectCanStart(store, projectId);
+    if (action === 'share-checks' || action === 'share' || action === 'collect' || action === 'verify' || action === 'publish') assertProjectCanStart(store, projectId);
     const link = db.prepare(`SELECT c.card_id FROM team_coordination_groups g
       JOIN team_coordination_cards c ON c.group_id = g.id
       WHERE g.id = ? AND g.workspace_id = ? AND g.project_id = ? AND g.revision = ? LIMIT 1`)
       .get(scope.groupId, actor.workspaceId, projectId, scope.revision) as { card_id: string } | undefined;
-    const group = link && coordinationForCard(store, link.card_id);
-    if (!group || group.id !== scope.groupId || group.stale || busyCards(db, new Set(group.cards.map(c => c.id))))
+    const group = link && (managerRead?.group ?? coordinationForCard(store, link.card_id));
+    if (!group || group.id !== scope.groupId || group.revision !== scope.revision || group.stale ||
+      busyCards(db, new Set(group.cards.map(c => c.id))))
       throw Error(JOINT_CHANGED);
-    const status = managerGroupResult(db, group);
+    const status = managerRead?.status ?? managerGroupResult(db, group);
     if (status.state !== (group.check ? 'passed' : 'unchecked') ||
       status.runs.some(run => run.state !== 'finished' || !run.runId)) throw Error(JOINT_CHANGED);
-    const base = resolveTeamAgentBase(store, projectId, hosted);
+    const base = managerRead?.base() ?? resolveTeamAgentBase(store, projectId, hosted);
     if (!base.commit) throw Error(JOINT_CHANGED);
     const baseCommit = base.commit;
     const source = db.prepare('SELECT base_revision, card_plan_context FROM team_member_runs WHERE id = ?');
     const runs = status.runs.map((item, index) => {
-      const run = teamMemberRunForCard(db, credential, projectId, item.cardId);
+      const run = teamMemberRunForCard(db, credential, projectId, item.cardId, managerRead ? 'observe' : undefined);
       if (!run || run.id !== item.runId || run.workspaceId !== actor.workspaceId ||
         run.state !== 'succeeded' || run.exitCode !== 0 || run.stopRequestedAt || run.baseCommit !== baseCommit ||
         !teamMemberHasProjectCapability(db, run.actorId, projectId, 'read'))
@@ -103,7 +110,7 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
       base.revision, group.cards.map(c => [c.id, c.revision]), runs.map(r => [r.id, r.actorId])]);
     if (action !== 'status' && action !== 'verify' && selection !== input.selection) throw Error(JOINT_CHANGED);
     const cutoff = now - WINDOW_MS;
-    db.prepare('DELETE FROM team_joint_contributions WHERE shared_at <= ?').run(cutoff);
+    if (!managerRead) db.prepare('DELETE FROM team_joint_contributions WHERE shared_at <= ?').run(cutoff);
     const currentGeneration = (id: string) => (db.prepare('SELECT generation FROM team_joint_versions WHERE run_id = ?')
       .get(id) as { generation: number } | undefined)?.generation ?? 0;
     const parts: JointPart[] = runs.map(run => ({ runId: run.id, actorId: run.actorId, cardId: run.cardId,
@@ -178,6 +185,8 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
         JointReport | undefined;
       if (report) overview.report = report;
     }
+    jointCheckStatus(db, overview, input, now);
+    if (managerRead) return overview;
     if (overview.report && overview.report.outcome !== 'fields-failed' && fingerprint && db.prepare(
       'SELECT 1 FROM team_joint_branch_reports WHERE group_id = ? AND result_commit = ? AND fingerprint = ?')
       .get(group.id, overview.report.commit, fingerprint)) {

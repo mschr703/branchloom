@@ -76,7 +76,7 @@ Los metadatos de los proyectos locales se guardan en SQLite. El agente usa los p
 
 ## Ejecutar desde el código fuente
 
-Usa Windows 11, Node.js 24 y Git. Si no hay un binario precompilado compatible, es posible que las dependencias nativas requieran las herramientas de compilación Visual Studio C++ Build Tools.
+Usa Windows 11, Node.js 24.15+ y Git. Si no hay un binario precompilado compatible, es posible que las dependencias nativas requieran las herramientas de compilación Visual Studio C++ Build Tools.
 
 ```powershell
 git clone https://github.com/mschr703/branchloom.git

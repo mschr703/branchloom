@@ -36,7 +36,7 @@ Source files stay in the local working copy. A configured Git remote and the loc
 
 ## Start two separate local clients
 
-Use Windows, Node.js 24, Git, and a clean source checkout. Run `npm ci`, `npm run build`, and `npm run typecheck` once in the Branchloom folder. Then open two PowerShell windows in that folder:
+Use Windows, Node.js 24.15+, Git, and a clean source checkout. Run `npm ci`, `npm run build`, and `npm run typecheck` once in the Branchloom folder. Then open two PowerShell windows in that folder:
 
 ```powershell
 # Window 1: owner profile

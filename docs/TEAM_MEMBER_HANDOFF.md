@@ -21,6 +21,14 @@ Open the combined result for a reviewed group to inspect the exact working copy.
 
 For an interactive project, open the verified copy and record the steps, expectations and actual observations of a manual trial. The local report identifies the tested revision, contribution commits, cards and runs. A repeat carries over the steps only. Results from other revisions stay associated with their original revision. Neither check publishes the report or merges the changes.
 
+### Share a check summary
+
+After sharing the Git report, the owner can select **Prüfstatus teilen …** in the same results window. Review the counts and times before confirming. The team sees the latest matching static checks for desktop and mobile separately, and the latest manual trial. Missing data means the owner has not reported that check. A static result counts pages in the selected route. It does not show that a game ran or that a user completed a transaction.
+
+The shared summary contains only timestamps and counts of expected, failed and open steps, linked to the existing report. Notes, file paths, screenshots, page names and local attempt identifiers stay on the owner’s device. The owner can replace the summary after another trial or use **Prüfstatus zurückziehen** even during a project pause. The Git report, file grants and local observations remain separate.
+
+Changes to the source revisions or a withdrawn contribution invalidate the shared status along with its report. An older coordinator keeps observations local. A shared check never creates a branch, promotes a base or grants permission to start an agent.
+
 ## Manual owner integration
 
 The owner can continue from the imported result in **Team → Eingegangene Ergebnisse**. **Zur Übernahme vormerken** creates a first-class `member-transfer` entry in the same project integration queue as local agent results; it does not invent a host agent session. **Git-Stand prüfen** prepares the exact receipt, card revision, source HEAD and target HEAD. This first path needs a clean host checkout still at the member run's reserved base and a reviewable diff within 256 KiB. An advanced or diverged host, a changed review checkout, unsafe Git attributes, a conflicting target path or another queued result can block it. A blocked entry does not change the host project.

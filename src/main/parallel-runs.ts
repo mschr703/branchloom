@@ -4,6 +4,7 @@ import type { CardRunGate, ReserveCardSessionInput, RunDependency } from '../sha
 import type { Session } from '../shared/types';
 import type { StudioStore } from './store';
 import { projectPauseRequested } from './project-pause';
+import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { teamCoordinationBlocker } from './team-coordination';
 
 const DEFAULT_CAPACITY = 2;
@@ -90,7 +91,7 @@ function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, 
     JOIN session_card_revisions revision ON revision.session_id = session.id AND revision.card_id = session.card_id
     WHERE progress.card_id = ? AND progress.session_id = ? AND progress.state = 'complete'
       AND session.state = 'exited' AND session.exit_code = 0
-      AND revision.content_revision = ? AND flow.state IN ('paused', 'running', 'done')
+      AND revision.content_revision = ? AND flow.state IN ('paused', 'running', 'done', 'cancelled')
     LIMIT 1`).get(prerequisiteCardId, latestSessionId, contentRevision));
 }
 
@@ -167,7 +168,7 @@ export function pendingWorkflowEdges(db: Database.Database, cardIds: readonly st
     JOIN json_each(member.after_json) link
     LEFT JOIN workflows parent ON parent.id = link.value AND parent.project_id = child.project_id
     LEFT JOIN workflow_plan_members source ON source.workflow_id = parent.id AND source.run_id = member.run_id
-    WHERE member.card_id IN (SELECT value FROM json_each(?)) AND child.state <> 'done'
+    WHERE member.card_id IN (SELECT value FROM json_each(?)) AND child.state NOT IN ('done','cancelled')
       AND (source.card_id IS NULL OR parent.state <> 'done' OR parent.current_step < json_array_length(parent.steps_json))`)
     .all(JSON.stringify(cardIds)) as Array<{ child: string; prerequisite: string | null; name: string | null }>;
 }
@@ -182,7 +183,7 @@ function dependencyIds(store: StudioStore, cardId: string): string[] {
     UNION SELECT prerequisite_card_id AS id FROM whiteboard_edge_dependencies WHERE child_card_id = ?
     UNION SELECT parent.card_id AS id FROM workflow_plan_members child JOIN json_each(child.after_json) link
       JOIN workflow_plan_members parent ON parent.workflow_id = link.value
-      JOIN workflows source ON child.workflow_id = source.id AND source.state <> 'done'
+      JOIN workflows source ON child.workflow_id = source.id AND source.state NOT IN ('done','cancelled')
       WHERE child.card_id = ?`).all(cardId, cardId, cardId, cardId) as Array<{ id: string }>;
   return rows.map((row) => row.id);
 }
@@ -272,7 +273,7 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
     if (selected.some((id) => whiteboardIds.includes(id))) throw new Error('Der bestätigte Whiteboard-Vorgänger ist bereits fest zugeordnet.');
     const routes = store.db.prepare(`SELECT parent.card_id FROM workflow_plan_members child JOIN json_each(child.after_json) link
       JOIN workflow_plan_members parent ON parent.workflow_id = link.value
-      JOIN workflows source ON child.workflow_id = source.id AND source.state <> 'done'
+      JOIN workflows source ON child.workflow_id = source.id AND source.state NOT IN ('done','cancelled')
       WHERE child.card_id = ?`).all(card.id) as { card_id: string }[];
     if (routes.some(row => selected.includes(row.card_id))) throw new Error('Der Vorgänger aus der Workflow-Vorlage ist bereits zugeordnet.');
     if (selected.length + Number(Boolean(fixedId)) + whiteboardIds.length + routes.length > 8) throw new Error('Eine Karte kann höchstens acht Vorgänger haben.');
@@ -342,6 +343,8 @@ export function reserveCardSession(store: StudioStore, input: ReserveCardSession
   return store.db.transaction(() => {
     const gate = cardRunGate(store, input.cardId, input.worktreePath ?? null);
     if (!gate.canStart) throw new Error(gate.blockers[0]!);
+    // Both direct card starts and resumes use this final reservation, including after a stopped round.
+    checkPlanCardInputs(store, input.cardId, !!input.worktreePath);
     if (input.worktreePath) {
       const saved = store.cardWorktree(input.cardId);
       if (!saved || saved.path.toLocaleLowerCase() !== input.worktreePath.toLocaleLowerCase()) {

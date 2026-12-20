@@ -4,10 +4,12 @@ Branchloom welcomes bug reports, design feedback, and pull requests. The current
 
 ## Before opening a pull request
 
+Use Node.js 24.15 or later in the 24.x line. Run `npm ci` and `npm run doctor` to check the native modules before making changes.
+
 1. Open an issue for a substantial change so we can agree on its scope.
 2. Keep changes focused and document the user flow and remaining limits.
 3. Use code and assets that you have the right to contribute. Identify third-party material and its license in the pull request. Do not include API keys, private data, browser profiles, or real user content.
-4. Run `npm run typecheck`, `npm test`, `npm run build`, `npm audit --audit-level=critical`, and `node scripts/check-public.mjs`. Explain any check you could not run.
+4. Run `npm run typecheck`, `npm test`, `npm run build`, `npm audit --audit-level=high`, and `node scripts/check-public.mjs`. Explain any check you could not run.
 
 ## Rights review before merge
 

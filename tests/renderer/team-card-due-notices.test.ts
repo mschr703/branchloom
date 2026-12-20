@@ -57,7 +57,7 @@ describe('assigned team card due notices', () => {
       new Date('2026-12-05T07:00:00'))).toEqual({ items: [], limited: false });
     const page = await loadTeamCardDueNotices(projectId, true, quiet, window.localStorage, now);
     expect(page.items.map((item) => item.key)).toEqual([`${cardId}@2026-12-05`]);
-    expect(api.teamBoard).toHaveBeenCalledWith({ workspaceId, projectId });
+    expect(api.teamBoard).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId });
     dismissTeamCardDueNotice(window.localStorage, scope, page.items[0]!.key);
     expect((await loadTeamCardDueNotices(projectId, true, quiet, window.localStorage, now)).items).toEqual([]);
     expect(Array.from({ length: window.localStorage.length }, (_, index) =>
@@ -76,6 +76,38 @@ describe('assigned team card due notices', () => {
     expect(await loadTeamCardDueNotices(projectId, true, quiet, window.localStorage, now))
       .toEqual({ items: [], limited: false });
     expect(window.localStorage.length).toBe(0);
+  });
+
+  it('rechecks quiet hours when a board response crosses the boundary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 5, 21, 59, 59));
+      const api = studio();
+      api.teamBoard.mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date(2026, 11, 5, 22, 0));
+        return board();
+      });
+      const quiet = { start: '22:00', end: '08:00' };
+      expect(await loadTeamCardDueNotices(projectId, true, quiet, window.localStorage)).toEqual({ items: [], limited: false });
+      expect(api.teamBoard).toHaveBeenCalledOnce();
+      vi.setSystemTime(new Date(2026, 11, 6, 8, 0));
+      expect((await loadTeamCardDueNotices(projectId, true, quiet, window.localStorage)).items[0]?.overdue).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('pins the board read to the original member and rejects a replaced or archived project', async () => {
+    const api = studio();
+    const quiet = { start: '00:00', end: '00:00' };
+    api.teamBoard.mockImplementationOnce(async input => {
+      if (input.expectedMemberId === memberId) throw Error('Team account changed.');
+      return board();
+    });
+    const read = () => loadTeamCardDueNotices(projectId, true, quiet, null, now, scope);
+    expect((await read()).items).toEqual([]);
+    expect(api.teamConnections).not.toHaveBeenCalled();
+    api.teamWorkspace.mockResolvedValueOnce({ member: { id: memberId }, projects: [{ id: projectId, archived: true }] });
+    expect((await read()).items).toEqual([]);
+    expect(api.teamBoard).toHaveBeenCalledOnce();
   });
 
   it('marks a truncated coordinator board as incomplete', async () => {

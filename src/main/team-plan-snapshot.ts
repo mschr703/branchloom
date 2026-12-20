@@ -32,9 +32,9 @@ const planState = (state: string) => state === 'accepted' || state === 'draft';
 function hasPendingWork({ db }: StudioStore, projectId: string): boolean {
   return Boolean(db.prepare(`SELECT 1 FROM sessions WHERE project_id = @projectId AND state NOT IN ('exited', 'failed', 'stopped')
     UNION ALL SELECT 1 FROM command_terminals WHERE project_id = @projectId AND state NOT IN ('exited', 'failed', 'stopped')
-    UNION ALL SELECT 1 FROM workflows WHERE project_id = @projectId AND state NOT IN ('done', 'draft')
+    UNION ALL SELECT 1 FROM workflows WHERE project_id = @projectId AND state NOT IN ('done', 'draft', 'cancelled')
     UNION ALL SELECT 1 FROM workflow_progress p JOIN workflows w ON w.id = p.workflow_id
-      WHERE w.project_id = @projectId AND p.state IN ('running','pending')
+      WHERE w.project_id = @projectId AND w.state <> 'cancelled' AND p.state IN ('running','pending')
     UNION ALL SELECT 1 FROM project_queues WHERE project_id = @projectId
       AND (state NOT IN ('off','paused') OR active_workflow_id IS NOT NULL OR (state = 'paused' AND (auto_resume_idle OR auto_resume_after_restart)))
     UNION ALL SELECT 1 FROM queue_activations WHERE project_id = @projectId AND ended_at IS NULL

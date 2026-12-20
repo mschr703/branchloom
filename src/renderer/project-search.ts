@@ -87,7 +87,7 @@ export function projectSearchIndex(snapshot: ProjectSnapshot) {
     })),
     ...snapshot.workflows.map((workflow) => ({
       kind: 'workflow' as const, id: workflow.id, title: workflow.name,
-      context: `Workflow · ${workflow.state === 'running' ? 'Läuft' : workflow.state === 'paused' ? 'Pausiert' : workflow.state === 'done' ? 'Fertig' : 'Entwurf'}`,
+      context: `Workflow · ${workflow.state === 'running' ? 'Läuft' : workflow.state === 'paused' ? 'Pausiert' : workflow.state === 'done' ? 'Fertig' : workflow.state === 'cancelled' ? 'Abgebrochen' : 'Entwurf'}`,
       snippet: `${workflow.cardIds.length} Karten · ${workflow.steps.length} Schritte`,
       searchable: `${workflow.cardIds.map(id => titles.get(id)).join(' ')} ${workflow.steps.map(step => columns.get(step.columnId)).join(' ')}`,
       updatedAt: workflow.updatedAt,

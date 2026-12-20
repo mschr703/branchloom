@@ -699,6 +699,51 @@ it('lets a member select a Codex model for a single card without changing the sa
   } finally { await view.cleanup(); }
 });
 
+it('adds the limited request channel only to the explicitly selected manual run and resets consent', async () => {
+  const view = setup(false, true, false, 'developer');
+  view.teamBoard.mockResolvedValue({ ...board, supportsRunSupplements: true });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    const option = () => view.host.querySelector<HTMLInputElement>('.run-supplement-choice input')!;
+    expect(option().checked).toBe(false);
+    await act(async () => option().click());
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click());
+    expect(view.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId,
+      expectedMemberId: uuid('000000000097'), expectedRevision: 0, agentId: uuid('000000000098'), allowSupplements: true });
+    expect(option().checked).toBe(false);
+  } finally { await view.cleanup(); }
+});
+
+it('requires a separate decision on the worker card and distinguishes that decision from a tool read', async () => {
+  const view = setup(false, true, false, 'developer');
+  const runId = uuid('000000000088'), actorId = uuid('000000000097');
+  const requestId = uuid('000000000051');
+  const teamRunSupplement = vi.fn(async (input: { action: string }) => ({ ...input, requestId, actorId,
+    createdAt: board.observedAt, state: input.action === 'release' ? 'released' : 'offered',
+    canRelease: input.action === 'status', text: 'Leere Felder rot markieren' }));
+  Object.assign(window.studio, { teamRunSupplement });
+  view.teamBoard.mockResolvedValue({ ...board, supportsRunSupplements: true, cards: [{
+    ...board.cards[0], supplement: { runId, state: 'offered' }, memberRun: { runId, actorId, actorName: 'Jo',
+      state: 'running', updatedAt: board.observedAt, stopRequestedAt: null } }] });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    expect(teamRunSupplement).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId, runId,
+      expectedMemberId: actorId, action: 'status' });
+    const panel = view.host.querySelector('.team-run-supplement')!;
+    expect(panel.textContent).toContain('Leere Felder rot markieren');
+    await act(async () => panel.querySelector<HTMLButtonElement>('.secondary-button')!.click());
+    expect(teamRunSupplement).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId, runId,
+      expectedMemberId: actorId, action: 'release', confirmed: true, requestId });
+    expect(panel.textContent).toContain('Freigegeben · Abruf offen');
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it('offers the member-owned agent only with the project capability and uses the local profile', async () => {
   const view = setup(false, true);
   try {

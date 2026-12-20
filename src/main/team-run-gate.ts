@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { supersededInputs } from './team-run-handoff';
+import { needsSupplementReview } from './team-run-supplement-store';
 import { currentRunBase } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { validManagerProof } from '../shared/team-manager-check-validation';
@@ -7,6 +8,7 @@ import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDepende
 import { cardRunDependencies, pendingWorkflowEdges, runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
+import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { coordinationForCard } from './team-coordination';
 import { teamMemberHasProjectCapability } from './team-workspace';
 
@@ -109,6 +111,7 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
     (local.started_at > run.created_at || run.attributed && local.started_at === run.created_at);
   if (!run || newerLocal) return local ? null : block('missing');
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
+  if (needsSupplementReview(store.db, run.id)) return block('supplement');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
   if (!run.current_revision || run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
@@ -201,6 +204,11 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
 export function teamRunGate(store: StudioStore, projectId: string, cardId: string, hosted = false): TeamRunGate {
   const gate = teamRunGates(store, projectId, [cardId], hosted).get(cardId);
   if (!gate) throw new Error(TEAM_RUN_BLOCKED);
+  // A desktop host can also have a local plan. Recheck claims without exposing private Git paths.
+  if (gate.canStart) {
+    try { checkPlanCardInputs(store, cardId, !hosted); }
+    catch { throw new Error(TEAM_RUN_BLOCKED); }
+  }
   return gate;
 }
 

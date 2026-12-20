@@ -6,7 +6,8 @@ import { cardRunGate, runDependencyRows } from './parallel-runs';
 import { projectRunPause } from './project-pause';
 import { profileReader } from './workflow-plan';
 import { workflowRoundGeneration } from './workflow-round-ledger';
-import { reviewCardWorktree, assertCleanWorktreeBase } from './git-worktree';
+import { checkPlanInputs } from './workflow-plan-inputs';
+export { openRoundQuestion } from './workflow-plan-inputs';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
 import type { StudioStore } from './store';
 
@@ -64,6 +65,7 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
   let stopping = false;
   for (const row of rows) {
     const flow = store.workflow(row.workflow_id);
+    if (flow.state === 'cancelled') throw new Error('Dieser Ablauf wurde beendet. Wähle eine neue Vorlage.');
     if (flow.projectId !== projectId || flow.cardIds[0] !== row.card_id || flow.plan?.runId !== runId
       || flow.plan.after.some(id => !state.has(id))) throw new Error('Der Ablauf ist nicht mehr vollständig.');
     const card = store.card(row.card_id);
@@ -96,35 +98,6 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
   return { preview, state, seal: digest([projectId, runId, workflowRoundGeneration(store.db, projectId), preview, [...state]]) };
 }
 
-export function openRoundQuestion(store: StudioStore, sessionId: string): boolean {
-  return !!store.db.prepare(`SELECT 1 FROM agent_questions WHERE session_id = ?
-    AND (answer_id IS NULL OR delivery <> 'delivered')`).get(sessionId);
-}
-
-/** A done route alone cannot establish that the current task and checkout still match the evidence. */
-function verifyParent(store: StudioStore, parent: Workflow): string {
-  const cardId = parent.cardIds[0]!;
-  const steps = store.db.prepare(`SELECT p.step_index, p.state, p.session_id, s.exit_code, s.state AS session_state,
-    s.worktree_path, r.content_revision = c.content_revision AS current
-    FROM workflow_progress p JOIN cards c ON c.id = p.card_id
-    LEFT JOIN sessions s ON s.id = p.session_id AND s.card_id = p.card_id
-    LEFT JOIN session_card_revisions r ON r.session_id = s.id AND r.card_id = c.id
-    WHERE p.workflow_id = ? AND p.card_id = ? ORDER BY p.step_index`).all(parent.id, cardId) as Array<{
-      step_index: number; state: string; session_id: string | null; exit_code: number | null;
-      session_state: string | null; worktree_path: string | null; current: number | null;
-    }>;
-  const latest = steps.filter(step => step.session_id).at(-1)?.session_id;
-  const tree = store.cardWorktree(cardId);
-  if (parent.state !== 'done' || parent.currentStep !== parent.steps.length || steps.length !== parent.steps.length
-    || store.card(cardId).archivedAt || (latest && store.latestSession(cardId)?.id !== latest)
-    || steps.some((row, i) => row.step_index !== i || row.state !== 'complete' || (parent.steps[i]!.agentId
-      && (!row.session_id || row.session_state !== 'exited' || row.exit_code !== 0 || !row.current
-        || (row.worktree_path && tree?.path !== row.worktree_path) || openRoundQuestion(store, row.session_id))))) {
-    throw new Error('Prüfe den aktuellen Abschluss von „' + parent.name + '“.');
-  }
-  return cardId;
-}
-
 /** Reuse the project checkout as the join point. Never merge, push or run a repository script here. */
 export function checkRoundInputs(store: StudioStore, flow: Workflow): void {
   const cardId = flow.cardIds[0]!;
@@ -133,18 +106,5 @@ export function checkRoundInputs(store: StudioStore, flow: Workflow): void {
   const wireframe = wireframeStartBlockReason(store, cardId);
   if (wireframe) throw new Error(wireframe);
   const parents = new Set(gate.dependencies.map(item => item.prerequisiteCardId));
-  for (const id of flow.plan!.after) parents.add(verifyParent(store, store.workflow(id)));
-  const isolated = !!flow.steps[flow.currentStep]!.useWorktree;
-  if (!isolated && (flow.steps[flow.currentStep - 1]?.useWorktree || store.cardWorktree(cardId))) parents.add(cardId);
-  for (const id of parents) {
-    const review = reviewCardWorktree(store, id);
-    if (review && (review.ahead > 0 || review.sourceStatus.length))
-      throw new Error('Prüfe und integriere zuerst den Worktree von „' + store.card(id).title + '“.');
-  }
-  if (isolated && (parents.size || (flow.currentStep > 0 && !flow.steps[flow.currentStep - 1]!.useWorktree))) {
-    assertCleanWorktreeBase(store.project(flow.projectId).path);
-    const review = reviewCardWorktree(store, cardId);
-    if (review && (review.behind > 0 || (!flow.currentStep && (review.ahead > 0 || review.sourceStatus.length))))
-      throw new Error('Prüfe zuerst die gemeinsame Git-Basis der Folgeaufgabe.');
-  }
+  checkPlanInputs(store, flow, !!flow.steps[flow.currentStep]!.useWorktree, parents);
 }

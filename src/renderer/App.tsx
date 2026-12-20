@@ -891,6 +891,7 @@ export function App() {
               else setChatDockOpen((open) => !open);
             }}><MessageCircle size={17} aria-hidden="true" /></button>}
           <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem}
+            reminderAccount={connection && !accessLost ? { workspaceId: connection.workspaceId, memberId: connection.memberId } : null}
             onOpenInbox={() => setView('decisions')} onOpenTeamDiscussion={async (target) => {
               if (!await openTeamTarget(target, 'team')) return;
               setTeamFocusDiscussion((current) => ({ ...target, token: (current?.token ?? 0) + 1 }));

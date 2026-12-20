@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowUpRight, ChevronRight, GitPullRequestArrow, X } from 'l
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../../shared/team-manager-coordination';
 import { managerReportKey, managerSignals, type ManagerSignal } from '../team-manager-attention';
+import { useUiLanguage } from '../ui-language';
+import { jointLabels } from '../manager-joint-checks';
 import { TeamJointReview } from './TeamJointResults';
 import { TeamManagerCoordination, managerAccessDenied } from './TeamManagerCoordination';
 import './team-manager-attention.css';
@@ -66,6 +68,7 @@ function SignalRow({ signal, open, onReview, onResults }: {
   signal: ManagerSignal; open: (id: string) => void; onReview: (proposal: TeamManagerProposal) => void;
 }) {
   const { proposal, group } = signal;
+  const language = useUiLanguage();
   return <li>
     <strong>{signal.title}</strong>
     <p>{signal.reason}</p>
@@ -81,7 +84,7 @@ function SignalRow({ signal, open, onReview, onResults }: {
     {signal.results && group && typeof window.studio.teamJointOverview === 'function' &&
       <button type="button" className="secondary-button small manager-signal-results" aria-haspopup="dialog"
         onClick={() => onResults(group.groupId)}>
-        {signal.results === 'report' ? 'Prüfbericht ansehen' : 'Ergebnisse ansehen'}
+        {signal.results === 'report' ? jointLabels(language).open : 'Ergebnisse ansehen'}
       </button>}
     {proposal && typeof window.studio.saveTeamCoordination === 'function' &&
       <button type="button" className="secondary-button small manager-signal-review" data-signal={signal.id}
@@ -173,7 +176,8 @@ function Attention(props: Props) {
   const evidence = useManagerEvidence(props, revision, close);
   const report = useMemo(() => evidence?.canManage && props.canManage === false
     ? { ...evidence, canManage: false, canAnalyze: false } : evidence, [props.canManage, evidence]);
-  const signals = useMemo(() => managerSignals(props.board, report), [props.board, report]);
+  const language = useUiLanguage();
+  const signals = useMemo(() => managerSignals(props.board, report, language), [props.board, report, language]);
   const top = signals[0];
   const target = top?.cards.find(c => c.id === top.target);
   return <>
@@ -186,7 +190,10 @@ function Attention(props: Props) {
     </button>}
     {open && results && <TeamJointReview workspaceId={props.workspaceId} projectId={props.projectId}
       memberId={props.memberId} members={props.members ?? null} board={props.board} groupId={results}
-      onCard={id => { close(); props.onOpenCard(id); }} close={() => setResults(null)} />}
+      onCard={id => { close(); props.onOpenCard(id); }} close={() => {
+        setResults(null);
+        if (report?.groups.some(group => group.groupId === results && group.sharedChecks)) setRevision(r => r + 1);
+      }} />}
     {open && !results && createPortal(<SignalDialog key={report?.canManage === false ? 'reader' : 'review'} scope={props} signals={signals}
       limited={props.board.truncated || !!report?.truncated || !report} close={close} onResults={setResults}
       refresh={() => setRevision(r => r + 1)} />, document.body)}

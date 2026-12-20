@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { linkLabels } from './workflow-link-language';
+import { ArrowRight, Plus } from 'lucide-react';
 import type { AgentPreset, AgentRole } from '../../shared/types';
 import { workflowPlanAssignment, type WorkflowPlan, type WorkflowPlanTask } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
@@ -9,6 +10,7 @@ type Starter = 'empty' | 'game' | 'website' | 'fix';
 type Column = { id: string; name: string };
 type Props = {
   language: LanguagePreference; columns: Column[]; agents?: AgentPreset[]; disabled: boolean;
+  onLink?: () => void;
   onCreate: (example?: WorkflowPlan) => void;
 };
 
@@ -79,11 +81,13 @@ export function exampleWorkflow(kind: Exclude<Starter, 'empty'>, language: Langu
   return { name, tasks };
 }
 
-export function WorkflowPlanStart({ language, columns, agents, disabled, onCreate }: Props) {
+export function WorkflowPlanStart({ language, columns, agents, disabled, onCreate, onLink }: Props) {
   const t = workflowPlanLabels(language);
   const [starter, choose] = useState<Starter>('empty');
   return <div className="wf-plan-tools">
     <div><h3>{t('library')}</h3><p>{t('intro')}</p></div>
+    {onLink && <button className="secondary-button" type="button" disabled={disabled} onClick={onLink}>
+      {linkLabels(language)('connect')} <ArrowRight size={16} aria-hidden="true" /></button>}
     <div className="wf-plan-start">
       <select aria-label={labels.choose[language]} value={starter}
         onChange={event => choose(event.target.value as Starter)}>

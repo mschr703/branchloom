@@ -7,6 +7,8 @@ import type { TeamCoordinationGroup, TeamCoordinationPost, TeamCoordinationRef }
 import type { RunContextCounts } from '../shared/usage';
 import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE_LIMIT } from '../shared/team-coordination';
 import { checkedCoordinationText } from './team-coordination';
+import type { SupplementExchange } from './team-run-supplement-channel';
+import { supplementText } from './team-run-supplement';
 import { validManagerCheck } from '../shared/team-manager-check-validation';
 import { teamAgentRpc, teamPostFailure } from './team-agent-mcp';
 
@@ -15,12 +17,13 @@ type LaunchCursor = { after: number; digest: string };
 interface Grant {
   runId: string;
   cardId: string;
-  group: TeamCoordinationRef;
+  group?: TeamCoordinationRef;
+  supplement?: SupplementExchange;
   handoff?: TeamRunHandoff;
   initialRead?: LaunchCursor;
   assertCurrent?: () => Promise<void>;
-  read: () => Promise<TeamCoordinationGroup | null>;
-  post: (message: Message) => Promise<TeamCoordinationGroup | null>;
+  read?: () => Promise<TeamCoordinationGroup | null>;
+  post?: (message: Message) => Promise<TeamCoordinationGroup | null>;
 }
 
 interface LiveGrant extends Grant {
@@ -379,12 +382,14 @@ export class TeamAgentBridge {
 
   authorize({ initialRead, ...grant }: Grant) {
     if (!this.available) throw new Error('Team-Abstimmung ist nicht verfügbar.');
-    const handoff = grant.handoff === undefined ? undefined : checkedRunHandoff(grant.handoff, grant.cardId, grant.group);
+    if (grant.group ? !grant.read || !grant.post : !grant.supplement || grant.handoff || initialRead)
+      throw Error('Invalid team capability.');
+    const handoff = grant.handoff === undefined ? undefined : checkedRunHandoff(grant.handoff, grant.cardId, grant.group!);
     this.revoke(grant.runId);
     const token = randomBytes(32).toString('base64url');
     const cursors = new Map<number, string>();
     if (initialRead) cursors.set(initialRead.after, initialRead.digest);
-    this.grants.set(token, { ...grant, handoff, group: { id: grant.group.id, revision: grant.group.revision }, windowStart: Date.now(),
+    this.grants.set(token, { ...grant, handoff, group: grant.group && { ...grant.group }, windowStart: Date.now(),
       count: 0, revoked: new AbortController(), waiting: false, cursors });
     return { BRANCHLOOM_TEAM_URL: `http://${this.origin}${route}`, BRANCHLOOM_TEAM_TOKEN: token };
   }
@@ -412,6 +417,7 @@ export class TeamAgentBridge {
     const token = /^Bearer ([a-zA-Z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
     const grant = this.grants.get(token);
     if (!grant) return respond(res, 401, {});
+    if (!mcp && !grant.group) return respond(res, 403, {});
     if ((mcp || req.method !== 'GET') && req.method !== 'POST') return respond(res, 405, {});
     const now = Date.now();
     if (now < grant.windowStart || now - grant.windowStart >= 60_000) { grant.windowStart = now; grant.count = 0; }
@@ -435,9 +441,11 @@ export class TeamAgentBridge {
     const validate = (data: unknown) => {
       const message = parsePost(data);
       if (containsToken(message.text)) throw new Error('Invalid message.');
+      if (grant.supplement) supplementText(message.text, TEAM_MESSAGE_LIMIT);
       return message;
     };
     const currentGroup = async (message?: Message) => {
+      if (!grant.group || !grant.read || !grant.post) throw Error('Unavailable.');
       if (grant.assertCurrent) await grant.assertCurrent();
       if (this.grants.get(token) !== grant || res.destroyed) throw new Error('Revoked.');
       const current = message ? await grant.post(message) : await grant.read();
@@ -465,7 +473,12 @@ export class TeamAgentBridge {
       try { message = validate(payload); } catch { return respond(res, 400, { error: 'Invalid message.' }); }
     }
     try {
-      const result = mcp ? await teamAgentRpc(payload, (item, after) => exchange(item === undefined ? undefined : validate(item), after))
+      const change: SupplementExchange | undefined = grant.supplement && (async reply => {
+        if (this.grants.get(token) !== grant || res.destroyed || containsToken(reply?.text)) throw Error('Unavailable.');
+        return grant.supplement!(reply);
+      });
+      const result = mcp ? await teamAgentRpc(payload, (item, after) => exchange(item === undefined ? undefined : validate(item), after),
+        change, !!grant.group)
         : await exchange(message);
       if (this.grants.get(token) !== grant) return respond(res, 401, {});
       if (result === undefined) { res.writeHead(202, { 'cache-control': 'no-store' }); res.end(); return; }

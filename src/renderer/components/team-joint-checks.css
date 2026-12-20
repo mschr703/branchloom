@@ -29,3 +29,21 @@
 @media (max-width: 520px), (pointer: coarse) {
   .joint-checks :is(select, input:not([type=checkbox]), button, summary) { min-height: 44px; }
 }
+
+.joint-check-summary { display: grid; min-width: 0; gap: 8px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.joint-check-summary dl { margin: 0; }
+.joint-check-summary dl > div {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  padding-block: 6px; border-block-end: 1px solid var(--border);
+}
+.joint-check-summary dt { flex: 1 1 144px; }
+.joint-check-summary dd { display: flex; flex-wrap: wrap; gap: 4px 12px; flex: 3 1 290px; margin: 0; }
+.joint-check-summary dd[data-failed="true"] span { color: var(--danger); font-weight: 600; }
+.joint-check-summary time { font-size: 13px; font-weight: 400; color: var(--muted); }
+.joint-check-summary .joint-actions { margin-top: 0; }
+.joint-check-summary button { min-height: 36px; justify-self: start; white-space: normal; text-align: start; }
+.joint-check-summary button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.joint-check-summary + .joint-summary, .joint-check-summary + .joint-result { margin-block-start: 16px; }
+@media (max-width: 520px), (pointer: coarse) {
+  .joint-check-summary button { min-height: 44px; }
+}

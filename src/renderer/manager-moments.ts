@@ -7,10 +7,11 @@ import { memberRunFreshness } from '../shared/member-run-freshness';
 import { recentFailure } from '../shared/manager-recent-run';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { managerSignals } from './team-manager-attention';
+import type { LanguagePreference } from './language';
 
 type Board = CollaborativeTeamBoard;
 type Card = Board['cards'][number];
-const priority = ['question', 'failed', 'prerequisite', 'changed', 'blocked', 'overdue', 'today', 'check', 'handoff', 'checkpoint'] as const;
+const priority = ['question', 'failed', 'joint', 'prerequisite', 'changed', 'blocked', 'overdue', 'today', 'check', 'handoff', 'checkpoint'] as const;
 export type MomentKind = typeof priority[number];
 export interface ManagerMoment {
   kind: MomentKind;
@@ -20,6 +21,7 @@ export interface ManagerMoment {
   at?: string;
   source?: string;
   assignee?: string;
+  explanation?: string;
 }
 export interface MomentEvidence {
   initiative: TeamManagerInitiative;
@@ -33,7 +35,7 @@ const dateKey = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1)
 
 /** A private reading aid. No generated prose, message bodies, task briefs or persisted names. */
 export function managerMoments(board: Board, report: TeamManagerCoordinationOverview, evidence: MomentEvidence,
-  dismissed: string[], topicId?: string | null, now = new Date()): ManagerMoment[] {
+  dismissed: string[], topicId?: string | null, now = new Date(), language: LanguagePreference = 'de'): ManagerMoment[] {
   const observed = Date.parse(board.observedAt);
   if (!report.canManage || board.projectPauseState !== 'active' || !Number.isFinite(observed)
     || !Number.isFinite(now.getTime()) || observed > now.getTime() + 15_000 || now.getTime() - observed > 45_000
@@ -47,9 +49,9 @@ export function managerMoments(board: Board, report: TeamManagerCoordinationOver
   const groups = new Map(report.groups.map(group => [group.groupId, group]));
   const suggestions: ManagerMoment[] = [];
 
-  function add(kind: MomentKind, card: Card, source?: string, at?: string, groupId?: string) {
+  function add(kind: MomentKind, card: Card, source?: string, at?: string, groupId?: string, explanation?: string) {
     if (!visible.has(card.id) || (topicId && topicId !== card.id)
-      || (initiative === 'quiet' && !['question', 'failed', 'blocked'].includes(kind))
+      || (initiative === 'quiet' && !['question', 'failed', 'joint', 'blocked'].includes(kind))
       || (initiative !== 'attentive' && ['today', 'handoff', 'checkpoint'].includes(kind))) return;
     const group = card.coordination && groups.get(card.coordination.id);
     if (card.coordination && (!group || !group.cardIds.includes(card.id)
@@ -58,17 +60,23 @@ export function managerMoments(board: Board, report: TeamManagerCoordinationOver
     if (card.runGate?.dependencies.some(d => muted.includes(d.prerequisiteCardId))) return;
     const key = JSON.stringify([kind, card.id, card.revision, card.plannedDueDate, source, at, card.memberRun?.runId,
       card.coordination?.openQuestions, group?.groupId, group?.revision, group?.expectedMessages, group?.state,
-      group?.runs.map(r => [r.runId, r.state]), group?.combinedTest?.head, card.coordination?.reportSharedAt]);
+      group?.runs.map(r => [r.runId, r.state]), group?.combinedTest?.head, card.coordination?.reportSharedAt,
+      ...(kind === 'joint' ? [group?.sharedChecks?.commit, group?.sharedChecks?.status.revision] : [])]);
     const assignee = evidence.roster.find(m => m.id === card.assigneeMemberId)?.displayName;
-    suggestions.push({ kind, key, card, groupId, source, at, assignee });
+    suggestions.push({ kind, key, card, groupId, source, at, assignee, explanation });
   }
 
-  for (const signal of managerSignals(board, report)) {
+  for (const signal of managerSignals(board, report, language)) {
     if (signal.cards.some(card => !visible.has(card.id))) continue;
     const card = signal.cards.find(item => item.id === (topicId ?? signal.target));
     if (!card) continue;
     const { kind, group } = signal;
-    if (kind === 'failed' || kind === 'handoff') {
+    if (kind === 'joint' && group?.sharedChecks) {
+      const { commit, status } = group.sharedChecks;
+      const shared = Date.parse(status.sharedAt);
+      if (shared > observed || observed - shared >= 86_400_000) continue;
+      add(kind, card, 'Git ' + commit.slice(0, 10), status.sharedAt, group.groupId, signal.reason + ' ' + signal.next);
+    } else if (kind === 'failed' || kind === 'handoff') {
       const row = group?.runs.find(run => run.state === (kind === 'failed' ? 'failed' : 'finished'));
       const stamp = group?.combinedTest?.at ?? row?.at;
       if (!stamp || !Number.isFinite(Date.parse(stamp)) || Date.parse(stamp) > observed ||

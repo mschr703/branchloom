@@ -1,5 +1,14 @@
 # Workflows planen
 
+## Zwei vorhandene Karten verbinden
+
+Öffne **Workflows → Vorhandene Karten verbinden**. Wähle unter **Zuerst** die Karte mit der Vorarbeit und unter **Danach** die wartende Karte. Bei gleichen Titeln hilft die kurze Kartennummer. Mit dem Doppelpfeil kannst du die Reihenfolge umkehren.
+
+- **Verbinden** ergänzt genau diese Abhängigkeit. Die Karten behalten ihre Inhalte und Spalten. Vorhandene Vorgänger bleiben erhalten. Es startet kein Agent.
+- **Schritte planen** öffnet beide Karten im Editor. Ergänze weitere Aufgaben oder lege pro Schritt eine Rolle und eine Spalte fest. **Vorlage speichern und prüfen** speichert den Ablauf und zeigt die ausgewählten Karten vor der Übernahme. Prüfe die Anzahl unter **Neue Karten**. Die Auswahl der konkreten Karten gilt für diese Übernahme. Wenn du die Vorlage später wiederverwendest, ordnest du die Karten neu zu.
+
+Im Team brauchst du für Änderungen die Rechte zur Aufgabenverwaltung und Planfreigabe. Die Reihenfolge überträgt keinen Code zwischen Arbeitsverzeichnissen. Wenn der nächste lokale Schritt einen früheren Git-Stand braucht, prüfe zuerst, ob dessen Änderungen im Ziel angekommen sind.
+
 ## Vom Beispiel zum eigenen Ablauf
 
 Wähle unter **Workflows** eine leere Vorlage oder einen Ausgangspunkt für ein Spiel, eine Website oder eine Fehlerkorrektur. **Vorlage erstellen** öffnet den Editor. Bis zum Speichern kannst du alles ausprobieren und wieder verwerfen.
@@ -48,6 +57,12 @@ Unter **Übernommene Abläufe** kannst du für einen frischen Ablauf **Arbeitsru
 3. **Weitere Starts stoppen** verhindert neue Aufträge. Laufende Programme können weiterarbeiten und Kosten verursachen. Zum Beenden eines einzelnen Prozesses verwende den Stopp in seiner Sitzung und warte auf den Exit-Beleg.
 
 Die Freigabe erlischt bei Projektpause, Offline-Unterbrechung oder Neustart. Die Runde führt keine automatischen Git-Übernahmen, Veröffentlichungen oder zusätzlichen Testskripte aus. Die lokale Warteschlange und eine Arbeitsrunde können im selben Projekt nicht gleichzeitig laufen.
+
+## Offene Schritte eines begonnenen Ablaufs abbrechen
+
+Unter **Übernommene Abläufe** kannst du **Ablauf beenden …** wählen, etwa wenn sich eine bereits bearbeitete Vorgängerkarte geändert hat. Schalte die Warteschlange aus, beende die Arbeitsrunde und warte, bis laufende Prozesse tatsächlich beendet sind. Prüfe für jede Karte, welche Schritte offen sind und welche Vorgängerbindungen entfallen. Haben sich Karten oder Fortschritt seit der Vorschau geändert, öffne sie erneut.
+
+**Offene Schritte abbrechen** beendet die restlichen Aufgaben endgültig. Erledigte Aufgaben, Karten, andere Verknüpfungen, Dateien und der bisherige Verlauf bleiben erhalten. Die frei gewordenen Karten lassen sich erneut zuordnen. Freie Karten in **To Do** können beim nächsten Warteschlangenstart wieder an die Reihe kommen. Die Bestätigung selbst startet keinen Agenten.
 
 ## Einen Ablauf im Team verwenden
 

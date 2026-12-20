@@ -79,7 +79,7 @@ Lokale Projektmetadaten liegen in SQLite. Der Agent nutzt die CLI-Rechte und das
 <a id="source"></a>
 ## Aus dem Quellcode starten
 
-Du brauchst Windows 11, Node.js 24 und Git. Für native Abhängigkeiten ohne geeignete Binärpakete können die Visual Studio C++ Build Tools nötig sein.
+Du brauchst Windows 11, Node.js 24.15+ und Git. Für native Abhängigkeiten ohne geeignete Binärpakete können die Visual Studio C++ Build Tools nötig sein.
 
 ```powershell
 git clone https://github.com/mschr703/branchloom.git

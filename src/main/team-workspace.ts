@@ -711,7 +711,7 @@ function ownedMemberRun(db: Database.Database, input: { credential: string; proj
 
 /** Claim before local process launch. A lost claim response is uncertain and is never replayed as a new launch. */
 export function claimTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  runId: string; deviceId: string; coordination?: TeamCoordinationRef }, hosted = false): { run: TeamMemberRun; claimed: boolean; handoff?: import('../shared/team-run-handoff').TeamRunHandoff } {
+  runId: string; deviceId: string; coordination?: TeamCoordinationRef; supplementDigest?: string }, hosted = false): { run: TeamMemberRun; claimed: boolean; handoff?: import('../shared/team-run-handoff').TeamRunHandoff } {
   return store.db.transaction(() => {
     expireMemberReservations(store.db, new Date().toISOString());
     const row = ownedMemberRun(store.db, input);
@@ -740,6 +740,14 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     store.db.prepare("UPDATE team_member_runs SET state = 'dispatching', updated_at = ? WHERE id = ? AND state = 'reserved'")
       .run(now, row.id);
     recordMemberRunEvent(store.db, row, 'dispatching', now);
+    if (input.supplementDigest !== undefined) {
+      if (typeof input.supplementDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.supplementDigest) ||
+        (card.assigneeMemberId && card.assigneeMemberId !== row.actor_id) || card.completedAt ||
+        store.db.prepare('SELECT 1 FROM team_follow_starts WHERE run_id=?').get(row.id) ||
+        store.db.prepare('SELECT 1 FROM team_manager_repairs WHERE run_id=?').get(row.id))
+        throw Error('Invalid team member run request.');
+      store.db.prepare('INSERT INTO team_run_supplements (run_id,channel_hash) VALUES (?,?)').run(row.id, input.supplementDigest);
+    }
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
     return { run: withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)),
       claimed: true, ...captureRunHandoff(store, row.id, gate, group) };
@@ -867,9 +875,9 @@ export function cancelTeamMemberRun(store: StudioStore, input: { credential: str
 }
 
 export function teamMemberRunForCard(db: Database.Database, credential: string, projectId: string,
-  cardId: string): TeamMemberRunSummary | null {
+  cardId: string, mode?: 'observe'): TeamMemberRunSummary | null {
   requireTeamProjectCapability(db, credential, projectId, 'read');
-  expireMemberReservations(db, new Date().toISOString());
+  if (mode !== 'observe') expireMemberReservations(db, new Date().toISOString());
   const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
     .get(projectId, cardId) as TeamMemberRunRow | undefined;
   if (!row) return null;

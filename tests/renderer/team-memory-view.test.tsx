@@ -81,6 +81,33 @@ function setup(extra: Record<string, unknown> = {}) {
   return { host, render, click, input, button, list, teamWorkspace, teamBoard, teamCoordination, saveTeamCoordination, onOpenCard };
 }
 
+it('opens an unlinked request by its run and records the explicit manual review separately from the answer', async () => {
+  const report = { ...ownerScope, cardId: '000000-docs', runId: 'active-run', requestId: 'case-001',
+    state: 'review', text: 'Markiere leere Felder rot', createdAt: stamp, releasedAt: stamp, fetchedAt: stamp,
+    reply: { at: stamp, outcome: 'considered', text: 'Feldzustand berücksichtigt' }, evidence: 'e'.repeat(64) };
+  const teamRunSupplement = vi.fn().mockResolvedValue(report);
+  const { host, render, click, button, input, teamBoard, list } = setup({ teamRunSupplement });
+  const snapshot = structuredClone(board);
+  snapshot.cards[0]!.supplement = { runId: report.runId, state: 'review' };
+  teamBoard.mockResolvedValue(snapshot);
+  await render();
+  expect(teamRunSupplement).not.toHaveBeenCalled();
+  await click(list().find(item => item.textContent?.includes('Handbuch'))!);
+  expect(teamRunSupplement).toHaveBeenCalledExactlyOnceWith({ ...ownerScope, cardId: report.cardId,
+    runId: report.runId, action: 'status' });
+  const panel = host.querySelector('.team-run-supplement')!;
+  expect(panel.textContent).toContain('Feldzustand berücksichtigt');
+  expect(panel.textContent).toContain('Prüfung offen');
+  expect(button('Prüfung bestätigen').disabled).toBe(true);
+  const note = 'Leeres Feld im Shop geprüft.';
+  await input(panel.querySelector('input')!, note);
+  teamRunSupplement.mockResolvedValueOnce({ ...report, state: 'approved', evidence: undefined, review: { at: stamp, accepted: true, note } });
+  await click(button('Prüfung bestätigen'));
+  expect(teamRunSupplement).toHaveBeenLastCalledWith({ ...ownerScope, action: 'review', evidence: report.evidence,
+    cardId: report.cardId, runId: report.runId, requestId: report.requestId, accepted: true, confirmed: true, note });
+  expect(panel.textContent).toContain('Manuell bestätigt');
+});
+
 it('reads one board index and opens and polls only the selected agreement, prioritising unanswered questions', async () => {
   vi.useFakeTimers();
   const { host, render, list, teamBoard, teamCoordination } = setup();

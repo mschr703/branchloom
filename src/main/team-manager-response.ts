@@ -3,6 +3,7 @@ import { validManagerCheck, validManagerId } from '../shared/team-manager-check-
 import type { TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal,
   TeamManagerRunStatus, TeamManagerScope } from '../shared/team-manager-coordination';
 import { checkedCoordinationText } from './team-coordination';
+import { validManagerJointChecks } from '../shared/team-manager-joint-checks';
 
 function invalid(): never { throw new Error('Ungültige Team-Manager-Antwort.'); }
 
@@ -108,7 +109,7 @@ export function checkedManagerOverview(value: unknown, scope: TeamManagerScope):
   const seenGroups = new Set<string>(), seenRuns = new Set<string>();
   const groups = Array.from(item.groups, (entry) => {
     const group = record(entry, ['groupId', 'revision', 'cardIds', 'expectedCards', 'expectedMessages', 'agreement',
-      'locked', 'stale', 'check', 'runs', 'state', 'detail', 'combinedTest']);
+      'locked', 'stale', 'check', 'runs', 'state', 'detail', 'combinedTest', 'sharedChecks']);
     const { stale, locked, state } = group;
     if (typeof stale !== 'boolean' || typeof locked !== 'boolean' ||
       (state !== 'waiting' && state !== 'running' && state !== 'blocked' &&
@@ -134,6 +135,11 @@ export function checkedManagerOverview(value: unknown, scope: TeamManagerScope):
       result.combinedTest = { state, head, at, detail };
     }
     checkedState(result);
+    if (Object.hasOwn(group, 'sharedChecks')) {
+      if (stale || locked || result.combinedTest || result.state !== (check ? 'passed' : 'unchecked') ||
+        runs.some(run => run.state !== 'finished') || !validManagerJointChecks(group.sharedChecks, !!check)) invalid();
+      result.sharedChecks = structuredClone(group.sharedChecks);
+    }
     return result;
   });
   return { workspaceId, projectId, canManage, canAnalyze, truncated, proposals, groups };

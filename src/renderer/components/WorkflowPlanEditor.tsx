@@ -4,6 +4,7 @@ import { AGENT_ROLES, type AgentPreset, type AgentRole } from '../../shared/type
 import { PLAN_LIMITS, validateWorkflowPlan, workflowPlanAgentReady, type WorkflowPlan, type WorkflowPlanStep, type WorkflowPlanTask, type WorkflowSuggestionScope } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
 import { agentOptionLabel, agentRoleName } from './AgentIdentity';
+import { linkLabels } from './workflow-link-language';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
 import { WorkflowPlanSuggestion } from './WorkflowPlanSuggestion';
 import { workflowPlanLabels } from './workflow-plan-language';
@@ -14,6 +15,8 @@ export interface WorkflowPlanEditorProps {
   columns: { id: string; name: string }[];
   agents?: AgentPreset[];
   initialPlan?: WorkflowPlan;
+  linked?: ReadonlyMap<string, { id: string }>;
+
   suggestionScope?: WorkflowSuggestionScope;
   onSave: (plan: WorkflowPlan) => Promise<void>;
   onCancel: () => void;
@@ -34,7 +37,7 @@ function downstream(tasks: WorkflowPlanTask[], id: string): Set<string> {
   return result;
 }
 
-export function WorkflowPlanEditor({ language, columns, agents, initialPlan, suggestionScope, onSave, onCancel, registerLeaveGuard }: WorkflowPlanEditorProps) {
+export function WorkflowPlanEditor({ language, columns, agents, initialPlan, linked, suggestionScope, onSave, onCancel, registerLeaveGuard }: WorkflowPlanEditorProps) {
   const w = workflowLabels(language);
   const t = workflowPlanLabels(language);
   const [original] = useState<WorkflowPlan>(() => initialPlan ?? { name: '', tasks: [newTask(columns[0]?.id ?? '')] });
@@ -45,6 +48,7 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, sug
   const [error, setError] = useState('');
   const titleField = useRef<HTMLInputElement>(null);
   const task = plan.tasks.find(item => item.id === selection)!;
+  const sourceCard = linked?.get(task.id);
   const excluded = downstream(plan.tasks, task.id);
   const dirty = suggesting || JSON.stringify(plan) !== JSON.stringify(original);
   const profiles = agents?.filter(workflowPlanAgentReady);
@@ -118,13 +122,16 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, sug
       {!initialPlan && suggestionScope && !dirty && <button type="button" className="secondary-button"
         onClick={() => setSuggesting(true)}>{t('fromGoal')}</button>}
       <button type="button" className="text-button" onClick={() => { if (canLeave()) onCancel(); }}>{w('cancel')}</button>
-      <button type="button" className="primary-button" onClick={() => void save()}>{saving ? t('saving') : t('save')}</button>
+      <button type="button" className="primary-button" onClick={() => void save()}>{saving ? t('saving') : linked ? linkLabels(language)('preview') : t('save')}</button>
     </div>
     {error && <p role="alert">{error}</p>}
     <div className="wf-plan-split">
       <div className="wf-plan-overview">
         <WorkflowPlanGraph language={language} tasks={plan.tasks} columns={columns} agents={profiles} selectedId={task.id} onSelect={select}
-            connect={{ can: canLink, add: link }} />
+          card={item => {
+            const bound = linked?.get(item.id);
+            return bound ? { id: bound.id, title: item.title } : undefined;
+          }} connect={{ can: canLink, add: link }} />
         <div className="wf-plan-tools">
           <button type="button" className="secondary-button" disabled={full} onClick={() => addTask()}>
             <Plus size={15} />{t('add')}</button>
@@ -139,11 +146,12 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, sug
           <button type="button" className="icon-button" disabled={plan.tasks.length === 1} aria-label={t('remove')} title={t('remove')}
             onClick={removeTask}><Trash2 size={16} /></button>
         </div>
-        <label>{t('description')}<textarea value={task.description} rows={2} maxLength={PLAN_LIMITS.description}
-          onChange={event => change({ description: event.target.value })} /></label>
+        {sourceCard ? <p className="wf-link-identity">#{sourceCard.id.slice(0, 6)} · {linkLabels(language)('bound')}</p>
+          : <label>{t('description')}<textarea value={task.description} rows={2} maxLength={PLAN_LIMITS.description}
+            onChange={event => change({ description: event.target.value })} /></label>}
         {plan.tasks.length > 1 && <fieldset className="wf-plan-links">
-          <legend>{t('after')}</legend>
-          {excluded.size === plan.tasks.length ? <small>{t('independent')}</small> : <>
+          <legend>{excluded.size === plan.tasks.length ? t('independent') : t('after')}</legend>
+          {excluded.size !== plan.tasks.length && <>
             <small>{t('join')}</small>
             {plan.tasks.map((item, index) => !excluded.has(item.id) && <label key={item.id}>
               <input type="checkbox" checked={task.after.includes(item.id)}

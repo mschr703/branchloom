@@ -77,7 +77,7 @@ function apply(store: StudioStore, scope: PlanScope, plan: PlanDetail, command: 
     tasks.some(task => task.steps.some(step => !safeColumn.get(projectId, step.columnId)))) return changed();
   const taken = db.prepare(`SELECT 1 FROM team_workflow_bindings WHERE card_id = ?
     UNION ALL SELECT 1 FROM workflows w, json_each(w.card_ids_json) c
-    WHERE w.project_id = ? AND c.value = ? AND w.state <> 'done' LIMIT 1`);
+    WHERE w.project_id = ? AND c.value = ? AND w.state NOT IN ('done','cancelled') LIMIT 1`);
   const cards = tasks.map((task, i) => {
     const binding = command.bindings[i];
     if (binding) {

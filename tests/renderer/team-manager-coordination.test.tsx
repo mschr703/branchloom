@@ -8,6 +8,7 @@ import type { TeamCoordinationSave, TeamCoordinationTarget } from '../../src/sha
 import { checkedAgreementOrder, TEAM_ORDER_CYCLE } from '../../src/shared/team-run-order';
 import { TeamManagerAttention } from '../../src/renderer/components/TeamManagerAttention';
 import { managerSignals, managerReportKey } from '../../src/renderer/team-manager-attention';
+import { managerMoments } from '../../src/renderer/manager-moments';
 import { TEAM_RUN_READY, TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
 import { DeviceTeamManager } from '../../src/renderer/components/DeviceTeamManager';
 import { TeamMemoryView } from '../../src/renderer/components/TeamMemoryView';
@@ -720,4 +721,114 @@ it('discards late results for another account and consults the server only after
   await ui.advance();
   expect(ui.find('.manager-signal-summary')).toBeNull();
   expect(ui.read).toHaveBeenCalledTimes(3);
+});
+
+function discrepancyFixture() {
+  const data = linkedBoard();
+  const at = new Date().toISOString();
+  data.observedAt = at;
+  for (const card of data.cards) card.coordination!.reportSharedAt = at;
+  const value = finished({ sharedChecks: { commit: 'a123456789'.repeat(4), reportSharedAt: at, outcome: 'fields-passed',
+    status: { revision: 1, sharedAt: at, summary: {
+      manual: { checkedAt: at, counts: { passed: 0, failed: 1, open: 1 } },
+      route: { checkedAt: at, desktop: { passed: 2, failed: 0, open: 0 }, mobile: { passed: 1, failed: 1, open: 0 } },
+    } } } });
+  value.runs.forEach(run => { run.digest = 'b'.repeat(64); run.at = at; });
+  const report = { ...overview, groups: [value], proposals: [] };
+  return { data, report, value, checks: value.sharedChecks! };
+}
+
+it('distinguishes a reported discrepancy from a successful JSON comparison in each UI language', () => {
+  const { data, report, value, checks } = discrepancyFixture();
+  for (const [language, manual, mobile] of [['de', 'Manuelle Probe', 'Mobile Linkfolge'], ['en', 'Manual check', 'Mobile links'],
+    ['fr', 'Essai manuel', 'Liens sur mobile'], ['zh-CN', '人工检查', '移动端链接'], ['ru', 'Ручная проверка', 'Ссылки на телефоне']] as const) {
+    const [item] = managerSignals(data, report, language);
+    expect(item).toMatchObject({ kind: 'joint', results: 'report', target: shop });
+    expect(item!.title).toContain('Git a123456789');
+    expect(item!.reason).toContain('JSON');
+    expect(item!.reason).toContain(manual + ' 1');
+    expect(item!.reason).toContain(mobile + ' 1');
+    expect(item!.reason).not.toContain('Desktop');
+  }
+  const read = () => managerSignals(data, report)[0];
+  expect(read()!.next).toContain('statische Seiten');
+  expect(value.state).toBe('passed');
+  checks.status.summary.route = null;
+  expect(read()!.next).not.toContain('Linkfolge');
+  checks.status.summary.manual!.counts = { passed: 1, failed: 0, open: 1 };
+  expect(read()!.kind).toBe('check');
+  checks.status.summary.manual!.counts.failed = 1;
+  value.runs[1]!.digest = undefined;
+  expect(read()?.kind).not.toBe('joint');
+  value.runs[1]!.digest = 'd'.repeat(64);
+  data.cards[1]!.coordination!.reportSharedAt = stamp;
+  expect(read()?.kind).not.toBe('joint');
+  data.cards[1]!.coordination!.reportSharedAt = checks.reportSharedAt;
+  data.cards[1]!.revision++;
+  expect(read()).toBeUndefined();
+});
+
+it('keeps joint discrepancies scoped to visible, current, unmuted sources and dismisses a single share revision', () => {
+  const { data, report, value, checks } = discrepancyFixture();
+  const read = (muted: string[] = [], hidden: string[] = []) => managerMoments(data, report,
+    { muted, initiative: 'quiet', roster: [] }, hidden, stock);
+  const [moment] = read();
+  expect(moment).toMatchObject({ kind: 'joint', card: { id: stock }, source: 'Git a123456789', groupId: 'group' });
+  expect(moment!.explanation).toContain('Mobile Linkfolge');
+  expect(read([shop])).toEqual([]);
+  expect(read([], [moment!.key])).toEqual([]);
+  checks.status.revision++;
+  expect(read([], [moment!.key])).toHaveLength(1);
+  data.observedAt = new Date(Date.parse(checks.status.sharedAt) - 1000).toISOString();
+  expect(read()).toEqual([]);
+  data.observedAt = checks.status.sharedAt;
+  value.sharedChecks = undefined;
+  expect(read()).toEqual([]);
+});
+
+it('opens the exact discrepancy report as a member without starting an analysis or a repair', async () => {
+  const ui = await attention();
+  const { data, report } = discrepancyFixture();
+  const inspect = vi.fn(async () => { throw Error('unavailable'); });
+  Object.assign(window.studio, { teamJointOverview: inspect });
+  ui.read.mockResolvedValue(report);
+  await ui.render('member', { ...report, canManage: false }, data);
+  expect(ui.find('.manager-signal-summary')?.textContent).toContain('Abweichung im Prüfbericht');
+  await ui.click('.manager-signal-summary');
+  expect(ui.find('.manager-signal-dialog')?.textContent).toContain('JSON-Felder stimmen überein.');
+  expect(ui.find('.manager-signal-results')?.textContent).toBe('Prüfbericht ansehen');
+  expect(inspect).not.toHaveBeenCalled();
+  await ui.click('.manager-signal-results');
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: 'member', groupId: 'group', revision: 4 });
+  expect(ui.analyze).not.toHaveBeenCalled();
+  expect(ui.save).not.toHaveBeenCalled();
+});
+
+it('withdraws a device hint before the click can open old evidence and refreshes the coordination row', async () => {
+  const { data, value } = discrepancyFixture();
+  const ui = await deviceSetup(data, { groups: [value], proposals: [] });
+  const inspect = vi.fn();
+  Object.assign(ui.api, {
+    teamJointOverview: inspect, listTeamTopicMutes: vi.fn(async () => []),
+    teamProjectMembers: vi.fn(async () => [{ id: device.memberId, role: 'owner', canStartAgent: true,
+      canManageTask: true, projectAccess: 'edit' }]),
+    teamManagerSettings: vi.fn(async () => ({ workspaceId: device.workspaceId, repliesSupported: false, initiative: 'quiet' })),
+  });
+  await ui.render({ ...data });
+  const row = () => ui.host.querySelector('.team-manager-coordination')?.textContent;
+  expect(row()).toContain('Git a123456789');
+  expect(row()).toContain('Mobile Linkfolge');
+  const hint = ui.host.querySelector('.manager-moments')!;
+  expect(hint.textContent).toContain('Git a123456789');
+  expect(hint.textContent).not.toContain('Frage prüfen');
+  ui.api.teamManagerCoordination.mockResolvedValue({ ...overview, ...device, proposals: [],
+    groups: [{ ...value, sharedChecks: undefined }] });
+  await act(async () => hint.querySelector<HTMLButtonElement>('.device-manager-actions button')!.click());
+  expect(ui.host.querySelector('.manager-moments')).toBeNull();
+  expect(inspect).not.toHaveBeenCalled();
+  await tick();
+  expect(row()).not.toContain('Git a123456789');
+  expect(ui.api.previewDeviceManager).not.toHaveBeenCalled();
+  expect(ui.api.startDeviceManager).not.toHaveBeenCalled();
+  expect(ui.api.startTeamMemberAgent).not.toHaveBeenCalled();
 });

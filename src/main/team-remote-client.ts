@@ -7,6 +7,9 @@ import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderRe
 import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
 import { checkedFollowStatus, type FollowRequest } from '../shared/team-follow-start';
 import { checkedTeamRunGate, type TeamRunGate } from '../shared/team-run-gate';
+import { checkSupplementAction, checkedSupplementLink, supplementScope, type SupplementAction,
+  type SupplementLink, type SupplementWorker } from '../shared/team-run-supplement';
+import { checkedSupplementReport, checkedSupplementReceipt } from './team-run-supplement-channel';
 import { checkedRepairStatus } from './team-repair-client';
 import type { RepairRequest, RepairReservation } from '../shared/team-repair';
 import { jointMessage } from '../shared/team-joint-messages';
@@ -36,6 +39,7 @@ import { TEAM_PLAN_SNAPSHOT_LIMIT, type TeamPlanSnapshot, type TeamPlanSnapshotT
 import { checkedSnapshotReply, checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { checkedCoordinationText, validCoordinationExpectations } from './team-coordination';
 import { checkedManagerOverview, checkedManagerProposals } from './team-manager-response';
+import { MANAGER_CHECKS_ACCEPT } from '../shared/team-manager-joint-checks';
 import { validManagerCheck, validManagerProof } from '../shared/team-manager-check-validation';
 import { checkedDeputy, validDeputyCommand, type DeputyCommand } from '../shared/team-manager-deputy';
 import type { TeamManagerAnalysis, TeamManagerScope, TeamManagerProof } from '../shared/team-manager-coordination';
@@ -188,10 +192,12 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'>
   supportsCardArchive?: boolean;
   pendingArchiveRequests?: boolean;
   supportsWorkflowPlans?: boolean;
+  supportsRunSupplements?: boolean;
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
     archiveStamp?: string;
     labels?: string[];
     coordination?: TeamCoordinationLink; runGate?: TeamRunGate;
+    supplement?: SupplementLink;
     plannedDueDate: string | null; completedAt: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
@@ -629,6 +635,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       ...(archive && validArchiveStamp(card.archiveStamp) ? { archiveStamp: card.archiveStamp } : {}),
       ...(labels ? { labels } : {}),
       ...(card.runGate !== undefined ? { runGate: checkedTeamRunGate(card.runGate, card.id) } : {}),
+      ...(card.supplement !== undefined ? { supplement: checkedSupplementLink(card.supplement) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
         ...(link.reportSharedAt ? { reportSharedAt: String(link.reportSharedAt) } : {}),
         ...(link.askedHere === undefined ? {} : { askedHere: Number(link.askedHere) }) } } : {}),
@@ -661,6 +668,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     ...(item.supportsWorkflowPlans === true ? { supportsWorkflowPlans: true } : {}),
+    ...(item.supportsRunSupplements === true ? { supportsRunSupplements: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
@@ -1886,11 +1894,13 @@ export class TeamRemoteClient {
     return receipt;
   }
 
-  async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string; coordination?: TeamCoordinationRef }):
+  async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string; coordination?: TeamCoordinationRef;
+    supplementDigest?: string }):
     Promise<{ run: TeamMemberRun; claimed: boolean; handoff?: TeamRunHandoff }> {
     if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run claim.');
     const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId, coordination: input.coordination }));
+      `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId,
+        coordination: input.coordination, supplementDigest: input.supplementDigest }));
     if (!value || typeof value.claimed !== 'boolean') throw new Error('Coordinator returned an invalid member run claim.');
     const run = checkedMemberRun(value.run, input.projectId, true);
     return { run, claimed: value.claimed, ...(value.handoff === undefined ? {}
@@ -2098,6 +2108,19 @@ export class TeamRemoteClient {
       run.deviceId !== input.deviceId || run.mutationId !== input.mutationId || run.state !== 'reserved')
       throw new Error('Die Korrektur konnte nicht bestätigt werden.');
     return { run, coordination: { id: input.groupId, revision: input.revision }, repeated: false };
+  }
+
+  async teamRunSupplement(input: SupplementAction, auth?: { deviceId: string; proof: string }) {
+    checkSupplementAction(input);
+    const path = '/v1/projects/' + input.projectId + '/cards/' + input.cardId + '/run-supplement';
+    const value = await this.projectRead(input, path, { ...input, ...auth }, 12_000, 8192);
+    return checkedSupplementReport(value, input);
+  }
+
+  async teamRunSupplementWorker(input: SupplementWorker) {
+    const scope = supplementScope(input);
+    const path = '/v1/projects/' + scope.projectId + '/cards/' + scope.cardId + '/run-supplement';
+    return checkedSupplementReceipt(await this.projectRead(scope, path, { ...input }, 12_000, 4096), input);
   }
 
   async teamManagerDeputy(input: TeamManagerScope & { memberId: string }, change?: DeputyCommand) {
@@ -2885,6 +2908,7 @@ export class TeamRemoteClient {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
           ...(body && path.endsWith('/manager/coordination') ? { 'X-Branchloom-Manager-Order': '1' } : {}),
+          ...(!body && path.endsWith('/manager/coordination') ? { Accept: MANAGER_CHECKS_ACCEPT } : {}),
           ...(body && connection.coordinatorUrl.endsWith('/cloud') && /^\/v1\/projects\/[a-f0-9-]{36}\/invitations$/i.test(path)
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },

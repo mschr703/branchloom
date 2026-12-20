@@ -81,6 +81,11 @@ export function installTeamCoordination(db: Database.Database): void {
     fingerprint TEXT NOT NULL, result_commit TEXT NOT NULL, checked_at TEXT NOT NULL,
     shared_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('assembled','fields-passed','fields-failed'))
   );
+  CREATE TABLE IF NOT EXISTS team_joint_check_status (
+    group_id TEXT PRIMARY KEY REFERENCES team_joint_reports(group_id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, result_commit TEXT NOT NULL, revision INTEGER NOT NULL,
+    shared_at TEXT, summary_json TEXT
+  );
   CREATE TABLE IF NOT EXISTS team_joint_branch_reports (
     group_id TEXT PRIMARY KEY REFERENCES team_joint_reports(group_id) ON DELETE CASCADE,
     result_commit TEXT NOT NULL, fingerprint TEXT NOT NULL

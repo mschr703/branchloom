@@ -50,7 +50,7 @@ jobs:
           }
       - name: Install iPhone client dependencies
         run: npm ci --prefix mobile
-      - run: npm audit --audit-level=critical
+      - run: npm audit --audit-level=high
       - run: npm audit --prefix mobile --audit-level=critical
       - run: npm run doctor
       - run: npm run typecheck

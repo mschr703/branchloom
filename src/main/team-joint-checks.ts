@@ -1,3 +1,5 @@
+import { latestJointChecks } from '../shared/team-joint-check-status';
+import type { JointScope } from '../shared/team-joint-result';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { MAX_MANUAL_STEPS, MAX_ROUTE_PAGES, type JointCheck, type JointCheckRequest,
@@ -61,6 +63,21 @@ export async function inspectJointCheck(input: JointCheckRequest, inventory: str
   return { source: 'route', pages, desktop, mobile };
 }
 
+/** The visible history is capped at twenty entries. A newer run of one kind must never hide
+ * the latest result of the other kind on the same combination. */
+export function localCheckSelection(db: Database.Database, scope: JointScope, receipt: JointReceipt) {
+  const key = jointHash([scope.workspaceId, scope.projectId, scope.memberId, scope.groupId]);
+  const query = db.prepare(`SELECT attempt FROM local_joint_checks WHERE scope = ?
+    AND json_extract(attempt, '$.revision') = ? AND json_extract(attempt, '$.fingerprint') = ?
+    AND json_extract(attempt, '$.commit') = ? AND json_extract(attempt, '$.baseCommit') = ?
+    AND json_extract(attempt, '$.source') = ? ORDER BY id DESC LIMIT 1`).pluck();
+  const recent = ['route', 'manual'].flatMap(source => {
+    const row = query.get(key, scope.revision, receipt.fingerprint, receipt.commit, receipt.baseCommit, source);
+    return typeof row === 'string' ? [JSON.parse(row) as JointCheck] : [];
+  });
+  return latestJointChecks(recent, scope.revision, receipt);
+}
+
 /** Append only after the service's second owner, scope and checkout check. No report is sent to the team. */
 export function jointCheckHistory(db: Database.Database, input: JointCheckRequest, receipt: JointReceipt,
   pages: string[], evidence: Evidence | null): JointChecks {
@@ -73,6 +90,6 @@ export function jointCheckHistory(db: Database.Database, input: JointCheckReques
   }
   const rows = db.prepare('SELECT attempt FROM local_joint_checks WHERE scope=? ORDER BY id DESC LIMIT 20')
     .all(key) as Array<{ attempt: string }>;
-  return { pages, commit: receipt.commit, fingerprint: receipt.fingerprint,
+  return { pages, commit: receipt.commit, fingerprint: receipt.fingerprint, localChecks: localCheckSelection(db, input, receipt),
     history: rows.map(row => JSON.parse(row.attempt) as JointCheck) };
 }

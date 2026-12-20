@@ -1,5 +1,7 @@
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus } from '../shared/team-manager-coordination';
 import type { TeamAgentBase } from '../shared/team-agent-setup';
+import { validManagerJointChecks } from '../shared/team-manager-joint-checks';
+import { jointResultRequest } from './team-joint-results';
 import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
 import { readTeamResultFile } from './team-result-file';
@@ -37,7 +39,7 @@ function overviewBase(store: StudioStore, projectId: string, hosted: boolean) {
 
 /** Pure read path. No profile invocation, automatic plan changes or access to another person's checkout. */
 export function teamManagerCoordination(store: StudioStore, credential: string, projectId: string,
-  modelAvailable: boolean, hosted = false): TeamManagerCoordinationOverview {
+  modelAvailable: boolean, hosted = false, includeChecks = false, now = Date.now()): TeamManagerCoordinationOverview {
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
     const { workspaceId } = actor;
@@ -45,10 +47,12 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
       && teamMemberHasProjectCapability(store.db, actor.id, projectId, 'accept_plan');
     const manager = canManage && actor.role === 'owner' && modelAvailable ? readTeamManagerSettings(store, credential) : null;
     const canAnalyze = manager?.agentKind === 'codex' && manager.agentEnabled === true;
-    const rows = store.db.prepare(`SELECT g.id, MIN(c.id) AS cardId FROM team_coordination_groups g
+    const rows = store.db.prepare(`SELECT g.id, MIN(c.id) AS cardId,
+      EXISTS (SELECT 1 FROM team_joint_check_status s WHERE s.group_id = g.id AND s.summary_json IS NOT NULL) AS shared
+      FROM team_coordination_groups g
       JOIN team_coordination_cards link ON link.group_id = g.id JOIN cards c ON c.id = link.card_id AND c.project_id = g.project_id
       WHERE g.project_id = ? AND g.workspace_id = ? GROUP BY g.id ORDER BY g.updated_at DESC, g.id LIMIT 41`)
-      .all(projectId, workspaceId) as { id: string; cardId: string }[];
+      .all(projectId, workspaceId) as { id: string; cardId: string; shared: number }[];
     const groups: TeamManagerGroupStatus[] = [];
     let base: TeamAgentBase | undefined;
     const currentBase = () => base ??= overviewBase(store, projectId, hosted);
@@ -58,10 +62,24 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
       const cardIds = group.cards.map((card) => card.id);
       const expectedCards = Object.fromEntries(group.cards.flatMap((card) =>
         card.revision === undefined ? [] : [[card.id, card.revision]]));
-      groups.push({ groupId: group.id, revision: group.revision, agreement: group.agreement, cardIds,
+      const status = managerGroupResult(store.db, group, currentBase);
+      const item: TeamManagerGroupStatus = { groupId: group.id, revision: group.revision, agreement: group.agreement, cardIds,
         expectedCards, expectedMessages: group.messages.length, stale: group.stale,
-        locked: busyCards(store.db, new Set(cardIds)), ...(group.check ? { check: group.check } : {}),
-        ...managerGroupResult(store.db, group, currentBase) });
+        locked: busyCards(store.db, new Set(cardIds)), ...(group.check ? { check: group.check } : {}), ...status };
+      if (includeChecks && row.shared && !item.locked && !item.stale && !status.combinedTest &&
+        status.state === (group.check ? 'passed' : 'unchecked')) {
+        try {
+          // Recheck the live contributions, their permissions and the exact fingerprint once per group.
+          const view = jointResultRequest(store, credential, projectId, hosted, { workspaceId, memberId: actor.id,
+            action: 'status', groupId: group.id, revision: group.revision }, now, { group, status, base: currentBase });
+          if ('report' in view && view.report && view.checkStatus?.summary) {
+            const checks = { commit: view.report.commit, reportSharedAt: view.report.sharedAt,
+              outcome: view.report.outcome, status: view.checkStatus };
+            if (validManagerJointChecks(checks, !!group.check)) item.sharedChecks = checks;
+          }
+        } catch { /* Missing, outdated or inaccessible reports never carry over from an earlier read. */ }
+      }
+      groups.push(item);
     }
     return { workspaceId, projectId, canManage, canAnalyze, truncated: rows.length > 40,
       proposals: detectManagerRelations(store, projectId), groups };

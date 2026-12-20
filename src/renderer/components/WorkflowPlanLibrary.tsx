@@ -6,11 +6,14 @@ import { languageLocale, type LanguagePreference } from '../language';
 import type { Mutate } from './shared';
 import { agentRoleName } from './AgentIdentity';
 import { WorkflowPlanRoute } from './WorkflowPlanRoute';
+import { WorkflowCardCount, WorkflowCardLink } from './WorkflowCardLink';
+import { linkLabels } from './workflow-link-language';
 import { WorkflowPlanStart } from './WorkflowPlanStart';
 import { workflowPlanAgentReady } from '../../shared/workflow-plan';
 import { WorkflowPlanEditor } from './WorkflowPlanEditor';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
 import { WorkflowRound } from './WorkflowRound';
+import { WorkflowPlanEnd } from './WorkflowPlanEnd';
 import { workflowPlanLabels } from './workflow-plan-language';
 import { workflowLabels } from './workflow-language';
 
@@ -56,18 +59,29 @@ const profileLabels = {
   },
 };
 
-function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registerLeaveGuard }: Props & {
+type LocalCard = ProjectSnapshot['cards'][number];
+type Linked = Map<string, LocalCard>;
+function unboundCards(snapshot: ProjectSnapshot) {
+  const busy = new Set(snapshot.workflows.filter(flow => flow.state !== 'done' && flow.state !== 'cancelled' && !flow.queueSkip)
+    .flatMap(flow => flow.cardIds));
+  for (const session of snapshot.sessions) if (session.state === 'running') busy.add(session.cardId);
+  return snapshot.cards.filter(card => !busy.has(card.id) && !card.archivedAt && !card.completedAt);
+}
+
+function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registerLeaveGuard, linked }: Props & {
+  linked?: Linked;
   plan: SavedWorkflowPlan; onCancel: () => void; onApplied: (runId: string) => void;
 }) {
   const t = workflowPlanLabels(language);
   const w = workflowLabels(language);
   const [requestId] = useState(() => crypto.randomUUID());
-  const [bindings, setBindings] = useState<ApplyWorkflowPlan['bindings']>(() => plan.tasks.map(task => ({ taskId: task.id, card: null })));
+  const [bindings, setBindings] = useState<ApplyWorkflowPlan['bindings']>(() => plan.tasks.map(task => {
+    const card = linked?.get(task.id);
+    return { taskId: task.id, card: card ? { id: card.id, updatedAt: card.updatedAt } : null };
+  }));
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState(false);
-  const busy = new Set(snapshot.workflows.filter(flow => flow.state !== 'done' && !flow.queueSkip).flatMap(flow => flow.cardIds));
-  for (const session of snapshot.sessions) if (session.state === 'running') busy.add(session.cardId);
-  const choices = snapshot.cards.filter(card => !busy.has(card.id) && !card.archivedAt && !card.completedAt);
+  const choices = unboundCards(snapshot);
   const stale = bindings.some(({ card }) => card && !choices.some(item => item.id === card.id && item.updatedAt === card.updatedAt))
     || plan.tasks.some(task => task.steps.some(step => !snapshot.columns.some(column => column.id === step.columnId)
       || (step.agentId && !snapshot.agents.some(agent => agent.id === step.agentId && workflowPlanAgentReady(agent) && (agent.role ?? null) === step.role))));
@@ -103,9 +117,12 @@ function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registe
               {card.title} · #{card.id.slice(0, 6)}</option>)}
           </select></label>
           <p>{current ? choices.find(card => card.id === current.id)?.description : task.description}</p>
+          {current && !choices.some(item => item.id === current.id && item.updatedAt === current.updatedAt) &&
+            <p role="alert">{linkLabels(language)('missing')}</p>}
         </div>
       </div>;
     })}
+    <WorkflowCardCount language={language} items={bindings.map(row => row.card)} />
     {(error || stale) && <p role="alert">{t('failed')}</p>}
     <div className="wf-plan-tools">
       <button type="button" className="secondary-button" disabled={applying} onClick={onCancel}>{w('cancel')}</button>
@@ -182,6 +199,8 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, preferred 
   const activeRun = snapshot.workflowRound?.endedAt === null ? snapshot.workflowRound.runId : undefined;
   const flows = groups.get(activeRun ?? runId) ?? groups.values().next().value;
   if (!flows?.length) return null;
+  const ended = flows.find(flow => flow.state === 'cancelled');
+  const partial = !ended && flows.some(flow => flow.state !== 'draft') && flows.some(flow => flow.state !== 'done');
   const current = flows.find(flow => flow.id === selection)
     ?? flows.find(flow => flow.state !== 'done' && !waitingForTasks(flow, flows).length) ?? flows[0]!;
   const tasks: WorkflowPlanTask[] = flows.map(flow => ({
@@ -191,7 +210,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, preferred 
   }));
   const task = tasks.find(item => item.id === current.id)!;
   const card = snapshot.cards.find(item => item.id === current.cardIds[0]);
-  const waiting = waitingForTasks(current, flows);
+  const waiting = ended ? [] : waitingForTasks(current, flows);
   const pause = pauseCopy(current);
   const active = current.state === 'running';
   async function action() {
@@ -220,25 +239,30 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, preferred 
       </select></label>
       {removeAllowed && <button className="text-button" type="button" disabled={busy} onClick={() => void remove()}>{t('clear')}</button>}
     </div>
-    {(!snapshot.team || activeRun) && <WorkflowRound key={current.plan!.runId} snapshot={snapshot} flows={flows}
+    {ended && <p role="status">{w('cancelled')} · {new Date(ended.updatedAt).toLocaleString(languageLocale(language))}</p>}
+    {partial && typeof window.studio.endWorkflowPlanRun === 'function' &&
+      <WorkflowPlanEnd key={'end-' + current.plan!.runId} projectId={snapshot.project.id} runId={current.plan!.runId}
+        language={language} mutate={mutate} busy={busy} blocked={!!activeRun || snapshot.queue.state !== 'off'
+          || flows.some(flow => flow.state === 'running') || !!snapshot.runPause?.running?.length} />}
+    {(!snapshot.team || activeRun) && <WorkflowRound key={current.plan!.runId + (ended?.updatedAt ?? '')} snapshot={snapshot} flows={flows}
       language={language} mutate={mutate} profileLabels={profileLabels[language]} onSelect={select} />}
     <div className="wf-plan-split">
       <WorkflowPlanGraph columns={snapshot.columns} language={language} tasks={tasks} selectedId={current.id} onSelect={select}
         card={item => snapshot.cards.find(card => card.id === flows.find(flow => flow.id === item.id)?.cardIds[0])}
         status={item => {
           const flow = flows.find(row => row.id === item.id)!;
-          return waitingForTasks(flow, flows).length ? t('blocked') : w(flow.state);
+          return !ended && waitingForTasks(flow, flows).length ? t('blocked') : w(flow.state);
         }} />
       <div className="wf-plan-inspector">
         <strong>{task.title}</strong>
         {card && onOpenCard && <button type="button" className="text-button" onClick={() => onOpenCard(card.id)}>
           {card.title} <ArrowUpRight size={14} /></button>}
-        <WorkflowPlanRoute columns={snapshot.columns} agents={snapshot.agents} language={language} task={task} current={current.state === 'done' ? undefined : current.currentStep} />
+        <WorkflowPlanRoute columns={snapshot.columns} agents={snapshot.agents} language={language} task={task} current={ended || current.state === 'done' ? undefined : current.currentStep} />
         <p role="status">{waiting.length ? [t('after'), ...waiting.map(id => flows.find(row => row.id === id)?.plan?.task)].join(' · ')
           : current.state === 'paused' ? pause.description : w(current.state)}</p>
-        {current.startError && <p role="alert">{current.startError.message}</p>}
+        {!ended && current.startError && <p role="alert">{current.startError.message}</p>}
         <div className="wf-plan-tools">
-          {current.state !== 'done' && <StepAction key={[current.id, current.currentStep, current.updatedAt, current.state].join('/')}
+          {!ended && current.state !== 'done' && <StepAction key={[current.id, current.currentStep, current.updatedAt, current.state].join('/')}
             flow={current} language={language} mutate={mutate} action={action}
             disabled={busy || !!activeRun || waiting.length > 0 || (!active && (!!card?.archivedAt || snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'))}
             label={active ? w('pause') : current.state === 'paused' ? pause.action : w('start')} />}
@@ -260,6 +284,9 @@ export function WorkflowPlanLibrary(props: Props) {
   const w = workflowLabels(language);
   const [items, setItems] = useState<SavedWorkflowPlan[]>([]);
   const [example, setExample] = useState<WorkflowPlan>();
+  const [pairing, setPairing] = useState(false);
+  const [linked, setLinked] = useState<Linked>();
+  const choices = unboundCards(snapshot);
   const [edit, setEdit] = useState<SavedWorkflowPlan | 'new'>();
   const [review, setReview] = useState<SavedWorkflowPlan>();
   const [preferred, setPreferred] = useState('');
@@ -292,18 +319,29 @@ export function WorkflowPlanLibrary(props: Props) {
 
   return <>
     <section className="wf-plan-library" aria-label={t('library')}>
-      {edit ? <WorkflowPlanEditor suggestionScope={{ projectId }} initialPlan={edit === 'new' ? example : edit} columns={snapshot.columns} agents={snapshot.agents}
-        language={language} onCancel={() => { setEdit(undefined); setRefresh(value => value + 1); }} registerLeaveGuard={registerLeaveGuard}
+      {pairing ? <WorkflowCardLink language={language} cards={choices} columns={snapshot.columns}
+        locked={snapshot.queue?.state === 'running' || (!!snapshot.runPause && snapshot.runPause.state !== 'active')} registerLeaveGuard={registerLeaveGuard}
+        canPlan={() => true} onOpen={props.onOpenCard} onBack={() => setPairing(false)}
+        onConnect={async (first, next) => {
+          const ref = ({ id, updatedAt }: LocalCard) => ({ id, updatedAt });
+          const saved = await window.studio.linkWorkflowCards({ projectId, first: ref(first), next: ref(next), confirmed: true });
+          await props.mutate(async () => saved);
+        }}
+        onPlan={(plan, selection) => { setLinked(selection); setExample(plan); setPairing(false); setEdit('new'); }} />
+      : edit ? <WorkflowPlanEditor linked={linked} suggestionScope={{ projectId }} initialPlan={edit === 'new' ? example : edit} columns={snapshot.columns} agents={snapshot.agents}
+        language={language} onCancel={() => { setEdit(undefined); setLinked(undefined); setRefresh(value => value + 1); }} registerLeaveGuard={registerLeaveGuard}
         onSave={async plan => {
           const saved = await window.studio.saveWorkflowPlan({ projectId, plan,
             previous: edit === 'new' ? null : { id: edit.id, revision: edit.revision } });
           setItems(old => [saved, ...old.filter(item => item.id !== saved.id)]);
           setEdit(undefined);
+          if (linked) setReview(saved);
         }} />
-        : review ? <Review {...props} plan={review} onCancel={() => { setReview(undefined); setRefresh(value => value + 1); }}
-          onApplied={id => { setPreferred(id); setReview(undefined); }} />
+        : review ? <Review {...props} plan={review} linked={linked} onCancel={() => { setLinked(undefined); setReview(undefined); setRefresh(value => value + 1); }}
+          onApplied={id => { setLinked(undefined); setPreferred(id); setReview(undefined); }} />
         : <>
           <WorkflowPlanStart language={language} columns={snapshot.columns} agents={snapshot.agents} disabled={loading}
+            onLink={() => setPairing(true)}
             onCreate={plan => { setExample(plan); setEdit('new'); }} />
           {loading && <p role="status">{w('loading')}</p>}
           {failed && <div role="alert">{t('failed')} <button type="button" className="text-button"

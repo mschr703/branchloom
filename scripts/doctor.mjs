@@ -24,8 +24,8 @@ function hasOfficialWinGetCodex(env) {
     return false;
   }
 }
-const nodeMajor = Number(process.versions.node.split('.')[0]);
-checks.push({ label: 'Node.js 24+', ok: nodeMajor >= 24, required: true });
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+checks.push({ label: 'Node.js ^24.15.0 or >=26.0.0', ok: (nodeMajor === 24 && nodeMinor >= 15) || nodeMajor >= 26, required: true });
 
 try {
   const executable = require('electron');

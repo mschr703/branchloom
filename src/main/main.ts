@@ -60,6 +60,8 @@ import { DeviceManagerService } from './device-manager';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamPlanTransfer } from './team-plan-transfer';
 import { TeamMemberDevice } from './team-member-device';
+import { RunSupplementChannels } from './team-run-supplement-channel';
+import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
 import { previewOwnTeamMemberResult } from './team-member-result-preview';
 import { runTeamMemberWorker, type MemberCorrection, type MemberFollow } from './team-member-worker';
@@ -143,6 +145,7 @@ import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
 import { markDirectSessionForReview } from './session-finalization';
 import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
+import { linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -169,6 +172,8 @@ import { assignDevAccount, createDevAccount, devAccountForProject, devAccountOve
 import { GuidedDevEnvironment, inspectDevEnvironment } from './guided-dev-environment';
 import { proposeWorkflow } from './workflow-planner';
 import { WorkflowPlanSuggestions } from './workflow-plan-suggestion';
+import { checkPlanCardInputs } from './workflow-plan-inputs';
+import { endWorkflowPlanRun } from './workflow-plan-end';
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
@@ -365,6 +370,7 @@ function installIpc(): void {
   app.once('before-quit', () => suggestions.stop());
   const deviceManager = new DeviceManagerService(db, teamConnections, teamRemoteClient, cloudOrigin);
   const teamMemberDevice = new TeamMemberDevice(db.db);
+  const supplements = new RunSupplementChannels();
   const teamProofPreview = new TeamProofPreview(db.db, teamRemoteClient, () => teamMemberDevice.deviceId(), proofRgb);
   const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
@@ -453,6 +459,16 @@ function installIpc(): void {
   bind('changeTeamManagerDeputy', (input: Parameters<StudioAPI['changeTeamManagerDeputy']>[0]) => deviceManager.deputy(input, input));
   bind('deviceManagerSettings', (input: Parameters<StudioAPI['deviceManagerSettings']>[0]) => deviceManager.settings(input));
   bind('saveDeviceManager', (input: Parameters<StudioAPI['saveDeviceManager']>[0]) => deviceManager.save(input));
+  bind('teamRunSupplement', async (input: Parameters<StudioAPI['teamRunSupplement']>[0]) => {
+    checkSupplementAction(input);
+    if (input.action === 'offer') {
+      const { workspaceId, projectId, expectedMemberId: memberId } = input;
+      const current = await deviceManager.settings({ workspaceId, projectId, memberId });
+      if (!current.agentId || current.deputy?.id !== input.assignmentId ||
+        current.assignmentRevision !== input.assignmentRevision) throw Error(supplementDenied);
+    }
+    return supplements.member(teamRemoteClient, input);
+  });
   bind('previewDeviceManager', (input: Parameters<StudioAPI['previewDeviceManager']>[0]) => deviceManager.preview(input));
   bind('startDeviceManager', (input: Parameters<StudioAPI['startDeviceManager']>[0]) => deviceManager.start(input));
   bind('stopDeviceManager', (input: Parameters<StudioAPI['stopDeviceManager']>[0]) => deviceManager.stop(input));
@@ -654,6 +670,7 @@ function installIpc(): void {
   bind('withdrawTeamJointShare', (input: Parameters<StudioAPI['withdrawTeamJointShare']>[0]) => jointResults.withdraw(input));
   bind('prepareTeamJointResult', (input: Parameters<StudioAPI['prepareTeamJointResult']>[0]) => jointResults.build(input));
   bind('publishTeamJointReport', (input: Parameters<StudioAPI['publishTeamJointReport']>[0]) => jointResults.publish(input));
+  bind('setTeamJointCheckStatus', (input: Parameters<StudioAPI['setTeamJointCheckStatus']>[0]) => jointResults.setCheckStatus(input));
   bind('checkTeamJointResult', (input: Parameters<StudioAPI['checkTeamJointResult']>[0]) => jointResults.check(input));
   bind('previewTeamJointProject', (input: Parameters<StudioAPI['previewTeamJointProject']>[0]) => jointResults.projectPreview(input));
   bind('cardSpecialists', (cardId: string) => specialists.preview(cardId));
@@ -751,6 +768,7 @@ function installIpc(): void {
       if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
       const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow,
+        ...(input.allowSupplements === true && { allowSupplements: true, supplements }),
         designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
@@ -1289,10 +1307,12 @@ function installIpc(): void {
   bind('removeCardContextReference', (input: Parameters<StudioAPI['removeCardContextReference']>[0]) => removeCardContextReference(db, input));
   bind('moveCard', (input: { id: string; columnId: string }) => {
     const before = db.card(input.id);
-    const moved = db.moveCard(input);
     const column = db.column(input.columnId);
-    if (before.columnId !== column.id && column.autoStart && column.agentId) {
-      try { runner?.start({ cardId: moved.id, agentId: column.agentId }); }
+    const autoAgentId = before.columnId !== column.id && column.autoStart ? column.agentId : null;
+    if (autoAgentId) checkPlanCardInputs(db, before.id, false);
+    const moved = db.moveCard(input);
+    if (autoAgentId) {
+      try { runner?.start({ cardId: moved.id, agentId: autoAgentId }); }
       catch (error) {
         // A failed launch must not make the board look as though an agent ran.
         db.moveCard({ id: moved.id, columnId: before.columnId });
@@ -1333,6 +1353,7 @@ function installIpc(): void {
   bind('markDirectSessionForReview', (input: Parameters<StudioAPI['markDirectSessionForReview']>[0]) => markDirectSessionForReview(db, input));
   bind('cardRunGate', (cardId: string) => cardRunGate(db, cardId));
   bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => setProjectRunCapacity(db, input));
+  bind('linkWorkflowCards', (input: Parameters<StudioAPI['linkWorkflowCards']>[0]) => linkWorkflowCards(db, input));
   bind('setCardRunDependencies', (input: Parameters<StudioAPI['setCardRunDependencies']>[0]) => {
     const gate = setCardRunDependencies(db, input);
     queueEngine.onBoardChanged(gate.projectId);
@@ -1387,6 +1408,7 @@ function installIpc(): void {
   bind('deleteWorkflowPlan', (input: Parameters<StudioAPI['deleteWorkflowPlan']>[0]) => deleteWorkflowPlan(db, input));
   bind('applyWorkflowPlan', (input: Parameters<StudioAPI['applyWorkflowPlan']>[0]) => applyWorkflowPlan(db, input));
   bind('confirmWorkflowPlanProfile', (input: Parameters<StudioAPI['confirmWorkflowPlanProfile']>[0]) => confirmWorkflowPlanProfile(db, input));
+  bind('endWorkflowPlanRun', (input: Parameters<StudioAPI['endWorkflowPlanRun']>[0]) => endWorkflowPlanRun(db, input));
   bind('discardWorkflowPlanRun', (input: Parameters<StudioAPI['discardWorkflowPlanRun']>[0]) => discardWorkflowPlanRun(db, input));
   bind('createWorkflow', (input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }) => db.createWorkflow(input));
   bind('updateDraftWorkflow', (input: Parameters<StudioAPI['updateDraftWorkflow']>[0]) => {

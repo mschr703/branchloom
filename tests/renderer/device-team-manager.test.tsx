@@ -269,6 +269,47 @@ it('does not silently select the sole remaining target when another revision is 
   expect(submit).not.toHaveBeenCalled();
 });
 
+it.each(['confirmed', 'changed', 'stopped'])('previews exactly the single-run request and binds its recipient (%s)', async mode => {
+  const { api, click, host, render } = await setup();
+  const snapshot = structuredClone(board);
+  const run = { runId: 'running-1', actorId: 'worker', actorName: 'Jo', state: 'running' as const,
+    updatedAt: snapshot.observedAt, stopRequestedAt: null };
+  Object.assign(snapshot.cards[0]!, { memberRun: run, nextStep: 'Not for transmission',
+    supplement: { runId: run.runId, state: 'available' } });
+  const fresh = structuredClone(snapshot);
+  if (mode === 'changed') fresh.cards[0]!.memberRun!.actorId = 'other';
+  if (mode === 'stopped') fresh.cards[0]!.memberRun!.stopRequestedAt = snapshot.observedAt;
+  await render(snapshot);
+  const text = 'Markiere leere Felder rot';
+  const propose = vi.fn();
+  const send = vi.fn(async (command: { requestId?: string }) => ({ ...command, requestId: command.requestId ?? 'sample',
+    state: 'offered', actorId: run.actorId, senderId: scope.memberId, text, createdAt: snapshot.observedAt }));
+  Object.assign(api, { teamBoard: vi.fn(async () => fresh), teamRunSupplement: send, proposeTeamCardPlanning: propose });
+  api.startDeviceManager.mockResolvedValueOnce({ ...answer,
+    draft: { kind: 'supplement', cardId: 'Shop', revision: 2, text } });
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  const toggle = host.querySelector<HTMLInputElement>('.run-supplement-choice input')!;
+  expect(toggle.checked).toBe(false);
+  await act(async () => toggle.click());
+  await click('Änderung prüfen');
+  const preview = host.querySelector('.manager-plan-action')!.textContent!;
+  expect(preview).toContain(text);
+  expect(preview).toContain('Jo');
+  expect(preview).not.toContain('Not for transmission');
+  expect(send).not.toHaveBeenCalled();
+  await click('Bitte an Mitglied senden');
+  if (mode !== 'confirmed') expect(send).not.toHaveBeenCalled();
+  else {
+    expect(send.mock.calls[0]![0]).toEqual({ workspaceId: 'team', projectId: 'game', expectedMemberId: 'owner',
+      cardId: 'Shop', runId: 'running-1', actorId: 'worker', action: 'offer', requestId: expect.any(String),
+      revision: 2, text, confirmed: true });
+    expect(host.querySelector('.team-run-supplement')?.textContent).toContain('Freigabe des Mitglieds offen');
+  }
+  expect(propose).not.toHaveBeenCalled();
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
 it('preserves the next step when preparing an addition, never publishing the private question or claiming delivery', async () => {
   const { api, click, host, render } = await setup();
   const snapshot = structuredClone(board);

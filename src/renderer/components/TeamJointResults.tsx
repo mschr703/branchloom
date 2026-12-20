@@ -7,6 +7,8 @@ import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { jointTest, reviewableGroup as ready } from '../team-manager-evidence';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { TeamJointProject, useJointProject } from './TeamJointProject';
+import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
+import type { JointCheckStatus, SetJointCheckStatus } from '../../shared/team-joint-check-status';
 import { TeamJointChecks } from './TeamJointChecks';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ChevronDown, Files, FolderOpen, GitMerge, PanelsTopLeft, RefreshCw, X } from 'lucide-react';
@@ -429,13 +431,18 @@ function ContributionReview(props: GroupProps & {
   }, [workspaceId, projectId, memberId, groupId, revision, runs, retry, adopted]);
   useLayoutEffect(() => { if (preview || withdraw || result) focus.current?.focus(); }, [preview, withdraw, result]);
 
-  async function act(kind: Busy, part?: JointPart) {
+  async function act(kind: Busy, part?: JointPart, checks?: SetJointCheckStatus) {
     if (operation.current || !status) return;
     operation.current = true; actionError.current = false;
     const ticket = ++generation.current;
     setError(''); setBusy(kind);
     try {
-      if (part && kind === 'reading') {
+      if (checks) {
+        if (!status.owner || status.fingerprint !== checks.fingerprint || status.report?.commit !== checks.commit ||
+          status.checkStatus?.revision !== checks.expectedRevision) throw Error(jointMessage.changed);
+        const next = await window.studio.setTeamJointCheckStatus(checks);
+        if (ticket === generation.current) accept(next);
+      } else if (part && kind === 'reading') {
         const view = await window.studio.previewTeamJointShare({ ...scope, runId: part.runId, cardId: part.cardId });
         if (ticket !== generation.current) return;
         if (view.selection !== status.selection || view.generation !== part.generation || view.memberId !== memberId ||
@@ -469,6 +476,9 @@ function ContributionReview(props: GroupProps & {
     finally { operation.current = false; if (ticket === generation.current) setBusy(null); }
   }
 
+  const changeStatus: SetChecks | undefined = status?.owner && typeof window.studio.setTeamJointCheckStatus === 'function'
+    ? command => void act(command.action === 'share-checks' ? 'publishing' : 'withdrawing', undefined, command)
+    : undefined;
   const paused = props.board.projectPauseState !== 'active';
   const awaiting = status?.parts.filter(part => !part.digest) ?? [];
   const own = awaiting.find(part => part.actorId === memberId);
@@ -510,6 +520,10 @@ function ContributionReview(props: GroupProps & {
           <p>Prüfstand <code title={status.report.commit}>{short(status.report.commit)}</code> · geprüft am {date(status.report.checkedAt)}
             {' · '}Keine Übernahme ins Projekt</p>
         </div></div>}
+      {status.report && status.checkStatus?.summary && status.fingerprint && !preview && !withdraw &&
+        <JointCheckSummaryView key={[status.fingerprint, status.report.commit, status.checkStatus.revision].join('/')}
+          scope={scope} commit={status.report.commit} fingerprint={status.fingerprint} status={status.checkStatus}
+          disabled={!!busy} submit={changeStatus} />}
       {!preview && !withdraw && !result && !status.report && <div className="joint-summary">
         <h3>{awaiting.length ? (count - awaiting.length) + ' von ' + count + ' Ergebnissen geteilt' : prepared ? 'Gemeinsame Kopie geprüft' : 'Bereit für die gemeinsame Prüfung'}</h3>
         <p>{own ? own.canShare ? 'Prüfe deine Änderungen, bevor du sie mit dem Owner teilst.'
@@ -531,6 +545,7 @@ function ContributionReview(props: GroupProps & {
           </div>
         </div>}
         {result && <ResultView key={String(paused) + result.commit} scope={scope} invalidate={rejectProject}
+          status={reportHere ? status.checkStatus : undefined} changeStatus={changeStatus}
           result={result} sharedAt={reportHere?.sharedAt} disabled={!!busy || paused} open={() => void act('opening')}
           publish={!status.report && status.owner && typeof window.studio.publishTeamJointReport === 'function'
             ? () => void act('publishing') : undefined} />}
@@ -586,7 +601,8 @@ function ShareReview({ preview, title, disabled, paused, onSend, onCancel }: {
   </section>;
 }
 
-function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt, invalidate }: {
+function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt, invalidate, status, changeStatus }: {
+  status?: JointCheckStatus; changeStatus?: SetChecks;
   scope: JointScope; invalidate: (reason: unknown) => void;
   result: JointResult; sharedAt?: string; open: () => void; disabled: boolean; publish?: () => void;
 }) {
@@ -625,7 +641,7 @@ function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt,
     </div>
     {loading && <p role="status">Die Kopie und ihre Git-Basis werden lokal verglichen …</p>}
     {publish && confirm && <div className="joint-publish-review">
-      <p>Das Team sieht den Git- und JSON-Status, den Commit und die Prüfzeit. Linkprüfungen, manuelle Proben und Dateiinhalte bleiben lokal.</p>
+      <p>Das Team sieht den Git- und JSON-Status, den Commit und die Prüfzeit. Details, Bilder und Dateien bleiben lokal. Den Prüfstatus teilst du separat.</p>
       <div className="joint-actions">
         <button className="secondary-button joint-publish-confirm" type="button" disabled={disabled} onClick={publish}>
           Mit Team teilen</button>
@@ -633,6 +649,7 @@ function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt,
       </div>
     </div>}
     {typeof window.studio.checkTeamJointResult === 'function' && <TeamJointChecks scope={scope} result={result}
+      status={status} reported={!!sharedAt} changeStatus={changeStatus}
       disabled={blocked || loading} onBusy={setChecking} invalidate={invalidate} />}
     <div className="joint-files">{result.files.map(file => <details key={file.path}>
       <summary><ChevronDown size={15} aria-hidden="true" /><span>{file.path}</span><small>{cardNumber(file.cardId)} · {file.deleted ? 'Gelöscht' : size(file.bytes)}</small></summary>

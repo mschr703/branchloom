@@ -58,8 +58,8 @@ jobs:
             if ($attempt -eq 3) { exit $result }
             Start-Sleep -Seconds (5 * $attempt)
           }
-      - name: Audit critical vulnerabilities
-        run: npm audit --audit-level=critical
+      - name: Audit high and critical vulnerabilities
+        run: npm audit --audit-level=high
       - name: Check local prerequisites
         run: npm run doctor
       - name: Typecheck
