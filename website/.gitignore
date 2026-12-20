@@ -1,0 +1,6 @@
+node_modules/
+dist/
+dist-preview/
+.tmp-*/
+.social-render/
+.indexnow-baseline.json

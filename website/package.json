@@ -1,0 +1,32 @@
+{
+  "name": "branchloom-website",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone static marketing website for Branchloom",
+  "scripts": {
+    "build": "node scripts/build.mjs --mode=production",
+    "build:preview": "node scripts/build.mjs --mode=preview",
+    "dev": "node scripts/build.mjs --mode=preview && node scripts/preview.mjs",
+    "preview": "node scripts/preview.mjs",
+    "check": "node scripts/check-site.mjs",
+    "check:browser": "node scripts/check-browser.mjs",
+    "check:release": "node scripts/check-release-package.mjs",
+    "check:impeccable": "node scripts/build.mjs --mode=preview && impeccable detect src dist-preview",
+    "check:impeccable:dom": "node scripts/check-impeccable-dom.mjs",
+    "check:impeccable:all": "npm run check:impeccable && npm run check:impeccable:dom",
+    "sync:release": "node scripts/sync-release.mjs",
+    "sync:release:dry-run": "node scripts/sync-release.mjs --dry-run",
+    "sync:changelog": "node scripts/sync-changelog.mjs",
+    "sync:changelog:dry-run": "node scripts/sync-changelog.mjs --dry-run",
+    "indexnow:dry-run": "node scripts/indexnow.mjs --dry-run",
+    "render:social": "node scripts/render-social-preview.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/ibm-plex-sans": "^5.2.8"
+  },
+  "devDependencies": {
+    "impeccable": "^4.13.16",
+    "pngjs": "7.0.0"
+  }
+}
