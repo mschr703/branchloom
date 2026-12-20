@@ -22,6 +22,7 @@
   if (!input || !statusEl || !listEl || !emptyEl) return;
 
   let indexPromise = null;
+  let searchRevision = 0;
   let activeIdx = -1;
   let currentMatches = [];
 
@@ -116,12 +117,18 @@
     const links = listEl.querySelectorAll('.docs-search-result-link');
     links.forEach((a, idx) => {
       a.classList.toggle('is-active', idx === activeIdx);
-      if (idx === activeIdx) a.setAttribute('aria-selected', 'true');
-      else a.removeAttribute('aria-selected');
+      if (idx === activeIdx) {
+        a.setAttribute('aria-current', 'true');
+        a.scrollIntoView({ block: 'nearest' });
+        statusEl.textContent = currentMatches[idx].title;
+      } else {
+        a.removeAttribute('aria-current');
+      }
     });
   }
 
   async function runSearch(rawQuery) {
+    const revision = ++searchRevision;
     const q = rawQuery.trim();
     listEl.textContent = '';
     emptyEl.textContent = '';
@@ -137,6 +144,8 @@
 
     const tokens = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
     const docs = await loadIndex();
+    // Keystrokes and resets can share an in-flight index download.
+    if (revision !== searchRevision) return;
     if (!Array.isArray(docs) || indexLoadFailed) {
       statusEl.textContent =
         UI.loadError || 'Could not load the local search index. Use the topic links on this page instead.';
@@ -196,6 +205,7 @@
   });
 
   input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
     if (e.key === 'Escape') {
       input.value = '';
       runSearch('');
@@ -228,7 +238,7 @@
 
   // Global "/" shortcut when not typing in another field
   document.addEventListener('keydown', (e) => {
-    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.isComposing || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     e.preventDefault();

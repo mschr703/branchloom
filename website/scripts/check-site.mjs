@@ -953,6 +953,13 @@ async function main() {
       assert.equal(idxFiles.length, 1, `Expected exactly one hashed docs search index for ${lang.code}`);
       const parsedIndex = JSON.parse(readFileSync(join(tempProdOut, 'assets', idxFiles[0]), 'utf8'));
       assert.ok(Array.isArray(parsedIndex) && parsedIndex.length >= 15, `Docs search index (${lang.code}) must include >= 15 sections`);
+      for (const field of ['id', 'href']) {
+        assert.equal(new Set(parsedIndex.map(item => item[field])).size, parsedIndex.length,
+          `Every ${lang.code} docs search result needs its own ${field}`);
+      }
+      for (const item of parsedIndex.filter(item => !item.external)) {
+        assert.equal(item.href, `${lang.prefix}/docs/#${item.id}`, `Wrong search destination: ${item.id}`);
+      }
 
       const bundle = getLocaleBundle(lang.code);
       for (const term of bundle.docsHub.searchUi.suggestions || []) {

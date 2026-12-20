@@ -185,12 +185,15 @@ export const DOCS_HUB_EN = {
   },
 };
 
-/**
- * Builds the flat JSON search index for a language's /docs/ page (and key site pages).
- */
+// Search links and rendered IDs must agree across scripts and languages.
+export const factAnchor = (index) => `fact-${index + 1}`;
+export const faqAnchor = (index) => `faq-${index + 1}`;
+
+/** Builds the flat JSON search index for a language's /docs/ page. */
 export function buildDocsSearchIndex({
   docsHub = DOCS_HUB_EN,
   docsPage,
+  ui = {},
   basePrefix = '',
 }) {
   const prefix = (route) => (basePrefix ? `${basePrefix}${route}` : route);
@@ -220,12 +223,12 @@ export function buildDocsSearchIndex({
     });
   }
 
-  for (const fact of docsPage.productFacts) {
+  for (const [i, fact] of docsPage.productFacts.entries()) {
     items.push({
-      id: `fact-${fact.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      id: factAnchor(i),
       title: fact.label,
-      category: 'Product Facts',
-      href: `${prefix('/docs/')}#product-facts`,
+      category: ui.canonicalFactsHeading || 'Product Facts',
+      href: `${prefix('/docs/')}#${factAnchor(i)}`,
       snippet: fact.value,
       keywords: `${fact.label} ${fact.value}`,
     });
@@ -234,7 +237,7 @@ export function buildDocsSearchIndex({
   for (const group of docsPage.guideGroups) {
     for (const link of group.links) {
       items.push({
-        id: `guide-${link.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        id: `guide-${new URL(link.href).pathname.split('/').pop().replace(/\.md$/i, '').toLowerCase()}`,
         title: link.label,
         category: group.heading,
         href: link.href,
@@ -248,10 +251,10 @@ export function buildDocsSearchIndex({
   for (let i = 0; i < docsPage.faq.length; i += 1) {
     const qa = docsPage.faq[i];
     items.push({
-      id: `faq-${i + 1}`,
+      id: faqAnchor(i),
       title: qa.question,
-      category: 'FAQ',
-      href: `${prefix('/docs/')}#faq`,
+      category: ui.faqHeading || 'FAQ',
+      href: `${prefix('/docs/')}#${faqAnchor(i)}`,
       snippet: qa.answer,
       keywords: `${qa.question} ${qa.answer}`,
     });

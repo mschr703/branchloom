@@ -69,6 +69,11 @@
   display: none;
 }
 
+/* Keep a linked answer or fact visible below the sticky navigation. */
+:where(main [id], .docs-search-result-link) {
+  scroll-margin-block-start: 5rem;
+}
+
 .docs-search-result-link {
   display: flex;
   flex-direction: column;

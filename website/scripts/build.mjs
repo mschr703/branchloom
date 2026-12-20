@@ -392,6 +392,7 @@ function main() {
     searchIndexes[langDef.code] = buildDocsSearchIndex({
       docsHub: bundle.docsHub,
       docsPage: bundle.pages.docs,
+      ui: bundle.ui,
       basePrefix: langDef.prefix,
     });
   }

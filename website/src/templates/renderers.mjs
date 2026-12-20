@@ -1,4 +1,5 @@
 import { resolveReleaseLocalization } from '../content/changelog-translations.mjs';
+import { factAnchor, faqAnchor } from '../content/docs-hub.mjs';
 import { PAGES } from '../content/pages.mjs';
 import { SITE_FACTS, SUPPORTED_AGENTS } from '../content/site-config.mjs';
 import { escapeHtml } from './layout.mjs';
@@ -678,7 +679,7 @@ export function renderDocsBody({
 
   const factsRows = page.productFacts
     .map(
-      (row) => `<tr>
+      (row, i) => `<tr id="${factAnchor(i)}">
   <th scope="row">${escapeHtml(row.label)}</th>
   <td class="tabular">${escapeHtml(row.value)}</td>
 </tr>`,
@@ -705,7 +706,7 @@ export function renderDocsBody({
 
   const faqHtml = page.faq
     .map(
-      (item) => `<article class="qa-item">
+      (item, i) => `<article class="qa-item" id="${faqAnchor(i)}">
   <h3>${escapeHtml(item.question)}</h3>
   <p>${escapeHtml(item.answer)}</p>
 </article>`,

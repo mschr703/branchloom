@@ -382,18 +382,32 @@ async function main() {
     await cdp.setViewport(1440, 900, false);
     await cdp.navigate(`${baseUrl}/docs/`);
     await waitForSelector(cdp, '[data-docs-search-input]');
+    // Send all events before the first index fetch can resolve.
     await cdp.eval(`(() => {
       const inp = document.querySelector('[data-docs-search-input]');
-      inp.value = 'divergent';
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      for (const q of ['Codex', 'Claude', 'divergent']) {
+        inp.value = q;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
     })()`);
     await waitForSelector(cdp, '.docs-search-result-link', 3000);
     const docsSearchHit = await cdp.eval(`({
       count: document.querySelectorAll('.docs-search-result-link').length,
+      unique: new Set(Array.from(document.querySelectorAll('.docs-search-result-link'), a => a.href)).size,
       hasMark: Boolean(document.querySelector('.docs-search-result-link mark')),
     })`);
+    assert.equal(docsSearchHit.count, docsSearchHit.unique, 'Pending searches must not append earlier results');
+    assert(docsSearchHit.count <= 8, 'Only the final query should be rendered');
     assert.ok(docsSearchHit.count >= 1, 'Search for "divergent" must return at least 1 match');
     assert.equal(docsSearchHit.hasMark, true, 'Search results should safely highlight matched token with <mark>');
+
+    // Input method editors own navigation keys while composing.
+    const activeWhileComposing = await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-docs-search-input]');
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', isComposing: true, bubbles: true }));
+      return Boolean(document.querySelector('.docs-search-result-link.is-active'));
+    })()`);
+    assert.equal(activeWhileComposing, false, 'Composition must not move the search selection');
 
     // Keyboard ArrowDown activates first item
     await cdp.eval(`(() => {
@@ -403,6 +417,17 @@ async function main() {
     })()`);
     const activeFirst = await cdp.eval(`document.querySelector('[data-result-idx="0"]')?.classList.contains('is-active')`);
     assert.equal(activeFirst, true, 'ArrowDown in docs search should highlight first result');
+    assert.equal(await cdp.eval(`document.querySelector('.docs-search-result-link.is-active')?.getAttribute('aria-current')`), 'true');
+    const cleared = await cdp.eval(`(async () => {
+      const inp = document.querySelector('[data-docs-search-input]');
+      inp.value = 'Codex';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return !inp.value && !document.querySelector('.docs-search-result-link') &&
+        !document.querySelector('[data-docs-search-status]').textContent;
+    })()`);
+    assert.equal(cleared, true, 'Escape must invalidate pending results');
 
     // Empty state + clickable suggestion button
     await cdp.eval(`(() => {
