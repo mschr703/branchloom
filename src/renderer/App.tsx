@@ -38,6 +38,7 @@ import { useVisibleTeamPresence } from './use-visible-team-presence';
 import { ProjectConflictBanner } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { NotificationCenter } from './components/NotificationCenter';
+import { hasCompletedWork } from './components/CommunityNotice';
 import { useAgentFeed } from './use-agent-feed';
 import type { AgentFeedItem } from './agent-feed-types';
 import { feedCopy } from './components/agent-feed-copy';
@@ -1048,6 +1049,7 @@ export function App() {
             }}><MessageCircle size={17} aria-hidden="true" />
             {feed.unread > 0 && <span className="agent-unread" aria-hidden="true">{feed.unread > 99 ? '99+' : feed.unread}</span>}</button>}
           <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem}
+            completedWork={hasCompletedWork(localSnapshot)}
             reminderAccount={connection && !accessLost ? { workspaceId: connection.workspaceId, memberId: connection.memberId } : null}
             onOpenInbox={() => setView('decisions')} onOpenTeamDiscussion={async (target) => {
               if (!await openTeamTarget(target, 'team')) return;

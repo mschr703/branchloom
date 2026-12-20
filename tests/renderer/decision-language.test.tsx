@@ -41,3 +41,26 @@ it.each([
   expect(page).toContain('Hafen $&amp;');
   expect(action).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['de', 'Schrittfreigabe', 'Schritt 1 von 1', 'Warteschlange pausiert', 'Unterbrochener Agentenlauf'],
+  ['en', 'Step approval', 'Step 1 of 1', 'Queue paused', 'Interrupted agent run'],
+  ['fr', 'Validation de l’étape', 'Étape 1 sur 1', 'File en pause', 'Exécution de l’agent interrompue'],
+  ['zh-CN', '步骤审批', '第 1 步，共 1 步', '队列已暂停', '智能体运行中断'],
+  ['ru', 'Одобрение шага', 'Шаг 1 из 1', 'Очередь приостановлена', 'Запуск агента прерван'],
+] as const)('uses %s for local pause states while preserving recorded names and reasons', (language, approval, step, queue, interrupted) => {
+  const action = vi.fn();
+  const date = '2026-03-01T10:00:00Z';
+  const page = renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
+    <DecisionInbox snapshot={{ ...snapshot,
+      queue: { ...snapshot.queue, state: 'paused', pauseReason: 'Prüfprotokoll $&' },
+      workflows: [{ id: 'a', name: 'Küstenplan', projectId: 'p', state: 'paused', currentStep: 0, pauseReason: 'approval',
+        cardIds: [], steps: [{ id: 's', columnId: 'col', agentId: null, requireApproval: true }], createdAt: date, updatedAt: date }],
+      interruptedSessions: [{ sessionId: 's', cardId: 'c', projectId: 'p', cardTitle: 'Route', agentName: 'Alex', interruptedAt: date, worktreePath: null }],
+    }} onOpenCard={action} onOpenSession={action} onOpenWorkflow={action} onOpenDiffComment={action}
+      onOpenQueue={action} onOpenQaReport={action} onAcknowledgeSession={action} onOpenPlan={action} />
+  </UiLanguageContext.Provider>);
+  for (const label of [approval, step, queue, interrupted, 'Küstenplan', 'Prüfprotokoll $&amp;', 'Alex']) expect(page).toContain(label);
+  expect(page).not.toMatch(/\bpending\b/i);
+  expect(action).not.toHaveBeenCalled();
+});

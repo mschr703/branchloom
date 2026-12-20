@@ -1,9 +1,30 @@
-import { createElement } from 'react';
+// @vitest-environment jsdom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RequirementConflictsPanel, RequirementSuggestionList } from '../../src/renderer/components/RequirementConflictsPanel';
 
 describe('requirement conflict UI', () => {
+  it('keeps setup and refresh available on a quiet board and reveals partial results after refresh', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const empty = { claims: [], conflicts: [], suggestions: [], decisionHistory: [], limited: false, suggestionsLimited: false };
+    const read = vi.fn().mockResolvedValueOnce(empty).mockResolvedValueOnce({ ...empty, limited: true });
+    vi.stubGlobal('studio', { requirementConflictBoard: read });
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<RequirementConflictsPanel projectId="p" cards={[]} onOpenCard={vi.fn()} />));
+      expect(host.querySelector('.requirement-conflicts[data-empty="true"]')).not.toBeNull();
+      expect(host.querySelector('.requirement-conflicts__setup')).not.toBeNull();
+      expect(host.querySelector('.requirement-conflicts__suggestions, .requirement-conflicts__history, .requirement-conflicts__rules')).toBeNull();
+      await act(async () => host.querySelector<HTMLButtonElement>('.text-button')!.click());
+      expect(host.querySelector('.requirement-conflicts[data-empty="true"]')).toBeNull();
+      expect(host.querySelector('.requirement-conflicts__limit')).not.toBeNull();
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
+  });
+
   it('shows the source-first classification form and does not promise semantic detection', () => {
     const html = renderToStaticMarkup(createElement(RequirementConflictsPanel, { projectId: 'synthetic', cards: [], onOpenCard: () => undefined }));
     expect(html).toContain('aria-label="Widersprüchliche Anforderungen"');

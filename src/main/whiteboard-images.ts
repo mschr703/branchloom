@@ -1,13 +1,22 @@
 import type Database from 'better-sqlite3';
-import type { WhiteboardNode } from '../shared/types';
+import { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, type WhiteboardNode } from '../shared/types';
 import type { StudioStore } from './store';
 import { createWhiteboardNode, whiteboardSnapshot } from './whiteboard';
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-export const MAX_WHITEBOARD_IMAGE_SOURCE_BYTES = 4 * 1024 * 1024;
+export { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES };
 export const MAX_WHITEBOARD_IMAGE_BYTES = 1_000_000;
 export const MAX_WHITEBOARD_IMAGES_PER_PROJECT = 20;
 export const MAX_WHITEBOARD_IMAGE_SIDE = 4096;
+
+/** The renderer supplies only bytes from a drop or paste, never a path for the host to open. */
+export function transferredWhiteboardBytes(store: StudioStore, projectId: string, bytes: unknown): Buffer {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 33 || bytes.byteLength > MAX_WHITEBOARD_IMAGE_SOURCE_BYTES)
+    throw new Error('Choose a PNG file no larger than 4 MiB.');
+  if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId))
+    throw new Error('Whiteboard image import is available only in local projects.');
+  return Buffer.from(bytes);
+}
 
 /** Validate before decoding an explicitly selected local PNG. */
 export function checkedWhiteboardPng(bytes: Buffer, maxBytes = MAX_WHITEBOARD_IMAGE_SOURCE_BYTES): { width: number; height: number } {

@@ -159,16 +159,22 @@
 @media (max-width: 1000px) {
   :root[data-theme] .topbar:has(.topbar-search-slot) { gap: 0; padding-inline: 12px; }
   .topbar:has(.topbar-search-slot) .topbar-title { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
-  :root[data-theme] .topbar-actions:has(.topbar-search-slot) { width: 100%; gap: 4px; }
-  .topbar-search-slot:not(.is-open) {
-    position: static; transform: none; flex: 1; width: auto; margin-right: auto; max-width: 500px;
-  }
-  .topbar-search-slot.is-open { position: absolute; left: 12px; right: 12px; width: auto; }
+  /* Keep the field centered between the three project actions and the device controls. */
+  :root[data-theme] .topbar-actions:has(.topbar-search-slot) { width: 100%; gap: 4px; reading-flow: flex-visual; }
+  .topbar-actions:has(.topbar-search-slot) > :is(.project-result-launcher, .project-chat-launcher, .notification-center) { order: -1; }
+  .topbar-actions:has(.topbar-search-slot) > .notification-center { margin-right: auto; }
+  .topbar-search-slot:not(.is-open) { width: min(500px, calc(100% - 280px)); }
+  .topbar-search-slot.is-open { left: 12px; right: 12px; width: auto; transform: translateY(-50%); }
   .topbar:has(.topbar-search-slot.is-open) .topbar-actions > :not(.topbar-search-slot) { visibility: hidden; }
   :root[data-theme] .topbar .topbar-search-slot .search-trigger { padding-inline: 10px; gap: 8px; }
 }
+@media (min-width: 601px) and (max-width: 1000px) {
+  .topbar-actions:has(.topbar-search-slot) .notification-center { position: static; }
+  .topbar-actions:has(.topbar-search-slot) .notification-panel { right: auto; left: 12px; }
+}
 @media (max-width: 600px) {
   :root[data-theme] .topbar-actions:has(.topbar-search-slot) { gap: 2px; }
+  .topbar-search-slot:not(.is-open) { width: max(42px, calc(100% - 288px)); }
   :root[data-theme] .topbar-actions:has(.topbar-search-slot) .topbar-profile { margin: 0; }
   :root[data-theme] .topbar .header-tools-list button { height: 44px; }
   .header-tools summary { width: 44px; height: 44px; }

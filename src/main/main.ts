@@ -137,7 +137,7 @@ import { apiContractOverview, bindCardApiContract, checkApiContractResponse, pre
 import { ApiContractHttp } from './api-contract-http';
 import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, requirementConflictBoard, resolveRequirementConflict } from './requirement-conflicts';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
-import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, whiteboardImageDataUrl } from './whiteboard-images';
+import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
@@ -531,6 +531,11 @@ function installIpc(): void {
   bind('addProjectToTeamWorkspace', (input: Parameters<StudioAPI['addProjectToTeamWorkspace']>[0]) => teamLocalService!.addProject(input.projectId, input.workspaceId));
   bind('inviteTeamMember', (input: Parameters<StudioAPI['inviteTeamMember']>[0]) => teamLocalService!.invite(input.projectId, input.role, input.transport, input.lanOrigin));
   bind('openTeamLanGuide', async () => { await shell.openExternal('https://github.com/mschr703/branchloom/blob/main/docs/TEAM_LAN_HTTPS.md'); });
+  bind('openCommunityPage', async (page: unknown) => {
+    if (page === 'repository') await shell.openExternal('https://github.com/mschr703/branchloom');
+    else if (page === 'issues') await shell.openExternal('https://github.com/mschr703/branchloom/issues');
+    else throw new Error('Unknown community page');
+  });
   bind('teamTailnetStatus', (projectId: string) => teamLocalService!.tailnetStatus(projectId));
   bind('probeTeamTailnet', () => probeTeamTailnet());
   bind('testTeamTailnet', (projectId: string) => testTailnetListener(async () =>
@@ -1173,7 +1178,8 @@ function installIpc(): void {
   };
   bind('chooseWhiteboardImage', async (input: Parameters<StudioAPI['chooseWhiteboardImage']>[0]) => {
     db.project(input.projectId);
-    const picked = await chooseWhiteboardPng();
+    const picked = input.transferredPng === undefined ? await chooseWhiteboardPng()
+      : { png: boundedPng(transferredWhiteboardBytes(db, input.projectId, input.transferredPng)), title: 'Bild' };
     return picked ? createWhiteboardImage(db, { ...input, ...picked }) : null;
   });
   bind('whiteboardImage', (input: Parameters<StudioAPI['whiteboardImage']>[0]) => whiteboardImageDataUrl(db, input));

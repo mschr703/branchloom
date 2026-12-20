@@ -26,7 +26,9 @@ it('shows only authenticated pending requests and opens their saved source or re
   } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);
-  const row = document.createElement('div'); row.id = 'team-plan-request-request'; document.body.append(row);
+  const group = document.createElement('div'); group.className = 'team-request-group'; document.body.append(group);
+  const list = document.createElement('details'); group.append(list);
+  const row = document.createElement('div'); row.id = 'team-plan-request-request'; row.tabIndex = -1; list.append(row);
   const scroll = vi.fn(); row.scrollIntoView = scroll;
   const root = createRoot(host); const onOpenNode = vi.fn();
   try {
@@ -36,7 +38,10 @@ it('shows only authenticated pending requests and opens their saved source or re
     expect(listTeamPlanBundles).toHaveBeenCalledWith({ workspaceId, projectId });
     expect(host.textContent).toContain('Review onboarding');
     const buttons = [...host.querySelectorAll('li button')];
+    expect(list.open).toBe(false);
     await act(async () => { buttons[0]!.click(); });
+    expect(list.open).toBe(true);
+    expect(document.activeElement).toBe(row);
     await act(async () => { buttons[1]!.click(); });
     expect(scroll).toHaveBeenCalledOnce();
     expect(onOpenNode).toHaveBeenCalledWith('source-node');

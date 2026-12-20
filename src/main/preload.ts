@@ -42,6 +42,7 @@ const studio: StudioAPI = {
   addProjectToTeamWorkspace: (input) => invoke('addProjectToTeamWorkspace', input),
   inviteTeamMember: (input) => invoke('inviteTeamMember', input),
   openTeamLanGuide: () => invoke('openTeamLanGuide'),
+  openCommunityPage: (page) => invoke('openCommunityPage', page),
   teamTailnetStatus: (projectId) => invoke('teamTailnetStatus', projectId),
   probeTeamTailnet: () => invoke('probeTeamTailnet'),
   testTeamTailnet: (projectId) => invoke('testTeamTailnet', projectId),

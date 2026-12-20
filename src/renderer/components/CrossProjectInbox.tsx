@@ -127,7 +127,11 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
     {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={18} aria-hidden="true" />{t.noMore}</div> : null}
     {visiblePage?.items.length ? <div className="decision-list" aria-label={t.openAll}>{visiblePage.items.map((item) => <article className="decision-item" data-global-inbox-id={item.id} key={item.id}>
       <div className="decision-item-body">
-        <div className="decision-meta"><span className="decision-kind">{labels[item.kind]}</span><span className="decision-project">{t.projectLabel}: {item.projectName}</span><time dateTime={item.recordedAt}>{new Date(item.recordedAt).toLocaleString(locale)}</time></div>
+        <div className="decision-meta">
+          <span className="decision-kind">{labels[item.kind]}{item.kind === 'workflow' && ` · ${t[item.category]}`}</span>
+          <span className="decision-project">{t.projectLabel}: {item.projectName}</span>
+          <time dateTime={item.recordedAt}>{new Date(item.recordedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+        </div>
         <h3>{item.title}</h3>
         {item.agentId && <p className="decision-context"><AgentIdentity agentId={item.agentId} /></p>}
         <p>{item.detail}</p>

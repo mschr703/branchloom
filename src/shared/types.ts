@@ -48,6 +48,7 @@ export type ProjectSort = 'name' | 'newest';
 export interface ProjectOrganization { groups: ProjectGroup[]; assignments: Record<string, string>; sort: ProjectSort }
 export type WhiteboardReference = { kind: 'card'; cardId: string } | { kind: 'idea'; ideaId: string } | { kind: 'folder' | 'file'; path: string };
 export type WhiteboardNodeShape = 'card' | 'step' | 'decision' | 'terminator' | 'document' | 'data' | 'note' | 'text';
+export const MAX_WHITEBOARD_IMAGE_SOURCE_BYTES = 4 * 1024 * 1024;
 export interface WhiteboardChecklistItem { id: string; text: string; done: boolean }
 export interface WhiteboardNode { id: string; projectId: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: WhiteboardNodeShape; reference: WhiteboardReference | null; linkedTask?: { cardId: string; columnId: string; columnName: string; archived: boolean } | null; sourceIdeaId?: string | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; checklistError?: boolean; planState?: 'draft' | 'accepted'; sectionId?: string | null; createdAt: string; updatedAt: string }
 export interface WhiteboardTaskPromotionPreview { projectId: string; nodeId: string; nodeUpdatedAt: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; sourceIdeaId: string | null; columnId: string; columnName: string; synthesisSources?: IdeaCardConversionPreview['synthesisSources']; previewToken: string }
@@ -226,6 +227,7 @@ export interface StudioAPI {
   addProjectToTeamWorkspace(input: { projectId: string; workspaceId: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   inviteTeamMember(input: { projectId: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; transport?: 'local' | 'tailnet' | 'lan'; lanOrigin?: string }): Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
   openTeamLanGuide(): Promise<void>;
+  openCommunityPage(page: 'repository' | 'issues'): Promise<void>;
   teamTailnetStatus(projectId: string): Promise<import('../main/team-local-service').TeamTailnetStatus>;
   probeTeamTailnet(): Promise<import('../main/team-review-tailnet').TailnetProbe>;
   testTeamTailnet(projectId: string): Promise<boolean>;
@@ -576,7 +578,7 @@ export interface StudioAPI {
   previewRepoMap(projectId: string): Promise<import('./repo-map').RepoMapProposal>;
   acceptRepoMap(input: { projectId: string; fingerprint: string; nodeIds: string[] }): Promise<import('./repo-map').RepoMapImportResult>;
   createWhiteboardNode(input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' }): Promise<WhiteboardNode>;
-  chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null }): Promise<WhiteboardNode | null>;
+  chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null; transferredPng?: Uint8Array }): Promise<WhiteboardNode | null>;
   whiteboardImage(input: { projectId: string; nodeId: string }): Promise<string>;
   replaceWhiteboardImage(input: { projectId: string; nodeId: string; expectedUpdatedAt: string }): Promise<WhiteboardNode | null>;
   updateWhiteboardNode(input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; expectedUpdatedAt?: string }): Promise<WhiteboardNode>;

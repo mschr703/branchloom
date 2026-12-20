@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
+import { focusTeamRequest, TeamRequestGroup } from './TeamRequestGroup';
 import { languageLocale } from '../language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
@@ -62,7 +63,7 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
   useEffect(() => {
     if (!focusRequestId || focused.current === `${workspaceId}:${projectId}:${focusRequestId}`) return;
     const target = document.getElementById(`team-plan-request-${focusRequestId}`);
-    if (target) { focused.current = `${workspaceId}:${projectId}:${focusRequestId}`; target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    if (target) { focused.current = `${workspaceId}:${projectId}:${focusRequestId}`; focusTeamRequest(target); }
   }, [focusRequestId, requests, workspaceId, projectId]);
 
   async function reviewLink(request: TeamPlanRequest) {
@@ -123,12 +124,12 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
   const recent = requests.filter((request) => request.status !== 'pending').slice(0, 8);
   const visibleCard = (cardId: string | null | undefined) => board?.cards.find((card) => card.id === cardId);
   return <section className="team-plan-requests" aria-label={t.planRequests} data-empty={!loading && !pending.length && !error || undefined}>
-    <header><h3>{canDecide ? t.whiteboard : t.myWhiteboard}</h3>
-      <button type="button" className="team-plan-reload" onClick={() => void reload()} aria-label={t.refreshRequests}><RefreshCw size={16} /></button></header>
     {error ? <p className="team-plan-error" role="alert">{error}</p> : null}
     {notice ? <p className="team-plan-notice" role="status">{notice}</p> : null}
-    {loading ? <p className="team-plan-muted" role="status">{t.loadingRequests}</p> : pending.length === 0 && recent.length === 0 ?
-      <p className="team-plan-muted">{t.noPending}</p> : <>
+    <TeamRequestGroup title={canDecide ? t.whiteboard : t.myWhiteboard} canDecide={canDecide} count={pending.length}
+      refresh={<button type="button" className="team-plan-reload" onClick={() => void reload()} aria-label={t.refreshRequests}><RefreshCw size={16} aria-hidden="true" /></button>}>
+      {loading && <p className="team-plan-muted" role="status">{t.loadingRequests}</p>}
+      {!loading && !error && !requests.length && <p className="team-plan-muted">{t.noPending}</p>}
       {pending.length ? <ul className="team-plan-list">{pending.map((request) => <li key={request.id} tabIndex={-1} id={`team-plan-request-${request.id}`}>
         <div className="team-plan-row"><div><span className="team-plan-meta">{request.requesterName} · <time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString(locale,
           { dateStyle: 'short', timeStyle: 'short' })}</time></span><strong>{request.title}</strong>
@@ -161,10 +162,10 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
           <div className="team-plan-decision-actions"><button type="button" disabled={Boolean(busy) || Boolean(request.existingCardId && (linkReview?.requestId !== request.id || !linkReview.preview))} onClick={() => void decide(request, 'approve')}>{busy === request.id ? t.verifying : request.existingCardId ? t.approveLink : t.approveCard}</button>
             <button type="button" disabled={Boolean(busy) || !(reason[request.id] ?? '').trim()} onClick={() => void decide(request, 'reject')}>{t.reasonedReject}</button></div>
         </details> : null}
-      </li>)}</ul> : <p className="team-plan-muted">{t.noPending}</p>}
-      {recent.length ? <details className="team-plan-history"><summary>{t.latest} ({recent.length})</summary><ul>{recent.map((request) => <li key={request.id}>
+      </li>)}</ul> : null}
+    </TeamRequestGroup>
+    {recent.length ? <details className="team-plan-history"><summary>{t.latest} ({recent.length})</summary><ul>{recent.map((request) => <li key={request.id}>
         <strong>{request.title}</strong><span>{request.status === 'approved' ? t.approved : t.rejected}{request.decidedByName ? ` ${t.by} ${request.decidedByName}` : ''}</span>
         {request.reason ? <small>{request.reason}</small> : null}</li>)}</ul></details> : null}
-    </>}
   </section>;
 }

@@ -237,6 +237,7 @@ const workspaceText = {
   "Schritt hinzufügen": ["Add step","Ajouter une étape","添加步骤","Добавить этап"],
   "Schritt": ["Step","Étape","步骤","Этап"],
   "Bild hinzufügen": ["Add image","Ajouter une image","添加图片","Добавить изображение"],
+  "Wähle eine einzelne PNG-Datei bis 4 MiB.": ["Choose one PNG file up to 4 MiB.","Choisissez un seul fichier PNG de 4 Mio maximum.","请选择一个不超过 4 MiB 的 PNG 文件。","Выберите один файл PNG размером до 4 МиБ."],
   "Bild": ["Image","Image","图片","Рисунок"],
   "Entscheidung hinzufügen": ["Add decision","Ajouter une décision","添加决策","Добавить решение"],
   "Raute": ["Decision","Choix","决策","Выбор"],

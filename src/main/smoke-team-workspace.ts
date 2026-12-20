@@ -1320,9 +1320,18 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       throw new Error('Member proposal created a card without admin approval.');
     await window.webContents.executeJavaScript(`(async () => {
       ${selectTeamArea('reviews')}
+      let requested = false;
       for (let attempt = 0; attempt < 160; attempt += 1) {
         const item = document.getElementById(${JSON.stringify(`team-plan-request-${planRequest.request.id}`)});
-        if (item?.checkVisibility() && item.textContent?.includes('Review the sketch together')) {
+        if (item && !requested) {
+          const entry = [...document.querySelectorAll('.team-manager-decisions li')].find(row =>
+            row.querySelector('strong')?.textContent?.includes('Review the sketch together'));
+          const review = entry?.querySelector('.team-manager-decision-actions button');
+          if (review?.checkVisibility()) { review.click(); requested = true; }
+        }
+        if (requested && item?.checkVisibility() && item.textContent?.includes('Review the sketch together')) {
+          if (document.activeElement !== item || item.querySelector('.team-plan-decision[open]'))
+            throw new Error('Review must focus the request without opening its approval controls.');
           const summary = item.querySelector('.team-plan-decision summary');
           if (!(summary instanceof HTMLElement)) throw new Error('Admin decision preview is missing.');
           summary.click();
@@ -1374,6 +1383,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await window.webContents.executeJavaScript(`(async () => {
       for (let attempt = 0; attempt < 160; attempt += 1) {
         const item = document.getElementById(${JSON.stringify(`team-plan-request-${linkRequest.request.id}`)});
+        const group = item?.closest('.team-request-group > details:not([open])')?.querySelector(':scope > summary');
+        if (group?.checkVisibility()) group.click();
         if (item?.checkVisibility() && item.textContent?.includes(${JSON.stringify(existing.id.slice(0, 8))})) {
           const summary = item.querySelector('.team-plan-decision summary');
           if (!(summary instanceof HTMLElement)) throw new Error('Link approval preview is missing.');
@@ -1439,6 +1450,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await window.webContents.executeJavaScript(`(async () => {
       for (let attempt = 0; attempt < 160; attempt += 1) {
         const item = document.getElementById(${JSON.stringify(`team-plan-bundle-request-${submitted.request.id}`)});
+        const group = item?.closest('.team-request-group > details:not([open])')?.querySelector(':scope > summary');
+        if (group?.checkVisibility()) group.click();
         if (item?.checkVisibility()) {
           const text = item.textContent ?? '';
           if (!text.includes('Bundle account access') || !text.includes('Bundle profile view') ||

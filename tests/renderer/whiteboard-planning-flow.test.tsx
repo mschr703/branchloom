@@ -430,6 +430,82 @@ describe('Whiteboard planning surface', () => {
     }
   });
 
+  it.each(['drop', 'paste'] as const)('imports one local PNG on %s without forwarding paths or disturbing drafts', async (kind) => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r3sAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+    const read = vi.fn(async () => bytes.buffer);
+    const png = { name: 'private.png', type: 'image/png', size: bytes.length, arrayBuffer: read };
+    const nodes: WhiteboardNode[] = [];
+    const chooseWhiteboardImage = vi.fn(async ({ x, y }: { x: number; y: number }) => {
+      const saved = makeNode({ id: 'image-1', title: 'Bild', contentKind: 'image', x, y });
+      nodes.push(saved);
+      return saved;
+    });
+    const acceptWhiteboardNodeDraft = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      whiteboard: async () => ({ nodes: [...nodes], edges: [] }), whiteboardFreeLines: async () => [],
+      chooseWhiteboardImage, acceptWhiteboardNodeDraft, whiteboardImage: async () => 'data:image/png;base64,AAAA',
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const send = async (target: Element, files: typeof png[]) => {
+      const event = new Event(kind, { bubbles: true, cancelable: true });
+      const transfer = { files, types: ['Files', 'text/uri-list'], getData: () => 'https://example.org/also-in-transfer' };
+      Object.defineProperties(event, { [kind === 'paste' ? 'clipboardData' : 'dataTransfer']: { value: transfer },
+        clientX: { value: 720 }, clientY: { value: 450 } });
+      await act(async () => { target.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      const canvas = host.querySelector<HTMLElement>('.wb-canvas')!;
+      vi.spyOn(canvas.querySelector('.react-flow')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 40, 800, 600));
+      canvas.focus();
+      expect(document.activeElement).toBe(canvas);
+      if (kind === 'paste') {
+        expect(await send(document.body, [png])).toBe(false);
+        expect(await send(canvas, [])).toBe(false);
+      } else {
+        const drag = new Event('dragover', { bubbles: true, cancelable: true });
+        const transfer = { types: ['Files'], dropEffect: 'none' };
+        Object.defineProperty(drag, 'dataTransfer', { value: transfer });
+        canvas.dispatchEvent(drag);
+        expect(transfer.dropEffect).toBe('copy');
+      }
+      for (const files of [[{ ...png, type: 'image/jpeg' }], [png, png], [{ ...png, size: 4 * 1024 * 1024 + 1 }]]) {
+        await send(canvas, files);
+        expect(host.querySelector('[role="alert"]')?.textContent).toContain('4 MiB');
+      }
+      expect(read).not.toHaveBeenCalled();
+      expect(chooseWhiteboardImage).not.toHaveBeenCalled();
+      expect(await send(canvas, [png])).toBe(true);
+      expect(chooseWhiteboardImage).toHaveBeenCalledWith({ projectId: 'p', sectionId: null, transferredPng: bytes,
+        ...(kind === 'paste' ? { x: 350, y: 240 } : { x: 570, y: 350 }) });
+      expect(host.querySelector('.wb-node-image img')).not.toBeNull();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-tool="note"]')!.click(); });
+      const note = canvas.querySelector<HTMLTextAreaElement>('textarea')!;
+      const prevented = await send(note, [png]);
+      if (kind === 'paste') expect(prevented).toBe(false);
+      await send(canvas, [png]);
+      expect(canvas.contains(note)).toBe(true);
+      if (kind === 'drop') {
+        await send(canvas, []);
+        expect(host.querySelector<HTMLInputElement>('.wb-inspector input[type="url"]')?.value).toBe('https://example.org/also-in-transfer');
+      }
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(chooseWhiteboardImage).toHaveBeenCalledTimes(1);
+      expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
   it('creates and edits a checklist inline while keeping it a draft until accepted', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

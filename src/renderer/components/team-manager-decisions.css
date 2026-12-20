@@ -1,4 +1,4 @@
-.team-project-reviews { color: var(--text); --line: var(--border); --text-muted: var(--muted); }
+.team-project-reviews { color: var(--text); --line: var(--border); --text-muted: var(--muted); container: reviews / inline-size; }
 .team-project-reviews .team-manager-decisions { margin: 0; padding-block: 12px; }
 .team-manager-decisions header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .team-manager-decisions h3 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -33,6 +33,15 @@
   margin: 0; padding: 16px 0; border-top: 1px solid var(--border); border-bottom: 0; font-size: 14px;
 }
 .team-project-reviews .team-plan-requests > header { align-items: center; padding: 0; }
+.team-request-group { position: relative; }
+.team-request-group > details > summary { cursor: pointer; min-height: 36px; width: fit-content; padding: 8px 0; font-variant-numeric: tabular-nums; }
+.team-request-group > details > summary h3 { display: inline; }
+.team-plan-requests .team-request-group > details > summary { max-width: calc(100% - 52px); }
+.team-request-group > .team-plan-reload { position: absolute; top: 0; right: 0; }
+.team-project-reviews :is(.team-plan-reload, .team-manager-decision-actions button, .team-plan-bundle-inbox-decision button):enabled:active { transform: scale(.97); }
+.team-project-reviews :is(.team-plan-meta, .team-plan-bundle-inbox-heading, .team-plan-history) { font-variant-numeric: tabular-nums; }
+.team-project-reviews :is(.team-plan-bundle-inbox-decision label, .team-plan-bundle-inbox-decision input, .team-manager-decision-source) { min-width: 0; }
+.team-project-reviews .team-plan-bundle-inbox-decision input { width: 100%; }
 .team-project-reviews .team-plan-requests h3, .team-project-reviews .team-plan-bundle-inbox h3,
 .team-project-reviews .team-member-review-inbox .team-section-heading h3 { font-size: 15px; margin: 0; font-weight: 600; }
 .team-project-reviews .team-plan-bundle-inbox-decision > p { flex-basis: 100%; max-width: 70ch; font-size: 13px; }
@@ -45,9 +54,16 @@
 .team-project-reviews section[data-empty="true"] .team-section-heading p { display: none; }
 .team-project-reviews section[data-empty="true"] > p { margin: 0; font-size: 13px; }
 .team-project-reviews section[data-empty="true"] > details { order: 3; flex-basis: 100%; margin-top: 4px; border: 0; padding-block: 4px; }
-@media (max-width: 600px) {
+.team-project-reviews .team-manager-decisions[data-empty="true"] time { order: 1; margin-left: auto; }
+@container reviews (max-width: 660px) {
+  .team-plan-row { flex-direction: column; gap: 4px; }
+  .team-plan-row .team-plan-open { white-space: normal; text-align: start; }
+  .team-request-group > details > summary { min-height: 44px; padding-block: 12px; }
+  .team-project-reviews .team-plan-reload { width: 44px; height: 44px; }
+  .team-project-reviews :is(.team-plan-open, .team-plan-link-refresh, .team-plan-decision-actions button, .team-plan-bundle-inbox button) { min-height: 44px; }
   .team-manager-decision-actions button { min-height: 44px; }
   .team-project-reviews section[data-empty="true"] { gap: 4px 12px; }
   .team-project-reviews section[data-empty="true"] :is(header,.team-section-heading) button { order: 1; }
   .team-project-reviews section[data-empty="true"] > p { order: 2; flex-basis: 100%; }
+  .team-project-reviews .team-manager-decisions[data-empty="true"] > p { order: 0; flex-basis: auto; }
 }

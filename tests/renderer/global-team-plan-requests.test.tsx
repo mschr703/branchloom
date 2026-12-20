@@ -62,6 +62,7 @@ it('shows only admin-visible requests from two workspaces and routes each exact 
   expect(api.teamWorkspace).toHaveBeenCalledTimes(2);
   expect(api.listTeamPlanRequests).toHaveBeenCalledTimes(2);
   const orchid = [...host.querySelectorAll<HTMLLIElement>('.global-team-request-rows li')].find((item) => item.textContent?.includes('Orchid approval'))!;
+  expect(orchid.querySelector('time')?.dateTime).toBe('2026-11-29T01:00:00Z');
   await act(async () => orchid.querySelector('button')!.click());
   expect(onOpen).toHaveBeenCalledWith({ workspaceId: workspaceA, projectId: projectA, requestId: 'same-id' });
   const cedar = [...host.querySelectorAll<HTMLLIElement>('.global-team-request-rows li')].find((item) => item.textContent?.includes('Cedar approval'))!;
@@ -69,6 +70,7 @@ it('shows only admin-visible requests from two workspaces and routes each exact 
   expect(onOpen).toHaveBeenCalledWith({ workspaceId: workspaceB, projectId: projectB, requestId: 'same-id' });
   await render(api, onOpen, 'Cedar');
   expect(host.querySelectorAll('.global-team-request-rows li')).toHaveLength(1);
+  expect(host.querySelector('.global-team-requests-head h3')?.textContent).toContain('1 angezeigt');
   expect(api.teamWorkspace).toHaveBeenCalledTimes(2); // Search filters locally.
 });
 

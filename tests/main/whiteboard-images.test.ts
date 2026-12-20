@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, updateWhiteboardNode } from '../../src/main/whiteboard';
 import { checkedWhiteboardPng, createWhiteboardImage, MAX_WHITEBOARD_IMAGE_BYTES,
-  MAX_WHITEBOARD_IMAGES_PER_PROJECT, replaceWhiteboardImage, whiteboardImageDataUrl } from '../../src/main/whiteboard-images';
+  MAX_WHITEBOARD_IMAGES_PER_PROJECT, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage,
+  transferredWhiteboardBytes, whiteboardImageDataUrl } from '../../src/main/whiteboard-images';
 
 const roots: string[] = [];
 const stores: StudioStore[] = [];
@@ -31,6 +33,22 @@ function fixture() {
 }
 
 describe('local Whiteboard images', () => {
+  it('accepts bounded local transfers only, rejecting paths, oversized payloads and shared projects', () => {
+    const { store, project, other } = fixture();
+    const input = new Uint8Array(png);
+    createTeamWorkspace(store.db, { workspaceName: 'Test workspace', ownerName: 'Test owner', projectId: other.id });
+    expect(() => transferredWhiteboardBytes(store, other.id, input)).toThrow('local projects');
+    for (const invalid of ['file:///example.png', { path: 'example.png' }, new Uint8Array(32),
+      new Uint8Array(MAX_WHITEBOARD_IMAGE_SOURCE_BYTES + 1)]) {
+      expect(() => transferredWhiteboardBytes(store, project.id, invalid)).toThrow('4 MiB');
+    }
+    const copy = transferredWhiteboardBytes(store, project.id, input);
+    input.fill(0);
+    expect(checkedWhiteboardPng(copy)).toEqual({ width: 1, height: 1 });
+    expect(() => checkedWhiteboardPng(transferredWhiteboardBytes(store, project.id, input))).toThrow('valid PNG');
+    expect(store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_images').get()).toEqual({ count: 0 });
+  });
+
   it('stores one bounded image draft in SQLite and retrieves it only by project and node', () => {
     const { file, store, project, other } = fixture();
     const saved = createWhiteboardImage(store, { projectId: project.id, title: 'Sketch screenshot', x: 10, y: 20, png });

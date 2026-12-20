@@ -23,6 +23,7 @@ import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeam
 import { readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification,
   type NotificationPreferences } from '../notification-preferences';
 import { ReleaseUpdateNotice } from './ReleaseUpdateNotice';
+import { CommunityNotice } from './CommunityNotice';
 import './notification-center.css';
 
 const STORAGE_KEY = 'branchloom:notification-seen:v1';
@@ -158,7 +159,8 @@ const preferenceOptions = ['teamMessages', 'teamCardDue', 'agentRuns', 'workflow
 type NotificationError = '' | 'calendarError' | 'teamError' | 'runError' | 'eventStale' | 'teamStale' | 'runStale' | 'accessError';
 
 export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard,
-  activeProjectId, reminderAccount, language = 'de' }: {
+  activeProjectId, reminderAccount, completedWork = false, language = 'de' }: {
+  completedWork?: boolean;
   reminderAccount?: TeamReminderAccount | null;
   onOpenItem: (item: GlobalInboxItem) => void;
   onOpenInbox: () => void;
@@ -826,6 +828,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       })}
       {shownPage?.hasMore && (preferences.agentRuns || preferences.workflows || preferences.reviews) ? <p className="notification-more">{t.badgeLimit}</p> : null}
       {page?.items.length ? <button type="button" className="notification-all" onClick={() => { setOpen(false); onOpenInbox(); }}>{t.decisions} <ArrowRight size={14} aria-hidden="true" /></button> : null}
+      {preferences.updates && (completedWork || unreadRuns.some(item => item.event.kind === 'succeeded')) &&
+        <CommunityNotice language={language} storage={availableStorage()} onDismiss={() => trigger.current?.focus()} />}
     </section> : null}
     {preferences.updates && showUpdateDock && update && update.phase !== 'unsupported' && update.phase !== 'current' ? <ReleaseUpdateNotice state={update} onState={setUpdate} language={language} floating /> : null}
   </div>;

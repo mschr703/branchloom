@@ -55,6 +55,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
   const polling = useRef(false);
   const request = useRef(0);
   const composeRef = useRef<HTMLDivElement>(null);
+  const historyRef = useRef<HTMLDetailsElement>(null);
   const activeProject = useRef(projectId);
   activeProject.current = projectId;
 
@@ -108,6 +109,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
     && (picked.length === 1 || new Set(picked.map((item) => item.cardId)).size >= 2)
     && Boolean(answer.trim()) && !busy;
   const open = questions.filter(item => item.receivable);
+  const canGroup = new Set(open.map(item => item.cardId)).size >= 2;
   const history = questions.filter(item => !item.receivable);
   const review = (ids: string[]) => {
     setSelected(ids.filter(id => open.some(item => item.id === id)));
@@ -120,32 +122,37 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
     // Never redirect an existing draft to a different question.
     if (target?.receivable && !answer && !selected.length) review([target.id]);
     else if (target) {
+      if (!target.receivable && historyRef.current) historyRef.current.open = true;
       const row = Array.from(document.querySelectorAll<HTMLElement>('[data-agent-question-id]'))
         .find(node => node.dataset.agentQuestionId === target.id);
+      if (!answer && !selected.length) row?.focus({ preventScroll: true });
       row?.scrollIntoView?.({ block: 'center' });
     }
     onFocusConsumed?.();
   }, [focusQuestion, loading, busy, projectId, questions, answer, selected, onFocusConsumed]);
 
   function renderQuestion(item: AgentQuestion) {
-    return <article className="agent-question-row" key={item.id} data-agent-question-id={item.id}>
-      <label className="agent-question-choice">
-        {item.receivable && <input type="checkbox" checked={selected.includes(item.id)} disabled={busy}
+    const selectable = item.receivable && canGroup;
+    const Choice = selectable ? 'label' : 'div';
+    return <article className="agent-question-row" key={item.id} data-agent-question-id={item.id} tabIndex={-1}>
+      <Choice className="agent-question-choice">
+        {selectable && <input type="checkbox" checked={selected.includes(item.id)} disabled={busy}
           onChange={event => {
             const checked = event.currentTarget.checked;
             setSelected(current => checked ? [...current, item.id] : current.filter(id => id !== item.id));
           }} />}
         <span>
+          <strong>{item.question}</strong>
           <span className="agent-question-from">
             <AgentIdentity sessionId={item.sessionId} name={item.agentName} />
             <time dateTime={item.askedAt}>{questionTime(item.askedAt, locale, t)}</time>
           </span>
-          <strong>{item.question}</strong>
-          <small>{item.cardTitle} · {t.revision} {item.cardRevision} · {t.session} #{item.sessionId.slice(0, 8)}</small>
+          <small title={`${t.revision} ${item.cardRevision} · ${t.session} #${item.sessionId.slice(0, 8)}`}>{item.cardTitle}</small>
         </span>
-      </label>
+      </Choice>
       <div className="agent-question-links">
-        {item.receivable && <button type="button" className="secondary-button small" disabled={busy}
+        {item.receivable && <button type="button" className="secondary-button" disabled={busy}
+          aria-label={`${t.respond} · ${item.agentName} · ${item.cardTitle}`}
           onClick={() => review([item.id])}>{t.respond}</button>}
         <button type="button" className="decision-subaction" onClick={() => onOpenCard(item.cardId)}>{t.card}</button>
         <button type="button" className="decision-subaction" onClick={() => onOpenSession(item.sessionId)}>{t.session}</button>
@@ -160,14 +167,14 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
   return <section className="agent-questions" aria-label={t.questions}>
     <div className="agent-questions-heading">
       <h3>{t.questions}</h3>
-      {!loading && !error && <span>{open.length} {t.openCount}</span>}
+      {!loading && !error && <span>{open.length ? `${open.length} ${t.openCount}` : t.noQuestions}</span>}
       <button className="decision-subaction" type="button" disabled={loading || busy} onClick={() => void refresh()}>{t.refresh}</button>
     </div>
     {loading && <p role="status">{t.loadingQuestions}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {notice && <p className="inline-note" role="status">{notice}</p>}
     {open.length > 0 && <div className="agent-question-list">
-      {open.length > 1 && <p>{t.questionHint}</p>}
+      {canGroup && <p>{t.questionHint}</p>}
       {open.map(renderQuestion)}
     </div>}
     <AgentQuestionSuggestionList questions={questions} suggestions={suggestions} disabled={busy || loading} onSelect={review} />
@@ -186,7 +193,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
       <button className="primary-button" type="button" disabled={!canSend} onClick={() => void sendAnswer()}>
         {busy ? t.sending : picked.length === 1 ? t.send : t.sendOnce}</button>
     </div>}
-    {history.length > 0 && <details className="agent-question-history" open={Boolean(notice)}>
+    {history.length > 0 && <details ref={historyRef} className="agent-question-history" open={Boolean(notice)}>
       <summary>{t.questionHistory} ({history.length})</summary>
       {history.map(renderQuestion)}
     </details>}

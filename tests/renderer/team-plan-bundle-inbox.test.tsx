@@ -41,6 +41,7 @@ it('shows the exact two sources and dependency to a normal member without decisi
   const view = setup(false);
   try {
     await view.render();
+    expect(view.host.querySelector('.team-request-group')).toBeNull();
     expect(view.host.textContent).toContain('Login → Profile');
     expect(view.host.textContent).toContain('Login zuerst');
     expect(view.host.textContent).toContain('Revision 4');
@@ -61,6 +62,9 @@ it('focuses the exact bundle row when opened from the global decision inbox', as
   try {
     await view.render();
     expect(scrolled).toEqual(['team-plan-bundle-request-r2']);
+    expect(view.host.querySelector('.team-request-group > details[open]')).not.toBeNull();
+    expect(document.activeElement?.id).toBe('team-plan-bundle-request-r2');
+    expect(view.decide).not.toHaveBeenCalled();
   } finally {
     await view.cleanup();
     if (previous) Object.defineProperty(Element.prototype, 'scrollIntoView', previous);

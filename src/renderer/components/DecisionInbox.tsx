@@ -145,12 +145,13 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     }, query.trim() ? 150 : 0);
     return () => { active = false; reviewRevision.current++; clearTimeout(timer); };
   }, [snapshot.project.id, query, scope]);
-  const items = decisionItems(snapshot);
+  const items = decisionItems(snapshot, language);
   const visible = filterDecisionItems(items, category, query);
   const visibleReviews = category === 'all' || category === 'review' ? reviews?.items ?? [] : [];
   const visibleTeamRequests = category === 'all' || category === 'approval' ? teamRequests.filter((request) =>
     `${request.title} ${request.requesterName} ${request.description}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : [];
-  const hasItems = items.length > 0 || Boolean(reviews?.items.length) || teamRequests.length > 0;
+  const itemCount = items.length + (reviews?.items.length ?? 0) + teamRequests.length;
+  const filtering = category !== 'all' || Boolean(query.trim());
   useVisibleInboxRefresh(() => {
     if (scope !== 'project' || !reviews || reviewBusy || reviewLoadingMore || reviewUpdateAvailable || reviewPolling.current) return;
     const key = reviewKey;
@@ -230,12 +231,18 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     <div hidden={scope === 'all' && Boolean(onOpenGlobalItem)}>
     <AgentQuestions key={snapshot.project.id} projectId={snapshot.project.id} focusQuestion={focusQuestion} onFocusConsumed={onFocusConsumed} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
     {teamReviews}
+    {itemCount > 4 || filtering || query ? <div className="decision-controls">
+      <label>{t.search}<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.searchHint} /></label>
+      <label>{t.reason}<select value={category} onChange={(event) => setCategory(event.target.value as DecisionFilter)}>
+        <option value="all">{t.all}</option><option value="approval">{t.approval}</option><option value="review">{t.review}</option><option value="manual">{t.manual}</option><option value="paused">{t.paused}</option>
+      </select></label>
+    </div> : null}
     {teamRequestError ? <p className="inline-error" role="alert">{t.teamFailed}: {teamRequestError}</p> : null}
     {visibleTeamRequests.length ? <section className="decision-review-section" aria-label={t.teamPlans}>
       <h3>{t.teamPlans}</h3><p>{t.teamHint}</p>
       <div className="decision-list">{visibleTeamRequests.map((request) => <article className="decision-item" key={request.id}>
         <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">{t.approval} · {request.requesterName}</span><time dateTime={request.createdAt}>{pauseTime(request.createdAt, locale)}</time></div>
-          <h4>{request.title}</h4><p>{request.description || t.none}</p><p className="decision-context">{t.boxVersion} {request.sourceRevision}</p></div>
+          <h4>{request.title}</h4>{request.description && <p>{request.description}</p>}<p className="decision-context">{t.boxVersion} {request.sourceRevision}</p></div>
         <div className="decision-actions"><button type="button" className="secondary-button" onClick={() => onOpenTeamPlanRequest?.({ workspaceId: teamWorkspaceId, projectId: snapshot.project.id, requestId: request.id })}>{t.reviewRequest} <ArrowRight size={15} aria-hidden="true" /></button></div>
       </article>)}</div></section> : null}
 
@@ -243,21 +250,14 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     {reviewError ? <p className="inline-error" role="alert">{t.reviewFailed}: {reviewError}</p> : null}
     {reviewNotice ? <p className="inline-note" role="status">{reviewNotice}</p> : null}
     {reviewUpdateAvailable && scope === 'project' ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reloadReviews()}>{t.reload}</button></p> : null}
-    {!hasItems && reviews && !query.trim() ? <div className="decision-empty"><Inbox size={18} aria-hidden="true" />{t.empty}</div>
-      : <>
-        {items.length + (reviews?.items.length ?? 0) > 4 || category !== 'all' || query ? <div className="decision-controls">
-          <label>{t.search}<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.searchHint} /></label>
-          <label>{t.reason}<select value={category} onChange={(event) => setCategory(event.target.value as DecisionFilter)}>
-            <option value="all">{t.all}</option><option value="approval">{t.approval}</option><option value="review">{t.review}</option><option value="manual">{t.manual}</option><option value="paused">{t.paused}</option>
-          </select></label>
-        </div> : null}
-        {visible.length === 0 && visibleReviews.length === 0 && visibleTeamRequests.length === 0 && reviews ? <p className="decision-no-match" role="status">{t.noResults}</p>
-          : visible.length ? <div className="decision-list" aria-label={t.open}>{visible.map((item) => <article className="decision-item" key={item.id}>
+    {reviews && !reviewError && !teamRequestError && !visible.length && !visibleReviews.length && !visibleTeamRequests.length
+      ? <div className="decision-empty" role="status"><Inbox size={18} aria-hidden="true" />{filtering ? t.noResults : t.empty}</div> : null}
+    {visible.length ? <section className="decision-list" aria-label={t.open}>{visible.map((item) => <article className="decision-item" key={item.id}>
             <div className="decision-item-body">
               <div className="decision-meta"><span className="decision-kind">{labels[item.kind]}</span>{pauseTime(item.updatedAt, locale) ? <time dateTime={item.updatedAt ?? undefined}>{t.updated} {pauseTime(item.updatedAt, locale)}</time> : null}</div>
               <h3>{item.title}</h3>{item.context ? <p className="decision-context">{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context}</p> : null}
-              <p>{item.reason}</p>
-              <p className="decision-next"><strong>{t.next}:</strong> {item.nextAction}</p>
+              {item.reason && <p>{item.reason}</p>}
+              <p className="decision-next">{item.reason && <strong>{t.next}: </strong>}{item.nextAction}</p>
             </div>
             <div className="decision-actions">
               <button className="secondary-button" type="button" onClick={() => { if (item.kind === 'queue') onOpenQueue(); else if (item.kind === 'session' && item.sessionId) onOpenSession(item.sessionId); else if (item.workflowId) onOpenWorkflow(item.workflowId); }}>{item.kind === 'queue' ? t.goQueue : item.kind === 'session' ? t.history : t.goFlow} <ArrowRight size={15} aria-hidden="true" /></button>
@@ -265,10 +265,9 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
               {item.kind === 'session' && item.cardId ? <button className="decision-subaction" type="button" onClick={() => onOpenCard(item.cardId!)}>{t.cardFiles}</button> : null}
               {item.kind === 'session' && item.sessionId ? <button className="decision-subaction" type="button" onClick={() => onAcknowledgeSession(item.sessionId!)}>{t.complete}</button> : null}
             </div>
-          </article>)}</div> : null}
+          </article>)}</section> : null}
         {visibleReviews.length ? <ReviewInboxList items={visibleReviews} hasMore={Boolean(reviews?.hasMore)} busy={reviewBusy} loadingMore={reviewLoadingMore}
           onOpenPlan={onOpenPlan} onOpenDiffComment={onOpenDiffComment} onOpenQaReport={onOpenQaReport} onOpenCard={onOpenCard} onAcknowledge={(item) => void acknowledge(item)} onLoadMore={() => void loadMore()} /> : null}
-      </>}
     <RequirementConflictsPanel projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={onOpenCard} />
     </div>
   </div>;

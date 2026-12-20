@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import { ArrowLeft, ArrowRight, CheckSquare2, ExternalLink, FileText, Folder, FolderTree, Image as ImageIcon, LayoutList, Link2, Minus, MousePointer2, Plus, Ruler, StickyNote, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardFreeLine, WhiteboardNode, WhiteboardNodeShape, WhiteboardReference, WhiteboardSnapshot, WhiteboardTaskPromotionPreview } from '../../shared/types';
+import { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES } from '../../shared/types';
 import type { RepoMapProposal, RepoMapImportResult } from '../../shared/repo-map';
 import type { WhiteboardDirectImporter, WhiteboardImpact } from '../../shared/whiteboard-impact';
 import type { WhiteboardDiscussionReply, WhiteboardDiscussionDraft } from '../../shared/whiteboard-discussion';
@@ -540,7 +541,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const wbLabels = useWhiteboardLabels();
   const extraDraft = Boolean(newNodeDraft && (newNodeDraft.description.trim() || newNodeDraft.materialUrl.trim()
     || newNodeDraft.checklistItems.some(item => item.text.trim()) || newNodeDraft.referenceKind !== 'none'));
-  const readyForConnector = !busy && !loading && !autoSaving && !showRepository && !selectArea && !lineMode
+  const readyForCanvasAction = !busy && !loading && !autoSaving && !showRepository && !selectArea && !lineMode
     && !newNodeDraft && !newEdgeDraft && !freeLineDraft && !contentDirty && !geometryPending
     && !edgeAppearanceDirty && !sectionDirty && !freeLineDirty && !cardDraft && !impactCardDraft;
   function cancelConnection() {
@@ -548,7 +549,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     setNewEdgeDraft(null); setAreaIds([]); setAreaReply(null); setAreaError(''); setConnectTargetId('');
   }
   const connector = useWhiteboardConnector({
-    projectId, enabled: readyForConnector, edges: board.edges,
+    projectId, enabled: readyForCanvasAction, edges: board.edges,
     nodes: board.nodes.map(item => ({ id: item.id, title: visibleNodeTitle(item, cardTitles) })),
     onReady: connect, draft: newEdgeDraft, flowApi, focusLabel: () => focusDetail('title'),
     cancelDraft: newEdgeDraft && !busy ? () => {
@@ -712,7 +713,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     setNewNodeDraft((current) => current ? { ...current, title: '', contentKind: 'checklist', checklistItems: [], widthText: String(width) } : null);
   }
 
-  async function chooseImage(dropPoint?: { x: number; y: number }) {
+  async function chooseImage(dropPoint?: { x: number; y: number }, file?: File) {
     if (busy || loading || newNodeDraft || freeLineDraft || lineMode || !mayLeaveNode()) return;
     const section = !dropPoint ? selectedSection : null;
     const canvas = document.querySelector('.wb-canvas .react-flow')?.getBoundingClientRect();
@@ -722,9 +723,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     const y = section ? section.y + 64 : Math.round((point?.y ?? 250) - 100);
     setBusy(true); setError('');
     try {
-      const created = await window.studio.chooseWhiteboardImage({ projectId, x, y, sectionId: section?.id ?? sectionAt(x, y) });
+      const placement = { projectId, x, y, sectionId: section?.id ?? sectionAt(x, y) };
+      const transferredPng = file ? new Uint8Array(await file.arrayBuffer()) : undefined;
+      if (transferredPng && (transferredPng.byteLength !== file?.size || transferredPng.byteLength > MAX_WHITEBOARD_IMAGE_SOURCE_BYTES))
+        throw new Error(tx('Wähle eine einzelne PNG-Datei bis 4 MiB.'));
+      if (latestProjectId.current !== projectId || !canvasRef.current) return;
+      const created = await window.studio.chooseWhiteboardImage(transferredPng ? { ...placement, transferredPng } : placement);
       if (!created || latestProjectId.current !== projectId) return;
       await reload();
+      if (latestProjectId.current !== projectId) return;
       setSelected(created.id); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null);
     } catch (reason) { if (latestProjectId.current === projectId) setError(message(reason)); }
     finally { if (latestProjectId.current === projectId) setBusy(false); }
@@ -743,9 +750,34 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     finally { if (latestProjectId.current === projectId) setBusy(false); }
   }
 
+  const canImportImage = readyForCanvasAction && !connector.picking;
+  function importImage(event: React.SyntheticEvent, files: FileList, point?: { x: number; y: number }) {
+    if (!canImportImage) return;
+    if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable], [role="textbox"]')) return;
+    event.preventDefault();
+    const file = files[0];
+    if (!file || files.length !== 1 || !(file.type === 'image/png' || (!file.type && /\.png$/i.test(file.name)))
+      || file.size < 33 || file.size > MAX_WHITEBOARD_IMAGE_SOURCE_BYTES) {
+      setError(tx('Wähle eine einzelne PNG-Datei bis 4 MiB.'));
+      return;
+    }
+    setToolPaletteOpen(false);
+    void chooseImage(point, file);
+  }
+
+  function pasteOnCanvas(event: React.ClipboardEvent<HTMLDivElement>) {
+    // Read only what this paste event provides. Native text editors own their paste.
+    if (event.defaultPrevented || !event.clipboardData?.files?.length) return;
+    importImage(event, event.clipboardData.files);
+  }
+
   function dropOnCanvas(event: React.DragEvent<HTMLDivElement>) {
     // Never let a URI or a dropped file navigate the Electron window.
     event.preventDefault();
+    if (event.dataTransfer.files?.length && !event.dataTransfer.types.includes(shapeDragType)) {
+      importImage(event, event.dataTransfer.files, { x: event.clientX, y: event.clientY });
+      return;
+    }
     if (busy || loading || showRepository || newEdgeDraft || freeLineDraft || !mayLeaveNode()) return;
     if (!leaveNewDraft()) return;
     setToolPaletteOpen(false);
@@ -906,7 +938,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   }
 
   function connect(connection: Connection) {
-    if (!readyForConnector || !connection.source || !connection.target || connection.source === connection.target) return;
+    if (!readyForCanvasAction || !connection.source || !connection.target || connection.source === connection.target) return;
     if (!mayLeaveNode()) return;
     if (!board.nodes.some((node) => node.id === connection.source) || !board.nodes.some((node) => node.id === connection.target)) return;
     const source = board.nodes.find((node) => node.id === connection.source)!;
@@ -1348,7 +1380,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" aria-label={tx('Fehler schließen')} onClick={() => setError('')}>×</button></div> : null}
     {mapResult ? <p className="wb-import-result" role="status">Repo-Struktur übernommen: {mapResult.createdNodes} neue Boxen, {mapResult.reusedNodes} vorhandene Boxen, {mapResult.createdEdges} neue Verbindungen.</p> : null}
     <div className={`wb-workspace${inspectorVisible ? '' : ' wb-workspace-full'}`}>
-      <div ref={canvasRef} onClickCapture={connector.clickPort} className={`wb-canvas${canvasMode !== 'repository' && !selectArea && !loading ? ' wb-canvas-has-rail' : ''}${railContext ? ' wb-canvas-has-context-rail' : ''}`} aria-label="Whiteboard-Arbeitsfläche" onDragOver={(event) => { if (!showRepository && (event.dataTransfer.types.includes(shapeDragType) || event.dataTransfer.types.includes('text/uri-list') || event.dataTransfer.types.includes('text/plain'))) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }} onDrop={dropOnCanvas}>
+      <div ref={canvasRef} onClickCapture={connector.clickPort} className={`wb-canvas${canvasMode !== 'repository' && !selectArea && !loading ? ' wb-canvas-has-rail' : ''}${railContext ? ' wb-canvas-has-context-rail' : ''}`} aria-label="Whiteboard-Arbeitsfläche"
+        tabIndex={showRepository ? undefined : 0} aria-keyshortcuts={canImportImage ? 'Control+V Meta+V' : undefined} onPaste={pasteOnCanvas}
+        onDragOver={(event) => {
+          const types = event.dataTransfer.types;
+          if (types.includes('Files') || (!showRepository && (types.includes(shapeDragType) || types.includes('text/uri-list') || types.includes('text/plain')))) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = types.includes('Files') && !canImportImage ? 'none' : 'copy';
+          }
+        }} onDrop={dropOnCanvas}>
         {connector.chooser}{connector.navigation}
         {loading ? <div className="wb-loading">{tx('Whiteboard wird geladen…')}</div> : <ReactFlow nodes={canvasNodes} edges={flowEdges} nodeTypes={whiteboardNodeTypes} onNodesChange={onNodesChange} {...connector.flowProps}
           onInit={(instance) => { flowApi.current = instance; setFlowReady(true); }}
