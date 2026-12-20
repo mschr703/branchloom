@@ -1,0 +1,42 @@
+name: Feature request
+description: Propose a workflow improvement, UI refinement, or CLI integration idea
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share a concrete developer workflow problem before jumping straight to implementation details.
+        **Privacy warning:** Do not post confidential business terms, secrets, or private client code in public issues.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Multi-Agent Orchestration & Git Worktrees
+        - Visual Planning (Kanban, Table, Whiteboard, Memory)
+        - Coding Agent CLI Adapters
+        - Team Collaboration (Preview)
+        - Onboarding, UX & Localization
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem or friction
+      description: What task are you trying to complete today, and where does Branchloom slow you down or block you?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the smallest clear behavior that solves the problem, including any edge cases or safety boundaries.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds considered (optional)
+      description: How do you work around this today?

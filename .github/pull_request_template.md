@@ -1,6 +1,10 @@
 ## Change
 
-Describe the user flow, affected modules, and any limitations.
+Describe the user flow, affected modules, and any remaining limitations.
+
+## Related issue
+
+- Closes / relates to: `#` (optional for small fixes)
 
 ## Verification
 
