@@ -75,6 +75,8 @@ export interface TransferPreview extends TransferSource {
   lines: number;
   sections: number;
   dependencies: number;
+  /** Local review only. The v1 server receives just ordinary ID pairs in plan.dependencies. */
+  workflow?: { templates: number; order: Array<{ first: string; next: string }> };
   excluded: { notes: number; attachments: number; images: number; references: number; automation: number };
   blocked: boolean;
   blockedAt?: { area: string; index: number };

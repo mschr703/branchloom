@@ -97,7 +97,10 @@ export interface MemoryVaultExportResult { count: number; directory: string }
 export interface MemoryVaultImportFile { key: string; title: string; tags: string[]; eligible: boolean; reason: string | null }
 export interface MemoryVaultImportPreview { token: string; directoryName: string; files: MemoryVaultImportFile[]; eligible: number }
 export interface MemoryVaultImportResult { count: number }
-export interface ProjectPackagePreview { fingerprint: string; name: string; columns: number; cards: number; notes: number; workflows: number }
+export interface ProjectPackagePreview {
+  fingerprint: string; name: string; columns: number; cards: number; notes: number; workflows: number;
+  version?: 1 | 2 | 3; templates?: number; links?: number;
+}
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
 export interface ProjectSnapshot { basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
@@ -304,6 +307,8 @@ export interface StudioAPI {
   startDeviceManager(input: import('./device-manager').StartDeviceManager): Promise<import('./device-manager').DeviceManagerAnswer>;
   stopDeviceManager(input: import('./device-manager').DeviceManagerScope): Promise<void>;
   deviceManagerFollowup(input: import('./manager-followup').FollowupRequest): Promise<import('./manager-followup').FollowupView | null>;
+  managerReviewTask(input: import('./manager-review-task').ManagerReviewTaskRequest):
+    Promise<import('./manager-review-task').ReviewTaskPreview | import('./manager-review-task').ReviewTaskReceipt | null>;
   teamManagerSettings(workspaceId: string, expectedMemberId?: string): Promise<import('../main/team-manager-settings').TeamManagerSettings>;
   saveTeamManagerSettings(input: { workspaceId: string; expectedMemberId?: string; expectedRevision: number;
     agentId: string | null; model: string | null; effort: ColumnEffort | null;
@@ -340,7 +345,8 @@ export interface StudioAPI {
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string;
-    expectedRevision: number; agentId: string; model?: string; allowSupplements?: true }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
+    expectedRevision: number; agentId: string; model?: string; allowSupplements?: true;
+    workflowStep?: import('./team-worker-step').WorkerStep }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
   teamRunSupplement(input: import('./team-run-supplement').SupplementAction): Promise<import('./team-run-supplement').SupplementReport>;
   stopTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string }): Promise<boolean>;
   openTeamMemberWorktree(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<string | null>;
@@ -520,6 +526,7 @@ export interface StudioAPI {
   snapshot(projectId: string): Promise<ProjectSnapshot>;
   usageSessions(input: { projectId: string; since: string }): Promise<UsageSessionPage>;
   projectChangelog(input: { projectId: string; period: ChangelogPeriod; scope?: ChangelogScope }): Promise<ProjectChangelog>;
+  setChangelogReversalIntent(input: import('./changelog').ChangelogReversalDecision): Promise<import('./changelog').ChangelogReversal>;
   listMilestones(projectId: string): Promise<import('./milestones').ProjectMilestone[]>;
   createMilestone(input: { projectId: string; label: string }): Promise<import('./milestones').ProjectMilestone>;
   createMilestoneWithPreview(input: { projectId: string; label: string; url: string }): Promise<import('./milestones').ProjectMilestone>;

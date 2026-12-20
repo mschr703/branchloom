@@ -247,3 +247,30 @@ it('uses the same private profile and message action inside the team tab as in t
   expect(host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value).toBe('');
   expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
 });
+
+it('guards the paid private specialist answer before opening a run or leaving Team', async () => {
+  const { host, service, click, confirm, leave } = await load('owner');
+  const source = { role: 'design', cardId: 'Shop', title: 'Shop', revision: 1, sequence: 14, focus: 'legibility',
+    trigger: 'label', occurredAt: '2026-03-01T10:00:00Z', runId: 'exact-run', approval: 'one' };
+  const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) =>
+    cmd.action === 'stop' ? null : { ...cmd, managerId: 'planner', managerRevision: 1, attempts: 1, limit: 5, automaticAttempts: 0,
+      profiles: [{ role: 'design', name: 'Layout B', criteria: [] }],
+      opinions: cmd.action === 'ask' ? [{ ...source, observation: 'Private observation', question: 'Private question', finishedAt: source.occurredAt }] : [],
+      offers: cmd.action === 'inspect' ? [source] : [] });
+  const read = vi.fn(async () => ({ events: [], hasMore: false }));
+  Object.assign(service, { teamMemberRunEvents: read, teamCardRunEvents: read, deviceManagerFollowup: followup });
+  await click('[data-area=members]');
+  await click('[data-area=manager]');
+  await click('.manager-followups button');
+  await click('.manager-followups article .secondary-button');
+  expect(leave()).toBe(false);
+  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('private Fachantworten'));
+  await click('.manager-followups article .text-button');
+  expect(host.textContent).toContain('Private observation');
+  expect(read).not.toHaveBeenCalledWith(expect.objectContaining({ runId: 'exact-run' }));
+  confirm.mockReturnValue(true);
+  await click('.manager-followups article .text-button');
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({ runId: 'exact-run' }));
+  expect(host.textContent).not.toContain('Private observation');
+  expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
+});

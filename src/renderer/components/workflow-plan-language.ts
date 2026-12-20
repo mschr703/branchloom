@@ -78,6 +78,8 @@ const labels = {
   edit: line('Bearbeiten', 'Edit', 'Modifier', '编辑', 'Изменить'),
   invalid: line('Prüfe Namen, Aufgaben, Spalten und Rollen.', 'Check the name, tasks, columns and roles.',
     'Vérifiez le nom, les tâches, les colonnes et les rôles.', '请检查名称、任务、列和角色。', 'Проверьте название, задачи, столбцы и роли.'),
+  unassigned: line('Profil oder manuell wählen', 'Choose a profile or manual step', 'Choisir un profil ou une étape manuelle',
+    '选择配置或手动步骤', 'Выберите профиль или ручной шаг'),
   missing: line('Nicht mehr verfügbar', 'No longer available', 'Indisponible', '不可用', 'Недоступно'),
   review: line('Karten zuordnen', 'Assign cards', 'Associer les cartes', '关联卡片', 'Связать карточки'),
   apply: line('Als Entwürfe übernehmen', 'Create drafts', 'Créer les brouillons', '创建草稿', 'Создать черновики'),

@@ -20,3 +20,11 @@
 .manager-followups :is(button, select, label) { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
 .manager-followups .text-button:enabled:hover { text-decoration: underline; }
 .manager-followups .text-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.manager-followups article { width: 100%; }
+.manager-review-task, .manager-review-task label { display: grid; min-width: 0; gap: 5px; }
+.manager-review-task { width: 100%; gap: 10px; padding-block: 8px; }
+.manager-review-task > button { justify-self: start; }
+.manager-review-task :is(input, select, textarea) { min-width: 0; width: 100%; }
+.review-task-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 10px; }
+.review-task-source { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
+.review-task-source .text-button { white-space: normal; text-align: start; }

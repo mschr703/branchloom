@@ -2,7 +2,9 @@ import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import type { TeamAgentScope } from '../shared/team-agent-setup';
 import { reviewBaseMessages } from '../shared/team-review-base';
 import { activityAccessDenied } from './team-activity-timeline';
-import { activityCardNumbers, adoptedBases, combinedTests, reportTargets, sharedGitReport,
+import { projectActivityText } from './team-project-language';
+import { teamCardNumbers } from './team-card-numbers';
+import { adoptedBases, combinedTests, reportTargets, sharedGitReport,
   validOid, visibleCoordination, type TeamGitEvent } from './team-project-activity';
 
 type Scope = Required<TeamAgentScope>;
@@ -31,7 +33,7 @@ export async function historyAccess({ workspaceId, projectId, expectedMemberId }
   return { scope: { workspaceId, projectId, expectedMemberId: member.id }, canStartAgent: project.canStartAgent === true && !project.archived };
 }
 
-async function currentReports(scope: Scope, board: Board) {
+async function currentReports(scope: Scope, board: Board, t: typeof projectActivityText.de) {
   const { workspaceId, projectId, expectedMemberId: memberId } = scope;
   const response = await window.studio.teamManagerCoordination(scope);
   if (response.workspaceId !== workspaceId || response.projectId !== projectId) throw Error();
@@ -40,14 +42,14 @@ async function currentReports(scope: Scope, board: Board) {
   const reports = await Promise.all(targets.slice(0, reportLimit).map(target => optionalRead(async () => {
     const result = await window.studio.teamJointOverview({ workspaceId, projectId, memberId,
       groupId: target.group.groupId, revision: target.group.revision });
-    return sharedGitReport(result, overview, memberId, target);
+    return sharedGitReport(result, overview, memberId, target, t);
   })));
-  const entries = [...combinedTests(overview), ...reports.filter(item => item !== null)];
+  const entries = [...combinedTests(overview, t), ...reports.filter(item => item !== null)];
   return { entries, partial: overview.truncated || targets.length > reportLimit || reports.includes(null) };
 }
 
 function sources(board: Board, events: TeamGitEvent[], memberId: string) {
-  const labels = activityCardNumbers(board.cards);
+  const labels = teamCardNumbers(board.cards);
   const cards = new Map(board.cards.map(card => [card.id, card]));
   const observed = Date.parse(board.observedAt);
   const recent = board.recentMemberRuns.filter(run => cards.has(run.cardId) && Date.parse(run.updatedAt) <= observed);
@@ -67,7 +69,8 @@ function sources(board: Board, events: TeamGitEvent[], memberId: string) {
   return { runs, entries };
 }
 
-export async function readTeamHistory({ scope, canStartAgent }: Awaited<ReturnType<typeof historyAccess>>, view: TeamHistoryView) {
+export async function readTeamHistory({ scope, canStartAgent }: Awaited<ReturnType<typeof historyAccess>>, view: TeamHistoryView,
+  t = projectActivityText.de) {
   const changelog = view === 'changelog';
   const [board, history, setup] = await Promise.all([
     window.studio.teamBoard(scope),
@@ -76,9 +79,9 @@ export async function readTeamHistory({ scope, canStartAgent }: Awaited<ReturnTy
     changelog && canStartAgent ? optionalRead(() => window.studio.teamAgentSetup(scope)) : null,
   ]);
   if (!Number.isFinite(Date.parse(board.observedAt))) throw Error();
-  const bases = history && await optionalRead(() => adoptedBases(history, scope.projectId, board));
+  const bases = history && await optionalRead(() => adoptedBases(history, scope.projectId, board, t));
   const reports = changelog && board.cards.some(card => card.coordination)
-    ? await optionalRead(() => currentReports(scope, board)) : { entries: [], partial: false };
+    ? await optionalRead(() => currentReports(scope, board, t)) : { entries: [], partial: false };
   const events = [...(bases ?? []), ...(reports?.entries ?? [])];
   // The adoption history already comes in authoritative descending revision order.
   if (changelog) events.sort((a, b) => b.at - a.at);

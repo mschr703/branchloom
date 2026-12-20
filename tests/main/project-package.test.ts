@@ -1,4 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyWorkflowPlan, deleteWorkflowPlan, saveWorkflowPlan, workflowPlans } from '../../src/main/workflow-plan';
+import { directWorkflowLinks } from '../../src/main/workflow-card-link';
+import { WorkflowEngine } from '../../src/main/workflows';
+import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
+import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
+import type { WorkflowPlanStep } from '../../src/shared/workflow-plan';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,7 +45,7 @@ describe('project package', () => {
     const original = store.snapshot(project.id);
     const json = JSON.stringify(store.exportProjectPackage(project.id));
     const parsed = parseProjectPackage(json);
-    expect(parsed.version).toBe(2);
+    expect(parsed.version).toBe(3);
     expect(parsed).toMatchObject({ name: 'Synthetic', columns: expect.any(Array), cards: expect.any(Array), notes: expect.any(Array), workflows: expect.any(Array) });
     expect(parsed.cards.find((item) => item.id === card.id)?.criteria).toEqual(['Keyboard path works', 'Error state is visible']);
     expect(json).not.toContain(sourcePath(original.project.path));
@@ -72,6 +78,249 @@ describe('project package', () => {
     reopened.close();
   });
 
+  it('restores a fork and join as one unassigned template and real gates until explicit profile and link review', () => {
+    const { store, dbPath, project, target } = fixture();
+    let db = store;
+    try {
+      const [todo, active] = db.snapshot(project.id).columns;
+      const agent = db.saveAgent({ kind: 'custom', name: 'Private profile', model: 'private-model', role: 'coding',
+        enabled: true, command: 'private-launcher', args: ['--private={prompt}'] });
+      const manual: WorkflowPlanStep = { columnId: todo!.id, role: null, requireApproval: false, instruction: 'Sign off' };
+      const build: WorkflowPlanStep = { columnId: active!.id, role: 'coding', agentId: agent.id, requireApproval: false,
+        instruction: 'Build the sample page', useWorktree: true };
+      const task = (id: string, after: string[], steps = [manual]) => ({ id: 'local-' + id, title: id, description: '',
+        steps, after: after.map(name => 'local-' + name) });
+      const plan = { name: 'Page review', tasks: [task('Join', ['Left', 'Right']), task('Start', [], [build, manual]),
+        task('Left', ['Start']), task('Right', ['Start']), task('Independent', [])] };
+      const saved = saveWorkflowPlan(db, { projectId: project.id, plan, previous: null });
+      const requestId = 'private-run';
+      applyWorkflowPlan(db, { ...saved, requestId, bindings: saved.tasks.map(item => ({ taskId: item.id, card: null })) });
+      const source = db.snapshot(project.id);
+      const exported = db.exportProjectPackage(project.id);
+      const json = JSON.stringify(exported);
+      expect(exported).toMatchObject({ version: 3, workflows: [], templates: [{ plan: { name: plan.name } }] });
+      expect(exported.links).toHaveLength(4);
+      expect(exported.templates[0]?.plan.tasks[1]?.steps[0]).toMatchObject({ unassigned: true, role: 'coding', instruction: build.instruction });
+      for (const secret of [saved.id, requestId, project.id, sourcePath(project.path), agent.id, agent.name, agent.command,
+        agent.model!, 'agentId', 'useWorktree', 'local-Join', 'private=', ...source.workflows.map(row => row.id)])
+        expect(json).not.toContain(secret);
+      const projectId = db.importProjectPackage({ name: 'Copy', path: target, json }).id;
+      db.close();
+      db = new StudioStore(dbPath);
+      const snapshot = db.snapshot(projectId);
+      expect(snapshot).toMatchObject({ sessions: [], workflows: [], queue: { state: 'off' } });
+      expect(snapshot.cards).toHaveLength(5);
+      const card = (title: string) => snapshot.cards.find(item => item.title === title)!;
+      const [draft] = workflowPlans(db, projectId);
+      expect(draft!.profileReviewRequired).toBe(true);
+      expect(draft!.tasks[1]!.steps[0]!.columnId).toBe(snapshot.columns[1]!.id);
+      expect(draft!.tasks[1]!.id).not.toBe('local-Start');
+      expect(draft!.importedCards).toEqual(draft!.tasks.map(item => ({ taskId: item.id, cardId: card(item.title).id })));
+      expect(db.exportProjectPackage(projectId).templates[0]?.cards).toEqual(draft!.tasks.map(item => card(item.title).id));
+      const bindings = draft!.tasks.map(item => ({ taskId: item.id, card: card(item.title) }));
+      const reuseLinks = directWorkflowLinks(db, projectId, true);
+      expect(reuseLinks).toHaveLength(4);
+      expect(cardRunGate(db, card('Join').id)).toMatchObject({ canStart: false, dependencies: [
+        { status: 'blocked' }, { status: 'blocked' }] });
+      expect(() => reserveCardSession(db, { cardId: card('Left').id, agentId: agent.id })).toThrow();
+      const request = { ...draft!, requestId: 'approved', bindings, reuseLinks, confirmReuse: true as const };
+      expect(() => applyWorkflowPlan(db, request)).toThrow();
+      expect(() => saveWorkflowPlan(db, { projectId, previous: draft!, plan: draft! })).toThrow();
+      const firstStep = draft!.tasks[1]!.steps[0]!;
+      delete firstStep.unassigned;
+      firstStep.agentId = agent.id;
+      firstStep.requireApproval = true;
+      const rebound = saveWorkflowPlan(db, { projectId, previous: draft!, plan: draft! });
+      expect(rebound.importedCards).toEqual(draft!.importedCards);
+      expect(() => applyWorkflowPlan(db, { ...request, ...rebound, confirmReuse: undefined })).toThrow();
+      expect(db.snapshot(projectId).workflows).toHaveLength(0);
+      applyWorkflowPlan(db, { ...request, ...rebound });
+      const copy = db.snapshot(projectId);
+      expect(copy.cards).toHaveLength(5);
+      expect(copy.workflows).toHaveLength(5);
+      expect(copy.workflows.every(item => item.state === 'draft' && item.currentStep === 0)).toBe(true);
+      const flow = (name: string) => copy.workflows.find(item => item.plan?.task === name)!;
+      expect(flow('Join').plan!.after).toEqual([flow('Left').id, flow('Right').id]);
+      expect(flow('Start').plan!.instructions).toEqual([build.instruction, manual.instruction]);
+      expect(flow('Start').steps[0]?.useWorktree).toBe(false);
+      const start = vi.fn(({ cardId, agentId }: { cardId: string; agentId: string }) => reserveCardSession(db, { cardId, agentId }));
+      const engine = new WorkflowEngine(db, { start } as unknown as SessionRunner);
+      const run = (name: string) => engine.setState({ id: flow(name).id, state: 'running' });
+      expect(() => run('Join')).toThrow();
+      expect(run('Start').pauseReason).toBe('approval');
+      expect(start).not.toHaveBeenCalled();
+      expect(run('Start').state).toBe('running');
+      expect(start).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining(build.instruction) }));
+      const session = db.latestSession(card('Start').id)!;
+      db.appendOutput(session.id, DONE_MARKER);
+      engine.onSessionFinished(db.finishSession(session.id, 'exited', 0));
+      expect(() => run('Left')).toThrow();
+      expect(run('Start').state).toBe('done');
+      expect(run('Left').pauseReason).toBe('manual');
+      expect(run('Left').state).toBe('done');
+      expect(() => run('Join')).toThrow('Right');
+      expect(run('Right').pauseReason).toBe('manual');
+      expect(run('Right').state).toBe('done');
+      expect(run('Join').pauseReason).toBe('manual');
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally { db.close(); }
+  });
+
+  it('keeps frozen instructions after template deletion and never imports old manual receipts', () => {
+    const { store, project, target } = fixture();
+    try {
+      const projectId = project.id;
+      const columnId = store.snapshot(projectId).columns[0]!.id;
+      const create = (title: string) => store.createCard({ projectId, title, columnId });
+      const first = create('Earlier'), second = create('Later'), third = create('Another');
+      setCardRunDependencies(store, { cardId: second.id, prerequisiteCardIds: [first.id] });
+      store.db.prepare(`INSERT INTO card_splits (id,parent_card_id,child_card_id,depends_on_card_id,position,created_at)
+        VALUES ('split-private',?,?,?,?,?)`).run(first.id, third.id, second.id, 0, new Date().toISOString());
+      const step = { role: null, columnId, requireApproval: false, instruction: 'Check the release notes' };
+      const a = { id: 'a', title: 'First task', description: '', steps: [step], after: [] };
+      const b = { ...a, id: 'b', title: 'Next task', after: [a.id] };
+      const saved = saveWorkflowPlan(store, { projectId, previous: null, plan: { name: 'Frozen plan', tasks: [a, b] } });
+      applyWorkflowPlan(store, { ...saved, requestId: 'original-approval',
+        bindings: [{ taskId: a.id, card: store.card(first.id) }, { taskId: b.id, card: store.card(second.id) }],
+        reuseLinks: directWorkflowLinks(store, projectId, true), confirmReuse: true });
+      deleteWorkflowPlan(store, saved);
+      const id = store.snapshot(projectId).workflows.find(item => item.cardIds[0] === first.id)!.id;
+      const engine = new WorkflowEngine(store, {} as SessionRunner);
+      engine.setState({ id, state: 'running' });
+      expect(engine.setState({ id, state: 'running' }).state).toBe('done');
+      const data = store.exportProjectPackage(projectId);
+      expect(data.templates).toHaveLength(1);
+      expect(data.links).toHaveLength(2);
+      expect(data.workflows).toEqual([]);
+      const json = JSON.stringify(data);
+      expect(json).not.toContain('split-private');
+      expect(json).not.toContain('original-approval');
+      const copy = store.importProjectPackage({ name: 'Copy', path: target, json });
+      const [draft] = workflowPlans(store, copy.id);
+      expect(draft!.tasks[0]!.steps[0]!.instruction).toBe(step.instruction);
+      const restored = store.snapshot(copy.id);
+      const later = restored.cards.find(item => item.title === second.title)!;
+      const another = restored.cards.find(item => item.title === third.title)!;
+      expect(cardRunGate(store, later.id).canStart).toBe(false);
+      expect(cardRunGate(store, another.id)).toMatchObject({ canStart: false, dependencies: [
+        { source: 'manual', prerequisiteCardId: later.id, status: 'blocked' }] });
+      expect(store.db.prepare('SELECT count(*) FROM workflow_plan_manual_results').pluck().get()).toBe(1);
+      expect(restored.workflows).toEqual([]);
+    } finally { store.close(); }
+  });
+
+  it('keeps every input needed by a pending join even after its intermediate step completed on the source', () => {
+    const { store, project, target } = fixture();
+    try {
+      const projectId = project.id;
+      const columnId = store.snapshot(projectId).columns[0]!.id;
+      const step = { role: null, columnId, requireApproval: false, instruction: 'Inspect the text' };
+      const tasks = ['First', 'Middle', 'Last'].map((title, index) => ({ id: 'step-' + index, title, description: '',
+        steps: [step], after: index ? ['step-' + (index - 1)] : [] }));
+      const saved = saveWorkflowPlan(store, { projectId, previous: null, plan: { name: 'Chain', tasks } });
+      applyWorkflowPlan(store, { ...saved, requestId: 'earlier', bindings: tasks.map(task => ({ taskId: task.id, card: null })) });
+      const engine = new WorkflowEngine(store, {} as SessionRunner);
+      const finish = (title: string) => {
+        const id = store.snapshot(projectId).workflows.find(item => item.plan?.task === title)!.id;
+        expect(engine.setState({ id, state: 'running' }).pauseReason).toBe('manual');
+        expect(engine.setState({ id, state: 'running' }).state).toBe('done');
+      };
+      finish('First');
+      finish('Middle');
+      const data = store.exportProjectPackage(projectId);
+      expect(data.links).toHaveLength(2);
+      const imported = store.importProjectPackage({ name: 'Copy', path: target, json: JSON.stringify(data) });
+      const snapshot = store.snapshot(imported.id);
+      for (const title of ['Middle', 'Last']) {
+        const card = snapshot.cards.find(row => row.title === title)!;
+        expect(cardRunGate(store, card.id).canStart).toBe(false);
+      }
+      finish('Last');
+      // A completed historical route must not override a newer direct ordering of those cards.
+      const current = store.snapshot(projectId);
+      const id = (title: string) => current.cards.find(row => row.title === title)!.id;
+      setCardRunDependencies(store, { cardId: id('First'), prerequisiteCardIds: [id('Last')] });
+      expect(store.exportProjectPackage(projectId).links).toEqual([{ firstId: id('Last'), nextId: id('First') }]);
+    } finally { store.close(); }
+  });
+
+  it('leaves deleted columns and presets without a role unassigned until a deliberate edit', () => {
+    const { store, project, target } = fixture();
+    try {
+      const projectId = project.id;
+      const columnId = store.snapshot(projectId).columns[3]!.id;
+      const agent = store.saveAgent({ kind: 'custom', name: 'Local only', model: null, role: null, enabled: true,
+        command: 'missing-profile', args: ['{prompt}'] });
+      const step = { role: null, agentId: agent.id, columnId, requireApproval: false, instruction: 'Inspect the text' };
+      const task = { id: 'one', title: 'Check', description: 'Read once', steps: [step], after: [] };
+      saveWorkflowPlan(store, { projectId, previous: null, plan: { name: 'Saved only', tasks: [task] } });
+      store.deleteColumn(columnId);
+      const json = JSON.stringify(store.exportProjectPackage(projectId));
+      expect(json).not.toContain(columnId);
+      expect(json).not.toContain(agent.id);
+      const copy = store.importProjectPackage({ name: 'Copy', path: target, json });
+      const [draft] = workflowPlans(store, copy.id);
+      expect(draft).toMatchObject({ profileReviewRequired: true, tasks: [
+        { steps: [{ role: null, unassigned: true, instruction: step.instruction }] }] });
+      const imported = draft!.tasks[0]!.steps[0]!;
+      imported.columnId = store.snapshot(copy.id).columns[0]!.id;
+      expect(() => saveWorkflowPlan(store, { projectId: copy.id, previous: draft!, plan: draft! })).toThrow();
+      delete imported.unassigned;
+      const updated = saveWorkflowPlan(store, { projectId: copy.id, previous: draft!, plan: draft! });
+      expect(workflowPlans(store, copy.id)).toEqual([updated]);
+      expect(store.snapshot(copy.id).workflows).toHaveLength(0);
+    } finally { store.close(); }
+  });
+
+  it.each([1, 2])('imports a v%i route only as a manual draft with fresh approval', version => {
+    const { store, target } = fixture();
+    try {
+      const data = { format: 'jarvis-studio-project', version, name: 'Legacy', notes: [],
+        columns: [{ id: 'c', name: 'To Do', position: 0, autoStart: true, agentId: 'local' }],
+        cards: [{ id: 'k', title: 'One', columnId: 'c', description: '', priority: 'none', archived: false,
+          labels: [], position: 0, ...(version === 2 ? { criteria: ['Check'] } : {}) }],
+        workflows: [{ name: 'Job', cardIds: ['k'], state: 'running', steps: [
+          { columnId: 'c', requireApproval: false, agentId: 'local', useWorktree: true }] }] };
+      const imported = store.importProjectPackage({ name: 'Copy', path: target, json: JSON.stringify(data) });
+      const snapshot = store.snapshot(imported.id);
+      expect(snapshot).toMatchObject({ queue: { state: 'off' }, sessions: [], columns: [{ autoStart: false, agentId: null }],
+        workflows: [{ state: 'draft', currentStep: 0, steps: [{ agentId: null, requireApproval: true }] }] });
+      expect(workflowPlans(store, imported.id)).toEqual([]);
+      expect(directWorkflowLinks(store, imported.id)).toEqual([]);
+    } finally { store.close(); }
+  });
+
+  it('rejects missing references, duplicate bindings, cycles, ninth inputs and executable settings before writing', () => {
+    const { store, project, target } = fixture();
+    try {
+      const columnId = store.snapshot(project.id).columns[0]!.id;
+      const ids = Array.from({ length: 10 }, (_, i) =>
+        store.createCard({ projectId: project.id, title: 'Card ' + i, columnId }).id);
+      const data = store.exportProjectPackage(project.id);
+      const row = { firstId: ids[0]!, nextId: ids[1]! };
+      const step = { role: null, columnId, requireApproval: false, instruction: '' };
+      const task = { id: 'one', title: 'Task', description: '', after: [], steps: [step] };
+      const template = { cards: ids.slice(0, 2), plan: { name: 'Flow', tasks: [task, { ...task, id: 'two', after: [task.id] }] } };
+      const invalid = (change: object) => expect(() => store.importProjectPackage({
+        name: 'Invalid', path: target, json: JSON.stringify({ ...data, ...change }) })).toThrow();
+      invalid({ templates: undefined });
+      invalid({ links: undefined });
+      invalid({ version: 2, templates: [template] });
+      invalid({ links: [row, row] });
+      invalid({ links: [{ ...row, nextId: 'other-project' }] });
+      invalid({ links: [row, { firstId: ids[1], nextId: ids[0] }] });
+      invalid({ links: ids.slice(1).map(firstId => ({ firstId, nextId: ids[0] })) });
+      for (const cards of [[ids[0]], [ids[0], ids[0]], [ids[0], 'other-project']]) invalid({ templates: [{ ...template, cards }] });
+      for (const patch of [{ after: ['two'] }, { after: ['absent'] }, ...[
+        { agentId: 'local-agent' }, { useWorktree: true }, { columnId: 'unknown' }, { unassigned: false },
+        { instruction: 'x'.repeat(2_001) },
+      ].map(value => ({ steps: [{ ...step, ...value }] }))])
+        invalid({ templates: [{ ...template, plan: { name: 'Flow', tasks: [{ ...task, ...patch }, template.plan.tasks[1]] } }] });
+      expect(store.projects()).toHaveLength(1);
+      expect(store.snapshot(project.id).cards).toHaveLength(10);
+    } finally { store.close(); }
+  });
+
   it('rejects a duplicate destination without modifying the existing project', () => {
     const { store, project } = fixture();
     const json = JSON.stringify(store.exportProjectPackage(project.id));
@@ -86,7 +335,7 @@ describe('project package', () => {
     store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Valid card' });
     const baseline = store.exportProjectPackage(project.id);
     expect(() => parseProjectPackage('{')).toThrow('JSON');
-    expect(() => parseProjectPackage(JSON.stringify({ ...baseline, version: 3 }))).toThrow('Version');
+    expect(() => parseProjectPackage(JSON.stringify({ ...baseline, version: 4 }))).toThrow('Version');
     expect(() => parseProjectPackage(JSON.stringify({ ...baseline, columns: [...baseline.columns, baseline.columns[0]] }))).toThrow('doppelte');
     expect(() => parseProjectPackage(JSON.stringify({ ...baseline, columns: [{ ...baseline.columns[0], tint: 'neon' }, ...baseline.columns.slice(1)] }))).toThrow('Spaltenfarbe');
     expect(() => parseProjectPackage(JSON.stringify({ ...baseline, cards: [{ id: 'x', columnId: 'missing', title: 'Bad', description: '', priority: 'none', labels: [], position: 0, archived: false }] }))).toThrow('fehlende Spalte');

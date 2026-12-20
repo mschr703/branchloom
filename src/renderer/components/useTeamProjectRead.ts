@@ -25,7 +25,7 @@ export async function readConfirmedProject<T>(target: TeamReadScope,
   const scope = { workspaceId: target.workspaceId, projectId: target.projectId, expectedMemberId: memberId };
   const data = await read(scope, before);
   const after = await confirmMember(scope);
-  if (before.member.role !== after.member.role ||
+  if (before.member.role !== after.member.role || before.project.archived !== after.project.archived ||
     rights.some(key => before.project[key] !== after.project[key])) throw new Error();
   return { memberId, data };
 }

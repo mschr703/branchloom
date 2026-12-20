@@ -157,7 +157,7 @@ import { applyWorkflowPlan, confirmWorkflowPlanProfile, deleteWorkflowPlan, disc
 import { workflowRunEvidence } from './workflow-evidence';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
-import { previewCardMemory } from './card-memory';
+import { inspectSelectedCardMemory, previewCardMemoryForCheckout } from './card-memory';
 import { agentCardMetadataAudit, agentCardMetadataEnabled, setAgentCardMetadataEnabled } from './agent-card-metadata';
 import { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-policy';
@@ -185,6 +185,7 @@ import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-match
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
 import { transcribeAudio } from './voice/transcribe';
 import { projectChangelog } from './changelog';
+import { setChangelogReversalIntent } from './changelog-reversals';
 import { scanThemeTokens } from './theme-tokens';
 import { applyThemeTokenEdit, previewThemeTokenEdit } from './theme-token-edit';
 import { TrelloConnection } from './trello-connection';
@@ -475,6 +476,7 @@ function installIpc(): void {
   bind('previewDeviceManager', (input: Parameters<StudioAPI['previewDeviceManager']>[0]) => deviceManager.preview(input));
   bind('startDeviceManager', (input: Parameters<StudioAPI['startDeviceManager']>[0]) => deviceManager.start(input));
   bind('stopDeviceManager', (input: Parameters<StudioAPI['stopDeviceManager']>[0]) => deviceManager.stop(input));
+  bind('managerReviewTask', (input: Parameters<StudioAPI['managerReviewTask']>[0]) => deviceManager.reviewTask(input));
   bind('deviceManagerFollowup', (input: Parameters<StudioAPI['deviceManagerFollowup']>[0]) =>
     deviceManager.followup(input, () => !!window && !window.isDestroyed() && !window.isMinimized() &&
       window.isVisible() && window.isFocused() && !window.webContents.isCrashed()));
@@ -776,6 +778,7 @@ function installIpc(): void {
       const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow,
         ...(input.allowSupplements === true && { allowSupplements: true, supplements }),
+        workflowStep: input.workflowStep,
         designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
@@ -1032,7 +1035,8 @@ function installIpc(): void {
     const { json, fingerprint } = packageContent(file);
     const data = parseProjectPackage(json);
     previewedPackage = { file, fingerprint };
-    return { fingerprint, name: data.name, columns: data.columns.length, cards: data.cards.length, notes: data.notes.length, workflows: data.workflows.length };
+    return { fingerprint, name: data.name, columns: data.columns.length, cards: data.cards.length, notes: data.notes.length,
+      workflows: data.workflows.length, version: data.version, templates: data.templates.length, links: data.links.length };
   });
   bind('importProjectPackage', (input: { fingerprint: string; name: string; path: string }) => {
     if (!previewedPackage || input.fingerprint !== previewedPackage.fingerprint) throw new Error('Projektpaket erneut auswählen.');
@@ -1067,6 +1071,7 @@ function installIpc(): void {
   bind('removeRequirementClaim', (input: Parameters<StudioAPI['removeRequirementClaim']>[0]) => removeRequirementClaim(db, input));
   bind('resolveRequirementConflict', (input: Parameters<StudioAPI['resolveRequirementConflict']>[0]) => resolveRequirementConflict(db, input));
   bind('projectChangelog', (input: Parameters<StudioAPI['projectChangelog']>[0]) => projectChangelog(db, input.projectId, input.period, new Date(), input.scope ?? 'head'));
+  bind('setChangelogReversalIntent', (input: Parameters<StudioAPI['setChangelogReversalIntent']>[0]) => setChangelogReversalIntent(db, input));
   bind('listMilestones', (projectId: string) => listMilestones(db, projectId));
   bind('createMilestone', (input: Parameters<StudioAPI['createMilestone']>[0]) => createMilestone(db, input));
   bind('createMilestoneWithPreview', (input: Parameters<StudioAPI['createMilestoneWithPreview']>[0]) => createMilestoneWithPreview(db, input));
@@ -1380,9 +1385,11 @@ function installIpc(): void {
     if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
     return saved;
   });
-  bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemory(db, input));
-  bind('startSession', ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval }: Parameters<StudioAPI['startSession']>[0]) =>
-    runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, directCardStart: true }));
+  bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
+  bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval }: Parameters<StudioAPI['startSession']>[0]) => {
+    const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
+    return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, directCardStart: true });
+  });
   bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner?.resumeCodex(input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));

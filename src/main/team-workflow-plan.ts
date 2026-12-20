@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { checkedPlanRequest, checkedSharedPlan, libraryLimit, invalidPlan,
+import { teamPlanDetail as detail } from './team-workflow-detail';
+import { matchesSelectedStep } from './team-workflow-worker';
+import { checkedPlanRequest, libraryLimit, invalidPlan,
   type TeamPlanLibrary, type TeamPlanOperation, type TeamWorkflowPlanRequest, type PlanDetail, type PlanSummary,
   type PlanScope, type CardBinding } from '../shared/team-workflow-plan';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
@@ -9,9 +11,10 @@ import { insertManualRunDependency, runDependencyRows, validateCardRunDependency
 import { redactSensitiveText } from './sensitive-content';
 import type { StudioStore } from './store';
 import { applyTeamBoardChange } from './team-board-change';
-import { busyCards } from './team-coordination';
+import { busyCards, teamCoordinationBlocker } from './team-coordination';
+import { basisSessionBlocker } from './worktree-basis-receipts';
 import { currentMemberEvidence, teamRunGate } from './team-run-gate';
-import { initializeProgress, installTeamWorkflowProgress, latestStepRuns, recordStep, stepProgress } from './team-workflow-progress';
+import { initializeProgress, installTeamWorkflowProgress, latestStepRuns, provedHostStep, recordStep } from './team-workflow-progress';
 import { requireTeamProjectCapability } from './team-workspace';
 
 type Command = Exclude<TeamPlanOperation, { action: 'read' }>;
@@ -47,19 +50,6 @@ function authorize(store: StudioStore, credential: string, input: TeamWorkflowPl
     requireTeamProjectCapability(store.db, credential, input.projectId, 'accept_plan');
     requireTeamProjectCapability(store.db, credential, input.projectId, 'manage_task');
   } catch { denied(); }
-}
-
-function detail(db: Database.Database, scope: PlanScope, id: string): PlanDetail {
-  const row = db.prepare(`SELECT revision, plan_json, cards_json FROM team_workflow_plans
-    WHERE workspace_id = ? AND project_id = ? AND id = ?`).get(scope.workspaceId, scope.projectId, id) as {
-      revision: number; plan_json: string; cards_json: string | null;
-    } | undefined;
-  if (!row) return changed();
-  const plan = checkedSharedPlan(JSON.parse(row.plan_json));
-  const detail: PlanDetail = { id, revision: row.revision, plan, name: plan.name, size: plan.tasks.length, active: row.cards_json !== null,
-    cards: row.cards_json ? JSON.parse(row.cards_json) : [] };
-  detail.cards.forEach((card, index) => { card.progress = stepProgress(db, detail, index); });
-  return detail;
 }
 
 function checkCard(store: StudioStore, projectId: string, input: CardBinding) {
@@ -144,7 +134,9 @@ function changeStep(store: StudioStore, credential: string, scope: PlanScope, pl
     }
     if (command.action === 'confirm') {
       if (progress.state !== 'selected' || !safeColumn.get(projectId, from)) return changed();
-      if (task.steps[position.step - 1]?.role && !stepRunProved(store, projectId, position.cardId, hosted)) return locked();
+      if (progress.needsRun || progress.unchanged !== command.acceptedUnchanged) return locked();
+      const step = task.steps[position.step - 1];
+      if (step?.role && !stepRunProved(store, projectId, position.cardId, hosted, step, command.acceptedUnchanged)) return locked();
     } else {
       const step = task.steps[position.step];
       if (!step || (position.step === 0 ? progress.state !== 'waiting' : progress.state !== 'confirmed')
@@ -164,15 +156,17 @@ function changeStep(store: StudioStore, credential: string, scope: PlanScope, pl
   return plan.id;
 }
 
-function stepRunProved(store: StudioStore, projectId: string, cardId: string, hosted: boolean) {
+function stepRunProved(store: StudioStore, projectId: string, cardId: string, hosted: boolean,
+  step: PlanDetail['plan']['tasks'][number]['steps'][number], acceptingUnchanged?: true) {
   const previous = store.db.prepare('SELECT local_id,member_id FROM team_workflow_progress WHERE card_id=?')
     .get(cardId) as { local_id: string | null; member_id: string | null };
   const { local, member } = latestStepRuns(store.db, cardId);
-  if (member && member !== previous.member_id) return currentMemberEvidence(store, projectId, [{ id: member, cardId }], hosted);
-  return !!local && local !== previous.local_id && !!store.db.prepare(`SELECT 1 FROM sessions s JOIN session_finalizations f ON f.session_id=s.id
-    WHERE s.id=? AND s.card_id=? AND s.project_id=? AND s.state='exited' AND s.exit_code=0
-      AND f.process_exited_at IS NOT NULL AND f.process_exit_code=0 AND f.stop_requested_at IS NULL
-      AND f.git_capture_finished_at IS NOT NULL`).get(local, cardId, projectId);
+  if (member && member !== previous.member_id) return matchesSelectedStep(store.db, member, cardId)
+    && currentMemberEvidence(store, projectId, [{ id: member, cardId }], hosted,
+      acceptingUnchanged && step.role === 'coding' ? member : undefined);
+  return !step.instruction && !acceptingUnchanged && !!local && local !== previous.local_id &&
+    provedHostStep(store.db, cardId, local, step.role === 'coding') && !basisSessionBlocker(store, local) &&
+    !teamCoordinationBlocker(store, cardId, local);
 }
 
 function mutate(store: StudioStore, credential: string, scope: PlanScope, command: Command, hosted: boolean) {

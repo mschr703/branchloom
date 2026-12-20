@@ -274,6 +274,42 @@ it('checks a changed predecessor before both entering and confirming a manual su
   expect(start).toHaveBeenCalledTimes(1);
 });
 
+it.each([false, true])('revalidates a shared agent ancestor behind completed manual branches (edited=%s)', changed => {
+  const f = setup();
+  applyWorkflowPlan(f.store, f.input);
+  const start = vi.fn(({ cardId, agentId }: { cardId: string; agentId: string }) =>
+    reserveCardSession(f.store, { cardId, agentId }));
+  let engine = new WorkflowEngine(f.store, { start } as unknown as SessionRunner);
+  const run = (task: string) => engine.setState({ id: f.flow(task).id, state: 'running' });
+  expect(run('setup').pauseReason).toBe('approval');
+  expect(run('setup').state).toBe('running');
+  const session = start.mock.results[0]!.value;
+  f.store.appendOutput(session.id, DONE_MARKER);
+  engine.onSessionFinished(f.store.finishSession(session.id, 'exited', 0));
+  expect(run('setup').state).toBe('done');
+  for (const branch of ['A', 'B']) {
+    expect(run(branch).pauseReason).toBe('manual');
+    expect(run(branch).state).toBe('done');
+  }
+  const store = f.reopen();
+  engine = new WorkflowEngine(store, { start } as unknown as SessionRunner);
+  const cardId = f.flow('review').cardIds[0]!;
+  if (changed) {
+    const source = f.flow('setup').cardIds[0]!;
+    store.updateCard({ id: source, description: 'Edited after both branches finished' });
+    store.updateCard({ id: source, description: 'Sample' });
+    expect(() => reserveCardSession(store, { cardId, agentId: f.agent.id })).toThrow('Abschluss');
+    expect(run('review').startError?.message).toContain('Vorgängerkarte');
+    expect(store.card(cardId).columnId).toBe(f.todo.id);
+    expect(() => run('review')).toThrow('Abschluss');
+    expect(run('docs').pauseReason).toBe('manual');
+  } else {
+    expect(run('review').pauseReason).toBe('manual');
+    expect(run('review').state).toBe('done');
+  }
+  expect(start).toHaveBeenCalledOnce();
+});
+
 it('pauses a failed card move without a launch and requires a deliberate retry', () => {
   const f = setup();
   applyWorkflowPlan(f.store, f.input);

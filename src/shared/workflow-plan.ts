@@ -47,6 +47,8 @@ export interface WorkflowPlanStep {
   role: AgentRole | null;
   /** Local plans bind an actual preset. A shared role alone never grants local execution. */
   agentId?: string | null;
+  /** A portable template must be deliberately assigned a local profile or changed to manual. */
+  unassigned?: true;
   useWorktree?: boolean;
   requireApproval: boolean;
   instruction: string;
@@ -59,6 +61,8 @@ export interface SavedWorkflowPlan extends WorkflowPlan {
   projectId: string;
   revision: number;
   profileReviewRequired?: true;
+  /** Suggestions for the review screen only. Applying always needs fresh, explicit bindings. */
+  importedCards?: Array<{ taskId: string; cardId: string }>;
 }
 
 /** Rebinding is local to this exact step. A digest compares settings and grants no right to start. */
@@ -162,7 +166,7 @@ function list(value: unknown, limit: number, min = 1): unknown[] {
 }
 
 /** Build a clean copy. Local and team storage must additionally resolve columns and permissions. */
-export function validateWorkflowPlan(raw: unknown): WorkflowPlan {
+export function validateWorkflowPlan(raw: unknown, options?: { allowUnassigned: true }): WorkflowPlan {
   const plan = record(raw);
   const name = text(plan.name, PLAN_LIMITS.name);
   const tasks = list(plan.tasks, PLAN_LIMITS.tasks).map((value): WorkflowPlanTask => {
@@ -172,12 +176,14 @@ export function validateWorkflowPlan(raw: unknown): WorkflowPlan {
     const steps = list(task.steps, PLAN_LIMITS.steps).map((item): WorkflowPlanStep => {
       const step = record(item);
       if ((step.role !== null && !AGENT_ROLES.includes(step.role as AgentRole))
+        || (step.unassigned !== undefined && (!options?.allowUnassigned || step.unassigned !== true || step.agentId != null))
         || typeof step.requireApproval !== 'boolean'
         || (step.useWorktree !== undefined && typeof step.useWorktree !== 'boolean')
         || (step.useWorktree && !step.agentId)) throw new Error('Invalid workflow step.');
       return {
         columnId: identifier(step.columnId), role: step.role as AgentRole | null,
         ...(step.agentId == null ? {} : { agentId: identifier(step.agentId) }),
+        ...(step.unassigned === true ? { unassigned: true } : {}),
         ...(step.useWorktree === true ? { useWorktree: true } : {}),
         requireApproval: step.requireApproval, instruction: text(step.instruction, PLAN_LIMITS.instruction, true),
       };

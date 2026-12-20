@@ -1,5 +1,6 @@
 import type { StudioStore } from './store';
-import type { TeamPlan, TransferChoice } from '../shared/team-plan-transfer';
+import type { TeamPlan, TransferChoice, TransferPreview } from '../shared/team-plan-transfer';
+import { checkDependencyGraph, openWorkflowDependencies } from './workflow-plan-dependencies';
 import { chooseTeamPlan, type DraftSelection } from './team-plan-selection';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate } from '../shared/card-schedule';
@@ -12,6 +13,7 @@ type Part = 'project' | 'column' | 'card' | 'criterion' | 'idea' | 'section' | '
 export interface TeamPlanSnapshot {
   plan: TeamPlan;
   choices?: TransferChoice[];
+  workflow?: TransferPreview['workflow'];
   excluded: { notes: number; attachments: number; images: number; references: number; automation: number };
   blocked: boolean;
   /** One-based in snapshot order. A criterion points to its parent card. Never expose a match. */
@@ -33,6 +35,7 @@ function hasPendingWork({ db }: StudioStore, projectId: string): boolean {
   return Boolean(db.prepare(`SELECT 1 FROM sessions WHERE project_id = @projectId AND state NOT IN ('exited', 'failed', 'stopped')
     UNION ALL SELECT 1 FROM command_terminals WHERE project_id = @projectId AND state NOT IN ('exited', 'failed', 'stopped')
     UNION ALL SELECT 1 FROM workflows WHERE project_id = @projectId AND state NOT IN ('done', 'draft', 'cancelled')
+    UNION ALL SELECT 1 FROM workflow_rounds WHERE project_id = @projectId AND ended_at IS NULL
     UNION ALL SELECT 1 FROM workflow_progress p JOIN workflows w ON w.id = p.workflow_id
       WHERE w.project_id = @projectId AND w.state <> 'cancelled' AND p.state IN ('running','pending')
     UNION ALL SELECT 1 FROM project_queues WHERE project_id = @projectId
@@ -111,16 +114,7 @@ export function suspiciousTeamPlanText(text: string): boolean {
 function checkLinks(plan: TeamPlan, cards: Map<string, TeamPlan['cards'][number]>) {
   const nodes = new Map(plan.nodes.map(node => [node.id, node]));
   const pairs = new Set<string>(), linked = new Set<string>();
-  const prerequisites = new Map<string, Set<string>>(), dependents = new Map<string, string[]>();
-  function dependency({ childCardId: child, prerequisiteCardId: previous }: TeamPlan['dependencies'][number]) {
-    const required = prerequisites.get(child) ?? new Set<string>();
-    valid(cards.has(child) && cards.has(previous) && child !== previous && required.size < 8 && !required.has(previous));
-    prerequisites.set(child, required.add(previous));
-    const next = dependents.get(previous) ?? [];
-    next.push(child);
-    dependents.set(previous, next);
-  }
-  for (const dep of plan.dependencies) dependency(dep);
+  const dependencies = [...plan.dependencies];
   for (const edge of plan.edges) {
     const source = nodes.get(edge.sourceId), target = nodes.get(edge.targetId);
     const pair = edge.sourceId + '/' + edge.targetId;
@@ -136,17 +130,10 @@ function checkLinks(plan: TeamPlan, cards: Map<string, TeamPlan['cards'][number]
       const { childCardId, prerequisiteCardId } = edge.runDependency;
       valid(source.cardId === childCardId && target.cardId === prerequisiteCardId ||
         target.cardId === childCardId && source.cardId === prerequisiteCardId);
-      dependency(edge.runDependency);
+      dependencies.push(edge.runDependency);
     }
   }
-  // Iterative so even a long chain cannot exhaust the stack.
-  const available = [...cards.keys()].filter(id => !prerequisites.has(id));
-  for (const id of available) for (const child of dependents.get(id) ?? []) {
-    const remaining = prerequisites.get(child)!;
-    remaining.delete(id);
-    if (remaining.size === 0) available.push(child);
-  }
-  valid(available.length === cards.size);
+  checkDependencyGraph(cards, dependencies);
 }
 
 type PlanCard = TeamPlan['cards'][number];
@@ -358,6 +345,16 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
     valid([line.x1, line.y1, line.x2, line.y2].every(coordinate) && length >= 8 && length <= MAX_WHITEBOARD_FREE_LINE_LENGTH);
   });
 
+  // Include open workflow prerequisites without replacing an existing QA, split or board condition.
+  // Stable order also keeps the original v1 digest byte-identical if no new pair was introduced.
+  const order = openWorkflowDependencies(db, projectId, cardMap);
+  if (order.length) {
+    const key = (item: TeamPlan['dependencies'][number]) => item.childCardId + '/' + item.prerequisiteCardId;
+    const existing = new Set(dependencies.map(key));
+    for (const edge of edges) if (edge.runDependency) existing.add(key(edge.runDependency));
+    for (const pair of order) if (!existing.has(key(pair))) dependencies.push(pair);
+    dependencies.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+  }
   const full: TeamPlan = { version: 1, name, columns, cards, dependencies, ideas, sections, nodes, edges, lines };
   checkLinks(full, cardMap);
   const { plan, choices } = selection ? chooseTeamPlan(full, selection, unsafe, attachments, fixedSections)
@@ -365,7 +362,15 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
   if (selection) checkLinks(plan, cardMap);
   valid(Buffer.byteLength(JSON.stringify(plan)) + envelopeBytes <= maxBytes);
   const excluded = countExcluded(store, projectId);
-  if (!blockedAt) return { plan, excluded, blocked: false, ...(choices ? { choices } : {}) };
+  if (!blockedAt) {
+    // Only the local preview gets these labels. A template's name or instructions can be private.
+    const templates = db.prepare('SELECT count(*) FROM workflow_plans WHERE project_id=?').pluck().get(projectId) as number;
+    const label = (id: string) => cardMap.get(id)!.title + ' · #' + id.slice(0, 6);
+    const workflow = templates || order.length ? { templates, order: order.map(edge => ({
+      first: label(edge.prerequisiteCardId), next: label(edge.childCardId),
+    })) } : undefined;
+    return { plan, excluded, blocked: false, ...(choices ? { choices } : {}), ...(workflow && { workflow }) };
+  }
 
   // A blocked preview supports counting only. Discard all free text, including secondary matches.
   plan.name = '';

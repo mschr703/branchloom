@@ -1,9 +1,32 @@
-# Projektpaket: sichern und importieren
+# Projektpaket sichern und importieren
 
-Über **Projekt sichern** im linken Workspace-Bereich wird das aktive Projekt als neue `.json`-Datei gespeichert. Die App überschreibt keine vorhandene Datei. Der Export enthält Spalten samt gewählter Boardfarbe, Karten mit Beschreibungen, Prioritäten, Labels, Archivstatus und Abnahmekriterien, Memory-Notizen und die Struktur der Workflows. Er ist ein **Projektpaket**, keine vollständige Kopie der App-Datenbank.
+**Projekt sichern** schreibt das aktive Projekt in eine neue JSON-Datei. Die App überschreibt keine vorhandene Datei. Das Paket enthält Spalten und ihre Farben, Karten mit Beschreibungen, Prioritäten, Labels, Archivstatus und Abnahmekriterien, Memory-Notizen sowie die lokale Workflow-Planung.
 
-Die Datei ist **unverschlüsselt** und kann persönliche Karten, Kriterien und Notizen enthalten. Bewahre sie entsprechend auf. Sie enthält keine Agentenprofile oder Zugangsdaten, keine Sitzungsprotokolle, keinen Queue-Fortschritt, keine Browserdaten, keine Trello-Importhistorie, keine Git-Worktrees, keine Kartenanhänge oder Dateiverweise, keine QA-Berichte oder Review-Kommentare und keine Dateien aus dem Projektordner. Der absolute Projektpfad wird nicht gespeichert.
+Die Datei ist **unverschlüsselt**. Prüfe vor dem Weitergeben auch Freitext in Karten, Kriterien, Notizen und Schrittaufträgen. Inhalte, die du dort selbst eingetragen hast, können persönliche Daten oder Zugangsdaten enthalten.
 
-Unter **Projektaktionen** sind die Wege direkt getrennt: **Codeordner hinzufügen** öffnet das Formular für Namen und absoluten Pfad eines vorhandenen Ordners. Branchloom verknüpft ihn, ohne Dateien zu kopieren. **Branchloom-Paket (.json) importieren** öffnet direkt den Dateidialog für eine Datei aus **Projekt sichern**. Anschließend zeigt die App vor dem Import Namen und Anzahl von Spalten, Karten, Notizen und Workflows. Gib einen neuen Projektnamen und einen bereits vorhandenen absoluten Ordner an. Ein bereits registrierter Ordner wird abgelehnt. Der Import ändert weder den Ordnerinhalt noch ein vorhandenes Projekt. Neue Exporte nutzen Formatversion 2 mit Abnahmekriterien; alte Version-1-Pakete bleiben lesbar. Ältere App-Versionen weisen Version 2 zurück, damit Kriterientexte nicht still verloren gehen. Unbekannte Versionen, ungültige Referenzen und Dateien über 8 MiB werden abgelehnt.
+## Als neues Projekt übernehmen
 
-Der Import vergibt neue IDs. Abnahmekriterien bleiben in Reihenfolge erhalten, beginnen aber ohne Prüfverweise. Auch ältere Pakete ohne Kriterien oder Spaltenfarben lassen sich importieren. Eine gespeicherte Spaltenfarbe wird übernommen; unbekannte Farben werden abgelehnt. Alle Spalten starten ohne Agenten, Modell, Effort und Autostart. Alle importierten Workflows starten als Entwurf, mit Freigabe vor jedem Schritt. Die Warteschlange bleibt aus. Vor einem Agentenlauf musst du die Agentenzuordnung und Route neu prüfen. Archivierte Karten bleiben archiviert. Die App startet beim Import keinen Agenten.
+1. Wähle unter **Projektaktionen** den Eintrag **Branchloom-Paket (.json) importieren** und die gespeicherte Datei. Die Vorschau zeigt die Anzahl der Spalten, Karten, Notizen und Workflows. Bei Version 3 stehen dort auch die Vorlagen und Kartenverbindungen.
+2. Gib einen neuen Namen und einen bereits vorhandenen Codeordner an. Die App weist Ordner zurück, die bereits registriert sind. Der Import verändert weder den Ordnerinhalt noch ein bestehendes Projekt.
+3. Prüfe unter **Workflows** die Reihenfolge der Karten und die Schrittaufträge. Ergänze fehlende Spalten, wähle für Agentenschritte ein lokales Profil oder stelle sie bewusst auf manuell um. Prüfe auch die gewünschte Arbeitskopie und speichere die Vorlage.
+4. Prüfe die vorgeschlagenen Karten. Für bereits verbundene Karten bestätigst du zusätzlich die Übernahme der bestehenden Reihenfolge. Die Übernahme erstellt Entwürfe. Du entscheidest separat, wann du startest.
+
+## Welche Verbindungen bleiben erhalten?
+
+Version 3 speichert Vorlagen mit ihren Spalten, Rollen, Aufträgen, Verzweigungen und gemeinsamen Folgeschritten. Auch eine bereits übernommene Route bleibt als bearbeitbare Vorlage erhalten, wenn ihre ursprüngliche Vorlage inzwischen geändert oder gelöscht wurde. Aufgelöste Abläufe werden ausgelassen. Einzelne Workflows ohne Mehrkartenplan erscheinen als manuelle Entwürfe mit Freigabe vor jedem Schritt.
+
+Offene Vorgängerbedingungen sowie direkte Kartenverbindungen werden im neuen Projekt als normale Kartenverbindungen angelegt. Das gilt auch für Startbedingungen aus einer Kartenteilung oder vom Whiteboard. Die Teilungshistorie und die Zeichnung bleiben im ursprünglichen Projekt. Für die abhängigen Karten brauchst du einen neuen Nachweis. Alte Freigaben, laufende Aufträge und Ergebnisse werden nicht übertragen.
+
+Alle importierten Objekte erhalten neue IDs. Archivierte Karten bleiben archiviert. Abnahmekriterien behalten ihre Reihenfolge und beginnen ohne Prüfverweise. Spalten erhalten keine Agenten- oder Modellzuordnung. Autostart und Warteschlange bleiben aus.
+
+## Vom lokalen Projekt ins Team
+
+Mit **In Cloud-Projekt umwandeln** überträgst du die noch benötigten Vorgänger als Startbedingungen zwischen Karten. Die Vorschau zeigt dir die Reihenfolge. Im Team braucht die Folgekarte einen neuen Nachweis. Schrittaufträge, Rollen, Vorlagen und frühere Freigaben bleiben auf deinem Gerät. Beende eine laufende Arbeitsrunde, bevor du das Projekt überträgst.
+
+Wurde die Übernahme bereits bestätigt, sendet das erneute Öffnen keine Änderungen nach. Prüfe bei abweichender Reihenfolge die Verbindungen im Team vor dem ersten Start.
+
+## Grenzen
+
+- Version 1 und 2 sind weiterhin lesbar. Beide enthalten keine Workflow-Vorlagen oder Kartenverbindungen. Prüfe die Reihenfolge und stelle fehlende Verbindungen vor dem Start wieder her. Version 1 enthält auch keine Abnahmekriterien.
+- Ältere App-Versionen können Version 3 nicht lesen. Unbekannte Versionen, fehlende Kartenverweise, zyklische Abhängigkeiten, mehr als acht Vorgänger pro Karte und Dateien über 8 MiB werden abgewiesen.
+- Für eine vollständige Sicherung brauchst du zusätzlich den Branchloom-Datenordner und deine Projektdateien. Das Paket enthält keine gespeicherten Zugangsdaten, lokalen Profile, Geräteeinstellungen, Sitzungsprotokolle, Browserdaten, Trello-Importhistorie, Git-Worktrees, Anhänge, QA-Berichte oder Review-Kommentare. Der absolute Projektpfad und die Dateien im Codeordner werden nicht übernommen.

@@ -32,7 +32,7 @@ function source(value: unknown): ProjectMemoryHit {
   const hit = value as Record<string, unknown>;
   if (hit.kind !== 'task' && hit.kind !== 'conversation' && hit.kind !== 'commit' && hit.kind !== 'code') throw new Error('Invalid project chat source kind');
   return { kind: hit.kind, sourceId: string(hit.sourceId, 500, 'source ID'), title: string(hit.title, 500, 'source title'),
-    snippet: '', updatedAt: string(hit.updatedAt, 60, 'source date'),
+    snippet: '', ...(hit.archived === true && { archived: true as const }), updatedAt: string(hit.updatedAt, 60, 'source date'),
     gitRef: optionalString(hit.gitRef, 160, 'source Git reference'), path: null,
     cardId: optionalString(hit.cardId, 160, 'source card ID'), sessionId: optionalString(hit.sessionId, 160, 'source session ID') };
 }

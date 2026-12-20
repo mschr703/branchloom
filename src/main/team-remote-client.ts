@@ -6,6 +6,7 @@ import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderRe
   TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID } from '../shared/team-run-order';
 import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
 import { checkedFollowStatus, type FollowRequest } from '../shared/team-follow-start';
+import { checkedStepRef, STEP_CHANGED, type StepRef } from '../shared/team-worker-step';
 import { checkedTeamRunGate, type TeamRunGate } from '../shared/team-run-gate';
 import { checkSupplementAction, checkedSupplementLink, supplementScope, type SupplementAction,
   type SupplementLink, type SupplementWorker } from '../shared/team-run-supplement';
@@ -71,6 +72,8 @@ import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-ca
 import { checkedTeamCardBefore, newPrerequisite, type TeamCardBefore } from '../shared/team-run-order';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { checkedBoardChange, checkedBoardReceipt, type TeamBoardChange, type TeamBoardReceipt } from '../shared/team-board-change';
+import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
+  type ReviewTaskCommand } from '../shared/manager-review-task';
 import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
   checkedArchiveChange, checkedArchivePage, checkedArchiveQuery,
   checkedArchiveReceipt, checkedArchiveReview, type ArchiveQuery, type TeamArchiveChange, type TeamArchivePage,
@@ -145,6 +148,11 @@ function checkedPlanningSource(value: unknown, requestId: string, cardId: string
 }
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
+function checkedStepDigest(value: unknown): { stepDigest?: string } {
+  if (value === undefined) return {};
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw Error(STEP_CHANGED);
+  return { stepDigest: value };
+}
 function sessionFingerprint(connection: TeamConnectionSecret) {
   return createHash('sha256').update(JSON.stringify([
     connection.workspaceId, connection.memberId, connection.coordinatorUrl, connection.credential,
@@ -194,11 +202,13 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'>
   pendingArchiveRequests?: boolean;
   supportsWorkflowPlans?: boolean;
   supportsRunSupplements?: boolean;
+  supportsReviewTasks?: boolean;
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
     archiveStamp?: string;
     labels?: string[];
-    coordination?: TeamCoordinationLink; runGate?: TeamRunGate;
+    coordination?: TeamCoordinationLink; runGate?: TeamRunGate; workflowStep?: StepRef;
     supplement?: SupplementLink;
+    reviewSource?: ReviewSource;
     plannedDueDate: string | null; completedAt: string | null;
     memberRun: { runId: string; actorId: string; actorName: string;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
@@ -635,8 +645,10 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     return { id: card.id, columnId: card.columnId, title: card.title,
       ...(archive && validArchiveStamp(card.archiveStamp) ? { archiveStamp: card.archiveStamp } : {}),
       ...(labels ? { labels } : {}),
+      ...(card.workflowStep !== undefined ? { workflowStep: checkedStepRef(card.workflowStep) } : {}),
       ...(card.runGate !== undefined ? { runGate: checkedTeamRunGate(card.runGate, card.id) } : {}),
       ...(card.supplement !== undefined ? { supplement: checkedSupplementLink(card.supplement) } : {}),
+      ...(item.supportsReviewTasks === true && card.reviewSource !== undefined ? { reviewSource: checkedReviewSource(card.reviewSource) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
         ...(link.reportSharedAt ? { reportSharedAt: String(link.reportSharedAt) } : {}),
         ...(link.askedHere === undefined ? {} : { askedHere: Number(link.askedHere) }) } } : {}),
@@ -670,6 +682,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     ...(item.supportsWorkflowPlans === true ? { supportsWorkflowPlans: true } : {}),
     ...(item.supportsRunSupplements === true ? { supportsRunSupplements: true } : {}),
+    ...(item.supportsReviewTasks === true ? { supportsReviewTasks: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
@@ -1561,6 +1574,21 @@ export class TeamRemoteClient {
     return { cardId: value.cardId, repeated: value.repeated };
   }
 
+  async managerReviewTask(input: ReviewTaskCommand, current?: () => boolean,
+    expected?: { memberId: string; fingerprint: string }) {
+    const command = checkedReviewCommand(input);
+    const { workspaceId, projectId, expectedMemberId } = command;
+    const session = await this.checkoutSession(workspaceId, expected);
+    if (session.memberId !== expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    const response = await this.authenticated(workspaceId, '/v1/projects/' + projectId + '/manager/review-task',
+      { ...command }, 2048, expectedMemberId, 15_000, session, false, current);
+    await this.checkoutSession(workspaceId, session);
+    const receipt = checkedReviewReceipt(response, command);
+    if (command.action === 'create' && receipt?.digest !== createHash('sha256').update(JSON.stringify(command)).digest('hex'))
+      throw Error(TEAM_ORDER_INVALID);
+    return receipt;
+  }
+
   async insertCardBefore(input: TeamCardBefore): Promise<TeamRunOrderResult> {
     const command = checkedTeamCardBefore(input);
     if (suspiciousTeamPlanText(command.title)) throw Error(TEAM_ORDER_INVALID);
@@ -1798,18 +1826,19 @@ export class TeamRemoteClient {
   }
 
   async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string; expectedMemberId?: string;
-    expectedRevision: number; mutationId: string; coordinationVersion?: number }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef }> {
+    expectedRevision: number; mutationId: string; coordinationVersion?: number; stepDigest?: string }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string }> {
     if (![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => UUID.test(value)) ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid member run request.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`,
       { deviceId: input.deviceId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
-        coordinationVersion: input.coordinationVersion }, MAX_RESPONSE, input.expectedMemberId));
+        coordinationVersion: input.coordinationVersion, stepDigest: input.stepDigest }, MAX_RESPONSE, input.expectedMemberId));
     if (!value || typeof value.repeated !== 'boolean') throw new Error('Coordinator returned an invalid member run reservation.');
     const binding = record(value.coordination);
     if (value.coordination !== undefined && (!binding || typeof binding.id !== 'string' || !UUID.test(binding.id)
       || !Number.isSafeInteger(binding.revision) || Number(binding.revision) < 1)) throw new Error('Ungültige Team-Absprache.');
     return { run: checkedMemberRun(value.run, input.projectId, true), repeated: value.repeated,
+      ...checkedStepDigest(value.stepDigest),
       ...(binding ? { coordination: { id: String(binding.id), revision: Number(binding.revision) } } : {}) };
   }
 
@@ -1914,14 +1943,14 @@ export class TeamRemoteClient {
 
   async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string; coordination?: TeamCoordinationRef;
     supplementDigest?: string }):
-    Promise<{ run: TeamMemberRun; claimed: boolean; handoff?: TeamRunHandoff }> {
+    Promise<{ run: TeamMemberRun; claimed: boolean; stepDigest?: string; handoff?: TeamRunHandoff }> {
     if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run claim.');
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId,
         coordination: input.coordination, supplementDigest: input.supplementDigest }));
     if (!value || typeof value.claimed !== 'boolean') throw new Error('Coordinator returned an invalid member run claim.');
     const run = checkedMemberRun(value.run, input.projectId, true);
-    return { run, claimed: value.claimed, ...(value.handoff === undefined ? {}
+    return { run, claimed: value.claimed, ...checkedStepDigest(value.stepDigest), ...(value.handoff === undefined ? {}
       : { handoff: checkedRunHandoff(value.handoff, run.cardId, input.coordination) }) };
   }
 
@@ -2914,13 +2943,14 @@ export class TeamRemoteClient {
 
   private async authenticated(workspaceId: string, path: string, body?: Record<string, unknown>,
     maxResponse = MAX_RESPONSE, expectedMemberId?: string, timeoutMs = 15_000,
-    expectedSession?: { memberId: string; fingerprint: string }, includeAreas = false): Promise<unknown> {
+    expectedSession?: { memberId: string; fingerprint: string }, includeAreas = false, current?: () => boolean): Promise<unknown> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     if (expectedSession && expectedSession.fingerprint !== sessionFingerprint(connection))
       throw new TeamRemoteAccessDeniedError(403);
     if (expectedMemberId && connection.memberId !== expectedMemberId)
       throw new Error('Team account changed before the request was sent.');
+    if (current && !current()) throw new TeamRemoteAccessDeniedError(403);
     let response: Response;
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}${path}`, {
@@ -2949,7 +2979,8 @@ export class TeamRemoteClient {
       if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');
       if (response.status === 413) throw Error(SNAPSHOT_TOO_LARGE);
     }
-    if (!response.ok && (path.includes('/workflow-plans') || path.endsWith('/manager/predecessor'))) {
+    if (!response.ok && (path.includes('/workflow-plans') || path.endsWith('/manager/predecessor') ||
+      path.endsWith('/manager/review-task'))) {
       if (response.status === 409) throw Error(TEAM_ORDER_CHANGED);
       if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
       if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
@@ -3021,6 +3052,7 @@ export class TeamRemoteClient {
     }
     if (response.status === 409 && /\/member-runs(?:\/[^/]+\/claim)?$/.test(path)) {
       const detail = record(await limitedJson(response, 2_048));
+      if (detail?.error === STEP_CHANGED) throw Error(STEP_CHANGED);
       if (detail?.error === 'Team coordination needs review.')
         throw new Error('Bitte die Absprache im Team-Memory prüfen und Branchloom bei Bedarf aktualisieren.');
     }

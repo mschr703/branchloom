@@ -19,6 +19,7 @@ import { busyCards, coordinationForCard } from './team-coordination';
 import type { TeamCoordinationRef } from '../shared/team-coordination';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
+import { checkWorkerStep, installWorkerSteps, prepareWorkerStep } from './team-workflow-worker';
 import { installTeamMemberReviewRoute } from './team-member-review-route';
 import type { TeamMemberReviewMove } from '../shared/team-member-review-route';
 import { captureRunHandoff } from './team-run-handoff';
@@ -394,6 +395,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec('ALTER TABLE team_member_invites ADD COLUMN accepted_name_hash TEXT');
   const memberColumns = db.pragma('table_info(team_members)') as Array<{ name: string }>;
   installTeamMemberReviewRoute(db);
+  installWorkerSteps(db);
   const planningColumns = db.pragma('table_info(team_card_planning_requests)') as Array<{ name: string }>;
   if (!planningColumns.some((column) => column.name === 'source_message_id'))
     db.exec('ALTER TABLE team_card_planning_requests ADD COLUMN source_message_id TEXT');
@@ -629,9 +631,9 @@ export function changeTeamAgentBase(store: StudioStore, credential: string, proj
 
 /** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
 export function reserveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number },
+  cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number; stepDigest?: string },
   now = new Date(), hosted = false):
-  { run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef } {
+  { run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!input || ![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid team member run request.');
@@ -658,7 +660,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
         throw new Error('Team coordination changed. Reload before retrying.');
       assertSafeMemberPrompt(previous.card_title, previous.card_brief, previous.card_plan_context);
       return { run: previous.state === 'reserved' ? withMemberDesign(store, memberRun(previous)) : memberRun(previous),
-        repeated: true, ...(previous.state === 'reserved' ? binding() : {}) };
+        repeated: true, ...(previous.state === 'reserved' ? { ...binding(), ...checkWorkerStep(store.db, previous, 'repeat', input.stepDigest) } : {}) };
     }
     assertProjectCanStart(store, input.projectId);
     const card = store.card(input.cardId);
@@ -681,6 +683,8 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     if (!base.commit) throw new Error(hosted ? 'Team agent base is unavailable.' : 'Host project has no readable Git HEAD.');
     const id = randomUUID();
     const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
+    const commitStep = prepareWorkerStep(store.db, { id, workspace_id: actor.workspaceId, project_id: input.projectId,
+      actor_id: actor.id, card_id: input.cardId, card_revision: revision.revision }, input.stepDigest);
     store.db.prepare(`INSERT INTO team_member_runs (id, workspace_id, project_id, card_id, actor_id, device_id,
       mutation_id, card_revision, base_commit, base_revision, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
@@ -688,9 +692,11 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
-    const run = memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow);
+    const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow;
+    const run = memberRun(row);
+    const step = commitStep();
     reserveMemberReview(store, run, confirmedBinding.coordination);
-    return { run: withMemberDesign(store, run, true), repeated: false, ...confirmedBinding };
+    return { run: withMemberDesign(store, run, true), repeated: false, ...confirmedBinding, ...step };
   }).immediate();
 }
 
@@ -711,11 +717,12 @@ function ownedMemberRun(db: Database.Database, input: { credential: string; proj
 
 /** Claim before local process launch. A lost claim response is uncertain and is never replayed as a new launch. */
 export function claimTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  runId: string; deviceId: string; coordination?: TeamCoordinationRef; supplementDigest?: string }, hosted = false): { run: TeamMemberRun; claimed: boolean; handoff?: import('../shared/team-run-handoff').TeamRunHandoff } {
+  runId: string; deviceId: string; coordination?: TeamCoordinationRef; supplementDigest?: string }, hosted = false): { run: TeamMemberRun; claimed: boolean; stepDigest?: string; handoff?: import('../shared/team-run-handoff').TeamRunHandoff } {
   return store.db.transaction(() => {
     expireMemberReservations(store.db, new Date().toISOString());
     const row = ownedMemberRun(store.db, input);
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false };
+    const step = checkWorkerStep(store.db, row, 'claim');
     checkTeamRepair(store, row.id, new Date());
     checkTeamFollowStart(store, row.id, new Date());
     const gate = teamRunGate(store, input.projectId, row.card_id, hosted);
@@ -750,7 +757,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     }
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
     return { run: withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)),
-      claimed: true, ...captureRunHandoff(store, row.id, gate, group) };
+      claimed: true, ...step, ...captureRunHandoff(store, row.id, gate, group) };
   }).immediate();
 }
 
@@ -826,6 +833,19 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     if (row.state === 'running' && result.state === 'succeeded') settleMemberReview(store, result, moveTeamCardPosition);
     return result;
   }).immediate();
+}
+
+/** Only invoked in the first accepted review transaction. Never replay a terminal report or create
+ * a new approval for a run that did not have an owner-approved review route at reservation. */
+export function settleReviewedSupplement(store: StudioStore, projectId: string, runId: string, reviewedAt: string) {
+  const row = store.db.prepare(`SELECT r.* FROM team_member_runs r
+    JOIN team_run_supplements s ON s.run_id=r.id AND s.accepted=1 AND s.reviewed_at=?
+      AND s.released_at IS NOT NULL AND s.fetched_at IS NOT NULL AND s.answered_at IS NOT NULL
+      AND s.outcome='considered' AND s.closed_at IS NULL
+    JOIN team_member_review_candidates p ON p.run_id=r.id AND p.moved_at IS NULL AND p.reported=0
+    WHERE r.project_id=? AND r.id=? AND r.state='succeeded' AND r.updated_at<=s.reviewed_at`)
+    .get(reviewedAt, projectId, runId) as TeamMemberRunRow | undefined;
+  if (row) settleMemberReview(store, memberRun(row), moveTeamCardPosition, reviewedAt);
 }
 
 /** A durable request, not proof that another device has stopped its process. */

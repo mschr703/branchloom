@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, LockKeyhole, Square } from 'lucide-react';
-import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import { deviceManagerErrors as codes } from '../../shared/device-manager';
 import type { DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerScope, DeviceManagerSettings } from '../../shared/device-manager';
 import { memberRunFreshness } from '../../shared/member-run-freshness';
@@ -27,6 +27,8 @@ import './device-team-manager.css';
 
 interface Props extends DeviceManagerScope {
   board: CollaborativeTeamBoard;
+  members?: TeamProjectMember[];
+  onPrivateAnswers?: (held: boolean) => void;
   profileOnly?: boolean;
   profileAssignment?: { id: string; revision: number };
   initialQuestion?: string;
@@ -124,7 +126,7 @@ export function DeviceTeamManager(props: Props) {
     props.profileAssignment?.id, props.profileAssignment?.revision])} {...props} />;
 }
 
-function Manager({ workspaceId, projectId, memberId, board, profileOnly, profileAssignment, initialQuestion, topicCardId,
+function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAnswers, profileOnly, profileAssignment, initialQuestion, topicCardId,
   onPrepareReply, onOpenCard, onOpenRun, onEditing, offline = false }: Props) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
@@ -408,6 +410,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
           {onOpenRun && report && !offline && !editing && !planning && !busy && !projection && !answer && !selectedTopic &&
             board.queueState !== 'running' && typeof window.studio.deviceManagerFollowup === 'function' &&
             <ManagerFollowups key={settings.revision} settings={settings} board={board} onOpenRun={onOpenRun} onBusy={setFollowing}
+              members={members} onOpenCard={onOpenCard} onPrivateAnswers={onPrivateAnswers}
               onBudget={attempts => setSettings(current => current && current.attempts !== attempts ? { ...current, attempts } : current)} />}
           {report && !blocked && !projection && !answer && !initialQuestion && !guided && question === defaultQuestion &&
             <ManagerMoments key={settings.deputy?.id ?? memberId} scope={scope} settings={settings} report={report}

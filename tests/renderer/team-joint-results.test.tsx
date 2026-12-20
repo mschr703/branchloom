@@ -718,7 +718,10 @@ it('counts each reported agreement once and opens the newest reported pair, rech
   expect(find('.joint-shared-report')).toBeNull();
   expect(text()).not.toContain('Vom Owner gemeldet');
   expect(text()).toContain('Feldzuordnung');
-  expect(find('.joint-rows span[title]')?.textContent).toBe('#' + group.cardIds[0]!.slice(0, 6));
+  // Both source IDs share seven leading characters. The two visible numbers must still identify different cards.
+  const rows = [...document.querySelectorAll('.joint-rows li')];
+  expect(rows.map(row => row.querySelector('span[title]')?.textContent)).toEqual(['#00000006', '#00000007']);
+  expect(rows.map(row => row.querySelector('span[title]')?.getAttribute('title'))).toEqual(group.cardIds);
 });
 
 const adopted = {

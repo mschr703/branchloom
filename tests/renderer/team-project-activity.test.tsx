@@ -372,6 +372,54 @@ function counts(count: number) {
   expect(document.querySelectorAll('.tpa-tick')).toHaveLength(count);
 }
 
+const mobileFailure = { revision: 1, sharedAt: at(0), summary: {
+  route: { checkedAt: at(-3), desktop: { passed: 2, failed: 0, open: 0 }, mobile: { passed: 1, failed: 1, open: 0 } },
+  manual: { checkedAt: at(-10), counts: { passed: 1, failed: 0, open: 1 } },
+} };
+
+it.each([['de', 'Abweichung · Mobil'], ['en', 'Mismatch · Mobile'], ['fr', 'Écart · Mobile'],
+  ['zh-CN', '有差异 · 移动端'], ['ru', 'Расхождение · Телефон']] as const)(
+  'keeps a failed mobile check searchable beside a passed JSON test until withdrawal (%s)', async (language, failure) => {
+    const api = studio();
+    api.teamManagerCoordination.mockResolvedValue({ ...overview, groups: [group] });
+    api.teamJointOverview.mockResolvedValue({ ...ownerReport, checkStatus: mobileFailure });
+    const view = await mount(api, { board: linked, canStartAgent: false }, language);
+    await chooseStatus('failed');
+    await searchActivity(failure);
+    counts(1);
+    await click(find('.tpa-event-summary'));
+    expect(find('.joint-check-summary dd[data-failed="true"] span')?.textContent).toContain('1');
+    expect(find('.joint-check-summary code')?.title).toBe(ownerReport.report!.commit);
+    expect(find('.joint-check-summary button')).toBeNull();
+    expect(text()).toContain('JSON');
+    await click(find('.tpa-cards button:nth-child(2)'));
+    expect(view.onOpenCard).toHaveBeenCalledExactlyOnceWith('items');
+    api.teamJointOverview.mockResolvedValue({ ...ownerReport, checkStatus: { revision: 2, summary: null, sharedAt: null } });
+    await tick(30_000);
+    counts(0);
+    expect(text()).not.toContain(failure);
+    expect(find('.joint-check-summary')).toBeNull();
+    await searchActivity('');
+    await chooseStatus('checks');
+    counts(1);
+    expect(text()).toContain('JSON');
+    expect(api.localTeamUsage).not.toHaveBeenCalled();
+  });
+
+it('never promotes malformed or future counts to a shared check and keeps each selection distinct', () => {
+  const data = { ...overview, groups: [group] };
+  const target = reportTargets(data, linked)[0]!;
+  const previous = sharedGitReport(ownerReport, data, memberId, target)!;
+  for (const status of [{ ...mobileFailure, sharedAt: at(1) }, { ...mobileFailure, sharedAt: at(-2) },
+    { ...mobileFailure, summary: { ...mobileFailure.summary, observation: 'Private text' } }]) {
+    const item = sharedGitReport({ ...ownerReport, checkStatus: status }, data, memberId, target)!;
+    expect(item.checks).toBeUndefined();
+    expect(item.tone).toBe('git');
+    expect(JSON.stringify(item)).not.toContain('Private text');
+  }
+  expect(sharedGitReport({ ...ownerReport, fingerprint: 'c'.repeat(64) }, data, memberId, target)?.id).not.toBe(previous.id);
+});
+
 it('filters the timeline and rows together by visible title, person, full run ID, source, card number, hash and status', async () => {
   const api = { ...studio(), reviewBaseHistory: vi.fn().mockResolvedValue(basePage) };
   const id = 'just-one-long-run-id';

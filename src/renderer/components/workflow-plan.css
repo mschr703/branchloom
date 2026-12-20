@@ -42,6 +42,9 @@
 .wf-plan-step { border-top: 1px solid var(--border); padding-top: 12px; }
 .wf-plan-inspector ol { margin: 0; padding-left: 20px; }
 .wf-plan-inspector li { margin-bottom: 8px; }
+.wf-plan-route-summary { overflow-wrap: anywhere; }
+.wf-plan-route-summary > svg, .team-step-start strong > svg { display: inline-block; vertical-align: middle; }
+.wf-plan-inspector li .wf-plan-instruction { font-weight: 400; color: var(--text); }
 .wf-plan-inspector li[aria-current="step"] { font-weight: 600; color: var(--accent); }
 .wf-plan-inspector p { white-space: pre-wrap; }
 :is(.wf-plan-library, .wf-plan-editor, .wf-plan-view) label {

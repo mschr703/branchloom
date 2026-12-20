@@ -11,7 +11,8 @@ import { resolveTeamAgentBase } from './team-agent-base';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { coordinationForCard } from './team-coordination';
 import { teamMemberHasProjectCapability } from './team-workspace';
-import { workflowPrerequisites } from './team-workflow-progress';
+import { unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
+import { confirmedManualMoves } from './team-workflow-moves';
 
 export { TEAM_RUN_BLOCKED };
 
@@ -39,7 +40,7 @@ type MemberReceipt = {
   base_commit: string; base_revision: number; card_plan_context: string;
   attributed: number; current_role: number; current_revision: number; stopped: number; confirmed: number;
   latest_session_id: string | null; group_id: string | null; group_revision: number | null;
-  bound: number; proof_json: string | null;
+  bound: number; proof_json: string | null; path_count: number;
 };
 
 function latestMembers(store: StudioStore, projectId: string, cardIds: string[]) {
@@ -51,6 +52,7 @@ function latestMembers(store: StudioStore, projectId: string, cardIds: string[])
         AND c.title = r.card_title AND c.description = r.card_brief AS current_revision,
       r.stop_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id = r.id) AS stopped,
       b.run_id IS NOT NULL AS bound, b.proof_json,
+      json_array_length(r.changed_paths_json) AS path_count,
       EXISTS (SELECT 1 FROM team_member_run_events started JOIN team_member_run_events ended
           ON ended.run_id = started.run_id AND ended.sequence > started.sequence
         WHERE started.run_id = r.id AND started.kind = 'running' AND ended.kind = 'succeeded'
@@ -95,7 +97,8 @@ type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
 
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
-  base: () => ReturnType<typeof resolveTeamAgentBase>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string): Evidence | null {
+  base: () => ReturnType<typeof resolveTeamAgentBase>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
+  plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
   const card = store.card(id);
@@ -115,23 +118,28 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
   if (needsSupplementReview(store.db, run.id)) return block('supplement');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
-  if (!run.current_revision || run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
+  if (run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
+  if (!run.current_revision && !(plan?.confirmation && confirmedManualMoves(store.db, plan.planId, id, plan.confirmation, run.id)))
+    return block('changed');
   if (!currentRunBase(store.db, projectId, base(), run)) return block('base');
   const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
   if (stale.has(run.id)) return block('changed');
+  if (!run.path_count && confirmingUnchanged !== run.id && !unchangedStepAllowed(store.db, id, run.id, plan))
+    return block('unverified');
   return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
 }
 
 /** Require the exact current producer receipts before making a reviewed stand the next starting point. */
 export function currentMemberEvidence(store: StudioStore, projectId: string,
-  runs: readonly { id: string; cardId: string }[], hosted: boolean): boolean {
+  runs: readonly { id: string; cardId: string }[], hosted: boolean, confirmingUnchanged?: string): boolean {
   if (!runs.length || new Set(runs.map(r => r.cardId)).size !== runs.length) return false;
   const latest = latestMembers(store, projectId, runs.map(r => r.cardId));
   const stale = supersededInputs(store.db, runs.map(r => r.id));
   const base = resolveTeamAgentBase(store, projectId, hosted);
   return runs.every(r => {
-    const proof = producerEvidence(store, projectId, r.cardId, () => base, latest.get(r.cardId), stale);
+    const proof = producerEvidence(store, projectId, r.cardId, () => base, latest.get(r.cardId), stale,
+      undefined, undefined, confirmingUnchanged);
     return proof?.runId === r.id && proof.status === 'member';
   });
 }
@@ -185,9 +193,12 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
       if (gate.dependencies.some(value => value.prerequisiteCardId === id)) continue;
-      if (!producers.has(id)) producers.set(id, producerEvidence(store, projectId, id, base, receipts.get(id), stale));
-      let evidence = producers.get(id);
-      if (protectedPairs.get(child + '/' + id)?.manual && source === 'manual' && evidence?.detail === TEAM_RUN_WAITING.missing)
+      // Never use a plan-specific human sign-off to release an unrelated dependency on the same card.
+      const plan = protectedPairs.get(child + '/' + id);
+      const key = plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id;
+      if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, base, receipts.get(id), stale, undefined, plan));
+      let evidence = producers.get(key);
+      if (plan?.manual && source === 'manual' && evidence?.detail === TEAM_RUN_WAITING.missing)
         evidence = { status: 'workflow', detail: TEAM_RUN_READY.workflow, runId: null };
       if (!evidence) {
         // QA clearance belongs to a specific child. Never share one child's approval with its siblings.

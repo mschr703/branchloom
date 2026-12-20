@@ -9,6 +9,10 @@ import type { AgentPreset } from '../shared/types';
 import type { TeamMemberRunEvent } from './team-workspace';
 import type { CollaborativeTeamBoard, TeamProjectMember } from './team-remote-client';
 import { completionFocus } from './team-manager-specialists';
+import { validManagerId } from '../shared/team-manager-check-validation';
+import { checkedReviewCommand, checkedReviewFields, checkedReviewSource, reviewRecipient, reviewTaskNotSent, type ManagerReviewTaskRequest,
+  type ReviewTaskCommand, type ReviewTaskCreate, type ReviewTaskPreview, type ReviewTaskReceipt } from '../shared/manager-review-task';
+import { safeTaskText } from './team-review-task';
 
 const duration = followupMinutes * 60_000;
 const topics = { keyboard: 'Tastatur und Fokus', legibility: 'Lesbarkeit und Kontrast',
@@ -26,6 +30,7 @@ type Candidate = { source: FollowupSource; seal: string; profile: Profile };
 type Advice = Pick<FollowupOpinion, 'tokens' | 'question' | 'observation'>;
 type Host = {
   facts: (scope: FollowupScope) => Promise<FollowupFacts>;
+  submit: (command: ReviewTaskCommand, current: () => boolean, connection: string) => Promise<ReviewTaskReceipt | null>;
   invoke: (facts: FollowupFacts, signal: AbortController, agent: AgentPreset, task: TeamSpecialistTask,
     runId: string, automatic: boolean, stillCurrent: () => Promise<boolean>) => Promise<Advice>;
 };
@@ -36,6 +41,8 @@ type Session = {
   scope: FollowupScope; control: AbortController; visible: () => boolean; busy: boolean;
   identity?: string; approval?: string; until: number; window?: Window;
   pending: Map<string, string>; opinions: Array<{ opinion: FollowupOpinion; seal: string }>;
+  task?: { approval: string; until: number; command: ReviewTaskCreate };
+  issued?: { mutationId: string; runId: string; digest: string };
 };
 
 export const followupRunKey = (team: string, runId: string) => digest([team, runId]);
@@ -143,6 +150,75 @@ export class ManagerFollowups {
     return { facts, observed, candidates: sourceCandidates(facts) };
   }
 
+  /** Prepared fields stay in this visible session. Confirmation consumes a one-use approval, never new text. */
+  async reviewTask(input: ManagerReviewTaskRequest): Promise<ReviewTaskPreview | ReviewTaskReceipt | null> {
+    const { workspaceId, projectId, memberId, viewId } = input;
+    const session = this.session;
+    const extra = input.action === 'prepare' ? ['runId', 'fields'] : input.action === 'create'
+      ? ['approval', 'confirmed'] : input.action === 'status' ? ['mutationId'] : [];
+    if (!extra.length || !validManagerId(viewId) ||
+      Object.keys(input).some(k => !['action', 'workspaceId', 'projectId', 'memberId', 'viewId', ...extra].includes(k)))
+      throw Error(errors.input);
+    if (!session || session.window || session.busy || digest(session.scope) !== digest({ workspaceId, projectId, memberId, viewId }))
+      throw Error(errors.changed);
+    session.busy = true;
+    let dispatched = false;
+    try {
+      const prepared = session.task;
+      session.task = undefined;
+      const issued = session.issued;
+      const { facts, candidates } = await this.read(session);
+      if (!facts.board.supportsReviewTasks) stale();
+      const target = { workspaceId, projectId, expectedMemberId: memberId, assignmentId: facts.deputy?.assignment?.id ?? null,
+        assignmentRevision: facts.deputy?.revision ?? null };
+      const current = () => {
+        this.assert(session);
+        return !facts.deputy?.assignment || facts.deputy.assignment.expiresAt > Date.now();
+      };
+      if (input.action === 'status') {
+        if (!issued || input.mutationId !== issued.mutationId) throw Error(errors.changed);
+        const receipt = await this.host.submit({ ...target, action: 'status', mutationId: issued.mutationId }, current, facts.connection);
+        if (!current() || receipt && (receipt.digest !== issued.digest || receipt.source.runId !== issued.runId)) stale();
+        return receipt;
+      }
+      if (input.action === 'create' && (!prepared || prepared.approval !== input.approval ||
+        input.confirmed !== true || Date.now() >= prepared.until)) stale();
+      const runId = input.action === 'prepare' ? input.runId : prepared!.command.source.runId;
+      const answer = session.opinions.find(row => row.opinion.runId === runId);
+      const candidate = candidates.find(row => row.seal === answer?.seal);
+      if (!candidate || facts.board.cards.some(card => card.reviewSource?.runId === runId)) throw Error(errors.changed);
+      const fields = checkedReviewFields(input.action === 'prepare' ? input.fields : prepared!.command.fields);
+      safeTaskText(fields.title, fields.nextStep);
+      const { cardId, revision, sequence, occurredAt, grouped } = candidate.source;
+      const source = checkedReviewSource({ cardId, revision, sequence, runId, occurredAt, grouped });
+      const card = facts.board.cards.find(row => row.id === cardId)!;
+      const columns = facts.board.columns;
+      const index = columns.findIndex(c => c.id === fields.columnId && !c.startsAgent && c.name === fields.columnName);
+      const member = facts.roster.find(person => person.id === fields.assigneeMemberId);
+      if (index < 0 || index >= columns.findIndex(c => c.id === card.columnId) || !member || !reviewRecipient(member) ||
+        member.displayName !== fields.assigneeName || member.roleRevision !== fields.roleRevision ||
+        (member.profileRevision ?? 0) !== fields.profileRevision) stale();
+      if (input.action === 'prepare') {
+        const mutationId = randomUUID();
+        const approval = randomUUID();
+        const command: ReviewTaskCreate = { ...target, mutationId, action: 'create', confirmed: true, source, fields };
+        session.task = { approval, until: Date.now() + 120_000, command };
+        return { action: 'preview', approval, mutationId, source: { ...source }, fields: { ...fields } };
+      }
+      const command = prepared!.command;
+      if (digest(source) !== digest(command.source) || prepared!.until <= Date.now() || !current()) stale();
+      const expected = digest(checkedReviewCommand(command));
+      session.issued = { mutationId: command.mutationId, runId, digest: expected };
+      dispatched = true;
+      const receipt = await this.host.submit(command, current, facts.connection);
+      if (!current() || !receipt || receipt.digest !== expected || receipt.source.runId !== runId) stale();
+      return receipt;
+    } catch (reason) {
+      if (input.action === 'create' && !dispatched) throw Error(reviewTaskNotSent);
+      throw reason;
+    } finally { session.busy = false; }
+  }
+
   async handle(input: FollowupRequest, visible: () => boolean): Promise<FollowupView | null> {
     if (!requestValid(input)) throw Error(errors.input);
     const { workspaceId, projectId, memberId, viewId } = input;
@@ -150,7 +226,7 @@ export class ManagerFollowups {
     if (input.action === 'stop') { this.stop(scope); return null; }
     if (!visible()) { this.stop(scope); throw Error(errors.denied); }
     if (this.session?.busy) throw Error(errors.busy);
-    if (input.action === 'inspect' && (!this.session || this.session.window || digest(this.session.scope) !== digest(scope))) {
+    if (input.action === 'inspect' && (!this.session || digest(this.session.scope) !== digest(scope))) {
       this.stop();
       this.session = { scope, visible, control: new AbortController(), busy: false, pending: new Map(), opinions: [], until: 0 };
     }
@@ -159,6 +235,12 @@ export class ManagerFollowups {
     session.busy = true;
     try {
       const automatic = input.action === 'poll';
+      // Stopping a still-idle window only revokes the permit. Inspection reauthenticates
+      // existing answers in this same view and cannot replay a paid question.
+      if (input.action === 'inspect' && session.window) {
+        clearTimeout(session.window.timer);
+        session.window = undefined;
+      }
       if (automatic) {
         if (!session.window || input.permit !== session.window.permit ||
           Date.now() - session.window.last > 35_000 || Date.now() < session.window.last) stale();
@@ -174,7 +256,11 @@ export class ManagerFollowups {
         const expiresAt = Math.min(Date.now() + duration, facts.settings.deputy?.expiresAt ?? Infinity);
         if (expiresAt - Date.now() < duration - 1000) stale();
         session.window = { permit: randomUUID(), role: input.role, expiresAt, remaining: input.attempts, cursor, after: observed,
-          last: Date.now(), timer: setTimeout(() => this.stop(scope), expiresAt - Date.now()) };
+          last: Date.now(), timer: setTimeout(() => {
+            if (session !== this.session) return;
+            if (session.busy || !session.opinions.length) this.stop(scope);
+            else session.window = undefined;
+          }, expiresAt - Date.now()) };
       } else if (automatic) {
         const window = session.window!;
         if (cursor < window.cursor || (facts.hasMore && !facts.events.some(e => e.sequence === window.cursor)) ||
@@ -210,7 +296,8 @@ export class ManagerFollowups {
       }
       const current = snapshot.facts;
       const settings = current.settings;
-      session.opinions = session.opinions.filter(item => snapshot.candidates.some(c => c.seal === item.seal)).slice(0, 3);
+      // The three-offer display limit must not evict a still-current, already paid answer.
+      session.opinions = session.opinions.filter(item => snapshot.candidates.some(c => c.seal === item.seal)).slice(0, settings.limit);
       if (session.window) session.window.last = Date.now();
       else {
         session.until = Date.now() + 60_000;

@@ -6,6 +6,7 @@ import { Activity, ArrowUpFromLine, ArrowUpRight, CheckCircle2, Clipboard, GitCo
 import { cardLabel, fullTime, shortTime, type HistoryDetail } from '../changelog-layout';
 import { ChangelogLanes } from './ChangelogLanes';
 import { ChangelogCommits } from './ChangelogCommits';
+import { ChangelogReversals } from './ChangelogReversals';
 import { ChangelogInspector } from './ChangelogInspector';
 import type { ChangelogCommit, ChangelogPeriod, ChangelogScope, ChangelogSource, ProjectChangelog } from '../../shared/changelog';
 import type { IntegrationItem } from '../../shared/integration-queue';
@@ -289,7 +290,8 @@ function EvidenceTimeline({ result, onDetail, days, incomplete, selectedBucket, 
   </section>;
 }
 
-export function ChangelogReport({ result, preview, integrationItems = null, integrationError = '', cardTitles = [], onOpenCard, onOpenQaReport, onOpenSession, eventFilter = 'all', gitAuthor = '', agentName = '' }: { result: ProjectChangelog;
+export function ChangelogReport({ result, preview, integrationItems = null, integrationError = '', cardTitles = [], onOpenCard, onOpenQaReport, onOpenSession, onRefresh, eventFilter = 'all', gitAuthor = '', agentName = '' }: { result: ProjectChangelog;
+  onRefresh?: () => void;
   preview?: React.ReactNode;
   integrationItems?: IntegrationItem[] | null; integrationError?: string; cardTitles?: Array<{ id: string; title: string }>;
   onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void; onOpenSession?: (sessionId: string) => void;
@@ -322,6 +324,9 @@ export function ChangelogReport({ result, preview, integrationItems = null, inte
     {result.issues.length ? <div className="changelog-issues" role="status"><strong>Quellen nur teilweise verfügbar</strong><ul>{result.issues.map((issue, index) => <li key={`${issue.cardId ?? 'all'}:${index}`}><span>{issue.cardTitle || issue.cardId || 'Weitere Karten-Worktrees'}:</span> {issue.reason}</li>)}</ul></div> : null}
     <ChangelogLanes result={result} agentName={agentName} gitAuthor={gitAuthor} onDetail={setDetail} />
     <div className="cl-disclosures">
+      {!agentName && !gitAuthor && (eventFilter === 'all' || eventFilter === 'code' || eventFilter === 'run') &&
+        <ChangelogReversals report={result} onOpenCommit={commit => setDetail({ kind: 'commit', commit })}
+          onOpenCard={onOpenCard} onOpenSession={onOpenSession} onRefresh={onRefresh} />}
       {preview}
       <details className="changelog-archive">
         <summary>Ergebnisse &amp; Prüfungen{openIntegrations.length > 0 && <span> · {openIntegrations.length} offen</span>}</summary>
@@ -540,6 +545,7 @@ export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQa
       </div>
     </div>
     {error ? <p className="changelog-error" role="alert">{error}{currentResult ? tx(' Der letzte geprüfte Stand bleibt sichtbar.') : ''}</p> : null}
-    {currentResult && currentResult.period === period && currentResult.scope === scope ? <ChangelogReport key={projectId} preview={preview} result={currentResult} integrationItems={currentIntegration?.items ?? null} integrationError={currentIntegration?.error ?? ''} cardTitles={cardTitles} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent} /> : loading ? <p role="status">{tx('Projektverlauf wird gelesen…')}</p> : null}
+    {currentResult && currentResult.period === period && currentResult.scope === scope ? <ChangelogReport key={projectId} preview={preview} result={currentResult} integrationItems={currentIntegration?.items ?? null} integrationError={currentIntegration?.error ?? ''} cardTitles={cardTitles} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent}
+      onRefresh={error ? undefined : () => setRefresh(value => value + 1)} /> : loading ? <p role="status">{tx('Projektverlauf wird gelesen…')}</p> : null}
   </section>;
 }

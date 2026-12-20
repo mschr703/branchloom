@@ -7,10 +7,12 @@ import { MEMBER_RUN_STALE_AFTER_MS } from '../../shared/member-run-freshness';
 import { managerReportKey } from '../team-manager-attention';
 import { projectActivityText } from '../team-project-language';
 import { useUiLanguage } from '../ui-language';
-import { activityCardNumbers, activityLanes, activityWindow, activityStatuses, adoptedBases, codexReceipts,
+import { teamCardNumbers } from '../team-card-numbers';
+import { activityLanes, activityWindow, activityStatuses, adoptedBases, codexReceipts,
   combinedTests, currentRead, filterActivity, projectHistory, reportTargets, type ActivityStatus,
   sharedGitReport, visibleCoordination, type ProjectEvent, type ProjectHistory } from '../team-project-activity';
 import { TeamRunInspection } from './TeamChangelogRuns';
+import { ReportedChecks } from './JointCheckSummaryView';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { AgentProviderMark, AGENT_KIND_NAMES } from './AgentIdentity';
 import './team-project-activity.css';
@@ -107,7 +109,8 @@ function useActivitySources(props: Current, t: Text) {
   const groups = overview ? reportTargets(overview, board) : [];
   const targets = groups.slice(0, reportLimit);
   const gitKey = targets.length ? t.locale + JSON.stringify(targets.map(({ group, sharedAt }) =>
-    [group.groupId, group.revision, sharedAt, group.runs.map(run => [run.cardId, run.runId])])) : '';
+    [group.groupId, group.revision, sharedAt, group.sharedChecks?.status.revision,
+      group.runs.map(run => [run.cardId, run.runId])])) : '';
   const reports = useProjectRead(gitKey, 30_000, () => Promise.all(targets.map(async target => {
     try {
       const result = await window.studio.teamJointOverview({ ...projectScope(props), memberId,
@@ -247,6 +250,7 @@ function EventRow({ entry, props, numbers, expanded, toggle, confirmedCodex }: {
       <span>{entry.source} · {t.longDate.format(entry.at)}{entry.runId && <> · {t.run} <code>{entry.runId}</code></>}</span>
       {entry.commit && <p>{t.git} <code>{entry.commit}</code> · {entry.tone === 'base'
         ? t.adopted : t.notAdopted}</p>}
+      {entry.commit && entry.checks && <ReportedChecks commit={entry.commit} status={entry.checks} />}
       {own && <LocalTeamUsage {...projectScope(props)} expectedMemberId={memberId} cardId={cards[0]!.id}
         runId={entry.ownRun} onCodexReceipt={setCodexRun} />}
     </div>}
@@ -306,7 +310,7 @@ function ActivityBody(props: Current) {
   const first = rows[0];
   const selection = selected.size && first ? clusterTitle(first.actor?.name ??
     (first.tone === 'base' ? t.base : first.commit ? t.checks : t.coordinator), [...rows].reverse(), t) : '';
-  const numbers = activityCardNumbers(board.cards);
+  const numbers = teamCardNumbers(board.cards);
   const current = period.points.filter(entry => entry.current);
   const stopping = current.filter(entry => entry.current === 'stopping').length;
   const uncertain = current.filter(entry => entry.current === 'uncertain').length;

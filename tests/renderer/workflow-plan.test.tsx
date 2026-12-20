@@ -52,6 +52,66 @@ function setup() {
 }
 
 
+it.each(['builder', ''])('keeps an imported step unassigned until the user explicitly chooses "%s"', async choice => {
+  const f = setup();
+  const task = { id: 'apply', title: 'Review the change', description: '', after: [],
+    steps: [{ unassigned: true, role: null, columnId: 'step1', instruction: 'Check the title', requireApproval: false }] };
+  f.api.workflowPlans.mockResolvedValue([{ id: 'imported', name: 'Copy', revision: 1, projectId,
+    profileReviewRequired: true, tasks: [task] }]);
+  await f.render();
+  await f.click('Assign cards');
+  expect(f.host.querySelector('.wf-plan-review')).toBeNull();
+  await f.click('Edit');
+  const select = '.wf-plan-step label:nth-of-type(2) select';
+  expect(f.host.querySelector<HTMLSelectElement>(select)?.value).toBe('unassigned');
+  expect(f.host.querySelector('.wf-plan-node')?.textContent).toContain('Choose a profile or manual step');
+  await f.click('Save template');
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  await f.change(select, choice);
+  await f.click('Save template');
+  const step = f.api.saveWorkflowPlan.mock.calls[0]![0].plan.tasks[0].steps[0];
+  expect(step).toMatchObject({ instruction: 'Check the title', role: choice ? 'coding' : null, requireApproval: !!choice });
+  expect(step.agentId).toBe(choice || undefined);
+  expect(step.unassigned).toBeUndefined();
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('preselects remapped cards without silently creating replacements or approving a link', async () => {
+  const f = setup();
+  f.snapshot.cards.push({ ...f.snapshot.cards[0]!, id: 'other', title: 'Later' });
+  f.snapshot.directLinks = [{ firstId: 'existing', nextId: 'other', revision: 1, stamp: 'fresh' }];
+  const task = { id: 'a', title: 'First task', description: '', after: [],
+    steps: [{ columnId: 'step1', role: null, instruction: 'Check the title', requireApproval: false }] };
+  const draft = { id: 'copy', name: 'Review', revision: 1, projectId,
+    importedCards: [{ taskId: 'a', cardId: 'existing' }, { taskId: 'b', cardId: 'other' }],
+    tasks: [task, { ...task, id: 'b', title: 'Second task', after: ['a'] }] };
+  f.api.workflowPlans.mockResolvedValue([draft]);
+  await f.render();
+  await f.click('Assign cards');
+  const values = () => [...f.host.querySelectorAll<HTMLSelectElement>('.wf-plan-binding select')].map(item => item.value);
+  expect(values()).toEqual(['existing', 'other']);
+  const apply = () => f.host.querySelector<HTMLButtonElement>('.wf-plan-review .primary-button')!;
+  expect(apply().disabled).toBe(true);
+  await act(async () => f.host.querySelector<HTMLInputElement>('.wf-plan-review input[type=checkbox]')!.click());
+  expect(apply().disabled).toBe(false);
+  await f.click('Cancel');
+  f.snapshot.cards.pop();
+  f.snapshot.directLinks = [];
+  await f.render();
+  await f.click('Assign cards');
+  expect(values()).toEqual(['existing', 'other']);
+  expect(apply().disabled).toBe(true);
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  await f.change('.wf-plan-binding + .wf-plan-binding select', '');
+  expect(values()).toEqual(['existing', '']);
+  expect(apply().disabled).toBe(false);
+  await f.click('Create drafts');
+  expect(f.api.applyWorkflowPlan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    bindings: [{ taskId: 'a', card: { id: 'existing', updatedAt: time } }, { taskId: 'b', card: null }] }));
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
 function goalSuggestion() {
   const step = { columnId: 'step1', role: null, requireApproval: false, instruction: 'Review the result' };
   const task = { id: 'api', title: 'API', description: 'Serve the list', after: [], steps: [step] };

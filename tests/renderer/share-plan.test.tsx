@@ -132,6 +132,38 @@ it.each(LANGUAGE_OPTIONS)('reviews the local plan, omissions and Git status befo
   expect(busy).not.toHaveBeenCalled();
 });
 
+const workflow = { templates: 3, order: [{ first: 'Milestone · #a1a1a1', next: 'Review · #b2b2b2' }] };
+
+it.each(LANGUAGE_OPTIONS)('shows local workflow order and private templates without sending preview fields in $value', async ({ value }) => {
+  const { host, api, render, click, button } = setup({ workflow });
+  const t = accountText(value);
+  await render(source, value);
+  expect(host.textContent).toContain(t('workflowOrder'));
+  expect(host.textContent).toContain('Milestone · #a1a1a1 → Review · #b2b2b2');
+  expect(host.textContent).toContain(t('workflowGates'));
+  expect(host.textContent).toContain(t('localTemplates') + '3');
+  expect(host.textContent).not.toContain(t('checkOrder'));
+  await click(button());
+  expect(api.confirmTeamTransfer).toHaveBeenCalledExactlyOnceWith({
+    ...source, previewId: preview.previewId, confirmed: true, retainLocalChanges: false,
+  });
+});
+
+it('warns before recovering an earlier plan with different dependencies', async () => {
+  const visible = setup({ workflow, previouslyImported: true, localChanged: true });
+  await visible.render();
+  expect(visible.host.textContent).toContain(de('checkOrder'));
+  expect(visible.host.textContent).not.toContain(de('workflowGates'));
+  expect(visible.button().disabled).toBe(true);
+});
+
+it('never reveals blocked order labels', async () => {
+  const blocked = setup({ workflow, blocked: true });
+  await blocked.render();
+  expect(blocked.host.textContent).not.toContain('Milestone');
+  expect(blocked.host.textContent).not.toContain(de('workflowOrder'));
+});
+
 it('confirms only the reviewed identity and preview once, then opens the returned team project', async () => {
   const { api, render, button, busy, onOpen } = setup();
   let resolve!: (value: typeof receipt) => void;

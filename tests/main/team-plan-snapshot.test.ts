@@ -13,6 +13,10 @@ import { confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWh
 import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
 import { createWhiteboardImage } from '../../src/main/whiteboard-images';
 import { snapshotTeamPlan } from '../../src/main/team-plan-snapshot';
+import { saveWorkflowPlan, applyWorkflowPlan } from '../../src/main/workflow-plan';
+import { directWorkflowLinks } from '../../src/main/workflow-card-link';
+import { WorkflowEngine } from '../../src/main/workflows';
+import type { SessionRunner } from '../../src/main/cli';
 
 const stores: StudioStore[] = [];
 const roots: string[] = [];
@@ -260,6 +264,7 @@ it('refuses active and outstanding work, isolates other projects and never start
     ["INSERT INTO command_terminals (id,project_id,shell,state,started_at) VALUES (?,?,'terminal','running',?)", randomUUID(), projectId, now],
     ["UPDATE workflows SET state='running' WHERE id=?", flow],
     ["UPDATE workflows SET state='paused' WHERE id=?", flow],
+    ["INSERT INTO workflow_rounds(id,project_id,run_id,started_at,limits_json) VALUES (?,?,?,?,'{}')", randomUUID(), projectId, randomUUID(), now],
     ["UPDATE project_queues SET state='running' WHERE project_id=?", projectId],
     ["UPDATE project_queues SET state='paused',active_workflow_id=? WHERE project_id=?", flow, projectId],
     ["INSERT INTO queue_launch_retries VALUES (?,?,1,?,'error')", projectId, flow, now],
@@ -273,6 +278,124 @@ it('refuses active and outstanding work, isolates other projects and never start
     expect(read, query).toThrowError(/^PLAN_ACTIVE$/);
     expect(db.prepare('SELECT total_changes()').pluck().get()).toBe(before);
     db.exec('ROLLBACK TO work; RELEASE work');
+  }
+});
+
+function workflowFixture() {
+  const f = fixture();
+  const { primary, create, projectId, store, columnId } = f;
+  const left = create('Left'), right = create('Right'), join = create('Join'), free = create('Independent');
+  const step = { columnId, role: null, requireApproval: false, instruction: 'private-local-step' };
+  const task = (id: string, after: string[]) => ({ id, title: 'Private task', description: 'Private assignment', steps: [step], after });
+  const plan = { name: 'Private route', tasks: [task('join', ['left', 'right']), task('left', ['root']),
+    task('right', ['root']), task('root', []), task('free', [])] };
+  const saved = saveWorkflowPlan(store, { projectId, plan, previous: null });
+  setCardRunDependencies(store, { cardId: left.id, prerequisiteCardIds: [primary.id] });
+  const cards = [join, left, right, primary, free];
+  const apply = () => applyWorkflowPlan(store, { ...saved, requestId: 'private-activation', confirmReuse: true,
+    reuseLinks: directWorkflowLinks(store, projectId, true),
+    bindings: plan.tasks.map((item, index) => ({ taskId: item.id, card: store.card(cards[index]!.id) })) });
+  return { ...f, left, right, join, free, apply };
+}
+
+it('keeps the complete unfinished order, deduplicates a borrowed card link and reads no workflow text or receipts', () => {
+  const f = workflowFixture();
+  const { db, projectId, store, primary, left, right, join } = f;
+  const preview = f.read();
+  expect(preview.workflow).toEqual({ templates: 1, order: [] });
+  expect(preview.plan.dependencies).toEqual([{ childCardId: left.id, prerequisiteCardId: primary.id }]);
+  f.apply();
+  const engine = new WorkflowEngine(store, {} as SessionRunner);
+  const finish = (cardId: string) => {
+    const id = store.snapshot(projectId).workflows.find(item => item.cardIds[0] === cardId)!.id;
+    expect(engine.setState({ id, state: 'running' }).pauseReason).toBe('manual');
+    expect(engine.setState({ id, state: 'running' }).state).toBe('done');
+  };
+  finish(primary.id);
+  finish(right.id);
+  db.prepare("UPDATE workflow_plan_members SET instructions_json='local-only-invalid-json' WHERE run_id=?").run('private-activation');
+  db.prepare("UPDATE workflow_plans SET plan_json='secret=local-only-invalid-json' WHERE project_id=?").run(projectId);
+  db.pragma('query_only = ON');
+  const snapshot = f.read();
+  expect(snapshot.plan.dependencies).toHaveLength(4);
+  expect(snapshot.plan.dependencies).toEqual(expect.arrayContaining([
+    { childCardId: left.id, prerequisiteCardId: primary.id }, { childCardId: right.id, prerequisiteCardId: primary.id },
+    { childCardId: join.id, prerequisiteCardId: left.id }, { childCardId: join.id, prerequisiteCardId: right.id },
+  ]));
+  const order = snapshot.plan.dependencies.map(row => row.childCardId + '/' + row.prerequisiteCardId);
+  expect(order).toEqual([...order].sort());
+  expect(snapshot.workflow!.order).toHaveLength(4);
+  expect(snapshot.workflow!.order).toContainEqual({ first: 'Right · #' + right.id.slice(0, 6), next: 'Join · #' + join.id.slice(0, 6) });
+  expect(JSON.stringify(snapshot)).not.toMatch(/local-only|private-activation|Private route|Private task|Private assignment/);
+  expect(Object.keys(snapshot.plan)).toEqual(Object.keys(preview.plan));
+  expect(snapshot.plan.version).toBe(1);
+  db.pragma('query_only = OFF');
+  store.updateCard({ id: right.id, title: 'password=local-only' });
+  const blocked = f.read();
+  expect(blocked.blocked).toBe(true);
+  expect(blocked.workflow).toBeUndefined();
+  expect(JSON.stringify(blocked)).not.toContain('local-only');
+});
+
+it('keeps the existing v1 bytes exactly when a local workflow borrows only existing links', () => {
+  const { store, primary, projectId, create, read, columnId } = fixture();
+  const next = create('Next');
+  setCardRunDependencies(store, { cardId: next.id, prerequisiteCardIds: [primary.id] });
+  const before = JSON.stringify(read().plan);
+  const step = { role: null, columnId, requireApproval: false, instruction: 'private-local-step' };
+  const task = { id: 'one', title: 'Private task', description: '', steps: [step], after: [] };
+  const saved = saveWorkflowPlan(store, { projectId, previous: null, plan: { name: 'Private route',
+    tasks: [task, { ...task, id: 'two', after: [task.id] }] } });
+  applyWorkflowPlan(store, { ...saved, requestId: 'private-activation', confirmReuse: true,
+    reuseLinks: directWorkflowLinks(store, projectId, true),
+    bindings: [{ taskId: task.id, card: primary }, { taskId: 'two', card: store.card(next.id) }] });
+  const snapshot = read();
+  expect(snapshot.workflow?.order).toHaveLength(1);
+  expect(JSON.stringify(snapshot.plan)).toBe(before);
+});
+
+it('keeps a board gate on its own edge when a plan requires the same pair', () => {
+  const f = workflowFixture();
+  f.apply();
+  const { store, primary, right, projectId } = f;
+  const node = (cardId: string, x: number) => createWhiteboardNode(store, { projectId, x, y: 1, title: 'Work',
+    reference: { kind: 'card', cardId } });
+  const source = node(primary.id, 0), target = node(right.id, 100);
+  const edge = createWhiteboardEdge(store, { projectId, sourceId: source.id, targetId: target.id });
+  f.db.prepare('INSERT INTO whiteboard_edge_dependencies (edge_id,child_card_id,prerequisite_card_id,created_at) VALUES (?,?,?,?)')
+    .run(edge.id, right.id, primary.id, primary.createdAt);
+  const snapshot = f.read();
+  const pair = { childCardId: right.id, prerequisiteCardId: primary.id };
+  expect(snapshot.plan.dependencies).not.toContainEqual(pair);
+  expect(snapshot.plan.edges[0]?.runDependency).toEqual(pair);
+  expect(snapshot.plan.dependencies).toHaveLength(3);
+  expect(snapshot.workflow!.order).toHaveLength(4);
+});
+
+it('rejects broken, mismatched and cyclic plan inputs and a ninth mixed input instead of losing gates', () => {
+  const f = workflowFixture();
+  f.apply();
+  const { db, read, primary, right, join } = f;
+  const flow = (cardId: string) => db.prepare('SELECT workflow_id FROM workflow_plan_members WHERE card_id=?').pluck().get(cardId);
+  const id = flow(primary.id);
+  const insert = db.prepare('INSERT INTO card_run_dependencies VALUES (?,?,?)');
+  const changes = [
+    () => db.prepare('UPDATE workflow_plan_members SET after_json=? WHERE card_id=?').run(JSON.stringify([randomUUID()]), right.id),
+    () => db.prepare('UPDATE workflow_plan_members SET after_json=? WHERE card_id=?').run(JSON.stringify([id, id]), right.id),
+    () => db.prepare("UPDATE workflow_plan_members SET after_json='{}' WHERE card_id=?").run(right.id),
+    () => db.prepare("UPDATE workflow_plan_members SET run_id='other' WHERE card_id=?").run(right.id),
+    () => db.prepare("UPDATE workflows SET state='cancelled' WHERE id=?").run(id),
+    () => db.prepare('UPDATE workflows SET card_ids_json=? WHERE id=?').run(JSON.stringify([right.id]), id),
+    () => db.prepare('UPDATE workflow_plan_members SET after_json=? WHERE card_id=?').run(JSON.stringify([flow(join.id)]), primary.id),
+    () => insert.run(primary.id, join.id, primary.createdAt),
+    () => { for (let i = 0; i < 7; i++) insert.run(join.id, f.create('Another ' + i).id, primary.createdAt); },
+  ];
+  for (const change of changes) {
+    db.exec('SAVEPOINT invalid');
+    change();
+    expect(read).toThrowError(/^PLAN_INVALID$/);
+    db.exec('ROLLBACK TO invalid; RELEASE invalid');
+    expect(read().plan.dependencies).toHaveLength(4);
   }
 });
 

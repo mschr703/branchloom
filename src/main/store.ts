@@ -42,6 +42,7 @@ import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
 import { installBasisReceipts } from './worktree-basis-receipts';
 import { parseProjectPackage, type ProjectPackage } from './project-package';
+import { exportProjectWorkflows, importProjectWorkflows } from './project-workflows';
 import { installAgentHandoffs } from './agent-handoff';
 import { installAgentCardMetadata } from './agent-card-metadata';
 import { installAgentBrowserPolicy } from './agent-browser-policy';
@@ -478,6 +479,11 @@ export class StudioStore {
   }
 
   exportProjectPackage(projectId: string): ProjectPackage {
+    // Capture cards, templates and dependency edges at a single point in time.
+    return this.db.transaction(() => this.projectPackageContents(projectId))();
+  }
+
+  private projectPackageContents(projectId: string): ProjectPackage {
     const snapshot = this.snapshot(projectId);
     const criterionRows = this.db.prepare(`SELECT a.card_id, a.text FROM card_acceptance_criteria a
       JOIN cards c ON c.id = a.card_id WHERE c.project_id = ? ORDER BY a.position, a.created_at, a.id`).all(projectId) as Array<{ card_id: string; text: string }>;
@@ -487,13 +493,13 @@ export class StudioStore {
       list.push(row.text);
       criteriaByCard.set(row.card_id, list);
     }
-    return {
-      format: 'jarvis-studio-project', version: 2, name: snapshot.project.name,
+    return parseProjectPackage(JSON.stringify({
+      format: 'jarvis-studio-project', version: 3, name: snapshot.project.name,
       columns: snapshot.columns.map((item) => ({ id: item.id, name: item.name, position: item.position, tint: item.tint ?? 'default' })),
       cards: snapshot.cards.map((item) => ({ id: item.id, columnId: item.columnId, title: item.title, description: item.description, priority: item.priority, labels: item.labels, position: item.position, archived: item.archivedAt !== null, criteria: criteriaByCard.get(item.id) ?? [] })),
       notes: snapshot.notes.map((item) => ({ title: item.title, body: item.body, tags: item.tags, links: item.links })),
-      workflows: snapshot.workflows.filter(item => item.state !== 'cancelled').map((item) => ({ name: item.name, cardIds: item.cardIds, steps: item.steps.map((step) => ({ columnId: step.columnId, requireApproval: step.requireApproval })) })),
-    };
+      ...exportProjectWorkflows(this, snapshot),
+    }));
   }
 
   importProjectPackage(input: { name: string; path: string; json: string }): Project {
@@ -521,6 +527,7 @@ export class StudioStore {
         insertCriterion.run(randomUUID(), cardIds.get(item.id)!, text, position + 1, stamp, stamp);
       }
       for (const item of data.notes) this.saveNote({ projectId: created.id, title: item.title, body: item.body, tags: item.tags, links: item.links });
+      importProjectWorkflows(this, created.id, data, columnIds, cardIds, stamp);
       const insertWorkflow = this.db.prepare('INSERT INTO workflows (id, project_id, name, card_ids_json, steps_json, state, current_step, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)');
       for (const item of data.workflows) {
         const steps: WorkflowStep[] = item.steps.map((step) => ({ id: randomUUID(), columnId: columnIds.get(step.columnId)!, agentId: null, requireApproval: true }));

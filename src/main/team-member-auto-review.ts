@@ -35,7 +35,9 @@ export function reserveMemberReview(store: StudioStore, run: TeamMemberRun, grou
   if (!route || (group ? !approvedGroup(store, run.projectId, route.ownerId, group)
     : !teamMemberHasProjectCapability(store.db, run.actorId, run.projectId, 'manage_task'))) return;
   const card = store.card(run.cardId);
-  if (card.columnId !== route.columns.sourceColumnId || card.completedAt) return;
+  // The chosen workflow controls this card's route, including the owner's confirmation.
+  if (card.columnId !== route.columns.sourceColumnId || card.completedAt ||
+      store.db.prepare('SELECT 1 FROM team_workflow_bindings WHERE card_id=?').get(run.cardId)) return;
   store.db.prepare(`INSERT INTO team_member_review_candidates
     (run_id, owner_id, route_revision, source_column_id, target_column_id, group_id, group_revision,
       actor_account_id, role_revision, card_updated_at, latest_session_id)
@@ -52,7 +54,8 @@ type Candidate = {
 };
 
 /** Recheck every participant, including a peer that may have reported before a restart. */
-function eligible(store: StudioStore, reporting: TeamMemberRun, route: Route, group: TeamCoordinationRef | null, runId: string) {
+function eligible(store: StudioStore, reporting: TeamMemberRun, route: Route, group: TeamCoordinationRef | null,
+  runId: string, checkedAt: string) {
   const { projectId } = reporting;
   const row = store.db.prepare(`SELECT p.run_id, p.latest_session_id, r.card_id, r.actor_id, r.card_revision,
       r.card_plan_context, r.base_commit, r.base_revision
@@ -63,6 +66,9 @@ function eligible(store: StudioStore, reporting: TeamMemberRun, route: Route, gr
     JOIN cards c ON c.id = r.card_id AND c.project_id = r.project_id
     JOIN team_member_run_events started ON started.run_id = r.id AND started.kind = 'running'
       AND started.actor_id = r.actor_id AND started.project_id = r.project_id AND started.card_id = r.card_id
+    JOIN team_member_run_events ended ON ended.run_id=r.id AND ended.kind='succeeded'
+      AND ended.actor_id=r.actor_id AND ended.project_id=r.project_id AND ended.card_id=r.card_id
+      AND ended.sequence>started.sequence AND ended.occurred_at=r.updated_at
     WHERE p.run_id = @runId AND p.reported = @alreadyReported AND p.moved_at IS NULL
       AND p.owner_id = @ownerId AND p.route_revision = @revision
       AND p.source_column_id = @sourceColumnId AND p.target_column_id = @targetColumnId
@@ -73,10 +79,11 @@ function eligible(store: StudioStore, reporting: TeamMemberRun, route: Route, gr
       AND r.state = 'succeeded' AND r.exit_code = 0 AND r.stop_requested_at IS NULL
       AND r.updated_at <= @reportedAt AND json_array_length(r.changed_paths_json) BETWEEN 1 AND 99
       AND NOT EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id = r.id)
+      AND NOT EXISTS (SELECT 1 FROM team_workflow_bindings WHERE card_id=r.card_id)
       AND NOT EXISTS (SELECT 1 FROM team_member_runs newer WHERE newer.card_id = r.card_id AND newer.rowid > r.rowid)
       AND NOT EXISTS (SELECT 1 FROM team_agent_launches WHERE card_id = r.card_id AND state IN ('pending','dispatching'))
       AND NOT EXISTS (SELECT 1 FROM integration_items WHERE card_id = r.card_id AND state <> 'integrated')`)
-    .get({ runId, projectId, alreadyReported: Number(runId !== reporting.id), reportedAt: reporting.updatedAt,
+    .get({ runId, projectId, alreadyReported: Number(runId !== reporting.id), reportedAt: checkedAt,
       ownerId: route.ownerId, revision: route.revision, ...route.columns,
       groupId: group?.id ?? null, groupRevision: group?.revision ?? null }) as Candidate | undefined;
   if (!row || needsSupplementReview(store.db, runId) || hasSupersededInput(store.db, runId) || !teamMemberHasProjectCapability(store.db, row.actor_id, projectId, 'start_agent')
@@ -86,9 +93,10 @@ function eligible(store: StudioStore, reporting: TeamMemberRun, route: Route, gr
   return row;
 }
 
-/** Called once, inside the authenticated terminal report transaction. A savepoint protects the report
- * from a failed move and ensures that a pair is either moved together or left unchanged. */
-export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move: Move): void {
+/** A blocked supplement is reconsidered only on its first accepted review. The second member
+ * may have finished between the terminal report and that decision. Keep both report times intact.
+ * A savepoint leaves a failed move out of the report and keeps paired moves atomic. */
+export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move: Move, checkedAt = run.updatedAt): void {
   if (run.state !== 'succeeded' || run.exitCode !== 0 || run.stopRequestedAt || !run.changedPaths.length
     || run.changedPaths.length >= 100) return;
   const { db } = store;
@@ -101,7 +109,7 @@ export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move:
       if (!route) return;
       const group = coordinationForCard(store, run.cardId);
       if (group && (group.stale || !group.check || !approvedGroup(store, projectId, route.ownerId, group))) return;
-      const current = eligible(store, run, route, group, run.id);
+      const current = eligible(store, run, route, group, run.id, checkedAt);
       if (!current) return;
       db.prepare('UPDATE team_member_review_candidates SET reported = 1 WHERE run_id = ?').run(run.id);
       const moves = [current];
@@ -111,7 +119,7 @@ export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move:
           || !status.runs.some(r => r.cardId === run.cardId && r.runId === run.id)) return;
         const peer = status.runs.find(r => r.cardId !== run.cardId);
         if (!peer?.runId) return;
-        const other = eligible(store, run, route, group, peer.runId);
+        const other = eligible(store, run, route, group, peer.runId, checkedAt);
         if (!other || other.card_id !== peer.cardId) return;
         moves.push(other);
       }
@@ -120,7 +128,7 @@ export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move:
       const receipt = db.prepare(`UPDATE team_member_review_candidates SET committed_revision = ?, moved_at = ?
         WHERE run_id = ? AND moved_at IS NULL`);
       const movedAt = new Date().toISOString();
-      if (movedAt < run.updatedAt) return;
+      if (movedAt < checkedAt || checkedAt < run.updatedAt) return;
       for (const row of moves) {
         const revision = move(store, row.card_id, route.columns.targetColumnId, row.card_revision);
         if (receipt.run(revision, movedAt, row.run_id).changes !== 1) throw new Error('Review move was already recorded.');

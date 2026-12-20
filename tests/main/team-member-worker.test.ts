@@ -560,3 +560,15 @@ it.each(['profile changed', 'offline', 'stop requested'] as const)(
     expect(existsSync(join(result.worktreePath, 'running.txt'))).toBe(true);
     expect(existsSync(join(result.worktreePath, 'finished.txt'))).toBe(false);
   }, 35_000);
+
+it.each([true, false])('keeps a failed file change with a successful turn and exit 0, private channel %s', async protectSupplement => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-protection-')); roots.push(root);
+  const event = JSON.stringify({ type: 'item.completed', item: { type: 'file_change', status: 'failed' } }) +
+    '\n' + JSON.stringify({ type: 'turn.completed' });
+  const blocked = vi.fn();
+  const code = await runLocalMemberProcess({ executable: process.execPath, cwd: root,
+    args: ['-e', 'process.stdout.write(' + JSON.stringify(event) + ')'], codexJson: true,
+    protectSupplement, onIncompleteFileChange: blocked });
+  expect(code).toBe(0);
+  expect(blocked).toHaveBeenCalledOnce();
+});

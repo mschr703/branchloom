@@ -2452,6 +2452,68 @@ it('locks and preserves new card, title and planning drafts during a transport o
   } finally { await view.cleanup(); localStorage.removeItem(positionsLayout); }
 });
 
+it('navigates from the card result to the exact blocked peer and guards drafts on both result and capture navigation', async () => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const peer = uuid('000000000022');
+  const groupId = uuid('000000000023');
+  const cards = [cardId, peer].map(id => ({ ...board.cards[0], id, coordination: { id: groupId, openQuestions: 0 } }));
+  view.teamBoard.mockResolvedValue({ ...board, cards, recentMemberRuns: [] });
+  const group = { groupId, revision: 2, state: 'blocked', locked: true, cardIds: [cardId, peer],
+    expectedCards: { [cardId]: 0, [peer]: 0 }, runs: [
+      { cardId, runId: uuid('000000000025'), state: 'finished' },
+      { cardId: peer, runId: uuid('000000000026'), state: 'uncertain' }] };
+  const overview = vi.fn();
+  Object.assign(window.studio, { teamJointOverview: overview,
+    teamManagerCoordination: vi.fn().mockResolvedValue({ workspaceId, projectId, groups: [group], proposals: [] }) });
+  const proto = HTMLDialogElement.prototype;
+  const polyfill = !proto.showModal;
+  if (polyfill) {
+    proto.showModal = function () { this.open = true; };
+    proto.close = function () { this.open = false; };
+  }
+  const captures = vi.fn();
+  let leave = () => true;
+  const click = (selector: string) => act(async () => document.querySelector<HTMLElement>(selector)!.click());
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined}
+      registerLeaveGuard={guard => { leave = guard; return () => {}; }}
+      onOpenDesignProofs={(id, reader) => { if (leave()) captures(id, reader); }} />));
+    await click('.task-card');
+    const title = view.host.querySelector<HTMLInputElement>('.team-card-title-control input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Unsent title');
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('.remote-card-proofs');
+    expect(captures).not.toHaveBeenCalled();
+    await click('.remote-team-card-detail .joint-trigger');
+    const links = [...document.querySelectorAll('.joint-sheet .joint-link')];
+    expect(links).toHaveLength(2);
+    expect(links[0]!.getAttribute('aria-label')).not.toBe(links[1]!.getAttribute('aria-label'));
+    await click('.joint-sheet .manager-next-step button');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(title.isConnected && title.value).toBe('Unsent title');
+    expect(document.querySelector('.joint-sheet')).toBeNull();
+    confirm.mockReturnValue(true);
+    await click('.remote-team-card-detail .joint-trigger');
+    await click('.joint-sheet .joint-rows li:nth-child(2) .joint-link');
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(document.activeElement).toBe(view.host.querySelector('.remote-team-card-detail h3'));
+    expect(view.teamMemberRunForCard).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId: peer });
+    await click('.remote-card-proofs');
+    expect(captures).toHaveBeenCalledExactlyOnceWith(peer, uuid('000000000097'));
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+    expect(overview).not.toHaveBeenCalled();
+    expect(view.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+  } finally {
+    confirm.mockRestore();
+    await view.cleanup();
+    if (polyfill) { Reflect.deleteProperty(proto, 'showModal'); Reflect.deleteProperty(proto, 'close'); }
+  }
+});
+
 it('asks before losing unsaved title or planning changes when closing the shared card', async () => {
   const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
@@ -2568,4 +2630,28 @@ it('uses a scoped member opt-in and reports a shared area before start without b
     expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions button')?.disabled).toBe(false);
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
   } finally { await view.cleanup(); vi.useRealTimers(); }
+});
+
+it('takes a second team reader to the exact source even after the original review revision changes', async () => {
+  const ui = setup(false);
+  const reviewSource = { cardId: uuid('000000000033'), runId: uuid('000000000034'), revision: 3,
+    sequence: 44, grouped: false, occurredAt: board.observedAt };
+  ui.teamBoard.mockResolvedValue({ ...board, supportsReviewTasks: true,
+    cards: [{ ...board.cards[0], reviewSource, nextStep: 'Check the tab order' },
+      { ...board.cards[0], id: reviewSource.cardId, title: 'Source review', revision: 4 }] });
+  try {
+    await act(async () => ui.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} focusCardId={cardId} />));
+    const summary = ui.host.querySelector('.review-task-source')!;
+    expect(summary.textContent).toContain('Check the tab order');
+    expect(summary.textContent).toContain('Stand 3');
+    expect(summary.textContent).toContain('#44');
+    expect(summary.textContent).toContain(reviewSource.runId);
+    expect(summary.textContent).toContain('seit der Übergabe geändert');
+    await act(async () => summary.querySelector('button')!.click());
+    expect(ui.host.querySelector('.review-task-source')).toBeNull();
+    expect(ui.host.querySelector('[role=dialog]')?.textContent).toContain('Source review');
+    expect(ui.startTeamMemberAgent).not.toHaveBeenCalled();
+    expect(ui.createTeamCard).not.toHaveBeenCalled();
+  } finally { await ui.cleanup(); }
 });

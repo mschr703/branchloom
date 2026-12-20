@@ -4,6 +4,7 @@ import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import type { TeamActiveMemberRunPage, TeamMemberRunEvent } from '../main/team-workspace';
 import { MEMBER_RUN_STALE_AFTER_MS } from '../shared/member-run-freshness';
 import type { JointOverview } from '../shared/team-joint-result';
+import { validJointCheckStatus, type JointCheckStatus } from '../shared/team-joint-check-status';
 import type { ReviewBaseHistory } from '../shared/team-review-base';
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus } from '../shared/team-manager-coordination';
 
@@ -26,6 +27,8 @@ export interface ProjectEvent {
   inspectable?: boolean;
   runId?: string;
   commit?: string;
+  /** Only the explicitly shared, text-free counts for this report. Never the local observations. */
+  checks?: JointCheckStatus;
   current?: 'fresh' | 'uncertain' | 'stopping';
 }
 
@@ -41,17 +44,6 @@ export interface TeamGitEvent extends ProjectEvent {
   sources: Array<{ cardId: string; runId: string; actorId?: string }>;
   revision?: number;
   reportBase?: string;
-}
-
-/** Match the six-character board references. In sorted order only neighbours can share a longer prefix. */
-export function activityCardNumbers(cards: Board['cards']) {
-  const ids = cards.map(card => card.id).sort();
-  return new Map(ids.map((id, i) => {
-    let length = 6;
-    while (length < id.length && (ids[i - 1]?.startsWith(id.slice(0, length)) ||
-      ids[i + 1]?.startsWith(id.slice(0, length)))) length++;
-    return [id, '#' + id.slice(0, length)];
-  }));
 }
 
 const labels: Record<Kind, [ActivityTone, keyof ActivityLabels]> = {
@@ -210,25 +202,39 @@ export function reportTargets(overview: TeamManagerCoordinationOverview, board: 
     if (!mayHaveReport(group)) return [];
     const sharedAt = reportTime(group, cards);
     if (!sharedAt) return [];
-    return [{ group, sharedAt }];
+    return [{ group, sharedAt, observedAt: Date.parse(board.observedAt) }];
   }).sort((a, b) => Date.parse(b.sharedAt) - Date.parse(a.sharedAt));
 }
 
 export function sharedGitReport(value: JointOverview, overview: TeamManagerCoordinationOverview,
-  memberId: string, { group, sharedAt }: ReturnType<typeof reportTargets>[number], t = projectActivityText.de): TeamGitEvent | null {
+  memberId: string, { group, sharedAt, observedAt }: ReturnType<typeof reportTargets>[number], t = projectActivityText.de): TeamGitEvent | null {
   const { report } = value;
   if (!report || !value.fingerprint || report.sharedAt !== sharedAt || !validOid(report.commit) ||
     value.memberId !== memberId || value.workspaceId !== overview.workspaceId || value.projectId !== overview.projectId ||
     value.groupId !== group.groupId || value.revision !== group.revision || value.parts.length !== group.runs.length ||
     !group.runs.every(run => value.parts.some(part => part.cardId === run.cardId && part.runId === run.runId && part.sharedAt)))
     return null;
-  const title = { 'fields-passed': t.jsonOk, 'fields-failed': t.jsonFailed,
+  const gitTitle = { 'fields-passed': t.jsonOk, 'fields-failed': t.jsonFailed,
     assembled: t.assembled }[report.outcome];
-  return { id: 'owner-' + group.groupId + '-' + report.commit, at: Date.parse(sharedAt), cardIds: group.cardIds,
+  // The Git report survives a check withdrawal. A missing, malformed or newer summary
+  // cannot make the Git result stand for a browser test.
+  const status = value.checkStatus;
+  const checks = validJointCheckStatus(status) && status.summary && status.sharedAt &&
+    Date.parse(status.sharedAt) >= Date.parse(sharedAt) && Date.parse(status.sharedAt) <= observedAt ? status : undefined;
+  const summary = checks?.summary;
+  const rows = [[t.mobileCheck, summary?.route?.mobile], [t.desktopCheck, summary?.route?.desktop],
+    [t.manualCheck, summary?.manual?.counts]] as const;
+  const failed = rows.filter(([, counts]) => counts?.failed).map(([name]) => name);
+  const pending = rows.filter(([, counts]) => counts?.open).map(([name]) => name);
+  const label = failed.length ? [t.discrepancy, ...failed] : pending.length ? [t.pendingCheck, ...pending] :
+    checks ? [t.sharedChecks] : [];
+  // Equal Git hashes can occur in two reports. Never carry an open detail over to a different selection.
+  const id = JSON.stringify(['owner', group.groupId, group.revision, value.fingerprint, sharedAt, report.commit]);
+  return { id, at: Date.parse(sharedAt), cardIds: group.cardIds,
     sources: value.parts.map(({ cardId, runId, actorId }) => ({ cardId, runId, actorId })),
     reportBase: validOid(value.baseCommit) ? value.baseCommit : undefined,
-    commit: report.commit, tone: report.outcome === 'fields-failed' ? 'failed' : 'git',
-    title, source: t.owner };
+    commit: report.commit, tone: report.outcome === 'fields-failed' || failed.length ? 'failed' : pending.length ? 'attention' : 'git',
+    checks, title: [...label, gitTitle].join(' · '), source: t.owner };
 }
 
 /** Only this project-scoped record confirms adoption. File shares and the current base may already have changed. */

@@ -10,6 +10,7 @@ import { saveIdea } from '../../src/main/ideas';
 import { createWhiteboardNode, createWhiteboardSection, createWhiteboardEdge } from '../../src/main/whiteboard';
 import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
 import { TeamPlanTransfer } from '../../src/main/team-plan-transfer';
+import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { transferGitStatus } from '../../src/main/team-agent-checkout';
 import { CloudAccountClient } from '../../src/main/cloud-account-client';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -60,6 +61,85 @@ function fixture() {
   return { manager, scope, create, primary, store, folder, directory, replies, git, cloud, checkout, remoteId,
     loseReply: () => { drop = true; }, restart: () => { store.close(); store = new StudioStore(file); return transfer(); } };
 }
+
+function linkedProject() {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const next = f.create('Review the stage');
+  const step = { role: null, columnId: f.primary.columnId, instruction: 'secret=local-only', requireApproval: false };
+  const task = { id: 'one', title: 'Private task', description: 'Private description', after: [], steps: [step] };
+  const saved = saveWorkflowPlan(f.store, { projectId, previous: null, plan: { name: 'Private template',
+    tasks: [task, { ...task, id: 'two', after: [task.id] }] } });
+  const apply = () => applyWorkflowPlan(f.store, { ...saved, requestId: 'private-run',
+    bindings: [{ taskId: task.id, card: f.primary }, { taskId: 'two', card: next }] });
+  return { ...f, next, saved, apply };
+}
+
+it('requires a new preview for a new plan edge and sends the exact v1 pair once, without private review metadata', async () => {
+  const f = linkedProject();
+  const before = await f.manager.preview(f.scope);
+  expect(before.workflow).toEqual({ templates: 1, order: [] });
+  expect(before.dependencies).toBe(0);
+  f.apply();
+  const confirm = (previewId: string) => f.manager.confirm({ ...f.scope, previewId, confirmed: true });
+  await expect(confirm(before.previewId)).rejects.toThrow('PLAN_CHANGED');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  const fresh = await f.manager.preview(f.scope);
+  expect(fresh.workflow).toEqual({ templates: 1, order: [{
+    first: f.primary.title + ' · #' + f.primary.id.slice(0, 6), next: f.next.title + ' · #' + f.next.id.slice(0, 6),
+  }] });
+  expect(fresh.dependencies).toBe(1);
+  expect(JSON.stringify(fresh)).not.toMatch(/Private|local-only|private-run/);
+  await confirm(fresh.previewId);
+  expect(f.cloud.importPlan).toHaveBeenCalledTimes(1);
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(Object.keys(sent)).toEqual(['requestId', 'digest', 'plan']);
+  expect(Object.keys(sent.plan)).toEqual(['version','name','columns','cards','dependencies','ideas','sections','nodes','edges','lines']);
+  expect(sent.plan.version).toBe(1);
+  expect(sent.plan.dependencies).toEqual([{ childCardId: f.next.id, prerequisiteCardId: f.primary.id }]);
+  expect(JSON.stringify(sent)).not.toMatch(/workflow|templates|order|Private|local-only|private-run/);
+  expect(JSON.stringify(sent)).not.toContain(f.saved.id);
+});
+
+it.each([false, true])('reconciles an older v1 request without a plan edge after restart, prior receipt=%s', async verified => {
+  const f = linkedProject();
+  const before = await f.manager.preview(f.scope);
+  if (verified) f.loseReply();
+  else f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(f.manager.confirm({ ...f.scope, previewId: before.previewId, confirmed: true })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  const old = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(old.plan.dependencies).toEqual([]);
+  f.apply();
+  const manager = f.restart();
+  const fresh = await manager.preview(f.scope);
+  const confirm = { ...f.scope, previewId: fresh.previewId, confirmed: true as const };
+  expect(fresh.workflow?.order).toHaveLength(1);
+  expect(fresh.previouslyImported).toBe(verified);
+  if (verified) {
+    expect(fresh.localChanged).toBe(true);
+    await expect(manager.confirm(confirm)).rejects.toThrow('PLAN_CHANGED');
+    const again = await manager.preview(f.scope);
+    await manager.confirm({ ...confirm, previewId: again.previewId, retainLocalChanges: true });
+    expect(manager.backups()[0]?.remoteId).toBe(f.remoteId);
+  } else {
+    expect(fresh.pendingChanges).toBe(true);
+    await expect(manager.confirm(confirm)).rejects.toThrow('PLAN_CHANGED');
+    await manager.cancel(confirm);
+    expect(f.cloud.cancelImport).toHaveBeenCalledWith(f.scope, { requestId: old.requestId, digest: old.digest });
+  }
+  expect(f.cloud.importPlan.mock.calls.map(([, body]) => body).filter(body => 'plan' in body)).toEqual([old]);
+});
+
+it('rejects a round opened after preview even when no session or active workflow exists yet', async () => {
+  const f = linkedProject();
+  f.apply();
+  const preview = await f.manager.preview(f.scope);
+  f.store.db.prepare("INSERT INTO workflow_rounds(id,project_id,run_id,started_at,limits_json) VALUES (?,?,?,?,'{}')")
+    .run(randomUUID(), f.scope.projectId, 'private-run', new Date().toISOString());
+  await expect(f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true })).rejects.toThrow('PLAN_ACTIVE');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  expect(f.manager.pending()).toEqual([]);
+});
 
 it('keeps new ideas, work-in-progress boxes, lines and unattached areas private by default', async () => {
   const f = fixture();

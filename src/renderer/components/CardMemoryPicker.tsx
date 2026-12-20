@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { BookOpen, ChevronRight } from 'lucide-react';
+import { useUiLanguage } from '../ui-language';
+import { cardMemoryLanguage } from './card-memory-language';
 import {
   CARD_MEMORY_MAX_CHARACTERS, CARD_MEMORY_MAX_SOURCES, CARD_MEMORY_DECISION_LIMIT, cardMemoryLabels, formatCardMemory,
   type CardMemoryItem, type CardMemoryPreview, type CardMemoryRequest, type CardMemorySelection,
@@ -16,12 +18,13 @@ const characterLimit = CARD_MEMORY_MAX_CHARACTERS.toLocaleString('de-DE');
 
 export function CardMemoryPicker({ request, onChange }: Props) {
   if (typeof window === 'undefined' || typeof window.studio?.previewCardMemory !== 'function' || !request.agentId) return null;
-  const { projectId, cardId, agentId, prompt, query } = request;
-  return <MemoryChoices key={JSON.stringify([projectId, cardId, agentId, prompt, query])} request={request} onChange={onChange} />;
+  const { projectId, cardId, agentId, prompt, query, useWorktree } = request;
+  return <MemoryChoices key={JSON.stringify([projectId, cardId, agentId, prompt, query, useWorktree])} request={request} onChange={onChange} />;
 }
 
 function MemoryChoices({ request, onChange }: Props) {
-  const { projectId, cardId, agentId, prompt } = request;
+  const { projectId, cardId, agentId, prompt, useWorktree } = request;
+  const t = cardMemoryLanguage(useUiLanguage());
   const [query, setQuery] = useState(request.query?.trim() ?? '');
   const [search, setSearch] = useState(query);
   const [pending, setPending] = useState<string | null>(null);
@@ -37,14 +40,14 @@ function MemoryChoices({ request, onChange }: Props) {
     const timer = window.setTimeout(async () => {
       try {
         const result = await window.studio.previewCardMemory({ projectId, cardId, agentId,
-          ...(prompt !== undefined ? { prompt } : {}), ...(query ? { query } : {}) });
+          ...(useWorktree ? { useWorktree } : {}), ...(prompt !== undefined ? { prompt } : {}), ...(query ? { query } : {}) });
         if (active) setPreview(result);
       } catch {
         if (active) setFailed(true);
       }
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [projectId, cardId, agentId, prompt, query, retry]);
+  }, [projectId, cardId, agentId, prompt, query, retry, useWorktree]);
 
   const text = formatCardMemory(chosen);
   const atLimit = chosen.length >= CARD_MEMORY_MAX_SOURCES;
@@ -61,7 +64,7 @@ function MemoryChoices({ request, onChange }: Props) {
   }
 
   function runSearch(next: string, discard = false) {
-    if (next === query && !failed) return;
+    if (next === query && !failed && !discard) return;
     // The host revalidates the exact search and source fingerprints at launch.
     if (chosen.length && !discard) { setPending(next); return; }
     if (chosen.length) choose([]);
@@ -78,7 +81,9 @@ function MemoryChoices({ request, onChange }: Props) {
     <summary>
       <ChevronRight className="card-memory-chevron" size={14} aria-hidden="true" />
       <BookOpen size={16} aria-hidden="true" />Memory
-      <span role="status" data-selected={chosen.length > 0}>{summary}</span>
+      <span role="status" data-selected={chosen.length > 0}>{summary}
+        {preview?.items.some(item => item.git && item.git.state !== 'unchanged') && <> · {t.label('review')}</>}
+      </span>
     </summary>
     <div className="card-memory-content">
       <div className="card-memory-info">
@@ -106,6 +111,12 @@ function MemoryChoices({ request, onChange }: Props) {
       {failed ? <p role="alert">Memory konnte nicht geladen werden.{' '}
         <button type="button" className="text-button" onClick={() => runSearch(query)}>Erneut versuchen</button>
       </p> : preview && <>
+        {preview.items.some(item => item.git) && <div className="card-memory-info">
+          <span>{t.label('compare')}</span>
+          <button type="button" className="text-button" onClick={() => runSearch(query, true)}>
+            {t.label(chosen.length ? 'clearRefresh' : 'refresh')}
+          </button>
+        </div>}
         {count ? <div className="card-memory-results" role="group" aria-label="Quellen für diesen Lauf">
           {preview.items.map((item, index) => {
             const checked = chosen.some((source) => source.id === item.id);
@@ -113,7 +124,7 @@ function MemoryChoices({ request, onChange }: Props) {
             const stamp = Date.parse(item.updatedAt);
             const id = `${prefix}-source-${index}`;
             return <label className="card-memory-source" key={item.id}>
-              <input type="checkbox" checked={checked} disabled={!checked && (atLimit || tooLong)}
+              <input type="checkbox" checked={checked} disabled={!checked && (atLimit || tooLong || item.git?.head === null)}
                 aria-labelledby={id} aria-describedby={`${id}-info`}
                 onChange={() => choose(checked ? chosen.filter((source) => source.id !== item.id) : [...chosen, item])} />
               <span>
@@ -123,6 +134,12 @@ function MemoryChoices({ request, onChange }: Props) {
                     ? <time dateTime={item.updatedAt}>{date.format(stamp)}</time> : 'Datum unbekannt'}
                     {item.truncated ? ' · Auszug gekürzt' : ''}</span>
                   <span>{item.reason}</span>
+                  {item.git && <span className={item.git.state === 'unchanged' ? '' : 'card-memory-warning'}>
+                    Git <code title={item.git.commit}>{item.git.commit.slice(0, 10)}</code>
+                    {item.git.head && <> → {t.label(useWorktree ? 'worktree' : 'project')} <code title={item.git.head}>{item.git.head.slice(0, 10)}</code></>}
+                    {' · '}{t.state(item.git.state)}
+                    {item.git.head && item.git.state !== 'unchanged' && <> · <strong>{t.label('historical')}</strong></>}
+                  </span>}
                   <span className="card-memory-excerpt">{item.excerpt}</span>
                   {item.warning && <span className="card-memory-warning">{item.warning}</span>}
                   {tooLong && <span className="card-memory-warning">Überschreitet die Grenze von {characterLimit} Zeichen.</span>}

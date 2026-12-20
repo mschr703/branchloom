@@ -109,3 +109,9 @@
   .project-chat-compose > div { flex-wrap: wrap; gap: 8px; }
   .project-chat-compose-actions { margin-left: auto; }
 }
+
+.project-chat-provided { margin-top: 10px; padding-block: 8px; border-bottom: 1px solid var(--border); }
+.project-chat-provided summary { color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500; line-height: 1.6; }
+.project-chat-provided > small { display: block; color: var(--muted); margin-block: 6px; }
+.project-chat-provided input[type=search] { width: 100%; min-width: 0; }
+.project-chat-provided summary:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 3px; }

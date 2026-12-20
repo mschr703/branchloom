@@ -42,6 +42,14 @@ The owner enables the **Executing → Review** rule before the member starts the
 
 For new handoffs, choose one profile and one or two attempts, then **Enable for 15 minutes**. Keep the manager view active. Leaving, losing focus or a failed access check stops automatic questions. Nothing resumes on its own. In each rolling 24-hour period, at most two automatic attempts count toward the five consultations for this team on this device. A failed or interrupted call can still use an attempt and incur costs. These limits count calls. Token use and charges can vary. Results stay in the current private view and never approve work or post a message.
 
+### Turn a private question into a team task
+
+The owner or an acting deputy who accepted the appointment on this device can choose **Prepare review task** while the handoff is current. If automatic questions are still active, choose **Stop automatic questions and keep answers** first. Enter a check in your own words or select **Use specialist question** and edit it. Choose a member with edit access, a column before Review without automatic starts, a priority and optionally a due date.
+
+**Preview for team** shows the text, assignee, destination and source that everyone with project access will see. Only **Create team review task** creates the card. The private observation and consultation history stay on this device for the current view. Creating the task leaves the original cards, review decisions and workflow order unchanged and starts no agent.
+
+Use **Check receipt** if the connection drops during confirmation. This only looks up the previous request. A run can have one linked review task. Open it on the board to see the original handoff revision, event and run. The source link shows when the original card has changed. If the team service lacks this feature, update it before creating a linked task.
+
 ## Current Team conversation and Manager context
 
 The Team conversation now has a channel header, a desktop list for General and card conversations, a compact topic selector in narrow windows, grouped human messages, day markers, and a composer action **Manager fragen**. That action first posts the question as a visible human Team message and then explicitly asks the Manager about it; a failed Manager call leaves the human question visible. Authorized readers see Manager replies separately, with cited message links and expandable saved card citations.

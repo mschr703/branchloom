@@ -178,6 +178,12 @@ export function App() {
   const navigationPresence = useVisibleTeamPresence(navigationWorkspaceId, navigationProjectId, teamEpoch);
   useEffect(() => { setWhiteboardOpenNodeId(null); }, [projectId]);
   const [designCardId, setDesignCardId] = useState<string | null>(null);
+  const [teamProofFocus, setTeamProofFocus] = useState<{ workspaceId: string; projectId: string; memberId: string; cardId: string }>();
+  useEffect(() => {
+    if (teamProofFocus && (view !== 'design' || teamProofFocus.workspaceId !== remoteBoard?.workspaceId ||
+      teamProofFocus.projectId !== remoteBoard.projectId || teamProofFocus.memberId !== remoteMemberId || accessLost))
+      setTeamProofFocus(undefined);
+  }, [view, teamProofFocus, remoteBoard, remoteMemberId, accessLost]);
   const [startDesignChat, setStartDesignChat] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -770,10 +776,17 @@ export function App() {
     const focus = teamWorkflowFocus?.workspaceId === scope.workspaceId && teamWorkflowFocus.projectId === scope.projectId
       && teamWorkflowFocus.memberId === scope.expectedMemberId ? teamWorkflowFocus : null;
     const openAgents = () => setView('agents');
+    const proofCardId = !accessLost && teamProofFocus?.workspaceId === scope.workspaceId &&
+      teamProofFocus.projectId === scope.projectId && teamProofFocus.memberId === scope.expectedMemberId
+      ? teamProofFocus.cardId : undefined;
     return {
       ...common,
       board: () => <RemoteTeamBoardView {...target} language={language} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
         registerLeaveGuard={register.board}
+        onOpenDesignProofs={!scope.expectedMemberId || accessLost ? undefined : (cardId, memberId) => {
+          if (!accessLost && memberId === scope.expectedMemberId && setView('design'))
+            setTeamProofFocus({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, memberId });
+        }}
         onOpenChat={(id) => openCardChat(id, 'team')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
       ideas: () => <SharedIdeasView {...scope} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
@@ -785,7 +798,7 @@ export function App() {
         <TeamMemoryView {...scope} onOpenCard={openProjectCard}
           registerLeaveGuard={register.memory} />
       </div>,
-      design: () => <SharedDesignView {...scope} onOpenCard={openProjectCard} onOpenAgents={openAgents} registerLeaveGuard={register.design} />,
+      design: () => <SharedDesignView {...scope} initialProofCardId={proofCardId} onOpenCard={openProjectCard} onOpenAgents={openAgents} registerLeaveGuard={register.design} />,
       milestones: () => <TeamMilestonesView {...scope} onOpenCard={openProjectCard} />,
       activity: () => collaboration('activity'),
       changelog: () => <TeamChangelogView {...scope} onOpenCard={openProjectCard} />,

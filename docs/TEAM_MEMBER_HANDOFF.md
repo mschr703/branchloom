@@ -29,6 +29,12 @@ The shared summary contains only timestamps and counts of expected, failed and o
 
 Changes to the source revisions or a withdrawn contribution invalidate the shared status along with its report. An older coordinator keeps observations local. A shared check never creates a branch, promotes a base or grants permission to start an agent.
 
+### Find the report and its source cards
+
+Open the owner’s report in **Activity** or **Changelog** to see the shared counts for that specific combination of runs. A failed mobile check appears in the activity failure filter even when the JSON comparison passed. A joint npm test on the same commit has its own entry. These views read up to four current reports for visible cards. They refresh periodically, so use **Refresh** to check for a recent withdrawal. Withdrawing the counts leaves the underlying Git report in place.
+
+On a shared card, **Open result** leads to its agreement. Choose a linked card or the suggested follow-up to inspect the source. If you have an unsaved edit, cancelling the switch keeps the edit on its original card. **Design captures** filters the available captures to that card. Only your own local captures and image shares visible to your account can appear. An owner must still choose to view a shared image. **Back to card** uses the original card ID even if two cards have the same title.
+
 ## Manual owner integration
 
 The owner can continue from the imported result in **Team → Eingegangene Ergebnisse**. **Zur Übernahme vormerken** creates a first-class `member-transfer` entry in the same project integration queue as local agent results; it does not invent a host agent session. **Git-Stand prüfen** prepares the exact receipt, card revision, source HEAD and target HEAD. This first path needs a clean host checkout still at the member run's reserved base and a reviewable diff within 256 KiB. An advanced or diverged host, a changed review checkout, unsafe Git attributes, a conflicting target path or another queued result can block it. A blocked entry does not change the host project.

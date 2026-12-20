@@ -126,6 +126,55 @@ it('reads distinct Git evidence and links only the matching source runs without 
   expect(node('dialog').textContent).not.toContain('Team A');
 });
 
+it('keeps the owner’s checks on their exact report, independently of a passing npm test at the same commit', async () => {
+  const api = studio();
+  const status = { revision: 3, sharedAt: at(-1), summary: {
+    manual: null, route: { checkedAt: at(-2), desktop: { passed: 2, failed: 0, open: 0 }, mobile: { passed: 1, failed: 1, open: 0 } },
+  } };
+  api.teamJointOverview.mockResolvedValue({ ...evidence, checkStatus: status });
+  await mount(api);
+  search('Mobil');
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0]!.textContent).toContain('Abweichung');
+  search('');
+  await act(async () => rows()[1]!.click());
+  expect(node('dialog .joint-check-summary')).toBeNull();
+  await act(async () => rows()[0]!.click());
+  expect(node('dialog .joint-check-summary').textContent).toContain('1 abweichend');
+  expect(node('dialog .joint-check-summary button')).toBeNull();
+  expect(node('dialog .joint-check-summary code').title).toBe(evidence.report.commit);
+  api.teamJointOverview.mockResolvedValue({ ...evidence, checkStatus: { revision: 4, sharedAt: null, summary: null } });
+  await refresh();
+  expect(node('dialog .joint-check-summary')).toBeNull();
+  expect(node('dialog').textContent).toContain(evidence.report.commit);
+  expect(text()).not.toContain('Abweichung');
+  api.teamJointOverview.mockResolvedValue({ ...evidence, fingerprint: 'f'.repeat(64), checkStatus: status });
+  await refresh();
+  expect(node('dialog')).toBeNull();
+  for (const call of [api.teamAgentSetup, api.prepareTeamMemberResultShare, api.previewTeamMemberResult,
+    api.sendTeamMemberResultShare]) expect(call).not.toHaveBeenCalled();
+});
+
+it('expires a stalled check and never restores a stale summary from an older poll', async () => {
+  const api = studio();
+  const shared = { ...evidence, checkStatus: { revision: 1, sharedAt: at(-1), summary: {
+    manual: { checkedAt: at(-2), counts: { passed: 0, failed: 1, open: 0 } }, route: null,
+  } } };
+  let answer!: (result: typeof shared) => void;
+  api.teamJointOverview.mockResolvedValue(evidence).mockResolvedValueOnce(shared)
+    .mockReturnValueOnce(new Promise(done => { answer = done; }));
+  await mount(api);
+  await click('[data-commit]');
+  expect(text()).toContain('Abweichung');
+  await act(async () => { await vi.advanceTimersByTimeAsync(45_001); });
+  expect(node('dialog')).toBeNull();
+  expect(text()).not.toContain('Abweichung');
+  await refresh();
+  expect(rows()).toHaveLength(3);
+  await act(async () => answer(shared));
+  expect(text()).not.toContain('Abweichung');
+});
+
 it('searches all sources by full hash, card and participant and filters on the team clock', async () => {
   await mount();
   for (const query of ['#a00111b', 'Import']) { search(query); expect(rows()).toHaveLength(3); }

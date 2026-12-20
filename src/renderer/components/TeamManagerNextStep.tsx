@@ -1,6 +1,9 @@
 import { ArrowUpRight } from 'lucide-react';
 import type { TeamManagerGroupStatus } from '../../shared/team-manager-coordination';
 import { validManagerId } from '../../shared/team-manager-check-validation';
+import { teamCardNumbers } from '../team-card-numbers';
+import { projectActivityText } from '../team-project-language';
+import { useUiLanguage } from '../ui-language';
 import './team-manager-next-step.css';
 
 type Props = {
@@ -49,6 +52,7 @@ function suggest(group: TeamManagerGroupStatus, label: (id: string) => string): 
 }
 
 export function TeamManagerNextStep({ group, cards, onOpenCard }: Props) {
+  const t = projectActivityText[useUiLanguage()];
   function label(id: string) {
     const title = cards.find(card => card.id === id)?.title.trim();
     if (!title) return validManagerId(id) ? 'Karte #' + id.slice(0, 6) : 'die fehlende Karte';
@@ -60,7 +64,7 @@ export function TeamManagerNextStep({ group, cards, onOpenCard }: Props) {
   const target = cards.find(card => card.id === suggestion.target);
   return <div className="manager-next-step" role="group" aria-label="Vorschlag zur Nacharbeit">
     <p>{suggestion.text}</p>
-    {onOpenCard && target && <button type="button" aria-label={'Zur Karte ' + label(target.id)}
-      onClick={() => onOpenCard(target.id)}>Zur Karte <ArrowUpRight size={14} aria-hidden="true" /></button>}
+    {onOpenCard && target && <button type="button" aria-label={t.toCard + ' ' + label(target.id) + ' · ' + teamCardNumbers(cards).get(target.id)}
+      onClick={() => onOpenCard(target.id)}>{t.toCard} <ArrowUpRight size={14} aria-hidden="true" /></button>}
   </div>;
 }

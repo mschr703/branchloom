@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import type { CheckCounts, JointCheckStatus, LocalCheckSelection, SetJointCheckStatus } from '../../shared/team-joint-check-status';
+import { useState, type ReactNode } from 'react';
+import type { CheckCounts, JointCheckStatus, JointCheckSummary, LocalCheckSelection, SetJointCheckStatus } from '../../shared/team-joint-check-status';
 import type { JointScope } from '../../shared/team-joint-result';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { workflowLabels } from './workflow-language';
+import './team-joint-checks.css';
 
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const labels = {
@@ -48,13 +49,17 @@ type Props = {
   submit?: SetChecks;
 };
 
-export function JointCheckSummaryView({ scope, commit, fingerprint, status, reported, local, disabled, submit }: Props) {
+/** History receives counts only. There is deliberately no command or local probe in this interface. */
+export function ReportedChecks({ commit, status }: { commit: string; status: JointCheckStatus }) {
+  return status.summary && <CheckReadout commit={commit} sharedAt={status.sharedAt} summary={status.summary} />;
+}
+
+function CheckReadout({ commit, summary, sharedAt, local, children }: {
+  commit: string; summary: JointCheckSummary; sharedAt?: string | null; local?: boolean; children?: ReactNode;
+}) {
   const language = useUiLanguage();
   const t = (key: keyof typeof labels) => labels[key][language];
   const format = (time: string) => new Date(time).toLocaleString(languageLocale(language), { dateStyle: 'short', timeStyle: 'medium' });
-  const [confirm, setConfirm] = useState(false);
-  const summary = local?.summary ?? status?.summary;
-  if (!summary || (local && JSON.stringify(summary) === JSON.stringify(status?.summary))) return null;
 
   function row(label: string, counts?: CheckCounts, time?: string) {
     return <div><dt>{label}</dt><dd data-failed={!!counts?.failed}>{counts && time ? <>
@@ -62,6 +67,24 @@ export function JointCheckSummaryView({ scope, commit, fingerprint, status, repo
       <time dateTime={time}>{format(time)}</time>
     </> : t('none')}</dd></div>;
   }
+  return <section className="joint-check-summary" aria-label={t(local ? 'local' : 'shared')}>
+    <strong>{t(local ? 'local' : 'shared')} · <code title={commit}>{commit.slice(0, 10)}</code>
+      {!local && sharedAt && <> · <time dateTime={sharedAt}>{format(sharedAt)}</time></>}</strong>
+    <dl>
+      {row(t('desktop'), summary.route?.desktop, summary.route?.checkedAt)}
+      {row(t('mobile'), summary.route?.mobile, summary.route?.checkedAt)}
+      {row(t('manual'), summary.manual?.counts, summary.manual?.checkedAt)}
+    </dl>
+    {children}
+  </section>;
+}
+
+export function JointCheckSummaryView({ scope, commit, fingerprint, status, reported, local, disabled, submit }: Props) {
+  const language = useUiLanguage();
+  const t = (key: keyof typeof labels) => labels[key][language];
+  const [confirm, setConfirm] = useState(false);
+  const summary = local?.summary ?? status?.summary;
+  if (!summary || (local && JSON.stringify(summary) === JSON.stringify(status?.summary))) return null;
   const action = local ? t(status?.summary ? 'replace' : 'share') : t('withdraw');
   function apply() {
     if (!status || !submit || disabled) return;
@@ -70,14 +93,7 @@ export function JointCheckSummaryView({ scope, commit, fingerprint, status, repo
     setConfirm(false);
   }
 
-  return <section className="joint-check-summary" aria-label={t(local ? 'local' : 'shared')}>
-    <strong>{t(local ? 'local' : 'shared')} · <code title={commit}>{commit.slice(0, 10)}</code>
-      {!local && status?.sharedAt && <> · <time dateTime={status.sharedAt}>{format(status.sharedAt)}</time></>}</strong>
-    <dl>
-      {row(t('desktop'), summary.route?.desktop, summary.route?.checkedAt)}
-      {row(t('mobile'), summary.route?.mobile, summary.route?.checkedAt)}
-      {row(t('manual'), summary.manual?.counts, summary.manual?.checkedAt)}
-    </dl>
+  return <CheckReadout commit={commit} sharedAt={status?.sharedAt} summary={summary} local={!!local}>
     {status && submit ? confirm ? <>
       <p role="status">{t(local ? 'hint' : 'remove')}</p>
       <div className="joint-actions">
@@ -87,5 +103,5 @@ export function JointCheckSummaryView({ scope, commit, fingerprint, status, repo
     </> : <button type="button" className="text-button" disabled={disabled} onClick={() => setConfirm(true)}>
       {action}{!local && ' …'}
     </button> : local && <p>{t(reported ? 'old' : 'first')}</p>}
-  </section>;
+  </CheckReadout>;
 }

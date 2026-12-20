@@ -59,6 +59,7 @@ const labels = {
   confirm: line('Für 15 Minuten aktivieren', 'Enable for 15 minutes', 'Activer pour 15 minutes', '启用 15 分钟', 'Включить на 15 минут'),
   remaining: line('verbleibend bis', 'left until', 'restantes jusqu’à', '剩余，截至', 'осталось до'),
   stop: line('Stoppen', 'Stop', 'Arrêter', '停止', 'Остановить'),
+  cancel: line('Abbrechen', 'Cancel', 'Annuler', '取消', 'Отмена'),
   pending: line('Übergaben und Freigabe prüfen …', 'Checking handoffs and permissions…', 'Vérification des remises et droits…',
     '正在检查交接与权限…', 'Проверяем передачи и разрешения…'),
   running: line('Fachfrage läuft …', 'Consulting specialist…', 'Consultation en cours…', '正在咨询…', 'Идёт консультация…'),

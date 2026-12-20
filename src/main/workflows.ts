@@ -72,6 +72,8 @@ export class WorkflowEngine {
     assertNoWorkflowRound(this.store.db, flow.projectId);
     // A resume can record a manual completion or release an approval before pump runs.
     if (flow.state === 'paused') {
+      // Check rights before inspecting the destination of a resumed checkout change.
+      if (flow.plan) assertWorkflowPlanProfile(this.store, flow);
       for (const cardId of flow.cardIds)
         checkPlanCardInputs(this.store, cardId, !!flow.steps[flow.currentStep]?.useWorktree);
     }

@@ -32,6 +32,9 @@
 
 .joint-check-summary { display: grid; min-width: 0; gap: 8px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .joint-check-summary dl { margin: 0; }
+.cl-inspector .joint-check-summary dl { display: block; border: 0; padding: 0; margin: 0; }
+.cl-inspector .joint-check-summary dd { text-align: start; }
+.tpa-details .joint-check-summary { color: var(--text); margin-block-start: 12px; }
 .joint-check-summary dl > div {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
   padding-block: 6px; border-block-end: 1px solid var(--border);

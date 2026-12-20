@@ -8,6 +8,10 @@ import { setProjectRunPause } from '../../src/main/project-pause';
 import { StudioStore } from '../../src/main/store';
 import { postTeamCoordination, readTeamRunCoordination, saveTeamCoordination } from '../../src/main/team-coordination';
 import { checkTeamFollowStart, teamFollowStartRequest } from '../../src/main/team-follow-start';
+import { teamWorkflowPlans } from '../../src/main/team-workflow-plan';
+import { selectedWorkerStep } from '../../src/main/team-workflow-worker';
+import { workflowStepDigest } from '../../src/main/workflow-step-digest';
+import type { TeamPlanOperation } from '../../src/shared/team-workflow-plan';
 import { acceptTeamMemberInvite, assignTeamCard, cancelTeamMemberRun, changeTeamAgentBase, changeTeamMemberRole, claimTeamMemberRun,
   createTeamMemberInvite, createTeamWorkspace, reportTeamMemberRun, requestTeamMemberRunStop, reserveTeamMemberRun,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
@@ -47,14 +51,14 @@ function setup(withPeer = false) {
   const call = (action: FollowRequest, auth = member.credential, now = new Date()) =>
     teamFollowStartRequest(store, auth, projectId, action, true, now);
   const inspect = (now = new Date()) => call({ ...scope, action: 'inspect' }, member.credential, now).status;
-  const reserveNormal = (cardId: string) => {
+  const reserveNormal = (cardId: string, stepDigest?: string) => {
     const reservation = reserveTeamMemberRun(store, { credential, projectId, cardId, expectedRevision: cardId === parent ? 0 : 1,
-      coordinationVersion: 1, deviceId: randomUUID(), mutationId: randomUUID() }, new Date(), true);
+      coordinationVersion: 1, deviceId: randomUUID(), mutationId: randomUUID(), stepDigest }, new Date(), true);
     return { credential, projectId, runId: reservation.run.id, deviceId: reservation.run.deviceId,
       coordination: reservation.coordination };
   };
-  const begin = () => {
-    const source = reserveNormal(parent);
+  const begin = (stepDigest?: string) => {
+    const source = reserveNormal(parent, stepDigest);
     claimTeamMemberRun(store, source, true);
     reportTeamMemberRun(store, { ...source, state: 'running' });
     return source;
@@ -68,8 +72,8 @@ function setup(withPeer = false) {
   };
   const permit = (status = inspect()!) => ({ ...scope, action: 'permit' as const, confirmed: true as const, minutes: 5,
     seal: status.seal, sourceId: status.sourceId });
-  const arm = () => {
-    const source = begin();
+  const arm = (stepDigest?: string) => {
+    const source = begin(stepDigest);
     const status = call(permit()).status!;
     expect(status.phase).toBe('waiting');
     const permitId = status.permitId!;
@@ -493,4 +497,45 @@ it.each(['consumer', 'peer'] as const)('keeps the channel live when the %s asks,
   expect(readTeamRunCoordination(store, from).group?.messages.at(-1)?.replyTo).toBe(question.id);
   expect(f.inspect()?.discussionPending).toBeUndefined();
   expect(success().state).toBe('succeeded');
+});
+
+it('does not turn a technical note with zero reported changes into an automatic follow-up', () => {
+  const f = setup();
+  const { source, reserve } = f.arm();
+  f.message(source);
+  reportTeamMemberRun(f.store, { ...source, state: 'succeeded', exitCode: 0, changedPaths: [] });
+  expect(f.inspect()?.phase).toBe('stale');
+  expect(() => f.call(reserve)).toThrow();
+  expect(f.store.db.prepare('SELECT 1 FROM team_member_runs WHERE card_id=?').get(f.child)).toBeUndefined();
+});
+
+it.each(['coding', 'review'] as const)('checks a zero-path %s handoff at the follow permit even after deliberate sign-off', role => {
+  const f = setup();
+  const { projectId, parent, owner, store } = f;
+  const { workspaceId, credential } = owner;
+  const expectedMemberId = owner.owner.id;
+  const apply = (operation: TeamPlanOperation) =>
+    teamWorkflowPlans(store, credential, { workspaceId, projectId, expectedMemberId, operation }, true).selected!;
+  const mutation = () => ({ mutationId: randomUUID(), confirmed: true as const });
+  const columnId = store.card(parent).columnId;
+  const card = { cardId: parent, revision: 0 };
+  const draft = apply({ ...mutation(), action: 'save', previous: null, plan: { name: 'Source route', tasks: [{
+    id: randomUUID(), title: 'Source', description: 'Plan', after: [], steps: [{ columnId, role, instruction: 'Check the quantity', requireApproval: true }],
+  }] } });
+  const route = apply({ ...mutation(), action: 'apply', source: draft, bindings: [card], columnId });
+  apply({ ...mutation(), action: 'advance', source: route, step: 0, card });
+  const binding = selectedWorkerStep(store.db, workspaceId, projectId, expectedMemberId, parent, 0)!;
+  const { source, reserve } = f.arm(workflowStepDigest(binding));
+  f.message(source);
+  reportTeamMemberRun(store, { ...source, state: 'succeeded', exitCode: 0, changedPaths: [] });
+  const current = apply({ action: 'read', select: route.id });
+  apply({ ...mutation(), action: 'confirm', source: current, card, step: 1, stepRevision: current.cards[0]!.progress!.revision,
+    ...(role === 'coding' && { acceptedUnchanged: true as const }) });
+  if (role === 'review') {
+    expect(f.inspect()?.phase).toBe('ready');
+    expect(f.call(reserve).status?.phase).toBe('reserved');
+  } else {
+    expect(f.inspect()?.phase).toBe('stale');
+    expect(() => f.call(reserve)).toThrow();
+  }
 });

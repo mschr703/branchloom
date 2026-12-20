@@ -111,7 +111,7 @@ export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSele
         const position = activeStep ? activeStep(task) : 0;
         const step = position === undefined ? undefined : task.steps[position];
         const assigned = step?.agentId ? agents?.find(a => a.id === step.agentId && workflowPlanAgentReady(a)) : undefined;
-        const owner = !step ? '' : step.agentId
+        const owner = !step ? '' : step.unassigned ? t('unassigned') : step.agentId
           ? assigned ? agentOptionLabel(assigned, assigned.role, language) : t('missing')
           : step.role ? agentRoleName(step.role, language) : w('manualMode');
         const detail = status?.(task);

@@ -2,11 +2,12 @@ import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import type { MemoryGitCommit, MemoryGitFileReview, MemoryGitSource, MemoryGitSourceState } from '../shared/memory-git-source';
+import type { GitMemoryReview } from '../shared/card-memory';
 import { parseChangelogLog } from './changelog';
+import { gitEnvironment, gitOptions, oid } from './worktree-inspection';
 import type { StudioStore } from './store';
 
 interface SourceRow { note_id: string; project_id: string; repository: string; commit_hash: string; subject: string; committed_at: string; attached_at: string }
-const HASH = /^[a-f0-9]{40,64}$/i;
 const GIT_TIMEOUT_MS = 5_000;
 const MAX_REVIEW_PATHS = 200;
 
@@ -22,11 +23,13 @@ export function installMemoryGitSources(db: Database.Database): void {
   );`);
 }
 
-function git(cwd: string, args: string[], raw = false): Promise<{ output: string; exit: number }> {
+function git(cwd: string, args: string[], raw = false, deadline = Date.now() + GIT_TIMEOUT_MS): Promise<{ output: string; exit: number }> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.reject(new Error('Zeitlimit für die Git-Quellenprüfung erreicht.'));
   return new Promise((resolve, reject) => {
-    execFile('git', ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args], {
-      cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 256_000, windowsHide: true,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+    execFile('git', [...gitOptions, '-c', 'log.showSignature=false', ...args], {
+      cwd, encoding: 'utf8', timeout: Math.min(GIT_TIMEOUT_MS, remaining), maxBuffer: 256_000, windowsHide: true,
+      env: gitEnvironment(),
     }, (error, stdout) => {
       if (error?.killed || error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') { reject(new Error('Git-Quellenprüfung überschritt das Zeit- oder Größenlimit.')); return; }
       if (error?.code === 'ENOENT') { reject(new Error('Git ist nicht installiert oder nicht erreichbar.')); return; }
@@ -53,7 +56,7 @@ function checkedNote(store: StudioStore, projectId: string, noteId: string): voi
 }
 
 function validatedCommit(value: string): string {
-  if (typeof value !== 'string' || !HASH.test(value)) throw new Error('Ungültiger vollständiger Git-Commit-Hash.');
+  if (typeof value !== 'string' || !oid.test(value.toLowerCase())) throw new Error('Ungültiger vollständiger Git-Commit-Hash.');
   return value.toLowerCase();
 }
 
@@ -77,23 +80,38 @@ async function commitDetails(repository: string, hash: string): Promise<MemoryGi
 }
 
 /** A changed path is a review hint, not a verdict about the note's content. */
-async function reviewCitedCommitFiles(repository: string, hash: string): Promise<MemoryGitFileReview> {
-  const parents = await git(repository, ['show', '-s', '--format=%P', hash]);
+async function reviewCitedCommitFiles(repository: string, hash: string, head = 'HEAD', deadline = Date.now() + GIT_TIMEOUT_MS): Promise<MemoryGitFileReview> {
+  const parents = await git(repository, ['show', '-s', '--format=%P', hash], false, deadline);
   if (parents.exit !== 0 || parents.output.split(/\s+/).filter(Boolean).length > 1) return 'unavailable';
-  const touched = await git(repository, ['diff-tree', '--root', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', hash], true);
+  const touched = await git(repository, ['diff-tree', '--root', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', hash], true, deadline);
   if (touched.exit !== 0) return 'unavailable';
   const paths = touched.output.split('\0').filter(Boolean);
   if (!paths.length || paths.length > MAX_REVIEW_PATHS) return 'unavailable';
   const literalPaths = paths.map((path) => `:(literal)${path}`);
-  const cited = await git(repository, ['ls-tree', '-r', '--name-only', '-z', hash, '--', ...literalPaths], true);
+  // Compare modes and object IDs from the trees. Never read a blob or invoke a diff driver.
+  const entries = (ref: string) => git(repository, ['ls-tree', '-r', '-z', ref, '--', ...literalPaths], true, deadline);
+  const pathsOf = (output: string) => new Set(output.split('\0').filter(Boolean).map(row => row.slice(row.indexOf('\t') + 1)));
+  const cited = await entries(hash);
   if (cited.exit !== 0) return 'unavailable';
-  const citedFiles = new Set(cited.output.split('\0').filter(Boolean));
-  const current = await git(repository, ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...literalPaths], true);
+  const citedFiles = pathsOf(cited.output);
+  const current = await entries(head);
   if (current.exit !== 0) return 'unavailable';
-  const available = new Set(current.output.split('\0').filter(Boolean));
+  const available = pathsOf(current.output);
   if (paths.some((path) => citedFiles.has(path) && !available.has(path))) return 'missing-files';
-  const diff = await git(repository, ['diff', '--quiet', '--no-ext-diff', hash, 'HEAD', '--', ...literalPaths]);
-  return diff.exit === 0 ? 'unchanged' : diff.exit === 1 ? 'changed' : 'unavailable';
+  return cited.output === current.output ? 'unchanged' : 'changed';
+}
+
+/** Reuse the same bounded comparison at a specific launch commit and in the note inspector. */
+export async function inspectMemoryCommit(repository: string, commit: string, head: string, deadline: number):
+  Promise<Exclude<GitMemoryReview['state'], 'repository-changed'>> {
+  const hash = validatedCommit(commit);
+  const current = validatedCommit(head);
+  const type = await git(repository, ['cat-file', '-t', hash], false, deadline);
+  if (type.exit !== 0 || type.output !== 'commit') return 'missing';
+  const ancestor = await git(repository, ['merge-base', '--is-ancestor', hash, current], false, deadline);
+  if (ancestor.exit !== 0) return ancestor.exit === 1 ? 'outside-history' : 'unavailable';
+  const review = await reviewCitedCommitFiles(repository, hash, current, deadline);
+  return review === 'unavailable' ? 'unchecked' : review;
 }
 
 export async function attachMemoryGitSource(store: StudioStore, input: { projectId: string; noteId: string; commit: string }): Promise<MemoryGitSource> {
@@ -129,13 +147,10 @@ export async function memoryGitSource(store: StudioStore, input: { projectId: st
     const repository = await repositoryFor(store, input.projectId);
     if (!samePath(repository, row.repository)) state = 'repository-changed';
     else {
-      const type = await git(repository, ['cat-file', '-t', row.commit_hash]);
-      if (type.exit !== 0 || type.output !== 'commit') state = 'missing';
-      else {
-        const ancestor = await git(repository, ['merge-base', '--is-ancestor', row.commit_hash, 'HEAD']);
-        state = ancestor.exit === 0 ? 'in-history' : ancestor.exit === 1 ? 'outside-history' : 'unavailable';
-        if (state === 'in-history') fileReview = await reviewCitedCommitFiles(repository, row.commit_hash);
-      }
+      const current = await git(repository, ['rev-parse', '--verify', 'HEAD']);
+      const review = await inspectMemoryCommit(repository, row.commit_hash, current.output, Date.now() + GIT_TIMEOUT_MS);
+      if (review === 'missing' || review === 'outside-history' || review === 'unavailable') state = review;
+      else { state = 'in-history'; fileReview = review === 'unchecked' ? 'unavailable' : review; }
     }
   } catch { /* Keep the stored citation visible when Git or the project is unavailable. */ }
   return { noteId: row.note_id, hash: row.commit_hash, subject: row.subject, committedAt: row.committed_at, attachedAt: row.attached_at, state, fileReview };

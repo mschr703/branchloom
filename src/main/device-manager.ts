@@ -29,9 +29,10 @@ import { checkedTeamSpecialistReply, runTeamSpecialist } from './team-manager-sp
 import type { TeamSpecialistNote, TeamSpecialistReply } from '../shared/team-manager-specialists';
 import { automaticDailyLimit, type FollowupRequest } from '../shared/manager-followup';
 import { ManagerFollowups, followupRunKey, type FollowupFacts } from './manager-followup';
+import { reviewTaskNotSent, type ManagerReviewTaskRequest } from '../shared/manager-review-task';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'projectMembers' | 'board' | 'teamManagerCoordination' | 'teamManagerSettings'>
-  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy' | 'memberRunEvents' | 'listTeamTopicMutes'>>;
+  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy' | 'memberRunEvents' | 'listTeamTopicMutes' | 'managerReviewTask' | 'checkoutSession'>>;
 type Code = typeof errors[keyof typeof errors];
 type Target = { id: string; revision: number; available: boolean };
 type Pending = { scope: DeviceManagerScope; agentId: string; digest: string; approval: string; expires: number;
@@ -191,6 +192,16 @@ export class DeviceManagerService {
   private generation = 0;
   private readonly followups = new ManagerFollowups({
     facts: scope => this.followupFacts(scopeOf(scope)),
+    submit: async (command, current, expected) => {
+      if (!this.remote.managerReviewTask || !this.remote.checkoutSession || this.active || this.preparing)
+        throw Error(reviewTaskNotSent);
+      const { workspaceId, projectId, expectedMemberId: memberId } = command;
+      const session = await this.remote.checkoutSession(workspaceId);
+      if (session.memberId !== memberId || (await this.connection({ workspaceId, projectId, memberId })).token !== expected)
+        throw Error(reviewTaskNotSent);
+      return this.remote.managerReviewTask(command,
+        () => current() && !this.active && !this.preparing && !projectPauseRequested(this.store, projectId), session);
+    },
     invoke: async (facts, controller, agent, task, runId, automatic, stillCurrent) => {
       if (this.active || this.preparing) fail(errors.busy);
       const scope = scopeOf(facts.settings);
@@ -366,6 +377,16 @@ export class DeviceManagerService {
   }
 
   leaveFollowup() { this.followups.stop(); }
+
+  async reviewTask(input: ManagerReviewTaskRequest) {
+    try {
+      scopeOf(input);
+      return await this.followups.reviewTask(input);
+    } catch (reason) {
+      if (reason instanceof Error && reason.message === reviewTaskNotSent) throw Error(reviewTaskNotSent);
+      throw safeFailure(reason);
+    }
+  }
 
   async save(input: SaveDeviceManager): Promise<DeviceManagerSettings> {
     try {

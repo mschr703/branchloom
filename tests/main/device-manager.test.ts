@@ -1215,3 +1215,101 @@ it.each(['cancelled', 'failed', 'revoked', 'evidence changed'])(
     expect(f.review).toHaveBeenCalledOnce();
     expect(f.run).not.toHaveBeenCalled();
   });
+
+async function preparedReviewTask() {
+  const f = await followupFixture();
+  const submit = vi.fn();
+  const target = { id: randomUUID(), name: 'To Do', startsAgent: false };
+  f.board.columns.unshift(target);
+  f.board.supportsReviewTasks = true;
+  Object.assign(f.remote, { managerReviewTask: submit, checkoutSession: vi.fn(async () => ({
+    memberId: f.scope.memberId, fingerprint: 'synthetic' })) });
+  const runId = f.finish();
+  const recipient = f.roster[1]!;
+  const fields = { title: 'Tastatur prüfen', nextStep: 'Tab-Reihenfolge dokumentieren', priority: 'medium' as const,
+    plannedDueDate: null, columnId: target.id, columnName: target.name, assigneeMemberId: recipient.id,
+    assigneeName: recipient.displayName, roleRevision: recipient.roleRevision, profileRevision: recipient.profileRevision ?? 0 };
+  const draft = { ...f.viewer, action: 'prepare' as const, runId, fields };
+  const offer = (await f.inspect()).offers[0]!;
+  await expect(service.reviewTask(draft)).rejects.toThrow();
+  await f.send({ action: 'ask', confirmed: true, approval: offer.approval });
+  const preview = await service.reviewTask(draft);
+  if (preview?.action !== 'preview') throw Error('Expected review preview');
+  const create = { ...f.viewer, action: 'create' as const, confirmed: true as const, approval: preview.approval };
+  return { ...f, target, submit, draft, create, preview, recipient };
+}
+
+it.each(['source', 'profile', 'assignee', 'role', 'revoked', 'credentials', 'hidden', 'stopped', 'changed target', 'auto',
+  'expiry', 'queue', 'mute', 'legacy', 'unconfirmed', 'another preview', 'view', 'unsupported'])(
+  'rejects a confirmed review task after %s without another specialist call or sending a command', async mode => {
+    const f = await preparedReviewTask();
+    if (mode === 'source') f.board.cards[0]!.revision++;
+    if (mode === 'profile') f.recipient.profileRevision = 4;
+    if (mode === 'assignee') f.recipient.displayName = 'Updated name';
+    if (mode === 'role') f.recipient.roleRevision++;
+    if (mode === 'revoked') f.workspace.projects[0]!.canAcceptPlan = false;
+    if (mode === 'credentials') f.connection.credential = 'y'.repeat(43);
+    if (mode === 'hidden') f.hide();
+    if (mode === 'stopped') service.leaveFollowup();
+    if (mode === 'changed target') f.target.name = 'Different';
+    if (mode === 'auto') f.target.startsAgent = true;
+    if (mode === 'expiry') vi.setSystemTime(Date.now() + 120_001);
+    if (mode === 'queue') f.board.queueState = 'running';
+    if (mode === 'mute') f.muted.push(f.draft.runId, f.board.cards[0]!.id);
+    if (mode === 'legacy') delete f.board.supportsReviewTasks;
+    if (mode === 'unconfirmed') Object.assign(f.create, { confirmed: false });
+    if (mode === 'another preview') await service.reviewTask(f.draft);
+    if (mode === 'view') f.create.viewId = randomUUID();
+    if (mode === 'unsupported') Object.assign(f.remote, { managerReviewTask: undefined });
+    await expect(service.reviewTask(f.create)).rejects.toThrow();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.review).toHaveBeenCalledOnce();
+    expect(f.run).not.toHaveBeenCalled();
+  });
+
+it('rejects private or unsupported task fields and malformed replies without exposing them or retrying', async () => {
+  const f = await preparedReviewTask();
+  for (const change of [{ title: ' ' }, { title: 'a'.repeat(161) }, { nextStep: 'first\nsecond' },
+    { nextStep: 'Read C:\\Users\\Synthetic\\secrets.txt' }, { nextStep: 'x'.repeat(241) },
+    { plannedDueDate: '2031-02-29' }, { priority: 'now' }, { question: 'Not public' }])
+    await expect(service.reviewTask({ ...f.draft, fields: { ...f.draft.fields, ...change } })).rejects.toThrow();
+  expect(f.submit).not.toHaveBeenCalled();
+  const fresh = await service.reviewTask(f.draft);
+  if (fresh?.action !== 'preview') throw Error('Expected review preview');
+  f.submit.mockResolvedValue({ action: 'created', mutationId: fresh.mutationId, source: fresh.source, digest: 'c'.repeat(64) });
+  await expect(service.reviewTask({ ...f.create, approval: fresh.approval })).rejects.toThrow();
+  await expect(service.reviewTask({ ...f.viewer, action: 'status', mutationId: fresh.mutationId })).rejects.toThrow();
+  expect(f.submit.mock.calls.map(([cmd]) => cmd.action)).toEqual(['create', 'status']);
+});
+
+it('can stop a two-question window and keep one private answer while invalidating its automatic permit', async () => {
+  const f = await followupFixture();
+  const permit = await f.arm(2);
+  const runId = f.finish();
+  const poll = await f.poll(permit);
+  expect(poll.window?.remaining).toBe(1);
+  const stopped = await f.inspect();
+  expect(stopped.window).toBeUndefined();
+  expect(stopped.opinions).toMatchObject([{ runId, automatic: true }]);
+  f.finish(1);
+  await expect(f.poll(permit)).rejects.toThrow();
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('retains the first paid answer when more than three still-current handoffs are reviewed', async () => {
+  const f = await followupFixture();
+  f.finish();
+  for (let index = 1; index < 5; index++) {
+    if (!f.board.cards[index]) f.board.cards.push({ ...f.board.cards[0]!, id: randomUUID() });
+    f.finish(index);
+  }
+  let panel = await f.inspect();
+  expect(panel.offers).toHaveLength(3);
+  const first = panel.offers[0]!.runId;
+  for (let i = 0; i < 5; i++)
+    panel = await f.send({ action: 'ask', confirmed: true, approval: panel.offers[0]!.approval });
+  expect(panel.opinions).toHaveLength(5);
+  expect(panel.opinions.at(-1)?.runId).toBe(first);
+  expect(panel.offers).toEqual([]);
+  expect(f.review).toHaveBeenCalledTimes(5);
+});

@@ -23,6 +23,28 @@ export interface ChangelogRunLink {
   cardTitle: string;
 }
 
+/** The two commit IDs were observed before and after the run. They do not prove authorship. */
+export interface ChangelogReversalStep extends ChangelogRunLink {
+  before: string;
+  after: string;
+  observedAt: string;
+  cardRevision: number;
+  currentRevision: number;
+}
+
+export interface ChangelogReversal {
+  reviewKey: string;
+  intentional: boolean;
+  steps: ChangelogReversalStep[];
+}
+
+export interface ChangelogReversalDecision {
+  projectId: string;
+  expectedHead: string;
+  reviewKey: string;
+  intentional: boolean;
+}
+
 export interface ChangelogMainUpdate {
   /** First-parent changes from the preceding local tracking ref, newest first. */
   baseHash?: string;
@@ -141,6 +163,8 @@ export interface ProjectChangelog {
   commits: ChangelogCommit[];
   /** Repository-wide, selected by reflog time independently of visible commits. */
   pushReceipts?: ChangelogPushReceipt[];
+  /** Exact local first-parent tree returns. Omitted from exported summaries. */
+  reversals?: ChangelogReversal[];
   morePushesAvailable?: boolean;
   moreAvailable: boolean;
   issues: ChangelogIssue[];

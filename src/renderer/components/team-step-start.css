@@ -1,0 +1,13 @@
+.team-step-start {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 10px 0;
+  border-block: 1px solid var(--border);
+  line-height: 1.5;
+}
+.team-step-start strong { font-size: 13px; font-weight: 600; }
+.team-step-start strong svg { vertical-align: middle; }
+.team-step-start p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-step-start label { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.team-step-start input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; }

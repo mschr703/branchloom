@@ -294,6 +294,27 @@ describe('explicit local workflow rounds', () => {
     expect(g.start).toHaveBeenCalledTimes(1);
   });
 
+  it('rechecks the shared ancestor just before spawning the join, even after both branches passed', () => {
+    const f = setup();
+    f.confirm();
+    f.finish();
+    f.finish();
+    f.finish();
+    const spawned = vi.fn();
+    f.start.mockImplementationOnce(input => {
+      f.store.updateCard({ id: f.card('plan'), description: 'Revised during checkout preparation' });
+      input.beforeRoundSpawn!();
+      spawned();
+      throw new Error('unexpected');
+    });
+    f.finish();
+    expect(spawned).not.toHaveBeenCalled();
+    expect(f.flow('join').state).toBe('paused');
+    expect(f.flow('join').startError?.message).toContain('Abschluss');
+    expect(f.status().reason).toBe('changed');
+    expect(f.store.latestSession(f.card('join'))).toBeNull();
+  });
+
   it('rejects a damaged receipt and retains stop information without granting any subsequent steps', () => {
     const f = setup();
     f.confirm();

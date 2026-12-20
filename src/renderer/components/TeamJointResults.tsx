@@ -6,6 +6,9 @@ import { useReviewPromotion, type PromoteReview, type ReviewTransition } from '.
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { jointTest, reviewableGroup as ready } from '../team-manager-evidence';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
+import { teamCardNumbers } from '../team-card-numbers';
+import { projectActivityText } from '../team-project-language';
+import { useUiLanguage } from '../ui-language';
 import { TeamJointProject, useJointProject } from './TeamJointProject';
 import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
 import type { JointCheckStatus, SetJointCheckStatus } from '../../shared/team-joint-check-status';
@@ -172,6 +175,7 @@ function JointWaitControl({ view, disabled, watch, refreshWatch }: WatchProps & 
 }
 
 export function TeamJointResults(props: Props) {
+  const t = projectActivityText[useUiLanguage()];
   const [open, setOpen] = useState(false);
   const shared = !!props.groupId || props.board.cards.some(card => card.coordination);
   const reports = new Map<string, string>();
@@ -184,7 +188,7 @@ export function TeamJointResults(props: Props) {
   if ((!shared && !monitoring.watch) || typeof window.studio.teamJointOverview !== 'function') return null;
   return <>
     <button type="button" className="text-button joint-trigger" aria-haspopup="dialog"
-      onClick={() => setOpen(true)}><Files size={16} aria-hidden="true" />{props.groupId ? 'Ergebnis öffnen' : 'Ergebnisse'}
+      onClick={() => setOpen(true)}><Files size={16} aria-hidden="true" />{props.groupId ? t.openResult : t.results}
       {!props.groupId && (monitoring.watch || reports.size > 0) && <span className="joint-watch-label" role="status">
         {monitoring.watch ? statusText[monitoring.watch.state] : reports.size === 1 ? '1 Prüfbericht' : reports.size + ' Prüfberichte'}
       </span>}
@@ -202,6 +206,7 @@ export function TeamJointReview(props: Props & { groupId: string; close: () => v
 
 type DialogProps = Props & WatchProps & { latest?: string; close: () => void };
 function ResultsDialog(props: DialogProps) {
+  const t = projectActivityText[useUiLanguage()];
   const { workspaceId, projectId, memberId, close, board } = props;
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -271,8 +276,8 @@ function ResultsDialog(props: DialogProps) {
     event.preventDefault(); close();
   }} onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <div className="joint-head">
-      <div><h2 id={heading}>Gemeinsame Ergebnisse</h2><p>{board.projectName}</p></div>
-      <button className="icon-button" aria-label="Ergebnisse schließen" type="button" onClick={close}><X size={19} /></button>
+      <div><h2 id={heading}>{t.jointResults}</h2><p>{board.projectName}</p></div>
+      <button className="icon-button" aria-label={t.closeResults} type="button" onClick={close}><X size={19} /></button>
     </div>
     <div className="joint-body">
       {props.watch && <JointNotice key={props.watch.id} {...props}
@@ -325,21 +330,24 @@ type GroupProps = DialogProps & { group: TeamManagerGroupStatus };
 function CardRows({ group, board, members, close, onCard, status, result, action }: GroupProps & {
   status?: JointOverview | null; result?: JointResult | null; action?: (part: JointPart) => React.ReactNode;
 }) {
+  const t = projectActivityText[useUiLanguage()];
+  const numbers = teamCardNumbers(board.cards);
   return <ol className="joint-rows">{group.runs.map(run => {
     const card = board.cards.find(row => row.id === run.cardId);
     const part = status?.parts.find(row => row.runId === run.runId);
     const actor = members?.find(item => item.id === part?.actorId)?.displayName ??
       board.recentMemberRuns.find(item => item.runId === run.runId)?.actorName;
     const commit = result?.contributions.find(item => item.runId === run.runId)?.commit;
-    const title = card?.title || 'Karte ' + cardNumber(run.cardId);
+    const number = numbers.get(run.cardId) ?? cardNumber(run.cardId);
+    const title = card?.title || 'Karte ' + number;
     return <li key={run.cardId}>
-      <div>{card && onCard ? <button className="joint-link" type="button" onClick={() => {
+      <div>{card && onCard ? <button className="joint-link" type="button" aria-label={t.openCard + ' · ' + title + ' · ' + number} onClick={() => {
         close(); onCard(run.cardId);
       }}>{title} <ArrowUpRight size={14} aria-hidden="true" /></button> : <strong>{title}</strong>}
         <div className="joint-meta">
-          <span title={run.cardId}>{cardNumber(run.cardId)}</span>
+          <span title={run.cardId}>{number}</span>
           {actor && <span>{actor}</span>}
-          {run.runId && <span title={run.runId}>Lauf {short(run.runId)}</span>}
+          {run.runId && <span title={run.runId}>{t.run} {short(run.runId)}</span>}
           {commit && <code title={commit}>{short(commit)}</code>}
         </div></div>
       {part && action ? action(part) :
@@ -491,7 +499,7 @@ function ContributionReview(props: GroupProps & {
       const card = props.board.cards.find(item => item.id === source.cardId);
       return card && <button className="text-button" type="button" disabled={!props.onCard} key={card.id}
         onClick={() => { props.close(); props.onCard?.(card.id); }}>
-        {cardNumber(card.id)} · {card.title}</button>;
+        {teamCardNumbers(props.board.cards).get(card.id)} · {card.title}</button>;
     })}</div>
     {props.members?.some(m => m.id === memberId && m.canStartAgent) &&
       <TeamAgentSetupPanel workspaceId={workspaceId} projectId={projectId} memberId={memberId} compact />}

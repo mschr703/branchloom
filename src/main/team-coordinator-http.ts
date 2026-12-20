@@ -18,6 +18,8 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
 import { applyTeamBoardChange } from './team-board-change';
 import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
 import { hasArchiveRequests } from './team-archive-requests';
+import { createReviewTask, reviewTaskSources } from './team-review-task';
+import { checkedReviewCommand } from '../shared/manager-review-task';
 import { ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION } from '../shared/team-card-archive';
 import { checkedTeamLabels } from './team-board-labels';
 import { readTeamPlanSnapshot, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
@@ -39,6 +41,8 @@ import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM
 import { checkedTeamRunOrderChange } from '../shared/team-run-order';
 import { checkedTeamCardBefore } from '../shared/team-run-order';
 import { insertTeamCardBefore } from './team-run-order';
+import { selectedWorkerSteps } from './team-workflow-worker';
+import { STEP_CHANGED } from '../shared/team-worker-step';
 import { teamRunGates, TEAM_RUN_BLOCKED } from './team-run-gate';
 import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
@@ -356,6 +360,15 @@ export class TeamCoordinatorHttp {
         if (input.projectId !== projectId || (!read && (workflowPlans[2] || input.operation.action === 'read')))
           throw Error(TEAM_ORDER_INVALID);
         return reply(response, 200, teamWorkflowPlans(this.store, actorCredential, input, this.hostedAccountsRequired));
+      }
+      const task = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/review-task$/.exec(path);
+      if (task && request.method === 'POST') {
+        if (this.managerExecutor || !this.hostedAccountsRequired) throw Error(TEAM_ORDER_DENIED);
+        const command = checkedReviewCommand(await body(request, 8192));
+        if (requestUrl.search || command.projectId !== task[1]) throw Error(TEAM_ORDER_INVALID);
+        const receipt = createReviewTask(this.store, actorCredential, command, this.hostedAccountsRequired, this.now());
+        if (receipt && !receipt.repeated) this.broadcastCard(command.projectId, receipt.cardId, receipt.revision);
+        return reply(response, 200, receipt);
       }
       const before = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/predecessor$/.exec(path);
       if (before && request.method === 'POST') {
@@ -909,6 +922,7 @@ export class TeamCoordinatorHttp {
             .all(board[1]!, ...visibleCardIds) as Array<{ id: string; content_revision: number; assignee_member_id: string | null;
               planned_due_date: string | null; completed_at: string | null; archiveStamp: string | null }> : [];
           const stamps = new Map(rows.map(row => [row.id, row.archiveStamp]));
+          const steps = selectedWorkerSteps(this.store.db, reader.workspaceId, board[1]!, visibleCardIds);
           const gates = teamRunGates(this.store, board[1]!, visibleCardIds, this.hostedAccountsRequired);
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
           const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
@@ -936,7 +950,9 @@ export class TeamCoordinatorHttp {
             .all(board[1]!, ...visibleCardIds) as Array<{ runId: string; cardId: string;
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null }> : [];
-          return { ...snapshot, supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
+          const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
+          return { ...snapshot, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
+            supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
             supportsRunSupplements: true,
             cardArchiveVersion: ARCHIVE_VERSION,
             ...(hasArchiveRequests(this.store.db, reader, board[1]!) ? { pendingArchiveRequests: true } : {}),
@@ -945,6 +961,8 @@ export class TeamCoordinatorHttp {
             ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
             ...(supplements.has(card.id) ? { supplement: supplements.get(card.id) } : {}),
+            ...(reviewSources.has(card.id) ? { reviewSource: reviewSources.get(card.id) } : {}),
+            ...(steps.has(card.id) ? { workflowStep: steps.get(card.id) } : {}),
             ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
@@ -971,6 +989,7 @@ export class TeamCoordinatorHttp {
         const result = reserveTeamMemberRun(this.store, { credential: actorCredential,
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
+          stepDigest: value.stepDigest as string | undefined,
           coordinationVersion: value.coordinationVersion as number | undefined }, new Date(), this.hostedAccountsRequired);
         return reply(response, result.repeated ? 200 : 201, result);
       }
@@ -1413,7 +1432,7 @@ export class TeamCoordinatorHttp {
         message === 'Team agent start permission is locked while this member has an active run.' ||
         message === 'Team card is active. Pause the queue and finish its run before starting another agent.') {
         reply(response, 423, { error: message });
-      } else if (message === 'Team coordination needs review.') {
+      } else if (message === STEP_CHANGED || message === 'Team coordination needs review.') {
         reply(response, 409, { error: message });
       } else if (message === 'Host Git base changed. Reserve again after review.' ||
         message === 'Team review route changed. Reload before saving.' ||

@@ -28,7 +28,7 @@ import { StudioStore } from '../../src/main/store';
 const roots: string[] = [];
 afterEach(() => { fake.children.length = 0; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); });
 
-async function run(completed: boolean, changed = true) {
+async function run(completed: boolean, changed = true, failedWrite = false) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-auto-review-runner-'));
   roots.push(root);
   const projectPath = join(root, 'project');
@@ -50,12 +50,13 @@ async function run(completed: boolean, changed = true) {
     const session = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', prompt: 'Synthetic work', directCardStart: true });
     expect(directAutoReviewOutcome(store, session.id)?.state).toBe('pending');
     fake.children.at(-1)!.data('{"type":"turn.started"}\n');
+    if (failedWrite) fake.children.at(-1)!.data('{"type":"item.completed","item":{"type":"file_change","status":"failed","changes":[{"path":"blocked.txt"}]}}\n');
     if (completed) fake.children.at(-1)!.data('{"type":"turn.completed"}\n');
     if (changed) writeFileSync(join(projectPath, 'readme.txt'), 'after\n');
     fake.children.at(-1)!.exit(0);
     await Promise.race([finished, new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Finalize timed out')), 10_000))]);
     return { columnId: store.card(card.id).columnId, executingId: columns[2]!.id, reviewId: columns[3]!.id,
-      outcome: directAutoReviewOutcome(store, session.id), receipt: sessionFinalization(store, session.id) };
+      session: store.session(session.id), outcome: directAutoReviewOutcome(store, session.id), receipt: sessionFinalization(store, session.id) };
   } finally { runner.dispose(); store.close(); }
 }
 
@@ -76,4 +77,12 @@ it('keeps an output-only completed run in Executing despite exit 0 and a Git sna
   const result = await run(true, false);
   expect(result.columnId).toBe(result.executingId);
   expect(result.outcome).toMatchObject({ state: 'skipped', reason: 'no-change' });
+}, 15_000);
+
+it('retains the real zero exit but holds a completed turn with a failed write and other changes', async () => {
+  const result = await run(true, true, true);
+  expect(result.columnId).toBe(result.executingId);
+  expect(result.session).toMatchObject({ state: 'failed', exitCode: 0 });
+  expect(result.outcome?.state).toBe('skipped');
+  expect(result.receipt?.gitCapture).toBe('captured');
 }, 15_000);

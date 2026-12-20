@@ -266,8 +266,8 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
     || Boolean(labelDraft.trim()) || labels.join('\n') !== card.labels.join('\n');
   const memoryAvailable = chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
   const request = useMemo(() => ({
-    projectId: card.projectId, cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined,
-  }), [card.projectId, card.id, chosenAgentId, prompt]);
+    projectId: card.projectId, cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined, useWorktree,
+  }), [card.projectId, card.id, chosenAgentId, prompt, useWorktree]);
   // Never reuse an earlier choice after a recipient, task, or launch setting changes.
   const memoryKey = JSON.stringify([request, card.updatedAt, unsavedCard, chosenAgent?.kind, chosenAgent?.model,
     codexStartMode, useWorktree, hasRunningSession, memoryRevision]);

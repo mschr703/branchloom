@@ -7,6 +7,8 @@ import {
   type CardMemoryItem, type CardMemoryPreview, type CardMemoryRequest,
 } from '../../src/shared/card-memory';
 import { CardMemoryPicker } from '../../src/renderer/components/CardMemoryPicker';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { LanguagePreference } from '../../src/renderer/language';
 
 const request: CardMemoryRequest = { projectId: 'project', cardId: 'card', agentId: 'codex', prompt: 'Testauftrag' };
 const item = (id: string, extra: Partial<CardMemoryItem> = {}): CardMemoryItem => ({
@@ -39,8 +41,10 @@ async function setup(read: ((input: CardMemoryRequest) => Promise<CardMemoryPrev
   const root = createRoot(host);
   const onChange = vi.fn();
   dispose = async () => { await act(async () => root.unmount()); host.remove(); };
-  const render = (input: CardMemoryRequest) => act(async () => {
-    root.render(<CardMemoryPicker request={input} onChange={onChange} />);
+  const render = (input: CardMemoryRequest, language: LanguagePreference = 'de') => act(async () => {
+    root.render(<UiLanguageContext.Provider value={language}>
+      <CardMemoryPicker request={input} onChange={onChange} />
+    </UiLanguageContext.Provider>);
   });
   await render(request);
   const button = (text: string) => [...host.querySelectorAll('button')].find((node) => node.textContent === text)!;
@@ -54,6 +58,49 @@ async function setup(read: ((input: CardMemoryRequest) => Promise<CardMemoryPrev
   const open = () => click(host.querySelector<HTMLElement>('.card-memory-picker > summary')!);
   return { host, onChange, render, click, search, button, source, open };
 }
+
+it('shows Git evidence at the chosen checkout and clears historical consent when the user requests a fresh review', async () => {
+  const commit = 'a'.repeat(40);
+  const head = 'b'.repeat(40);
+  const changed = item('review', { git: { commit, state: 'changed', head } });
+  const blocked = item('blocked', { git: { commit, state: 'repository-changed', head: null } });
+  const unavailable = item('unavailable', { git: { commit, state: 'unavailable', head: null } });
+  const read = vi.fn().mockResolvedValueOnce(preview(changed, blocked, unavailable))
+    .mockResolvedValue(preview(item('review', { git: { commit, state: 'missing-files', head: 'c'.repeat(40) } })));
+  const view = await setup(read);
+  await view.render({ ...request, useWorktree: true });
+  await tick();
+  expect(view.host.querySelector('summary')?.textContent).toContain('Git-Quelle prüfen');
+  await view.open();
+  expect(read).toHaveBeenCalledWith({ ...request, useWorktree: true });
+  expect(view.host.textContent).toContain('Git aaaaaaaaaa → Karten-Worktree bbbbbbbbbb');
+  expect(view.host.textContent).toContain('Betroffene Dateien geändert');
+  expect(view.host.textContent).toContain('Als historischen Hinweis verwenden');
+  expect(view.source(1).disabled).toBe(true);
+  expect(view.source(2).disabled).toBe(true);
+  expect(view.onChange).not.toHaveBeenCalled();
+  await view.click(view.source(0));
+  expect(view.host.querySelector('pre')?.textContent).toBe(formatCardMemory([changed]));
+  expect(view.onChange).toHaveBeenLastCalledWith({ query: '', sources: [{ id: changed.id, fingerprint: changed.fingerprint }] });
+  await view.click(view.button('Auswahl leeren und Git erneut prüfen'));
+  expect(view.onChange).toHaveBeenLastCalledWith(null);
+  await tick();
+  expect(view.host.textContent).toContain('Mindestens eine Datei fehlt');
+  expect(view.source(0).checked).toBe(false);
+  expect(view.host.querySelector('pre')).toBeNull();
+});
+
+it('identifies out-of-history citations in every supported language without changing the selected prompt', async () => {
+  const historical = item('review', { git: { commit: 'a'.repeat(40), state: 'outside-history', head: 'b'.repeat(40) } });
+  const view = await setup(vi.fn().mockResolvedValue(preview(historical)));
+  await tick(); await view.open(); await view.click(view.source(0));
+  for (const [language, phrase] of [['de', 'außerhalb dieses Verlaufs'], ['en', 'outside this history'],
+    ['fr', 'hors de cet historique'], ['zh-CN', '提交不在当前历史中'], ['ru', 'Коммита нет в этой истории']] as const) {
+    await view.render(request, language);
+    expect(view.host.textContent).toContain(phrase);
+    expect(view.host.querySelector('pre')?.textContent).toBe(formatCardMemory([historical]));
+  }
+});
 
 it('debounces automatic suggestions, reports counts while collapsed and never preselects a source', async () => {
   const read = vi.fn().mockResolvedValue({ ...preview(first, second), limited: true, blocked: 2 });

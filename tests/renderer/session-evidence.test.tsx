@@ -13,7 +13,8 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
     state: 'exited', endedAt: startedAt, exitCode: 0, output: '',
   }));
   const memory: RunLaunchEvidence['memory'] = [
-    { id: '013abcff-1111-4444-8111-111111111111', kind: 'note', fingerprint: 'a'.repeat(64), characters: 41 },
+    { id: '013abcff-1111-4444-8111-111111111111', kind: 'note', fingerprint: 'a'.repeat(64), characters: 41,
+      git: { commit: 'd'.repeat(40), state: 'missing-files' } },
     { id: 'beedddee-2222-4444-8111-111111111111', kind: 'dependency', fingerprint: 'b'.repeat(64), characters: 550 },
     { id: '120abcff-1111-4444-8111-111111111111', kind: 'decision', fingerprint: 'c'.repeat(64), characters: 34 },
   ];
@@ -25,7 +26,7 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
       configuredEffort: null, profileArgumentCount: 0, promptDelivery: 'pty-delayed',
       git: { scope: 'project', head: null, dirty: null, checkedAt: startedAt }, recordedAt: startedAt,
       version: null, versionCheck: 'unchecked', versionCheckedAt: null,
-      sources: sessionId === 'new' ? ['card-text', 'card-memory'] : ['card-text'],
+      sources: sessionId === 'new' ? ['card-text', 'task-revision', 'linked-whiteboard', 'card-memory'] : ['card-text'],
       ...(sessionId === 'new' ? { memory } : {}),
     },
   });
@@ -36,6 +37,8 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
   try {
     await act(async () => { root.render(<SessionEvidencePanel sessions={sessions} archived={false} onOpenQa={vi.fn()} />); });
     expect(host.textContent).toContain('Ausgewähltes Projektwissen');
+    expect(host.textContent).toContain('Auftragsänderung · Verknüpfte Whiteboard-Inhalte');
+    expect(host.textContent).toContain('Git dddddddddd · Mindestens eine Datei fehlt');
     expect(host.textContent).toContain('3 Auszüge aus dem Projektwissen');
     expect(host.textContent).toContain('Entscheidung #120abc · 34 Zeichen');
     expect(host.textContent).toContain('702 Token');
@@ -54,6 +57,7 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
     });
     expect(host.textContent).toContain('Kartentitel und Beschreibung');
     expect(host.textContent).not.toContain('Projektwissen');
+    expect(host.textContent).not.toContain('Git dddddddddd');
     expect(host.textContent).not.toContain('#013abc');
     expect(host.textContent).not.toContain('702 Token');
     expect(host.textContent).toContain('Tokenverbrauch unbekannt');

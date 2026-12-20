@@ -1,0 +1,20 @@
+.cl-reversals { min-width: 0; overflow-wrap: anywhere; }
+.cl-reversals > p { max-width: 80ch; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.cl-reversal-sequence { padding: 10px 0 16px; border-top: 1px solid var(--border); font-size: 14px; }
+.cl-reversal-sequence ol { display: grid; gap: 8px; padding-inline-start: 24px; margin: 4px 0 12px; }
+.cl-reversal-sequence li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cl-reversal-sequence li > div, .cl-reversal-sequence > div {
+  display: flex; gap: 4px 16px; align-items: baseline; flex-wrap: wrap;
+}
+.cl-reversal-sequence :is(time, small) { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.cl-reversal-sequence button.cl-link {
+  display: inline-flex; gap: 4px; align-items: center; padding: 6px 0; max-width: 100%; color: var(--text);
+  border: 0; background: transparent; text-align: start; white-space: normal; font-size: 14px;
+}
+.cl-reversal-sequence button svg { flex: none; color: var(--muted); }
+.cl-reversal-sequence button.cl-link:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
+.cl-reversal-sequence button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.cl-reversal-sequence [role=alert] { color: var(--danger); }
+@media (max-width: 650px), (pointer: coarse) {
+  .cl-reversals button, .cl-reversals summary { min-height: 44px; }
+}

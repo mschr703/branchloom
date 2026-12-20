@@ -40,11 +40,15 @@ export function checkPlanInputs(store: StudioStore, flow: Workflow, isolated: bo
   const blocker = planInputBlocker(store, flow);
   if (blocker) throw Error(blocker);
   const cardId = flow.cardIds[0]!;
-  for (const id of flow.plan!.after) {
+  // A completed intermediate task cannot make an earlier agent's stale result current.
+  // Visit a common source only once, even when both branches reach the same join.
+  const pending = new Set(flow.plan!.after);
+  for (const id of pending) {
     const parent = store.workflow(id);
     if (parent.projectId !== flow.projectId || !parent.plan || parent.plan.runId !== flow.plan!.runId)
       throw new Error('Der Ablauf ist nicht mehr vollständig. Prüfe die Zuordnung der Vorgängerkarten.');
     parents.add(verifyParent(store, parent));
+    for (const ancestor of parent.plan.after) pending.add(ancestor);
   }
   if (!isolated && (flow.steps[flow.currentStep - 1]?.useWorktree || store.cardWorktree(cardId))) parents.add(cardId);
   for (const id of parents) {
@@ -52,19 +56,21 @@ export function checkPlanInputs(store: StudioStore, flow: Workflow, isolated: bo
     if (review && (review.ahead > 0 || review.sourceStatus.length))
       throw new Error('Öffne „' + store.card(id).title + '“. Prüfe den Worktree und übernimm seine Änderungen ins Projekt, bevor du fortfährst.');
   }
-  if (isolated && (parents.size || (flow.currentStep > 0 && !flow.steps[flow.currentStep - 1]!.useWorktree))) {
+  const enteringTree = flow.currentStep > 0 && !flow.steps[flow.currentStep - 1]!.useWorktree;
+  if (isolated && (parents.size || enteringTree)) {
     assertCleanWorktreeBase(store.project(flow.projectId).path);
     const review = reviewCardWorktree(store, cardId);
-    if (review && (review.behind > 0 || (!flow.currentStep && (review.ahead > 0 || review.sourceStatus.length))))
+    if (review && (review.behind > 0 || ((!flow.currentStep || enteringTree) && (review.ahead > 0 || review.sourceStatus.length))))
       throw new Error('Aktualisiere zuerst den Worktree der Folgeaufgabe auf den gemeinsamen Projektstand.');
   }
 }
 
 /** A direct start, resume or another route on the same card must respect an unfinished plan.
- * This can read Git. Keep it out of board polling and out of projects without plan edges. */
+ * Independent tasks can also change checkout between stages. Include those once they have
+ * a prior step. This can read Git, so keep it out of board polling. */
 export function checkPlanCardInputs(store: StudioStore, cardId: string, isolated: boolean): void {
   const rows = store.db.prepare(`SELECT m.workflow_id FROM workflow_plan_members m
     JOIN workflows w ON w.id = m.workflow_id WHERE m.card_id = ? AND w.state NOT IN ('done','cancelled')
-      AND json_array_length(m.after_json) > 0`).all(cardId) as { workflow_id: string }[];
+      AND (json_array_length(m.after_json) > 0 OR w.current_step > 0)`).all(cardId) as { workflow_id: string }[];
   for (const { workflow_id } of rows) checkPlanInputs(store, store.workflow(workflow_id), isolated);
 }

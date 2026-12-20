@@ -140,7 +140,8 @@ function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 
   const change = (action: 'advance' | 'confirm' | 'restart') => {
     if (!card || !link || !progress) return;
     if (action === 'restart' && !window.confirm(s('restartQuestion'))) return;
-    void apply({ action, ...mutation(), source: version(detail), card: bind(card), step: link.step, stepRevision: progress.revision });
+    void apply({ action, ...mutation(), source: version(detail), card: bind(card), step: link.step, stepRevision: progress.revision,
+      ...(action === 'confirm' && progress.unchanged && { acceptedUnchanged: true as const }) });
   };
   return <div className="wf-plan-split">
     <div className="wf-plan-overview">
@@ -164,9 +165,10 @@ function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 
           <button type="button" className="secondary-button" disabled={paused} onClick={() => change('advance')}>
             {next.id === card.columnId ? s('next') : s('move')} <ArrowRight size={14} />{next.name}
           </button>}
+        {state === 'selected' && progress.unchanged && <p role="status">{s('unchanged')}</p>}
         {state === 'selected' && !blocked(task) && (progress.needsRun ? <p>{s('needsRun')}</p> :
           <button type="button" className="secondary-button" disabled={paused} onClick={() => change('confirm')}>
-            {s('finish')} · {link.step}
+            {progress.unchanged ? s('acceptUnchanged') : s('finish')} · {link.step}
           </button>)}
         {(state === 'stale' || aligned) && <button type="button" className="text-button" disabled={paused}
           onClick={() => change('restart')}>{s('restart')}</button>}

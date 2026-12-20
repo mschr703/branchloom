@@ -93,7 +93,7 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
 
   function invalidStep(step: WorkflowPlanStep) {
     return !columns.some(column => column.id === step.columnId) || (profiles
-      ? step.agentId ? !profiles.some(agent => agent.id === step.agentId && (agent.role ?? null) === step.role) : !!step.role
+      ? step.agentId ? !profiles.some(agent => agent.id === step.agentId && (agent.role ?? null) === step.role) : !!step.role || !!step.unassigned
       : !!step.agentId);
   }
   async function save() {
@@ -164,7 +164,7 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
         {task.steps.map((step, index) => {
           const number = index + 1;
           const previous = task.steps[index - 1];
-          const missing = profiles && step.agentId && !profiles.some(agent => agent.id === step.agentId);
+          const missing = profiles && (step.unassigned || (step.agentId && !profiles.some(agent => agent.id === step.agentId)));
           return <div key={index} role="group" aria-label={t('step') + ' ' + number} className="wf-plan-step">
             <div className="wf-plan-tools">
               <strong>{t('step')} {number}</strong>
@@ -181,21 +181,21 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, lin
               {!columns.some(column => column.id === step.columnId) && <option value={step.columnId} disabled>{w('removedColumn')}</option>}
               {columns.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
             </select></label>
-            <label>{t('who')}<select value={(agents ? step.agentId : step.role) ?? ''} onChange={event => {
+            <label>{t('who')}<select value={missing ? 'unassigned' : (agents ? step.agentId : step.role) ?? ''} onChange={event => {
               const value = event.target.value;
               const selected = profiles?.find(agent => agent.id === value);
               setStep(index, { role: agents ? selected?.role ?? null : (value || null) as AgentRole | null,
-                agentId: selected?.id, requireApproval: Boolean(value), useWorktree: false });
+                agentId: selected?.id, unassigned: undefined, requireApproval: Boolean(value), useWorktree: false });
             }}>
               <option value="">{w('manualMode')}</option>
-              {missing && <option value={step.agentId ?? ''} disabled>{t('missing')}</option>}
+              {missing && <option value="unassigned" disabled>{t(step.unassigned ? 'unassigned' : 'missing')}{step.role && ' · ' + agentRoleName(step.role, language)}</option>}
               {profiles ? profiles.map(agent => <option key={agent.id} value={agent.id}>
                 {agentOptionLabel(agent, agent.role, language)}</option>)
                 : AGENT_ROLES.map(role => <option key={role} value={role}>{agentRoleName(role, language)}</option>)}
             </select></label>
             <label>{t('instruction')}<textarea value={step.instruction} rows={2} maxLength={PLAN_LIMITS.instruction}
               onChange={event => setStep(index, { instruction: event.target.value })} /></label>
-            {step.agentId || step.role ? <>
+            {missing ? null : step.agentId || step.role ? <>
               <label><input type="checkbox" disabled={!agents} checked={step.requireApproval}
                 onChange={event => setStep(index, { requireApproval: event.target.checked })} />{w('beforeStart')}</label>
               {agents && <label><input type="checkbox" checked={step.useWorktree ?? false}

@@ -60,7 +60,11 @@ export function installWorkflowPlans(db: Database.Database): void {
 
 interface PlanRow { id: string; project_id: string; revision: number; plan_json: string }
 function read(row: PlanRow): SavedWorkflowPlan {
-  return { ...validateWorkflowPlan(JSON.parse(row.plan_json)), id: row.id, projectId: row.project_id, revision: row.revision };
+  const raw = JSON.parse(row.plan_json);
+  const plan = validateWorkflowPlan(raw, { allowUnassigned: true });
+  const importedCards = raw.importedCards as SavedWorkflowPlan['importedCards'];
+  return { ...plan, id: row.id, projectId: row.project_id, revision: row.revision,
+    ...(importedCards?.length && { importedCards }) };
 }
 
 export function workflowPlans(store: StudioStore, projectId: string): SavedWorkflowPlan[] {
@@ -110,7 +114,7 @@ export function profileReader(store: StudioStore, projectId: string) {
     if (column.projectId !== projectId) throw new Error('Column belongs to another project.');
     columns.set(column.id, column);
     if (!step.agentId) {
-      if ('role' in step && step.role) throw new Error('Choose an enabled preset for this role.');
+      if ('role' in step && (step.role || step.unassigned)) throw new Error('Choose an enabled preset for this role.');
       return null;
     }
     const agent = agents.get(step.agentId);
@@ -189,13 +193,16 @@ export function saveWorkflowPlan(store: StudioStore, input: SaveWorkflowPlan): S
     const previous = input.previous === null ? null : current(store, { ...input.previous, projectId: input.projectId });
     const id = previous?.id ?? randomUUID();
     const revision = (previous?.revision ?? 0) + 1;
+    // Renderer input can neither introduce nor replace a card suggestion. Retain it only for the same task.
+    const retained = previous?.importedCards?.filter(link => plan.tasks.some(task => task.id === link.taskId));
+    const saved = retained?.length ? { ...plan, importedCards: retained } : plan;
     if (previous) store.db.prepare('UPDATE workflow_plans SET revision = ?, plan_json = ? WHERE id = ?')
-      .run(revision, JSON.stringify(plan), id);
+      .run(revision, JSON.stringify(saved), id);
     else store.db.prepare('INSERT INTO workflow_plans (id, project_id, revision, plan_json) VALUES (?, ?, ?, ?)')
       .run(id, input.projectId, revision, JSON.stringify(plan));
     store.db.prepare(`INSERT INTO workflow_template_profiles(plan_id, digest) VALUES (?, ?)
       ON CONFLICT(plan_id) DO UPDATE SET digest = excluded.digest`).run(id, hash([...profiles]));
-    return { ...plan, id, revision, projectId: input.projectId };
+    return { ...saved, id, revision, projectId: input.projectId };
   }).immediate();
 }
 

@@ -1,8 +1,11 @@
-import { CARD_MEMORY_MAX_SOURCES, cardMemoryLabels, type CardMemoryItem } from './card-memory';
+import { CARD_MEMORY_MAX_SOURCES, cardMemoryLabels, gitMemoryStates, type CardMemoryItem, type GitMemoryReceipt } from './card-memory';
 import type { CodexTokenUsage } from './usage';
 import type { AgentPreset, ColumnEffort } from './types';
 
-export type RunSource = 'card-text' | 'manual-prompt' | 'saved-card-plan' | 'approved-wireframe' | 'approved-design' | 'api-contract' | 'component-reference' | 'card-memory' | 'team-coordination' | 'codex-resume-id' | 'codex-resume-picker';
+export const runSources = ['card-text', 'manual-prompt', 'saved-card-plan', 'task-revision', 'approved-wireframe',
+  'linked-whiteboard', 'approved-design', 'api-contract', 'component-reference', 'card-memory', 'team-coordination',
+  'codex-resume-id', 'codex-resume-picker'] as const;
+export type RunSource = typeof runSources[number];
 export type PromptDelivery = 'argv' | 'pty-delayed' | 'pty-written' | 'resume' | 'none' | 'unknown';
 export type VersionCheck = 'unchecked' | 'ready' | 'timeout' | 'error';
 
@@ -23,7 +26,7 @@ export interface RunLaunchEvidence {
   configuredEffort: ColumnEffort | null;
   profileArgumentCount: number;
   sources: RunSource[];
-  memory?: { id: string; kind: CardMemoryItem['kind']; fingerprint: string; characters: number }[];
+  memory?: { id: string; kind: CardMemoryItem['kind']; fingerprint: string; characters: number; git?: GitMemoryReceipt }[];
   promptDelivery: PromptDelivery;
   git: RunGitPoint;
   version: string | null;
@@ -32,7 +35,7 @@ export interface RunLaunchEvidence {
   recordedAt: string;
 }
 
-/** Validate the same receipt before launch and before persisting its four metadata fields. */
+/** Validate the same metadata before launch and before persisting the receipt. */
 export function assertRunMemory(memory: NonNullable<RunLaunchEvidence['memory']>): void {
   const invalid = 'Ungültiger Laufbeleg für das Projektwissen.';
   if (!Array.isArray(memory) || !memory.length || memory.length > CARD_MEMORY_MAX_SOURCES) throw new Error(invalid);
@@ -41,6 +44,8 @@ export function assertRunMemory(memory: NonNullable<RunLaunchEvidence['memory']>
     if (!item || typeof item.kind !== 'string' || !Object.hasOwn(cardMemoryLabels, item.kind)
       || typeof item.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(item.id) || ids.has(item.id)
       || typeof item.fingerprint !== 'string' || !/^[a-f0-9]{64}$/i.test(item.fingerprint)
+      || (item.git !== undefined && (!item.git || item.kind !== 'note' || typeof item.git.commit !== 'string'
+        || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(item.git.commit) || !gitMemoryStates.includes(item.git.state)))
       || !Number.isInteger(item.characters) || item.characters < 1 || item.characters > 550) throw new Error(invalid);
     ids.add(item.id);
   }

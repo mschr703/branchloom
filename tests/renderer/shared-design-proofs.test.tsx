@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SharedDesignView } from '../../src/renderer/components/SharedDesignView';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const target = { workspaceId: 'team', projectId: 'sample' };
 const scope = { ...target, expectedMemberId: 'reader' };
@@ -34,6 +35,8 @@ function setup(owner = false) {
   const list = { ...scope, owner, approvedRevision: approved.revision, canShare: true,
     items: owner ? [shared, { ...shared, runId: 'run-b', cardId: 'card-b' }] : [] };
   const api = {
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { workspaceId: target.workspaceId, id: scope.expectedMemberId },
+      projects: [{ id: target.projectId, archived: false }] }),
     teamDesignGuide: vi.fn().mockResolvedValue(owner ? { ...rules, ownerGuide } : rules),
     teamDesignProofs: vi.fn().mockResolvedValue(owner ? [] : [local, { ...local, sessionId: 'gap',
       cardId: 'gap-card', source: 'missing', image: null }]),
@@ -46,14 +49,96 @@ function setup(owner = false) {
   };
   vi.stubGlobal('studio', api);
   const onOpenCard = vi.fn();
-  const render = (expectedMemberId = scope.expectedMemberId) => act(async () => root.render(
-    <SharedDesignView {...target} expectedMemberId={expectedMemberId} onOpenCard={onOpenCard} />));
+  const render = (expectedMemberId = scope.expectedMemberId, initialProofCardId?: string) => act(async () => root.render(
+    <SharedDesignView {...target} expectedMemberId={expectedMemberId} initialProofCardId={initialProofCardId} onOpenCard={onOpenCard} />));
   return { render, api, list, shared, draw, onOpenCard };
 }
 const click = (label: string) => act(async () => {
   [...host.querySelectorAll('button')].find(button => button.textContent === label)!.click();
 });
 const source = (selector: string) => host.querySelector<HTMLButtonElement>(selector + ' .design-proof-card')!;
+
+it.each([['de', 'Zurück zur Karte', 'Alle Karten anzeigen'], ['en', 'Back to card', 'Show all cards'],
+  ['fr', 'Retour à la carte', 'Afficher toutes les cartes'], ['zh-CN', '返回卡片', '显示所有卡片'],
+  ['ru', 'К карточке', 'Все карточки']] as const)('returns to the right card from an empty filtered view in %s', async (language, back, all) => {
+  const { api, onOpenCard } = setup();
+  api.teamBoard.mockResolvedValue({ cards: [{ id: 'target-1', title: 'Source' }, { id: 'target-2', title: 'Source' }] });
+  await act(async () => root.render(<UiLanguageContext.Provider value={language}>
+    <SharedDesignView {...scope} initialProofCardId="target-2" onOpenCard={onOpenCard} />
+  </UiLanguageContext.Provider>));
+  expect(host.querySelector('.design-proof-filter')?.textContent).toContain('#target-2');
+  expect(host.querySelector('.design-proof-list')).toBeNull();
+  await click(back);
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('target-2');
+  await click(all);
+  expect(host.querySelector('.design-proof-list')).not.toBeNull();
+  expect(api.publishTeamProof).not.toHaveBeenCalled();
+});
+
+it('opens only the requested card and returns to that exact ID even on duplicate titles and prefixes', async () => {
+  const { render, api, onOpenCard } = setup(true);
+  api.teamBoard.mockResolvedValue({ cards: ['card-a', 'card-b', 'card-bb'].map(id => ({ id, title: 'Layout' })) });
+  api.teamDesignProofs.mockResolvedValue([{ ...local, cardId: 'card-a', cardTitle: 'Hidden layout' },
+    { ...local, sessionId: 'second', cardId: 'card-b' }]);
+  await render(scope.expectedMemberId, 'card-b');
+  expect(api.teamBoard).toHaveBeenCalledExactlyOnceWith({ ...scope, focusCardId: 'card-b' });
+  expect(host.querySelector('.design-proof-filter')?.textContent).toContain('#card-b · Layout');
+  expect(host.querySelectorAll('.design-proof-entry')).toHaveLength(1);
+  expect(host.querySelectorAll('.design-proof-list figure')).toHaveLength(1);
+  expect(host.textContent).not.toContain('Hidden layout');
+  await act(async () => source('.design-proof-entry').click());
+  await click('Zurück zur Karte');
+  expect(onOpenCard.mock.calls).toEqual([['card-b'], ['card-b']]);
+  await click('Alle Karten anzeigen');
+  expect(host.querySelectorAll('.design-proof-entry')).toHaveLength(2);
+  expect(host.textContent).toContain('Hidden layout');
+  expect(api.sharedProofImage).not.toHaveBeenCalled();
+  expect(api.previewTeamProof).not.toHaveBeenCalled();
+  expect(api.publishTeamProof).not.toHaveBeenCalled();
+  expect(api.designProofs).not.toHaveBeenCalled();
+});
+
+it('distinguishes no captures, a missing card and loss of project access without falling back to other cards', async () => {
+  const { render, api, onOpenCard } = setup(true);
+  api.teamBoard.mockResolvedValue({ cards: [{ id: 'empty', title: 'Empty' }] });
+  await render(scope.expectedMemberId, 'empty');
+  expect(host.textContent).toContain('keine eigenen Aufnahmen');
+  expect(host.textContent).toContain('keine Bildfreigaben sichtbar');
+  expect(host.textContent).not.toContain('Shared layout');
+  await click('Zurück zur Karte');
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('empty');
+  await render(scope.expectedMemberId, 'deleted');
+  expect(host.textContent).toContain('Karte nicht im Board');
+  expect(host.querySelector('.design-proof-entry')).toBeNull();
+  api.teamWorkspace.mockResolvedValue({ member: { id: 'other', workspaceId: target.workspaceId }, projects: [{ id: target.projectId }] });
+  await render(scope.expectedMemberId, 'card-a');
+  expect(host.textContent).toContain('Zugriff auf die Kartenaufnahmen');
+  expect(host.textContent).not.toContain('Zurück zur Karte');
+  expect(api.sharedProofs).toHaveBeenCalledTimes(1);
+  expect(api.teamDesignProofs).toHaveBeenCalledTimes(1);
+  expect(api.teamBoard).toHaveBeenCalledTimes(2);
+});
+
+it('ignores a late card response and fails closed if the project is archived during a lookup', async () => {
+  const { render, api } = setup(true);
+  let resolve!: (value: unknown) => void;
+  api.teamBoard.mockReturnValueOnce(new Promise(done => { resolve = done; }))
+    .mockResolvedValue({ cards: [{ id: 'card-b', title: 'Current' }] });
+  await render(scope.expectedMemberId, 'card-a');
+  await render(scope.expectedMemberId, 'card-b');
+  await act(async () => { resolve({ cards: [{ id: 'card-a', title: 'Superseded' }] }); });
+  expect(host.textContent).toContain('Current');
+  expect(host.textContent).not.toContain('Superseded');
+  expect(api.sharedProofs).toHaveBeenCalledTimes(1);
+  api.teamWorkspace.mockResolvedValueOnce({ member: { workspaceId: target.workspaceId, id: scope.expectedMemberId },
+    projects: [{ id: target.projectId, archived: false }] }).mockResolvedValue({ member: {
+    workspaceId: target.workspaceId, id: scope.expectedMemberId }, projects: [{ id: target.projectId, archived: true }] });
+  await render(scope.expectedMemberId, 'card-a');
+  expect(host.textContent).toContain('Zugriff auf die Kartenaufnahmen');
+  expect(host.textContent).not.toContain('Shared layout');
+  expect(api.sharedProofs).toHaveBeenCalledTimes(1);
+  expect(api.sharedProofImage).not.toHaveBeenCalled();
+});
 
 it('keeps unsaved rules while opening exact, same-titled source cards without fetching pixels or reading each card', async () => {
   const { render, api, onOpenCard } = setup(true);

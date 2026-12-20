@@ -149,6 +149,7 @@ export class TeamPlanTransfer {
       ...(canCancel ? { canCancel, pendingChanges } : {}),
       previouslyImported: !!prior, localChanged: !!prior && prior.digest !== digest,
       ...summarize(snapshot.plan), ...(!prior && snapshot.choices?.length ? { choices: snapshot.choices } : {}),
+      ...(snapshot.workflow && { workflow: snapshot.workflow }),
       ...(snapshot.blocked ? { review: [] } : {}), excluded: snapshot.excluded, blocked: snapshot.blocked,
       ...(snapshot.blockedAt ? { blockedAt: snapshot.blockedAt } : {}) };
   }

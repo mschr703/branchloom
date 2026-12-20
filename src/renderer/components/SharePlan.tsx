@@ -25,6 +25,21 @@ function LocalGit({ git }: { git: TransferGit }) {
   </section>;
 }
 
+function WorkflowOrder({ data }: { data: TransferPreview }) {
+  const t = accountText(useUiLanguage());
+  const order = data.workflow?.order;
+  if (data.blocked || !order?.length) return null;
+  return <>
+    <details open={order.length <= 4}>
+      <summary>{t('workflowOrder')} · {order.length}</summary>
+      <div className="transfer-text">
+        {order.map(({ first, next }, i) => <div key={i}><bdi>{first}</bdi> → <bdi>{next}</bdi></div>)}
+      </div>
+    </details>
+    {!data.pendingChanges && <small>{data.previouslyImported ? t('checkOrder') : t('workflowGates')}</small>}
+  </>;
+}
+
 function Summary({ data }: { data: TransferPreview }) {
   const t = accountText(useUiLanguage());
   const labels = { project: t('plan'), card: t('cards'), criterion: t('cards'), column: t('columns'), idea: t('ideas'),
@@ -37,6 +52,7 @@ function Summary({ data }: { data: TransferPreview }) {
       <div className="transfer-stat">{t('columns')}<b>{data.columns}</b></div>
       <div className="transfer-stat">{t('criteria')}<b>{data.criteria}</b></div>
       <div className="transfer-stat">{t('depends')}<b>{data.dependencies}</b></div>
+      <WorkflowOrder data={data} />
       <div className="transfer-stat">{t('ideas')}<b>{data.ideas}</b></div>
       <div className="transfer-stat">Whiteboard · {t('elements')}<b>{data.nodes + data.lines + data.sections}</b></div>
       <div className="transfer-stat">{t('graph')}<b>{data.edges}</b></div>
@@ -49,6 +65,7 @@ function Summary({ data }: { data: TransferPreview }) {
     </section>
     <section>
       <h3>{t('localOnly')}</h3>
+      {!!data.workflow?.templates && <div className="transfer-stat">{t('localTemplates')}<b>{data.workflow.templates}</b></div>}
       {Object.entries(data.excluded).map(([field, count]) => count > 0 &&
         <div className="transfer-stat" key={field}>{t(field === 'references' ? 'refs' : field as 'images' | 'notes' | 'attachments' | 'automation')}<b>{count}</b></div>)}
       <small>{t('privateMore')}</small>
@@ -135,6 +152,7 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     {full && <p role="alert">{t('full')}</p>}
     {data.previouslyImported ? <>
       <p>{t('receipt')}</p>
+      {data.localChanged && <WorkflowOrder data={data} />}
       {data.blocked && <p role="alert">{t('secret')}</p>}
       {data.localChanged && <label className="account-checkbox"><input type="checkbox" checked={retain}
         onChange={event => setRetain(event.currentTarget.checked)} />{t('differs')}</label>}

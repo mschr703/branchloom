@@ -14,6 +14,7 @@ export interface CardMemoryCandidate {
   updatedAt: string;
   truncated: boolean;
   warning?: string;
+  gitCommit?: string;
   revision: string;
 }
 
@@ -215,11 +216,8 @@ export function cardMemoryCandidates(store: StudioStore, card: Card, prompt: str
     const git = gitSource.get(card.projectId, note.id) as GitSource | undefined;
     if (!uuid.test(note.id) || !title || unsafe([note.title, note.body, ...note.tags, ...note.links, note.updatedAt,
       ...(git ? [git.subject, git.committed_at, git.attached_at] : [])])
-      || (git && !/^[a-f0-9]{40,64}$/i.test(git.commit_hash))) { blocked++; continue; }
-    const warning = [
-      run ? 'Historische Notiz aus einem Agentenlauf, nachträglich bearbeitbar.' : '',
-      git ? `Historischer Git-Stand ${git.commit_hash.slice(0, 10)}. Aktualität nicht geprüft.` : '',
-    ].filter(Boolean).join(' ');
+      || (git && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(git.commit_hash))) { blocked++; continue; }
+    const warning = run ? 'Historische Notiz aus einem Agentenlauf, nachträglich bearbeitbar.' : '';
     const version = revision([note, git, referringRevision]);
     if (!search && explicit && !run) {
       for (const link of wikiLinkTitles(note.body)) {
@@ -231,7 +229,7 @@ export function cardMemoryCandidates(store: StudioStore, card: Card, prompt: str
     }
     ranked.push({ score, item: { id: note.id, kind: 'note', title: clip(title, 120), excerpt: clip(text, 550, focus),
       reason, updatedAt: note.updatedAt, truncated: title.length > 120 || text.length > 550,
-      ...(warning ? { warning } : {}), revision: version } });
+      ...(git ? { gitCommit: git.commit_hash } : {}), ...(warning ? { warning } : {}), revision: version } });
   }
   ranked.sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id));
   return { items: ranked.slice(0, MAX_ITEMS).map(({ item }) => item), limited: limited || ranked.length > MAX_ITEMS, blocked };

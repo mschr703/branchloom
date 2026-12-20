@@ -80,8 +80,11 @@ function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registe
   const w = workflowLabels(language);
   const [requestId] = useState(() => crypto.randomUUID());
   const [bindings, setBindings] = useState<ApplyWorkflowPlan['bindings']>(() => plan.tasks.map(task => {
-    const card = linked?.get(task.id);
-    return { taskId: task.id, card: card ? { id: card.id, updatedAt: card.updatedAt } : null };
+    const suggestion = plan.importedCards?.find(link => link.taskId === task.id);
+    const card = linked?.get(task.id) ?? (suggestion && snapshot.cards.find(item => item.id === suggestion.cardId));
+    // A removed card needs a decision. Never silently replace it with a new one.
+    return { taskId: task.id, card: card ? { id: card.id, updatedAt: card.updatedAt }
+      : suggestion ? { id: suggestion.cardId, updatedAt: '' } : null };
   }));
   const [confirmed, setConfirmed] = useState('');
   const links = matchingLinks(snapshot, plan, bindings);
@@ -381,6 +384,8 @@ export function WorkflowPlanLibrary(props: Props) {
           {props.heading && items.length > 0 && <h3>{t('library')}</h3>}
           {items.map(item => <div key={item.id} className="wf-plan-tools">
             <strong>{item.name}</strong>
+            {item.importedCards?.[0] && <small>#{item.importedCards[0].cardId.slice(0, 6)} · <bdi>{
+              cards.get(item.importedCards[0].cardId)?.title ?? t('missing')}</bdi></small>}
             {item.profileReviewRequired && <span role="status">{profileLabels[language].template}</span>}
             <button type="button" className="secondary-button" onClick={() => setReview(item)} disabled={loading || unlinking || item.profileReviewRequired}>
               <ArrowUpRight size={16} />{t('review')}</button>

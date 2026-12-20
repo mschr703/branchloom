@@ -83,7 +83,10 @@ export function supplementLinks(db: Database.Database, projectId: string, reader
   const rows = db.prepare(`SELECT r.card_id, r.state, r.updated_at, r.stop_requested_at, s.run_id, s.request_id,
       s.channel_hash IS NOT NULL AS enabled, s.closure, s.reviewed_at, s.accepted, s.released_at, s.fetched_at, s.answered_at
     FROM team_member_runs r JOIN team_run_supplements s ON s.run_id=r.id
-      JOIN cards c ON c.id=r.card_id AND c.content_revision=r.card_revision
+      LEFT JOIN team_member_review_candidates moved ON moved.run_id=r.id AND moved.moved_at IS NOT NULL
+        AND moved.committed_revision=r.card_revision+1 AND s.accepted=1
+      JOIN cards c ON c.id=r.card_id AND (c.content_revision=r.card_revision OR
+        (c.content_revision=moved.committed_revision AND c.column_id=moved.target_column_id))
     WHERE r.project_id=? AND r.card_id IN (${cards.map(() => '?').join(',')})
       AND r.id=(SELECT id FROM team_member_runs latest WHERE latest.card_id=r.card_id
         ORDER BY latest.created_at DESC,latest.rowid DESC LIMIT 1)

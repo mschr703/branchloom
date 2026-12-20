@@ -4,7 +4,7 @@ import { validManagerId } from '../shared/team-manager-check-validation';
 import { checkSupplementAction, supplementChanged, supplementDenied, supplementInvalid, supplementScope, validSupplementReply,
   type SupplementAction, type SupplementCommand, type SupplementReport, type SupplementReceipt } from '../shared/team-run-supplement';
 import type { StudioStore } from './store';
-import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
+import { requireTeamProjectCapability, settleReviewedSupplement, teamMemberHasProjectCapability } from './team-workspace';
 import { checkedCoordinationText, coordinationForCard } from './team-coordination';
 import { hasSupersededInput } from './team-run-handoff';
 import { projectPauseRequested } from './project-pause';
@@ -157,6 +157,7 @@ export function handleRunSupplement(store: StudioStore, credential: string, inpu
           if (!evidence || evidence !== input.evidence) changed();
           db.prepare(`UPDATE team_run_supplements SET accepted=?,review_note=?,reviewed_by=?,reviewed_at=?,evidence=?
             WHERE run_id=?`).run(Number(input.accepted), note, actor.id, timestamp, evidence, runId);
+          if (input.accepted) settleReviewedSupplement(store, projectId, runId, timestamp);
         }
       }
     }

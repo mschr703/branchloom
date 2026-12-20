@@ -26,6 +26,7 @@ import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamChatChannel } from './TeamChatChannel';
 import { DeviceTeamManager } from './DeviceTeamManager';
+import { taskLabels } from './review-task-language';
 import { TeamManagerDeputyPanel, useTeamManagerDeputy } from './TeamManagerDeputy';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import { TeamManagerActivity } from './TeamManagerActivity';
@@ -395,10 +396,13 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const t = teamProjectText[useUiLanguage()];
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
   const [workArea, setWorkArea] = useState<TeamArea>('members');
-  const [managerEditing, setManagerEditing] = useState(false);
-  const allowLeave = () => !managerEditing || window.confirm(t.discardDraft);
+  const [managerDraft, setManagerEditing] = useState(false);
+  const [privateAnswers, setPrivateAnswers] = useState(false);
+  const managerEditing = managerDraft || privateAnswers;
+  const leaveMessage = taskLabels(useUiLanguage())('leave');
+  const allowLeave = () => !managerEditing || window.confirm(privateAnswers ? leaveMessage : t.discardDraft);
   useLayoutEffect(() => area === 'team' && managerEditing ? registerLeaveGuard?.(allowLeave) : undefined,
-    [area, registerLeaveGuard, managerEditing]);
+    [area, registerLeaveGuard, managerEditing, privateAnswers, leaveMessage, t.discardDraft]);
   const [cloud, setCloud] = useState<{ memberId: string; displayName: string; onDevice?: boolean } | null>(null);
   useEffect(() => {
     if (localOwner || area !== 'team' || !onSignedOut || !window.studio.cloudAccountOrigin) return;
@@ -650,6 +654,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           {archived ? <p className="team-workspace-muted">{t.openActive}</p> : deviceManager ? board && (!managerOffline || managerEditing)
             ? <DeviceTeamManager key={JSON.stringify([memberId, currentMember?.roleRevision, deputy.acting?.id])}
               {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard} onOpenRun={openManagerRun}
+              members={members ?? []} onPrivateAnswers={setPrivateAnswers}
               profileAssignment={deputy.acting && deputy.current ? { id: deputy.acting.id, revision: deputy.current.revision } : undefined}
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">{t.needAccess}</p>

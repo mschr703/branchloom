@@ -9,6 +9,7 @@ import type { AgentCapability, AgentDetection, AgentPreset, Column, ColumnEffort
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { CardMemorySelection } from '../shared/card-memory';
 import { resolveCardMemory } from './card-memory';
+import { assertMemoryCheckout, type MemoryGitInspection } from './card-memory-git';
 import { columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
@@ -18,7 +19,7 @@ import { cardRunGate, reserveCardSession } from './parallel-runs';
 import { buildAntigravityArgs } from './antigravity';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
-import { CodexJsonlOutput } from './codex-jsonl';
+import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
@@ -234,7 +235,7 @@ export class SessionRunner {
     else this.pendingGitCaptures.delete(key);
   }
 
-  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; previewApproval?: string; memory?: CardMemorySelection; overrides?: { model: string | null; effort: ColumnEffort | null }; beforeRoundSpawn?: () => void }): Session {
+  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; previewApproval?: string; memory?: CardMemorySelection; memoryGit?: MemoryGitInspection; overrides?: { model: string | null; effort: ColumnEffort | null }; beforeRoundSpawn?: () => void }): Session {
     const card = this.store.card(input.cardId);
     if (!input.beforeRoundSpawn) assertNoWorkflowRound(this.store.db, card.projectId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
@@ -262,7 +263,7 @@ export class SessionRunner {
       throw new Error('Memory braucht einen direkten Kartenstart mit unterstützter Auftragsübergabe.');
     }
     const memory = input.memory === undefined ? null : resolveCardMemory(this.store,
-      { projectId: card.projectId, cardId: card.id, agentId, prompt: input.prompt }, input.memory);
+      { projectId: card.projectId, cardId: card.id, agentId, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
     const planningContext = input.readOnly ? '' : savedCardPlanningContext(card);
     const designContext = taskPrompt ? approvedDesignContext(this.store, card.projectId) : '';
     const wireframeContext = input.readOnly ? '' : approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
@@ -312,6 +313,7 @@ export class SessionRunner {
     this.assertCheckoutCaptureComplete(checkoutKey);
     if (worktree && componentContext) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
+    if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
       codexEphemeral: agent.kind === 'codex' && input.mode === 'one-shot' });
     let finalFile: { directory: string; path: string } | null = null;
@@ -399,7 +401,9 @@ export class SessionRunner {
     const mode = input.mode ?? 'interactive';
     const sources: RunSource[] = input.prompt === undefined ? ['card-text'] : input.prompt.trim() ? ['manual-prompt'] : [];
     if (prompt && planningContext) sources.push('saved-card-plan');
+    if (prompt && taskRevision) sources.push('task-revision');
     if (prompt && wireframeContext) sources.push('approved-wireframe');
+    if (prompt && whiteboardContext) sources.push('linked-whiteboard');
     if (prompt && designContext) sources.push('approved-design');
     if (prompt && apiContractContext) sources.push('api-contract');
     if (prompt && componentContext) sources.push('component-reference');
@@ -600,8 +604,14 @@ export class SessionRunner {
       let finished: Session | null;
       try {
         recordProcessExited(this.store, row.id, Number.isInteger(exitCode) ? exitCode : null);
+        const patchIncomplete = decoder?.incompleteFileChange() === true;
+        if (current.state === 'running' && patchIncomplete) {
+          const data = '\n[' + CODEX_PATCH_INCOMPLETE + ']\n';
+          this.store.appendOutput(row.id, data);
+          this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data });
+        }
         finished = current.state === 'running'
-          ? this.store.finishSession(row.id, exitCode === 0 ? 'exited' : 'failed', exitCode) : null;
+          ? this.store.finishSession(row.id, exitCode === 0 && !patchIncomplete ? 'exited' : 'failed', exitCode) : null;
         try { this.proofs?.finish(row.id, finished?.state === 'exited'); }
         catch { this.store.appendOutput(row.id, '\n[Kein Screenshot gespeichert.]\n'); }
         if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',

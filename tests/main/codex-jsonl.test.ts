@@ -173,3 +173,23 @@ describe('Codex JSONL output', () => {
     expect(missing).not.toContain('machine-only-data');
   });
 });
+
+it.each(['declined', 'rejected', 'failed'])('does not lose an unresolved %s write when events roll over', status => {
+  const decoder = new CodexJsonlOutput();
+  const patch = (path: string, value: string) => decoder.feed(JSON.stringify({ type: 'item.completed',
+    item: { type: 'file_change', status: value, changes: [{ path }] } }) + '\n');
+  patch('blocked.txt', status);
+  for (let i = 0; i < 120; i++) patch('other.txt', 'completed');
+  expect(JSON.stringify(decoder.drainEvents())).not.toContain('blocked.txt');
+  expect(decoder.incompleteFileChange()).toBe(true);
+  patch('blocked.txt', 'completed');
+  expect(decoder.incompleteFileChange()).toBe(false);
+});
+
+it('does not infer success for a failed patch without a target, or failure from discussion alone', () => {
+  const decoder = new CodexJsonlOutput();
+  decoder.feed('{"type":"item.completed","item":{"type":"agent_message","text":"file_change failed"}}\n');
+  expect(decoder.incompleteFileChange()).toBe(false);
+  decoder.feed('{"type":"item.failed","item":{"type":"file_change"}}\n');
+  expect(decoder.incompleteFileChange()).toBe(true);
+});

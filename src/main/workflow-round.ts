@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Workflow, Session } from '../shared/types';
 import type { WorkflowRoundEnd, WorkflowRoundLimits, WorkflowRoundPreview, WorkflowRoundRequest } from '../shared/workflow-round';
 import { assertNoWorkflowRound, closeWorkflowRound, openWorkflowRound } from './workflow-round-ledger';
-import { planInputBlocker } from './workflow-manual-review';
+import { checkPlanInputs } from './workflow-plan-inputs';
 import { checkRoundInputs, checkRoundProject, digest, openRoundQuestion, reviewRound, roundLimits, taskScope } from './workflow-round-review';
 import { profileReader } from './workflow-plan';
 import { projectPauseRequested } from './project-pause';
@@ -202,9 +202,14 @@ export class WorkflowRounds {
     round.attempts++;
     return {
       beforeRoundSpawn: () => {
-        if (!unchanged() || planInputBlocker(this.store, flow)) {
+        try {
+          if (!unchanged()) throw new Error(change);
+          // The launcher may have prepared a new checkout since reservation. The task and
+          // every input must still be valid before spending the approved process start.
+          checkPlanInputs(this.store, flow, !!step.useWorktree);
+        } catch (reason) {
           this.end(round, 'changed');
-          throw new Error(change);
+          throw reason;
         }
         if (!this.authorized(round, true)) throw new Error(change);
       },
