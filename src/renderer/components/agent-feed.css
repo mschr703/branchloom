@@ -25,20 +25,6 @@
 @media (max-width: 600px) {
   .topbar-actions .project-result-launcher { width: 40px; min-height: 44px; }
 }
-.project-chat-host:has(.agent-feed-tab) .project-chat-drag { position: relative; }
-@container chat-window (max-width: 610px) {
-  .project-chat-bar:has(.agent-feed-tab) { gap: 5px; padding-inline: 10px 4px; }
-  .project-chat-scope:has(.agent-feed-tab) { gap: 7px; max-width: none; }
-  .project-chat-scope:has(.agent-feed-tab) :is(button,strong) { font-size: 13px; padding-inline: 1px; gap: 4px; }
-  .project-chat-scope:has(.agent-feed-tab) svg { display: none; }
-}
-@container chat-window (max-width: 414px) {
-  .project-chat-bar:has(.agent-feed-tab) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; }
-  .project-chat-bar:has(.agent-feed-tab) .project-chat-scope { grid-column: 1 / -1; grid-row: 2; justify-content: start; gap: 16px; }
-  .project-chat-scope:has(.agent-feed-tab) :is(button,strong) { min-height: 38px; }
-  .project-chat-bar:has(.agent-feed-tab) .project-chat-drag { grid-row: 1; grid-column: 1; }
-  .project-chat-bar:has(.agent-feed-tab) .project-chat-window-actions { grid-row: 1; grid-column: 2; }
-}
 .agent-feed {
   display: flex; flex-direction: column; min-height: 0; flex: 1;
   font-size: 14px; line-height: 1.5; background: var(--surface); color: var(--text);

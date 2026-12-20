@@ -130,34 +130,70 @@
   flex: none;
   gap: 16px;
   min-width: 0;
-  min-height: 52px;
-  padding-inline: 18px 8px;
+  min-height: 56px;
+  padding-inline: 12px 8px;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-.project-chat-scope { display: flex; flex: 0 1 auto; min-width: 0; gap: 14px; align-self: stretch; }
+.project-chat-scope {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min-content, 1fr);
+  gap: 2px;
+  min-width: 0;
+  padding: 3px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+}
+/* A report becoming read must not move the other buttons under the pointer. */
+@container chat-window (width > 620px) {
+  .project-chat-scope:has(button:nth-child(3)) { width: 388px; }
+  .project-chat-scope:has(button:nth-child(3)) button { padding-inline: 8px; }
+}
 .project-chat-scope :is(button, strong) {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 51px;
+  justify-content: center;
+  gap: 8px;
+  min-height: 34px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
-  padding: 2px 3px 0;
+  padding: 4px 16px;
   font: inherit;
   font-size: 14px;
-  overflow-wrap: anywhere;
+  font-weight: 500;
+  line-height: 1.3;
 }
-.project-chat-scope strong, .project-chat-scope button[aria-current='page'] { color: var(--text); font-weight: 610; }
-.project-chat-scope button[aria-current='page'] { border-bottom-color: var(--text); }
-.project-chat-scope button:hover { color: var(--text); }
+.project-chat-scope svg { flex: none; }
+.project-chat-scope button { white-space: nowrap; }
+.project-chat-scope button:hover { color: var(--text); background: color-mix(in srgb, var(--surface) 50%, transparent); }
+.project-chat-scope :is(strong, button[aria-current]) {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%), 0 0 0 1px rgb(0 0 0 / 4%);
+}
+[data-theme='dark'] .project-chat-scope :is(strong:not(:only-child), button[aria-current]) { background: var(--surface-3); }
+.project-chat-scope:has(strong:only-child), .project-chat-scope strong:only-child {
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .project-chat-scope button { transition: background-color 120ms, color 120ms, box-shadow 120ms, transform 100ms; }
+  .project-chat-scope button:active { transform: scale(.97); }
+}
+@media (forced-colors: active) {
+  .project-chat-scope button[aria-current] { text-decoration: underline 2px; text-underline-offset: 4px; }
+}
 .project-chat-window-actions { margin-left: auto; display: flex; align-items: center; flex: none; gap: 2px; }
 .project-chat-window-actions .icon-button { width: 36px; height: 36px; color: var(--muted); }
 .project-chat-window-actions .icon-button:hover { color: var(--text); background: var(--surface-3); border-color: transparent; }
 .project-chat-window-actions .icon-button:active { background: var(--border); }
 .project-chat-drag {
+  position: relative;
   display: flex;
   align-self: stretch;
   align-items: center;
@@ -175,9 +211,6 @@
   width: 36px; height: 4px; background: var(--border); border-radius: 2px; pointer-events: none;
 }
 .project-chat-drag:is(:hover, :focus-visible) .chat-window-grip { background: var(--muted); }
-@container chat-window (max-width: 550px) {
-  .chat-window-grip { position: static; transform: none; width: min(32px, 85%); }
-}
 .project-chat-drag:hover { color: var(--text); }
 .project-chat-edge, .project-chat-resize {
   position: absolute;
@@ -256,26 +289,34 @@
 .project-chat-team-pane > p { margin: 24px; max-width: 60ch; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .project-chat-authorized .team-project-discussion { width: 100%; max-width: none; margin: 0; height: 100%; border: 0; border-radius: 0; }
 
+/* Give the conversation switcher the full width before the window controls crowd it. */
+@container chat-window (max-width: 620px) {
+  .project-chat-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    padding: 0 12px 10px;
+  }
+  .project-chat-host.page .project-chat-bar { padding-top: 10px; }
+  .project-chat-scope { grid-column: 1 / -1; order: 1; }
+  .project-chat-scope :is(button, strong) { padding-inline: 6px; min-height: 38px; }
+  .project-chat-window-actions { grid-column: 2; margin-right: -6px; }
+  .project-chat-drag:focus-visible::after { left: 4%; z-index: 1; }
+}
 @container chat-window (max-width: 540px) {
-  .project-chat-bar { gap: 6px; padding-inline: 10px 4px; }
-  .project-chat-scope { gap: 8px; }
-  .project-chat-scope :is(button, strong) { gap: 5px; font-size: 13px; }
   .project-chat-window-actions .icon-button { width: 44px; height: 44px; }
   .manager-in-chat { padding: 8px 12px 24px; }
   .manager-in-chat > nav button { min-height: 44px; max-width: 100%; white-space: normal; }
   .project-chat-team-pane > p { margin: 16px; }
 }
-@container chat-window (max-width: 415px) {
-  .project-chat-scope svg { display: none; }
-  .project-chat-scope { max-width: 48%; gap: 4px; }
-  .project-chat-drag { gap: 2px; }
-  .project-chat-drag:focus-visible::after { left: 4%; }
+@container chat-window (max-width: 380px) {
+  .project-chat-scope :is(button, strong) { gap: 5px; padding-inline: 4px; }
 }
-@container chat-window (max-width: 330px) {
-  .project-chat-host.side .project-chat-bar { flex-wrap: wrap; column-gap: 4px; row-gap: 0; }
-  .project-chat-host.side .project-chat-window-actions { margin-left: auto; }
+@container chat-window (max-width: 335px) {
+  .project-chat-scope svg { display: none; }
 }
 @media (pointer: coarse) {
+  .project-chat-scope button { min-height: 44px; }
   .project-chat-window-actions .icon-button { width: 44px; height: 44px; }
   .project-chat-resize { width: 32px; height: 32px; }
 }

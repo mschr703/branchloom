@@ -65,6 +65,14 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
         for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 50));
         if (document.documentElement.dataset.theme !== wanted) throw new Error('Theme did not change.');
+        const scope = document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope');
+        const buttons = [...scope.querySelectorAll('button')];
+        const actions = document.querySelector('.project-chat-window-actions').getBoundingClientRect();
+        if (buttons.length !== 3 || !buttons[0].matches('[aria-current]') ||
+            scope.getBoundingClientRect().top < actions.bottom ||
+            buttons.some(button => button.clientWidth < 90 || button.scrollWidth > button.clientWidth ||
+              button.getBoundingClientRect().right > scope.getBoundingClientRect().right + 1))
+          throw new Error('Narrow chat must give each conversation a readable target below the window controls.');
         const setup = document.querySelector('.project-chat .project-agent-choose');
         if (!setup) throw new Error('Project chat agent setup disappeared.');
         setup.scrollIntoView({ block: 'center' });
