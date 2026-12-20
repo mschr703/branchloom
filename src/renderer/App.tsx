@@ -50,7 +50,7 @@ import './theme.css';
 import './brand.css';
 import './project-chat-dock.css';
 import './project-stage.css';
-import { BesideProjectChat, useChatPlacement } from './components/useChatPlacement';
+import { CardChatLayout, useChatPlacement } from './components/useChatPlacement';
 import './first-run.css';
 import './signals.css';
 
@@ -549,7 +549,7 @@ export function App() {
 
   // The link opens an empty form. Do not navigate away from edits or read the clipboard.
   useEffect(() => window.studio.onOpenTeamInvitation?.(() => {
-    if (pendingTeamEntry.current || document.querySelector('dialog[open]:not(.project-chat-layer.side), [aria-modal="true"], .modal-backdrop')) return;
+    if (pendingTeamEntry.current || document.querySelector('dialog[open]:not(.project-chat-layer), [aria-modal="true"], .modal-backdrop')) return;
     if (document.querySelector('.team-workspace-code-join')) return;
     setJoinRequested(true);
   }), []);
@@ -1029,7 +1029,7 @@ export function App() {
       {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={text.dismissError}>×</button></div> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
-      <BesideProjectChat.Provider value={chatWindow.side}>{projectPage()}</BesideProjectChat.Provider>
+      <CardChatLayout.Provider value={chatWindow.cardLayout}>{projectPage()}</CardChatLayout.Provider>
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat'} open={chatDockOpen} onClose={closeChat}
         side={chatWindow.side} onSideChange={chatWindow.onSideChange}

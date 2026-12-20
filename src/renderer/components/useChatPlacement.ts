@@ -1,7 +1,16 @@
-import { createContext, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 /** A drawer beside the chat can share keyboard focus with it. Other dialogs remain modal. */
-export const BesideProjectChat = createContext(false);
+export const CardChatLayout = createContext<{ side: boolean; dockForCard?: () => void }>({ side: false });
+
+export function useChatBesideCard(detailOpen: boolean) {
+  const { side, dockForCard } = useContext(CardChatLayout);
+  useLayoutEffect(() => {
+    if (detailOpen) dockForCard?.();
+  }, [detailOpen, dockForCard]);
+  // Use show() on the first frame too, so a team card never briefly makes the chat inert.
+  return side || (detailOpen && !!dockForCard);
+}
 
 type Placement = 'auto' | 'side' | 'floating';
 
@@ -22,6 +31,9 @@ export function useChatPlacement(open: boolean) {
   useLayoutEffect(() => { if (!open) setPlacement('auto'); }, [open]);
   const onBoardDiscussion = useCallback(() => setPlacement(last => last === 'auto' ? 'side' : last), []);
   const onSideChange = useCallback((attached: boolean) => setPlacement(attached ? 'side' : 'floating'), []);
-  return { stage, side: open && fits && placement === 'side', onBoardDiscussion,
+  const side = open && fits && placement === 'side';
+  const dockForCard = open && fits && placement === 'auto' ? onBoardDiscussion : undefined;
+  const cardLayout = useMemo(() => ({ side, dockForCard }), [side, dockForCard]);
+  return { stage, side, cardLayout, onBoardDiscussion,
     onSideChange: fits ? onSideChange : undefined };
 }

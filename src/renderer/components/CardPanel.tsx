@@ -5,8 +5,8 @@ import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
 import { SessionTerminal } from './LazySessionTerminal';
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { BesideProjectChat } from './useChatPlacement';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useChatBesideCard } from './useChatPlacement';
 import { Archive, Bot, CircleStop, LockKeyhole, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
 import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
@@ -100,7 +100,7 @@ export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamCha
 export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
-  const besideChat = useContext(BesideProjectChat);
+  const besideChat = useChatBesideCard(true);
   const board = boardLabels(language);
   const locale = languageLocale(language);
   const diagnostic = (message: string) => cardDiagnostic(language, message);

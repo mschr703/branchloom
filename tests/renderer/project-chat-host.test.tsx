@@ -6,14 +6,18 @@ import { ProjectChatHost } from '../../src/renderer/components/ProjectChatHost';
 
 afterEach(() => { document.body.replaceChildren(); });
 
-it('closes a dock only from its backdrop, close button or Escape and keeps an unfinished draft', async () => {
+it('keeps floating chat open for board clicks and outside Escape, closes locally and preserves an unfinished draft', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const mount = document.createElement('div');
   document.body.append(mount);
   const root = createRoot(mount);
+  const edit = vi.fn();
+  const boardEscape = vi.fn();
   function Harness() {
     const [open, setOpen] = useState(true);
-    return <><button type="button" onClick={() => setOpen(true)}>Open chat</button>
+    return <><button type="button" className="open-chat" onClick={() => setOpen(true)}>Open chat</button>
+      <button type="button" className="board-action" onClick={edit}
+        onKeyDown={event => { if (event.key === 'Escape') boardEscape(); }}>Edit board</button>
       <ProjectChatHost page={false} open={open} onClose={() => setOpen(false)}>
         <input aria-label="Unfinished question" defaultValue="First thought" />
       </ProjectChatHost></>;
@@ -22,16 +26,32 @@ it('closes a dock only from its backdrop, close button or Escape and keeps an un
     await act(async () => { root.render(<Harness />); });
     const input = mount.querySelector<HTMLInputElement>('.project-chat-host input')!;
     input.value = 'Unfinished question';
-    await act(async () => { input.click(); });
-    expect(mount.querySelector('.project-chat-host')?.hasAttribute('hidden')).toBe(false);
-    await act(async () => { mount.querySelector<HTMLButtonElement>('.project-chat-backdrop')!.click(); });
-    expect(mount.querySelector('.project-chat-host')?.hasAttribute('hidden')).toBe(true);
-    await act(async () => { mount.querySelector<HTMLButtonElement>('button')!.click(); });
+    const board = mount.querySelector<HTMLButtonElement>('.board-action')!;
+    const chat = mount.querySelector<HTMLElement>('.project-chat-host.dock')!;
+    expect(mount.querySelector('.project-chat-backdrop, [aria-modal]')).toBeNull();
+    const outside = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    const globalEscape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    await act(async () => {
+      board.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      board.focus();
+      board.click();
+      board.dispatchEvent(outside);
+      window.dispatchEvent(globalEscape);
+    });
+    expect(edit).toHaveBeenCalledOnce();
+    expect(boardEscape).toHaveBeenCalledOnce();
+    expect(outside.defaultPrevented).toBe(false);
+    expect(globalEscape.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(board);
+    expect(chat.hidden).toBe(false);
+    await act(async () => {
+      input.focus();
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(chat.hidden).toBe(true);
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.open-chat')!.click(); });
     expect(mount.querySelector<HTMLInputElement>('.project-chat-host input')).toBe(input);
     expect(input.value).toBe('Unfinished question');
-    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-    expect(mount.querySelector('.project-chat-host')?.hasAttribute('hidden')).toBe(true);
-    await act(async () => { mount.querySelector<HTMLButtonElement>('button')!.click(); });
     await act(async () => { mount.querySelector<HTMLButtonElement>('.project-chat-close')!.click(); });
     expect(mount.querySelector('.project-chat-host')?.hasAttribute('hidden')).toBe(true);
   } finally {
@@ -96,10 +116,10 @@ async function chatWindow(width = 1440, height = 900) {
   return { close, opener, box, scope, changeSide, get, click, render, resize, rect, pointer, drag, key };
 }
 
-it('centers a modal, captures a two-axis resize and remembers the chosen frame and both drafts across close and page mode', async () => {
+it('centers a floating window, captures a two-axis resize and remembers the chosen frame and both drafts across close and page mode', async () => {
   const f = await chatWindow();
   expect(f.rect()).toEqual([260, 80, 920, 740]);
-  expect(f.get('dialog').getAttribute('aria-modal')).toBe('true');
+  expect(f.get('dialog').hasAttribute('aria-modal')).toBe(false);
   expect(f.get('.project-chat-bar').textContent).not.toContain('Fjord');
   expect(f.get('.project-chat-layer').getAttribute('aria-description')).toBe('Fjord');
   const privateField = f.get<HTMLTextAreaElement>('#project-chat-message');
@@ -255,13 +275,14 @@ it('docks the same conversation beside the board without a backdrop or global Es
   expect(f.changeSide).toHaveBeenLastCalledWith(false);
   await f.render();
   expect(f.get('.project-chat-host.dock')).toBe(f.box);
-  expect(f.get('.project-chat-backdrop')).toBeTruthy();
+  expect(f.get('.project-chat-backdrop')).toBeNull();
+  expect(dialog.hasAttribute('aria-modal')).toBe(false);
   expect(f.get('#project-chat-message')).toBe(field);
   expect(field.value).toBe('Unsent');
   expect(f.rect()).toEqual(original);
 });
 
-it('uses a non-modal dialog without stealing focus on automatic open and restores composer focus after undocking', async () => {
+it('uses show() in both modes, keeps board focus on auto-open and restores composer focus after undocking', async () => {
   const f = await chatWindow();
   await f.render({ open: false });
   const dialog = f.get<HTMLDialogElement>('dialog');
@@ -280,10 +301,15 @@ it('uses a non-modal dialog without stealing focus on automatic open and restore
   expect(dialog.inert).toBe(false);
   await f.render({ team: true });
   expect(close).toHaveBeenCalledOnce();
-  expect(showModal).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(showModal).not.toHaveBeenCalled();
+  expect(f.get('.project-chat-layer.dock')).toBe(dialog);
+  expect(dialog.open).toBe(true);
   expect(document.activeElement).toBe(f.get('#team-discussion-body'));
   await f.render({ side: true, team: true });
-  expect(show).toHaveBeenCalledTimes(2);
+  expect(show).toHaveBeenCalledTimes(3);
+  expect(showModal).not.toHaveBeenCalled();
+  expect(f.get('.project-chat-layer.side')).toBe(dialog);
   expect(document.activeElement).toBe(f.get('#team-discussion-body'));
   await f.key('#team-discussion-body', 'Escape');
   expect(f.close).toHaveBeenCalledOnce();

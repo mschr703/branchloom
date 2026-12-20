@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { projectChatText } from './project-chat-language';
 import { chatWindowText } from './project-chat-window-language';
 import { useProjectChatWindow } from './useProjectChatWindow';
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { LockKeyhole, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, UsersRound, X } from 'lucide-react';
 
 interface Props {
@@ -20,7 +20,7 @@ interface Props {
 
 const keys = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home';
 
-/** Keep drafts mounted. The native modal isolates focus from the underlying card editor. */
+/** Keep one non-modal conversation mounted while the user works on the board. */
 export function ProjectChatHost({ page, open, side, onSideChange, onClose, children, scope, onScope, projectName, privateManager }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
@@ -28,20 +28,19 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
   const layer = useRef<HTMLDialogElement>(null);
   const hadChatFocus = useRef(false);
   const attached = !!side && open && !page;
-  const modal = open && !page && !attached;
+  const floating = open && !page && !attached;
   const mode = page ? 'page' : attached ? 'side' : 'dock';
-  const frame = useProjectChatWindow(modal || attached, attached, layer);
+  const frame = useProjectChatWindow(floating || attached, attached, layer);
   const sideAction = text(attached ? 'float' : 'dock');
-  const movable = modal && !frame.maximized;
+  const movable = floating && !frame.maximized;
   const maximize = text(frame.maximized ? 'restore' : 'maximize');
   useLayoutEffect(() => {
     const dialog = layer.current!;
     const previous = document.activeElement;
-    const focusChat = modal || (attached && (hadChatFocus.current || dialog.contains(previous)));
+    const focusChat = floating || (attached && (hadChatFocus.current || dialog.contains(previous)));
     hadChatFocus.current = false;
     if (page) dialog.show?.();
-    else if (modal) dialog.showModal?.();
-    else if (attached) {
+    else if (floating || attached) {
       // show() normally focuses its first control. An automatically opened
       // column must leave an ongoing edit on the board undisturbed.
       if (!focusChat) dialog.inert = true;
@@ -50,52 +49,38 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
         previous.focus({ preventScroll: true });
     }
     if (focusChat) {
-      // The backdrop is deliberately outside the tab order. Prefer the visible
-      // composer, or a stable toolbar control while a team is checking access.
+      // Prefer the composer, or a toolbar control while a team is checking access.
       const fields = dialog.querySelectorAll<HTMLElement>('#project-chat-message:enabled, #team-discussion-body:enabled');
       const composer = Array.from(fields).find(field => !field.closest('[hidden], [inert]'));
       const target = composer ?? dialog.querySelector<HTMLElement>('.project-chat-scope button[aria-current], .project-chat-close');
       target?.focus({ preventScroll: true });
     }
     return () => {
-      hadChatFocus.current = (page || modal || attached) && dialog.contains(document.activeElement);
+      hadChatFocus.current = (page || floating || attached) && dialog.contains(document.activeElement);
       if (dialog.open) dialog.close();
       // React may restore the old selection during this commit. Return focus
       // afterwards, unless another dialog or a new destination took it.
-      if (modal && previous instanceof HTMLElement) queueMicrotask(() => {
+      if (floating && previous instanceof HTMLElement) queueMicrotask(() => {
         if (!dialog.open && !dialog.querySelector('.project-chat-host:not([hidden])') && previous.isConnected &&
             (document.activeElement === document.body || dialog.contains(document.activeElement)))
           previous.focus({ preventScroll: true });
       });
     };
-  }, [page, modal, attached]);
+  }, [page, floating, attached]);
 
   function innerPanel() {
     const overlays = layer.current?.querySelectorAll('dialog[open], [aria-modal="true"], [role="dialog"], .project-chat-info[aria-expanded="true"]');
     return overlays && Array.from(overlays).some(item => !item.closest('[hidden]'));
   }
   function closeOrCancelDrag() {
-    if ((!modal && !attached) || innerPanel()) return;
+    if ((!floating && !attached) || innerPanel()) return;
     if (!frame.cancel()) onClose();
   }
 
-  useEffect(() => {
-    if (!modal) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
-          (event.target instanceof Element && event.target !== document.body)) return;
-      event.preventDefault();
-      closeOrCancelDrag();
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modal, onClose]);
-
   return <dialog ref={layer} className={`project-chat-layer ${mode}`} aria-label={t.chat} aria-description={projectName || undefined}
     style={attached ? { '--project-chat-side-width': frame.column.width + 'px' } as CSSProperties : undefined}
-    aria-modal={modal ? true : undefined}
     onKeyDown={event => {
-      if (event.key !== 'Escape' || (!modal && !attached)) return;
+      if (event.key !== 'Escape' || (!floating && !attached)) return;
       event.stopPropagation();
       if (event.defaultPrevented || event.nativeEvent.isComposing || innerPanel()) return;
       event.preventDefault();
@@ -104,12 +89,10 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
     onCancel={event => {
       if (event.target !== layer.current || event.defaultPrevented) return;
       event.preventDefault();
-      if (modal || (attached && event.currentTarget.contains(document.activeElement))) closeOrCancelDrag();
+      if (event.currentTarget.contains(document.activeElement)) closeOrCancelDrag();
     }}>
-    {modal && <button className="project-chat-backdrop" type="button" tabIndex={-1}
-      aria-label={t.clickOutside} onClick={onClose} />}
     <div className={`project-chat-host ${mode}`} hidden={!page && !open}
-      style={modal ? frame.rect : undefined} data-maximized={modal && frame.maximized ? 'true' : undefined}>
+      style={floating ? frame.rect : undefined} data-maximized={floating && frame.maximized ? 'true' : undefined}>
       <div className="project-chat-bar">
         {scope && <nav className="project-chat-scope" aria-label={t.chatScope}>
           {onScope ? <>
@@ -120,7 +103,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
           </> : privateManager ? <strong><LockKeyhole size={15} aria-hidden="true" />{t.privateManager}</strong>
             : <strong><UsersRound size={17} aria-hidden="true" />{t.teamChat}</strong>}
         </nav>}
-        {modal && <div className="project-chat-drag" role="group" tabIndex={movable ? 0 : undefined}
+        {floating && <div className="project-chat-drag" role="group" tabIndex={movable ? 0 : undefined}
           aria-label={movable ? text('move') : undefined} aria-keyshortcuts={movable ? keys : undefined}
           aria-description={movable ? text('moveKeys') : undefined}
           title={movable ? text('move') + ' · ' + text('moveKeys') : maximize}
@@ -128,12 +111,12 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
           onKeyDown={event => frame.keyboard('move', event)}>
           {movable && <span className="chat-window-grip" aria-hidden="true" />}
         </div>}
-        {(modal || attached) && <div className="project-chat-window-actions">
+        {(floating || attached) && <div className="project-chat-window-actions">
           {onSideChange && <button type="button" className="project-chat-side-toggle icon-button" aria-label={sideAction}
             title={sideAction} onClick={() => onSideChange(!attached)}>
             {attached ? <PanelRightClose size={17} aria-hidden /> : <PanelRightOpen size={17} aria-hidden />}
           </button>}
-          {modal && <button type="button" className="project-chat-maximize icon-button" aria-label={maximize}
+          {floating && <button type="button" className="project-chat-maximize icon-button" aria-label={maximize}
             title={maximize} onClick={frame.toggle}>
             {frame.maximized ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
           </button>}

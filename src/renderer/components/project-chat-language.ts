@@ -302,13 +302,6 @@ const labels = {
     'zh-CN': '本地项目尚未关联团队工作区。请在“团队”中共享项目以开始聊天。',
     ru: 'Локальный проект ещё не связан с командой. Откройте к нему доступ в разделе «Команда», чтобы начать чат.',
   },
-  clickOutside: {
-    de: 'Projektgespräch durch Klick außerhalb schließen',
-    en: 'Click outside to close project chat',
-    fr: 'Cliquer à l’extérieur pour fermer la discussion',
-    'zh-CN': '点击外部关闭项目聊天',
-    ru: 'Щёлкните вне чата, чтобы закрыть его',
-  },
   chatScope: { de: 'Projektgespräch Bereich', en: 'Project chat scope', fr: 'Portée de la discussion', 'zh-CN': '项目聊天范围', ru: 'Область чата проекта' },
   private: { de: 'Privat', en: 'Private', fr: 'Privé', 'zh-CN': '私人', ru: 'Личный' },
   team: { de: 'Team', en: 'Team', fr: 'Équipe', 'zh-CN': '团队', ru: 'Команда' },

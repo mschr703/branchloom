@@ -371,7 +371,7 @@ it('opens verified handoffs from project chat and ends an armed window before sh
   expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
-it('guards the private question on Escape, backdrop, close, manage and a same-project shortcut', async () => {
+it('guards the private question on Escape, close, manage and a same-project shortcut', async () => {
   const { host, service, click, confirm } = await load('owner', true);
   await click(chatButton);
   await act(async () => vi.dynamicImportSettled());
@@ -382,11 +382,11 @@ it('guards the private question on Escape, backdrop, close, manage and a same-pr
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })); });
-  await click('.project-chat-backdrop');
+  expect(host.querySelector('.project-chat-backdrop')).toBeNull();
   await click('.project-chat-close');
   await click('.manager-in-chat nav button:last-child');
   await chooseManagerDestination(host, 'calendar');
-  expect(confirm).toHaveBeenCalledTimes(5);
+  expect(confirm).toHaveBeenCalledTimes(4);
   expect(host.querySelector('.manager-in-chat textarea')).toBe(field);
   expect(field.value).toBe('Privater Entwurf');
   confirm.mockReturnValue(true);

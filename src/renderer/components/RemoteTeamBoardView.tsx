@@ -7,8 +7,8 @@ import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { MemberAgentProfile } from './MemberAgentProfile';
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BesideProjectChat } from './useChatPlacement';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useChatBesideCard } from './useChatPlacement';
 import { BoardCardLabels } from './BoardCardLabels';
 import { Files, Images, Layers2, MessageCircle, Play, Plus, Search } from 'lucide-react';
 import { previewLabels } from './design-preview-language';
@@ -381,8 +381,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     columnName: board.columns.find(column => column.id === selected.columnId)?.name ?? '—' } : null;
   const detail = useRef<HTMLDialogElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
-  const besideChat = useContext(BesideProjectChat);
   const detailOpen = Boolean(selected && rights && board);
+  const besideChat = useChatBesideCard(detailOpen);
   // A modal stays above the global search and makes background controls inert.
   // Refreshes must not reopen the sheet, scroll it or steal the editing focus.
   useLayoutEffect(() => {

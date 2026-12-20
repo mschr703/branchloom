@@ -39,6 +39,9 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
     chatNav.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'project chat');
+    const floating = await wait(() => document.querySelector('.project-chat-layer.dock[open]:not(:modal)'), 'floating chat');
+    if (getComputedStyle(floating).pointerEvents !== 'none' || getComputedStyle(chat).pointerEvents !== 'auto' ||
+        floating.querySelector('.project-chat-backdrop')) throw Error('Chat intercepts clicks outside the window');
     const question = chat.querySelector('#project-chat-message');
     const questionSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     if (!question || !questionSetter) throw new Error('Project question editor is unavailable.');
@@ -55,7 +58,7 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
       if (rail.matches(':modal') || board.getBoundingClientRect().right > rail.getBoundingClientRect().left + 1 ||
           chat.querySelector('#project-chat-message') !== question) throw Error('Chat blocked the board or remounted its draft');
       rail.querySelector('.project-chat-side-toggle').click();
-      await wait(() => document.querySelector('.project-chat-layer.dock:modal'), 'return to floating chat');
+      await wait(() => document.querySelector('.project-chat-layer.dock[open]:not(:modal)'), 'return to floating chat');
     }
     chat.querySelector('.project-chat-info').click();
     await wait(() => chat.querySelector('.project-chat-sources:not([hidden]) .project-chat-source-id'), 'source citation');
