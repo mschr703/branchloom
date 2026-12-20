@@ -1,0 +1,150 @@
+import { PLAN_LIMITS } from '../shared/workflow-plan';
+import { MAX_ROUND_STARTS } from '../shared/workflow-round';
+import type { RoundAttemptResult, RoundResultRequest, RoundTaskResult, WorkflowRoundResults } from '../shared/workflow-round-results';
+import type { IntegrationState } from '../shared/integration-queue';
+import type { SessionState } from '../shared/types';
+import { cardFingerprint } from './integration-queue';
+import { openRoundQuestion } from './workflow-plan-inputs';
+import { basisSessionBlocker } from './worktree-basis-receipts';
+import type { StudioStore } from './store';
+
+const unavailable = 'Die Arbeitsrunde gehört nicht zu diesem lokalen Ablauf.';
+
+type Activation = Omit<WorkflowRoundResults, 'projectId' | 'runId' | 'tasks'>;
+const reasons: Activation['reason'][] = ['complete', 'blocked', 'stopped', 'expired', 'budget', 'offline', 'restart', 'changed'];
+
+type Member = {
+  workflowId: string; cardId: string; stepCount: number; hasWorktree: number;
+  lastSession: string | null; lastState: SessionState | null;
+};
+
+type Attempt = {
+  workflowId: string; stepIndex: number; startedAt: string; approved: number;
+  attached: number; completed: number | null; sessionId: string | null;
+  state: SessionState | null; interrupted: string | null; exitCode: number | null;
+};
+
+function result(row: Attempt): RoundAttemptResult {
+  const { stepIndex, startedAt, approved, sessionId } = row;
+  const outcome = !row.attached ? 'unattached' : !sessionId ? 'missing'
+    : row.interrupted ? 'interrupted' : row.state === 'running' ? 'running'
+    : row.state === 'stopped' ? 'stopped'
+    : row.state !== 'exited' || row.exitCode !== 0 ? 'failed'
+    : row.completed === 1 ? 'completed' : 'incomplete';
+  return { stepIndex, startedAt, approved: !!approved, sessionId, outcome };
+}
+
+/** A retry can replace workflow_progress without changing the historical attempt.
+ * Check today's actual progress independently, including steps from earlier rounds. */
+function currentIssue(store: StudioStore, member: Member): RoundTaskResult['currentIssue'] {
+  if (member.lastState === 'running') return 'active';
+  const progress = store.db.prepare(`SELECT p.state AS progress, s.id, s.state, s.interrupted_at, s.exit_code,
+      r.content_revision = c.content_revision AS current, s.worktree_path IS NULL OR
+        (tree.path = s.worktree_path AND tree.created_at <= s.started_at) AS checkout
+    FROM workflows w JOIN json_each(w.steps_json) step JOIN cards c ON c.id=? AND c.project_id=w.project_id
+    LEFT JOIN workflow_progress p ON p.workflow_id=w.id AND p.step_index=step.key AND p.card_id=c.id
+    LEFT JOIN session_usage_origins o ON o.session_id=p.session_id AND o.workflow_id=p.workflow_id AND o.origin='workflow'
+    LEFT JOIN sessions s ON s.id=o.session_id AND s.project_id=c.project_id AND s.card_id=c.id
+      AND s.agent_id=json_extract(step.value, '$.agentId')
+    LEFT JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=c.id
+    LEFT JOIN card_worktrees tree ON tree.card_id=c.id AND tree.project_id=c.project_id
+    WHERE w.id=? AND (p.session_id IS NOT NULL OR
+      (w.state='done' AND json_extract(step.value, '$.agentId') IS NOT NULL)) ORDER BY step.key DESC`)
+    .all(member.cardId, member.workflowId) as Array<{
+      id: string | null; progress: string; state: SessionState | null; interrupted_at: string | null;
+      exit_code: number | null; current: number | null; checkout: number | null;
+    }>;
+  for (const step of progress) {
+    if (!step.id || step.state === 'running') return 'missing';
+    if (step.interrupted_at) return 'interrupted';
+    if (basisSessionBlocker(store, step.id)) return 'basis';
+    if (openRoundQuestion(store, step.id)) return 'question';
+    if (step.progress === 'complete' && (step.state !== 'exited' || step.exit_code !== 0)) return 'missing';
+    if (!step.current || !step.checkout || (step === progress[0] && member.lastSession !== step.id)) return 'changed';
+  }
+  return null;
+}
+
+/** Never call integrationQueue or integrationEvidence here. Both can reconcile stale
+ * processes. Only describe the saved local card snapshot, never attest today's Git HEAD. */
+function savedIntegration(store: StudioStore, projectId: string, cardId: string): RoundTaskResult['savedIntegration'] {
+  const saved = store.db.prepare(`SELECT i.state, i.card_fingerprint, r.item_id IS NOT NULL AS reviewed,
+      config.script_name IS NOT NULL AS configured, t.state AS test, t.exit_code
+    FROM integration_items i
+    LEFT JOIN integration_reviews r ON r.item_id=i.id AND r.card_id=i.card_id AND r.source_head=i.source_head
+      AND r.target_head=i.target_head AND r.card_fingerprint=i.card_fingerprint AND r.transfer_id IS NULL AND r.manifest_sha256 IS NULL
+    LEFT JOIN integration_test_config config ON config.project_id=i.project_id
+    LEFT JOIN integration_test_runs t ON t.id=(SELECT max(id) FROM integration_test_runs WHERE item_id=i.id)
+      AND t.card_id=i.card_id AND t.source_head=i.source_head AND t.target_head=i.target_head AND t.card_fingerprint=i.card_fingerprint
+      AND t.transfer_id IS NULL AND t.manifest_sha256 IS NULL AND t.script_name=config.script_name
+    WHERE i.project_id=? AND i.card_id=? AND i.source_kind='local-run' AND i.transfer_id IS NULL AND i.manifest_sha256 IS NULL`)
+    .get(projectId, cardId) as { state: IntegrationState; card_fingerprint: string; reviewed: number;
+      configured: number; test: string | null; exit_code: number | null } | undefined;
+  if (!saved) return null;
+  if (saved.card_fingerprint !== cardFingerprint(store, cardId)) return 'stale';
+  if (saved.state !== 'ready') return saved.state;
+  if (saved.test === 'failed' || saved.test === 'interrupted') return 'testFailed';
+  if (!saved.reviewed) return 'review';
+  if (saved.configured && (saved.test !== 'passed' || saved.exit_code !== 0)) return 'test';
+  return 'ready';
+}
+
+/** One closed activation at a time, independent of the project's latest round
+ * and the recent-session limit. No profiles, paths, prompts, launch tokens or logs. */
+export function workflowRoundResults(store: StudioStore, input: RoundResultRequest): WorkflowRoundResults | null {
+  if (!input || ![input.projectId, input.runId, ...(input.activationId === undefined ? [] : [input.activationId])]
+    .every(value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value))) throw Error(unavailable);
+  const { projectId, runId, activationId } = input;
+  const db = store.db;
+  return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)) throw Error(unavailable);
+    const members = db.prepare(`SELECT w.id AS workflowId, m.card_id AS cardId, json_array_length(w.steps_json) AS stepCount,
+        tree.card_id IS NOT NULL AS hasWorktree, s.id AS lastSession, s.state AS lastState
+      FROM workflow_plan_members m JOIN workflows w ON w.id=m.workflow_id AND w.project_id=?
+        AND json_array_length(w.card_ids_json)=1 AND json_extract(w.card_ids_json,'$[0]')=m.card_id
+      JOIN cards c ON c.id=m.card_id AND c.project_id=w.project_id
+      LEFT JOIN card_worktrees tree ON tree.project_id=w.project_id AND tree.card_id=m.card_id
+      LEFT JOIN sessions s ON s.id=(SELECT id FROM sessions WHERE card_id=c.id AND project_id=c.project_id
+        ORDER BY started_at DESC, rowid DESC LIMIT 1)
+      WHERE m.run_id=? ORDER BY m.rowid LIMIT ?`).all(projectId, runId, PLAN_LIMITS.tasks + 1) as Member[];
+    if (!members.length || members.length > PLAN_LIMITS.tasks
+      || members.some(row => row.stepCount < 1 || row.stepCount > PLAN_LIMITS.steps)
+      || members.length !== db.prepare('SELECT count(*) FROM workflow_plan_members WHERE run_id=?').pluck().get(runId))
+      throw Error(unavailable);
+    const round = db.prepare(`SELECT a.id, a.started_at AS startedAt, a.ended_at AS endedAt, a.reason,
+        (SELECT id FROM workflow_rounds WHERE project_id=a.project_id AND run_id=a.run_id AND ended_at IS NOT NULL
+          AND rowid<a.rowid ORDER BY rowid DESC LIMIT 1) AS olderId,
+        (SELECT id FROM workflow_rounds WHERE project_id=a.project_id AND run_id=a.run_id AND ended_at IS NOT NULL
+          AND rowid>a.rowid ORDER BY rowid LIMIT 1) AS newerId
+      FROM workflow_rounds a WHERE a.project_id=? AND a.run_id=? AND a.ended_at IS NOT NULL
+      AND (? IS NULL OR a.id=?) ORDER BY a.rowid DESC LIMIT 1`)
+      .get(projectId, runId, activationId ?? null, activationId ?? null) as Activation | undefined;
+    if (!round) {
+      if (activationId) throw Error(unavailable);
+      return null;
+    }
+    if (!reasons.includes(round.reason) || !Number.isFinite(Date.parse(round.startedAt)) ||
+      !Number.isFinite(Date.parse(round.endedAt))) throw Error(unavailable);
+    const rows = db.prepare(`SELECT a.workflow_id AS workflowId, a.step_index AS stepIndex,
+        a.started_at AS startedAt, a.approved, a.session_id IS NOT NULL AS attached, a.completed,
+        s.id AS sessionId, s.state, s.interrupted_at AS interrupted, s.exit_code AS exitCode
+      FROM workflow_round_attempts a
+      LEFT JOIN workflow_plan_members m ON m.workflow_id=a.workflow_id AND m.run_id=?
+      LEFT JOIN workflows w ON w.id=m.workflow_id
+      LEFT JOIN session_usage_origins o ON o.session_id=a.session_id AND o.workflow_id=m.workflow_id AND o.origin='workflow'
+      LEFT JOIN sessions s ON s.id=o.session_id AND s.project_id=? AND s.card_id=m.card_id
+        AND s.agent_id=json_extract(w.steps_json, '$[' || a.step_index || '].agentId')
+        AND NOT EXISTS (SELECT 1 FROM workflow_progress p WHERE p.session_id=s.id AND
+          (p.workflow_id<>m.workflow_id OR p.card_id<>m.card_id OR p.step_index<>a.step_index))
+      WHERE a.activation_id=? ORDER BY a.rowid LIMIT ?`).all(runId, projectId, round.id, MAX_ROUND_STARTS + 1) as Attempt[];
+    if (rows.length > MAX_ROUND_STARTS || rows.some(row => !members.some(task => task.workflowId === row.workflowId
+      && Number.isSafeInteger(row.stepIndex) && row.stepIndex >= 0 && row.stepIndex < task.stepCount))) throw Error(unavailable);
+    const tasks = members.map(member => ({
+      workflowId: member.workflowId, cardId: member.cardId,
+      attempts: rows.filter(row => row.workflowId === member.workflowId).map(result),
+      currentIssue: currentIssue(store, member), hasWorktree: !!member.hasWorktree,
+      savedIntegration: savedIntegration(store, projectId, member.cardId),
+    }));
+    return { projectId, runId, ...round, tasks };
+  })();
+}

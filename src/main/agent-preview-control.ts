@@ -1,15 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { mountOfflineDocument } from './agent-preview-document';
 
-import type { BrowserOwner, BrowserReceipt, BrowserRun, OfflineAction } from '../shared/agent-preview';
+import { maxOfflineDemoSteps, type BrowserOwner, type BrowserReceipt, type BrowserRun,
+  type OfflineAction, type OfflineDemo } from '../shared/agent-preview';
 
 type DocumentView = ReturnType<ReturnType<typeof mountOfflineDocument>['observe']>;
 export interface OfflineReader {
   observe(): Promise<DocumentView>;
+  mark(keep: boolean): Promise<DocumentView>;
+  restore(): Promise<DocumentView>;
   act(action: OfflineAction): Promise<DocumentView>;
   close(): void;
 }
 const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+const fingerprint = (page: DocumentView) => digest(JSON.stringify(page));
+type Demo = Pick<OfflineDemo, 'state' | 'startY'> & {
+  startHash: string;
+  steps: { action: OfflineAction; summary: OfflineDemo['steps'][number]; after: string }[];
+};
 const denied = () => new Error('unavailable');
 const maxSteps = 8;
 const maxAge = 5 * 60_000;
@@ -29,6 +37,7 @@ export class OfflineControl {
   private working = false;
   private steps = 0;
   private page?: DocumentView;
+  private demo?: Demo;
   private decision?: 'approved' | 'declined';
   private next?: { id: string; action: OfflineAction };
   private handoff?: { nonce: string; receipt: BrowserReceipt; note: string };
@@ -63,6 +72,7 @@ export class OfflineControl {
 
   private change(owner: BrowserOwner) {
     this.owner = owner;
+    if (owner !== 'user') this.demo = undefined;
     this.next = undefined;
     this.revision++;
   }
@@ -76,7 +86,11 @@ export class OfflineControl {
 
   /** Human-only state. The IPC caller must check the card and session together. */
   inspect() {
-    return { ...this.view(), proposal: this.next ?? null };
+    const view = this.view();
+    const demo = this.demo;
+    return { ...view, proposal: this.next ?? null, ...(demo ? { demo: {
+      state: demo.state, startY: demo.startY, steps: demo.steps.map(step => ({ ...step.summary })),
+    } } : {}) };
   }
 
   async prepare() {
@@ -108,10 +122,9 @@ export class OfflineControl {
     return { state: this.owner, ...this.view(), pending: Boolean(this.next), decision: this.decision };
   }
 
-  private validateAction(request: unknown): OfflineAction {
+  private validateAction(request: unknown, page = this.view().page): OfflineAction {
     const action = request as Partial<{ kind: unknown; index: unknown }> | null;
     if (!action || typeof action !== 'object' || Array.isArray(action)) throw denied();
-    const page = this.view().page;
     if (Object.keys(action).length === 1) {
       if (action.kind === 'up' && page.y > 0) return { kind: 'up' };
       if (action.kind === 'down' && page.y + page.height < page.total) return { kind: 'down' };
@@ -152,14 +165,69 @@ export class OfflineControl {
 
   async navigate(revision: number, request: unknown) {
     this.check('user', revision);
+    if (this.demo && (this.demo.state !== 'recording' || this.demo.steps.length >= maxOfflineDemoSteps)) throw denied();
     return this.perform(this.validateAction(request));
   }
 
-  private async perform(action: OfflineAction) {
+  private confirmPage(page: DocumentView, expected: string) {
+    this.live();
+    if (fingerprint(page) !== expected) throw denied();
+  }
+
+  /** Only the controlling human can mark and replay. No coordinates or steps arrive with this command. */
+  async demonstrate(revision: number, op: 'demo-start' | 'demo-discard' | 'demo-replay') {
+    this.check('user', revision);
+    const page = this.view().page;
+    const demo = this.demo;
+    if (op === 'demo-start' ? demo : !demo) throw denied();
+    if (op === 'demo-replay' && (demo?.state !== 'recording' || !demo.steps.length)) throw denied();
     this.working = true;
     try {
+      if (op === 'demo-replay' && demo) {
+        this.confirmPage(await this.reader.observe(), demo.steps.at(-1)!.after);
+        let expected = demo.startHash;
+        this.confirmPage(await this.reader.restore(), expected);
+        for (const step of demo.steps) {
+          const before = await this.reader.observe();
+          this.confirmPage(before, expected);
+          const after = await this.reader.act(this.validateAction(step.action, before));
+          this.confirmPage(after, step.after);
+          expected = step.after;
+        }
+        const final = await this.reader.observe();
+        this.confirmPage(final, expected);
+        this.page = final;
+        demo.state = 'matched';
+      } else {
+        const keep = op === 'demo-start';
+        const startHash = fingerprint(page);
+        this.confirmPage(await this.reader.mark(keep), startHash);
+        this.demo = keep ? { state: 'recording', startHash, startY: page.y, steps: [] } : undefined;
+      }
+      this.revision++;
+    } catch (reason) { this.close(); throw reason; }
+    finally { this.working = false; }
+    return this.inspect();
+  }
+
+  private async perform(action: OfflineAction) {
+    const demo = this.demo;
+    const before = this.view().page;
+    this.working = true;
+    try {
+      if (demo) this.confirmPage(await this.reader.observe(), demo.steps.at(-1)?.after ?? demo.startHash);
       const after = await this.reader.act(action);
       this.live();
+      if (demo) {
+        if (action.kind === 'toggle') {
+          const section = after.sections[action.index];
+          if (!section || section.open === before.sections[action.index]?.open) throw denied();
+          demo.steps.push({ action, summary: { ...action, open: section.open, y: after.y }, after: fingerprint(after) });
+        } else {
+          if (action.kind === 'up' ? after.y >= before.y : after.y <= before.y) throw denied();
+          demo.steps.push({ action, summary: { ...action, y: after.y }, after: fingerprint(after) });
+        }
+      }
       this.page = after;
       this.revision++;
     } catch (reason) { this.close(); throw reason; }
@@ -169,6 +237,7 @@ export class OfflineControl {
 
   submit(revision: number, input: string) {
     this.check('user', revision);
+    if (this.demo?.state === 'recording') throw denied();
     if (typeof input !== 'string' || input.length > 240 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(input)) throw denied();
     const note = input.trim();
     if (!note) throw denied();

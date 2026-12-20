@@ -39,6 +39,7 @@ import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { NotificationCenter } from './components/NotificationCenter';
 import { ProjectChatHost } from './components/ProjectChatHost';
 import { managerEntry, type ManagerNavigate } from './components/ManagerNavigation';
+import { questionLabel } from './components/manager-question-language';
 import { SharedProjectNavigation, projectNavigationStatus, WorkspaceNavigation } from './components/WorkspaceNavigation';
 import { sharedViewName, viewName, type View, type ProjectViews } from './project-views';
 import { useTeamProjects, type SharedProjectTarget } from './use-team-projects';
@@ -70,7 +71,7 @@ const SharedIdeasView = lazy(() => import('./components/SharedIdeasView').then(m
 const SharedDesignView = lazy(() => import('./components/SharedDesignView').then(module => ({ default: module.SharedDesignView })));
 const DesignInspectionView = lazy(() => import('./components/DesignInspectionView').then((module) => ({ default: module.DesignInspectionView })));
 
-type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean };
+type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' };
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -123,6 +124,7 @@ export function App() {
   const [chatDockOpen, setChatDockOpen] = useState(false);
   const [privateManager, setPrivateManager] = useState(false);
   const [privateChatWork, setPrivateChatWork] = useState(false);
+  const [publicQuestionWork, setPublicQuestionWork] = useState(false);
   const [handoffFocus, setHandoffFocus] = useState<{ workspaceId: string; projectId: string; memberId: string }>();
   const closeChat = () => { if (!guards.current.chat || guards.current.chat()) setChatDockOpen(false); };
   const [localChatScope, setChatScope] = useState<'private' | 'team'>('private');
@@ -212,8 +214,9 @@ export function App() {
   const [theme, setTheme] = useState<ThemePreference>(currentTheme);
   const [language, setLanguage] = useState<LanguagePreference>(currentLanguage);
   const text = shellText[language];
-  useLayoutEffect(() => privateChatWork ? register.chat(() => window.confirm(managerEntry[language].leave)) : undefined,
-    [register, privateChatWork, language]);
+  useLayoutEffect(() => privateChatWork || publicQuestionWork ? register.chat(() =>
+    window.confirm(publicQuestionWork ? questionLabel(language)('leave') : managerEntry[language].leave)) : undefined,
+    [register, privateChatWork, publicQuestionWork, language]);
   const [projectRadar, setProjectRadar] = useState<ProjectConflictRadarResult | null>(null);
   const [projectRadarBusy, setProjectRadarBusy] = useState(false);
   const radarGeneration = useRef(0);
@@ -566,6 +569,13 @@ export function App() {
         : intent === 'disclosure' ? { disclosureReviewId: reportId } : { qaReportId: reportId }) }));
   }
 
+  function navigateToWorktree(cardId: string, worktree: 'basis' | 'integration') {
+    if (!snapshot || snapshot.team || activeProjectId.current !== snapshot.project.id ||
+      !snapshot.cards.some(card => card.id === cardId && !card.archivedAt) || !setView('board')) return;
+    setTeamReviewFocus(null);
+    setNavigationTarget(old => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, worktree }));
+  }
+
   function navigateToQaSetup(cardId: string) {
     if (!setView('board')) return;
     setNavigationTarget((old) => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, qaSetup: true }));
@@ -845,7 +855,7 @@ export function App() {
       activity: () => <ActivityView snapshot={snapshot} openSession={navigationTarget?.kind === 'session' ? navigationTarget : null} onSessionClosed={() => setNavigationTarget((old) => old?.kind === 'session' ? null : old)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onSaveSessionAsNote={saveSessionAsNote} />,
       changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
-      workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} />,
+      workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={navigateToWorktree} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} />,
       decisions: () => <DecisionInbox teamReviews={selectedWorkspace && collaboration('reviews')} snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={navigateToQueue} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { if (setView('workflows')) setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={async (target) => { if (await openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} />,
       whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} registerLeaveGuard={register.whiteboard} />,
       memory: () => <MemoryView key={snapshot.project.id} workspaceId={localLink?.workspaceId} registerLeaveGuard={register.memory} snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} />,
@@ -1037,7 +1047,8 @@ export function App() {
             <TeamProjectChatPane projectId={selectedProject}
               remoteWorkspaceId={remoteBoard?.workspaceId} expectedMemberId={remoteMemberId ?? undefined} focusTopic={chatCard}
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
-              onPrivateWork={setPrivateChatWork} onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined}
+              onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork}
+              onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined}
               onOpenCard={id => { if (openProjectCard(id)) setChatDockOpen(false); }}
               active={chatScope === 'team' && (chatDockOpen || view === 'chat')}
               onDeviceManager={openTeamManager} />

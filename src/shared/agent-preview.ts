@@ -1,4 +1,10 @@
 export type OfflineAction = { kind: 'toggle'; index: number } | { kind: 'up' | 'down' };
+export const maxOfflineDemoSteps = 5;
+export interface OfflineDemo {
+  state: 'recording' | 'matched';
+  startY: number;
+  steps: ({ kind: 'up' | 'down'; y: number } | { kind: 'toggle'; index: number; open: boolean; y: number })[];
+}
 export interface BrowserRun {
   projectId: string;
   sessionId: string;
@@ -29,6 +35,8 @@ export interface OfflineView {
   stepsLeft: number;
   page: { y: number; height: number; total: number; sections: { index: number; label: string; open: boolean; visible: boolean }[] };
   proposal: { id: string; action: OfflineAction } | null;
+  /** Visible only to the person controlling this copy. Never included in the agent protocol. */
+  demo?: OfflineDemo;
 }
 type Scope = Pick<BrowserRun, 'cardId' | 'sessionId'>;
 type Instance = Scope & { instanceId: string };
@@ -38,6 +46,7 @@ export type PreviewCommand =
   | (Instance & { op: 'prepare'; previewId: string; confirmed: true })
   | (Instance & { op: 'close' })
   | (PreviewImageRequest & { op: 'approve' | 'take'; confirmed: true })
+  | (PreviewImageRequest & { op: 'demo-start' | 'demo-replay' | 'demo-discard'; confirmed: true })
   | (PreviewImageRequest & { op: 'decide'; proposalId: string; approved: boolean })
   | (PreviewImageRequest & { op: 'move'; action: OfflineAction })
   | (PreviewImageRequest & { op: 'return'; note: string; confirmed: true });

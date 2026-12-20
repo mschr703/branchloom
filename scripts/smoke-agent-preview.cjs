@@ -70,14 +70,28 @@ async function main(){
     const moved = await control.navigate(human.revision,{kind:'down'});
     assert.ok(moved.page.y>0);
     assert.equal(moved.page.sections[0].visible,false);
+    assert.equal(moved.demo,undefined);
     await assert.rejects(control.navigate(moved.revision,{kind:'toggle',index:0}));
-    const returned=await control.navigate(moved.revision,{kind:'up'});
+    const marked=await control.demonstrate(moved.revision,'demo-start');
+    assert.deepEqual(marked.demo,{state:'recording',startY:moved.page.y,steps:[]});
+    const returned=await control.navigate(marked.revision,{kind:'up'});
     const edited=await control.navigate(returned.revision,{kind:'toggle',index:0});
     assert.equal(edited.page.sections[0].open,false);
-    const handed = control.submit(edited.revision,'Continue here');
+    assert.deepEqual(edited.demo.steps,[{kind:'up',y:returned.page.y},{kind:'toggle',index:0,open:false,y:edited.page.y}]);
+    assert.throws(()=>control.submit(edited.revision,'Not yet'));
+    const matched=await control.demonstrate(edited.revision,'demo-replay');
+    assert.equal(matched.demo.state,'matched');
+    assert.deepEqual(matched.page,edited.page);
+    assert.deepEqual(await reader.observe(),edited.page);
+    assert.deepEqual(control.poll('session'),{state:'user'});
+    assert.equal(receipts.length,0);
+    await assert.rejects(control.demonstrate(matched.revision,'demo-replay'));
+    const handed = control.submit(matched.revision,'Continue here');
+    assert.equal(handed.demo,undefined);
     assert.equal(handed.owner,'pending');
     assert.throws(()=>control.fetch('other'));
     const turn = control.fetch('session');
+    assert.deepEqual(Object.keys(turn).sort(),['handoffId','nonce','note','page']);
     assert.equal(turn.note,'Continue here');
     assert.equal(turn.page.sections[0].open,false);
     assert.throws(()=>control.acknowledge('other',turn.nonce));
@@ -93,7 +107,7 @@ async function main(){
     assert.throws(()=>control.inspect());
     assert.equal(closed,1);
     console.log(JSON.stringify({ok:true,electron:process.versions.electron,requests:requests.length,
-      receipts:receipts.map(r=>r.state),closed,visible:shown,readOnlyCopy:true}));
+      receipts:receipts.map(r=>r.state),closed,visible:shown,readOnlyCopy:true,replayedSteps:matched.demo.steps.length}));
   }finally{
     control?.close();
     reader?.close();

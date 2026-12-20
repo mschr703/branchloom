@@ -71,7 +71,7 @@ interface Props {
   teamReviewFocus?: TeamReviewFocus | null;
   coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
   onTeamCardChanged?: () => Promise<void>;
-  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
+  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; focusWorktree?: { target: 'basis' | 'integration'; token: number }; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
 }
 
 /** Silence is a prompt to inspect a direct interactive run, never completion evidence. */
@@ -96,7 +96,7 @@ export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamCha
   </>;
 }
 
-export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
   const board = boardLabels(language);
@@ -174,6 +174,8 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   const streamRef = useRef<MediaStream | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const basisRef = useRef<HTMLDivElement | null>(null);
+  const integrationRef = useRef<HTMLDivElement | null>(null);
   const sessionHeadingRef = useRef<HTMLDivElement | null>(null);
   const bugReplayRef = useRef<HTMLElement | null>(null);
 
@@ -212,7 +214,11 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }, [checkFocus, card.id]);
   useEffect(() => { setSessionChoice(focusSessionId ?? null); }, [card.id, focusSessionId]);
   useEffect(() => {
-    if (focusQaSetup !== undefined) {
+    if (focusWorktree) {
+      const area = focusWorktree.target === 'basis' ? basisRef.current : integrationRef.current;
+      area?.focus({ preventScroll: true });
+      area?.scrollIntoView?.({ block: 'start' });
+    } else if (focusQaSetup !== undefined) {
       const field = drawerRef.current?.querySelector<HTMLInputElement>('.card-qa input[type="url"]');
       field?.focus({ preventScroll: true });
       field?.scrollIntoView?.({ block: 'center' });
@@ -220,7 +226,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       sessionHeadingRef.current.scrollIntoView({ block: 'start' });
       sessionHeadingRef.current.focus();
     } else closeButtonRef.current?.focus();
-  }, [card.id, focusSession, focusSessionId, focusQaSetup]);
+  }, [card.id, focusSession, focusSessionId, focusQaSetup, focusWorktree?.token, focusWorktree?.target]);
   useEffect(() => { if (focusReviewComment) setShowDiffReview(true); }, [card.id, focusReviewComment?.id, focusReviewComment?.token]);
   useEffect(() => { setCriterionReviewFocus(null); }, [focusReviewComment?.token]);
   useEffect(() => { setCriterionQaFocus(null); }, [focusQaReport?.token]);
@@ -633,7 +639,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
           onCheckDesign={id => setDirectDesign({ id, cardId: card.id, token: Date.now() })} focusReport={criterionQaFocus ?? focusQaReport} />
         <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef} />
         <div className="drawer-divider" />
-        <div className="section-heading"><h3>{t.review}</h3></div>
+        <div className="section-heading" tabIndex={-1} ref={basisRef}><h3>{t.review}</h3></div>
         <p className="section-copy">{t.reviewHint}</p>
         <div className="agent-actions"><button className="secondary-button" type="button" disabled={worktreeBusy} onClick={() => void reviewWorktree()}>{worktreeBusy ? t.checking : t.checkGit}</button><button className="secondary-button" type="button" aria-expanded={showDiffReview} onClick={() => setShowDiffReview((open) => !open)}>{showDiffReview ? t.closeDiff : t.diff}</button><button className="secondary-button" type="button" disabled={conflictBusy || worktreeBusy} onClick={() => void reviewConflicts()}>{conflictBusy ? t.checking : t.compare}</button></div>
         {session?.state === 'running' ? <p className="run-meta">{t.refreshHint}</p> : null}
@@ -660,6 +666,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
           <button className="text-button" type="button" disabled={worktreeBusy} onClick={() => void checkCleanup()}>{t.checkCleanup}</button>
         </div> : null}
         <ManualRevisionPanel key={`manual-${card.id}`} cardId={card.id} />
+        <div tabIndex={-1} ref={integrationRef}>
         <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} onIntegrated={() => void reviewWorktree()} onOpenDiff={() => {
           setShowDiffReview(true);
           let attempts = 0;
@@ -670,6 +677,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
           };
           window.setTimeout(scrollToDiff, 0);
         }} />
+        </div>
         {cleanupPreview === null ? <p className="inline-note">{t.noSavedWorktree}</p> : null}
         {cleanupPreview ? <section className="stacked-form" aria-label={t.readOnlyCleanup}>
           <h4>{t.cleanup}</h4>

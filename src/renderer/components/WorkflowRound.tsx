@@ -83,7 +83,7 @@ export function WorkflowRound({ snapshot, flows, language, profileLabels, mutate
         {active && <button className="secondary-button" type="button" disabled={busy} onClick={() => void apply()}>{t('stop')}</button>}
       </div>
       {active && <p>{t('costs')}</p>}
-      {!!status.attempts.length && <details>
+      {(active || typeof window.studio.workflowRoundResults !== 'function') && !!status.attempts.length && <details>
         <summary>{t('history')} · {status.attempts.length}</summary>
         <ol>{status.attempts.map(row => {
           const flow = flows.find(item => item.id === row.workflowId);

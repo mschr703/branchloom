@@ -21,12 +21,13 @@ interface Props {
   onDeviceManager?: () => void;
   onPrivateChange?: (active: boolean) => void;
   onPrivateWork?: (held: boolean) => void;
+  onQuestionWork?: (held: boolean) => void;
   onManagerNavigate?: ManagerNavigate;
   onOpenCard?: (id: string) => void;
 }
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
-export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate }: Props) {
+export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onQuestionWork }: Props) {
   const t = projectChatText[useUiLanguage()];
   const [access, setAccess] = useState<Access | null>(null);
   const [loading, setLoading] = useState(true);
@@ -114,7 +115,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
     {access && <div hidden={!active || loading} className="project-chat-authorized">
       <TeamChatChannel workspaceId={access.workspaceId} projectId={projectId} memberId={access.memberId}
         canPost={!access.archived && access.canPost} canPropose={!access.archived && access.canPropose} canAskManager={access.canAskManager}
-        onPrivateWork={onPrivateWork} canDecide={access.canDecide} handoffs={access.handoffs}
+        onPrivateWork={onPrivateWork} onQuestionWork={onQuestionWork} canDecide={access.canDecide} handoffs={access.handoffs}
         onManagerNavigate={remoteWorkspaceId && !access.archived ? onManagerNavigate : undefined}
         localOwner={!remoteWorkspaceId && access.canAskManager} focusTopic={focusTopic}
         deviceDeputy={deputy.acting} deviceMode={remoteWorkspaceId && access.deviceEligible ? (onPrivateChange ? 'inline' : 'manage') : undefined}

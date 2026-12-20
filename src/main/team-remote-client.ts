@@ -79,7 +79,11 @@ import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validA
   checkedArchiveReceipt, checkedArchiveReview, type ArchiveQuery, type TeamArchiveChange, type TeamArchivePage,
   type TeamArchiveReceipt, type TeamArchiveReview } from '../shared/team-card-archive';
 import type { TeamBoardSnapshot } from '../shared/team-board';
-import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
+import { isManagerQuestion, managerQuestionPageSize, markedForOwner, questionsUnsupported, questionChanged,
+  type TeamProjectMessage, type TeamProjectMessageResult, type ManagerQuestionScope,
+  type ManagerQuestionPage, type ManagerQuestionQuery, type ManagerQuestionPost } from '../shared/team-project-discussion';
+import { checkQuestionGrant, checkQuestionSelect, checkQuestionPost, managerSourceDigest } from './team-manager-questions';
+import type { DeviceManagerService } from './device-manager';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutationResult, TeamCalendarScope,
   TeamCalendarSnapshot } from '../shared/team-calendar';
@@ -454,6 +458,10 @@ function checkedTeamProjectMessage(value: unknown, projectId: string): TeamProje
     ['id', 'mutationId', 'authorId'].some((key) => !UUID.test(String(item[key]))) ||
     typeof item.authorName !== 'string' || !item.authorName.trim() || item.authorName.length > 80 ||
     typeof item.body !== 'string' || !item.body.trim() || item.body.length > 2_000 ||
+    (item.managerQuestionId !== undefined && (typeof item.managerQuestionId !== 'string' ||
+      !UUID.test(item.managerQuestionId) || item.managerQuestionId === item.id || markedForOwner(item.body))) ||
+    (item.managerAnswerId !== undefined && (!isManagerQuestion(item.body) || (item.managerAnswerId !== null &&
+      (typeof item.managerAnswerId !== 'string' || !UUID.test(item.managerAnswerId) || item.managerAnswerId === item.id)))) ||
     (item.topicCardId != null && !UUID.test(String(item.topicCardId))) ||
     typeof item.createdAt !== 'string' || !Number.isFinite(Date.parse(item.createdAt)) ||
     new Date(item.createdAt).toISOString() !== item.createdAt)
@@ -1298,6 +1306,11 @@ export class TeamRemoteClient {
 
   async listProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     topicCardId?: string | null }): Promise<TeamProjectMessage[]> {
+    return (await this.discussionPage(input)).messages;
+  }
+
+  async discussionPage(input: { workspaceId: string; projectId: string; expectedMemberId: string;
+    topicCardId?: string | null }) {
     if (!UUID.test(input.projectId) || (input.topicCardId != null && !UUID.test(input.topicCardId)))
       throw new Error('Invalid team project message.');
     const topic = input.topicCardId === undefined ? '' : `?topic=${encodeURIComponent(input.topicCardId === null ? 'general' : `card:${input.topicCardId}`)}`;
@@ -1305,7 +1318,76 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/discussion/messages${topic}`));
     if (!value || !Array.isArray(value.messages) || value.messages.length > 100)
       throw new Error('Coordinator returned invalid team project messages.');
-    return value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
+    const messages = value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
+    if (input.topicCardId !== undefined && messages.some(row => row.topicCardId !== input.topicCardId))
+      throw new Error('Coordinator returned unrelated team project messages.');
+    return { messages, supportsManagerQuestions: value.supportsManagerQuestions === true };
+  }
+
+  private async questionRequest(scope: ManagerQuestionScope, device: Pick<DeviceManagerService, 'deputy'>,
+    query: string, post?: Record<string, unknown>) {
+    checkSetupScope(scope);
+    checkQuestionGrant(scope);
+    const session = await this.discussionSession(scope);
+    const { workspaceId, projectId, assignmentId, assignmentRevision } = scope;
+    const verify = async () => {
+      if (!assignmentId) return;
+      const current = await device.deputy({ workspaceId, projectId, memberId: session.memberId });
+      if (!current.acceptedHere || !current.assignment?.active || current.assignment.id !== assignmentId ||
+        current.assignment.deputyId !== session.memberId || current.revision !== assignmentRevision ||
+        current.assignment.expiresAt <= Date.now()) throw new TeamRemoteAccessDeniedError(403);
+    };
+    await verify();
+    const value = record(await this.discussionRequest(scope,
+      '/v1/projects/' + projectId + '/discussion/manager-questions' + query, post, 15_000, session));
+    if (assignmentId) { await verify(); await this.checkoutSession(workspaceId, session); }
+    if (!value) throw Error(questionChanged);
+    return value;
+  }
+
+  async listManagerQuestions(input: ManagerQuestionQuery, device: Pick<DeviceManagerService, 'deputy'>): Promise<ManagerQuestionPage> {
+    checkQuestionSelect(input);
+    const query = input.source ? '?source=' + input.source : input.before ? '?before=' + input.before : '';
+    const page = await this.questionRequest(input, device, query);
+    const { expectedMemberId, projectId, workspaceId, assignmentId, assignmentRevision } = input;
+    if (page.expectedMemberId !== expectedMemberId || page.workspaceId !== workspaceId || page.projectId !== projectId ||
+        page.assignmentId !== assignmentId || page.assignmentRevision !== assignmentRevision ||
+        !Array.isArray(page.items) || page.items.length > (input.source ? 1 : managerQuestionPageSize) ||
+        typeof page.hasMore !== 'boolean' || typeof page.full !== 'boolean' ||
+        (page.hasMore && page.items.length !== managerQuestionPageSize)) throw Error(questionChanged);
+    const seen = new Set<string>();
+    const items = page.items.map((row: unknown) => {
+      const item = record(row);
+      if (!item) throw Error(questionChanged);
+      const source = checkedTeamProjectMessage(item.source, projectId);
+      const answer = item.answer === null ? null : checkedTeamProjectMessage(item.answer, projectId);
+      const title = item.topicTitle;
+      if (seen.has(source.id) || source.id === input.before || (input.source && input.source !== source.id) ||
+        source.authorId === expectedMemberId || !isManagerQuestion(source.body) ||
+        (source.topicCardId ? typeof title !== 'string' || !title.trim() || title.length > 500 : title !== null) ||
+        source.managerAnswerId !== (answer?.id ?? null) || (answer && (!input.source || answer.managerQuestionId !== source.id ||
+          answer.topicCardId !== source.topicCardId || answer.authorId === source.authorId))) throw Error(questionChanged);
+      const topicTitle = typeof title === 'string' ? title : null;
+      const sourceDigest = managerSourceDigest(workspaceId, source, topicTitle);
+      if (sourceDigest !== item.sourceDigest) throw Error(questionChanged);
+      seen.add(source.id);
+      return { source, sourceDigest, topicTitle, answer };
+    });
+    return { workspaceId, projectId, expectedMemberId, ...(assignmentId ? { assignmentId, assignmentRevision } : {}),
+      hasMore: page.hasMore, full: page.full, items };
+  }
+
+  async answerManagerQuestion(input: ManagerQuestionPost, device: Pick<DeviceManagerService, 'deputy'>): Promise<TeamProjectMessageResult> {
+    const { sourceMessageId, sourceDigest, topicCardId, mutationId, body, assignmentId, assignmentRevision } = input;
+    const command = { sourceMessageId, sourceDigest, topicCardId, mutationId, body,
+      ...(assignmentId ? { assignmentId, assignmentRevision } : {}) };
+    checkQuestionPost(command);
+    const result = await this.questionRequest(input, device, '', command);
+    const message = checkedTeamProjectMessage(result.message, input.projectId);
+    if (typeof result.repeated !== 'boolean' || message.managerQuestionId !== sourceMessageId ||
+        message.topicCardId !== topicCardId || message.mutationId !== mutationId ||
+        message.authorId !== input.expectedMemberId || message.body !== body.trim()) throw Error(questionChanged);
+    return { message, repeated: result.repeated };
   }
 
   async listTeamTopicMutes(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<Array<string | null>> {
@@ -1348,7 +1430,7 @@ export class TeamRemoteClient {
       if (!value || typeof value.repeated !== 'boolean')
         throw new Error('Coordinator returned an invalid team project message result.');
       const message = checkedTeamProjectMessage(value.message, input.projectId);
-      if (message.mutationId !== input.mutationId || message.authorId !== session.memberId ||
+      if (message.managerQuestionId || message.mutationId !== input.mutationId || message.authorId !== session.memberId ||
         message.body !== input.body.trim() || message.topicCardId !== (input.topicCardId ?? null))
         throw new Error('Coordinator returned an unrelated team project message.');
       await this.messageOutbox.discard({ ...input, memberId: session.memberId });
@@ -2964,6 +3046,10 @@ export class TeamRemoteClient {
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
+    if (!response.ok && path.includes('/discussion/manager-questions')) {
+      if ([404, 405, 501].includes(response.status)) throw Error(questionsUnsupported);
+      if (response.status === 409) throw Error(questionChanged);
+    }
     if (!response.ok && path.endsWith('/profile')) {
       if (response.status === 404) throw Error(profileUnavailable);
       if (response.status === 409) throw Error(profileChanged);

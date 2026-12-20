@@ -1,0 +1,70 @@
+.manager-questions {
+  flex: none;
+  min-width: 0;
+  padding: 6px var(--chat-inset);
+  max-height: min(45vh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.manager-questions .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 10px;
+  min-height: 32px;
+  white-space: normal;
+  text-align: start;
+}
+.manager-question-list {
+  display: grid;
+  padding-block: 4px;
+}
+.manager-question-list button {
+  min-width: 0;
+  text-align: start;
+  border: none;
+  border-top: 1px solid var(--border);
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+  padding: 8px;
+}
+.manager-question-list button:enabled:hover { background: var(--surface-2); }
+.manager-question-list button > bdi {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.manager-question-answer { padding-block: 12px; }
+.manager-question-answer p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.manager-question-answer label { display: grid; gap: 4px; margin-block: 6px; font-weight: 600; }
+.manager-question-answer textarea {
+  width: 100%;
+  min-height: 65px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font: inherit;
+  font-weight: normal;
+  resize: vertical;
+}
+.manager-questions :is(textarea,button):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.manager-question-answer .secondary-button { margin-right: 10px; white-space: normal; }
+.manager-question-link, .manager-questions :is(span, small) {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.manager-question-answer small { margin-bottom: 8px; }
+@media (pointer: coarse) {
+  .manager-questions .text-button { min-height: 44px; }
+}

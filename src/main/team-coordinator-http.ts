@@ -53,6 +53,8 @@ import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboar
   previewTeamPlanBundle, previewTeamPlanRequest, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
+import { answerManagerQuestion, listManagerQuestions } from './team-manager-questions';
+import { questionChanged, questionDenied } from '../shared/team-project-discussion';
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
@@ -668,10 +670,26 @@ export class TeamCoordinatorHttp {
           muted: value.muted as boolean }));
       }
       const planDecision = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-requests\/([0-9a-f-]{36})\/decision$/.exec(path);
+      const ownerQuestions = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/manager-questions$/.exec(path);
+      if (ownerQuestions && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = ownerQuestions[1]!;
+        const params = requestUrl.searchParams;
+        if (request.method === 'POST') {
+          if (requestUrl.search) throw Error('Invalid request body');
+          const value = await body(request, 16 * 1024);
+          return reply(response, 200, answerManagerQuestion(this.store,
+            { credential: actorCredential, projectId, now: this.now() }, value));
+        }
+        if (params.size > 1 || (params.size && !params.has('source') && !params.has('before')))
+          throw Error('Invalid request body');
+        return reply(response, 200, listManagerQuestions(this.store,
+          { credential: actorCredential, projectId, now: this.now() },
+          { source: params.get('source') ?? undefined, before: params.get('before') ?? undefined }));
+      }
       if (projectMessages && request.method === 'GET') {
         const topic = requestUrl.searchParams.get('topic');
         const topicCardId = topic === null ? undefined : topic === 'general' ? null : topic.startsWith('card:') ? topic.slice(5) : topic;
-        return reply(response, 200, { messages: listTeamProjectMessages(this.store,
+        return reply(response, 200, { supportsManagerQuestions: true, messages: listTeamProjectMessages(this.store,
           { credential: actorCredential, projectId: projectMessages[1]!, topicCardId }) });
       }
       if (projectMessages && request.method === 'POST') {
@@ -1316,6 +1334,8 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === supplementDenied || message === supplementChanged) {
         reply(response, message === supplementDenied ? 403 : 409, { error: message });
+      } else if (message === questionDenied || message === questionChanged) {
+        reply(response, message === questionDenied ? 403 : 409, { error: message });
       } else if (message === deputyDenied || message === deputyChanged) {
         reply(response, message === deputyDenied ? 403 : 409, { error: message });
       } else if (message === TEAM_ORDER_INVALID || message === TEAM_ORDER_DENIED || message === TEAM_ORDER_CYCLE ||

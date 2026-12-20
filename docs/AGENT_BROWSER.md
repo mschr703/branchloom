@@ -22,6 +22,14 @@ Diese optionale Bedienung beschränkt sich unter Windows auf eine eigens gestart
 
 Die Bedienung ist auf acht Vorschläge je Kopie, fünf Minuten und 160 Protokollaufrufe je Lauf begrenzt. Ohne offene Ansicht endet die Freigabe. Schließen, Entzug, Beenden der Vorschau, Wechsel der Kartenversion oder des Profils und Sitzungsende sperren die Kopie. Nach einem Neustart bleibt nur der lokale Beleg mit Zeit, Karte, Sitzung, Position, geöffneten Abschnittsnummern und Prüfsummen. Der Beleg speichert weder Notiztext noch Bild, HTML oder Token. Ein CLI-Anbieter kann empfangene Texte in seinem eigenen Verlauf aufzeichnen. Ein CLI-Profil mit gesperrtem Loopback-Zugriff kann die Notiz nicht abholen.
 
+### Schritte in der Offline-Kopie vorführen
+
+Nach **Selbst übernehmen** kannst du **Vorführung beginnen** wählen. Erst ab diesem Klick merkt sich die Kopie bis zu fünf deiner Schritte. Blättere oder öffne und schließe sichtbare Abschnitte mit den angebotenen Schaltflächen. Die Liste zeigt die Reihenfolge, die Abschnittsnummern und die Positionen. Mit **Schritte verwerfen** löschst du die Folge und bleibst an der aktuellen Stelle.
+
+**In der Kopie nachspielen** stellt die anfängliche Scrollposition und die aufgeklappten Abschnitte in genau dieser Kopie wieder her und wiederholt die Schritte einmal. Dabei wird die Seite kein zweites Mal geladen. Branchloom vergleicht unter anderem die Position, die Höhe der Seite sowie die sichtbaren und geöffneten Abschnitte vor und nach jedem Schritt. Bei einer Abweichung bricht die Prüfung ab und die Kopie schließt sich. Eine Übereinstimmung belegt nur den Verlauf in der vereinfachten Kopie. Für einen Test der laufenden Anwendung gibt es die getrennte [Fehlerprüfung an der Karte](BUG_REPLAY.md).
+
+Nach erfolgreichem Nachspielen ergänzt **Schritte in die Notiz übernehmen** auf Wunsch eine nummerierte Kurzfassung ohne Abschnittsnamen. Eine zu lange Notiz bleibt unverändert. Du kannst den Text vor der Rückgabe bearbeiten. **Vorführung beenden** entfernt die Liste, bereits eingefügter Text bleibt im Entwurf. Erst **Mit Notiz zurückgeben** stellt die sichtbare Notiz und den freigegebenen Seitenstand im selben Lauf bereit. Die Schrittfolge selbst bleibt flüchtig und wird weder dem Agenten als Steuerbefehl angeboten noch im Beleg gespeichert.
+
 ### Prüfen
 
 `npx vitest run --maxWorkers=1 tests/main/agent-preview.test.ts tests/renderer/agent-preview.test.tsx tests/main/agent-browser.test.ts tests/renderer/agent-browser-settings.test.tsx` prüft die getrennten Berechtigungen, den lokalen Rückkanal, SQLite-Belege und die Bedienelemente. Nach dem Hauptprozess-Build verwendet `npx electron scripts/smoke-agent-preview.cjs` ein verstecktes Testfenster mit synthetischer Seite und temporärem Profil. Der Test umfasst keine Anmeldung oder echte Modellnutzung.

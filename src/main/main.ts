@@ -156,6 +156,7 @@ import { checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { openPlanFile, savePlanFile } from './team-plan-file';
 import { applyWorkflowPlan, confirmWorkflowPlanProfile, deleteWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan, workflowPlans } from './workflow-plan';
 import { workflowRunEvidence } from './workflow-evidence';
+import { workflowRoundResults } from './workflow-round-results';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
 import { inspectSelectedCardMemory, previewCardMemoryForCheckout } from './card-memory';
@@ -849,6 +850,11 @@ function installIpc(): void {
   bind('decideTeamPlanBundle', (input: Parameters<StudioAPI['decideTeamPlanBundle']>[0]) =>
     teamRemoteClient.decideTeamPlanBundle(input));
   bind('listTeamProjectMessages', (input: Parameters<StudioAPI['listTeamProjectMessages']>[0]) => teamRemoteClient.listProjectMessages(input));
+  bind('teamDiscussionPage', (input: Parameters<StudioAPI['teamDiscussionPage']>[0]) => teamRemoteClient.discussionPage(input));
+  bind('listTeamManagerQuestions', (input: Parameters<StudioAPI['listTeamManagerQuestions']>[0]) =>
+    teamRemoteClient.listManagerQuestions(input, deviceManager));
+  bind('answerTeamManagerQuestion', (input: Parameters<StudioAPI['answerTeamManagerQuestion']>[0]) =>
+    teamRemoteClient.answerManagerQuestion(input, deviceManager));
   bind('listTeamTopicMutes', (input: Parameters<StudioAPI['listTeamTopicMutes']>[0]) => teamRemoteClient.listTeamTopicMutes(input));
   bind('setTeamTopicMute', (input: Parameters<StudioAPI['setTeamTopicMute']>[0]) => teamRemoteClient.setTeamTopicMute(input));
   bind('postTeamProjectMessage', (input: Parameters<StudioAPI['postTeamProjectMessage']>[0]) => teamRemoteClient.postProjectMessage(input));
@@ -1427,6 +1433,7 @@ function installIpc(): void {
   bind('startAgentHandoff', (input: Parameters<StudioAPI['startAgentHandoff']>[0]) => { if (!runner) throw new Error('Agentenlauf ist nicht verfügbar.'); return startAgentHandoff(db, runner, input); });
   bind('agentHandoffReceipt', (input: Parameters<StudioAPI['agentHandoffReceipt']>[0]) => agentHandoffReceipt(db, input));
   bind('workflowPlans', (projectId: string) => workflowPlans(db, projectId));
+  bind('workflowRoundResults', (input: Parameters<StudioAPI['workflowRoundResults']>[0]) => workflowRoundResults(db, input));
   bind('workflowRound', (input: Parameters<StudioAPI['workflowRound']>[0]) => workflowEngine.rounds.request(input));
   bind('saveWorkflowPlan', (input: Parameters<StudioAPI['saveWorkflowPlan']>[0]) => saveWorkflowPlan(db, input));
   bind('deleteWorkflowPlan', (input: Parameters<StudioAPI['deleteWorkflowPlan']>[0]) => deleteWorkflowPlan(db, input));
@@ -2677,7 +2684,12 @@ function createWindow(): void {
       void runTeamWorkspaceVisibleSmoke(window!, mustStore(), smokeDataDirectory!, teamLocalService!).then(() => {
         process.stdout.write('STUDIO_SMOKE_TEAM_WORKSPACE_OK\n');
         app.quit();
-      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_TEAM_WORKSPACE_FAILED', error); app.exit(1); });
+      }).catch((error: unknown) => {
+        // Do not lose the diagnostic to app.exit while stderr is a pipe on Windows.
+        const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+        try { writeFileSync(2, 'STUDIO_SMOKE_TEAM_WORKSPACE_FAILED ' + detail.slice(0, 2500) + '\n'); }
+        finally { app.exit(1); }
+      });
     });
   } else if (brainstormSmoke) {
     window.webContents.once('did-finish-load', () => {

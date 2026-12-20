@@ -7,6 +7,7 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { bootstrapHostedWorkspace, claimHostedTeamInvite } from '../../src/main/team-hosted-accounts';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { authenticateTeamMember, changeTeamMemberRole, createTeamMemberInvite, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { DeviceManagerService } from '../../src/main/device-manager';
 import { prepareStagedCoordinatorCopy } from '../../src/main/team-coordinator-backup';
@@ -72,7 +73,8 @@ async function fixture() {
     const preview = await admin.service.preview({ ...admin.scope, question });
     return { ...admin.scope, question, confirmed: true as const, approval: preview.approval };
   };
-  return { owner, admin, offer, propose, accept, enable, db, credential, projectId, device, joinTeam, expire: () => { now += 86_400_001; } };
+  return { owner, admin, offer, propose, accept, enable, db, credential, projectId, device, joinTeam, serverStore, coordinatorUrl,
+    expire: () => { now += 86_400_001; } };
 }
 
 it.each(['withdraw', 'expiry', 'move'])('binds a follow-up window to a locally accepted appointment until %s', async mode => {
@@ -230,4 +232,47 @@ it('discards the answer on server withdrawal during execution', async () => {
   });
   await expect(admin.service.start(input)).rejects.toThrow('DENIED');
   expect(admin.run).toHaveBeenCalledTimes(1);
+});
+
+it('lets only a currently accepted deputy answer the exact public question without a profile or model', async () => {
+  const f = await fixture();
+  const author = f.joinTeam('developer', 'Question');
+  const question = () => postTeamProjectMessage(f.serverStore, { credential: author.token, projectId: f.projectId,
+    mutationId: randomUUID(), body: '@Manager Wie testen wir das HUD?' }).message;
+  const source = question();
+  const scope = { projectId: f.projectId, workspaceId: f.owner.scope.workspaceId, expectedMemberId: f.admin.scope.memberId };
+  const owner = { ...scope, expectedMemberId: f.owner.scope.memberId };
+  await expect(f.admin.remote.listManagerQuestions(scope, f.admin.service)).rejects.toMatchObject({ status: 403 });
+  const grant = await f.accept();
+  const assignment = { assignmentId: grant.assignment!.id, assignmentRevision: grant.revision };
+  const active = { ...scope, ...assignment };
+  const { items } = await f.admin.remote.listManagerQuestions(active, f.admin.service);
+  expect(items[0]!.source.id).toBe(source.id);
+  const post = { sourceMessageId: source.id, sourceDigest: items[0]!.sourceDigest, topicCardId: null,
+    mutationId: randomUUID(), body: 'Bitte mobil prüfen.' };
+  const another = f.device(f.admin.scope.memberId, f.admin.token, 'admin');
+  await expect(another.remote.answerManagerQuestion({ ...active, ...post }, another.service)).rejects.toThrow();
+  const direct = (value: object) => fetch(f.coordinatorUrl + '/v1/projects/' + f.projectId + '/discussion/manager-questions',
+    { method: 'POST', headers: { Authorization: 'Bearer ' + f.admin.token, 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+  expect((await direct(post)).status).toBe(403);
+  expect((await direct({ ...post, ...assignment, assignmentRevision: 1 })).status).toBe(403);
+  const result = await f.admin.remote.answerManagerQuestion({ ...active, ...post }, f.admin.service);
+  expect(result.message).toMatchObject({ managerQuestionId: source.id, authorId: scope.expectedMemberId });
+  await expect(f.owner.remote.answerManagerQuestion({ ...owner, ...post, mutationId: randomUUID() }, f.owner.service))
+    .rejects.toThrow('TEAM_QUESTION_CHANGED');
+  expect((await f.owner.remote.listManagerQuestions({ ...owner, source: source.id }, f.owner.service)).items[0]!.answer)
+    .toEqual(result.message);
+  const next = question();
+  const task = (await f.admin.remote.listManagerQuestions(active, f.admin.service)).items[0]!;
+  const late = { ...assignment, ...post, sourceMessageId: next.id, sourceDigest: task.sourceDigest, mutationId: randomUUID() };
+  await another.service.deputy(f.admin.scope, { ...f.admin.scope, action: 'accept', assignmentId: assignment.assignmentId,
+    expectedRevision: grant.revision });
+  await expect(f.admin.remote.listManagerQuestions(active, f.admin.service)).rejects.toThrow();
+  expect((await direct(late)).status).toBe(403);
+  f.expire();
+  expect((await direct({ ...late, assignmentRevision: grant.revision + 1 })).status).toBe(403);
+  expect(f.db.prepare('SELECT COUNT(*) FROM team_project_messages WHERE manager_question_id IS NOT NULL').pluck().get()).toBe(1);
+  expect(f.admin.run).not.toHaveBeenCalled();
+  expect(f.admin.review).not.toHaveBeenCalled();
+  expect(f.owner.run).not.toHaveBeenCalled();
 });

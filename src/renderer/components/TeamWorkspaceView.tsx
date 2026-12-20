@@ -26,6 +26,7 @@ import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamChatChannel } from './TeamChatChannel';
 import { managerEntry, type ManagerNavigate } from './ManagerNavigation';
+import { questionLabel } from './manager-question-language';
 import type { DeviceManagerScope } from '../../shared/device-manager';
 import { DeviceTeamManager } from './DeviceTeamManager';
 import { taskLabels } from './review-task-language';
@@ -403,14 +404,16 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const [managerDraft, setManagerEditing] = useState(false);
   const [privateAnswers, setPrivateAnswers] = useState(false);
   const [privateWork, setPrivateWork] = useState(false);
+  const [questionWork, setQuestionWork] = useState(false);
+  const leaveQuestion = questionLabel(useUiLanguage())('leave');
   const [openHandoffs, setOpenHandoffs] = useState(false);
   const entry = managerEntry[useUiLanguage()];
   const managerEditing = managerDraft || privateAnswers;
   const leaveMessage = taskLabels(useUiLanguage())('leave');
-  const allowLeave = () => (!managerEditing && !privateWork) ||
-    window.confirm(privateAnswers ? leaveMessage : privateWork ? entry.leave : t.discardDraft);
-  useLayoutEffect(() => area === 'team' && (managerEditing || privateWork) ? registerLeaveGuard?.(allowLeave) : undefined,
-    [area, registerLeaveGuard, managerEditing, privateAnswers, privateWork, entry.leave, leaveMessage, t.discardDraft]);
+  const allowLeave = () => (!managerEditing && !privateWork && !questionWork) ||
+    window.confirm(questionWork ? leaveQuestion : privateAnswers ? leaveMessage : privateWork ? entry.leave : t.discardDraft);
+  useLayoutEffect(() => area === 'team' && (managerEditing || privateWork || questionWork) ? registerLeaveGuard?.(allowLeave) : undefined,
+    [area, registerLeaveGuard, managerEditing, privateAnswers, privateWork, questionWork, leaveQuestion, entry.leave, leaveMessage, t.discardDraft]);
   const [cloud, setCloud] = useState<{ memberId: string; displayName: string; onDevice?: boolean } | null>(null);
   useEffect(() => {
     if (localOwner || area !== 'team' || !onSignedOut || !window.studio.cloudAccountOrigin) return;
@@ -696,7 +699,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             deviceMode={deviceManager && !managerOffline ? 'inline' : undefined} deviceDeputy={deputy.acting}
             deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
             onDeviceManager={() => { if (allowLeave()) setWorkArea('manager'); }} onOpenCard={onOpenCard} onRecheck={refreshMembers}
-            onPrivateWork={setPrivateWork} canDecide={admin && selectedProject.canAcceptPlan}
+            onPrivateWork={setPrivateWork} onQuestionWork={setQuestionWork} canDecide={admin && selectedProject.canAcceptPlan}
             onManagerNavigate={!archived && !managerOffline ? onManagerNavigate : undefined}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}
             focusTopic={managerRunFocus ?? (focusDiscussion && isHere(focusDiscussion) ?

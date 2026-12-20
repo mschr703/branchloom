@@ -83,6 +83,8 @@ export async function openOfflineReader(source: string, current: () => boolean, 
     })()`);
     return {
       observe: () => execute('globalThis.ownedPreview.observe()'),
+      mark: keep => execute(keep ? 'globalThis.ownedPreview.mark(true)' : 'globalThis.ownedPreview.mark(false)'),
+      restore: () => execute('globalThis.ownedPreview.restore()'),
       act: (action: OfflineAction) => {
         if (action.kind === 'up' || action.kind === 'down') return execute(`globalThis.ownedPreview.act('${action.kind}')`);
         if (action.kind !== 'toggle' || !Number.isSafeInteger(action.index) || action.index < 0 || action.index > 29)

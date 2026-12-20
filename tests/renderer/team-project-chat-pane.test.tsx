@@ -135,19 +135,25 @@ it('opens an empty board in a private manager pane and keeps the channel draft u
   } finally { discard.mockRestore(); await view.unmount(); }
 });
 
-it.each(['same', 'removed', 'switched'])('prepares an owner reply only after revalidating its source (%s)', async mode => {
+it.each(['same', 'removed', 'switched', 'linked', 'service changed'])('prepares an owner reply only after revalidating its source (%s)', async mode => {
   const postTeamProjectMessage = vi.fn();
   const scope = { workspaceId: 'team', projectId: 'remote', memberId: 'owner' };
-  const question = 'Wie planen wir den Hafen?';
+  const linked = mode === 'linked' || mode === 'service changed';
+  const question = (linked ? '@Manager ' : '') + 'Wie planen wir den Hafen?';
   const original = { id: 'm', projectId: 'remote', topicCardId: null, authorId: 'member', authorName: 'Jo',
-    mutationId: 'input', createdAt: '2026-01-03T08:30:00Z', body: question };
+    mutationId: 'input', createdAt: '2026-01-03T08:30:00Z', body: question, ...(linked ? { managerAnswerId: null } : {}) };
   const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1 };
   const previewDeviceManager = vi.fn(async () => ({ ...profile, question, cards: [], approval: 'example' }));
   const answer = 'Der Hafen braucht einen geeigneten Standort.';
   const startDeviceManager = vi.fn(async () => ({ ...scope, attempts: 1, limit: 5, answer, proposals: [], references: [] }));
   const member = { id: 'owner', role: 'owner', revokedAt: null, workspaceId: 'team' };
   const listTeamProjectMessages = vi.fn().mockResolvedValue([original]);
+  const teamDiscussionPage = vi.fn().mockResolvedValue({ messages: [original], supportsManagerQuestions: true });
+  const listTeamManagerQuestions = vi.fn().mockResolvedValue({ items: [{ source: original, sourceDigest: 'proof', topicTitle: null, answer: null }],
+    full: false, hasMore: false });
+  const answerTeamManagerQuestion = vi.fn();
   const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null),
+    ...(linked ? { teamDiscussionPage, listTeamManagerQuestions, answerTeamManagerQuestion } : {}),
     teamWorkspace: vi.fn(async () => ({ member: { ...member },
       projects: [{ id: 'remote', canEditDraft: true, canStartAgent: true, canManageTask: true, canAcceptPlan: true }] })),
     teamBoard: vi.fn().mockResolvedValue({ cards: [], columns: [], projectPauseState: 'active' }),
@@ -171,11 +177,18 @@ it.each(['same', 'removed', 'switched'])('prepares an owner reply only after rev
     expect(startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, approval: 'example', confirmed: true });
     if (mode === 'removed') listTeamProjectMessages.mockResolvedValue([]);
     if (mode === 'switched') member.id = 'other';
+    if (mode === 'service changed') teamDiscussionPage.mockResolvedValue({ messages: [original], supportsManagerQuestions: false });
     await click('Antwort im Teamchat vorbereiten');
-    const text = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value;
-    if (mode === 'same') expect(text).toContain(answer);
+    if (mode === 'linked') {
+      expect(view.host.querySelector('#team-discussion-body')).toBeNull();
+      expect(listTeamManagerQuestions).toHaveBeenLastCalledWith({
+        workspaceId: 'team', projectId: 'remote', expectedMemberId: 'owner', source: original.id });
+    }
+    const text = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body, .manager-question-answer textarea')?.value;
+    if (mode === 'same' || mode === 'linked') expect(text).toContain(answer);
     else expect(text).toBe('');
     expect(text).not.toContain(question);
+    expect(answerTeamManagerQuestion).not.toHaveBeenCalled();
     expect(postTeamProjectMessage).not.toHaveBeenCalled();
   } finally { await view.unmount(); }
 });

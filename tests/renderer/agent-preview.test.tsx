@@ -78,6 +78,7 @@ it('shows ownership, accepts one proposed step, takes control, and closes the ex
   expect(host.textContent).toContain('Read more');
   await click(t.approve);
   expect(host.textContent).toContain(t.agent);
+  expect(button(t.demoStart)).toBeUndefined();
   await click(t.permit);
   expect(command).toHaveBeenCalledWith(expect.objectContaining({ op: 'decide', proposalId: 'one', approved: true }));
   await click(t.take);
@@ -96,6 +97,97 @@ it('shows ownership, accepts one proposed step, takes control, and closes the ex
   expect(host.textContent).not.toContain(t.acknowledged);
   await act(async () => root.render(null));
   expect(command).toHaveBeenLastCalledWith({ op: 'close', cardId: 'c', sessionId: 's', instanceId: state.active!.instanceId });
+});
+
+it.each(Object.keys(previewText) as (keyof typeof previewText)[])('keeps a replay human-only until its note is edited and submitted in %s', async language => {
+  const text = previewText[language];
+  const label = 'Synthetic section label';
+  const state: PreviewStatus = { available: true, active: null, previewId: 'v', agentName: 'Demo', origin: null, receipt: null };
+  const command = vi.fn(async (input: PreviewCommand) => {
+    if (input.op === 'prepare') state.active = { instanceId: input.instanceId, owner: 'user', revision: 1, expires: Date.now() + 50000,
+      stepsLeft: 8, proposal: null, page: { height: 640, y: 0, total: 1300, sections: [{ index: 0, label, visible: true, open: false }] } };
+    const view = state.active!;
+    if (input.op === 'demo-start') view.demo = { state: 'recording', startY: 0, steps: [] };
+    if (input.op === 'move') {
+      view.page.sections[0]!.open = true;
+      view.demo!.steps.push({ kind: 'toggle', index: 0, open: true, y: 0 });
+    }
+    if (input.op === 'demo-replay') view.demo!.state = 'matched';
+    if (input.op === 'demo-discard') delete view.demo;
+    if (input.op === 'return') view.owner = 'pending';
+    if (input.op !== 'status' && input.op !== 'prepare') view.revision++;
+    return structuredClone(state);
+  });
+  vi.stubGlobal('studio', { agentPreviewCommand: command, agentPreviewImage: async () => 'data:image/png;base64,YnJhbmNobG9vbQ==' });
+  await act(async () => root.render(<AgentPreviewPanel cardId="c" cardTitle="Demo" sessionId="s" language={language} initiallyOpen />));
+  await click(text.prepare);
+  const note = host.querySelector<HTMLInputElement>('input[type=text]')!;
+  const edit = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(note, value);
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const long = 'a'.repeat(240);
+  await edit(long);
+  await click(text.demoStart);
+  expect(button(text.demoReplay)?.disabled).toBe(true);
+  expect(button(text.submit)?.disabled).toBe(true);
+  await click(`${text.expand} · ${label}`);
+  expect(host.querySelector('ol')?.textContent).toContain(`${text.demoSection} 1 ${text.opened}`);
+  expect(button(text.demoAdd)).toBeUndefined();
+  await click(text.demoReplay);
+  expect(command).toHaveBeenLastCalledWith({ op: 'demo-replay', confirmed: true, cardId: 'c', sessionId: 's',
+    instanceId: state.active!.instanceId, revision: 3 });
+  expect(host.textContent).toContain(text.demoMatched);
+  expect(note.value).toBe(long);
+  expect(button(text.demoAdd)?.disabled).toBe(true);
+  expect(button(text.down)?.disabled).toBe(true);
+  expect(host.textContent).toContain(text.demoSpace);
+  await edit('Keep this');
+  const count = command.mock.calls.length;
+  await click(text.demoAdd);
+  expect(command).toHaveBeenCalledTimes(count);
+  expect(note.value).toContain('Keep this');
+  expect(note.value).toContain(`1. ${text.demoSection} 1 ${text.opened}`);
+  expect(note.value).not.toContain(label);
+  expect(button(text.demoAdd)?.disabled).toBe(true);
+  const draft = note.value;
+  await click(text.demoEnd);
+  expect(button(text.down)?.disabled).toBe(false);
+  await click(text.demoStart);
+  await click(text.demoDiscard);
+  expect(note.value).toBe(draft);
+  expect(command.mock.calls.every(([input]) => !('note' in input))).toBe(true);
+  await edit(draft + '!');
+  await click(text.submit);
+  expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ op: 'return', confirmed: true, note: draft + '!' }));
+  expect(button(text.demoStart)).toBeUndefined();
+});
+
+it('lets the user stop a replay immediately and ignores a late result for the closed copy', async () => {
+  const active: NonNullable<PreviewStatus['active']> = {
+    instanceId: 'offline-1234-example', owner: 'user', revision: 4, expires: Date.now() + 50000, stepsLeft: 8,
+    proposal: null, page: { height: 640, y: 512, total: 1300, sections: [] },
+    demo: { state: 'recording', startY: 0, steps: [{ kind: 'down', y: 512 }] },
+  };
+  const result = { available: true, active, previewId: 'v', agentName: 'Demo', origin: null, receipt: null };
+  let finish!: (value: PreviewStatus) => void;
+  const replay = new Promise<PreviewStatus>(resolve => { finish = resolve; });
+  let closed = false;
+  const command = vi.fn(async (input: PreviewCommand) => {
+    if (input.op === 'demo-replay') return replay;
+    if (input.op === 'close') closed = true;
+    return closed ? { ...result, active: null } : result;
+  });
+  vi.stubGlobal('studio', { agentPreviewCommand: command, agentPreviewImage: async () => 'data:image/png;base64,YnJhbmNobG9vbQ==' });
+  await act(async () => root.render(<AgentPreviewPanel cardId="c" cardTitle="Demo" sessionId="s" language="de" initiallyOpen />));
+  await click(t.demoReplay);
+  expect(button(t.demoDiscard)?.disabled).toBe(true);
+  await click(t.stop);
+  expect(command).toHaveBeenLastCalledWith({ op: 'close', cardId: 'c', sessionId: 's', instanceId: active.instanceId });
+  await act(async () => finish({ ...result, active: { ...active, demo: { ...active.demo!, state: 'matched' } } }));
+  expect(host.textContent).not.toContain(t.demoMatched);
+  expect(button(t.demoAdd)).toBeUndefined();
+  expect(button(t.prepare)?.disabled).toBe(false);
 });
 
 it('keeps all controls translated in the five supported languages', () => {
@@ -121,6 +213,22 @@ it('reconstructs only passive text and native disclosures, with no executable at
     expect(() => reader.act('toggle', 0)).toThrow('target-unavailable');
     doc.elementFromPoint = () => target;
     expect(reader.act('toggle', 0).sections[0]?.open).toBe(true);
+    const win = doc.defaultView!;
+    let position = 24.5;
+    Object.defineProperty(win, 'scrollY', { configurable: true, get: () => position });
+    win.scrollTo = vi.fn((_x: number, y: number) => { position = y; }) as typeof win.scrollTo;
+    const marked = reader.mark(true);
+    expect(reader.act('toggle', 0).sections[0]?.open).toBe(false);
+    position = 400;
+    expect(reader.restore()).toEqual(marked);
+    expect(win.scrollTo).toHaveBeenCalledWith(0, 24.5);
+    expect(() => reader.restore()).toThrow('unavailable');
+    reader.mark(true);
+    reader.mark(false);
+    expect(() => reader.restore()).toThrow('unavailable');
+    reader.mark(true);
+    target.textContent = 'Other section';
+    expect(() => reader.restore()).toThrow('target-unavailable');
     for (const tag of ['<form></form>', '<input type=password>', '<iframe></iframe>', '<div contenteditable>Private</div>'])
       expect(() => mountOfflineDocument(doc, html + tag)).toThrow('unsupported');
   } finally { detached.remove(); }

@@ -21,7 +21,7 @@ import { parseQueueDeadline } from '../../shared/queue-deadline';
 import '../queue-preview.css';
 import './workflow-workbench.css';
 
-interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onOpenSession?: (sessionId: string) => void; onNavigate?: (view: PlanningView) => void; language?: LanguagePreference }
+interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void; onNavigate?: (view: PlanningView) => void; language?: LanguagePreference }
 
 export function workflowPauseCopy(reason: Workflow['pauseReason'], language: LanguagePreference = 'de'): { description: string; action: string } {
   const t = workflowLabels(language);
@@ -104,7 +104,7 @@ export function stepsFromForm(
   }));
 }
 
-export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onOpenSession, onNavigate, language: preference }: Props) {
+export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onOpenSession, onOpenWorktree, onNavigate, language: preference }: Props) {
   const plannerSection = useRef<HTMLDetailsElement>(null);
   const queueSection = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -254,7 +254,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   return <div className="standard-page workflow-workbench">
     <ProjectViewTabs active="workflows" onNavigate={(view) => onNavigate?.(view)} disabled={!onNavigate} language={language} />
     <WorkflowPlanLibrary heading key={snapshot.project.id} snapshot={snapshot} mutate={mutate} language={language}
-      registerLeaveGuard={registerLeaveGuard} onOpenCard={onOpenCard} pauseCopy={flow => ({
+      registerLeaveGuard={registerLeaveGuard} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree} pauseCopy={flow => ({
         action: workflowPauseCopy(flow.pauseReason, language).action, description: workflowPauseDescription(flow, language),
       })} />
     <details ref={plannerSection} className="wf-planner-disclosure" key={'planner-' + snapshot.project.id}>

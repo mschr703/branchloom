@@ -54,9 +54,24 @@ async function fixture() {
   await bridge.start();
   cleanup.push(() => bridge.close());
   const receipts = new BrowserReceipts(store.db);
+  const page = { y: 0, height: 640, total: 1152, sections: [{ index: 0, visible: true, label: 'Read more', open: false }] };
+  let saved: typeof page | undefined;
+  const observe = vi.fn(async () => structuredClone(page));
+  const mark = vi.fn(async (keep: boolean) => {
+    saved = keep ? structuredClone(page) : undefined;
+    return structuredClone(page);
+  });
+  const restore = vi.fn(async () => {
+    if (!saved) throw new Error('No start');
+    Object.assign(page, saved);
+    saved = undefined;
+    return structuredClone(page);
+  });
   const acted = vi.fn(async (action: OfflineAction) => {
-    if (action.kind !== 'toggle') throw new Error('Unexpected input');
-    return { y: 0, height: 640, total: 700, sections: [{ index: 0, visible: true, label: 'Read more', open: true }] };
+    const section = page.sections[0]!;
+    if (action.kind === 'toggle') section.open = !section.open;
+    else { page.y = action.kind === 'down' ? 512 : 0; section.visible = !page.y; }
+    return structuredClone(page);
   });
   const close = vi.fn();
   const resolve = (sid: string, cid: string) => localPreviewContext(store.db, sid, cid,
@@ -65,7 +80,7 @@ async function fixture() {
     resolve, verify: async scope => scope.source, receipts,
     checkText: text => assertSafeModelContext([{ field: 'Preview', text }]),
     open: async (_source, _allowed, onClosed) => ({
-      observe: async () => ({ y: 0, height: 640, total: 700, sections: [{ index: 0, visible: true, label: 'Read more', open: false }] }),
+      observe, mark, restore,
       act: acted, image: async () => Buffer.from('local-image'), close: () => { close(); onClosed(); },
     }),
   });
@@ -90,7 +105,8 @@ async function fixture() {
     const prepared = (await controls.user(prepare)).active!;
     return (await controls.user({ ...id, op: 'approve', revision: prepared.revision, confirmed: true })).active!;
   };
-  return { store, requests, agent, profile, approval, launch, controls, bridge, id, prepare, review, acted, close, inspect, receipts };
+  return { store, requests, agent, profile, approval, launch, controls, bridge, id, prepare, review,
+    acted, observe, mark, restore, close, inspect, receipts };
 }
 
 it('keeps the approved reader and offline handoff separate, and only returns a note to the original live grant', async () => {
@@ -146,6 +162,129 @@ it('keeps the approved reader and offline handoff separate, and only returns a n
   expect(JSON.stringify(persisted)).not.toContain(submission.note);
   expect(f.requests).toEqual(['GET|/||']);
 }, 20_000);
+
+async function humanPreview() {
+  const f = await fixture();
+  const peer = f.launch(f.approval);
+  const approved = await f.review();
+  const human = (await f.controls.user({ ...f.id, op: 'take', confirmed: true, revision: approved.revision })).active!;
+  const demo = (op: 'demo-start' | 'demo-discard' | 'demo-replay', revision: number) =>
+    f.controls.user({ ...f.id, op, confirmed: true, revision }).then(result => result.active!);
+  const move = (revision: number, action: OfflineAction) =>
+    f.controls.user({ ...f.id, op: 'move', action, revision }).then(result => result.active!);
+  return { ...f, peer, human, demo, move };
+}
+
+it('replays only deliberate human steps from a single marked position, without new requests or protocol disclosure', async () => {
+  const f = await humanPreview();
+  const toggle = { kind: 'toggle', index: 0 } as const;
+  const unrecorded = await f.move(f.human.revision, { kind: 'down' });
+  expect(unrecorded.demo).toBeUndefined();
+  expect(f.mark).not.toHaveBeenCalled();
+  await expect(f.demo('demo-start', f.human.revision)).rejects.toThrow();
+  const start = await f.demo('demo-start', unrecorded.revision);
+  expect(start.demo).toEqual({ startY: 512, state: 'recording', steps: [] });
+  for (const op of ['demo-start', 'demo-replay', 'demo-discard'])
+    expect((await f.peer.post({ op, confirmed: true, revision: start.revision })).status).toBe(409);
+  await expect(f.demo('demo-start', start.revision)).rejects.toThrow();
+  await expect(f.demo('demo-replay', start.revision)).rejects.toThrow();
+  await expect(f.move(start.revision, toggle)).rejects.toThrow();
+  const steps: OfflineAction[] = [{ kind: 'up' }, toggle, { kind: 'down' }, { kind: 'up' }, toggle];
+  let end = start;
+  for (const step of steps) end = await f.move(end.revision, step);
+  expect(end.demo?.steps).toHaveLength(5);
+  expect(end.demo?.steps[1]).toEqual({ ...toggle, open: true, y: 0 });
+  expect(end.demo?.steps[4]).toEqual({ ...toggle, open: false, y: 0 });
+  const submit = { ...f.id, op: 'return', confirmed: true, note: 'Continue from here' } as const;
+  await expect(f.controls.user({ ...submit, revision: end.revision })).rejects.toThrow();
+  await expect(f.move(end.revision, toggle)).rejects.toThrow();
+  await expect(f.demo('demo-replay', start.revision)).rejects.toThrow();
+  expect(f.restore).not.toHaveBeenCalled();
+  const matched = await f.demo('demo-replay', end.revision);
+  expect(f.restore).toHaveBeenCalledTimes(1);
+  expect(f.acted.mock.calls.map(([action]) => action)).toEqual([{ kind: 'down' }, ...steps, ...steps]);
+  expect(matched.demo).toEqual({ ...end.demo, state: 'matched' });
+  expect(matched.page).toEqual(end.page);
+  expect(matched.stepsLeft).toBe(8);
+  expect(JSON.stringify(matched.demo)).not.toContain('Read more');
+  await expect(f.demo('demo-replay', matched.revision)).rejects.toThrow();
+  await expect(f.move(matched.revision, toggle)).rejects.toThrow();
+  expect(await (await f.peer.post({ op: 'status' })).json()).toEqual({ state: 'user' });
+  expect(f.receipts.latest(f.id.sessionId, f.id.cardId)).toBeNull();
+  const submitted = await f.controls.user({ ...submit, revision: matched.revision });
+  expect(submitted.active?.demo).toBeUndefined();
+  const message = await (await f.peer.post({ op: 'receive' })).json();
+  expect(message.note).toBe(submit.note);
+  expect(Object.keys(message).sort()).toEqual(['handoffId', 'nonce', 'note', 'page']);
+  expect(f.requests).toEqual(['GET|/||']);
+});
+
+it('rejects unconfirmed, remote, injected and stale demonstrations and forgets discarded steps', async () => {
+  const f = await fixture();
+  f.launch(f.approval);
+  const approved = await f.review();
+  const start = { ...f.id, op: 'demo-start', confirmed: true, revision: approved.revision } as const;
+  await expect(f.controls.user(start)).rejects.toThrow();
+  const user = (await f.controls.user({ ...start, op: 'take' })).active!;
+  for (const forbidden of [{ instanceId: 'old-copy' }, { sessionId: 'other' }, { cardId: 'other' },
+    { confirmed: false }, { steps: [] }, { y: 10 }, { selector: 'button' }])
+    await expect(f.controls.user(Object.assign({ ...start, revision: user.revision }, forbidden))).rejects.toThrow();
+  expect(f.mark).not.toHaveBeenCalled();
+  const marked = (await f.controls.user({ ...start, revision: user.revision })).active!;
+  const moved = (await f.controls.user({ ...f.id, op: 'move', revision: marked.revision, action: { kind: 'down' } })).active!;
+  const end = (await f.controls.user({ ...start, op: 'demo-discard', revision: moved.revision })).active!;
+  expect(end.demo).toBeUndefined();
+  expect(end.page.y).toBe(512);
+  expect(f.mark.mock.calls).toEqual([[true], [false]]);
+  await expect(f.controls.user({ ...start, op: 'demo-replay', revision: end.revision })).rejects.toThrow();
+  expect(f.restore).not.toHaveBeenCalled();
+  expect((await f.controls.user({ ...start, revision: end.revision })).active?.demo?.steps).toEqual([]);
+});
+
+it('allows immediate close during replay, blocks overlapping operations and ignores the late reset', async () => {
+  const f = await humanPreview();
+  const start = await f.demo('demo-start', f.human.revision);
+  const end = await f.move(start.revision, { kind: 'down' });
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  let entered!: () => void;
+  const enteredRestore = new Promise<void>(resolve => { entered = resolve; });
+  f.restore.mockImplementationOnce(async () => { entered(); await wait; return start.page; });
+  const replay = f.demo('demo-replay', end.revision);
+  await enteredRestore;
+  await expect(f.demo('demo-replay', end.revision)).rejects.toThrow();
+  await expect(f.demo('demo-discard', end.revision)).rejects.toThrow();
+  await expect(f.move(end.revision, { kind: 'up' })).rejects.toThrow();
+  expect((await f.controls.user({ ...f.id, op: 'close' })).active).toBeNull();
+  release();
+  await expect(replay).rejects.toThrow();
+  expect(f.close).toHaveBeenCalledTimes(1);
+  expect(f.acted).toHaveBeenCalledTimes(1);
+  expect(f.receipts.latest(f.id.sessionId, f.id.cardId)).toBeNull();
+});
+
+it.each(['before', 'restore', 'middle', 'revoked'] as const)('closes on a changed offline demonstration at %s', async where => {
+  const f = await humanPreview();
+  const start = await f.demo('demo-start', f.human.revision);
+  const first = await f.move(start.revision, { kind: 'down' });
+  const end = await f.move(first.revision, { kind: 'up' });
+  const altered = structuredClone(end.page);
+  altered.sections[0]!.visible = false;
+  if (where === 'before') f.observe.mockResolvedValueOnce(altered);
+  if (where === 'restore') f.restore.mockResolvedValueOnce(altered);
+  if (where === 'middle') f.acted.mockResolvedValueOnce({ ...first.page, total: first.page.total + 1 });
+  if (where === 'revoked') f.acted.mockImplementationOnce(async () => {
+    f.store.db.exec('UPDATE cards SET content_revision=content_revision+1');
+    return first.page;
+  });
+  await expect(f.demo('demo-replay', end.revision)).rejects.toThrow();
+  expect(f.restore).toHaveBeenCalledTimes(where === 'before' ? 0 : 1);
+  expect(f.acted).toHaveBeenCalledTimes(where === 'before' || where === 'restore' ? 2 : 3);
+  expect(f.close).toHaveBeenCalledTimes(1);
+  expect(f.controls.owns(f.id.sessionId)).toBe(false);
+  expect(f.receipts.latest(f.id.sessionId, f.id.cardId)).toBeNull();
+  expect(f.requests).toEqual(['GET|/||']);
+});
 
 it('checks the actual launch, preview, agent settings and card revision and expires pending returns', async () => {
   const f = await fixture();

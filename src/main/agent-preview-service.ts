@@ -130,6 +130,9 @@ export class PreviewControlService {
         else if (input.op === 'decide' && typeof input.approved === 'boolean')
           await control.decide(input.revision, input.proposalId, input.approved);
         else if (input.op === 'move') await control.navigate(input.revision, input.action);
+        else if ((input.op === 'demo-start' || input.op === 'demo-replay' || input.op === 'demo-discard') &&
+            input.confirmed === true && Object.keys(input).sort().join(',') === 'cardId,confirmed,instanceId,op,revision,sessionId')
+          await control.demonstrate(input.revision, input.op);
         else if (input.op === 'return' && input.confirmed === true) control.submit(input.revision, input.note);
         else throw denied();
         if (!this.current(slot)) throw denied();

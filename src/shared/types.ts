@@ -403,6 +403,12 @@ export interface StudioAPI {
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   listTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessage[]>;
+  teamDiscussionPage(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null }):
+    Promise<{ messages: import('./team-project-discussion').TeamProjectMessage[]; supportsManagerQuestions: boolean }>;
+  listTeamManagerQuestions(input: import('./team-project-discussion').ManagerQuestionQuery):
+    Promise<import('./team-project-discussion').ManagerQuestionPage>;
+  answerTeamManagerQuestion(input: import('./team-project-discussion').ManagerQuestionPost):
+    Promise<import('./team-project-discussion').TeamProjectMessageResult>;
   listTeamTopicMutes(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<Array<string | null>>;
   setTeamTopicMute(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null;
     muted: boolean }): Promise<{ topicCardId: string | null; muted: boolean }>;
@@ -684,6 +690,7 @@ export interface StudioAPI {
   startAgentHandoff(input: { preview: AgentHandoffPreview; selected: AgentHandoffSelection[] }): Promise<Session>;
   agentHandoffReceipt(input: { projectId: string; sessionId: string }): Promise<AgentHandoffReceipt | null>;
   workflowPlans(projectId: string): Promise<import('./workflow-plan').SavedWorkflowPlan[]>;
+  workflowRoundResults(input: import('./workflow-round-results').RoundResultRequest): Promise<import('./workflow-round-results').WorkflowRoundResults | null>;
   workflowRound(input: import('./workflow-round').WorkflowRoundRequest): Promise<import('./workflow-round').WorkflowRoundPreview | null>;
   saveWorkflowPlan(input: import('./workflow-plan').SaveWorkflowPlan): Promise<import('./workflow-plan').SavedWorkflowPlan>;
   deleteWorkflowPlan(input: import('./workflow-plan').WorkflowPlanRef): Promise<void>;

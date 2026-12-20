@@ -74,13 +74,18 @@ child.stderr.on('data', (chunk) => {
 });
 let timedOut = false;
 const timeout = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
+let spawnError = false;
 child.on('error', (error) => {
+  spawnError = true;
   clearTimeout(timeout);
   console.error(`Electron-Start fehlgeschlagen: ${error.message}`);
   process.exitCode = 1;
 });
-child.on('exit', (code) => {
+// exit can precede the final stdout and stderr chunks, including the first
+// failure and the completion marker. Wait for both streams to drain.
+child.on('close', (code) => {
   clearTimeout(timeout);
+  if (spawnError) return;
   const expectedMarker = f01 ? 'STUDIO_SMOKE_F01_OK' : f03 ? 'STUDIO_SMOKE_F03_OK' : f06 ? 'STUDIO_SMOKE_F06_OK' : g02 ? 'G02_SMOKE_OK' : g02Staged ? 'G02_STAGED_SMOKE_OK'
     : g02Auto ? 'G02_AUTO_SMOKE_OK' : queueAutoQa ? 'STUDIO_SMOKE_QUEUE_AUTO_QA_OK' : usage ? 'STUDIO_SMOKE_USAGE_OK' : changelog ? 'STUDIO_SMOKE_CHANGELOG_OK' : whiteboard ? 'STUDIO_SMOKE_WHITEBOARD_OK' : ideaSelection ? 'STUDIO_SMOKE_IDEA_SELECTION_OK' : cardLifecycle ? 'STUDIO_SMOKE_CARD_LIFECYCLE_OK' : chatCanvas ? 'STUDIO_SMOKE_CHAT_CANVAS_OK' : chatIdea ? 'STUDIO_SMOKE_CHAT_IDEA_OK' : memoryLink ? 'STUDIO_SMOKE_MEMORY_LINK_OK' : teamWorkspace ? 'STUDIO_SMOKE_TEAM_WORKSPACE_OK' : 'STUDIO_SMOKE_OK';
   const marker = designPreview ? 'STUDIO_SMOKE_DESIGN_PREVIEW_OK' : expectedMarker;

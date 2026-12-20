@@ -63,10 +63,28 @@ export function mountOfflineDocument(doc: Document, source: string) {
     return doc.elementFromPoint(x, y) === element;
   }
   function observe() {
+    if (!main.isConnected || items.some(({ node, trigger, label }) => !main.contains(node) ||
+        node.firstElementChild !== trigger || trigger.textContent !== label)) throw new Error('target-unavailable');
     return {
       y: Math.round(win.scrollY), height: win.innerHeight, total: doc.documentElement.scrollHeight,
       sections: items.map(({ node, trigger, label }, index) => ({ index, label, open: node.open, visible: visible(trigger) })),
     };
+  }
+  // Keep the only possible reset target inside this isolated document, including fractional scroll positions.
+  let start: { y: number; opened: boolean[] } | undefined;
+  function mark(keep: boolean) {
+    const page = observe();
+    start = keep ? { y: win.scrollY, opened: items.map(item => item.node.open) } : undefined;
+    return page;
+  }
+  function restore() {
+    const target = start;
+    if (!target) throw new Error('unavailable');
+    start = undefined;
+    observe();
+    items.forEach((item, index) => { item.node.open = target.opened[index]!; });
+    win.scrollTo(0, target.y);
+    return observe();
   }
   function act(direction: 'up' | 'down' | 'toggle', index?: number) {
     if (direction === 'up' || direction === 'down') {
@@ -85,5 +103,5 @@ export function mountOfflineDocument(doc: Document, source: string) {
     }
     return observe();
   }
-  return { observe, act };
+  return { observe, act, mark, restore };
 }

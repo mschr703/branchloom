@@ -9,6 +9,8 @@
 .agent-preview-tools button:disabled { opacity: .56; }
 .agent-preview :is(summary, button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .agent-preview-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.agent-preview-demo { display: grid; min-width: 0; gap: 8px; }
+.agent-preview-demo ol { margin: 0; padding-inline-start: 24px; line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .agent-preview-frame { width: 100%; aspect-ratio: 900 / 640; display: grid; place-items: center; border: 1px solid var(--border); overflow: hidden; }
 .agent-preview-frame img { display: block; width: 100%; height: auto; }
 @media (max-width: 600px) {

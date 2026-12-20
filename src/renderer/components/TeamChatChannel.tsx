@@ -66,7 +66,7 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
         setDraft({ source, memberId, workspaceId, answer });
         back();
       } : undefined} />}
-    <TeamProjectDiscussion {...channel} active={active && !inPrivate} onOpenCard={onOpenCard}
+    <TeamProjectDiscussion {...channel} active={active && !inPrivate} onOpenCard={onOpenCard} deviceDeputyRevision={deviceDeputyRevision}
       onDeviceManager={available && device ? (deviceMode === 'inline' ? () => setQuestion({}) : onDeviceManager) : undefined}
       onDiscussCard={available && device && deviceMode === 'inline' ? topicCardId => setQuestion({ topicCardId }) : undefined}
       onDiscussMessage={available && device?.name && deviceMode === 'inline' ? message => setQuestion({ source: message }) : undefined}

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PreviewCommand, PreviewStatus, PreviewImageRequest, OfflineAction, PreviewLaunch } from '../../shared/agent-preview';
+import { maxOfflineDemoSteps } from '../../shared/agent-preview';
+import { AgentPreviewDemo } from './AgentPreviewDemo';
 import { previewText } from './agent-preview-language';
 import './agent-preview.css';
 
@@ -12,7 +14,7 @@ export function AgentPreviewPanel(props: Props) {
   const [expanded, setExpanded] = useState(Boolean(props.initiallyOpen));
   return <details className="agent-preview" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>{previewText[props.language].title}</summary>
-    {expanded && <PreviewTools key={props.sessionId} {...props} />}
+    {expanded && <PreviewTools key={JSON.stringify([props.sessionId, props.cardId])} {...props} />}
   </details>;
 }
 
@@ -23,10 +25,11 @@ function PreviewTools({ cardId, cardTitle, sessionId, language }: Props) {
   const t = previewText[language];
   const [status, setStatus] = useState<PreviewStatus | null>(null);
   const [frame, setFrame] = useState<{ key: string; src: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<PreviewCommand['op'] | null>(null);
+  const busy = operation !== null;
   const [error, setError] = useState<keyof typeof t | null>(null);
   const [note, setNote] = useState('');
-  const pending = useRef(false);
+  const pending = useRef<PreviewCommand['op'] | null>(null);
   const sequence = useRef(0);
   const instance = useRef('');
   const current = status?.active;
@@ -43,9 +46,10 @@ function PreviewTools({ cardId, cardTitle, sessionId, language }: Props) {
       try {
         const next = await command({ op: 'status', cardId, sessionId });
         if (!live || request !== sequence.current) return;
-        if (instance.current && !next.active) {
+        if (instance.current && next.active?.instanceId !== instance.current) {
           instance.current = '';
-          setError('ended');
+          setNote('');
+          setError(previous => previous === 'demoFailed' ? previous : 'ended');
         }
         setStatus(next);
       } catch {
@@ -73,11 +77,11 @@ function PreviewTools({ cardId, cardTitle, sessionId, language }: Props) {
   }, [cardId, sessionId, id, version, frameKey]);
 
   async function send(input: PreviewCommand) {
-    if (pending.current) return;
-    if (input.op === 'prepare') instance.current = input.instanceId;
+    if (pending.current && !(pending.current === 'demo-replay' && input.op === 'close')) return;
+    if (input.op === 'prepare') { instance.current = input.instanceId; setNote(''); }
     const request = ++sequence.current;
-    pending.current = true;
-    setBusy(true);
+    pending.current = input.op;
+    setOperation(input.op);
     setError(null);
     try {
       const result = await command(input);
@@ -88,8 +92,10 @@ function PreviewTools({ cardId, cardTitle, sessionId, language }: Props) {
     } catch {
       if (request !== sequence.current) return;
       if (input.op === 'prepare') instance.current = '';
-      setError(input.op === 'prepare' ? 'unsupported' : 'failed');
-    } finally { pending.current = false; setBusy(false); }
+      setError(input.op === 'prepare' ? 'unsupported' : input.op === 'demo-replay' ? 'demoFailed' : 'failed');
+    } finally {
+      if (request === sequence.current) { pending.current = null; setOperation(null); }
+    }
   }
 
   const page = current?.page;
@@ -97,6 +103,8 @@ function PreviewTools({ cardId, cardTitle, sessionId, language }: Props) {
   const proposal = current?.proposal;
   const owner = current?.owner;
   const validFrame = frame?.key === frameKey;
+  const demo = current?.demo;
+  const canMove = !busy && validFrame && (!demo || (demo.state === 'recording' && demo.steps.length < maxOfflineDemoSteps));
   function actionText(action: OfflineAction) {
     if (action.kind !== 'toggle') return t[action.kind];
     const section = page?.sections[action.index];
@@ -114,7 +122,7 @@ function PreviewTools({ cardId, cardTitle, sessionId, language }: Props) {
     {current && page && step && <>
       <div className="agent-preview-row">
         <strong role="status">{t[current.owner === 'closed' ? 'ended' : current.owner]}</strong>
-        <button type="button" className="text-button" disabled={busy}
+        <button type="button" className="text-button" disabled={busy && operation !== 'demo-replay'}
           onClick={() => void send({ ...scope, op: 'close', instanceId: current.instanceId })}>{t.stop}</button>
       </div>
       <div className="agent-preview-frame">{frame && validFrame ? <img src={frame.src} alt={t.frame} width={900} height={640} /> : <span>{t.loading}</span>}</div>
@@ -142,16 +150,19 @@ function PreviewTools({ cardId, cardTitle, sessionId, language }: Props) {
       {owner === 'user' && <>
         <div className="agent-preview-row">
           {(['up','down'] as const).map(kind => <button key={kind} type="button" className="secondary-button"
-            disabled={busy || !validFrame || (kind === 'up' ? page.y <= 0 : page.y + page.height >= page.total)}
+            disabled={!canMove || (kind === 'up' ? page.y <= 0 : page.y + page.height >= page.total)}
             onClick={() => void send({ ...step, op: 'move', action: { kind } })}>{t[kind]}</button>)}
         </div>
         {page.sections.filter(section => section.visible).map(({ index }) => <button key={index} type="button"
-          className="secondary-button" disabled={busy || !validFrame}
+          className="secondary-button" disabled={!canMove}
           onClick={() => void send({ ...step, op: 'move', action: { kind: 'toggle', index } })}>{actionText({ kind: 'toggle', index })}</button>)}
+        {(demo || page.total > page.height || page.sections.some(s => s.visible)) &&
+          <AgentPreviewDemo t={t} demo={demo} disabled={busy || !validFrame} note={note} onNote={setNote}
+            onAction={op => void send({ ...step, op, confirmed: true })} />}
         <label>{t.note}<input type="text" maxLength={240} value={note} autoComplete="off" disabled={busy}
           onChange={event => setNote(event.target.value)} /></label>
         <p>{t.returnHint}</p>
-        <button type="button" className="primary-button" disabled={busy || !validFrame || !note.trim()}
+        <button type="button" className="primary-button" disabled={busy || !validFrame || !note.trim() || demo?.state === 'recording'}
           onClick={() => void send({ ...step, op: 'return', confirmed: true, note })}>{t.submit}</button>
       </>}
     </>}

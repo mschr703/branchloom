@@ -6,6 +6,8 @@ import type { WorkflowPlanStep } from '../../src/shared/workflow-plan';
 import type { WorkflowRoundLimits } from '../../src/shared/workflow-round';
 import { StudioStore } from '../../src/main/store';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
+import { workflowRoundResults } from '../../src/main/workflow-round-results';
+import { cardFingerprint } from '../../src/main/integration-queue';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { CommandTerminalRunner } from '../../src/main/command-terminal';
@@ -66,6 +68,100 @@ function setup(mode: 'normal' | 'manual' | 'approval' = 'normal') {
 }
 
 describe('explicit local workflow rounds', () => {
+  it('reads one past activation even after later rounds and the 200 recent sessions, without changing state', () => {
+    const f = setup();
+    expect(workflowRoundResults(f.store, f.scope)).toBeNull();
+    f.confirm(f.preview({ maxStarts: 2 }).token);
+    const first = f.finish();
+    f.finish();
+    const previous = f.status().id;
+    f.confirm();
+    f.finish(); f.finish(); f.finish();
+    const newest = f.status().id;
+    const db = f.store.db;
+    const later = new Date(Date.now() + 1000).toISOString();
+    db.prepare(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<201)
+      INSERT INTO sessions(id,project_id,card_id,agent_id,state,started_at,ended_at,exit_code)
+      SELECT 'later-' || i, ?, ?, ?, 'exited', ?, ?, 0 FROM seq`).run(f.projectId, f.card('plan'), f.agent.id, later, later);
+    expect(f.store.snapshot(f.projectId).sessions.some(item => item.id === first.id)).toBe(false);
+    const changes = () => db.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    const latest = workflowRoundResults(f.store, f.scope)!;
+    expect(latest).toMatchObject({ id: newest, reason: 'complete', olderId: previous, newerId: null });
+    const report = workflowRoundResults(f.store, { ...f.scope, activationId: previous })!;
+    expect(report).toMatchObject({ id: previous, reason: 'budget', olderId: null, newerId: newest });
+    expect(report.tasks[0]).toMatchObject({ currentIssue: 'changed', attempts: [
+      { sessionId: first.id, outcome: 'completed', approved: false }, { outcome: 'completed', approved: true },
+    ] });
+    expect(report.tasks[1]?.attempts).toEqual([]);
+    expect(JSON.stringify(report)).not.toMatch(/private-arg|worktreePath|output|sample|prompt|token/i);
+    expect(changes()).toBe(before);
+    expect(f.start).toHaveBeenCalledTimes(5);
+  });
+
+  it('keeps ongoing work visible after a stop and withholds a session without its origin or local scope', () => {
+    const f = setup();
+    f.confirm();
+    const activationId = f.status().id;
+    expect(() => workflowRoundResults(f.store, { ...f.scope, activationId })).toThrow();
+    f.engine.rounds.request({ ...f.scope, action: 'stop', activationId });
+    const read = () => workflowRoundResults(f.store, f.scope)!;
+    expect(read().tasks[0]).toMatchObject({ currentIssue: 'active', attempts: [{ outcome: 'running' }] });
+    const session = f.finish();
+    expect(read().tasks[0]?.attempts[0]).toMatchObject({ outcome: 'completed', sessionId: session.id });
+    expect(f.start).toHaveBeenCalledTimes(1);
+    expect(() => workflowRoundResults(f.store, { ...f.scope, projectId: 'other' })).toThrow();
+    expect(() => workflowRoundResults(f.store, { ...f.scope, activationId: 'unknown' })).toThrow();
+    f.store.db.prepare('UPDATE workflow_round_attempts SET step_index=1 WHERE session_id=?').run(session.id);
+    expect(read().tasks[0]?.attempts[0]).toMatchObject({ outcome: 'missing', sessionId: null });
+    f.store.db.prepare('UPDATE workflow_round_attempts SET step_index=0 WHERE session_id=?').run(session.id);
+    f.store.db.prepare('UPDATE session_usage_origins SET workflow_id=? WHERE session_id=?').run(f.flow('hud').id, session.id);
+    expect(read().tasks[0]).toMatchObject({ currentIssue: 'missing', attempts: [{ outcome: 'missing', sessionId: null }] });
+    expect(JSON.stringify(read())).not.toContain(session.id);
+    f.store.db.prepare("INSERT INTO team_workspaces (id,name,created_at) VALUES ('w','team','now')").run();
+    f.store.db.prepare("INSERT INTO team_projects (project_id,workspace_id,added_at) VALUES (?,'w','now')").run(f.projectId);
+    expect(read).toThrow();
+  });
+
+  it('reads saved card integration separately from workflow completion and rejects stale review, test and basis', () => {
+    const f = setup();
+    f.confirm(f.preview({ maxStarts: 2 }).token);
+    const session = f.finish();
+    f.finish();
+    const db = f.store.db;
+    const card = f.card('plan');
+    const fp = cardFingerprint(f.store, card);
+    const current = () => workflowRoundResults(f.store, f.scope)!.tasks[0]!;
+    expect(current()).toMatchObject({ savedIntegration: null, currentIssue: null });
+    const item = db.prepare(`INSERT INTO integration_items(project_id,card_id,repository_key,target_branch,source_head,
+      target_head,card_fingerprint,state,created_at,updated_at) VALUES (?,?,'repo','main','src','dst',?,'ready','now','now')`)
+      .run(f.projectId, card, fp).lastInsertRowid;
+    db.prepare(`INSERT INTO integration_reviews(item_id,card_id,source_head,target_head,card_fingerprint,reviewed_at)
+      VALUES (?,?,'old','dst',?,'now')`).run(item, card, fp);
+    expect(current().savedIntegration).toBe('review');
+    db.prepare("UPDATE integration_reviews SET source_head='src'").run();
+    db.prepare("INSERT INTO integration_test_config VALUES (?, 'test')").run(f.projectId);
+    db.prepare(`INSERT INTO integration_test_runs(item_id,card_id,source_head,target_head,card_fingerprint,script_name,
+      script_hash,state,exit_code,output_tail,started_at) VALUES (?,?,'src','old',?,'test','hash','passed',0,'private','now')`)
+      .run(item, card, fp);
+    expect(current().savedIntegration).toBe('test');
+    db.prepare("UPDATE integration_test_runs SET target_head='dst'").run();
+    expect(current().savedIntegration).toBe('ready');
+    db.prepare("UPDATE integration_test_runs SET state='failed',exit_code=1").run();
+    expect(current().savedIntegration).toBe('testFailed');
+    db.prepare("UPDATE integration_items SET state='integrated'").run();
+    expect(current().savedIntegration).toBe('integrated');
+    db.prepare(`INSERT INTO worktree_basis_receipts (session_id,branch,worktree_created_at,previous_head,next_head,attempt_id,prepared_at)
+      VALUES (?,'branch','now','old','new','attempt','now')`).run(session.id);
+    expect(current()).toMatchObject({ currentIssue: 'basis', savedIntegration: 'stale' });
+    expect(current().attempts[0]?.outcome).toBe('completed');
+    db.prepare("UPDATE integration_items SET source_kind='member-transfer'").run();
+    expect(current().savedIntegration).toBeNull();
+    db.prepare('DELETE FROM worktree_basis_receipts').run();
+    f.store.updateCard({ id: card, title: 'Edited' });
+    expect(current().currentIssue).toBe('changed');
+  });
+
   it('runs two steps and a fork and join serially, never treating a round grant as manual approval', () => {
     const f = setup();
     const preview = f.preview();
@@ -113,6 +209,7 @@ describe('explicit local workflow rounds', () => {
     f.start.mockImplementationOnce(() => { throw new Error('launcher unavailable'); });
     f.confirm();
     expect(f.status()).toMatchObject({ reason: 'blocked', attempts: [{ sessionId: null }] });
+    expect(workflowRoundResults(f.store, f.scope)?.tasks[0]?.attempts[0]).toMatchObject({ outcome: 'unattached', sessionId: null });
     expect(f.flow('plan').startError?.message).toContain('launcher unavailable');
     expect(f.preview().tasks.every(task => !task.steps.length)).toBe(true);
     expect(f.start).toHaveBeenCalledTimes(1);
@@ -231,6 +328,10 @@ describe('explicit local workflow rounds', () => {
       expect(snapshot.workflowRound).toMatchObject({ reason: 'restart', attempts: [{ completed: null }] });
       expect(snapshot.workflows.some(item => item.state === 'running')).toBe(false);
       expect(snapshot.interruptedSessions).toHaveLength(1);
+      expect(workflowRoundResults(reopened, f.scope)).toMatchObject({ reason: 'restart', tasks: [
+        { currentIssue: 'interrupted', attempts: [{ outcome: 'interrupted', sessionId: snapshot.workflowRound!.attempts[0]!.sessionId }] },
+        { attempts: [] }, { attempts: [] }, { attempts: [] },
+      ] });
     } finally { reopened.close(); }
   });
 
@@ -267,6 +368,7 @@ describe('explicit local workflow rounds', () => {
     if (allow) f.finish();
     expect(f.flow('join').state).toBe('draft');
     expect(f.status().reason).toBe('blocked');
+    expect(workflowRoundResults(f.store, f.scope)?.tasks[1]).toMatchObject({ currentIssue: 'question', attempts: [{ outcome: 'incomplete' }] });
   });
 
   it('does not trust an outdated finished branch or a changed profile between launches', () => {
@@ -366,6 +468,9 @@ describe('explicit local workflow rounds', () => {
     expect(f.flow('join').startError?.message).toContain('Worktree');
     expect(f.status().reason).toBe('blocked');
     const step = f.flow('join');
+    vi.mocked(git.reviewCardWorktree).mockClear();
+    expect(workflowRoundResults(f.store, f.scope)?.tasks.at(-1)).toMatchObject({ workflowId: step.id, attempts: [] });
+    expect(git.reviewCardWorktree).not.toHaveBeenCalled();
     const before = f.store.card(f.card('join')).columnId;
     const run = () => f.engine.setState({ id: step.id, state: 'running' });
     expect(run).toThrow('Worktree');

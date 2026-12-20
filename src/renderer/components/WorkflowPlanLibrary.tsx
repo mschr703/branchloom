@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Pencil, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import type { ApplyWorkflowPlan, SavedWorkflowPlan, WorkflowPlanTask, WorkflowPlan, WorkflowProfileReview } from '../../shared/workflow-plan';
@@ -16,6 +16,7 @@ import { workflowPlanAgentReady } from '../../shared/workflow-plan';
 import { WorkflowPlanEditor } from './WorkflowPlanEditor';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
 import { WorkflowRound } from './WorkflowRound';
+import { WorkflowRoundResults } from './WorkflowRoundResults';
 import { WorkflowPlanEnd } from './WorkflowPlanEnd';
 import { workflowPlanLabels } from './workflow-plan-language';
 import { workflowLabels } from './workflow-language';
@@ -27,6 +28,8 @@ interface Props {
   mutate: Mutate;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
   onOpenCard?: (id: string) => void;
+  onOpenSession?: (id: string) => void;
+  onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void;
   pauseCopy: (flow: Workflow) => { description: string; action: string };
 }
 
@@ -196,7 +199,7 @@ function StepAction({ flow, language, disabled, mutate, label, action }: {
     onClick={async () => { await action(); if (check) refresh(value => value + 1); }}>{label}</button>;
 }
 
-function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, preferred }: Props & { preferred: string }) {
+function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSession, onOpenWorktree, preferred }: Props & { preferred: string }) {
   const t = workflowPlanLabels(language);
   const w = workflowLabels(language);
   const groups = new Map<string, Workflow[]>();
@@ -205,7 +208,8 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, preferred 
     list.push(flow);
     groups.set(flow.plan.runId, list);
   }
-  const [runId, setRunId] = useState(preferred);
+  const [runId, setRunId] = useState(preferred || (!snapshot.team && snapshot.workflowRound?.runId) || '');
+  const inspector = useRef<HTMLDivElement>(null);
   const [selection, select] = useState('');
   const [busy, setBusy] = useState(false);
   const activeRun = snapshot.workflowRound?.endedAt === null ? snapshot.workflowRound.runId : undefined;
@@ -258,6 +262,14 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, preferred 
           || flows.some(flow => flow.state === 'running') || !!snapshot.runPause?.running?.length} />}
     {(!snapshot.team || activeRun) && <WorkflowRound key={current.plan!.runId + (ended?.updatedAt ?? '')} snapshot={snapshot} flows={flows}
       language={language} mutate={mutate} profileLabels={profileLabels[language]} onSelect={select} />}
+    {!snapshot.team && snapshot.workflowRound?.endedAt && typeof window.studio.workflowRoundResults === 'function' &&
+      <WorkflowRoundResults key={'results-' + current.plan!.runId} snapshot={snapshot} flows={flows} language={language}
+        onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree}
+        onSelect={id => {
+          select(id);
+          inspector.current?.focus({ preventScroll: true });
+          inspector.current?.scrollIntoView?.({ block: 'start' });
+        }} />}
     <div className="wf-plan-split">
       <WorkflowPlanGraph columns={snapshot.columns} language={language} tasks={tasks} selectedId={current.id} onSelect={select}
         agents={snapshot.agents} activeStep={item => {
@@ -270,7 +282,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, preferred 
           return !ended && flow.state !== 'done' && (waitingForTasks(flow, flows).length || hasManualIssue(snapshot, flow))
             ? t('blocked') : w(flow.state);
         }} />
-      <div className="wf-plan-inspector">
+      <div className="wf-plan-inspector" ref={inspector} tabIndex={-1}>
         <strong>{task.title}</strong>
         {card && onOpenCard && <button type="button" className="text-button" onClick={() => onOpenCard(card.id)}>
           {card.title} <ArrowUpRight size={14} /></button>}
