@@ -239,6 +239,9 @@ it('previews the game example with a shared contract, independent tasks and a jo
   await f.click('Create template');
   expect(f.host.querySelectorAll('.wf-plan-node')).toHaveLength(4);
   expect(f.host.querySelectorAll('[data-selected]')).toHaveLength(4);
+  const builder = f.host.querySelector('.wf-plan-node .agent-identity[data-kind="custom"][data-role="coding"]');
+  expect(builder?.querySelector('.agent-identity__name')?.textContent).toBe('Alex');
+  expect(builder?.querySelector('.agent-identity__role')).toBeTruthy();
   expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
   await f.click('Save template');
   const tasks = f.api.saveWorkflowPlan.mock.calls[0]![0].plan.tasks;

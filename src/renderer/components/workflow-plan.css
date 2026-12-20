@@ -85,6 +85,8 @@
   text-align: left;
   font-size: 14px;
 }
+.wf-plan-graph .wf-plan-node:has(.wf-plan-assignee) { grid-template-rows: 1fr auto auto auto; }
+.wf-plan-graph .wf-plan-node .agent-identity { max-width: 100%; }
 .wf-plan-graph .wf-plan-port {
   position: absolute;
   display: grid;

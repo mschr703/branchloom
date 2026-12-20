@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type SupplementAction, type SupplementReport, type SupplementScope, type SupplementLink } from '../../shared/team-run-supplement';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -9,6 +9,7 @@ type Props = Omit<SupplementScope, 'runId'> & {
   link?: SupplementLink;
   offline?: boolean;
   onChanged?: () => void;
+  onEditing?: (editing: boolean) => void;
   historyRunId?: string;
   historyRead?: number;
   title?: string;
@@ -23,7 +24,7 @@ export function TeamRunSupplement(props: Props) {
 }
 
 /** Board hints only identify the source. Reading it never records a worker fetch. */
-function Report({ scope, hint, onChanged, historyRunId: historical, historyRead, title }: Props & { scope: SupplementScope; hint: string }) {
+function Report({ scope, hint, onChanged, onEditing, historyRunId: historical, historyRead, title }: Props & { scope: SupplementScope; hint: string }) {
   const language = useUiLanguage();
   const t = supplementLabels(language);
   const [view, setView] = useState<SupplementReport>();
@@ -33,6 +34,11 @@ function Report({ scope, hint, onChanged, historyRunId: historical, historyRead,
   const generation = useRef(0);
   const writing = useRef(false);
   const historyPending = useRef(false);
+  const editing = busy || (!!view?.evidence && !!note);
+  useLayoutEffect(() => {
+    onEditing?.(editing);
+    return () => onEditing?.(false);
+  }, [editing, onEditing]);
   async function send(input: SupplementAction) {
     if (writing.current) return;
     const commit = input.action !== 'status';

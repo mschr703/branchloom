@@ -157,7 +157,7 @@ function team() {
     workspace: vi.fn(async () => ({ member, projects: [project] })),
   };
   const scope = { workspaceId, projectId, expectedMemberId: actorId };
-  const read = (filter: { cardId?: string; runId?: string; expectedMemberId?: string } = {}) =>
+  const read = (filter: { cardId?: string; runId?: string; visibleRuns?: string[]; expectedMemberId?: string } = {}) =>
     readLocalTeamUsage(store, remote, deviceId, { ...scope, ...filter });
   return { run, remote, project, read };
 }
@@ -187,6 +187,22 @@ describe('device-local team usage', () => {
     recordLocalTeamUsage(store, run, { ...tokens, outputTokens: 8 });
     recordLocalTeamUsage(store, run, tokens);
     expect((await read({ cardId: run.cardId })).runs[0]?.tokens).toBeNull();
+  });
+
+  it('limits activity lookups to visible local runs and never sends the search list to the coordinator', async () => {
+    fixture();
+    const { run, read, remote } = team();
+    const other = randomUUID();
+    recordLocalTeamUsage(store, run, tokens, { addedCharacters: 123 });
+    recordLocalTeamUsage(store, { ...run, id: randomUUID() }, tokens);
+    recordLocalTeamUsage(store, { ...run, id: other, deviceId: randomUUID() }, tokens);
+    for (const visibleRuns of [[], ['not-a-run'], Array(251).fill(run.id)])
+      await expect(read({ visibleRuns })).rejects.toThrow();
+    await expect(read({ visibleRuns: [run.id], cardId: run.cardId })).rejects.toThrow();
+    expect(remote.workspace).not.toHaveBeenCalled();
+    expect(await read({ visibleRuns: [other, run.id] })).toEqual({ truncated: false,
+      runs: [{ runId: run.id, cardId: run.cardId, tokens, context: null }] });
+    expect(remote.workspace).toHaveBeenCalledExactlyOnceWith(run.workspaceId);
   });
 
   it('fails closed on a switched account, stale permissions and invalid query scopes', async () => {

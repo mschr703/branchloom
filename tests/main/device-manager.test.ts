@@ -990,3 +990,228 @@ it('does not silently choose another specialist when several match or a saved re
   expect((await ask()).reviewer.managerProfile).toBe(true);
   expect(f.review).not.toHaveBeenCalled();
 });
+
+async function followupFixture(role: 'design' | 'disclosure' = 'design', pin = true) {
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  vi.useFakeTimers();
+  const f = fixture();
+  const { projectId, workspaceId, memberId } = f.scope;
+  const viewer = { ...f.scope, viewId: randomUUID() };
+  const events: import('../../src/main/team-workspace').TeamMemberRunEvent[] = [];
+  const muted: Array<string | null> = [];
+  const read = vi.fn(async () => ({ events: structuredClone(events), hasMore: false }));
+  Object.assign(f.remote, { memberRunEvents: read, listTeamTopicMutes: vi.fn(async () => [...muted]) });
+  f.remote.board.mockImplementation(async () => ({ ...structuredClone(f.board), observedAt: new Date().toISOString() }));
+  f.board.columns[0]!.name = 'Review';
+  f.roster[1] = { ...f.roster[1]!, role: 'admin', canStartAgent: true, canManageTask: true, projectAccess: 'edit' };
+  const agent = store.saveAgent({ ...f.agent, id: undefined, name: 'Specialist', role: role === 'design' ? 'design' : 'review' });
+  await f.enable();
+  const skills = new ReviewSkillsService(store, { workspace: async () => f.workspace, checkoutSession: async () => ({ memberId }) } as
+    unknown as TeamRemoteClient, () => service.cancelProject(projectId), fetch, scope => service.settings(scope));
+  const team = { workspaceId, expectedMemberId: memberId };
+  if (pin) await skills.handle({ projectId, team, managerId: f.agent.id, managerRevision: 1,
+    action: 'reviewer', revision: 0, agentId: agent.id, role });
+  let visible = true;
+  const send = async (action: import('../../src/shared/manager-followup').FollowupAction) =>
+    (await service.followup({ ...viewer, ...action }, () => visible))!;
+  const finish = (index = 0) => {
+    vi.setSystemTime(Date.now() + 1000);
+    const card = f.board.cards[index]!;
+    const runId = randomUUID();
+    card.title = role === 'design' ? 'Tastatur im internen Shop' : 'Datenschutz im internen Shop';
+    const occurredAt = new Date().toISOString();
+    for (const kind of ['reserved', 'dispatching', 'running', 'succeeded'] as const) {
+      events.push({ projectId, cardId: card.id, kind, occurredAt, runId, cardTitle: card.title, actorId: f.roster[1]!.id,
+        actorName: f.roster[1]!.displayName, sequence: events.length + 1,
+        ...(kind === 'succeeded' && { reviewMove: { movedAt: occurredAt, committedRevision: card.revision, afterGroupCheck: false } }) });
+    }
+    return runId;
+  };
+  const inspect = () => send({ action: 'inspect' });
+  const arm = async (attempts: 1 | 2 = 1) => {
+    const offer = await inspect();
+    const started = await send({ action: 'arm', minutes: 15, attempts, role, confirmed: true, approval: offer.approval! });
+    return started.window!.permit;
+  };
+  const poll = (permit: string) => send({ action: 'poll', permit });
+  return { ...f, agent, send, viewer, inspect, arm, poll, finish, muted, events, read, hide: () => { visible = false; } };
+}
+
+it.each(['design', 'disclosure'] as const)('uses exactly one explicitly chosen %s specialist for a recent handoff', async role => {
+  const f = await followupFixture(role);
+  const runId = f.finish();
+  const offer = await f.inspect();
+  expect(f.review).not.toHaveBeenCalled();
+  expect(offer.offers).toMatchObject([{ role, runId, revision: 4, sequence: 4, title: f.board.cards[0]!.title }]);
+  const command = { action: 'ask' as const, confirmed: true as const, approval: offer.offers[0]!.approval };
+  const answer = await f.send(command);
+  expect(f.run).not.toHaveBeenCalled();
+  expect(f.review).toHaveBeenCalledOnce();
+  const [agent, , task] = f.review.mock.calls[0]!;
+  expect(agent.id).toBe(f.agent.id);
+  expect(task.focus).toBe(role === 'design' ? 'keyboard' : 'data');
+  expect(JSON.stringify(task)).not.toMatch(/Shop|Alice|Private draft|Not for the model/);
+  expect(JSON.stringify(task)).not.toContain(runId);
+  expect(answer).toMatchObject({ attempts: 1, automaticAttempts: 0, offers: [], opinions: [{ role, runId, automatic: false }] });
+  expect(answer.opinions[0]!.tokens).toBeUndefined();
+  await expect(f.send(command)).rejects.toThrow(errors.changed);
+  expect((await f.inspect()).offers).toEqual([]);
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('does not interpret the only matching profile as permission or accept a crafted activation', async () => {
+  const f = await followupFixture('design', false);
+  f.finish();
+  expect(await f.inspect()).toMatchObject({ profiles: [], offers: [] });
+  await expect(f.arm()).rejects.toThrow(errors.changed);
+  const approval = (await f.inspect()).approval!;
+  const activation = { action: 'arm' as const, role: 'design' as const, confirmed: true as const, approval,
+    minutes: 15 as const, attempts: 1 as const };
+  for (const forged of [{ minutes: 16 }, { attempts: 3 }, { prompt: 'Other topic' }, { confirmed: false }]) {
+    await expect(f.send({ ...activation, ...forged } as typeof activation)).rejects.toThrow(errors.input);
+  }
+  expect(f.review).not.toHaveBeenCalled();
+});
+
+it.each(['incomplete', 'missing review', 'other actor', 'newer', 'stale', 'revision', 'group mismatch',
+  'topic muted', 'unrelated', 'active', 'stopped', 'supplement', 'conflicting board'])(
+  'skips a handoff without fresh linked evidence (%s)', async mode => {
+    const f = await followupFixture();
+    f.finish();
+    const card = f.board.cards[0]!;
+    const latest = f.events.at(-1)!;
+    if (mode === 'incomplete') f.events.splice(2, 1);
+    if (mode === 'missing review') delete latest.reviewMove;
+    if (mode === 'other actor') f.events[0]!.actorId = f.scope.memberId;
+    if (mode === 'newer') f.events.push({ ...latest, runId: randomUUID(), sequence: 5, kind: 'reserved', reviewMove: undefined });
+    if (mode === 'stale') vi.setSystemTime(Date.now() + 901_000);
+    if (mode === 'revision') card.revision++;
+    if (mode === 'group mismatch') latest.reviewMove!.afterGroupCheck = true;
+    if (mode === 'topic muted') f.muted.push(card.id);
+    if (mode === 'unrelated') { card.title = 'Inventory'; f.events.forEach(e => { e.cardTitle = card.title; }); }
+    if (mode === 'active') card.runningSince = latest.occurredAt;
+    if (mode === 'stopped') f.events[2]!.kind = 'stop_requested';
+    if (mode === 'supplement') card.supplement = { runId: latest.runId, state: 'review' };
+    if (mode === 'conflicting board') f.board.recentMemberRuns = [{ runId: randomUUID(), cardId: card.id, actorId: latest.actorId,
+      actorName: latest.actorName, state: 'failed', updatedAt: latest.occurredAt, exitCode: 1 }];
+    expect((await f.inspect()).offers).toEqual([]);
+    expect(f.review).not.toHaveBeenCalled();
+  });
+
+it('sets a fresh cursor at confirmation, consumes at most two attempts and preserves the daily ledger across restart', async () => {
+  const f = await followupFixture();
+  const offer = await f.inspect();
+  const older = f.finish();
+  const armed = await f.send({ action: 'arm', minutes: 15, attempts: 2, role: 'design', confirmed: true, approval: offer.approval! });
+  const permit = armed.window!.permit;
+  expect((await f.poll(permit)).opinions).toEqual([]);
+  const first = f.finish(1);
+  const one = await f.poll(permit);
+  expect(one.window?.remaining).toBe(1);
+  expect(one.opinions[0]).toMatchObject({ automatic: true, runId: first });
+  expect((await f.poll(permit)).window?.remaining).toBe(1);
+  const second = f.finish();
+  const two = await f.poll(permit);
+  expect(two.window).toBeUndefined();
+  expect(two.automaticAttempts).toBe(2);
+  expect(two.opinions.map(row => row.runId)).toEqual([second, first]);
+  expect(two.opinions.map(row => row.runId)).not.toContain(older);
+  service.dispose();
+  service = new DeviceManagerService(store, f.connections, f.remote, origin, f.run, 'win32', f.review);
+  await expect(f.poll(permit)).rejects.toThrow(errors.changed);
+  await expect(f.arm()).rejects.toThrow(errors.changed);
+  expect((await f.inspect()).automaticAttempts).toBe(2);
+  expect(f.review).toHaveBeenCalledTimes(2);
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+it.each(['connection', 'hidden', 'stop', 'grant', 'new account', 'mute', 'pause', 'profile', 'timeout', 'cursor gap'])(
+  'revokes the active window without retries or additional manager calls (%s)', async mode => {
+    const f = await followupFixture();
+    const permit = await f.arm();
+    f.finish();
+    if (mode === 'connection') f.read.mockRejectedValueOnce(Error('connection'));
+    if (mode === 'hidden') f.hide();
+    if (mode === 'stop') await f.send({ action: 'stop' });
+    if (mode === 'grant') f.roster[0]!.canManageTask = false;
+    if (mode === 'new account') f.connection.credential = 'z'.repeat(43);
+    if (mode === 'mute') f.muted.push(f.board.cards[0]!.id);
+    if (mode === 'pause') f.board.projectPauseState = 'paused';
+    if (mode === 'profile') store.saveAgent({ ...f.agent, model: 'new-model' });
+    if (mode === 'timeout') await vi.advanceTimersByTimeAsync(900_000);
+    if (mode === 'cursor gap') f.read.mockResolvedValueOnce({ events: f.events, hasMore: true });
+    await expect(f.poll(permit)).rejects.toThrow();
+    await expect(f.poll(permit)).rejects.toThrow();
+    expect(f.run).not.toHaveBeenCalled();
+    expect(f.review).not.toHaveBeenCalled();
+  });
+
+it('preserves a verified opinion and its token receipt only for the current view and run', async () => {
+  const f = await followupFixture();
+  f.finish();
+  const receipt = { inputTokens: 1200, cachedInputTokens: 1010, outputTokens: 25 };
+  f.review.mockImplementationOnce(async (_agent, _signal, task, onUsage) => {
+    onUsage?.(receipt);
+    return { role: task.role, observation: 'Die Abnahmekriterien sind noch offen.', question: 'Ist die Ansicht lesbar?' };
+  });
+  const offer = (await f.inspect()).offers[0]!;
+  await f.send({ action: 'ask', confirmed: true, approval: offer.approval });
+  expect((await f.inspect()).opinions).toMatchObject([{ tokens: receipt, runId: offer.runId }]);
+  f.board.cards[0]!.revision++;
+  expect((await f.inspect()).opinions).toEqual([]);
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('shares the device manager quota, counts failures and never exceeds the remaining consultation attempts', async () => {
+  const f = await followupFixture();
+  for (let n = 0; n < 4; n++) await service.start(await f.approval());
+  await expect(f.arm(2)).rejects.toThrow(errors.changed);
+  const permit = await f.arm();
+  f.finish();
+  expect(await f.poll(permit)).toMatchObject({ automaticAttempts: 1, attempts: 5 });
+  f.finish(1);
+  const next = await f.inspect();
+  await expect(f.send({ action: 'ask', confirmed: true, approval: next.offers[0]!.approval })).rejects.toThrow(errors.limit);
+  expect(f.run).toHaveBeenCalledTimes(4);
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('checks the live source while the specialist is active and blocks concurrent starts', async () => {
+  const f = await followupFixture();
+  const permit = await f.arm(2);
+  f.finish();
+  const started = Promise.withResolvers<AbortSignal>();
+  f.review.mockImplementationOnce((_agent, signal) => new Promise((_resolve, reject) => {
+    started.resolve(signal);
+    signal.addEventListener('abort', () => reject(Error('cancelled')));
+  }));
+  const pending = expect(f.poll(permit)).rejects.toThrow();
+  const signal = await started.promise;
+  await expect(f.poll(permit)).rejects.toThrow(errors.busy);
+  await expect(f.preview()).rejects.toThrow(errors.busy);
+  f.events.pop();
+  await vi.advanceTimersByTimeAsync(6100);
+  await pending;
+  expect(signal.aborted).toBe(true);
+  expect(f.review).toHaveBeenCalledOnce();
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+it.each(['cancelled', 'failed', 'revoked', 'evidence changed'])(
+  'counts unsuccessful calls and withholds output after %s', async mode => {
+    const f = await followupFixture();
+    const permit = await f.arm(2);
+    f.finish();
+    f.review.mockImplementationOnce(async (_agent, signal, task) => {
+      if (mode === 'cancelled') { await f.send({ action: 'stop' }); expect(signal.aborted).toBe(true); }
+      if (mode === 'failed') throw Error('private');
+      if (mode === 'revoked') f.roster[0]!.roleRevision++;
+      if (mode === 'evidence changed') f.board.cards[0]!.revision++;
+      return { role: task.role, observation: 'Die Abnahmekriterien sind noch offen.', question: 'Ist die Ansicht lesbar?' };
+    });
+    await expect(f.poll(permit)).rejects.toThrow();
+    await expect(f.poll(permit)).rejects.toThrow();
+    expect(await f.inspect()).toMatchObject({ automaticAttempts: 1, attempts: 1, opinions: [] });
+    expect(f.review).toHaveBeenCalledOnce();
+    expect(f.run).not.toHaveBeenCalled();
+  });

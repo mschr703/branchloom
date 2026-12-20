@@ -135,6 +135,8 @@ export function App() {
   const [teamFocusRequest, setTeamFocusRequest] = useState<{ workspaceId: string; projectId: string; requestId: string } | null>(null);
   const [teamFocusDiscussion, setTeamFocusDiscussion] = useState<{ workspaceId: string; projectId: string;
     topicCardId: string | null; runId?: string; token: number } | null>(null);
+  const [teamWorkflowFocus, setTeamWorkflowFocus] = useState<{ workspaceId: string; projectId: string;
+    memberId: string; planId: string; token: number } | null>(null);
   const [teamCalendarFocus, setTeamCalendarFocus] = useState<{ workspaceId: string; projectId: string;
     eventId?: string; startsAt?: string; token: number } | null>(null);
   const [teamWhiteboardFocus, setTeamWhiteboardFocus] = useState<{ workspaceId: string; projectId: string;
@@ -334,6 +336,20 @@ export function App() {
     }
     return true;
   };
+
+  useEffect(() => {
+    if (teamWorkflowFocus && (view !== 'workflows' || teamWorkflowFocus.workspaceId !== remoteBoard?.workspaceId ||
+      teamWorkflowFocus.projectId !== remoteBoard.projectId || teamWorkflowFocus.memberId !== remoteMemberId || accessLost))
+      setTeamWorkflowFocus(null);
+  }, [teamWorkflowFocus, view, remoteBoard, remoteMemberId, accessLost]);
+
+  function showTeamWorkflow(planId: string, reader: string) {
+    if (!remoteBoard || accessLost || reader !== remoteMemberId ||
+      (currentView.current === 'workflows' && !canLeaveCurrentView()) || !setView('workflows')) return false;
+    setTeamWorkflowFocus(previous => ({ workspaceId: remoteBoard.workspaceId, projectId: remoteBoard.projectId,
+      memberId: reader, planId, token: (previous?.token ?? 0) + 1 }));
+    return true;
+  }
 
   function showWhiteboard(nodeId?: string) {
     if (!setView('whiteboard')) return false;
@@ -751,6 +767,8 @@ export function App() {
 
   function connectedViews(target: NonNullable<typeof shared>): ProjectViews {
     const scope = { workspaceId: target.workspaceId, projectId: target.projectId, expectedMemberId: target.expectedMemberId };
+    const focus = teamWorkflowFocus?.workspaceId === scope.workspaceId && teamWorkflowFocus.projectId === scope.projectId
+      && teamWorkflowFocus.memberId === scope.expectedMemberId ? teamWorkflowFocus : null;
     const openAgents = () => setView('agents');
     return {
       ...common,
@@ -758,9 +776,9 @@ export function App() {
         registerLeaveGuard={register.board}
         onOpenChat={(id) => openCardChat(id, 'team')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
-      ideas: () => <SharedIdeasView {...scope} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} />,
+      ideas: () => <SharedIdeasView {...scope} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
       whiteboard: () => collaboration('whiteboard'),
-      workflows: () => <TeamWorkflowView {...scope} onOpenCard={openProjectCard} registerLeaveGuard={register.workflows}
+      workflows: () => <TeamWorkflowView key={focus?.token} {...scope} initialPlanId={focus?.planId} onOpenCard={openProjectCard} registerLeaveGuard={register.workflows}
         onOpenAgents={openAgents} onOpenDecisions={() => setView('decisions')} />,
       decisions: () => collaboration('reviews'),
       memory: () => <div className="standard-page"><div className="view-header"><h2>{text.teamMemory}</h2></div>
@@ -882,7 +900,7 @@ export function App() {
               aria-label={ui('searchProject')} aria-expanded={searchOpen} disabled={!searchable} onClick={openSearch}>
               <Search size={16} /><span>{ui('searchPlaceholder')}</span><kbd>{text.ctrl} K</kbd>
             </button>
-            {searchOpen && (shared ? <TeamSearchPalette {...shared} onClose={closeSearch}
+            {searchOpen && (shared ? <TeamSearchPalette {...shared} onClose={closeSearch} onOpenWorkflow={showTeamWorkflow}
               onOpenCard={openProjectCard} onOpenWhiteboard={showWhiteboard} onOpenCalendar={showCalendar} />
               : localSnapshot && <SearchPalette snapshot={localSnapshot} onClose={closeSearch} onNavigate={navigateToResult} />)}
           </div>}

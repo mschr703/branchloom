@@ -10,7 +10,7 @@ function Commit({ value }: { value: string }) {
 
 function Counts({ basis }: { basis: CardBasis }) {
   const t = basisCopy[useUiLanguage()];
-  return <span>{basis.changedCount} {t.paths} · {basis.relevantCount} {t.relevant}</span>;
+  return <span>{t.paths} {basis.changedCount} · {t.relevant} {basis.relevantCount}</span>;
 }
 
 export function BasisNotice({ changes, onOpenCard, busy, onRefresh }: {

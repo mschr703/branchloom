@@ -1,3 +1,5 @@
+import { useUiLanguage } from '../ui-language';
+import { projectActivityText } from '../team-project-language';
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, Check, Copy, FileCode2, X } from 'lucide-react';
@@ -13,6 +15,7 @@ type Props = {
 };
 
 export function ChangelogRevision({ hash }: { hash: string }) {
+  const t = projectActivityText[useUiLanguage()];
   const [notice, setNotice] = useState('');
   useEffect(() => {
     if (!notice) return;
@@ -20,13 +23,13 @@ export function ChangelogRevision({ hash }: { hash: string }) {
     return () => clearTimeout(timer);
   }, [notice]);
   async function copy() {
-    try { await navigator.clipboard.writeText(hash); setNotice('Kopiert'); }
-    catch { setNotice('Kopieren nicht möglich'); }
+    try { await navigator.clipboard.writeText(hash); setNotice(t.copied); }
+    catch { setNotice(t.copyFailed); }
   }
   return <div className="cl-revision">
     <code title={hash}>{hash}</code>
-    <button type="button" aria-label="Vollständigen Commit-Hash kopieren" title="Commit-Hash kopieren" onClick={() => void copy()}>
-      {notice === 'Kopiert' ? <Check size={15} /> : <Copy size={15} />}</button>
+    <button type="button" aria-label={t.copy} title={t.copy} onClick={() => void copy()}>
+      {notice === t.copied ? <Check size={15} /> : <Copy size={15} />}</button>
     <span role="status">{notice}</span>
   </div>;
 }
@@ -151,6 +154,7 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
 export function ChangelogDrawer({ title, onClose, onBack, focusKey, children }: {
   title: string; onClose: () => void; onBack?: () => void; focusKey?: unknown; children: ReactNode;
 }) {
+  const t = projectActivityText[useUiLanguage()];
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = ref.current!;
@@ -162,13 +166,13 @@ export function ChangelogDrawer({ title, onClose, onBack, focusKey, children }: 
     node.scrollTop = 0;
     node.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
   }, [focusKey]);
-  return <dialog ref={ref} className="cl-inspector" aria-label="Details zum Verlauf"
+  return <dialog ref={ref} className="cl-inspector" aria-label={t.details}
     onCancel={onClose} onClick={(event) => {
       if (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) onClose();
     }}>
-    <header>{onBack && <button type="button" aria-label="Zurück" onClick={onBack}><ArrowLeft size={17} /></button>}
+    <header>{onBack && <button type="button" aria-label={t.back} onClick={onBack}><ArrowLeft size={17} /></button>}
       {title}
-      <button aria-label="Schließen" type="button" onClick={onClose}><X size={18} /></button>
+      <button aria-label={t.close} type="button" onClick={onClose}><X size={18} /></button>
     </header>
     <div>{children}</div>
   </dialog>;

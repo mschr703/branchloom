@@ -45,7 +45,7 @@
 .team-project-activity :is(.tpa-refresh, .tpa-reset, .tpa-more, .tpa-cards button, .tpa-empty button):active {
   transform: scale(.98);
 }
-.team-project-activity :is(button, select, summary):focus-visible {
+.team-project-activity :is(button, select, input, summary):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -56,7 +56,27 @@
   font-size: 13px;
   color: var(--muted);
 }
-.tpa-context label { display: flex; align-items: center; gap: 12px; }
+.tpa-context label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.team-project-activity .tpa-context > .tpa-filters, .team-project-activity .tpa-context > .tpa-results {
+  width: 100%;
+  gap: 8px 16px;
+}
+.tpa-context .tpa-search { flex: 1 1 320px; position: relative; }
+.tpa-search svg { position: absolute; left: 10px; pointer-events: none; }
+.tpa-search input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px 6px 34px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.tpa-search input::placeholder { color: var(--muted); }
+.tpa-results .tpa-reset { margin-left: auto; }
+.tpa-selection { font-size: 13px; overflow-wrap: anywhere; color: var(--muted); }
 .team-project-activity .tpa-git-filter { font-size: 13px; color: var(--soft); gap: 6px; }
 .team-project-activity .tpa-git-filter:hover { background: var(--surface-3); }
 .team-project-activity .tpa-git-filter[aria-pressed="true"], .tpa-mark[data-tone="base"] {
@@ -73,7 +93,6 @@
   border: 1px solid var(--border);
   border-radius: 6px;
 }
-.tpa-fresh { color: var(--focus); font-weight: 540; }
 .tpa-warn { color: var(--warning); font-weight: 540; }
 .tpa-state, .tpa-empty {
   padding: 32px 0;
@@ -225,15 +244,23 @@
 .tpa-event[data-current="fresh"] strong { color: var(--focus); }
 .tpa-event:is([data-current="stopping"], [data-current="uncertain"]) strong { color: var(--warning); }
 .tpa-cards { display: grid; justify-items: start; gap: 2px; min-width: 0; }
-.team-project-activity .tpa-cards button { max-width: 100%; font-weight: 450; color: var(--soft); }
-.tpa-cards button bdi { min-width: 0; overflow-wrap: anywhere; }
+.team-project-activity .tpa-cards > button { max-width: 100%; font-weight: 450; color: var(--soft); }
+.team-project-activity .tpa-cards .tpa-inspect {
+  color: var(--focus);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tpa-cards > .tpa-inspect svg { color: currentColor; }
+.tpa-cards .cl-inspector { overflow-wrap: anywhere; }
+.tpa-cards .cl-inspector p { margin: 12px 0 0; }
+.tpa-cards > button bdi { min-width: 0; overflow-wrap: anywhere; }
 .tpa-card-number {
   flex: none;
   max-width: 42%;
   font: 13px/1.45 ui-monospace, Consolas, monospace;
   color: var(--muted);
 }
-.tpa-cards svg { flex: none; color: var(--muted); }
+.tpa-cards > button svg { flex: none; color: var(--muted); }
 .tpa-details {
   grid-column: 1 / -1;
   padding: 10px 0 12px 162px;
@@ -265,12 +292,19 @@
   .team-project-activity .tpa-context, .team-project-activity .tpa-context > div { gap: 8px 14px; }
   .tpa-context .tpa-filters { width: 100%; justify-content: space-between; }
   .tpa-context label { justify-content: space-between; flex: 1 1 auto; }
+  .tpa-context .tpa-search { flex-basis: 100%; }
+  .tpa-context select { flex: 1; }
+  .tpa-search input { min-height: 44px; }
+  .tpa-cards .cl-inspector button { min-width: 44px; min-height: 44px; }
   .team-project-activity :is(.tpa-refresh, .tpa-reset, .tpa-git-filter, .tpa-more, .tpa-cards button, .tpa-empty button, .tpa-context select, .tpa-sources summary) {
     min-height: 44px;
   }
 }
 @container project-history (max-width: 520px) {
   .tpa-header h2 { font-size: 20px; }
+  .tpa-context label { flex-basis: 100%; }
+  .tpa-context select { flex: 0 1 70%; }
+  .tpa-cards .cl-inspector dl { gap: 8px; }
   .team-project-activity .tpa-header { display: grid; grid-template-columns: 1fr auto 44px; gap: 4px 12px; }
   .tpa-header .joint-trigger.text-button { max-width: 144px; justify-content: flex-start; row-gap: 0; }
   .tpa-header .joint-watch-label { margin-left: 23px; line-height: 1.2; text-align: left; }

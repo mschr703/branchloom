@@ -1,7 +1,7 @@
 import type { AgentPreset } from '../../shared/types';
 import { workflowPlanAgentReady, type WorkflowPlanTask } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
-import { agentOptionLabel, agentRoleName } from './AgentIdentity';
+import { AgentIdentity, AgentRoleMark, agentRoleName } from './AgentIdentity';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
 
@@ -19,8 +19,8 @@ export function WorkflowPlanRoute({ language, columns, agents, task, current }: 
   return <ol>{task.steps.map((step, index) => {
     const agent = agents?.find(item => item.id === step.agentId);
     const owner = step.agentId
-      ? agent && workflowPlanAgentReady(agent) ? agentOptionLabel(agent, agent.role, language) : t('missing')
-      : step.role ? agentRoleName(step.role, language) : w('manualMode');
+      ? agent && workflowPlanAgentReady(agent) ? <AgentIdentity agent={agent} /> : t('missing')
+      : step.role ? <><AgentRoleMark role={step.role} /> {agentRoleName(step.role, language)}</> : w('manualMode');
     return <li key={index} aria-current={current === index ? 'step' : undefined}>
       {columns.find(item => item.id === step.columnId)?.name ?? w('removedColumn')} · {owner}
       {agents && step.requireApproval && w('approveMark')}{step.useWorktree && w('treeMark')}

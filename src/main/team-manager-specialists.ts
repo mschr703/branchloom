@@ -35,6 +35,14 @@ function reviewFocus(role: TeamSpecialistRole, question: string): TeamSpecialist
   }
 }
 
+/** Match locally. A completed run can send a fixed topic, never a member's title or label. */
+export function completionFocus(role: TeamSpecialistRole, title: string, labels: string[] = []) {
+  const field = [title, ...labels].find(value => signals[role].test(value.normalize('NFKC')));
+  if (!field) return;
+  const focus = reviewFocus(role, normalize(field)) ?? (role === 'design' ? 'legibility' : 'access');
+  return { focus, trigger: field === title ? 'title' as const : 'label' as const };
+}
+
 export function specialistStep(card: Card, group?: TeamManagerGroupStatus): TeamSpecialistTask['blocker'] {
   if (card.runGate?.canStart === false) return 'prerequisite';
   if (group && (group.stale || group.expectedCards[card.id] !== card.revision)) return 'changed';

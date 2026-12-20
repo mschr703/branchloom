@@ -19,6 +19,7 @@ import { deputyLabels } from './team-manager-deputy-language';
 import { DirectRunSupplement } from './DirectRunSupplement';
 import { TeamRunSupplement } from './TeamRunSupplement';
 import { ManagerMoments } from './ManagerMoments';
+import { ManagerFollowups } from './ManagerFollowups';
 import { momentCopy } from './manager-moment-language';
 import type { ManagerFocus } from '../../shared/device-manager';
 import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
@@ -34,6 +35,7 @@ interface Props extends DeviceManagerScope {
   offline?: boolean;
   onEditing?: (editing: boolean) => void;
   onOpenCard?: (id: string) => void;
+  onOpenRun?: (cardId: string, runId: string) => void;
 }
 
 function safeCode(reason: unknown) {
@@ -123,7 +125,7 @@ export function DeviceTeamManager(props: Props) {
 }
 
 function Manager({ workspaceId, projectId, memberId, board, profileOnly, profileAssignment, initialQuestion, topicCardId,
-  onPrepareReply, onOpenCard, onEditing, offline = false }: Props) {
+  onPrepareReply, onOpenCard, onOpenRun, onEditing, offline = false }: Props) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
   const { label } = momentCopy(language);
@@ -165,6 +167,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState(false);
   const [planning, setPlanning] = useState(false);
+  const [following, setFollowing] = useState(false);
   useLayoutEffect(() => {
     onEditing?.(editing || planning);
     return () => onEditing?.(false);
@@ -190,7 +193,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
   const dirty = Boolean(settings && agentId !== (settings.agentId ?? ''));
   const selected = settings?.profiles.find(p => p.id === agentId);
   const available = selected && !choosing && !dirty && settings;
-  const blocked = Boolean(busy || editing || planning || offline);
+  const blocked = Boolean(busy || editing || planning || offline || following);
   const quota = settings && settings.attempts >= settings.limit;
   const clear = useCallback(() => {
     setProjection(null); setApprovals([]); setAutomatic(false); setAnswer(null); setChanged(false); setNotice('');
@@ -402,6 +405,10 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
         {profileOnly && available && <p>{t.openChat}{t.privateAction.replace('{name}', () => selected.name)}{t.privateSuffix}</p>}
         {!board.cards.length && available && <p>{t.firstSteps}</p>}
         {!profileOnly && available && <>
+          {onOpenRun && report && !offline && !editing && !planning && !busy && !projection && !answer && !selectedTopic &&
+            board.queueState !== 'running' && typeof window.studio.deviceManagerFollowup === 'function' &&
+            <ManagerFollowups key={settings.revision} settings={settings} board={board} onOpenRun={onOpenRun} onBusy={setFollowing}
+              onBudget={attempts => setSettings(current => current && current.attempts !== attempts ? { ...current, attempts } : current)} />}
           {report && !blocked && !projection && !answer && !initialQuestion && !guided && question === defaultQuestion &&
             <ManagerMoments key={settings.deputy?.id ?? memberId} scope={scope} settings={settings} report={report}
               board={board} topicId={topicCardId} onOpenCard={onOpenCard}
@@ -498,7 +505,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
     </section>
     {!profileOnly && settings && board.cards.length > 0 && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} memberId={memberId} standalone
       deviceSuggestions={answer?.proposals} board={board} offline={offline} refresh={0} onOverview={setReport}
-        cardEditing={Boolean(busy || projection || choosing || planning)} onEditing={setEditing} onOpenCard={onOpenCard}
+        cardEditing={Boolean(busy || projection || choosing || planning || following)} onEditing={setEditing} onOpenCard={onOpenCard}
       onSelect={id => onOpenCard?.(id)} onSaved={() => { clear(); setHistory([]); }} onAccessDenied={denied} />}
   </>;
 }

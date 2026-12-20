@@ -137,10 +137,39 @@ it('opens the same team manager directly from Agents and waits for separate acce
   await click('.review-skill-roles button:nth-child(2)');
   expect(activeRole().value).toBe('review');
   expect(service.reviewSkills).toHaveBeenCalledTimes(2);
+  const pin = host.querySelector<HTMLButtonElement>('.review-skill-profile button')!;
+  expect(pin.textContent).toBe('Dieses Profil fest auswählen');
+  service.reviewSkills.mockResolvedValueOnce({ revision: 2, active: [], reviewers: { design: 'layout-b', disclosure: 'review' } });
+  await act(async () => pin.click());
+  expect(service.reviewSkills).toHaveBeenLastCalledWith({ action: 'reviewer', role: 'disclosure', agentId: 'review',
+    assignmentId: 'key', assignmentRevision: 2, projectId: 'game', team: { workspaceId: 'ws', expectedMemberId: 'owner' },
+    revision: 1, managerId: 'planner', managerRevision: 1 });
+  expect(host.querySelector('.review-skill-profile button')).toBeNull();
   expect(service.previewDeviceManager).not.toHaveBeenCalled();
   service.teamManagerDeputy.mockRejectedValue(new Error('withdrawn'));
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   expect(host.querySelector('.review-skills, .device-manager')).toBeNull();
+});
+
+it('opens the exact run from the manager follow-up and discards the question view without a team post', async () => {
+  const { host, service, click } = await load('owner');
+  const read = vi.fn(async () => ({ events: [], hasMore: false }));
+  const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) =>
+    cmd.action === 'inspect' ? { ...cmd, managerId: 'planner', managerRevision: 1, attempts: 0, limit: 5, automaticAttempts: 0,
+      profiles: [{ role: 'design', name: 'Layout B', criteria: [] }], opinions: [],
+      offers: [{ role: 'design', cardId: 'Shop', title: 'Shop', revision: 1, sequence: 14, focus: 'legibility',
+        trigger: 'label', occurredAt: '2026-03-01T10:00:00Z', runId: 'exact-run', approval: 'one' }] } : null);
+  Object.assign(service, { teamMemberRunEvents: read, teamCardRunEvents: read, deviceManagerFollowup: followup });
+  await click('[data-area=members]');
+  await click('[data-area=manager]');
+  await click('.manager-followups button');
+  await click('.manager-followups article .text-button');
+  expect(host.querySelector('[data-area=discussion]')?.getAttribute('aria-current')).toBe('page');
+  expect(read).toHaveBeenCalledWith({ workspaceId: 'ws', projectId: 'game', expectedMemberId: 'owner',
+    cardId: 'Shop', runId: 'exact-run' });
+  expect(followup.mock.calls.map(([input]) => input.action)).toEqual(['inspect', 'stop']);
+  expect(host.querySelector('.manager-followups')).toBeNull();
+  expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
 it('shows who represents whom in the project and private chat and clears access on withdrawal', async () => {

@@ -31,6 +31,7 @@ interface Props extends TeamCoordinationTarget {
   onOpenCard?: (cardId: string) => void;
   onSaved?: () => void;
   onQuestions?: (groupId: string, count: number) => void;
+  onGroup?: (group: TeamCoordinationGroup | null) => void;
   onAccessDenied?: () => void;
   onEditing?: (editing: boolean) => void;
   onSaving?: (saving: boolean) => void;
@@ -189,7 +190,7 @@ export function TeamCoordinationPanel(props: Props) {
 }
 
 function CardCoordination({ discussion, previewGate, workspaceId, projectId, cardId, expectedMemberId, canManage: workspaceAllows, cards, offline = false, initiallyOpen = false,
-  onOpenCard, onSaved, onEditing, onQuestions, onAccessDenied, onSaving }: Props) {
+  onOpenCard, onSaved, onEditing, onQuestions, onGroup, onAccessDenied, onSaving }: Props) {
   const [open, setOpen] = useState(initiallyOpen);
   const [snapshot, setSnapshot] = useState<TeamCoordinationSnapshot | null>(null);
   const [state, setState] = useState<ReadState>('loading');
@@ -252,6 +253,10 @@ function CardCoordination({ discussion, previewGate, workspaceId, projectId, car
   }
   const canManage = workspaceAllows !== false && snapshot?.canManage === true && typeof window.studio.saveTeamCoordination === 'function';
   const ready = state === 'ready' && !offline;
+  useLayoutEffect(() => {
+    onGroup?.(ready ? group : null);
+    return () => onGroup?.(null);
+  }, [ready, group, onGroup]);
   const running = Boolean(snapshot?.locked || hasRun(board.get(cardId)) || group?.cards.some((card) => hasRun(board.get(card.id))));
   const pending = unanswered(group?.messages ?? []);
   const questions = pending.size;

@@ -8,6 +8,7 @@ import {
   type ReviewScope, type ReviewSkill, type SkillRequest, type SkillResponse,
 } from '../../shared/review-skills';
 import { useUiLanguage } from '../ui-language';
+import { followupLabels } from './manager-followup-language';
 import { skillLabels } from './review-skill-language';
 import './review-skills.css';
 
@@ -76,6 +77,8 @@ function Specialist({ profile, role, chosen, disabled, save }: {
       </label>
       {(!available.length || auto || (!chosen && chosen !== null)) &&
         <small>{t(!available.length ? 'need' : auto ? 'automatic' : 'select')}</small>}
+      {auto && <button className="text-button" type="button" disabled={disabled}
+        onClick={() => save(available[0]!.id)}>{followupLabels(language)('pin')}</button>}
     </> : <small>{t('manager')}</small>}
   </div>;
 }

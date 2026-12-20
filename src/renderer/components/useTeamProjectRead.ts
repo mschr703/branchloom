@@ -18,17 +18,21 @@ export type TeamProjectAccess = Awaited<ReturnType<typeof confirmMember>>;
 const rights = ['canEditDraft', 'canManageTask', 'canStartAgent', 'canShareResult', 'canProposePlan', 'canAcceptPlan'] as const;
 
 /** Some shared snapshots carry a project ID but no reader ID. Confirm the same reader on both sides of the read. */
+export async function readConfirmedProject<T>(target: TeamReadScope,
+  read: (scope: Required<TeamReadScope>, access: TeamProjectAccess) => Promise<T>) {
+  const before = await confirmMember(target);
+  const memberId = before.member.id;
+  const scope = { workspaceId: target.workspaceId, projectId: target.projectId, expectedMemberId: memberId };
+  const data = await read(scope, before);
+  const after = await confirmMember(scope);
+  if (before.member.role !== after.member.role ||
+    rights.some(key => before.project[key] !== after.project[key])) throw new Error();
+  return { memberId, data };
+}
+
 export function useTeamProjectRead<T>({ workspaceId, projectId, expectedMemberId }: TeamReadScope,
   read: (scope: Required<TeamReadScope>, access: TeamProjectAccess) => Promise<T>) {
-  const access = useTeamConversationAccess({ workspaceId, projectId, expectedMemberId }, async (expected) => {
-    const before = await confirmMember({ workspaceId, projectId, expectedMemberId: expected });
-    const memberId = before.member.id;
-    const scope = { workspaceId, projectId, expectedMemberId: memberId };
-    const data = await read(scope, before);
-    const after = await confirmMember(scope);
-    if (before.member.role !== after.member.role ||
-      rights.some(key => before.project[key] !== after.project[key])) throw new Error();
-    return { memberId, data };
-  });
+  const access = useTeamConversationAccess({ workspaceId, projectId, expectedMemberId }, expected =>
+    readConfirmedProject({ workspaceId, projectId, expectedMemberId: expected }, read));
   return { data: access.value?.data, error: access.error, interrupted: access.interrupted, refresh: access.refresh };
 }

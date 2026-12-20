@@ -63,7 +63,7 @@ import { TeamMemberDevice } from './team-member-device';
 import { RunSupplementChannels } from './team-run-supplement-channel';
 import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
-import { previewOwnTeamMemberResult } from './team-member-result-preview';
+import { previewConnectedTeamResult } from './team-member-result-preview';
 import { runTeamMemberWorker, type MemberCorrection, type MemberFollow } from './team-member-worker';
 import { TeamFollowPilot } from './team-follow-pilot';
 import { TeamRepairPilot } from './team-repair-pilot';
@@ -475,6 +475,15 @@ function installIpc(): void {
   bind('previewDeviceManager', (input: Parameters<StudioAPI['previewDeviceManager']>[0]) => deviceManager.preview(input));
   bind('startDeviceManager', (input: Parameters<StudioAPI['startDeviceManager']>[0]) => deviceManager.start(input));
   bind('stopDeviceManager', (input: Parameters<StudioAPI['stopDeviceManager']>[0]) => deviceManager.stop(input));
+  bind('deviceManagerFollowup', (input: Parameters<StudioAPI['deviceManagerFollowup']>[0]) =>
+    deviceManager.followup(input, () => !!window && !window.isDestroyed() && !window.isMinimized() &&
+      window.isVisible() && window.isFocused() && !window.webContents.isCrashed()));
+  app.on('browser-window-created', (_event, candidate) => {
+    const leave = () => { if (candidate === window) deviceManager.leaveFollowup(); };
+    candidate.on('blur', leave);
+    candidate.on('hide', leave);
+    candidate.on('minimize', leave);
+  });
   bind('teamManagerCoordination', (input: Parameters<StudioAPI['teamManagerCoordination']>[0]) => teamRemoteClient.teamManagerCoordination(input));
   bind('changeTeamWorkArea', (input: Parameters<StudioAPI['changeTeamWorkArea']>[0]) => teamRemoteClient.changeTeamWorkArea(input));
   bind('analyzeTeamCoordination', (input: Parameters<StudioAPI['analyzeTeamCoordination']>[0]) => teamRemoteClient.analyzeTeamCoordination(input));
@@ -719,14 +728,8 @@ function installIpc(): void {
     teamRemoteClient.memberRunForCard(input));
   bind('requestTeamMemberRunStop', (input: Parameters<StudioAPI['requestTeamMemberRunStop']>[0]) =>
     teamRemoteClient.requestMemberRunStop(input));
-  bind('previewTeamMemberResult', async (input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) => {
-    if (!input || typeof input !== 'object') throw new Error('Invalid member result preview target.');
-    const connection = await teamConnections.get(input.workspaceId);
-    if (!connection) throw new Error('This team connection is unavailable.');
-    return previewOwnTeamMemberResult({ ...input, memberId: connection.memberId,
-      deviceId: teamMemberDevice.deviceId(), worktreeBase: db.worktreeBase,
-      readRun: (target) => teamRemoteClient.memberRunForCard(target) });
-  });
+  bind('previewTeamMemberResult', (input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) =>
+    previewConnectedTeamResult(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
   bind('prepareTeamMemberResultShare', (input: Parameters<StudioAPI['prepareTeamMemberResultShare']>[0]) =>
     memberResultSharing.prepare(input));
   bind('pendingTeamMemberResultShare', (input: Parameters<StudioAPI['pendingTeamMemberResultShare']>[0]) =>

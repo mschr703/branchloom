@@ -257,10 +257,15 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, preferred 
       language={language} mutate={mutate} profileLabels={profileLabels[language]} onSelect={select} />}
     <div className="wf-plan-split">
       <WorkflowPlanGraph columns={snapshot.columns} language={language} tasks={tasks} selectedId={current.id} onSelect={select}
+        agents={snapshot.agents} activeStep={item => {
+          const flow = flows.find(row => row.id === item.id);
+          return !ended && flow && flow.state !== 'done' ? flow.currentStep : undefined;
+        }}
         card={item => snapshot.cards.find(card => card.id === flows.find(flow => flow.id === item.id)?.cardIds[0])}
         status={item => {
           const flow = flows.find(row => row.id === item.id)!;
-          return !ended && waitingForTasks(flow, flows).length ? t('blocked') : w(flow.state);
+          return !ended && flow.state !== 'done' && (waitingForTasks(flow, flows).length || hasManualIssue(snapshot, flow))
+            ? t('blocked') : w(flow.state);
         }} />
       <div className="wf-plan-inspector">
         <strong>{task.title}</strong>

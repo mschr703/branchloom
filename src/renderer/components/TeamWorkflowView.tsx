@@ -15,6 +15,7 @@ import { teamPlanText } from './team-plan-language';
 import './team-workflows.css';
 
 interface Props extends TeamReadScope {
+  initialPlanId?: string;
   onOpenCard: (id: string) => void;
   onOpenAgents: () => void;
   onOpenDecisions: () => void;
@@ -74,7 +75,7 @@ function Workflows(props: Props) {
   </div>;
 }
 
-function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, board, onOpenCard,
+function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinate, reorder, board, onOpenCard,
   registerLeaveGuard, onAccessDenied, revision, reload, offline }: Props & Plan & {
     offline: boolean; onAccessDenied: () => void; revision: number; reload: () => void;
   }) {
@@ -108,7 +109,7 @@ function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, boa
   return <>
     {paused && <p role="status">{paused}</p>}
     {board.truncated && <p role="status">{t('partial')}</p>}
-    {board.supportsWorkflowPlans ? <TeamWorkflowLibrary workspaceId={workspaceId} projectId={projectId}
+    {board.supportsWorkflowPlans ? <TeamWorkflowLibrary workspaceId={workspaceId} projectId={projectId} initialPlanId={initialPlanId}
       expectedMemberId={memberId} board={board} manage={reorder} onEditing={setPlanEditing} onSaving={setSaving}
       disabled={orderEditing || agreementEditing || managerEditing || unlinking} offline={offline} reload={reload}
       onOpenCard={onOpenCard} onAccessDenied={onAccessDenied} />

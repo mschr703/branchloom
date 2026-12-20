@@ -303,6 +303,7 @@ export interface StudioAPI {
   previewDeviceManager(input: import('./device-manager').DeviceManagerRequest): Promise<import('./device-manager').DeviceManagerPreview>;
   startDeviceManager(input: import('./device-manager').StartDeviceManager): Promise<import('./device-manager').DeviceManagerAnswer>;
   stopDeviceManager(input: import('./device-manager').DeviceManagerScope): Promise<void>;
+  deviceManagerFollowup(input: import('./manager-followup').FollowupRequest): Promise<import('./manager-followup').FollowupView | null>;
   teamManagerSettings(workspaceId: string, expectedMemberId?: string): Promise<import('../main/team-manager-settings').TeamManagerSettings>;
   saveTeamManagerSettings(input: { workspaceId: string; expectedMemberId?: string; expectedRevision: number;
     agentId: string | null; model: string | null; effort: ColumnEffort | null;
@@ -329,7 +330,7 @@ export interface StudioAPI {
   chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-workspace').TeamMemberRunSummary | null>;
   requestTeamMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }): Promise<{ run: import('../main/team-workspace').TeamMemberRunSummary; repeated: boolean }>;
-  previewTeamMemberResult(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-result-preview').TeamMemberResultPreview>;
+  previewTeamMemberResult(input: { workspaceId: string; projectId: string; cardId: string; runId: string; expectedMemberId?: string }): Promise<import('../main/team-member-result-preview').TeamMemberResultPreview>;
   prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
   pendingTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest | null>;
   sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;

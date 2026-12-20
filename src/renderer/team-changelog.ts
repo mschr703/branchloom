@@ -9,7 +9,7 @@ type Scope = Required<TeamAgentScope>;
 type Board = CollaborativeTeamBoard;
 export type TeamHistoryView = 'changelog' | 'milestones';
 const reportLimit = 4;
-const denied = (reason: unknown) => activityAccessDenied(reason) ||
+export const historyAccessDenied = (reason: unknown) => activityAccessDenied(reason) ||
   /HTTP 40[13]|access denied|access revoked|Teamkonto hat sich geändert|Startberechtigung/i.test(String(reason)) ||
   String(reason).includes(reviewBaseMessages.denied);
 
@@ -18,7 +18,7 @@ const denied = (reason: unknown) => activityAccessDenied(reason) ||
 async function optionalRead<T>(read: () => Promise<T> | T) {
   try { return await read(); }
   catch (reason) {
-    if (denied(reason)) throw reason;
+    if (historyAccessDenied(reason)) throw reason;
     return null;
   }
 }
@@ -26,9 +26,9 @@ async function optionalRead<T>(read: () => Promise<T> | T) {
 export async function historyAccess({ workspaceId, projectId, expectedMemberId }: TeamAgentScope) {
   const { member, projects } = await window.studio.teamWorkspace(workspaceId);
   const project = projects.find(item => item.id === projectId);
-  if (!project || member.revokedAt || !member.id || member.workspaceId !== workspaceId ||
+  if (!project || member.revokedAt !== null || !member.id || member.workspaceId !== workspaceId ||
     (expectedMemberId !== undefined && member.id !== expectedMemberId)) throw Error();
-  return { scope: { workspaceId, projectId, expectedMemberId: member.id }, canStartAgent: project.canStartAgent };
+  return { scope: { workspaceId, projectId, expectedMemberId: member.id }, canStartAgent: project.canStartAgent === true && !project.archived };
 }
 
 async function currentReports(scope: Scope, board: Board) {

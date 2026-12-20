@@ -16,6 +16,7 @@ import { workflowPlanLabels } from './workflow-plan-language';
 import { teamPlanText } from './team-plan-language';
 
 type Props = PlanScope & {
+  initialPlanId?: string;
   board: CollaborativeTeamBoard; manage: boolean; disabled: boolean; offline: boolean;
   onAccessDenied: () => void; onOpenCard: (id: string) => void; reload: () => void;
   onEditing: (value: boolean) => void; onSaving: (value: boolean) => void;
@@ -144,7 +145,10 @@ function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 
   return <div className="wf-plan-split">
     <div className="wf-plan-overview">
       <WorkflowPlanGraph language={language} tasks={tasks} columns={board.columns} selectedId={task.id}
-        card={detail.active ? find : undefined} status={detail.active ? status : undefined} onSelect={select} />
+        card={detail.active ? find : undefined} status={detail.active ? item => {
+          const info = status(item);
+          return situation(item) === 'confirmed' && !blocked(item) ? s('confirmed') : info;
+        } : undefined} onSelect={select} />
     </div>
     <div className="wf-plan-inspector">
       <strong>{card ? card.title + ' · #' + card.id.slice(0, 6) : task.title}</strong>
@@ -183,7 +187,7 @@ export function TeamWorkflowLibrary(props: Props) {
   const [library, setLibrary] = useState<TeamPlanLibrary>();
   const [example, setExample] = useState<WorkflowPlan>();
   const [linked, setLinked] = useState<Linked>();
-  const [mode, setMode] = useState<Mode>('list');
+  const [mode, setMode] = useState<Mode>(props.initialPlanId ? 'view' : 'list');
   const [alert, setAlert] = useState('');
   const [retry, setRetry] = useState<Change>();
   const [pending, setPending] = useState(false);
@@ -216,6 +220,8 @@ export function TeamWorkflowLibrary(props: Props) {
     try {
       const current = await window.studio.teamWorkflowPlans({ ...scope, operation: { action: 'read', select } });
       if (sequence.current !== seq) return;
+      if (current.workspaceId !== workspaceId || current.projectId !== projectId || current.memberId !== expectedMemberId ||
+        (select && current.selected?.id !== select)) throw Error(TEAM_ORDER_CHANGED);
       setLibrary(current); setMode(next); setAlert('');
     } catch (reason) {
       if (sequence.current !== seq) return;
@@ -225,7 +231,7 @@ export function TeamWorkflowLibrary(props: Props) {
   }
   useEffect(() => {
     if (!editing && !retry && !writing.current && !props.offline && !pending)
-      void read(mode === 'view' ? detail?.id ?? null : null, mode, true);
+      void read(mode === 'view' ? detail?.id ?? props.initialPlanId ?? null : null, mode, true);
   }, [board.observedAt, props.offline]);
 
   async function apply(command: Change) {

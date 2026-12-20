@@ -27,14 +27,18 @@ import { planTeamSpecialists, specialistStep } from './team-manager-specialists'
 import { reviewSkills } from './review-skills';
 import { checkedTeamSpecialistReply, runTeamSpecialist } from './team-manager-specialist-cli';
 import type { TeamSpecialistNote, TeamSpecialistReply } from '../shared/team-manager-specialists';
+import { automaticDailyLimit, type FollowupRequest } from '../shared/manager-followup';
+import { ManagerFollowups, followupRunKey, type FollowupFacts } from './manager-followup';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'projectMembers' | 'board' | 'teamManagerCoordination' | 'teamManagerSettings'>
-  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy'>>;
+  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy' | 'memberRunEvents' | 'listTeamTopicMutes'>>;
 type Code = typeof errors[keyof typeof errors];
 type Target = { id: string; revision: number; available: boolean };
 type Pending = { scope: DeviceManagerScope; agentId: string; digest: string; approval: string; expires: number;
   deputy?: TeamManagerDeputy; specialistDecision?: string; offers: Array<{ approval: string; agentId: string }> };
-type Active = Pending & { controller: AbortController };
+type Active = Pick<Pending, 'scope' | 'agentId' | 'offers' | 'deputy'> & {
+  controller: AbortController; followup?: () => Promise<boolean>;
+};
 const limit = 5;
 const day = 86_400_000;
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -122,6 +126,17 @@ const topicState = {
   unverified: 'Gemeinsame Prüfung offen', planning: '',
 };
 
+function privacyMask(names: string[]) {
+  const known = [...new Set(names.map(s => s.normalize('NFKC').trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
+  // Keep the expressions bounded even for a workspace with hundreds of long names.
+  const patterns: RegExp[] = [];
+  for (let i = 0; i < known.length; i += 100) {
+    patterns.push(new RegExp('(?<![\\p{L}\\p{N}])(?:' + known.slice(i, i + 100).join('|') + ')(?![\\p{L}\\p{N}])', 'giu'));
+  }
+  return (text: string) => patterns.reduce((s, pattern) => s.replace(pattern, '[…]'), text);
+}
+
 /** The model gets only numbered public board facts. IDs, assignments, names, drafts and receipts stay in Main. */
 function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, question: string, names: string[], focused: boolean) {
   // A genuinely empty project is valid. An incomplete read must never masquerade as one.
@@ -132,14 +147,7 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
   const cards: DeviceManagerCard[] = [];
   let truncated = board.truncated || overview.truncated;
   let size = Buffer.byteLength(JSON.stringify({ question, cards }));
-  const known = [...new Set(names.map(s => s.normalize('NFKC').trim()).filter(Boolean))]
-    .sort((a, b) => b.length - a.length).map(s => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'));
-  // Keep the expressions bounded even for a workspace with hundreds of long names.
-  const patterns: RegExp[] = [];
-  for (let i = 0; i < known.length; i += 100) {
-    patterns.push(new RegExp('(?<![\\p{L}\\p{N}])(?:' + known.slice(i, i + 100).join('|') + ')(?![\\p{L}\\p{N}])', 'giu'));
-  }
-  const mask = (text: string) => patterns.reduce((s, pattern) => s.replace(pattern, '[…]'), text);
+  const mask = privacyMask(names);
   const field = (value: string, max: number) => {
     if (value === '[Sensitive title hidden]') fail(errors.input);
     const text = mask(checkedDeviceManagerField(value, 200).normalize('NFKC'));
@@ -181,6 +189,25 @@ export class DeviceManagerService {
   private pending?: Pending;
   private active?: Active;
   private generation = 0;
+  private readonly followups = new ManagerFollowups({
+    facts: scope => this.followupFacts(scopeOf(scope)),
+    invoke: async (facts, controller, agent, task, runId, automatic, stillCurrent) => {
+      if (this.active || this.preparing) fail(errors.busy);
+      const scope = scopeOf(facts.settings);
+      const active: Active = { scope, controller, agentId: agent.id, offers: [], deputy: facts.deputy, followup: stillCurrent };
+      this.active = active;
+      try {
+        this.charge(scope, 1, { runId, automatic });
+        let tokens: CodexTokenUsage | undefined;
+        const value = await this.invoke(active, facts.connection, () => this.review(agent, controller.signal, task,
+          usage => { tokens = usage; }));
+        if (controller.signal.aborted) fail(errors.cancelled);
+        const { observation, question } = checkedTeamSpecialistReply(value, task);
+        if (facts.mask(observation) !== observation || facts.mask(question) !== question) fail(errors.invalidAnswer);
+        return { observation, question, ...(tokens ? { tokens } : {}) };
+      } finally { this.active = undefined; }
+    },
+  });
 
   constructor(private readonly store: StudioStore, private readonly connections: Pick<TeamConnectionStore, 'get'>,
     private readonly remote: Remote, private readonly origin: string | null, private readonly run = runDeviceManager,
@@ -285,7 +312,7 @@ export class DeviceManagerService {
       ...board.cards.flatMap(c => c.memberRun ? [c.memberRun.actorName] : []), ...board.recentMemberRuns.map(r => r.actorName)];
     const members = roster.map(m => [m.id, m.role, m.roleRevision, m.projectAccess, m.canManageTask, m.canStartAgent])
       .sort(([a], [b]) => String(a).localeCompare(String(b)));
-    return { connection, board, overview, roster, names, deputy,
+    return { connection, board, overview, roster, names, deputy, initiative: manager.initiative,
       membership: hash([scope, connection, project, members, manager.revision, deputy]) };
   }
 
@@ -296,6 +323,49 @@ export class DeviceManagerService {
       return this.local(scope, deputy);
     } catch (reason) { throw safeFailure(reason); }
   }
+
+  private followupAttempts(workspace: string) {
+    const ids = this.store.db.prepare("SELECT id FROM device_manager_attempts WHERE workspace=? AND started_at>? AND id LIKE 'follow:%'")
+      .pluck().all(workspace, Date.now() - day) as string[];
+    return { ids: new Set(ids.map(id => id.split(':')[2])), automaticAttempts: ids.filter(id => id.startsWith('follow:auto:')).length };
+  }
+
+  private async followupFacts(scope: DeviceManagerScope): Promise<FollowupFacts> {
+    if (!this.remote.memberRunEvents || !this.remote.listTeamTopicMutes) fail(errors.unavailable);
+    const before = await this.connection(scope);
+    const target = { workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.memberId };
+    const [page, muted] = await Promise.all([this.remote.memberRunEvents(target), this.remote.listTeamTopicMutes(target)]);
+    const { board, overview, roster, names, membership, connection, deputy, initiative } = await this.authorized(scope);
+    if (connection !== before.token || initiative === 'quiet' || projectPauseRequested(this.store, scope.projectId)) fail(errors.denied);
+    const settings = this.local(scope, deputy);
+    const agents = this.store.agents().filter(isVisualReviewer);
+    const manager = agents.find(agent => agent.id === settings.agentId);
+    if (!manager) fail(errors.profile);
+    const mask = privacyMask(names);
+    const skills = reviewSkills(this.store, { projectId: scope.projectId, assignmentId: deputy?.assignment?.id,
+      assignmentRevision: deputy?.revision, team: { workspaceId: scope.workspaceId, expectedMemberId: scope.memberId } });
+    const profiles = (['design', 'disclosure'] as const).flatMap(role => {
+      const agent = agents.find(item => item.id !== manager.id && item.id === skills.reviewers?.[role] &&
+        item.role === (role === 'design' ? 'design' : 'review'));
+      const criteria = skills.active.find(item => item.role === role)?.criteria ?? [];
+      if (!agent || criteria.some(line => mask(line) !== line)) return [];
+      return [{ agent, role, criteria }];
+    });
+    const identity = hash([membership, manager, settings.revision, profiles, skills.revision, [...muted].sort(), initiative]);
+    const workspace = hash([this.origin, scope.workspaceId]);
+    const { ids, automaticAttempts } = this.followupAttempts(workspace);
+    const used = new Set(page.events.filter(event => ids.has(followupRunKey(workspace, event.runId))).map(event => event.runId));
+    return { identity, connection, settings, deputy, mask, profiles, board, overview, roster, muted, ...page, used, automaticAttempts };
+  }
+
+  async followup(input: FollowupRequest, visible: () => boolean) {
+    try {
+      scopeOf(input);
+      return await this.followups.handle(input, visible);
+    } catch (reason) { throw safeFailure(reason); }
+  }
+
+  leaveFollowup() { this.followups.stop(); }
 
   async save(input: SaveDeviceManager): Promise<DeviceManagerSettings> {
     try {
@@ -367,13 +437,21 @@ export class DeviceManagerService {
     finally { if (this.preparing === scope) this.preparing = undefined; }
   }
 
-  private charge(scope: DeviceManagerScope, remaining = 1) {
+  private charge(scope: DeviceManagerScope, remaining = 1, followup?: { runId: string; automatic: boolean }) {
     return this.store.db.transaction(() => {
       if (this.budget(scope).attempts + remaining > limit) fail(errors.limit);
       const now = Date.now();
       this.store.db.prepare('DELETE FROM device_manager_attempts WHERE started_at <= ?').run(now - day);
-      this.store.db.prepare('INSERT INTO device_manager_attempts VALUES (?, ?, ?)')
-        .run(randomUUID(), hash([this.origin, scope.workspaceId]), now);
+      const workspace = hash([this.origin, scope.workspaceId]);
+      let id: string = randomUUID();
+      if (followup) {
+        const key = followupRunKey(workspace, followup.runId);
+        const { ids, automaticAttempts } = this.followupAttempts(workspace);
+        if (ids.has(key)) fail(errors.changed);
+        if (followup.automatic && automaticAttempts >= automaticDailyLimit) fail(errors.limit);
+        id = 'follow:' + (followup.automatic ? 'auto:' : 'manual:') + key;
+      }
+      this.store.db.prepare('INSERT INTO device_manager_attempts VALUES (?, ?, ?)').run(id, workspace, now);
       return this.budget(scope);
     }).immediate();
   }
@@ -400,6 +478,10 @@ export class DeviceManagerService {
       if (probing || signal.aborted) return;
       probing = true;
       try {
+        if (active.followup) {
+          if (!await active.followup() && !finished) controller.abort(errors.changed);
+          return;
+        }
         const [workspace, grant] = await Promise.all([
           this.remote.workspace(scope.workspaceId), active.deputy ? this.activeDeputy(scope) : undefined,
         ]);
@@ -409,7 +491,7 @@ export class DeviceManagerService {
         missed = 0;
       } catch (reason) {
         if (finished || signal.aborted) return;
-        if (active.deputy || safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
+        if (active.followup || active.deputy || safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
         else if (++missed >= 2) controller.abort(errors.unavailable);
       } finally { probing = false; }
     }, 6_000);
@@ -512,16 +594,19 @@ export class DeviceManagerService {
 
   stop(input: DeviceManagerScope): void {
     const scope = scopeOf(input);
+    this.followups.stop(scope);
     if (this.preparing && matches(this.preparing, scope)) this.preparing = undefined;
     if (this.active && matches(this.active.scope, scope)) this.active.controller.abort(errors.cancelled);
     if (this.pending && matches(this.pending.scope, scope)) this.pending = undefined;
   }
   cancelProject(projectId: string): void {
+    this.followups.stop({ projectId });
     if (this.preparing?.projectId === projectId) this.preparing = undefined;
     if (this.active?.scope.projectId === projectId) this.active.controller.abort(errors.cancelled);
     if (this.pending?.scope.projectId === projectId) this.pending = undefined;
   }
   cancelReviewer(id: string): void {
+    this.followups.stop();
     this.preparing = undefined;
     if (this.active && (this.active.agentId === id || this.active.offers.some(item => item.agentId === id)))
       this.active.controller.abort(errors.changed);
@@ -529,6 +614,7 @@ export class DeviceManagerService {
       this.pending = undefined;
   }
   cancel(workspaceId?: string): void {
+    this.followups.stop(workspaceId ? { workspaceId } : undefined);
     this.generation++;
     if (!workspaceId || this.preparing?.workspaceId === workspaceId) this.preparing = undefined;
     if (!workspaceId || this.active?.scope.workspaceId === workspaceId) this.active?.controller.abort(errors.cancelled);

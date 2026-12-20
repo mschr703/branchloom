@@ -15,9 +15,13 @@
   align-items: start;
 }
 .team-memory-layout aside { min-width: 0; border-right: 1px solid var(--border); padding-right: 18px; }
-.team-memory-layout aside > label { position: relative; display: flex; align-items: center; margin-bottom: 14px; }
+.team-memory-layout aside > label { position: relative; display: flex; align-items: center; margin-bottom: 8px; }
 .team-memory-layout aside > label > svg { position: absolute; left: 10px; color: var(--muted); }
 .team-memory-layout aside > label > input { width: 100%; padding-left: 32px; min-width: 0; font-size: 13px; }
+.team-memory-layout aside > select { width: 100%; min-width: 0; font-size: 13px; margin-bottom: 8px; }
+.team-memory-layout aside > .team-memory-scope { margin-bottom: 14px; }
+.team-memory-layout aside > select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.team-memory-reading[hidden] { display: none; }
 .team-memory-list {
   max-height: max(240px, 58vh);
   overflow-y: auto;

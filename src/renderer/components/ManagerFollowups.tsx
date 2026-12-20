@@ -1,0 +1,179 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { DeviceManagerSettings } from '../../shared/device-manager';
+import { automaticDailyLimit, followupMinutes, type FollowupAction, type FollowupRole,
+  type FollowupSource, type FollowupView } from '../../shared/manager-followup';
+import { languageLocale } from '../language';
+import { includeTokens } from '../token-usage';
+import { useUiLanguage } from '../ui-language';
+import { displayTokens } from './activity-language';
+import { followupLabels } from './manager-followup-language';
+import './manager-followups.css';
+
+type Props = {
+  settings: DeviceManagerSettings;
+  board: CollaborativeTeamBoard;
+  onOpenRun: (cardId: string, runId: string) => void;
+  onBudget: (attempts: number) => void;
+  onBusy: (busy: boolean) => void;
+};
+
+export function ManagerFollowups({ settings, board, onOpenRun, onBudget, onBusy }: Props) {
+  const language = useUiLanguage();
+  const t = followupLabels(language);
+  const time = (at: string | number) => new Date(at).toLocaleTimeString(languageLocale(language), { timeStyle: 'medium' });
+  const [viewId] = useState(() => crypto.randomUUID());
+  const { workspaceId, memberId, projectId } = settings;
+  const scope = { workspaceId, memberId, projectId, viewId };
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<FollowupView>();
+  const [busy, setBusy] = useState<FollowupAction['action']>();
+  const [ended, setEnded] = useState(false);
+  const [role, setRole] = useState<FollowupRole>();
+  const [count, setCount] = useState<1 | 2>();
+  const generation = useRef(0);
+  const pending = useRef(false);
+  const last = useRef(0);
+  const active = view?.window;
+  const locked = Boolean(active || busy === 'ask' || busy === 'arm');
+  useLayoutEffect(() => {
+    onBusy(locked);
+    return () => onBusy(false);
+  }, [locked, onBusy]);
+
+  function stop(close = false) {
+    ++generation.current;
+    pending.current = false;
+    setBusy(undefined); setView(undefined); setEnded(!close);
+    setRole(undefined); setCount(undefined);
+    if (close) setOpen(false);
+    if (!close) void window.studio.deviceManagerFollowup({ ...scope, action: 'stop' }).catch(() => undefined);
+  }
+
+  async function send(action: FollowupAction) {
+    if (pending.current || document.hidden) return;
+    pending.current = true;
+    const token = ++generation.current;
+    setBusy(action.action); setEnded(false);
+    try {
+      const current = await window.studio.deviceManagerFollowup({ ...scope, ...action });
+      if (token !== generation.current) return;
+      if (!current || current.viewId !== viewId || current.workspaceId !== workspaceId || current.projectId !== projectId ||
+        current.memberId !== memberId || current.managerId !== settings.agentId || current.managerRevision !== settings.revision ||
+        current.assignmentId !== settings.deputy?.id || current.assignmentRevision !== settings.assignmentRevision) throw Error();
+      setView(current);
+      onBudget(current.attempts);
+      last.current = Date.now();
+      if (!current.window) { setRole(undefined); setCount(undefined); }
+    } catch { if (token === generation.current) stop(); }
+    finally { if (token === generation.current) { pending.current = false; setBusy(undefined); } }
+  }
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const leave = () => stop();
+    const hidden = () => { if (document.hidden) leave(); };
+    window.addEventListener('blur', leave);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      ++generation.current;
+      window.removeEventListener('blur', leave);
+      document.removeEventListener('visibilitychange', hidden);
+      void window.studio.deviceManagerFollowup({ ...scope, action: 'stop' }).catch(() => undefined);
+    };
+  }, [open, viewId]);
+
+  // Piggyback on authenticated board reads. No unattended scheduler, replay or resume.
+  useEffect(() => {
+    if (!active || pending.current || Date.now() - last.current < 10_000) return;
+    void send({ action: 'poll', permit: active.permit });
+  }, [board.observedAt, active?.permit]);
+  useEffect(() => {
+    if (!view) return;
+    const remaining = active ? active.expiresAt - Date.now() : 60_000;
+    const timer = setTimeout(() => {
+      if (active) stop();
+      else if (!pending.current) { setView(undefined); setRole(undefined); setCount(undefined); }
+    }, Math.max(0, remaining));
+    return () => clearTimeout(timer);
+  }, [view]);
+  const valid = (source: FollowupSource) => board.cards.some(card => card.id === source.cardId &&
+    card.revision === source.revision && card.title === source.title && !card.memberRun && !card.runningSince && !card.completedAt);
+  const offers = view?.offers.filter(valid) ?? [];
+  const opinions = view?.opinions.filter(valid) ?? [];
+  const left = view ? view.limit - view.attempts : 0;
+  const auto = view ? Math.min(left, automaticDailyLimit - view.automaticAttempts) : 0;
+  const expiring = !!settings.deputy && settings.deputy.expiresAt < Date.now() + followupMinutes * 60_000;
+  function source(item: FollowupSource) {
+    return <>
+      <strong><bdi>{item.title}</bdi> · {t(item.focus)}</strong>
+      <p>{t(item.trigger === 'title' ? 'cardTitle' : 'label')} · {t('revision')} {item.revision} · Review
+        {item.grouped && ' · ' + t('group')} · #{item.sequence} · {time(item.occurredAt)}
+        {' '}<button className="text-button" type="button" disabled={!!busy}
+          onClick={() => onOpenRun(item.cardId, item.runId)}>{t('open')} #{item.runId.slice(0, 8)}</button></p>
+    </>;
+  }
+  return <section className="manager-followups" aria-label={t('title')}>
+    <button className="text-button" type="button" aria-expanded={open} onClick={() => {
+      if (open) stop(true);
+      else { setOpen(true); void send({ action: 'inspect' }); }
+    }}>{open ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}{t('title')}</button>
+    {open && <>
+      {ended && <p role="status">{t('ended')}</p>}
+      {busy && <p role="status">{t(busy === 'ask' ? 'running' : 'pending')}</p>}
+      {(active || busy) && <div>
+        {active && <strong>{t(active.role)} · {active.remaining} {t('remaining')} {time(active.expiresAt)}</strong>}
+        <button className="secondary-button small" type="button" onClick={() => stop()}>{t('stop')}</button>
+      </div>}
+      {view && <>
+        <p>{t('scope')}</p>
+        <p>{t('quota')} · {view.attempts}/{view.limit} {t('all')} · {t('auto')} {view.automaticAttempts}/{automaticDailyLimit}</p>
+        {!view.profiles.length ? <p>{t('configure')}</p> : <>
+          {view.profiles.map(profile => <div key={profile.role}>
+            <strong>{t(profile.role)} · <bdi>{profile.name}</bdi> · Codex{profile.model && ' · ' + profile.model}</strong>
+            {profile.criteria.map(line => <small key={line} dir="auto">{line}</small>)}
+          </div>)}
+          <p>{t('warning')}</p>
+          {!offers.length && !opinions.length && !active && <p>{t('empty')} {t('route')}</p>}
+          {opinions.map(item => <article key={item.runId}>
+            {source(item)}
+            <p>{t(item.role)} · <bdi>{view.profiles.find(p => p.role === item.role)?.name}</bdi>
+              {item.automatic && ' · ' + t('automatic')} · {time(item.finishedAt)} · {displayTokens(includeTokens(undefined, item.tokens), 1, language)}</p>
+            <p lang="de">{item.observation}</p><strong lang="de">{item.question}</strong>
+          </article>)}
+          {offers.map(item => <article key={item.approval}>
+            {source(item)}
+            <button type="button" className="secondary-button small" disabled={!!busy || left < 1}
+              onClick={() => void send({ action: 'ask', approval: item.approval, confirmed: true })}>
+              {t('ask')} <bdi>{view.profiles.find(p => p.role === item.role)?.name}</bdi> · {t('cost')}
+            </button>
+          </article>)}
+          {!active && auto > 0 && expiring && <p>{t('expiry')}</p>}
+          {!active && auto > 0 && !expiring && view.approval && <details>
+            <summary>{t('rule')}</summary>
+            <p>{t('terms')}</p>
+            <div>
+              <label>{t('role')}<select value={role ?? ''} disabled={!!busy}
+                onChange={event => setRole(event.target.value as FollowupRole || undefined)}>
+                <option value="">{t('choose')}</option>
+                {view.profiles.map(profile => <option key={profile.role} value={profile.role}>
+                  {t(profile.role)} · {profile.name}</option>)}
+              </select></label>
+              <label>{t('count')}<select value={count ?? ''} disabled={!!busy}
+                onChange={event => setCount(event.target.value ? Number(event.target.value) as 1 | 2 : undefined)}>
+                <option value="">{t('choose')}</option><option value="1">1</option>
+                {auto >= 2 && <option value="2">2</option>}
+              </select></label>
+              <button type="button" className="secondary-button small" disabled={!!busy || !role || !count || count > auto}
+                onClick={() => { if (role && count && view.approval) void send({ action: 'arm', approval: view.approval,
+                  minutes: followupMinutes, role, attempts: count, confirmed: true }); }}>{t('confirm')}</button>
+            </div>
+          </details>}
+        </>}
+      </>}
+      {!active && !busy && <button className="text-button" type="button" onClick={() => void send({ action: 'inspect' })}>
+        {t('refresh')}</button>}
+    </>}
+  </section>;
+}

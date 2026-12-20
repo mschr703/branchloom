@@ -196,7 +196,7 @@ it('only inspects the signed-in member’s successful run after a click and neve
   expect(api.previewTeamMemberResult).not.toHaveBeenCalled();
   expect(document.querySelectorAll('.cl-event-row')).toHaveLength(1);
   await click('.cl-event-row');
-  expect(api.previewTeamMemberResult).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project',
+  expect(api.previewTeamMemberResult).toHaveBeenCalledWith({ ...scope,
     cardId: preview.cardId, runId: preview.runId });
   expect(node('dialog').textContent).toContain('Format anpassen');
   expect(node('dialog').textContent).toContain(preview.headCommit);

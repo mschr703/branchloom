@@ -115,6 +115,7 @@ const studio: StudioAPI = {
   previewDeviceManager: (input) => invoke('previewDeviceManager', input),
   startDeviceManager: (input) => invoke('startDeviceManager', input),
   stopDeviceManager: (input) => invoke('stopDeviceManager', input),
+  deviceManagerFollowup: (input) => invoke('deviceManagerFollowup', input),
   teamManagerSettings: (workspaceId, expectedMemberId) => invoke('teamManagerSettings', workspaceId, expectedMemberId),
   saveTeamManagerSettings: (input) => invoke('saveTeamManagerSettings', input),
   teamMemberRunEvents: (input) => invoke('teamMemberRunEvents', input),

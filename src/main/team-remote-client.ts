@@ -1813,11 +1813,13 @@ export class TeamRemoteClient {
       ...(binding ? { coordination: { id: String(binding.id), revision: Number(binding.revision) } } : {}) };
   }
 
-  async memberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }):
+  async memberRunForCard(input: { workspaceId: string; projectId: string; cardId: string },
+    expected?: { memberId: string; fingerprint: string }):
     Promise<TeamMemberRunSummary | null> {
     if (!UUID.test(input.projectId) || !UUID.test(input.cardId)) throw new Error('Invalid member run target.');
     const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`));
+      `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`, undefined, MAX_RESPONSE,
+      expected?.memberId, 15_000, expected));
     if (!value || !Object.hasOwn(value, 'run')) throw new Error('Coordinator returned an invalid member run status.');
     if (value.run === null) return null;
     const run = checkedMemberRun(value.run, input.projectId, false);

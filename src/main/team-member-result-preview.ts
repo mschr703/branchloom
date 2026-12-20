@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import type { TeamMemberRunSummary } from './team-workspace';
+import type { TeamRemoteClient } from './team-remote-client';
+import type { StudioAPI } from '../shared/types';
 import { localMemberWorktreePath } from './team-member-device';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -122,6 +124,22 @@ export function previewTeamMemberResult(input: {
   return { runId: run.id, cardId: run.cardId, baseCommit: run.baseCommit, headCommit, branch,
     commitCount, commits, commitsTruncated: commitCount > MAX_COMMITS,
     changedPaths, pathsTruncated, blockers, eligibleForContentReview: blockers.length === 0 };
+}
+
+/** Pin the connected profile across the coordinator read. The renderer never supplies a device or a path. */
+export async function previewConnectedTeamResult(remote: Pick<TeamRemoteClient, 'checkoutSession' | 'memberRunForCard'>,
+  deviceId: string, worktreeBase: string, input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) {
+  if (!input || typeof input !== 'object') throw new Error('Invalid member result preview target.');
+  const { workspaceId, projectId, cardId, runId, expectedMemberId } = input;
+  const session = await remote.checkoutSession(workspaceId);
+  if (expectedMemberId !== undefined && session.memberId !== expectedMemberId)
+    throw new Error('Team account changed before the request was sent.');
+  return previewOwnTeamMemberResult({ workspaceId, projectId, cardId, runId, memberId: session.memberId, deviceId, worktreeBase,
+    readRun: async target => {
+      const run = await remote.memberRunForCard(target, session);
+      await remote.checkoutSession(workspaceId, session);
+      return run;
+    } });
 }
 
 /** Resolve a coordinator-confirmed run before inspecting this member's local worktree. */

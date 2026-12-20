@@ -41,7 +41,7 @@ function setup(role = 'admin') {
   const open = vi.fn();
   let guard: (() => boolean) | undefined;
   const register = (fn: () => boolean) => { guard = fn; return () => { guard = undefined; }; };
-  const render = (identity = scope) => act(async () => root.render(<TeamWorkflowView {...identity}
+  const render = (identity: typeof scope & { initialPlanId?: string } = scope) => act(async () => root.render(<TeamWorkflowView {...identity}
     onOpenCard={open} onOpenAgents={vi.fn()} onOpenDecisions={vi.fn()} registerLeaveGuard={register} />));
   const select = (css: string, value: string) => act(async () => {
     const field = host.querySelector<HTMLSelectElement>(css)!;
@@ -205,7 +205,7 @@ function templates(role = 'admin') {
   const plan = { name: 'Neue Seite', tasks: [task, { ...task, id: 'two', title: 'Abnahme', after: ['one'] }] };
   const source = { name: plan.name, id: 'template', active: false, size: 2, revision: 1 };
   const selected = { ...source, plan, cards: [] };
-  const reply = { entries: [source], selected: null, receipt: null, supportsConfirmedSteps: true };
+  const reply = { ...scope, memberId: f.member.id, entries: [source], selected: null, receipt: null, supportsConfirmedSteps: true };
   Object.assign(f.board, { supportsWorkflowPlans: true, observedAt: '2026-03-04T10:00:00Z',
     columns: [{ id: 'planning', name: 'Planning', startsAgent: false }, { id: 'run', name: 'Executing', startsAgent: true }] });
   const api = vi.fn().mockResolvedValueOnce(reply).mockResolvedValue({ ...reply, selected });
@@ -411,7 +411,7 @@ function activeRoute(state: 'stale' | 'selected' | 'confirmed' | 'legacy', role 
   const entry = { id: 'live', name: 'Test route', active: true, size: 1, revision: 5 };
   const progress = state === 'legacy' ? undefined : { revision: 12, state, columnId, cardRevision: 2, needsRun: false };
   const selected = { ...entry, plan: { name: entry.name, tasks: [task] }, cards: [{ cardId: 'first', step: 2, progress }] };
-  f.plans.mockReset().mockImplementation(async ({ operation }) => ({ entries: [entry],
+  f.plans.mockReset().mockImplementation(async ({ operation }) => ({ ...scope, memberId: f.member.id, entries: [entry],
     supportsConfirmedSteps: state === 'legacy' ? undefined : true,
     selected: operation.select ? selected : null, receipt: null }));
   return f;
@@ -470,11 +470,30 @@ it('never offers advancement on a legacy server with just an old cursor', async 
 
 it.each([true, false])('only shows an example when both the team library and all direct dependencies are empty (linked=%s)', async linked => {
   const f = templates();
-  f.plans.mockReset().mockResolvedValue({ entries: [], selected: null, receipt: null, supportsConfirmedSteps: true });
+  f.plans.mockReset().mockResolvedValue({ ...scope, memberId: f.member.id, entries: [], selected: null, receipt: null, supportsConfirmedSteps: true });
   if (linked) Object.assign(f.board.cards[1]!, { runGate: { canStart: false, dependencies: [
     { prerequisiteCardId: 'first', status: 'blocked', source: 'manual', detail: 'Waiting', runId: null },
   ] } });
   else f.board.cards.length = 0;
   await f.render();
   expect(!!f.host.querySelector('.wf-sample')).toBe(!linked);
+});
+
+it('opens a searched team plan directly in a read-only graph without altering the project', async () => {
+  const f = templates('viewer');
+  f.plans.mockReset().mockResolvedValue({ ...scope, memberId: 'reader', entries: [f.selected], selected: f.selected, receipt: null });
+  await f.render({ ...scope, initialPlanId: 'template' });
+  expect(f.plans).toHaveBeenCalledWith({ ...scope, operation: { action: 'read', select: 'template' } });
+  expect(f.host.querySelector('.wf-plan-graph')?.textContent).toContain('Komponente');
+  expect(f.host.querySelector('.wf-plan-inspector button.primary-button')).toBeNull();
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+});
+
+it('does not open a different plan in place of a removed search result', async () => {
+  const f = templates();
+  f.plans.mockReset().mockResolvedValue({ ...scope, memberId: 'reader', entries: [], selected: f.selected, receipt: null });
+  await f.render({ ...scope, initialPlanId: 'missing' });
+  expect(f.host.querySelector('.wf-plan-graph')).toBeNull();
+  expect(f.host.querySelector('[role=alert]')).toBeTruthy();
+  expect(f.host.textContent).not.toContain('Komponente');
 });

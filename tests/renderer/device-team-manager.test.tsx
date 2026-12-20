@@ -36,7 +36,7 @@ async function setup(duplicate = false, initial = settings, language: LanguagePr
     teamManagerCoordination: vi.fn(async (): Promise<import('../../src/shared/team-manager-coordination').TeamManagerCoordinationOverview> => ({ projectId: scope.projectId, workspaceId: scope.workspaceId, canManage: true, canAnalyze: false, truncated: false, groups: [],
       proposals: duplicate ? [{ ...answer.proposals[0]!, cardIds: ['Inventar', 'Shop'], source: 'evidence', agreement: 'Andere Absprache.' }] : [] })),
     saveTeamCoordination: vi.fn(async () => ({ ...scope, cardId: 'Shop', group: { id: 'confirmed' } })),
-    postTeamProjectMessage: vi.fn(), onOpenCard: vi.fn(),
+    postTeamProjectMessage: vi.fn(), onOpenCard: vi.fn(), onOpenRun: vi.fn(),
   };
   vi.stubGlobal('studio', api);
   const host = document.createElement('div');
@@ -44,7 +44,7 @@ async function setup(duplicate = false, initial = settings, language: LanguagePr
   const root = createRoot(host);
   const render = (snapshot = board, who = scope, topicCardId?: string) => act(async () => {
     root.render(<UiLanguageContext.Provider value={language}>
-      <DeviceTeamManager {...who} board={snapshot} onOpenCard={api.onOpenCard} topicCardId={topicCardId}
+      <DeviceTeamManager {...who} board={snapshot} onOpenCard={api.onOpenCard} onOpenRun={api.onOpenRun} topicCardId={topicCardId}
         profileAssignment={initial.deputy && initial.assignmentRevision ? { id: initial.deputy.id, revision: initial.assignmentRevision } : undefined}
         onPrepareReply={api.onPrepareReply} />
     </UiLanguageContext.Provider>);
@@ -789,6 +789,84 @@ it.each([
   await click(write);
   expect(button(preview).disabled).toBe(true);
   expect(api.startDeviceManager).not.toHaveBeenCalled();
+});
+
+async function afterHandoff(language: LanguagePreference = 'de') {
+  const ui = await setup(false, settings, language);
+  const row = { cardId: 'Shop', title: 'Shop', revision: 2, runId: 'abcdefgh-1', grouped: false, role: 'design',
+    trigger: 'label', sequence: 81, focus: 'keyboard', occurredAt: board.observedAt };
+  const profile = { role: 'design', name: 'Kim', model: 'fixed', criteria: ['Wie bewegt sich der Fokus?'] };
+  const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) => {
+    const data = { ...scope, viewId: cmd.viewId, managerId: 'fixed', managerRevision: 1, limit: 5, attempts: 0,
+      automaticAttempts: 0, profiles: [profile], offers: [], opinions: [] };
+    if (cmd.action === 'inspect') return { ...data, approval: 'activation', offers: [{ ...row, approval: 'one' }] };
+    if (cmd.action === 'ask') return { ...data, attempts: 1, opinions: [{ ...row, automatic: false,
+      observation: 'Ansicht offen.', question: 'Ist der Fokus sichtbar?', finishedAt: board.observedAt }] };
+    if (cmd.action === 'arm') return { ...data, window: { role: 'design', remaining: 1, permit: 'permit', expiresAt: Date.now() + 900_000 } };
+    if (cmd.action === 'poll') throw Error('private');
+    return null;
+  });
+  Object.assign(ui.api, { deviceManagerFollowup: followup });
+  await ui.render();
+  const panel = ui.host.querySelector<HTMLElement>('.manager-followups')!;
+  const open = panel.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+  expect(followup).not.toHaveBeenCalled();
+  await act(async () => open.click());
+  return { ...ui, panel, followup };
+}
+
+it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('shows a private scoped handoff question with no manager invocation in %s', async language => {
+  const { api, panel, followup, render } = await afterHandoff(language);
+  expect(panel.textContent).toContain('Wie bewegt sich der Fokus?');
+  expect(panel.textContent).toContain('#81');
+  expect(followup).toHaveBeenCalledExactlyOnceWith({ ...scope, viewId: expect.any(String), action: 'inspect' });
+  const ask = panel.querySelector<HTMLButtonElement>('article .secondary-button')!;
+  expect(ask.textContent).toContain('Kim');
+  await act(async () => ask.click());
+  expect(followup).toHaveBeenCalledTimes(2);
+  expect(followup).toHaveBeenLastCalledWith({ ...scope, viewId: expect.any(String), action: 'ask', approval: 'one', confirmed: true });
+  expect(panel.textContent).toContain('Ist der Fokus sichtbar?');
+  expect(panel.textContent).toContain('1/5');
+  expect(panel.querySelector('article .secondary-button')).toBeNull();
+  await act(async () => panel.querySelector<HTMLButtonElement>('article .text-button')!.click());
+  expect(api.onOpenRun).toHaveBeenCalledWith('Shop', 'abcdefgh-1');
+  expect(api.previewDeviceManager).not.toHaveBeenCalled();
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+  await render({ ...board, cards: [board.cards[1]!] });
+  expect(panel.textContent).not.toContain('Ist der Fokus sichtbar?');
+});
+
+it.each(['blur', 'offline', 'stop', 'loss', 'pause'])('requires role and attempt count, then stays stopped after %s', async mode => {
+  vi.useFakeTimers();
+  try {
+    const { api, host, panel, followup, render, click, button } = await afterHandoff();
+    const confirm = button('Für 15 Minuten aktivieren');
+    const [role, count] = panel.querySelectorAll('select');
+    expect(role!.value).toBe('');
+    expect(count!.value).toBe('');
+    expect(confirm.disabled).toBe(true);
+    await act(async () => { role!.value = 'design'; role!.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(confirm.disabled).toBe(true);
+    await act(async () => { count!.value = '1'; count!.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => confirm.click());
+    expect(followup).toHaveBeenLastCalledWith({ ...scope, viewId: expect.any(String), action: 'arm', approval: 'activation',
+      role: 'design', attempts: 1, minutes: 15, confirmed: true });
+    expect(panel.textContent).toContain('verbleibend bis');
+    expect(host.querySelector('textarea')?.disabled).toBe(true);
+    if (mode === 'blur') await act(async () => { window.dispatchEvent(new Event('blur')); });
+    if (mode === 'pause') await render({ ...board, projectPauseState: 'paused' });
+    if (mode === 'stop') await click('Stoppen');
+    if (mode === 'loss') await render(board, { ...scope, memberId: 'next' });
+    await vi.advanceTimersByTimeAsync(12_000);
+    await render({ ...board, observedAt: new Date().toISOString() });
+    await vi.advanceTimersByTimeAsync(12_000);
+    await render({ ...board, observedAt: new Date().toISOString() });
+    expect(followup.mock.calls.filter(([cmd]) => cmd.action === 'poll')).toHaveLength(mode === 'offline' ? 1 : 0);
+    expect(followup.mock.calls.some(([cmd]) => cmd.action === 'stop')).toBe(true);
+    expect(host.textContent).not.toContain('verbleibend bis');
+    expect(api.startDeviceManager).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
 
 it.each(['sent', 'changed member', 'access denied', 'expired profile', 'reaccepted deputy', 'stale receipt'])(

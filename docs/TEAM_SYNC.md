@@ -36,6 +36,12 @@ Select up to three criteria per role on this device. Built-in templates work off
 
 An accepted substitute uses their own agent and settings for the current term. Returning to the original owner or accepting another term does not reuse the previous substitute's choices.
 
+### Private questions after handoff
+
+The owner enables the **Executing → Review** rule before the member starts the run. In **Agents → Review skills**, explicitly select a separate Design profile for usability or a Review profile for access and privacy. If only one matches, choose **Select this profile explicitly**. In **Team → Manager → Follow-up after handoff**, check the topic, profile, criteria and run. A matching title or label can suggest one private question for a successful handoff from the last 15 minutes. **Ask** calls just that specialist. **Open run** shows the recorded transitions. The model receives a fixed topic, handoff status and your selected criteria. It receives no card text, code, images or chat. Its question helps you decide what to check yourself.
+
+For new handoffs, choose one profile and one or two attempts, then **Enable for 15 minutes**. Keep the manager view active. Leaving, losing focus or a failed access check stops automatic questions. Nothing resumes on its own. In each rolling 24-hour period, at most two automatic attempts count toward the five consultations for this team on this device. A failed or interrupted call can still use an attempt and incur costs. These limits count calls. Token use and charges can vary. Results stay in the current private view and never approve work or post a message.
+
 ## Current Team conversation and Manager context
 
 The Team conversation now has a channel header, a desktop list for General and card conversations, a compact topic selector in narrow windows, grouped human messages, day markers, and a composer action **Manager fragen**. That action first posts the question as a visible human Team message and then explicitly asks the Manager about it; a failed Manager call leaves the human question visible. Authorized readers see Manager replies separately, with cited message links and expandable saved card citations.

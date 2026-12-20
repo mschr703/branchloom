@@ -1,0 +1,36 @@
+.shared-boxes {
+  container-type: inline-size;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+}
+.shared-boxes header, .shared-box-filter, .shared-boxes li, .shared-box-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.shared-boxes header { margin-bottom: 12px; }
+.shared-ideas .shared-boxes h2 { margin: 0; }
+.shared-boxes p, .shared-boxes small { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.shared-box-filter { margin-block: 8px; }
+.shared-box-filter label { flex: 1; position: relative; display: flex; align-items: center; min-width: 0; }
+.shared-box-filter svg { position: absolute; left: 10px; color: var(--muted); }
+.shared-box-filter input { min-width: 0; width: 100%; padding-left: 32px; }
+.shared-box-filter input, .shared-box-filter select { min-height: 36px; font-size: 14px; }
+.shared-boxes ul { max-height: min(36vh, 360px); overflow-y: auto; padding: 0; margin: 0; scrollbar-width: thin; }
+.shared-boxes li { padding: 9px 3px; border-bottom: 1px solid var(--border); }
+.shared-boxes li:last-child { border-bottom: 0; }
+.shared-boxes li > div { min-width: 0; }
+.shared-boxes li p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.shared-box-origin { display: grid; flex-shrink: 0; justify-items: end; max-width: 46%; }
+.shared-boxes .text-button { padding: 2px 0; min-height: 30px; text-align: left; }
+.shared-boxes .shared-box-title { color: var(--text); font-weight: 580; gap: 6px; white-space: normal; overflow-wrap: anywhere; }
+.shared-box-title svg { flex-shrink: 0; color: var(--muted); }
+.shared-boxes .text-button:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.shared-boxes :is(button,input,select):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@container (max-width: 440px) {
+  .shared-box-filter, .shared-boxes li { flex-direction: column; align-items: stretch; gap: 6px; }
+  .shared-box-origin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: none; }
+  .shared-boxes .text-button, .shared-box-filter input, .shared-box-filter select { min-height: 40px; }
+}

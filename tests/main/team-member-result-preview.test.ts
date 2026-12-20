@@ -3,9 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
-import { previewOwnTeamMemberResult, previewTeamMemberResult } from '../../src/main/team-member-result-preview';
+import { previewConnectedTeamResult, previewOwnTeamMemberResult, previewTeamMemberResult } from '../../src/main/team-member-result-preview';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -118,6 +118,22 @@ it('uses original Git objects despite a local replace ref', () => {
   expect(preview.headCommit).toBe(originalHead);
   expect(preview.changedPaths).toEqual(['original.txt']);
   expect(preview.commits[0]?.subject).toBe('Original result');
+});
+
+it('pins the profile across the coordinator read and takes the device and path only from main', async () => {
+  const { run, worktreeBase } = fixture();
+  const session = { memberId: run.actorId, fingerprint: 'local-only' };
+  const remote = { checkoutSession: vi.fn().mockResolvedValue(session), memberRunForCard: vi.fn().mockResolvedValue(run) };
+  const scope = { workspaceId: run.workspaceId, projectId: run.projectId, cardId: run.cardId };
+  const input = { ...scope, runId: run.id, expectedMemberId: run.actorId, worktreeBase: 'untrusted', deviceId: randomUUID() };
+  const inspect = (target = input) => previewConnectedTeamResult(remote, run.deviceId, worktreeBase, target);
+  await expect(inspect({ ...input, expectedMemberId: randomUUID() })).rejects.toThrow('account changed');
+  expect(remote.memberRunForCard).not.toHaveBeenCalled();
+  remote.checkoutSession.mockResolvedValueOnce(session).mockRejectedValueOnce(Error('switched'));
+  await expect(inspect()).rejects.toThrow('switched');
+  expect(remote.memberRunForCard).toHaveBeenCalledExactlyOnceWith(scope, session);
+  expect(remote.checkoutSession).toHaveBeenLastCalledWith(run.workspaceId, session);
+  expect((await inspect()).headCommit).toBe(run.baseCommit);
 });
 
 it('allows only the signed-in member and local device to preview the exact successful run', async () => {

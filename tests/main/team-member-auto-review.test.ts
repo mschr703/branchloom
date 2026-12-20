@@ -17,7 +17,7 @@ import { authenticateTeamMember, changeTeamMemberRole, claimTeamMemberRun, creat
   reportTeamMemberRun, reserveTeamMemberRun, setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import type { TeamManagerProof } from '../../src/shared/team-manager-coordination';
 
-async function fixture() {
+async function fixture(secondTitle = 'Second') {
   const dataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-review-route-'));
   const dbPath = join(dataDirectory, 'team.sqlite');
   let store = new StudioStore(dbPath);
@@ -66,7 +66,7 @@ async function fixture() {
     ...settings, expectedRevision, enabled, columns: enabled ? columns : null });
   const card = (title: string, columnId = columns.sourceColumnId) =>
     store.createCard({ projectId, columnId, title, description: 'Private synthetic prompt' }).id;
-  const a = card('First'), b = card('Second');
+  const a = card('First'), b = card(secondTitle);
   const prepare = async (cardId: string, worker = owner, running = true) => {
     const target = { ...scope, deviceId: randomUUID() };
     const reserve = { ...target, cardId, mutationId: randomUUID(), coordinationVersion: 1, expectedRevision: 0 };
@@ -103,6 +103,51 @@ async function fixture() {
   return { scope, credential, settings, owner, developer, admin, change, grant, columns, card, a, b, prepare, approve, pair,
     stage, executing, review, restart, assertNoLaunch, get store() { return store; } };
 }
+
+it.each(['single', 'pair'] as const)('binds a private specialist question to the actual hosted %s review receipt', async mode => {
+  const { DeviceManagerService } = await import('../../src/main/device-manager');
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  const f = await fixture('Tastatur im Shop');
+  const origin = 'https://synthetic.example';
+  const { projectId, workspaceId, memberId } = f.settings;
+  const local = new StudioStore(':memory:');
+  const profile = local.agents().find(agent => agent.kind === 'codex')!;
+  const specialist = local.saveAgent({ ...profile, id: undefined, role: 'design', name: 'Design' });
+  const connection = { get: async () => ({ workspaceId, memberId, credential: f.credential,
+    role: 'owner' as const, displayName: 'Owner', coordinatorUrl: origin + '/cloud' }) };
+  const manager = vi.fn();
+  const review = vi.fn<typeof import('../../src/main/team-manager-specialist-cli').runTeamSpecialist>()
+    .mockResolvedValue({ role: 'design', observation: 'Die Abnahmekriterien sind noch offen.', question: 'Ist der Fokus sichtbar?' });
+  const service = new DeviceManagerService(local, connection, f.owner, origin, manager, 'win32', review);
+  onTestFinished(() => { service.dispose(); local.close(); });
+  await service.save({ ...f.settings, expectedRevision: 0, agentId: profile.id });
+  const skills = new ReviewSkillsService(local, f.owner, () => service.cancelProject(projectId), fetch, scope => service.settings(scope));
+  await skills.handle({ action: 'reviewer', role: 'design', projectId, team: { workspaceId, expectedMemberId: memberId },
+    revision: 0, managerId: profile.id, managerRevision: 1, agentId: specialist.id });
+  const scope = { ...f.settings, viewId: randomUUID() };
+  const panel = await service.followup({ ...scope, action: 'inspect' }, () => true);
+  const armed = await service.followup({ ...scope, action: 'arm', minutes: 15, role: 'design', attempts: 1,
+    approval: panel!.approval!, confirmed: true }, () => true);
+  let cardId: string;
+  if (mode === 'single') {
+    await f.change();
+    cardId = f.card('Tastatur im Shop');
+    await (await f.prepare(cardId)).report();
+  } else {
+    cardId = f.b;
+    const { first, second } = await f.pair();
+    await f.developer.client.reportMemberRun(first);
+    await f.owner.reportMemberRun(second);
+  }
+  const proof = await f.owner.memberRunForCard({ ...f.scope, cardId });
+  expect(proof?.reviewMove?.committedRevision).toBe(1);
+  const response = await service.followup({ ...scope, action: 'poll', permit: armed!.window!.permit }, () => true);
+  expect(response?.opinions).toMatchObject([{ cardId, runId: proof!.id, revision: 1, grouped: mode === 'pair', automatic: true }]);
+  expect(review).toHaveBeenCalledOnce();
+  expect(JSON.stringify(review.mock.calls[0]![2])).not.toMatch(/Shop|src\/change|Owner|developer|records\.json/);
+  expect(manager).not.toHaveBeenCalled();
+  f.assertNoLaunch();
+});
 
 it('keeps the project rule owner-only, off by default and bound to the exact board columns and revision', async () => {
   const f = await fixture();

@@ -1,9 +1,9 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link2, LockKeyhole } from 'lucide-react';
 import type { AgentPreset } from '../../shared/types';
-import { workflowPlanLevels, type WorkflowPlanTask } from '../../shared/workflow-plan';
+import { workflowPlanAgentReady, workflowPlanLevels, type WorkflowPlanTask } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
-import { agentRoleName } from './AgentIdentity';
+import { AgentIdentity, AgentRoleMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
 import './workflow-plan.css';
@@ -15,15 +15,16 @@ export interface WorkflowPlanGraphProps {
   selectedId: string;
   onSelect: (id: string) => void;
   status?: (task: WorkflowPlanTask) => string;
+  activeStep?: (task: WorkflowPlanTask) => number | undefined;
   card?: (task: WorkflowPlanTask) => { id: string; title: string } | undefined;
   connect?: { can: (from: string, to: string) => boolean; add: (from: string, to: string) => void };
   agents?: AgentPreset[];
 }
 
-const height = 108;
-const vertical = height + 48;
-
-export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSelect, status, agents, card, connect }: WorkflowPlanGraphProps) {
+export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSelect, status, activeStep, agents, card, connect }: WorkflowPlanGraphProps) {
+  const withProfiles = !!status && !!activeStep && tasks.some(task => task.steps.some(step => step.agentId));
+  const height = withProfiles ? 130 : 108;
+  const vertical = height + 48;
   const t = workflowPlanLabels(language);
   const w = workflowLabels(language);
   const marker = useId();
@@ -78,7 +79,7 @@ export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSele
       view.scrollLeft = selected.x - view.clientWidth / 2;
     if (selected.y < view.scrollTop || selected.y + height > view.scrollTop + view.clientHeight)
       view.scrollTop = selected.y + height / 2 - view.clientHeight / 2;
-  }, [selected?.x, selected?.y, width]);
+  }, [selected?.x, selected?.y, height, width]);
 
   return <><div ref={viewport} className="wf-plan-graph" role="group" aria-label={t('graph')}
     onClick={event => { if (!(event.target as Element).closest('button')) cancel(); }}>
@@ -105,22 +106,33 @@ export function WorkflowPlanGraph({ language, tasks, columns, selectedId, onSele
       {levels.flat().map(task => {
         const { x, y } = positions.get(task.id)!;
         const path = task.steps.map(step => columns.find(c => c.id === step.columnId)?.name ?? w('removedColumn')).join(' → ');
-        const first = task.steps[0]!;
         const label = taskTitle(task);
         const binding = card?.(task);
-        const owner = first.role ? agentRoleName(first.role, language)
-          : first.agentId ? agents?.find(agent => agent.id === first.agentId)?.name ?? t('missing') : w('manualMode');
+        const position = activeStep ? activeStep(task) : 0;
+        const step = position === undefined ? undefined : task.steps[position];
+        const assigned = step?.agentId ? agents?.find(a => a.id === step.agentId && workflowPlanAgentReady(a)) : undefined;
+        const owner = !step ? '' : step.agentId
+          ? assigned ? agentOptionLabel(assigned, assigned.role, language) : t('missing')
+          : step.role ? agentRoleName(step.role, language) : w('manualMode');
+        const detail = status?.(task);
+        const pending = activeStep ? step?.requireApproval : task.steps.some(s => s.requireApproval);
         const after = task.after.map(id => taskTitle(tasks.find(item => item.id === id)!)).join(', ');
         const target = !!linking && connect?.can(linking, task.id);
         return <Fragment key={task.id}><button type="button" className="wf-plan-node" data-plan-node={task.id}
           aria-pressed={selectedId === task.id} data-link={linking ? target ? 'target' : task.id === linking ? 'source' : 'off' : undefined}
           disabled={!!linking && !target && task.id !== linking}
           onClick={() => linking ? finish(linking, task.id) : onSelect(task.id)}
-          style={{ left: x - width / 2, top: y, width, height }} title={[label, path, after && t('after') + ' ' + after].filter(Boolean).join('\n')}>
+          style={{ left: x - width / 2, top: y, width, height }} title={[label, path, detail, owner, after && t('after') + ' ' + after].filter(Boolean).join('\n')}>
           <strong>{label}</strong>
           <span>{binding ? '#' + binding.id.slice(0, 6) + ' · ' : ''}{path}</span>
-          <small>{task.steps.some(step => step.requireApproval) && <LockKeyhole size={13} aria-label={w('beforeStart')} />}
-            <span>{status ? status(task) : owner}</span></small>
+          {withProfiles && step && <small className="wf-plan-assignee">
+            {assigned ? <AgentIdentity agent={assigned} /> : <span>{owner}</span>}
+          </small>}
+          <small>{pending && <LockKeyhole size={13} aria-label={w('beforeStart')} />}
+            {!status && assigned ? <AgentIdentity agent={assigned} /> : <>
+              {!status && step?.role && !step.agentId && <AgentRoleMark role={step.role} />}
+              <span>{detail ?? owner}</span>
+            </>}</small>
         </button>
         {connect && tasks.length > 1 && <button type="button" className="wf-plan-port"
           style={{ left: x - 14, top: y + height - 12 }} data-port={task.id}

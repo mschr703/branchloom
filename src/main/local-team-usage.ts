@@ -70,8 +70,10 @@ type UsageRow = {
 /** Only revalidate access remotely. No local counters, identifiers of runs or context are sent. */
 export async function readLocalTeamUsage({ db }: Store, remote: Access, deviceId: string,
   input: LocalTeamUsageRequest): Promise<LocalTeamUsagePage> {
-  const { workspaceId, projectId, expectedMemberId, cardId, runId } = input ?? {};
+  const { workspaceId, projectId, expectedMemberId, cardId, runId, visibleRuns } = input ?? {};
   if (![workspaceId, projectId, expectedMemberId, deviceId].every(uuid)
+    || visibleRuns !== undefined && (!Array.isArray(visibleRuns) || !visibleRuns.length || visibleRuns.length > 250 ||
+      cardId !== undefined || runId !== undefined || !Array.from(visibleRuns).every(uuid))
     || cardId !== undefined && !uuid(cardId) || runId !== undefined && (!cardId || !uuid(runId)))
     throw new Error('Ungültige Anfrage für lokale Teamläufe.');
   const actor = await remote.checkoutSession(workspaceId);
@@ -84,15 +86,16 @@ export async function readLocalTeamUsage({ db }: Store, remote: Access, deviceId
       added_characters, source_count, omitted_characters, omitted_sources, prompt_characters
     FROM local_team_usage WHERE workspace_id = ? AND project_id = ? AND actor_id = ? AND device_id = ?
       ${cardId ? 'AND card_id = ?' : ''} ${runId ? 'AND run_id = ?' : ''}
+      ${visibleRuns ? 'AND run_id IN (' + visibleRuns.map(() => '?').join(',') + ')' : ''}
     ORDER BY started_at DESC, run_id DESC LIMIT ?`)
     .all(workspaceId, projectId, actor.memberId, deviceId, ...(cardId ? [cardId] : []),
-      ...(runId ? [runId] : []), USAGE_PAGE_LIMIT + 1) as UsageRow[];
+      ...(runId ? [runId] : []), ...(visibleRuns ?? []), USAGE_PAGE_LIMIT + 1) as UsageRow[];
   return {
     truncated: rows.length > USAGE_PAGE_LIMIT,
     runs: rows.slice(0, USAGE_PAGE_LIMIT).map(row => ({
       cardId: row.card_id, runId: row.run_id,
       tokens: row.conflicted ? null : codexTokenUsage(row.input_tokens, row.cached_input_tokens, row.output_tokens),
-      context: row.added_characters === null ? null : contextCounts({
+      context: visibleRuns || row.added_characters === null ? null : contextCounts({
         addedCharacters: row.added_characters,
         ...(row.prompt_characters === null ? {} : { promptCharacters: row.prompt_characters }),
         ...(row.source_count === null ? {} : { sourceCount: row.source_count }),

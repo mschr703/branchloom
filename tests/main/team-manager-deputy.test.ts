@@ -44,8 +44,9 @@ async function fixture() {
     const run = vi.fn<typeof runDeviceManager>().mockResolvedValue({
       answer: 'Die Planung ist offen.', references: [], proposals: [],
     });
-    const create = () => new DeviceManagerService(local, client, remote, origin, run, 'win32');
-    return { scope, remote, local, service: create(), create, run, token };
+    const review = vi.fn<typeof import('../../src/main/team-manager-specialist-cli').runTeamSpecialist>();
+    const create = () => new DeviceManagerService(local, client, remote, origin, run, 'win32', review);
+    return { scope, remote, local, service: create(), create, run, review, token };
   };
   function joinTeam(role: 'admin' | 'developer', displayName: string) {
     const token = randomBytes(32).toString('base64url');
@@ -73,6 +74,37 @@ async function fixture() {
   };
   return { owner, admin, offer, propose, accept, enable, db, credential, projectId, device, joinTeam, expire: () => { now += 86_400_001; } };
 }
+
+it.each(['withdraw', 'expiry', 'move'])('binds a follow-up window to a locally accepted appointment until %s', async mode => {
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  const f = await fixture();
+  const accepted = await f.accept();
+  await f.enable();
+  const { service, scope, local, remote } = f.admin;
+  const viewId = randomUUID();
+  const settings = await service.settings(scope);
+  const profile = local.agents().find(agent => agent.id === settings.agentId)!;
+  const agent = local.saveAgent({ ...profile, id: undefined, name: 'Design', role: 'design' });
+  const skills = new ReviewSkillsService(local, remote, () => service.cancelProject(scope.projectId), fetch, target => service.settings(target));
+  await skills.handle({ action: 'reviewer', role: 'design', revision: 0, projectId: scope.projectId,
+    team: { workspaceId: scope.workspaceId, expectedMemberId: scope.memberId }, assignmentId: accepted.assignment!.id,
+    assignmentRevision: accepted.revision, managerId: profile.id, managerRevision: settings.revision, agentId: agent.id });
+  const inspect = await service.followup({ ...scope, viewId, action: 'inspect' }, () => true);
+  const active = await service.followup({ ...scope, viewId, action: 'arm', minutes: 15, role: 'design',
+    approval: inspect!.approval!, attempts: 1, confirmed: true }, () => true);
+  expect(active).toMatchObject({ assignmentId: accepted.assignment!.id, assignmentRevision: accepted.revision });
+  if (mode === 'expiry') f.expire();
+  if (mode === 'withdraw') await f.owner.service.deputy(f.owner.scope, { ...f.owner.scope,
+    action: 'end', assignmentId: accepted.assignment!.id, expectedRevision: accepted.revision });
+  if (mode === 'move') {
+    const other = f.device(scope.memberId, f.admin.token, 'admin');
+    await other.service.deputy(scope, { ...scope, action: 'accept', assignmentId: accepted.assignment!.id,
+      expectedRevision: accepted.revision });
+  }
+  await expect(service.followup({ ...scope, viewId, action: 'poll', permit: active!.window!.permit }, () => true)).rejects.toThrow();
+  expect(f.admin.review).not.toHaveBeenCalled();
+  expect(f.admin.run).not.toHaveBeenCalled();
+});
 
 it.each(['backup', 'restore'] as const)('ends pending offers and device acceptances in a staged %s copy', async phase => {
   const f = await fixture();

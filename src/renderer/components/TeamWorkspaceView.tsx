@@ -442,6 +442,11 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     if (membersVisible) setRefreshToken(value => value + 1);
   }, [membersVisible]);
   const [managerRunFocus, setManagerRunFocus] = useState<{ cardId: string; runId: string; token: number } | null>(null);
+  const openManagerRun = (cardId: string, runId: string) => {
+    if (!allowLeave()) return;
+    setManagerRunFocus(current => ({ cardId, runId, token: (current?.token ?? 0) + 1 }));
+    setWorkArea('discussion');
+  };
   const selectedProject = workspace?.projects.find((item) => item.id === projectId);
   const identity = useContext(AccountActions);
   const a = accountText(useUiLanguage());
@@ -644,7 +649,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           {!archived && !managerOffline && <TeamManagerDeputyPanel key={'deputy:' + memberId} state={deputy} owner={owner} members={members ?? []} />}
           {archived ? <p className="team-workspace-muted">{t.openActive}</p> : deviceManager ? board && (!managerOffline || managerEditing)
             ? <DeviceTeamManager key={JSON.stringify([memberId, currentMember?.roleRevision, deputy.acting?.id])}
-              {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard}
+              {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard} onOpenRun={openManagerRun}
               profileAssignment={deputy.acting && deputy.current ? { id: deputy.acting.id, revision: deputy.current.revision } : undefined}
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">{t.needAccess}</p>
@@ -658,11 +663,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
               expectedMemberId={memberId} cardTitles={new Map(board.cards.map(item => [item.id, item.title]))}
               refreshKey={board.recentMemberRuns?.map(row => row.runId + row.state).join('|')} />}
           <TeamManagerActivity {...scoped} expectedMemberId={memberId} isOwner={owner && !archived} coordinationCards={board?.cards} visibleCards={board?.cards.map((card) => card.id) ?? []}
-            onOpenCard={openCard} onOpenRun={(cardId, runId) => {
-              if (!allowLeave()) return;
-              setManagerRunFocus((current) => ({ cardId, runId, token: (current?.token ?? 0) + 1 }));
-              setWorkArea('discussion');
-            }} onOpenCalendar={() => onOpenCalendar?.()} onOpenCalendarEvent={(event) => onOpenCalendar?.(event)} />
+            onOpenCard={openCard} onOpenRun={openManagerRun}
+            onOpenCalendar={() => onOpenCalendar?.()} onOpenCalendarEvent={(event) => onOpenCalendar?.(event)} />
         </>}
         {memberId && <div hidden={workArea !== 'discussion'}>
           <TeamChatChannel {...scoped} memberId={memberId} canPost={selectedProject.canEditDraft}

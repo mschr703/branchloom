@@ -43,6 +43,8 @@ export interface LocalTeamUsageRequest {
   expectedMemberId: string;
   cardId?: string;
   runId?: string;
+  /** Local activity search, one page of visible worker IDs. No context details. */
+  visibleRuns?: string[];
 }
 
 export interface LocalTeamUsagePage {
