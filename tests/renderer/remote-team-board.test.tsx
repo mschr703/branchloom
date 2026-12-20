@@ -87,6 +87,39 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+it.each(['owner', 'admin without acceptance', 'expired', 'viewer', 'paused', 'queue', 'unavailable', 'missing profile'])(
+  'allows a private request from the board only for a configured manager and an opted-in run (%s)', async mode => {
+    const role = mode === 'viewer' ? 'viewer' : mode === 'admin without acceptance' ? 'admin' : 'owner';
+    const view = setup(true, true, false, role, { canAcceptPlan: true });
+    const memberId = uuid('000000000097');
+    const run = { runId: uuid('000000000098'), actorId: uuid('000000000099'), actorName: 'Alex',
+      updatedAt: board.observedAt, stopRequestedAt: null, state: 'running' };
+    const snapshot = { ...board, supportsRunSupplements: true, queueState: mode === 'queue' ? 'running' : 'off',
+      projectPauseState: mode === 'paused' ? 'paused' : 'active',
+      cards: [{ ...board.cards[0], memberRun: run,
+        ...(mode !== 'unavailable' && { supplement: { runId: run.runId, state: 'available' } }) }] };
+    view.teamBoard.mockResolvedValue(snapshot);
+    const read = vi.fn(async () => ({ workspaceId, projectId, memberId, agentId: 'agent', revision: 1, attempts: 5, limit: 5,
+      profiles: mode === 'missing profile' ? [] : [{ id: 'agent', name: 'Lou' }], ...(role === 'admin' || mode === 'expired' ?
+        { deputy: { id: 'temporary', deputyId: memberId, active: true, expiresAt: Date.now() + (mode === 'expired' ? -1 : 60_000) },
+          assignmentRevision: 2 } : {}) }));
+    const send = vi.fn();
+    Object.assign(window.studio, { deviceManagerSettings: read, supportsDeviceManager: () => true, teamRunSupplement: send });
+    try {
+      await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+        projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+      await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+      const request = view.host.querySelector<HTMLButtonElement>('.team-run-write');
+      if (mode === 'owner') {
+        expect(request?.textContent).toContain('Nachtrag direkt schreiben');
+        expect(read).toHaveBeenCalledWith({ workspaceId, projectId, memberId });
+        await act(async () => request!.click());
+        expect(view.host.querySelector('.team-run-supplement.manual')?.textContent).toContain('Alex');
+      } else expect(request).toBeNull();
+      expect(send).not.toHaveBeenCalled();
+    } finally { await view.cleanup(); }
+  });
+
 it('pans empty space on the shared board without capturing cards or the native scrollbar', async () => {
   const view = setup(false);
   try {
@@ -2483,4 +2516,56 @@ it('opens one modal over the toolbar and keeps its focus and labels stable on re
     await act(async () => { modal.dispatchEvent(new Event('cancel', { cancelable: true })); });
     expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
   } finally { proto.showModal = before; proto.close = close; await view.cleanup(); }
+});
+
+it('uses a scoped member opt-in and reports a shared area before start without blocking or launching the agent', async () => {
+  vi.useFakeTimers();
+  const view = setup(false, true, false, 'developer', { canProposePlan: true });
+  const memberId = uuid('000000000097'), other = uuid('000000000012');
+  const now = Date.now();
+  const active = { id: uuid('000000000038'), cardId: other, cardRevision: 0, mine: false, requestedAt: now,
+    startsAt: now, expiresAt: now + 3_600_000, state: 'coordinating', reason: 'change' };
+  const requested = { ...active, mine: true, cardId, id: uuid('000000000039'), startsAt: null, expiresAt: now + 86_400_000,
+    state: 'requested', reason: 'add' };
+  const current = (both: boolean) => ({ workspaceId, projectId, memberId, observedAt: now, canRequest: true, canManage: false,
+    lists: ['dependencies', 'schema', 'navigation'].map(area => ({ area, muted: false, revision: area === 'schema' ? both ? 3 : 2 : 0,
+      requests: area === 'schema' ? both ? [active, requested] : [active] : [] })) });
+  const report = (both: boolean) => ({ workspaceId, projectId, canManage: false, canAnalyze: false, truncated: false, groups: [],
+    proposals: [], workAreas: current(both) });
+  const read = vi.fn().mockResolvedValue(report(false));
+  const update = vi.fn().mockResolvedValue(current(true));
+  Object.assign(window.studio, { teamManagerCoordination: read, changeTeamWorkArea: update });
+  view.teamBoard.mockResolvedValue({ ...board, cards: [board.cards[0], { ...board.cards[0], title: 'Catalog', id: other }] });
+  const click = (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+  const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />));
+    await advance();
+    expect(read).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId, includeWorkAreas: true });
+    await click('.task-card');
+    await click('.team-work-areas summary');
+    const form = view.host.querySelector('.team-work-areas')!;
+    expect(form.textContent).not.toContain('Zuständigkeit festlegen');
+    expect(form.textContent).toContain('Catalog');
+    expect(view.host.querySelector('.team-area-notice')).toBeNull();
+    const [area, reason] = form.querySelectorAll('select');
+    await act(async () => {
+      area!.value = 'schema'; area!.dispatchEvent(new Event('change', { bubbles: true }));
+      reason!.value = 'add'; reason!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click('.team-work-areas .secondary-button');
+    expect(form.textContent).toContain('Das Team sieht');
+    expect(update).not.toHaveBeenCalled();
+    read.mockResolvedValue(report(true));
+    await click('.team-work-areas .primary-button');
+    await advance();
+    expect(update).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: memberId, cardId,
+      cardRevision: 0, area: 'schema', reason: 'add', expectedRevision: 2, action: 'request', confirmed: true });
+    expect(view.host.querySelector('.team-area-notice')?.textContent).toContain('Datenschema');
+    expect(view.host.querySelector('.team-area-notice')?.textContent).toContain('sperrt weder Dateien noch Starts');
+    expect(view.host.querySelector('.manager-signal-summary')?.textContent).toContain('Datenschema');
+    expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions button')?.disabled).toBe(false);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); vi.useRealTimers(); }
 });

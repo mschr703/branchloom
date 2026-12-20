@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Workflow, Session } from '../shared/types';
 import type { WorkflowRoundEnd, WorkflowRoundLimits, WorkflowRoundPreview, WorkflowRoundRequest } from '../shared/workflow-round';
 import { assertNoWorkflowRound, closeWorkflowRound, openWorkflowRound } from './workflow-round-ledger';
+import { planInputBlocker } from './workflow-manual-review';
 import { checkRoundInputs, checkRoundProject, digest, openRoundQuestion, reviewRound, roundLimits, taskScope } from './workflow-round-review';
 import { profileReader } from './workflow-plan';
 import { projectPauseRequested } from './project-pause';
@@ -201,7 +202,7 @@ export class WorkflowRounds {
     round.attempts++;
     return {
       beforeRoundSpawn: () => {
-        if (!unchanged()) {
+        if (!unchanged() || planInputBlocker(this.store, flow)) {
           this.end(round, 'changed');
           throw new Error(change);
         }

@@ -343,7 +343,8 @@ export class DeviceManagerService {
     const digest = hash([membership, settings.revision, agent, question, cards, targets, truncated, bindings, specialists, skills.revision,
       focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, group.runs]]);
     return { agent, connection, digest, targets, mask, specialists, deputy, preview: { ...settings, cards, question, truncated, bytes,
-      ...(focus ? { focus: { cardId: focus.cardId, revision: focus.revision } } : {}) } };
+      ...(focus ? { focus: { cardId: focus.cardId, revision: focus.revision },
+        focusSources: targets.map(({ id, revision }) => ({ cardId: id, revision })) } : {}) } };
   }
 
   async preview(input: DeviceManagerRequest): Promise<DeviceManagerPreview> {

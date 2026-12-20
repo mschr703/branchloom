@@ -307,6 +307,8 @@ it('narrows a topic to the current card and its recorded dependencies, with no a
   ] };
   const scoped = await service.preview(input);
   expect(scoped.cards.map(card => card.title)).toEqual(['Shop', 'Anmeldung']);
+  expect(scoped.focusSources).toEqual([focus, { cardId: first!.id, revision: first!.revision }]);
+  unrelated.revision++;
   expect(scoped.cards[0]!.activity).toContain('Vorgänger nicht bereit');
   const response = await service.start({ ...input, confirmed: true, approval: scoped.approval, specialistDecision: scoped.specialistDecision });
   expect(f.run.mock.calls[0]![0].focused).toBe(true);

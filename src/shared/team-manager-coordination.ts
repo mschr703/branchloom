@@ -55,6 +55,7 @@ export interface TeamManagerGroupStatus {
   detail: string;
 }
 export interface TeamManagerCoordinationOverview extends TeamManagerScope {
+  workAreas?: import('./team-work-areas').TeamWorkAreas;
   canManage: boolean;
   canAnalyze: boolean;
   truncated: boolean;

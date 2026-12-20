@@ -1,3 +1,4 @@
+import { basisSessionBlocker } from './worktree-basis-receipts';
 import { holdSessionUntilExit, releaseExitedSession } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
 import type { Card } from '../shared/types';
@@ -75,6 +76,8 @@ export function directSessionReviewGate(store: StudioStore, sessionId: string): 
   const card = store.card(session.cardId);
   const blocked = (reason: string): DirectSessionReviewGate => ({ eligible: false, reason, sourceColumnId: card.columnId, cardUpdatedAt: card.updatedAt });
   if (card.archivedAt) return blocked('Archivierte Karte zuerst wiederherstellen.');
+  const basis = basisSessionBlocker(store, sessionId);
+  if (basis) return blocked(basis);
   const origin = store.db.prepare('SELECT origin FROM session_usage_origins WHERE session_id = ?').get(sessionId) as { origin: string } | undefined;
   const launch = store.db.prepare('SELECT mode FROM session_run_evidence WHERE session_id = ?').get(sessionId) as { mode: string } | undefined;
   if (origin?.origin !== 'direct' || !['interactive', 'resume', 'one-shot'].includes(launch?.mode ?? '')) return blocked('Nur direkte Kartenläufe können hier manuell zur Prüfung vorgemerkt werden.');

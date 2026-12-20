@@ -1,4 +1,6 @@
+import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
 import type { Session, Workflow } from '../shared/types';
+import { planInputBlocker, recordManualPlanResult } from './workflow-manual-review';
 import { assertWorkflowPlanProfile } from './workflow-plan';
 import { WorkflowRounds } from './workflow-round';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
@@ -85,6 +87,8 @@ export class WorkflowEngine {
   }
 
   private checkPlanStep(workflow: Workflow): void {
+    const basis = basisWorkflowBlocker(this.store, workflow.id);
+    if (basis) throw Error(basis);
     this.store.assertLocalWorkflowCards(workflow.cardIds);
     if (!workflow.plan) return;
     if (busyCards(this.store.db, new Set(workflow.cardIds)))
@@ -118,7 +122,11 @@ export class WorkflowEngine {
       const overlapping = this.store.snapshot(old.projectId).workflows.find((other) =>
         other.id !== old.id && other.state === 'running' && other.cardIds.some((cardId) => old.cardIds.includes(cardId)));
       if (overlapping) throw new Error(`Card is already running in workflow ${overlapping.name}`);
-      if (old.state !== 'running') this.checkPlanStep(old);
+      if (old.state !== 'running') {
+        this.checkPlanStep(old);
+        const blocker = planInputBlocker(this.store, old);
+        if (blocker) throw Error(blocker);
+      }
       if (old.currentStep >= old.steps.length) return this.store.setWorkflowState(input.id, 'done');
       const progress = this.store.workflowProgress(old.id, old.currentStep);
       const step = old.steps[old.currentStep];
@@ -129,7 +137,7 @@ export class WorkflowEngine {
       } else if (old.state === 'paused' && step?.requireApproval && !this.store.isStepApproved(old.id, old.currentStep)) {
         this.store.approveStep(old.id, old.currentStep);
       } else if (old.state === 'paused' && progress.some((row) => row.state === 'manual_wait')) {
-        this.store.confirmManualWait(old.id, old.currentStep);
+        if (this.store.confirmManualWait(old.id, old.currentStep)) recordManualPlanResult(this.store, old);
         this.store.clearWorkflowStartError(old.id);
       } else if (old.state === 'paused') {
         // A manual Resume is the only path that re-runs a failed or interrupted
@@ -165,7 +173,8 @@ export class WorkflowEngine {
       const evidence = agent.kind === 'codex' ? finalMessage ?? '' : session.output;
       let completed = session.state === 'exited' && session.exitCode === 0 && hasCompletionMarker(evidence)
         && !wasTaskRevisedDuringSession(this.store, session.id);
-      const coordination = completed && teamCoordinationBlocker(this.store, linked.cardId, session.id);
+      const coordination = completed && (basisSessionBlocker(this.store, session.id)
+        ?? teamCoordinationBlocker(this.store, linked.cardId, session.id));
       if (coordination) {
         completed = false;
         this.store.saveWorkflowStartError(current.id, new Error(coordination));

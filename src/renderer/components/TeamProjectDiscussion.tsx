@@ -231,7 +231,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       setMessages(next); setManagerReplies(replies); setMutedTopics(mutes); setLoading(false); setReadError('');
       setPlanningSource((current) => current && (current.managerReplyId
         ? replies.some((reply) => reply.id === current.managerReplyId && reply.sourceMessageId === current.messageId)
-        : next.some((message) => message.id === current.messageId)) ? current : null);
+        : next.some(message => message.id === current.messageId && message.authorId === current.authorId &&
+          message.topicCardId === current.topicCardId && message.body === current.body)) ? current : null);
       setManagerSelected((current) => current && next.some((message) => message.id === current.id) ? current : null);
       if (managerAttempt.current?.topicCardId === topicCardId &&
         replies.some((reply) => reply.mutationId === managerAttempt.current?.mutationId)) {
@@ -541,12 +542,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           {canPropose ?
             <button type="button" className="team-manager-ask-link" onClick={() => setPlanningSource({
               messageId: entry.message.id, managerReplyId: null, topicCardId: entry.message.topicCardId,
-              author: entry.message.authorName, body: entry.message.body })}>{t.plan}</button> : null}</div>}
+              author: entry.message.authorName, authorId: entry.message.authorId, body: entry.message.body })}>{t.plan}</button> : null}</div>}
           </div></li>}</Fragment>; })}</ol> : null}
     {readingEarlier && entries.length > 0 && !readError && !loading && <div className="team-chat-jump">
       <button type="button" onClick={jumpToLatest}><ArrowDown size={14} aria-hidden />{t.latest}</button>
     </div>}
-    {planningSource && !readError ? <TeamChatPlanningDraft key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
+    {planningSource && canPropose && !readError ? <TeamChatPlanningDraft key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
       workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId} source={planningSource} onClose={() => setPlanningSource(null)} /> : null}
     {mayAskManager && managerSelected && !readError ? <div className="team-manager-ask" aria-label={t.askMessage}>
       <div><strong>{manager?.agentName} {t.ask}</strong><span>{t.source} {managerSelected.authorName} · {new Date(managerSelected.createdAt).toLocaleString(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' })}</span></div>

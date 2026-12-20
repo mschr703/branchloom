@@ -5,11 +5,12 @@ import { TEAM_RUN_WAITING } from '../shared/team-run-gate';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import type { LanguagePreference } from './language';
 import { jointDiscrepancy } from './manager-joint-checks';
+import { areaConflict } from './team-work-areas';
 
 type Card = CollaborativeTeamBoard['cards'][number];
 export type ManagerSignal = {
   id: string;
-  kind: 'uncertain' | 'question' | 'failed' | 'joint' | 'changed' | 'blocked' | 'duplicate' | 'related' | 'handoff' | 'check';
+  kind: 'uncertain' | 'question' | 'failed' | 'joint' | 'area' | 'changed' | 'blocked' | 'duplicate' | 'related' | 'handoff' | 'check';
   title: string;
   reason: string;
   next: string;
@@ -20,7 +21,7 @@ export type ManagerSignal = {
   results?: 'review' | 'report';
 };
 const priority: Record<ManagerSignal['kind'], number> = {
-  uncertain: 0, question: 1, failed: 2, joint: 2, changed: 3, blocked: 4, duplicate: 5, related: 6, handoff: 7, check: 8,
+  uncertain: 0, question: 1, failed: 2, joint: 2, changed: 3, blocked: 4, area: 4, duplicate: 5, related: 6, handoff: 7, check: 8,
 };
 const normal = (text: string) => text.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 const occupied = (c: Card) => Boolean(c.runningSince || c.memberRun);
@@ -114,6 +115,11 @@ export function managerSignals(board: CollaborativeTeamBoard, overview: TeamMana
     if (!aligned) continue;
     const signal = problem(group, linked, language);
     if (signal) add(signal);
+  }
+  // An explicit change request may span different agreements. Preserve their independent evidence.
+  if (overview?.workAreas) for (const list of overview.workAreas.lists) {
+    const issue = areaConflict(list, board, language, overview.canManage && overview.workAreas.canManage);
+    if (issue) signals.push({ ...issue, id: 'area/' + list.area, kind: 'area' });
   }
   for (const matches of byTitle.values()) {
     if (matches.length < 2 || matches.some(c => covered.has(c.id) || c.coordination)) continue;

@@ -5,6 +5,14 @@ function row(de: string, en: string, fr: string, zh: string, ru: string) {
 }
 
 const labels = {
+  unlink: row('Verbindung lösen', 'Remove link', 'Supprimer le lien', '移除关联', 'Удалить связь'),
+  unlinkHint: row('Die zweite Karte wartet dann nicht mehr auf die erste. Beide Karten bleiben erhalten.',
+    'The second card will no longer wait for the first. Both cards stay on the board.',
+    'La seconde carte n’attendra plus la première. Les deux cartes seront conservées.',
+    '第二张卡片将不再等待第一张，两张卡片都会保留。', 'Вторая карточка перестанет ждать первую. Обе останутся на доске.'),
+  notRemoved: row('Die Änderung ist nicht bestätigt. Prüfe den aktuellen Stand.',
+    'Removal is unconfirmed. Check the current order.', 'Suppression non confirmée. Vérifiez l’ordre actuel.',
+    '未确认移除。请检查当前顺序。', 'Удаление не подтверждено. Проверьте текущий порядок.'),
   connect: row('Vorhandene Karten verbinden', 'Connect existing cards', 'Relier des cartes existantes', '关联已有卡片', 'Связать существующие карточки'),
   first: row('Zuerst', 'First', 'En premier', '首先', 'Сначала'),
   next: row('Danach', 'Then', 'Ensuite', '然后', 'Затем'),

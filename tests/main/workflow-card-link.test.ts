@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { cardRunGate, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
-import { linkWorkflowCards } from '../../src/main/workflow-card-link';
+import { directWorkflowLinks, linkWorkflowCards } from '../../src/main/workflow-card-link';
 import type { Card } from '../../src/shared/types';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../../src/shared/team-run-order';
 
@@ -67,4 +67,34 @@ it.each(['first', 'next'] as const)('leaves both cards unchanged if a run starts
   f.db.createSession({ cardId: f[side].id, agentId: agent.id });
   expect(() => linkWorkflowCards(f.db, f.request)).toThrow(TEAM_ORDER_LOCKED);
   expect(cardRunGate(f.db, f.next.id).dependencies).toEqual([]);
+});
+
+it('keeps an explicit order visible on return, invalidates a stale confirmation and never removes a different link', () => {
+  const { db, projectId, first, next, other, request } = setup();
+  linkWorkflowCards(db, request);
+  const links = directWorkflowLinks(db, projectId);
+  expect(links).toEqual([{ firstId: first.id, nextId: next.id, revision: expect.any(Number) }]);
+  expect(directWorkflowLinks(db, 'other')).toEqual([]);
+  const remove = { ...request, next: version(db.card(next.id)), remove: { revision: links[0]!.revision } };
+  setCardRunDependencies(db, { cardId: next.id, prerequisiteCardIds: [first.id, other.id] });
+  expect(() => linkWorkflowCards(db, remove)).toThrow(TEAM_ORDER_CHANGED);
+  expect(directWorkflowLinks(db, projectId)).toHaveLength(2);
+  const fresh = directWorkflowLinks(db, projectId).find(row => row.firstId === first.id)!;
+  const result = linkWorkflowCards(db, { ...remove, next: version(db.card(next.id)), remove: { revision: fresh.revision } });
+  expect(result.dependencies).toMatchObject([{ prerequisiteCardId: other.id }]);
+  expect(directWorkflowLinks(db, projectId)).toEqual([{ firstId: other.id, nextId: next.id, revision: fresh.revision + 1 }]);
+  expect(db.snapshot(projectId).cards).toHaveLength(3);
+  expect(db.snapshot(projectId).sessions).toHaveLength(0);
+});
+
+it('does not present an inherited predecessor as removable, even with a redundant legacy manual edge', () => {
+  const { db, projectId, first, next, request } = setup();
+  linkWorkflowCards(db, request);
+  const [{ revision }] = directWorkflowLinks(db, projectId);
+  db.db.prepare(`INSERT INTO card_splits (id, parent_card_id, child_card_id, depends_on_card_id, position, created_at)
+    VALUES ('split', ?, ?, ?, 1, ?)`).run(first.id, next.id, first.id, new Date().toISOString());
+  expect(directWorkflowLinks(db, projectId)).toEqual([]);
+  expect(() => linkWorkflowCards(db, { ...request, next: version(db.card(next.id)), remove: { revision } }))
+    .toThrow(TEAM_ORDER_CHANGED);
+  expect(cardRunGate(db, next.id).dependencies).toMatchObject([{ prerequisiteCardId: first.id, source: 'split' }]);
 });

@@ -1,3 +1,4 @@
+import { basisWorkflowBlocker } from './worktree-basis-receipts';
 import type { ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
 import type { IntegrationTestEvidence } from '../shared/integration-evidence';
 import { StudioStore } from './store';
@@ -403,7 +404,8 @@ export class ProjectQueueEngine {
           const last = this.store.db.prepare(`SELECT card_id, session_id FROM workflow_progress WHERE workflow_id = ?
             AND state = 'complete' AND session_id IS NOT NULL ORDER BY step_index DESC LIMIT 1`).get(active.id) as
               { card_id: string; session_id: string } | undefined;
-          const reason = last && teamCoordinationBlocker(this.store, last.card_id, last.session_id);
+          const reason = basisWorkflowBlocker(this.store, active.id) ??
+            (last && teamCoordinationBlocker(this.store, last.card_id, last.session_id));
           if (reason) { this.pause(projectId, reason, active.id); return; }
           if (queue.autoTest) {
             const approved = this.store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')

@@ -11,6 +11,7 @@ import { resolveTeamAgentBase } from './team-agent-base';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { coordinationForCard } from './team-coordination';
 import { teamMemberHasProjectCapability } from './team-workspace';
+import { workflowPrerequisites } from './team-workflow-progress';
 
 export { TEAM_RUN_BLOCKED };
 
@@ -167,15 +168,13 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
         status: 'blocked', detail: TEAM_RUN_WAITING.plan, runId: null });
       gate.canStart = false;
     }
-    const required = store.db.prepare(`SELECT b.card_id AS child, edge.value AS parent
-      FROM team_workflow_bindings b, json_each(b.after_json) edge
-      WHERE b.card_id IN (SELECT value FROM json_each(?))`)
-      .all(JSON.stringify([...gates.keys()])) as { child: string; parent: string }[];
+    const required = workflowPrerequisites(store.db, [...gates.keys()]);
     const edges = runDependencyRows(store, [...gates.keys()]);
-    const protectedPairs = new Set(required.map(({ child, parent }) => child + '/' + parent));
-    for (const { child, parent } of required) {
-      if (edges.some(item => item.child_card_id === child && item.prerequisite_id === parent)) continue;
+    const protectedPairs = new Map(required.map(edge => [edge.child + '/' + edge.parent, edge]));
+    for (const { child, parent, confirmation } of required) {
+      if (confirmation && edges.some(item => item.child_card_id === child && item.prerequisite_id === parent)) continue;
       const gate = gates.get(child)!;
+      if (gate.dependencies.some(value => value.prerequisiteCardId === parent)) continue;
       gate.canStart = false;
       gate.dependencies.push({ prerequisiteCardId: parent, source: 'plan', status: 'blocked', detail: TEAM_RUN_WAITING.plan, runId: null });
     }
@@ -188,6 +187,8 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       if (gate.dependencies.some(value => value.prerequisiteCardId === id)) continue;
       if (!producers.has(id)) producers.set(id, producerEvidence(store, projectId, id, base, receipts.get(id), stale));
       let evidence = producers.get(id);
+      if (protectedPairs.get(child + '/' + id)?.manual && source === 'manual' && evidence?.detail === TEAM_RUN_WAITING.missing)
+        evidence = { status: 'workflow', detail: TEAM_RUN_READY.workflow, runId: null };
       if (!evidence) {
         // QA clearance belongs to a specific child. Never share one child's approval with its siblings.
         const { status } = cardRunDependencies(store, child, [edge]).items[0]!;

@@ -118,6 +118,33 @@ it('offers a direct joint review only with matching result receipts and never up
   expect(read()).toEqual([]);
 });
 
+it('uses at most one current review and never leaks its title into the saved suppression key', () => {
+  const { ago, board, evidence, read } = setup();
+  const review = { workspaceId: 'space', projectId: 'game', memberId: 'owner', eventId: 'meeting',
+    eventTitle: 'Sensitive agenda title', eventRevision: 3, startsAt: ago(3600), endsAt: ago(300),
+    observedAt: ago(2), cardId: 'Shop', cardRevision: 1, cardTitle: 'Shop' };
+  const older = { ...review, eventId: 'other', cardId: 'HUD', cardTitle: 'HUD', endsAt: ago(700) };
+  evidence.calendar = { memberId: 'owner', reviews: [older, review] };
+  expect(read().map(item => item.card.id)).toEqual(['Shop']);
+  expect(read()[0]?.key).not.toContain(review.eventTitle);
+  expect(read([], 'HUD').map(item => item.card.id)).toEqual(['HUD']);
+  expect(read([], 'Map')).toEqual([]);
+  evidence.initiative = 'quiet';
+  expect(read()).toEqual([]);
+  evidence.initiative = 'balanced';
+  evidence.calendar.memberId = 'other';
+  expect(read()).toEqual([]);
+  evidence.calendar.memberId = 'owner';
+  evidence.muted = ['HUD'];
+  board.cards[2]!.revision++;
+  expect(read()).toEqual([]);
+  board.cards[2]!.revision--;
+  review.observedAt = ago(50);
+  expect(read()).toEqual([]);
+  review.observedAt = ago(2);
+  expect(read().map(item => item.card.id)).toEqual(['Shop']);
+});
+
 it('provides every prompt, checkpoint and consent explanation in all five interface languages', () => {
   for (const language of ['de', 'en', 'fr', 'zh-CN', 'ru'] as const) {
     const copy = momentCopy(language);

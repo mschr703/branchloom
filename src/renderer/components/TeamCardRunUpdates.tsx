@@ -35,6 +35,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, c
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [loadedRunId, setLoadedRunId] = useState<string | null>(null);
+  const [historyRead, setHistoryRead] = useState(0);
   const scopeRef = useRef(0);
   const readEpochRef = useRef(0);
   const pendingRef = useRef(false);
@@ -78,7 +79,11 @@ export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, c
       } finally { if (scope === scopeRef.current && token === requestToken) pendingRef.current = false; }
     };
     void load();
-    const timer = setInterval(() => { void load(); }, 5_000);
+    const timer = setInterval(() => {
+      // Older pages stop polling events, but a visible supplement still needs its separate authorization.
+      if (active && selectedRunId && !document.hidden) setHistoryRead(current => current + 1);
+      void load();
+    }, 5_000);
     const onVisibilityChange = () => {
       if (document.hidden) return;
       // Recheck access before showing a feed fetched while the view was away.
@@ -145,7 +150,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, c
     {error ? <p role="status">Laufmeldungen derzeit nicht erreichbar.</p> : null}
     {active && selectedRunId && !error && loadedRunId === selectedRunId && displayEvents.length > 0 &&
       <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={expectedMemberId}
-        cardId={cardId} historyRunId={selectedRunId} />}
+        cardId={cardId} historyRunId={selectedRunId} historyRead={historyRead} />}
     {selectedRunId && !error && loadedRunId === selectedRunId && !displayEvents.length ?
       <p>Für diesen Lauf liegen keine Ereignisse vor.</p> : null}
     {selectedRunId ? <ol aria-label="Quellereignisse dieses Laufs">{displayEvents.slice(-visibleCount).reverse().map((event) => <li

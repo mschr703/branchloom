@@ -12,12 +12,13 @@ type Props = {
   initialQuestion?: string;
   topicCardId?: string | null;
   deputy?: import('../../shared/team-manager-deputy').DeputyAssignment;
+  deputyRevision?: number;
   onPrepareReply?: (answer: string) => void;
   onOpenCard?: (id: string) => void;
 };
 
 /** A private question is never submitted through the team composer or copied from its draft. */
-export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, topicCardId, onPrepareReply, deputy }: Props) {
+export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, topicCardId, onPrepareReply, deputy, deputyRevision }: Props) {
   const t = teamManagerText[useUiLanguage()];
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [failed, setFailed] = useState(false);
@@ -37,10 +38,10 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
         ]);
         if (!live) return;
         const project = access.projects.find(item => item.id === projectId);
-        if (!project?.canManageTask || !project.canAcceptPlan || !project.canStartAgent ||
+        if (!project?.canManageTask || project.archived || !project.canAcceptPlan || !project.canStartAgent ||
           access.member.id !== memberId || access.member.workspaceId !== workspaceId ||
           access.member.role !== (deputy ? 'admin' : 'owner') || access.member.revokedAt !== null ||
-          (deputy && (deputy.deputyId !== memberId || !deputy.active || deputy.expiresAt <= Date.now()))) throw Error();
+          (deputy && (!deputyRevision || deputy.deputyId !== memberId || !deputy.active || deputy.expiresAt <= Date.now()))) throw Error();
         setBoard(next); setFailed(false);
       } catch {
         if (live) { setBoard(null); setFailed(true); }
@@ -51,7 +52,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
     const timer = setInterval(refresh, 8000);
     document.addEventListener('visibilitychange', refresh);
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [workspaceId, projectId, memberId, deputy?.id, deputy?.expiresAt, topicCardId]);
+  }, [workspaceId, projectId, memberId, deputy?.id, deputy?.expiresAt, deputyRevision, topicCardId]);
 
   return <section className="manager-in-chat" aria-label={t.privateChat}>
     <nav>
@@ -62,6 +63,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
     </nav>
     {initialQuestion && <p className="manager-source-line">{t.fromTeam}</p>}
     {board ? <DeviceTeamManager initialQuestion={initialQuestion} topicCardId={topicCardId} onPrepareReply={onPrepareReply} board={board} workspaceId={workspaceId} projectId={projectId}
+      profileAssignment={deputy && deputyRevision ? { id: deputy.id, revision: deputyRevision } : undefined}
       memberId={memberId} onOpenCard={onOpenCard} />
       : failed ? <p role="alert">{t.accessError}</p>
         : <p role="status">{t.checkingAccess}</p>}

@@ -40,6 +40,7 @@ import { checkedSnapshotReply, checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from 
 import { checkedCoordinationText, validCoordinationExpectations } from './team-coordination';
 import { checkedManagerOverview, checkedManagerProposals } from './team-manager-response';
 import { MANAGER_CHECKS_ACCEPT } from '../shared/team-manager-joint-checks';
+import { areaCommand, checkedWorkAreas, WORK_AREAS_HEADER, type AreaCommand } from '../shared/team-work-areas';
 import { validManagerCheck, validManagerProof } from '../shared/team-manager-check-validation';
 import { checkedDeputy, validDeputyCommand, type DeputyCommand } from '../shared/team-manager-deputy';
 import type { TeamManagerAnalysis, TeamManagerScope, TeamManagerProof } from '../shared/team-manager-coordination';
@@ -1674,22 +1675,37 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/member-runs/active`), input.projectId);
   }
 
-  private async projectRead(scope: { workspaceId: string; expectedMemberId?: string }, path: string,
+  private async projectRead(scope: { workspaceId: string; expectedMemberId?: string; includeWorkAreas?: true }, path: string,
     query?: Record<string, unknown>, timeout = 15_000, limit = MAX_RESPONSE) {
     const { workspaceId, expectedMemberId } = scope;
     if (expectedMemberId === undefined) return this.authenticated(workspaceId, path, query, limit, undefined, timeout);
     if (!UUID.test(expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
     const session = await this.checkoutSession(workspaceId);
     if (session.memberId !== expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
-    const data = await this.authenticated(workspaceId, path, query, limit, expectedMemberId, timeout, session);
+    const data = await this.authenticated(workspaceId, path, query, limit, expectedMemberId, timeout, session, scope.includeWorkAreas === true);
     await this.checkoutSession(workspaceId, session);
     return data;
   }
 
-  async teamManagerCoordination(input: TeamManagerScope & { expectedMemberId?: string }) {
+  async teamManagerCoordination(input: TeamManagerScope & { expectedMemberId?: string; includeWorkAreas?: true }) {
     if (![input.workspaceId, input.projectId].every((id) => UUID.test(id))) throw new Error(invalidCoordination);
     return checkedManagerOverview(await this.projectRead(input,
       `/v1/projects/${input.projectId}/manager/coordination`), input);
+  }
+
+  async changeTeamWorkArea(input: AreaCommand) {
+    const cmd = areaCommand(input);
+    const result = checkedWorkAreas(await this.projectRead(cmd, '/v1/projects/' + cmd.projectId + '/work-areas',
+      { ...cmd }, 15_000, 16_384), cmd);
+    const list = result.lists.find(item => item.area === cmd.area)!;
+    const row = list.requests.find(item => item.cardId === cmd.cardId);
+    if (list.revision <= cmd.expectedRevision || (cmd.action === 'request'
+      ? !row?.mine || row.state !== 'requested' || row.reason !== cmd.reason || row.cardRevision !== cmd.cardRevision
+      : cmd.action === 'coordinate' ? row?.id !== cmd.requestId || row.state !== 'coordinating' ||
+        row.cardRevision !== cmd.cardRevision || row.startsAt !== result.observedAt ||
+        row.expiresAt !== result.observedAt + cmd.hours * 3_600_000
+      : !!row || list.requests.some(item => item.id === cmd.requestId))) throw Error('Unconfirmed team area change.');
+    return result;
   }
 
   async analyzeTeamCoordination(input: TeamManagerAnalysis) {
@@ -2896,7 +2912,7 @@ export class TeamRemoteClient {
 
   private async authenticated(workspaceId: string, path: string, body?: Record<string, unknown>,
     maxResponse = MAX_RESPONSE, expectedMemberId?: string, timeoutMs = 15_000,
-    expectedSession?: { memberId: string; fingerprint: string }): Promise<unknown> {
+    expectedSession?: { memberId: string; fingerprint: string }, includeAreas = false): Promise<unknown> {
     const connection = await this.connections.get(workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     if (expectedSession && expectedSession.fingerprint !== sessionFingerprint(connection))
@@ -2909,6 +2925,7 @@ export class TeamRemoteClient {
         method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${connection.credential}`,
           ...(body && path.endsWith('/manager/coordination') ? { 'X-Branchloom-Manager-Order': '1' } : {}),
           ...(!body && path.endsWith('/manager/coordination') ? { Accept: MANAGER_CHECKS_ACCEPT } : {}),
+          ...(!body && path.endsWith('/manager/coordination') && includeAreas ? { 'Content-Type': WORK_AREAS_HEADER } : {}),
           ...(body && connection.coordinatorUrl.endsWith('/cloud') && /^\/v1\/projects\/[a-f0-9-]{36}\/invitations$/i.test(path)
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },

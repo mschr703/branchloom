@@ -1,4 +1,5 @@
 import type { TeamCalendarEvent } from '../shared/team-calendar';
+import { reviewFollowups, type ReviewFollowup } from './team-review-followup';
 import { clearTeamReminderState, dueTeamReminders, loadTeamReminderState,
   type DueTeamReminder, type TeamReminderAccount, type TeamReminderPreferences, type TeamReminderScope,
   } from './team-calendar-reminders';
@@ -7,6 +8,7 @@ const MAX_CONNECTIONS = 12;
 
 export interface TeamCalendarNotice extends DueTeamReminder {
   scope: TeamReminderScope;
+  review?: ReviewFollowup;
 }
 
 export interface TeamCalendarNoticePage {
@@ -35,8 +37,10 @@ export async function loadTeamCalendarNotices(projectId: string, preferences: Te
         expectedMemberId: connection.memberId });
       if (snapshot.projectId !== projectId) throw new Error('Calendar project changed.');
       const state = loadTeamReminderState(storage, scope, now);
-      return dueTeamReminders(snapshot.events.filter((event: TeamCalendarEvent) => event.projectId === projectId),
-        scope, preferences, state, now).map((reminder) => ({ ...reminder, scope }));
+      const due = dueTeamReminders(snapshot.events.filter((event: TeamCalendarEvent) => event.projectId === projectId),
+        scope, preferences, state, now);
+      const reviews = await reviewFollowups(due, scope, snapshot, now);
+      return due.map(reminder => ({ ...reminder, scope, review: reviews.get(reminder.key) }));
     } catch (reason) {
       if (/access was revoked|not permitted/i.test(reason instanceof Error ? reason.message : String(reason))) {
         clearTeamReminderState(storage, scope);

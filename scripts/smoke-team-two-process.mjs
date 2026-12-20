@@ -1112,10 +1112,16 @@ try {
     'member editing the card before revocation', 20_000);
   await owner.page.evaluate(`window.studio.revokeTeamMember({ projectId: ${JSON.stringify(project.id)},
     memberId: ${JSON.stringify(joined.memberId)} })`);
-  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-team-board-error')) &&
-    !document.querySelector('.remote-team-board .task-card') &&
-    !document.querySelector('.remote-team-card-detail')`),
-  'revoked member board and card cleared', 20_000);
+  // Either the board poll or the project directory can observe revocation
+  // first. The latter closes the shared project, unmounting its inline error.
+  const cleared = await waitFor(() => member.page.evaluate(`(() => {
+    if (document.querySelector('.remote-team-board .task-card, .remote-team-card-detail, .team-card-draft textarea')) return false;
+    if (document.querySelector('.remote-team-board-error[role=alert]')) return 'board';
+    return !document.querySelector('.remote-team-board') &&
+      document.querySelector('.package-notice[role=status] span')?.textContent === 'Dieses Projekt ist nicht mehr für dich freigegeben.'
+      ? 'directory' : false;
+  })()`), 'revoked member board and card cleared', 20_000);
+  console.log(cleared === 'directory' ? 'MEMBER_ACCESS_CLEARED_DIRECTORY' : 'MEMBER_ACCESS_CLEARED_BOARD');
   const revokedRead = await member.page.evaluate(`window.studio.teamBoard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
   }).then(() => null, (reason) => String(reason?.message ?? reason))`);

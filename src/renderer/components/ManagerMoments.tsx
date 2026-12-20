@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { ReviewFollowups } from './ReviewFollowups';
+import { reviewText } from './review-followup-language';
 import { X } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { DeviceManagerScope, DeviceManagerSettings, ManagerFocus } from '../../shared/device-manager';
@@ -32,6 +34,9 @@ export function ManagerMoments({ scope, settings, report, board, topicId, onAsk,
   const { workspaceId, projectId, memberId } = scope;
   const language = useUiLanguage();
   const { label, question } = momentCopy(language);
+  const review = reviewText(language);
+  const feed = useContext(ReviewFollowups);
+  const withCalendar = (data: MomentEvidence) => feed ? { ...data, calendar: { memberId, reviews: feed.reviews } } : data;
   const storeKey = JSON.stringify(['manager-moments', workspaceId, projectId, memberId, settings.deputy?.id,
     ...(settings.deputy ? [settings.assignmentRevision] : [])]);
   const [dismissed, setDismissed] = useState<string[]>(() => hiddenKeys(storeKey));
@@ -79,12 +84,13 @@ export function ManagerMoments({ scope, settings, report, board, topicId, onAsk,
   }, [scope, valid, active, report, settings.deputy?.id, settings.assignmentRevision]);
 
   function dismiss(item: ManagerMoment) {
+    if (item.review) { feed?.dismiss(item.review); return; }
     const ids = [...dismissed, item.key].slice(-60);
     setDismissed(ids);
     try { sessionStorage.setItem(storeKey, JSON.stringify(ids)); } catch { /* The current view still remembers the dismissal. */ }
   }
 
-  async function open(moment: ManagerMoment, destination: 'question' | 'results' | 'card') {
+  async function open(moment: ManagerMoment, destination: 'question' | 'results' | 'card' | 'calendar' | 'discussion') {
     if (checking) return;
     const token = generation.current;
     setChecking(true);
@@ -94,8 +100,13 @@ export function ManagerMoments({ scope, settings, report, board, topicId, onAsk,
       if (generation.current !== token || document.hidden) return;
       if (current.workspaceId !== workspaceId || current.projectId !== projectId) throw Error();
       setRead({ report, data });
-      if (!managerMoments(board, current, data, dismissed, topicId).some(item => item.key === moment.key)) {
-        if (moment.kind === 'joint') setRead(undefined);
+      if (!managerMoments(board, current, withCalendar(data), dismissed, topicId).some(item => item.key === moment.key)) {
+        if (moment.kind === 'joint' || moment.review) setRead(undefined);
+        return;
+      }
+      if (moment.kind === 'review') {
+        if (moment.review && (destination === 'calendar' || destination === 'discussion'))
+          await feed?.open(moment.review, destination, () => generation.current === token);
         return;
       }
       if (destination === 'card') onOpenCard?.(moment.card.id);
@@ -107,17 +118,18 @@ export function ManagerMoments({ scope, settings, report, board, topicId, onAsk,
   }
 
   if (!valid || !read || (read.report !== report && !joint)) return null;
-  const items = managerMoments(board, report, read.data, dismissed, topicId, new Date(), language);
+  const items = managerMoments(board, report, withCalendar(read.data), dismissed, topicId, new Date(), language);
   if (!items.length) return null;
   return <section className="manager-moments" aria-label={label('heading')}>
     <strong>{label('heading')}</strong>
     {(board.truncated || report.truncated) && <small>{label('partial')}</small>}
     {items.map(item => {
       const { card, kind } = item;
-      const source = kind === 'prerequisite' ? board.cards.find(c => c.id === item.source)?.title : item.source;
+      const source = kind === 'prerequisite' ? board.cards.find(c => c.id === item.source)?.title : item.review?.eventTitle ?? item.source;
+      const hide = item.review ? review('dismiss') : label('dismiss');
       return <div key={item.key}>
         <div>
-          <strong>{kind === 'joint' ? jointLabels(language).title : label(kind)} · </strong>{onOpenCard
+          <strong>{kind === 'joint' ? jointLabels(language).title : kind === 'review' ? review('ended') : label(kind)} · </strong>{onOpenCard && !item.review
             ? <button className="text-button manager-moment-source" type="button" disabled={checking}
               onClick={() => void open(item, 'card')}><bdi>{card.title}</bdi></button>
             : <bdi>{card.title}</bdi>}
@@ -125,15 +137,19 @@ export function ManagerMoments({ scope, settings, report, board, topicId, onAsk,
           {item.at && <> · <time dateTime={item.at}>{new Date(item.at).toLocaleString(languageLocale(language),
             { dateStyle: 'short', timeStyle: 'short' })}</time></>}
           {item.assignee ? <> · {label('assigned')} <bdi>{item.assignee}</bdi></> : !card.assigneeMemberId && <> · {label('none')}</>}
-          <p>{kind === 'joint' ? item.explanation : question(kind)}</p>
+          <p>{kind === 'joint' ? item.explanation : kind === 'review' ? review('next') : question(kind)}</p>
         </div>
         <div className="device-manager-actions">
           {item.groupId && typeof window.studio.teamJointOverview === 'function' &&
             <button type="button" className="text-button" disabled={checking} onClick={() => void open(item, 'results')}>
               {kind === 'joint' ? jointLabels(language).open : label('results')}</button>}
-          {onAsk && kind !== 'joint' && <button type="button" className="text-button" disabled={checking} onClick={() => void open(item, 'question')}>{label('ask')}</button>}
-          <button type="button" className="icon-button" disabled={checking} title={label('dismiss')}
-            aria-label={label('dismiss') + ' · ' + card.title} onClick={() => dismiss(item)}><X size={15} aria-hidden /></button>
+          {item.review && <>
+            <button type="button" className="text-button" disabled={checking} onClick={() => void open(item, 'calendar')}>{review('calendar')}</button>
+            <button type="button" className="text-button" disabled={checking} onClick={() => void open(item, 'discussion')}>{review('discussion')}</button>
+          </>}
+          {onAsk && kind !== 'joint' && kind !== 'review' && <button type="button" className="text-button" disabled={checking} onClick={() => void open(item, 'question')}>{label('ask')}</button>}
+          <button type="button" className="icon-button" disabled={checking} title={hide}
+            aria-label={hide + ' · ' + card.title} onClick={() => dismiss(item)}><X size={15} aria-hidden /></button>
         </div>
       </div>;
     })}

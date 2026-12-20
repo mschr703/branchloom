@@ -33,6 +33,8 @@ export interface DeviceManagerRequest extends DeviceManagerScope {
 
 export interface DeviceManagerPreview extends DeviceManagerSettings {
   focus?: ManagerFocus;
+  /** Device-side binding for a focused preview. Never sent to a specialist or a model. */
+  focusSources?: ManagerFocus[];
   question: string;
   cards: DeviceManagerCard[];
   truncated: boolean;

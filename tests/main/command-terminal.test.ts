@@ -7,6 +7,8 @@ import type pty from 'node-pty';
 import { CommandTerminalRunner, commandShellPlan } from '../../src/main/command-terminal';
 import { StudioStore } from '../../src/main/store';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { recordGitCaptureSettled, recordProcessExited, sessionFinalization } from '../../src/main/session-finalization';
+import { activity } from '../../src/main/worktree-basis-guards';
 import { SessionRunner } from '../../src/main/cli';
 
 const roots: string[] = [];
@@ -40,6 +42,99 @@ function gitFixture() {
 }
 
 describe('project command terminal', () => {
+  it('protects the completed worktree step of a paused route until it is no longer needed', () => {
+    const { store, card, project } = gitFixture();
+    try {
+      ensureCardWorktree(store, card.id);
+      const record = store.cardWorktree(card.id)!;
+      const agent = store.agents()[0]!;
+      const [first, next] = store.snapshot(project.id).columns;
+      const flow = store.createWorkflow({ projectId: project.id, cardIds: [card.id], name: 'Proof',
+        steps: [{ id: 'check', columnId: first!.id, agentId: agent.id, useWorktree: true, requireApproval: false },
+          { id: 'accept', columnId: next!.id, agentId: null, requireApproval: false }] });
+      const run = store.createSession({ cardId: card.id, agentId: agent.id, worktreePath: record.path });
+      recordProcessExited(store, run.id, 0);
+      store.finishSession(run.id, 'exited', 0);
+      recordGitCaptureSettled(store, run.id, true);
+      expect(activity(store, record).blockedBy).toBeNull();
+      store.setWorkflowState(flow.id, 'running');
+      store.ensureWorkflowProgress(flow.id, 0, [card.id]);
+      store.beginWorkflowCard(flow.id, 0, card.id, run.id);
+      store.finishWorkflowCard(run.id, true);
+      store.advanceWorkflow(flow.id);
+      store.setWorkflowState(flow.id, 'paused');
+      expect(activity(store, record).blockedBy).toBe('busy');
+      store.setWorkflowState(flow.id, 'done');
+      expect(activity(store, record).blockedBy).toBeNull();
+    } finally { store.close(); }
+  });
+
+  it('distinguishes rejection before a PTY launch from an interrupted session after a restart', () => {
+    const { store, card, database } = gitFixture();
+    const agent = store.saveAgent({ name: 'Synthetic', kind: 'custom', command: process.execPath,
+      args: ['-e', 'throw Error("unexpected launch")'], model: null, enabled: true });
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    const beforeRoundSpawn = vi.fn(() => { throw new Error('Approval expired'); });
+    expect(() => runner.start({ cardId: card.id, agentId: agent.id, useWorktree: true, beforeRoundSpawn })).toThrow('Approval expired');
+    expect(beforeRoundSpawn).toHaveBeenCalledOnce();
+    const record = store.cardWorktree(card.id)!;
+    const failed = store.latestSession(card.id)!;
+    expect(failed).toMatchObject({ state: 'failed', exitCode: null });
+    expect(sessionFinalization(store, failed.id)?.processExitedAt ?? null).toBeNull();
+    expect(activity(store, record).blockedBy).toBeNull();
+    runner.dispose();
+    store.close();
+    const reopened = new StudioStore(database);
+    try {
+      expect(activity(reopened, record).blockedBy).toBeNull();
+      const interrupted = reopened.createSession({ cardId: card.id, agentId: agent.id, worktreePath: record.path });
+      reopened.interruptSessionOnShutdown(interrupted.id);
+      expect(activity(reopened, record).blockedBy).toBe('uncertain');
+    } finally { reopened.close(); }
+  });
+
+  it.skipIf(process.platform !== 'win32')('accepts a stopped shell only after the actual exit and keeps that distinction on disk', () => {
+    const { store, project, card, database } = gitFixture();
+    ensureCardWorktree(store, card.id);
+    const record = store.cardWorktree(card.id)!;
+    let exit!: (e: { exitCode: number }) => void;
+    const child = { onData: vi.fn(), onExit: vi.fn(fn => { exit = fn; }), kill: vi.fn() };
+    const runner = new CommandTerminalRunner(store, () => undefined, vi.fn(() => child) as unknown as typeof pty.spawn);
+    const row = runner.start({ projectId: project.id, shell: 'cmd' });
+    expect(activity(store, record).blockedBy).toBe('busy');
+    runner.stop(row.id);
+    expect(activity(store, record).blockedBy).toBe('uncertain');
+    exit({ exitCode: 143 });
+    expect(store.commandTerminal(row.id)).toMatchObject({ state: 'stopped', exitCode: 143 });
+    expect(activity(store, record).blockedBy).toBeNull();
+    runner.dispose();
+    store.close();
+    const reopened = new StudioStore(database);
+    try {
+      expect(activity(reopened, record).blockedBy).toBeNull();
+      const interrupted = reopened.createCommandTerminal({ projectId: project.id, shell: 'cmd' });
+      reopened.finishCommandTerminal(interrupted.id, 'stopped', null);
+      expect(activity(reopened, record).blockedBy).toBe('uncertain');
+    } finally { reopened.close(); }
+  });
+
+  it.skipIf(process.platform !== 'win32')('does not infer an idle terminal from an unknown launch exception', () => {
+    const { store, project, card } = gitFixture();
+    ensureCardWorktree(store, card.id);
+    const record = store.cardWorktree(card.id)!;
+    const fault = vi.fn().mockImplementationOnce(() => {
+      throw Object.assign(new Error('no executable'), { code: 'ENOENT', syscall: 'spawn cmd.exe' });
+    }).mockImplementationOnce(() => { throw new Error('uncertain'); });
+    const runner = new CommandTerminalRunner(store, () => undefined, fault as unknown as typeof pty.spawn);
+    const start = () => runner.start({ projectId: project.id, shell: 'cmd' });
+    try {
+      expect(start).toThrow('no executable');
+      expect(activity(store, record).blockedBy).toBeNull();
+      expect(start).toThrow('uncertain');
+      expect(activity(store, record).blockedBy).toBe('uncertain');
+    } finally { runner.dispose(); store.close(); }
+  });
+
   it('persists bounded output and marks interrupted terminals failed on restart', () => {
     const { database, store, project } = fixture();
     const terminal = store.createCommandTerminal({ projectId: project.id, shell: 'powershell' });

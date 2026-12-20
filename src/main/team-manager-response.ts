@@ -4,6 +4,7 @@ import type { TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGrou
   TeamManagerRunStatus, TeamManagerScope } from '../shared/team-manager-coordination';
 import { checkedCoordinationText } from './team-coordination';
 import { validManagerJointChecks } from '../shared/team-manager-joint-checks';
+import { checkedWorkAreas } from '../shared/team-work-areas';
 
 function invalid(): never { throw new Error('Ungültige Team-Manager-Antwort.'); }
 
@@ -97,8 +98,8 @@ function checkedState(group: TeamManagerGroupStatus) {
 }
 
 /** Copy only the bounded projection. No private proofs, result payloads or unrecognized server fields reach IPC. */
-export function checkedManagerOverview(value: unknown, scope: TeamManagerScope): TeamManagerCoordinationOverview {
-  const item = record(value, ['workspaceId', 'projectId', 'canManage', 'canAnalyze', 'truncated', 'proposals', 'groups']);
+export function checkedManagerOverview(value: unknown, scope: TeamManagerScope & { expectedMemberId?: string; includeWorkAreas?: true }): TeamManagerCoordinationOverview {
+  const item = record(value, ['workspaceId', 'projectId', 'canManage', 'canAnalyze', 'truncated', 'proposals', 'groups', 'workAreas']);
   const { workspaceId, projectId, canManage, canAnalyze, truncated } = item;
   if (!validManagerId(workspaceId) || !validManagerId(projectId) || workspaceId !== scope.workspaceId ||
     projectId !== scope.projectId || typeof canManage !== 'boolean' || typeof canAnalyze !== 'boolean' ||
@@ -142,5 +143,7 @@ export function checkedManagerOverview(value: unknown, scope: TeamManagerScope):
     }
     return result;
   });
-  return { workspaceId, projectId, canManage, canAnalyze, truncated, proposals, groups };
+  const workAreas = Object.hasOwn(item, 'workAreas') ? checkedWorkAreas(item.workAreas, scope) : undefined;
+  if (workAreas && (scope.includeWorkAreas !== true || (workAreas.canManage && !canManage))) invalid();
+  return { workspaceId, projectId, canManage, canAnalyze, truncated, proposals, groups, ...(workAreas && { workAreas }) };
 }

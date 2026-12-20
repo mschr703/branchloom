@@ -1,3 +1,4 @@
+import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, statSync } from 'node:fs';
@@ -139,10 +140,10 @@ function createDivergentIntegration(store: StudioStore, cardId: string, retryMis
   const card = store.card(cardId);
   assertProjectCanStart(store, card.projectId);
   const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(cardId) as { content_revision: number };
-  if (sha([revision.content_revision, card]) !== queued.card_fingerprint)
+  if (sha([revision.content_revision, card, ...basisFingerprint(store, card.id)]) !== queued.card_fingerprint)
     throw new Error('Card changed since preparation. Prepare again.');
-  const lastRun = store.db.prepare('SELECT state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
-    .get(cardId) as { state: string; exit_code: number | null; worktree_path: string | null } | undefined;
+  const lastRun = store.db.prepare('SELECT id, state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
+    .get(cardId) as { id: string; state: string; exit_code: number | null; worktree_path: string | null } | undefined;
   const lastQa = store.db.prepare('SELECT status FROM card_qa_reports WHERE card_id = ? ORDER BY rowid DESC LIMIT 1')
     .get(cardId) as { status: string } | undefined;
   const earlier = store.db.prepare(`SELECT id FROM integration_items WHERE repository_key = ? AND target_branch = ?
@@ -155,7 +156,7 @@ function createDivergentIntegration(store: StudioStore, cardId: string, retryMis
     || review.targetBranch !== queued.target_branch || review.targetHead !== queued.target_head
     || review.sourceHead !== queued.source_head || worktreeRepositoryKey(review.targetPath) !== queued.repository_key)
     throw new Error('Only a clean, unchanged divergent source and target can start an integration worktree.');
-  if (lastRun?.state !== 'exited' || lastRun.exit_code !== 0 || lastRun.worktree_path !== review.path
+  if (lastRun?.state !== 'exited' || lastRun.exit_code !== 0 || basisSessionBlocker(store, lastRun.id) || lastRun.worktree_path !== review.path
     || (lastQa && lastQa.status !== 'passed'))
     throw new Error('The latest card run or browser QA changed. Prepare again.');
   const project = store.project(store.card(cardId).projectId);
@@ -226,7 +227,7 @@ function checkedConflictFreeMerge(store: StudioStore, cardId: string): { row: At
     .get(cardId) as { id: number; state: string; source_head: string; target_head: string; target_branch: string; repository_key: string } | undefined;
   if (!queued || queued.id !== row.item_id || queued.state !== 'blocked' || queued.source_head !== row.original_source_head
     || queued.target_head !== row.target_head || queued.target_branch !== row.target_branch
-    || queued.repository_key !== row.repository_key || sha([revision.content_revision, card]) !== row.card_fingerprint)
+    || queued.repository_key !== row.repository_key || sha([revision.content_revision, card, ...basisFingerprint(store, card.id)]) !== row.card_fingerprint)
     throw new Error('The queued card changed. Prepare a new integration review.');
   const earlier = store.db.prepare(`SELECT id FROM integration_items WHERE repository_key = ? AND target_branch = ?
     AND id < ? AND state IN ('queued','ready','blocked','integrating') LIMIT 1`)
@@ -237,11 +238,11 @@ function checkedConflictFreeMerge(store: StudioStore, cardId: string): { row: At
     || original.targetBranch !== row.target_branch || worktreeRepositoryKey(original.targetPath) !== row.repository_key
     || original.blockers.length !== 1 || !original.blockers[0]?.startsWith('Branches sind auseinander'))
     throw new Error('The original source or target changed. Do not commit this saved merge.');
-  const lastRun = store.db.prepare('SELECT state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
-    .get(cardId) as { state: string; exit_code: number | null; worktree_path: string | null } | undefined;
+  const lastRun = store.db.prepare('SELECT id, state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
+    .get(cardId) as { id: string; state: string; exit_code: number | null; worktree_path: string | null } | undefined;
   const lastQa = store.db.prepare('SELECT status FROM card_qa_reports WHERE card_id = ? ORDER BY rowid DESC LIMIT 1')
     .get(cardId) as { status: string } | undefined;
-  if (lastRun?.state !== 'exited' || lastRun.exit_code !== 0 || lastRun.worktree_path !== original.path
+  if (lastRun?.state !== 'exited' || lastRun.exit_code !== 0 || basisSessionBlocker(store, lastRun.id) || lastRun.worktree_path !== original.path
     || (lastQa && lastQa.status !== 'passed'))
     throw new Error('The latest card run or browser QA changed. Review the card again.');
   if (git(original.targetPath, ['rev-parse', 'HEAD']).output !== row.target_head
@@ -279,7 +280,7 @@ export function commitConflictFreeMerge(store: StudioStore, input: { cardId: str
   if (already?.state === 'ready' && already.resultHead && saved) {
     const card = store.card(input.cardId);
     const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(input.cardId) as { content_revision: number };
-    if (sha([revision.content_revision, card]) !== saved.card_fingerprint)
+    if (sha([revision.content_revision, card, ...basisFingerprint(store, card.id)]) !== saved.card_fingerprint)
       throw new Error('The card changed after the saved merge. Review the new card state before integration.');
     const parents = git(already.path, ['rev-list', '--parents', '-n', '1', already.resultHead]).output.split(' ');
     const tree = git(already.path, ['rev-parse', `${already.resultHead}^{tree}`]).output;

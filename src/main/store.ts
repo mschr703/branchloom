@@ -21,6 +21,7 @@ import { installSessionSearch, searchSessionTranscripts } from './session-search
 import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installSessionRecovery } from './session-recovery';
+import { installLaunchObservations } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
 import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
@@ -39,6 +40,7 @@ import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabi
 import { installSessionEvidence } from './session-evidence';
 import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
+import { installBasisReceipts } from './worktree-basis-receipts';
 import { parseProjectPackage, type ProjectPackage } from './project-package';
 import { installAgentHandoffs } from './agent-handoff';
 import { installAgentCardMetadata } from './agent-card-metadata';
@@ -84,6 +86,7 @@ import { installTeamReview } from './team-review';
 import { installTeamBoard } from './team-board';
 import { guardSharedArchive } from './team-card-archive';
 import { installTeamArchiveRequests } from './team-archive-requests';
+import { installTeamWorkAreas } from './team-work-area-store';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
 import { installHostedAccounts } from './team-hosted-accounts';
 import { installBugReplay, installDesignInspection } from './browser-schema';
@@ -306,6 +309,7 @@ export class StudioStore {
     installTeamManagerSettings(this.db);
     installTeamManagerDeputies(this.db);
     installTeamArchiveRequests(this.db);
+    installTeamWorkAreas(this.db);
     installTeamWhiteboard(this.db);
     installTeamProjectDiscussion(this.db);
     installTeamManagerReplies(this.db);
@@ -328,9 +332,11 @@ export class StudioStore {
     installProjectChatHistory(this.db);
     installSessionRecovery(this.db);
     installSessionFinalization(this.db);
+    installLaunchObservations(this.db);
     installDirectAutoReview(this.db);
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);
+    installBasisReceipts(this.db);
     installCodexObservedEvents(this.db);
     installQueueAgentReview(this.db);
     installAgentHandoffs(this.db);

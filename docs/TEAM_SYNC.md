@@ -8,13 +8,25 @@ For a single request you can select a design or review consultation, or let the 
 
 Where the device manager supports delegation, the owner can offer a qualified project admin a limited period of cover. The admin accepts on their own device and chooses a local profile. No owner credentials are shared. Revocation, expiry and changes to account or project rights end access. The team conversation identifies who is providing cover.
 
+After restoring a backup, the owner must offer cover again. The admin accepts the new offer on their own device.
+
 The [workflow editor](WORKFLOW_PLANNING.md) shares its graph and example plans between local and team projects. Applying a team plan connects real cards and checks their revisions. Moving to a step never starts a member's CLI.
+
+## Coordinate changes across cards
+
+On a shared board card, open **Coordinate changes**. Choose project dependencies, data schema or project navigation, select the planned change, then **Request a change** and **Confirm**. Members with planning proposal rights can withdraw their own requests. Requests expire after 24 hours. Older coordinators omit these controls.
+
+If two cards request the same area, the manager points to the cards. An owner or project admin with task and plan approval rights can select **Assign coordination** on one request and confirm 1, 4 or 24 hours. Use the card discussion to divide the work. Set a start order separately if needed. The agreement leaves files and agent starts unlocked and shares no local paths or Git data.
+
+Choose **Release** when the work is done. Ended or expired assignments remain visible for cleanup. A new assignment needs a fresh confirmation.
 
 ## Decisions in a private manager conversation
 
 In a project with an eligible device manager, **Jetzt klären** shows up to three current issues with links to their source cards. A muted topic stays out of these suggestions. Opening a question prepares a preview. The model runs after confirmation. The time shown for a checkpoint comes from a device report. A missing report does not imply progress.
 
 To add a prerequisite, ask the manager which task should come before the target. Check the proposed title, column and direction. If more than one target is possible, pick the card by column and ID. Confirming creates the task and its blocking relationship together on a compatible coordinator. A changed target requires a new review. A request to change a task already in progress can become a planning proposal. Its author still needs a decision. A planning proposal is not evidence that a running agent has received or carried out the change.
+
+If the member opted in before starting the run, the owner or accepted deputy with a configured device manager can choose **Write a run request** on the shared card or in its private manager conversation. Type the addition, choose **Review change**, check the member and run, then confirm **Send request to member**. This path makes no manager model call and starts with an empty field. The member and project managers can read the request. The member decides whether to release it to the active agent. Check the run details for a recorded fetch or reply and review the result separately.
 
 ### Specialist questions
 

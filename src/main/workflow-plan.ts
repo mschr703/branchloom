@@ -9,6 +9,9 @@ import { agentCardMetadataEnabled } from './agent-card-metadata';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import { busyCards } from './team-coordination';
 import { validateCardRunDependencyAddition } from './parallel-runs';
+import { projectPauseRequested } from './project-pause';
+import { openWorkflowRound } from './workflow-round-ledger';
+import { directWorkflowLinks } from './workflow-card-link';
 import { workflowPlanAgentReady, workflowPlanLevels, validateWorkflowPlan, type ApplyWorkflowPlan, type SavedWorkflowPlan, type SaveWorkflowPlan,
   type WorkflowPlan, type WorkflowPlanMember, type WorkflowPlanRef, type WorkflowPlanStep,
   type WorkflowProfileRequest, type WorkflowProfileReview } from '../shared/workflow-plan';
@@ -27,6 +30,21 @@ export function installWorkflowPlans(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS workflow_plan_run ON workflow_plan_members(run_id);
     CREATE INDEX IF NOT EXISTS workflow_plan_card ON workflow_plan_members(card_id);
+    CREATE TABLE IF NOT EXISTS workflow_plan_manual_results (
+      workflow_id TEXT PRIMARY KEY REFERENCES workflow_plan_members(workflow_id) ON DELETE CASCADE,
+      digest TEXT NOT NULL, confirmed_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workflow_plan_links (
+      child TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      parent TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      workflow_id TEXT REFERENCES workflow_plan_members(workflow_id) ON DELETE SET NULL,
+      generation INTEGER NOT NULL, PRIMARY KEY(child, parent)
+    );
+    CREATE INDEX IF NOT EXISTS workflow_plan_link_owners ON workflow_plan_links(workflow_id);
+    CREATE VIEW IF NOT EXISTS workflow_active_links AS
+      SELECT l.child, l.parent FROM workflow_plan_links l
+      JOIN workflow_plan_members m ON m.workflow_id=l.workflow_id AND m.card_id=l.child
+      JOIN workflows w ON w.id=m.workflow_id AND w.state NOT IN ('done','cancelled');
     CREATE TRIGGER IF NOT EXISTS workflow_cancelled_final BEFORE UPDATE OF state ON workflows
       WHEN OLD.state = 'cancelled' AND NEW.state <> OLD.state
       BEGIN SELECT RAISE(ABORT, 'Cancelled workflow cannot be resumed'); END;
@@ -233,6 +251,24 @@ export function applyWorkflowPlan(store: StudioStore, input: ApplyWorkflowPlan):
           requireApproval: step.requireApproval, useWorktree: step.useWorktree === true })) });
       return [task.id, { card, workflow }] as const;
     }));
+    // Retain the original direct link and its QA history. The applied route owns this pair only
+    // while the child is unfinished. Never infer consent from matching card IDs.
+    const reuse = input.reuseLinks ?? [];
+    const conflict = 'Eine Verbindung hat sich geändert. Prüfe die Reihenfolge und bestätige sie erneut.';
+    if (!Array.isArray(reuse) || reuse.length > plan.tasks.length * 8 || (!!reuse.length && (input.confirmReuse !== true ||
+      projectPauseRequested(store, projectId) || openWorkflowRound(store.db, projectId) ||
+      store.projectQueue(projectId).state === 'running'))) throw Error(conflict);
+    const editable = reuse.length ? directWorkflowLinks(store, projectId, true) : [];
+    const borrowed = new Set<string>();
+    for (const link of reuse) {
+      if (!link || typeof link.stamp !== 'string' || !editable.some(edge =>
+        edge.firstId === link.firstId && edge.nextId === link.nextId && edge.revision === link.revision && edge.stamp === link.stamp)
+        || borrowed.has(link.stamp)) throw Error(conflict);
+      borrowed.add(link.stamp);
+    }
+    // Persist the generation even after a draft is discarded. A second window cannot replay its old review.
+    const hold = store.db.prepare(`INSERT INTO workflow_plan_links (workflow_id, child, parent, generation) VALUES (?,?,?,1)
+      ON CONFLICT(child,parent) DO UPDATE SET workflow_id=excluded.workflow_id, generation=generation+1`);
     const insert = store.db.prepare(`INSERT INTO workflow_plan_members
       (workflow_id, run_id, card_id, name, task, instructions_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?)`);
     const freeze = store.db.prepare('INSERT INTO workflow_plan_step_profiles(workflow_id, step_index, digest) VALUES (?, ?, ?)');
@@ -240,17 +276,25 @@ export function applyWorkflowPlan(store: StudioStore, input: ApplyWorkflowPlan):
     // Otherwise an existing board dependency can close a cycle through an unresolvable plan edge.
     for (const task of workflowPlanLevels(plan.tasks).flat()) {
       const { card, workflow } = members.get(task.id)!;
-      const after = task.after.map((id, stagedCount) => {
+      const existing: string[] = [];
+      let added = 0;
+      const after = task.after.map(id => {
         const previous = members.get(id)!;
-        validateCardRunDependencyAddition(store, card.id, previous.card.id, stagedCount);
+        const link = reuse.find(item => item.firstId === previous.card.id && item.nextId === card.id);
+        if (link) {
+          if (!borrowed.delete(link.stamp!)) throw Error(conflict);
+          existing.push(previous.card.id);
+        } else validateCardRunDependencyAddition(store, card.id, previous.card.id, added++);
         return previous.workflow.id;
       });
       insert.run(workflow.id, requestId, card.id, plan.name, task.title,
         JSON.stringify(task.steps.map(step => step.instruction)), JSON.stringify(after));
+      for (const id of existing) hold.run(workflow.id, card.id, id);
       profiles.get(task.id)!.forEach((digest, index) => {
         if (digest) freeze.run(workflow.id, index, digest);
       });
     }
+    if (borrowed.size) throw Error(conflict);
     return requestId;
   }).immediate();
 }

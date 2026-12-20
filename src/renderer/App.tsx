@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
+import { ReviewFollowupProvider } from './components/ReviewFollowups';
 import { Cloud, Download, MessageCircle, Moon, MoreHorizontal, Pause, Play, Plus, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
 import type { Project, ProjectOrganization, ProjectPackagePreview, ProjectSnapshot, Session } from '../shared/types';
 import type { IdeaReply } from '../shared/ideas';
@@ -394,7 +395,9 @@ export function App() {
 
   useEffect(() => {
     if (view !== 'workflows' || queueNavigationToken === 0) return;
-    document.getElementById('workflow-queue')?.scrollIntoView({ block: 'center' });
+    const queue = document.getElementById('workflow-queue');
+    if (queue instanceof HTMLDetailsElement) queue.open = true;
+    queue?.scrollIntoView({ block: 'start' });
     setQueueNavigationToken(0);
   }, [view, queueNavigationToken]);
 
@@ -832,6 +835,7 @@ export function App() {
   const pauseLabel = snapshot?.runPause.state === 'paused' ? ui('resumeProject') : snapshot?.runPause.state === 'requested' ? ui('pauseRequested') : ui('pauseProject');
   const welcoming = !loading && !selectedProject && !teamProjects.projects.length && view === 'board';
   return <UiLanguageContext.Provider value={language}>
+  <ReviewFollowupProvider>
   <AgentIdentityProvider agents={localSnapshot?.agents ?? []} sessions={localSnapshot?.sessions}>
   <AccountActions.Provider value={{ open: target => {
     setJoinRequested(false);
@@ -1034,6 +1038,7 @@ export function App() {
   </div>
   </AccountActions.Provider>
   </AgentIdentityProvider>
+  </ReviewFollowupProvider>
   </UiLanguageContext.Provider>;
 }
 

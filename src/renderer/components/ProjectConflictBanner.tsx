@@ -1,5 +1,6 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import type { ProjectConflictRadarResult } from '../../shared/conflict-radar';
+import { BasisNotice } from './WorktreeBasis';
 import './project-conflict-banner.css';
 
 interface Props {
@@ -11,9 +12,11 @@ interface Props {
 
 /** A warning across every view. The full per-card evidence stays in the drawer. */
 export function ProjectConflictBanner({ result, busy, onRefresh, onOpenCard }: Props) {
-  if (result.state === 'idle' || result.state === 'clear') return null;
+  const notice = result.basisChanges?.length
+    ? <BasisNotice changes={result.basisChanges} onOpenCard={onOpenCard} busy={busy} onRefresh={onRefresh} /> : null;
+  if (result.state === 'idle' || result.state === 'clear') return notice;
   const overlap = result.state === 'overlap';
-  return <section className={`project-conflict-banner ${overlap ? 'has-overlap' : 'incomplete'}`} aria-label="Projektweites Konflikt-Radar" role="status">
+  return <>{notice}<section className={`project-conflict-banner ${overlap ? 'has-overlap' : 'incomplete'}`} aria-label="Projektweites Konflikt-Radar" role="status">
     <div className="project-conflict-heading">
       <AlertTriangle size={18} aria-hidden="true" />
       <div><strong>{overlap ? `${result.pairCount} ${result.pairCount === 1 ? 'Überschneidung' : 'Überschneidungen'} in laufenden Worktrees` : 'Konfliktprüfung unvollständig'}</strong>
@@ -33,5 +36,5 @@ export function ProjectConflictBanner({ result, busy, onRefresh, onOpenCard }: P
       {result.issues.length > 3 ? <small>Und {result.issues.length - 3} weitere Prüfhindernisse.</small> : null}
     </div> : null}
     <small className="project-conflict-footnote">Nur beobachtete Git-Pfade; ignorierte Dateien, spätere Änderungen und Abhängigkeiten zwischen verschiedenen Dateien sind nicht erfasst.</small>
-  </section>;
+  </section></>;
 }

@@ -15,6 +15,9 @@ import { TeamManagerCoordination } from './TeamManagerCoordination';
 import { DeputyIdentity } from './TeamManagerDeputy';
 import { TeamSpecialistChoices, TeamSpecialistResults } from './TeamManagerSpecialists';
 import { ManagerPlanAction } from './ManagerPlanAction';
+import { deputyLabels } from './team-manager-deputy-language';
+import { DirectRunSupplement } from './DirectRunSupplement';
+import { TeamRunSupplement } from './TeamRunSupplement';
 import { ManagerMoments } from './ManagerMoments';
 import { momentCopy } from './manager-moment-language';
 import type { ManagerFocus } from '../../shared/device-manager';
@@ -37,12 +40,28 @@ function safeCode(reason: unknown) {
   return Object.values(codes).find(code => String(reason).includes(code)) ?? codes.unavailable;
 }
 
-// Observation times and presence are refreshed independently of card facts.
-function fingerprint(board: CollaborativeTeamBoard) {
-  return JSON.stringify([board.truncated, board.projectPauseState, board.columns.map(c => [c.id, c.name]),
-    board.recentMemberRuns?.map(r => [r.cardId, r.runId, r.state]),
-    board.cards.map(c => [c.id, c.revision, c.title, c.columnId, c.completedAt, c.coordination?.id,
-      c.coordination?.openQuestions, c.memberRun?.runId, c.memberRun?.state, c.memberRun?.stopRequestedAt,
+// Include newly linked peers as well as the sources confirmed by Main. A topic can
+// narrow the cards, never the identity, project state or authorization checks.
+function sourceIds(board: CollaborativeTeamBoard, topicId: string, report: TeamManagerCoordinationOverview | null) {
+  const topic = board.cards.find(c => c.id === topicId);
+  const group = report?.groups.find(g => g.cardIds.includes(topicId));
+  return new Set([topicId, ...(group?.cardIds ?? []),
+    ...(topic?.runGate?.dependencies.map(d => d.prerequisiteCardId) ?? []),
+    ...(topic?.coordination ? board.cards.filter(c => c.coordination?.id === topic.coordination!.id).map(c => c.id) : [])]);
+}
+
+function fingerprint(board: CollaborativeTeamBoard, topicId: string | null | undefined, report: TeamManagerCoordinationOverview | null) {
+  const ids = topicId ? sourceIds(board, topicId, report) : null;
+  const cards = ids ? board.cards.filter(c => ids.has(c.id)) : board.cards;
+  const columns = new Set(cards.map(c => c.columnId));
+  const groups = ids && report?.groups.filter(g => g.cardIds.some(id => ids.has(id)));
+  return JSON.stringify([board.projectName, board.truncated, board.projectPauseState, board.queueState, topicId,
+    report && [report.workspaceId, report.projectId, report.canManage, report.truncated],
+    groups?.map(g => [g.groupId, g.revision, g.cardIds, g.expectedCards, g.expectedMessages, g.state, g.runs, g.stale]),
+    board.columns.filter(c => !ids || columns.has(c.id)).map(c => [c.id, c.name, c.startsAgent]),
+    board.recentMemberRuns?.filter(r => !ids || ids.has(r.cardId)).map(r => [r.cardId, r.runId, r.actorId, r.state]),
+    cards.map(c => [c.id, c.revision, c.title, c.columnId, c.completedAt, c.coordination?.id, c.planningArea, c.nextStep, c.priority,
+      c.coordination?.openQuestions, c.memberRun?.runId, c.memberRun?.actorId, c.memberRun?.actorName, c.memberRun?.state, c.memberRun?.stopRequestedAt,
       c.assigneeMemberId, c.plannedDueDate, c.labels, c.runGate, c.runningSince, c.memberRun && memberRunFreshness(c.memberRun.state, c.memberRun.updatedAt, board.observedAt)])]);
 }
 function same(scope: DeviceManagerScope, value: DeviceManagerScope) {
@@ -99,7 +118,8 @@ export function DeviceTeamManager(props: Props) {
   if (props.board.projectPauseState !== 'active') return <p className="team-workspace-muted" role="status">
     {t.paused}
   </p>;
-  return <Manager key={JSON.stringify([props.workspaceId, props.projectId, props.memberId, props.topicCardId])} {...props} />;
+  return <Manager key={JSON.stringify([props.workspaceId, props.projectId, props.memberId, props.topicCardId,
+    props.profileAssignment?.id, props.profileAssignment?.revision])} {...props} />;
 }
 
 function Manager({ workspaceId, projectId, memberId, board, profileOnly, profileAssignment, initialQuestion, topicCardId,
@@ -151,8 +171,9 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
   }, [editing, planning, onEditing]);
   const [changed, setChanged] = useState(false);
   const [retry, setRetry] = useState(0);
-  const version = fingerprint(board);
+  const version = fingerprint(board, selectedTopic, report);
   const current = useRef(version);
+  const sourceEpoch = useRef(0);
   const generation = useRef(0);
   const running = useRef(false);
   const pendingProfile = useRef<(DeviceManagerSettings['profiles'][number] & {
@@ -186,8 +207,12 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
 
   useLayoutEffect(() => cancel, [cancel]);
   useLayoutEffect(() => {
+    if (report && (!report.canManage || report.canAnalyze || report.workspaceId !== workspaceId || report.projectId !== projectId)) denied();
+  }, [report, workspaceId, projectId, denied]);
+  useLayoutEffect(() => {
     if (version === current.current) return;
     current.current = version;
+    ++sourceEpoch.current;
     setHistory([]); setHistoryOpen(false);
     if (projection || answer) {
       setProjection(null); setApprovals([]); setAutomatic(false); setAnswer(null); setChanged(true);
@@ -198,12 +223,13 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
     if (offline) { clear(); setHistory([]); }
   }, [offline, clear]);
   const acceptSettings = useCallback((next: DeviceManagerSettings) => {
-    if (!same(scope, next) || (profileOnly && (next.deputy?.id !== profileAssignment?.id ||
-      next.assignmentRevision !== profileAssignment?.revision))) throw new Error(codes.denied);
+    if (!same(scope, next) || next.deputy?.id !== profileAssignment?.id ||
+      next.assignmentRevision !== profileAssignment?.revision || (next.deputy && (!next.deputy.active ||
+        next.deputy.deputyId !== scope.memberId || next.deputy.expiresAt <= Date.now()))) throw new Error(codes.denied);
     const { workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision } = next;
     setSettings({ workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision });
     setAgentId(agentId ?? ''); setChoosing(false);
-  }, [scope, profileOnly, profileAssignment?.id, profileAssignment?.revision]);
+  }, [scope, profileAssignment?.id, profileAssignment?.revision]);
   useEffect(() => {
     const key = ++generation.current;
     const created = pendingProfile.current;
@@ -235,6 +261,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
     if (action === 'run' && !projection) return;
     if (selectedTopic && !topic && action !== 'save') return;
     const key = ++generation.current;
+    const epoch = sourceEpoch.current;
     clear(); setBusy(action);
     try {
       if (action === 'save') {
@@ -248,10 +275,19 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
         if (key !== generation.current) return;
         if (!same(scope, next) || next.deputy?.id !== settings.deputy?.id ||
           next.assignmentRevision !== settings.assignmentRevision) throw new Error(codes.denied);
-        if (version !== current.current || next.agentId !== agentId || next.revision !== settings.revision ||
+        if (epoch !== sourceEpoch.current || version !== current.current || next.agentId !== agentId || next.revision !== settings.revision ||
           next.focus?.cardId !== focus?.cardId || next.focus?.revision !== focus?.revision) throw new Error(codes.changed);
+        if (focus) {
+          const ids = sourceIds(board, focus.cardId, report);
+          if (next.focusSources?.[0]?.cardId !== focus.cardId || next.focusSources.length !== next.cards.length ||
+            new Set(next.focusSources.map(card => card.cardId)).size !== next.cards.length || next.focusSources.some(source =>
+            !ids.has(source.cardId) || !board.cards.some(card => card.id === source.cardId && card.revision === source.revision)))
+            throw new Error(codes.changed);
+        }
         if (followUp) {
           if (next.question !== requested) throw new Error(codes.changed);
+          current.current = fingerprint(board, followUp.focus.cardId, report);
+          setHistory([]);
           setGuided(followUp.focus); setQuestion(requested);
         }
         acceptSettings(next); setProjection(next);
@@ -264,7 +300,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
         if (key !== generation.current) return;
         if (!same(scope, next)) throw new Error(codes.denied);
         setSettings({ ...settings, attempts: next.attempts, limit: next.limit });
-        if (version === current.current) {
+        if (epoch === sourceEpoch.current && version === current.current) {
           setAnswer(next);
           if (selected) setHistory(previous => [
             { question: projection.question, manager: selected.name, at: new Date().toISOString(), result: next },
@@ -290,6 +326,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
     if (historyOpen) { setHistoryOpen(false); return; }
     if (!settings || blocked || running.current) return;
     const key = ++generation.current;
+    const epoch = sourceEpoch.current;
     setBusy('history');
     try {
       const currentSettings = await window.studio.deviceManagerSettings(scope);
@@ -297,7 +334,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
       if (!same(scope, currentSettings) || currentSettings.deputy?.id !== settings.deputy?.id ||
         currentSettings.assignmentRevision !== settings.assignmentRevision)
         throw new Error(codes.denied);
-      if (version !== current.current || currentSettings.agentId !== settings.agentId ||
+      if (epoch !== sourceEpoch.current || version !== current.current || currentSettings.agentId !== settings.agentId ||
         currentSettings.revision !== settings.revision || !currentSettings.profiles.some(item =>
           item.id === agentId && item.name === selected?.name && item.model === selected?.model)) throw new Error(codes.changed);
       setHistoryOpen(true);
@@ -325,7 +362,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
         <h3>{profileOnly ? t.privateTeam : t.device}</h3>
         <span><LockKeyhole size={13} aria-hidden="true" /> {t.onlyYou}</span>
       </header>
-      {settings?.deputy && <p><DeputyIdentity assignment={settings.deputy} /> · Dein Profil auf diesem Gerät gilt nur für diese Vertretung.</p>}
+      {settings?.deputy && <p><DeputyIdentity assignment={settings.deputy} /> · {deputyLabels(language)('personal')}</p>}
       {settings ? <>
         {(settings.profiles.length > 0 || settings.agentId) && <div className="device-manager-profile">
           {available ? <>
@@ -373,6 +410,12 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, profile
             onClick={() => { clear(); setGuided(undefined); setQuestion(defaultQuestion); }}>{label('clear')}</button></div>}
           {selectedTopic && (topic ? <div><strong><bdi>{topic.title}</bdi> · {t.revision} {topic.revision}</strong>
             <p>{t.topicHint}</p></div> : <p role="alert">{t.topicMissing}</p>)}
+          {topic && !projection && !answer && <>
+            <DirectRunSupplement scope={scope} board={board} card={topic} settings={settings}
+              disabled={Boolean(busy || editing || offline)} onEditing={setPlanning} />
+            <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId}
+              cardId={topic.id} link={topic.supplement} offline={offline} />
+          </>}
           {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>{t.projectQuestion}
             <textarea rows={2} ref={questionBox} maxLength={600} disabled={blocked}
               placeholder={board.cards.length ? t.cardQuestion : t.help}

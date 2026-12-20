@@ -205,7 +205,7 @@ function templates(role = 'admin') {
   const plan = { name: 'Neue Seite', tasks: [task, { ...task, id: 'two', title: 'Abnahme', after: ['one'] }] };
   const source = { name: plan.name, id: 'template', active: false, size: 2, revision: 1 };
   const selected = { ...source, plan, cards: [] };
-  const reply = { entries: [source], selected: null, receipt: null };
+  const reply = { entries: [source], selected: null, receipt: null, supportsConfirmedSteps: true };
   Object.assign(f.board, { supportsWorkflowPlans: true, observedAt: '2026-03-04T10:00:00Z',
     columns: [{ id: 'planning', name: 'Planning', startsAgent: false }, { id: 'run', name: 'Executing', startsAgent: true }] });
   const api = vi.fn().mockResolvedValueOnce(reply).mockResolvedValue({ ...reply, selected });
@@ -361,6 +361,7 @@ it('keeps the team draft and the binding decision separate, including after a lo
   await f.click('Schritte planen');
   f.plans.mockRejectedValueOnce(new Error('lost response')).mockImplementationOnce(async ({ operation }) => ({
     entries: [], selected: { ...f.selected, plan: operation.plan }, receipt: { mutationId: operation.mutationId, repeated: true },
+    supportsConfirmedSteps: true,
   }));
   await f.click('Vorlage speichern und prüfen');
   const save = f.plans.mock.calls.at(-1)![0];
@@ -381,4 +382,99 @@ it('does not expose the pair command to a member who cannot accept a plan', asyn
   const f = templates('developer');
   await f.render();
   expect(f.button('Vorhandene Karten verbinden')).toBeUndefined();
+});
+
+it('shows actual dependencies in one place and only offers to remove an independent manual edge', async () => {
+  const f = templates();
+  const dependency = { prerequisiteCardId: 'first', status: 'blocked', source: 'manual', detail: 'Prüfung steht aus.' };
+  Object.assign(f.board.cards[1]!, { runGate: { canStart: false, dependencies: [dependency] } });
+  await f.render();
+  expect(f.host.querySelector('.wf-order')?.textContent).toContain('Prüfung steht aus.');
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.wf-order .icon-button')!.click());
+  expect(f.api.changeTeamRunOrder).not.toHaveBeenCalled();
+  await f.click('Verbindung lösen');
+  expect(f.api.changeTeamRunOrder).toHaveBeenCalledWith({ ...scope, childCardId: 'next', expectedChildRevision: 3,
+    prerequisiteCardId: 'first', expectedPrerequisiteRevision: 2, action: 'remove', mutationId: expect.any(String), confirmed: true });
+  dependency.source = 'plan';
+  await f.render();
+  expect(f.host.querySelector('.wf-order .icon-button')).toBeNull();
+});
+
+function activeRoute(state: 'stale' | 'selected' | 'confirmed' | 'legacy', role = 'admin') {
+  const f = templates(role);
+  const columns = ['To do', 'Build', 'Review'].map((name, i) => ({ id: 'phase-' + i, name, startsAgent: false }));
+  Object.assign(f.board, { columns });
+  const columnId = state === 'stale' ? columns[0]!.id : columns[1]!.id;
+  Object.assign(f.board.cards[0]!, { columnId });
+  const steps = columns.map(column => ({ columnId: column.id, role: null, requireApproval: false, instruction: '' }));
+  const task = { id: 'one', title: 'Card', description: 'Check', after: [], steps };
+  const entry = { id: 'live', name: 'Test route', active: true, size: 1, revision: 5 };
+  const progress = state === 'legacy' ? undefined : { revision: 12, state, columnId, cardRevision: 2, needsRun: false };
+  const selected = { ...entry, plan: { name: entry.name, tasks: [task] }, cards: [{ cardId: 'first', step: 2, progress }] };
+  f.plans.mockReset().mockImplementation(async ({ operation }) => ({ entries: [entry],
+    supportsConfirmedSteps: state === 'legacy' ? undefined : true,
+    selected: operation.select ? selected : null, receipt: null }));
+  return f;
+}
+
+it('never offers step three or a current-step marker after the card moved back on the board', async () => {
+  const f = activeRoute('stale');
+  await f.render();
+  await f.click('Ablauf ansehen');
+  const panel = f.host.querySelector('.wf-plan-inspector')!;
+  expect(panel.textContent).toContain('Kartenstand geändert');
+  expect(panel.textContent).toContain('To do');
+  expect(panel.querySelector('[aria-current=step]')).toBeNull();
+  expect(f.button('Karte verschieben')).toBeUndefined();
+  expect(f.button('Schritt als erledigt bestätigen')).toBeUndefined();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    await f.click('Schritte zurücksetzen');
+    expect(f.plans.mock.calls.every(([call]) => call.operation.action === 'read')).toBe(true);
+    await f.click('Schritte zurücksetzen');
+    expect(f.plans.mock.calls.find(([call]) => call.operation.action === 'restart')?.[0].operation)
+      .toMatchObject({ step: 2, stepRevision: 12, card: { cardId: 'first', revision: 2 }, source: { id: 'live', revision: 5 } });
+  } finally { confirm.mockRestore(); }
+});
+
+it('binds confirmation to the visible card, stage and plan without starting or selecting the next stage', async () => {
+  const f = activeRoute('selected');
+  await f.render();
+  await f.click('Ablauf ansehen');
+  expect(f.host.querySelector('[aria-current=step]')?.textContent).toContain('Build');
+  expect(f.button('Karte verschieben')).toBeUndefined();
+  await f.click('Schritt als erledigt bestätigen');
+  expect(f.plans.mock.calls.find(([call]) => call.operation.action === 'confirm')?.[0].operation)
+    .toMatchObject({ step: 2, stepRevision: 12, card: { cardId: 'first', revision: 2 }, source: { id: 'live', revision: 5 } });
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+});
+
+it('only suggests the third step after confirmation and makes legacy counters read-only', async () => {
+  const f = activeRoute('confirmed');
+  await f.render();
+  await f.click('Ablauf ansehen');
+  expect(f.button('Karte verschieben')?.textContent).toContain('Review');
+  expect(f.button('Schritt als erledigt bestätigen')).toBeUndefined();
+});
+
+it('never offers advancement on a legacy server with just an old cursor', async () => {
+  const f = activeRoute('legacy');
+  await f.render();
+  await f.click('Ablauf ansehen');
+  expect(f.host.textContent).toContain('Teamserver muss aktualisiert werden');
+  expect(f.button('Karte verschieben')).toBeUndefined();
+  expect(f.button('Schritt als erledigt bestätigen')).toBeUndefined();
+  expect(f.button('Schritte zurücksetzen')).toBeUndefined();
+});
+
+it.each([true, false])('only shows an example when both the team library and all direct dependencies are empty (linked=%s)', async linked => {
+  const f = templates();
+  f.plans.mockReset().mockResolvedValue({ entries: [], selected: null, receipt: null, supportsConfirmedSteps: true });
+  if (linked) Object.assign(f.board.cards[1]!, { runGate: { canStart: false, dependencies: [
+    { prerequisiteCardId: 'first', status: 'blocked', source: 'manual', detail: 'Waiting', runId: null },
+  ] } });
+  else f.board.cards.length = 0;
+  await f.render();
+  expect(!!f.host.querySelector('.wf-sample')).toBe(!linked);
 });

@@ -10,7 +10,8 @@ import { redactSensitiveText } from './sensitive-content';
 import type { StudioStore } from './store';
 import { applyTeamBoardChange } from './team-board-change';
 import { busyCards } from './team-coordination';
-import { teamRunGate } from './team-run-gate';
+import { currentMemberEvidence, teamRunGate } from './team-run-gate';
+import { initializeProgress, installTeamWorkflowProgress, latestStepRuns, recordStep, stepProgress } from './team-workflow-progress';
 import { requireTeamProjectCapability } from './team-workspace';
 
 type Command = Exclude<TeamPlanOperation, { action: 'read' }>;
@@ -34,6 +35,7 @@ export function installTeamWorkflowPlans(db: Database.Database): void {
       mutation_id TEXT NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, digest TEXT NOT NULL, result_id TEXT,
       created_at TEXT NOT NULL, PRIMARY KEY(workspace_id, mutation_id)
     );`);
+  installTeamWorkflowProgress(db);
 }
 
 function authorize(store: StudioStore, credential: string, input: TeamWorkflowPlanRequest): void {
@@ -54,8 +56,10 @@ function detail(db: Database.Database, scope: PlanScope, id: string): PlanDetail
     } | undefined;
   if (!row) return changed();
   const plan = checkedSharedPlan(JSON.parse(row.plan_json));
-  return { id, revision: row.revision, plan, name: plan.name, size: plan.tasks.length, active: row.cards_json !== null,
+  const detail: PlanDetail = { id, revision: row.revision, plan, name: plan.name, size: plan.tasks.length, active: row.cards_json !== null,
     cards: row.cards_json ? JSON.parse(row.cards_json) : [] };
+  detail.cards.forEach((card, index) => { card.progress = stepProgress(db, detail, index); });
+  return detail;
 }
 
 function checkCard(store: StudioStore, projectId: string, input: CardBinding) {
@@ -92,6 +96,7 @@ function apply(store: StudioStore, scope: PlanScope, plan: PlanDetail, command: 
   // Existing prerequisites and their proof remain intact. Newly added edges must pass the same
   // cycle and fan-in checks as a single reorder, including all earlier inserts in this transaction.
   const existing = runDependencyRows(store, cards.map(item => item.cardId));
+  const created = new Map<string, string[]>();
   const refresh = db.prepare(`UPDATE cards SET content_revision = content_revision + 1, updated_at = ?
     WHERE id = ? AND project_id = ?`);
   for (const task of tasks) {
@@ -106,46 +111,75 @@ function apply(store: StudioStore, scope: PlanScope, plan: PlanDetail, command: 
         return changed();
       }
       insertManualRunDependency(store, child, prerequisite);
+      created.set(child, [...(created.get(child) ?? []), prerequisite]);
       amended = true;
     }
     if (amended) refresh.run(new Date().toISOString(), child, projectId);
   }
-  return cards;
+  return { cards, created };
 }
 
-function advance(store: StudioStore, credential: string, scope: PlanScope, plan: PlanDetail,
-  command: Extract<Command, { action: 'advance' }>, hosted: boolean) {
+function changeStep(store: StudioStore, credential: string, scope: PlanScope, plan: PlanDetail,
+  command: Extract<Command, { action: 'advance' | 'confirm' | 'restart' }>, hosted: boolean) {
   const { projectId } = scope;
   const from = checkCard(store, projectId, command.card);
   const index = plan.cards.findIndex(item => item.cardId === command.card.cardId);
-  const state = plan.cards[index];
+  const position = plan.cards[index];
   const task = plan.plan.tasks[index];
-  const step = task?.steps[command.step];
-  if (!state || !task || !step || state.step !== command.step) return changed();
-  const gate = teamRunGate(store, projectId, state.cardId, hosted);
-  if (!gate.canStart) return locked();
-  for (const parent of task.after) {
-    const id = plan.cards[plan.plan.tasks.findIndex(item => item.id === parent)]!.cardId;
-    if (!gate.dependencies.some(dependency => dependency.prerequisiteCardId === id)) return changed();
+  const progress = position?.progress;
+  if (!position || !task || !progress || position.step !== command.step || progress.cardRevision !== command.card.revision
+    || (command.stepRevision !== undefined && command.stepRevision !== progress.revision)) return changed();
+  const safeColumn = store.db.prepare('SELECT 1 FROM columns WHERE project_id=? AND id=? AND auto_start=0');
+  if (command.action === 'restart') {
+    // Drop the selected position, leaving the actual board and every other card in place.
+    if (busyCards(store.db, new Set(plan.cards.map(item => item.cardId)))) return locked();
+    position.step = 0;
+  } else {
+    if (progress.state === 'stale' || (position.step > 0 && task.steps[position.step - 1]?.columnId !== from)) return changed();
+    const gate = teamRunGate(store, projectId, position.cardId, hosted);
+    if (!gate.canStart) return locked();
+    for (const parent of task.after) {
+      const id = plan.cards[plan.plan.tasks.findIndex(item => item.id === parent)]!.cardId;
+      if (!gate.dependencies.some(dep => dep.prerequisiteCardId === id && dep.source === 'plan')) return changed();
+    }
+    if (command.action === 'confirm') {
+      if (progress.state !== 'selected' || !safeColumn.get(projectId, from)) return changed();
+      if (task.steps[position.step - 1]?.role && !stepRunProved(store, projectId, position.cardId, hosted)) return locked();
+    } else {
+      const step = task.steps[position.step];
+      if (!step || (position.step === 0 ? progress.state !== 'waiting' : progress.state !== 'confirmed')
+        || !safeColumn.get(projectId, step.columnId)) return changed();
+      if (from !== step.columnId) {
+        applyTeamBoardChange(store, credential, { workspaceId: scope.workspaceId, projectId,
+          expectedMemberId: scope.expectedMemberId, action: 'move', mutationId: command.mutationId,
+          columnId: step.columnId, cards: [{ ...command.card, from }] });
+      }
+      position.step++;
+    }
   }
-  if (!store.db.prepare('SELECT 1 FROM columns WHERE project_id = ? AND id = ? AND auto_start = 0')
-    .get(projectId, step.columnId)) return changed();
-  if (from !== step.columnId) {
-    applyTeamBoardChange(store, credential, { workspaceId: scope.workspaceId, projectId,
-      expectedMemberId: scope.expectedMemberId, action: 'move', mutationId: command.mutationId,
-      columnId: step.columnId, cards: [{ ...command.card, from }] });
-  }
-  // The cursor records an explicit stage selection, never an agent result or a QA approval.
-  state.step++;
-  store.db.prepare('UPDATE team_workflow_plans SET cards_json = ?, revision = revision + 1 WHERE id = ?')
-    .run(JSON.stringify(plan.cards), plan.id);
+  recordStep(store.db, plan, position, scope.expectedMemberId, command.action, command.mutationId);
+  const bindings = plan.cards.map(({ cardId, step }) => ({ cardId, step }));
+  store.db.prepare('UPDATE team_workflow_plans SET cards_json=?, revision=revision+1 WHERE id=?')
+    .run(JSON.stringify(bindings), plan.id);
   return plan.id;
+}
+
+function stepRunProved(store: StudioStore, projectId: string, cardId: string, hosted: boolean) {
+  const previous = store.db.prepare('SELECT local_id,member_id FROM team_workflow_progress WHERE card_id=?')
+    .get(cardId) as { local_id: string | null; member_id: string | null };
+  const { local, member } = latestStepRuns(store.db, cardId);
+  if (member && member !== previous.member_id) return currentMemberEvidence(store, projectId, [{ id: member, cardId }], hosted);
+  return !!local && local !== previous.local_id && !!store.db.prepare(`SELECT 1 FROM sessions s JOIN session_finalizations f ON f.session_id=s.id
+    WHERE s.id=? AND s.card_id=? AND s.project_id=? AND s.state='exited' AND s.exit_code=0
+      AND f.process_exited_at IS NOT NULL AND f.process_exit_code=0 AND f.stop_requested_at IS NULL
+      AND f.git_capture_finished_at IS NOT NULL`).get(local, cardId, projectId);
 }
 
 function mutate(store: StudioStore, credential: string, scope: PlanScope, command: Command, hosted: boolean) {
   const { db } = store;
   const { workspaceId, projectId } = scope;
-  const add = (plan: PlanDetail['plan'], cards: PlanDetail['cards'] | null) => {
+  const add = (plan: PlanDetail['plan'], applied: ReturnType<typeof apply> | null) => {
+    const cards = applied?.cards ?? null;
     const id = randomUUID();
     const count = db.prepare('SELECT count(*) AS n FROM team_workflow_plans WHERE project_id = ?').get(projectId) as { n: number };
     if (count.n >= libraryLimit) return invalidPlan();
@@ -156,6 +190,7 @@ function mutate(store: StudioStore, credential: string, scope: PlanScope, comman
       const insert = db.prepare('INSERT INTO team_workflow_bindings (card_id, plan_id, after_json) VALUES (?, ?, ?)');
       const ids = new Map(plan.tasks.map((task, i) => [task.id, cards[i]!.cardId]));
       for (const task of plan.tasks) insert.run(ids.get(task.id), id, JSON.stringify(task.after.map(item => ids.get(item))));
+      initializeProgress(db, id, plan, cards, applied!.created);
     }
     return id;
   };
@@ -174,7 +209,7 @@ function mutate(store: StudioStore, credential: string, scope: PlanScope, comman
   }
   const plan = detail(db, scope, command.source.id);
   if (plan.revision !== command.source.revision ||
-      plan.active !== (command.action === 'advance' || command.action === 'archive')) return changed();
+      plan.active !== (command.action !== 'apply' && command.action !== 'remove')) return changed();
   if (command.action === 'remove' || command.action === 'archive') {
     if (plan.active && (store.projectQueue(projectId).state !== 'off' ||
       busyCards(db, new Set(plan.cards.map(item => item.cardId))))) return locked();
@@ -184,7 +219,8 @@ function mutate(store: StudioStore, credential: string, scope: PlanScope, comman
   }
   if (projectPauseRequested(store, projectId) || store.projectQueue(projectId).state === 'running') return locked();
   if (command.action === 'apply') return add(plan.plan, apply(store, scope, plan, command));
-  if (command.action === 'advance') return advance(store, credential, scope, plan, command, hosted);
+  if (command.action === 'advance' || command.action === 'confirm' || command.action === 'restart')
+    return changeStep(store, credential, scope, plan, command, hosted);
   return invalidPlan();
 }
 
@@ -218,7 +254,8 @@ export function teamWorkflowPlans(store: StudioStore, credential: string, value:
       FROM team_workflow_plans WHERE workspace_id = ? AND project_id = ? ORDER BY rowid DESC`).all(workspaceId, projectId) as Array<Omit<PlanSummary, 'active'> & { active: number }>;
     const entries = rows.map(row => ({ ...row, active: Boolean(row.active) }));
     if (receipt?.repeated && !entries.some(entry => entry.id === select)) select = null;
-    return { workspaceId, projectId, memberId, entries, selected: select ? detail(db, input, select) : null, receipt };
+    return { workspaceId, projectId, memberId, entries, selected: select ? detail(db, input, select) : null, receipt,
+      supportsConfirmedSteps: true };
   });
   return op.action === 'read' ? work() : work.immediate();
 }

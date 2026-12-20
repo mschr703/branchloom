@@ -147,3 +147,101 @@
 }
 .wf-plan-assignment legend { padding: 0; font-size: 13px; color: var(--muted); }
 .wf-plan-assignment label, .wf-plan-assignment select { min-width: 0; width: 100%; }
+
+.wf-sample {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(0, 3fr);
+  gap: 32px;
+  align-items: center;
+  padding: 18px 0 12px;
+}
+.wf-sample-copy small { color: var(--muted); font-size: 13px; }
+.wf-plan-library .wf-sample-copy h3 { margin: 4px 0 7px; font-size: 18px; letter-spacing: -.025em; }
+.wf-plan-library .wf-sample-copy p { font-size: 14px; max-width: 42ch; }
+.wf-sample-copy .text-button { padding-inline: 0; margin-top: 8px; min-height: 36px; white-space: normal; }
+.wf-sample-path {
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+  justify-content: center;
+  color: var(--text);
+  padding-block: 18px;
+}
+.wf-sample-level { display: grid; grid-auto-rows: 1fr; gap: 18px; align-items: center; flex: 1 1 0; max-width: 225px; min-width: 0; }
+.wf-sample-level span {
+  display: flex;
+  min-height: 64px;
+  padding: 12px;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 9px;
+  line-height: 1.4;
+  font-size: 13px;
+  font-weight: 500;
+}
+.wf-sample-level svg { flex: 0 0 auto; color: var(--accent); stroke-width: 1.7; }
+.wf-sample-joint { width: clamp(20px, 3.8cqi, 60px); position: relative; color: color-mix(in srgb, var(--accent) 72%, var(--border)); }
+.wf-sample-joint::before, .wf-sample-joint::after { content: ''; position: absolute; top: 50%; left: 0; right: 0; border-top: 1.5px solid; }
+.wf-sample-joint::after { top: calc(50% - 3px); left: auto; width: 6px; height: 6px; transform: rotate(45deg); border-right: 1.5px solid; }
+.wf-sample-joint:is(.wf-split, .wf-join)::before { right: 50%; }
+.wf-sample-joint:is(.wf-split, .wf-join)::after {
+  inset: calc(25% - 4.5px) 0 calc(25% - 4.5px) 50%;
+  height: auto;
+  width: auto;
+  transform: none;
+  border: 1.5px solid;
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+}
+.wf-sample-joint.wf-join { transform: scaleX(-1); }
+@media (prefers-reduced-motion: no-preference) {
+  .wf-sample-level { transition: transform 160ms ease; }
+  .wf-sample-copy:has(button:is(:focus-visible, :hover)) + .wf-sample-path .wf-sample-level { transform: translateX(3px); }
+  .wf-sample-level:nth-of-type(2) { transition-delay: 45ms; }
+  .wf-sample-level:nth-of-type(n+3) { transition-delay: 90ms; }
+}
+@container (max-width: 1020px) {
+  .wf-sample { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .wf-sample-copy { display: grid; gap: 0 16px; }
+  .wf-sample-copy > :not(.text-button) { grid-column: 1; }
+  .wf-plan-library .wf-sample-copy p { max-width: 64ch; }
+  .wf-sample-copy .text-button { grid-column: 2; grid-row: 1 / 4; align-self: center; }
+}
+@container (max-width: 710px) {
+  .wf-sample-level span { flex-direction: column; align-items: flex-start; font-size: 12px; padding: 8px; gap: 5px; }
+  .wf-sample-path { padding-block: 4px; }
+  .wf-sample-path:has(> :nth-child(7)) { flex-direction: column; align-items: center; }
+  .wf-sample-path:has(> :nth-child(7)) .wf-sample-level { max-width: none; width: 100%; }
+  .wf-sample-path:has(> :nth-child(7)) .wf-sample-level span { flex-direction: row; min-height: 36px; gap: 8px; align-items: center; }
+  .wf-sample-path:has(> :nth-child(7)) .wf-sample-joint { height: 16px; width: 16px; transform: rotate(90deg); }
+}
+@container (max-width: 510px) {
+  .wf-sample-copy { display: block; }
+  .wf-sample-path { flex-direction: column; align-items: center; }
+  .wf-sample-level { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; max-width: none; width: 100%; }
+  .wf-sample-level span { flex-direction: row; align-items: center; min-height: 42px; gap: 8px; justify-content: center; }
+  .wf-sample-joint { height: 24px; width: 100%; }
+  .wf-sample-joint:is(.wf-split, .wf-join)::before { inset: 0 50% 50% auto; border: 0; border-left: 1.5px solid; }
+  .wf-sample-joint:is(.wf-split, .wf-join)::after {
+    inset: 50% calc(25% - 4.5px) 0;
+    border: 1.5px solid;
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+  }
+  .wf-sample-joint.wf-join { transform: scaleY(-1); }
+}
+
+.wf-plan-review .wf-plan-inspector > label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  cursor: pointer;
+}
+.wf-plan-review .wf-plan-inspector > label > input[type="checkbox"] {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--accent);
+}

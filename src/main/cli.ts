@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { recordUnstartedSession, rejectedBeforeLaunch } from './local-launch-observations';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -11,6 +12,7 @@ import { resolveCardMemory } from './card-memory';
 import { columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
+import { assertBasisResume } from './worktree-basis-receipts';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { cardRunGate, reserveCardSession } from './parallel-runs';
 import { buildAntigravityArgs } from './antigravity';
@@ -312,19 +314,19 @@ export class SessionRunner {
     const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
       codexEphemeral: agent.kind === 'codex' && input.mode === 'one-shot' });
-    if (prompt) {
-      recordSessionApiContract(this.store, card.id, row.id);
-      recordSessionComponentChoices(this.store, card.id, row.id);
-    }
     let finalFile: { directory: string; path: string } | null = null;
     try {
+      if (prompt) {
+        recordSessionApiContract(this.store, card.id, row.id);
+        recordSessionComponentChoices(this.store, card.id, row.id);
+      }
       recordTeamCoordinationLaunch(this.store, card.id, row.id, shared, input.readOnly === true);
       if (input.mode === 'one-shot' && agent.kind === 'codex') {
         const directory = mkdtempSync(join(tmpdir(), 'jarvis-studio-final-'));
         finalFile = { directory, path: join(directory, 'last-message.txt') };
       }
     } catch (error) {
-      this.store.finishSession(row.id, 'failed', null);
+      recordUnstartedSession(this.store, row.id);
       throw error;
     }
     if (finalFile) this.finalMessageFiles.set(row.id, finalFile);
@@ -356,10 +358,11 @@ export class SessionRunner {
       this.browserBridge?.revoke(row.id);
       this.teamBridge?.revoke(row.id);
       this.readAndClearFinalMessage(row.id);
-      this.store.finishSession(row.id, 'failed', null);
+      recordUnstartedSession(this.store, row.id);
       throw error;
     }
     let child: AgentProcess;
+    let attempted = false;
     let proofPath = '';
     if (designContext && !input.readOnly) {
       try { proofPath = this.proofs?.open(row) ?? ''; }
@@ -374,6 +377,7 @@ export class SessionRunner {
       };
       // Worktree preparation can outlast the explicitly authorized window.
       input.beforeRoundSpawn?.();
+      attempted = true;
       child = agent.kind === 'codex' && input.mode === 'one-shot'
         ? new CodexPipeProcess(launcher.executable, args, options)
         : spawnPty(launcher.executable, args, options);
@@ -383,7 +387,8 @@ export class SessionRunner {
       this.teamBridge?.revoke(row.id);
       this.readAndClearFinalMessage(row.id);
       this.proofs?.finish(row.id, false);
-      const failed = this.store.finishSession(row.id, 'failed', null);
+      const failed = !attempted || rejectedBeforeLaunch(error)
+        ? recordUnstartedSession(this.store, row.id) : this.store.finishSession(row.id, 'failed', null);
       this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: String(error), state: failed.state });
       // Only this synchronous spawn path proves that no PTY was returned.
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
@@ -452,6 +457,8 @@ export class SessionRunner {
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('Auf dieser Karte läuft bereits ein Agent.');
     if (this.store.projectQueue(project.id).state === 'running') throw new Error('Die Projektwarteschlange zuerst pausieren, bevor ein Codex-Gespräch manuell fortgesetzt wird.');
     if (previous.worktreePath && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');
+    const exactId = input.picker === true ? null : previous.codexThreadId ?? null;
+    assertBasisResume(this.store, previous, !exactId);
     assertCardApiContractResume(this.store, card.id, previous.id);
     assertCardComponentChoiceResume(this.store, card.id, previous.id, project.path);
     const launcher = resolveAgentLauncher(agent.command);
@@ -465,17 +472,23 @@ export class SessionRunner {
     if (worktree) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     if (previous.worktreePath && worktree?.path !== previous.worktreePath) throw new Error('Der ursprüngliche Karten-Worktree stimmt nicht mehr überein.');
     const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
-    const exactId = input.picker === true ? null : previous.codexThreadId ?? null;
-    const row = reserveCardSession(this.store, { cardId: card.id, agentId: agent.id, worktreePath: worktree?.path, codexThreadId: exactId });
-    recordSessionApiContract(this.store, card.id, row.id);
-    recordSessionComponentChoices(this.store, card.id, row.id);
+    // Serialize the last receipt check with the session claim. Another connection may have
+    // advanced the checkout while Git or the launcher was being inspected.
+    const row = this.store.db.transaction(() => {
+      assertBasisResume(this.store, previous, !exactId);
+      return reserveCardSession(this.store, { cardId: card.id, agentId: agent.id, worktreePath: worktree?.path, codexThreadId: exactId });
+    }).immediate();
     let child: AgentProcess;
+    let attempted = false;
     try {
+      recordSessionApiContract(this.store, card.id, row.id);
+      recordSessionComponentChoices(this.store, card.id, row.id);
       const metadataEnv = this.metadataBridge?.environment(row.id) ?? {};
       const browserEnv = this.browserBridge?.environment(row.id) ?? {};
       // An exact ID is linked only from Codex's structured thread.started
       // event. The picker remains available when no ID is proven or the user
       // chooses it. Neither path selects --last or sends an old prompt.
+      attempted = true;
       child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'resume', ...(exactId ? [exactId] : ['--include-non-interactive'])], {
         cwd: worktree?.cwd ?? project.path,
         env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...NO_TEAM_AGENT_ACCESS, TERM: 'xterm-256color' } as Record<string, string>,
@@ -485,7 +498,8 @@ export class SessionRunner {
     } catch (error) {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
-      const failed = this.store.finishSession(row.id, 'failed', null);
+      const failed = !attempted || rejectedBeforeLaunch(error)
+        ? recordUnstartedSession(this.store, row.id) : this.store.finishSession(row.id, 'failed', null);
       this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: String(error), state: failed.state });
       throw error;
     }

@@ -104,21 +104,43 @@ function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 
     return gate?.canStart === false || item.after.some(id =>
       !gate?.dependencies.some(dep => dep.prerequisiteCardId === detail.cards[tasks.findIndex(other => other.id === id)]?.cardId));
   };
+  const situation = (item: WorkflowPlanTask) => {
+    const current = find(item);
+    const position = detail.cards[tasks.indexOf(item)];
+    const progress = position?.progress;
+    if (!current || !position) return 'missing';
+    if (!progress) return 'legacy';
+    if (progress.cardRevision !== current.revision || progress.columnId !== current.columnId) return 'refresh';
+    if (current.completedAt || progress.state === 'stale' ||
+      (position.step > 0 && current.columnId !== item.steps[position.step - 1]?.columnId)) return 'stale';
+    return progress.state;
+  };
   const status = (item: WorkflowPlanTask) => {
     const current = find(item);
-    if (!current) return t('missing');
-    if (current.completedAt) return w('done');
+    const state = situation(item);
+    if (!current || state === 'missing') return t('missing');
+    const column = board.columns.find(c => c.id === current.columnId)?.name ?? w('removedColumn');
+    if (state === 'legacy') return s('oldServer');
+    if (state === 'refresh') return s('stale');
+    if (state === 'stale') return [s('different'), column].join(' · ');
     if (blocked(item)) return t('blocked');
-    const pos = detail.cards[tasks.indexOf(item)]?.step;
-    const active = pos ? item.steps[pos - 1] : undefined;
-    if (active && current.columnId === active.columnId)
-      return t('step') + ' ' + pos + ' · ' + (active.role ? agentRoleName(active.role, language) : w('manualMode'));
-    const first = item.steps[0]!;
-    if (first.columnId === current.columnId) return first.role ? agentRoleName(first.role, language) : w('manualMode');
-    return [t('column'), board.columns.find(c => c.id === current.columnId)?.name ?? w('removedColumn')].join(' · ');
+    if (state === 'waiting') return [t('column'), column].join(' · ');
+    const pos = detail.cards[tasks.indexOf(item)]!.step;
+    const active = item.steps[pos - 1]!;
+    if (state === 'confirmed') return t('step') + ' ' + pos + ' · ' + s('confirmed');
+    return t('step') + ' ' + pos + ' · ' + (active.role ? agentRoleName(active.role, language) : w('manualMode'));
   };
-  const step = task.steps[link?.step ?? -1];
+  const state = situation(task);
+  const progress = link?.progress;
+  const aligned = state === 'selected' || state === 'confirmed';
+  const step = state === 'waiting' || state === 'confirmed' ? task.steps[link?.step ?? -1] : undefined;
   const next = board.columns.find(item => item.id === step?.columnId && item.startsAgent === false);
+  const paused = board.queueState === 'running' || board.projectPauseState !== 'active';
+  const change = (action: 'advance' | 'confirm' | 'restart') => {
+    if (!card || !link || !progress) return;
+    if (action === 'restart' && !window.confirm(s('restartQuestion'))) return;
+    void apply({ action, ...mutation(), source: version(detail), card: bind(card), step: link.step, stepRevision: progress.revision });
+  };
   return <div className="wf-plan-split">
     <div className="wf-plan-overview">
       <WorkflowPlanGraph language={language} tasks={tasks} columns={board.columns} selectedId={task.id}
@@ -129,18 +151,23 @@ function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 
       {detail.active && <small>{status(task)}</small>}
       {card && card.title !== task.title && <small>{t('title')} · {task.title}</small>}
       {!detail.active && task.description && <p>{task.description}</p>}
-      <WorkflowPlanRoute language={language} columns={board.columns} task={task} current={link ? link.step - 1 : undefined} />
+      <WorkflowPlanRoute language={language} columns={board.columns} task={task} current={link && aligned ? link.step - 1 : undefined} />
       {card && <button type="button" className="text-button" onClick={() => onOpenCard(card.id)}>
         {w('goToCard')} <ArrowUpRight size={15} /></button>}
       {manage && !detail.active && <button type="button" className="primary-button" onClick={review}>{t('review')}</button>}
-      {manage && card && link && next && available(card) && !blocked(task) &&
-        <button type="button" className="secondary-button" disabled={board.queueState === 'running' || board.projectPauseState !== 'active'}
-          onClick={() => void apply({ action: 'advance', ...mutation(), source: version(detail), card: bind(card), step: link.step })}>
-          {next.id === card.columnId ? s('next') : s('move')} <ArrowRight size={14} />{next.name}
-        </button>}
-      {next && card && manage && next.id !== card.columnId && !blocked(task) && available(card) &&
-        board.cards.some(other => other.runGate?.dependencies.some(dep => dep.prerequisiteCardId === card.id && dep.status !== 'blocked')) &&
-        <small>{s('moveWarning')}</small>}
+      {manage && card && link && progress && available(card) && <>
+        {next && !blocked(task) &&
+          <button type="button" className="secondary-button" disabled={paused} onClick={() => change('advance')}>
+            {next.id === card.columnId ? s('next') : s('move')} <ArrowRight size={14} />{next.name}
+          </button>}
+        {state === 'selected' && !blocked(task) && (progress.needsRun ? <p>{s('needsRun')}</p> :
+          <button type="button" className="secondary-button" disabled={paused} onClick={() => change('confirm')}>
+            {s('finish')} · {link.step}
+          </button>)}
+        {(state === 'stale' || aligned) && <button type="button" className="text-button" disabled={paused}
+          onClick={() => change('restart')}>{s('restart')}</button>}
+      </>}
+      {state === 'stale' && card?.completedAt && <small>{s('reopen')}</small>}
       {step && !next && <p>{s('inactive')}</p>}
       <small>{s('role')}</small>
     </div>
@@ -164,6 +191,8 @@ export function TeamWorkflowLibrary(props: Props) {
   const writing = useRef(false);
   const editing = mode === 'pair' || mode === 'new' || mode === 'edit' || mode === 'review';
   const detail = library?.selected;
+  const illustrate = library?.entries.length === 0 && !alert && !board.truncated && columns.length > 0
+    && !board.cards.some(item => item.runGate?.dependencies.length);
   useLayoutEffect(() => { onEditing(editing || !!retry); }, [editing, retry, onEditing]);
   useLayoutEffect(() => () => { sequence.current++; }, []);
 
@@ -173,7 +202,7 @@ export function TeamWorkflowLibrary(props: Props) {
       onAccessDenied(); return;
     }
     if (message.includes(TEAM_ORDER_CHANGED)) setAlert(s('stale'));
-    else if (message.includes(TEAM_ORDER_LOCKED)) setAlert(s('lock'));
+    else if (message.includes(TEAM_ORDER_LOCKED)) setAlert(s(command?.action === 'confirm' ? 'checkResult' : 'lock'));
     else if (message.includes(TEAM_ORDER_CYCLE)) setAlert(s('conflict'));
     else if (message.includes(TEAM_ORDER_INVALID)) setAlert(t('invalid'));
     else if (command) { setRetry(command); setAlert(s('confirm')); }
@@ -201,16 +230,19 @@ export function TeamWorkflowLibrary(props: Props) {
 
   async function apply(command: Change) {
     if (writing.current || props.offline || props.disabled || !manage || (retry && retry !== command)) return false;
+    if (!library?.supportsConfirmedSteps && ['apply', 'advance', 'confirm', 'restart'].includes(command.action)) {
+      setAlert(s('oldServer')); return false;
+    }
     writing.current = true;
     const seq = ++sequence.current;
     setPending(true); onSaving(true); setAlert('');
     try {
       const result = await window.studio.teamWorkflowPlans({ ...scope, operation: command });
       if (seq !== sequence.current) return false;
-      const assign = command.action === 'save' && linked && result.selected && !result.selected.active;
+      const assign = result.supportsConfirmedSteps && command.action === 'save' && linked && result.selected && !result.selected.active;
       if (!assign) setLinked(undefined);
       setRetry(undefined); setLibrary(result); setMode(assign ? 'review' : result.selected ? 'view' : 'list');
-      if (command.action === 'apply' || command.action === 'advance') props.reload();
+      if (command.action === 'apply' || command.action === 'advance' || command.action === 'confirm' || command.action === 'restart') props.reload();
       return true;
     } catch (reason) {
       if (seq === sequence.current) { setRetry(undefined); failure(reason, command); }
@@ -263,14 +295,18 @@ export function TeamWorkflowLibrary(props: Props) {
             {manage && !detail.active && <button type="button" className="text-button" onClick={() => enter('edit')}>
               <Pencil size={14} />{t('edit')}</button>}
           </div>
-          <View key={detail.id} board={board} detail={detail} apply={apply} manage={manage} onOpenCard={props.onOpenCard}
+          {!library?.supportsConfirmedSteps && !detail.active && <p role="status">{s('oldServer')}</p>}
+          <View key={detail.id} board={board} detail={detail} apply={apply} manage={manage && !!library?.supportsConfirmedSteps} onOpenCard={props.onOpenCard}
             review={() => enter('review')} />
         </> : <>
           {manage ? <WorkflowPlanStart language={language} columns={columns} disabled={!library}
+            illustrate={illustrate && library?.supportsConfirmedSteps === true}
             onLink={() => enter('pair')}
             onCreate={plan => { setExample(plan); enter('new'); }} />
             : <div><h3>{t('library')}</h3><p>{s('role')}</p></div>}
           {!library && !alert && <p role="status">{w('loading')}</p>}
+          {manage && library && !library.supportsConfirmedSteps && <p role="status">{s('oldServer')}</p>}
+          {manage && library && !board.cards.length && !illustrate && <p>{w('startPlanning')}</p>}
           {manage && !columns.length && <p role="status">{s('inactive')}</p>}
           {[true, false].map(active => {
             const entries = library?.entries.filter(plan => plan.active === active);

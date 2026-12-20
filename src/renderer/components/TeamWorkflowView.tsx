@@ -6,7 +6,8 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
 import { TeamFollowNotice } from './TeamFollowStart';
-import { ManagerRunOrder } from './TeamRunDependencies';
+import { WorkflowOrder } from './WorkflowOrder';
+import { boardLabels } from '../board-language';
 import { TeamRunOrderEditor } from './TeamRunOrderEditor';
 import { useTeamProjectRead, type TeamReadScope } from './useTeamProjectRead';
 import { TeamWorkflowLibrary } from './TeamWorkflowLibrary';
@@ -85,14 +86,23 @@ function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, boa
   const [agreementEditing, setAgreementEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [planEditing, setPlanEditing] = useState(false);
-  const editing = orderEditing || agreementEditing || managerEditing || planEditing;
+  const [unlinking, setUnlinking] = useState(false);
+  const editing = orderEditing || agreementEditing || managerEditing || planEditing || unlinking;
   useLayoutEffect(() => registerLeaveGuard?.(() => !saving &&
     (!editing || window.confirm(t('discard')))),
   [editing, saving, registerLeaveGuard, language]);
 
   const scope = { workspaceId, projectId, memberId };
   const card = board.cards.find(item => item.id === selected);
-  const hasLinks = board.cards.some(item => !item.completedAt && item.runGate?.dependencies.length);
+  const byId = new Map(board.cards.map(item => [item.id, item]));
+  const b = boardLabels(language);
+  const origins = { plan: t('workflows'), split: b('subtask'), manual: b('card'), whiteboard: b('whiteboard') };
+  const links = board.cards.flatMap(next => next.completedAt ? [] : (next.runGate?.dependencies ?? []).map(dep => ({
+    first: byId.get(dep.prerequisiteCardId) ?? { id: dep.prerequisiteCardId, title: t('gone'), revision: -1 },
+    next, revision: next.revision,
+    removable: dep.source === 'manual' && byId.has(dep.prerequisiteCardId),
+    status: { blocked: dep.status === 'blocked', detail: dep.detail, source: origins[dep.source] },
+  }))).sort((a, b) => Number(b.status.blocked) - Number(a.status.blocked));
   const paused = board.projectPauseState === 'requested' ? t('stopping')
     : board.projectPauseState === 'paused' ? t('projectPaused') : '';
   return <>
@@ -100,18 +110,26 @@ function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, boa
     {board.truncated && <p role="status">{t('partial')}</p>}
     {board.supportsWorkflowPlans ? <TeamWorkflowLibrary workspaceId={workspaceId} projectId={projectId}
       expectedMemberId={memberId} board={board} manage={reorder} onEditing={setPlanEditing} onSaving={setSaving}
-      disabled={orderEditing || agreementEditing || managerEditing} offline={offline} reload={reload}
+      disabled={orderEditing || agreementEditing || managerEditing || unlinking} offline={offline} reload={reload}
       onOpenCard={onOpenCard} onAccessDenied={onAccessDenied} />
       : reorder && <p className="team-workspace-muted">{teamPlanText(language)('update')}</p>}
     {!planEditing && <>
     {!offline && <TeamFollowNotice {...scope} cards={board.cards} onOpenCard={onOpenCard} />}
-    {!board.cards.length ? <p>{t('startPlanning')}</p> : <>
-      {hasLinks && <ManagerRunOrder language={language} cards={board.cards} onOpenCard={onOpenCard} initiallyOpen />}
+    {!board.cards.length ? (!board.supportsWorkflowPlans || !reorder) && <p>{t('startPlanning')}</p> : <>
+      <WorkflowOrder language={language} rows={links} onOpen={id => { if (byId.has(id)) onOpenCard(id); }}
+        locked={offline || !!paused || board.queueState === 'running' || orderEditing || managerEditing || agreementEditing}
+        onSaving={setSaving} onEditing={setUnlinking} onDenied={onAccessDenied}
+        onRemove={reorder ? async ({ first, next }, mutationId) => {
+          await window.studio.changeTeamRunOrder({ workspaceId, projectId, expectedMemberId: memberId,
+            action: 'remove', confirmed: true, mutationId, expectedChildRevision: next.revision,
+            childCardId: next.id, prerequisiteCardId: first.id, expectedPrerequisiteRevision: first.revision });
+          reload();
+        } : undefined} />
       <TeamManagerCoordination {...scope} workflow canReorder={reorder} board={board} offline={offline}
         refresh={revision} canManage={coordinate} onAccessDenied={onAccessDenied} onOpenCard={onOpenCard}
         onSelect={setSelected} onEditing={setManagerEditing} onSaving={setSaving}
-        cardEditing={agreementEditing || orderEditing || saving} onSaved={id => { setSelected(id); reload(); }} />
-      {!managerEditing && <section className="workflow-plan" aria-label={t('linkCards')}>
+        cardEditing={agreementEditing || orderEditing || unlinking || saving} onSaved={id => { setSelected(id); reload(); }} />
+      {!managerEditing && !unlinking && <section className="workflow-plan" aria-label={t('linkCards')}>
         <h3>{coordinate ? t('linkCards') : t('agreements')}</h3>
         <p>{coordinate ? t('chooseWaiting')
           : t('chooseRead')}</p>

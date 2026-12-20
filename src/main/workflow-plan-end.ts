@@ -38,7 +38,7 @@ function inspect(store: StudioStore, projectId: string, runId: string) {
     throw Error(busy);
   if (!entries.some(({ flow }) => flow.state !== 'draft') || entries.every(({ flow }) => flow.state === 'done'))
     throw Error(changed);
-  const independent = runDependencyRows(store, rows.map(row => row.card_id));
+  const independent = runDependencyRows(store, rows.map(row => row.card_id), true);
   const releases = entries.filter(({ flow }) => flow.state !== 'done').map(({ flow, card }) => ({
     cardId: card.id, title: card.title, remaining: flow.steps.length - flow.currentStep,
     predecessors: flow.plan!.after.map(id => links.get(id)!),

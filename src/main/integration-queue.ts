@@ -1,3 +1,4 @@
+import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { ExpectedMemberIntegration, IntegrationItem, IntegrationPolicy, IntegrationState } from '../shared/integration-queue';
@@ -34,7 +35,8 @@ export function cardFingerprint(store: StudioStore, cardId: string): string {
   const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(cardId) as { content_revision: number };
   // A later run must not revive review and test evidence from an older agreement.
   const group = coordinationForCard(store, cardId);
-  return fingerprint([revision.content_revision, store.card(cardId), ...(group ? [group.id, group.revision] : [])]);
+  return fingerprint([revision.content_revision, store.card(cardId), ...(group ? [group.id, group.revision] : []),
+    ...basisFingerprint(store, cardId)]);
 }
 
 function latestIntegrationRun(store: StudioStore, cardId: string) {
@@ -44,7 +46,8 @@ function latestIntegrationRun(store: StudioStore, cardId: string) {
 
 function latestSuccessfulRun(store: StudioStore, cardId: string, worktreePath: string): boolean {
   const last = latestIntegrationRun(store, cardId);
-  return Boolean(last?.state === 'exited' && last.exit_code === 0 && last.worktree_path === worktreePath);
+  return Boolean(last?.state === 'exited' && last.exit_code === 0 && last.worktree_path === worktreePath
+    && !basisSessionBlocker(store, last.id));
 }
 
 function qaFailure(store: StudioStore, cardId: string): string | null {

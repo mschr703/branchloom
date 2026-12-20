@@ -172,6 +172,59 @@ it.each(['same', 'removed', 'switched'])('prepares an owner reply only after rev
   } finally { await view.unmount(); }
 });
 
+it.each(['active', 'reaccepted', 'different team', 'role lost', 'archived', 'profile changed'])(
+  'revalidates deputy, device and project before showing a private reply (%s)', async mode => {
+    vi.useFakeTimers();
+    const scope = { workspaceId: 'team', projectId: 'remote', memberId: 'admin' };
+    const member = { id: scope.memberId, role: 'admin', revokedAt: null, workspaceId: scope.workspaceId };
+    const project = { id: 'remote', canEditDraft: true, canStartAgent: true, canManageTask: true, canAcceptPlan: true, archived: false };
+    const assignment = { id: 'mandate', deputyId: member.id, deputyName: 'Jo', ownerId: 'owner', ownerName: 'Kim',
+      active: true, expiresAt: Date.now() + 60_000 };
+    const current = { ...scope, assignment, revision: 3, acceptedHere: true };
+    const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1,
+      deputy: assignment, assignmentRevision: current.revision };
+    const question = 'Wie planen wir den Hafen?';
+    const original = { id: 'm', projectId: 'remote', topicCardId: null, authorId: 'member', authorName: 'Jo',
+      mutationId: 'input', createdAt: '2026-01-03T08:30:00Z', body: question };
+    const answer = 'Der Hafen braucht einen geeigneten Standort.';
+    const postTeamProjectMessage = vi.fn();
+    const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null),
+      teamWorkspace: vi.fn(async () => ({ member: { ...member }, projects: [{ ...project }] })),
+      teamBoard: vi.fn().mockResolvedValue({ cards: [], columns: [], projectPauseState: 'active' }),
+      listTeamProjectMessages: async () => [original], postTeamProjectMessage,
+      previewDeviceManager: async () => ({ ...profile, question, cards: [], approval: 'example' }),
+      startDeviceManager: async () => ({ ...scope, attempts: 1, limit: 5, answer, proposals: [], references: [] }),
+      teamManagerSettings: async () => ({ workspaceId: 'team', repliesSupported: false }),
+      teamManagerDeputy: async () => ({ ...current }), supportsDeviceManager: () => true,
+      deviceManagerSettings: async () => ({ ...profile }) });
+    const click = (text: string) => act(async () => {
+      const button = [...view.host.querySelectorAll('button')].find(item => item.textContent?.trim() === text);
+      if (!button) throw Error(text);
+      button.click();
+    });
+    try {
+      await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" remoteWorkspaceId="team"
+        onPrivateChange={vi.fn()} active />));
+      expect(view.host.querySelector('.manager-deputy-identity')?.textContent).toContain('Jo vertritt Kim');
+      await click('Privat mit Manager besprechen');
+      await click('Vorschau ansehen');
+      await click('An Codex senden');
+      expect(view.host.querySelector('.manager-in-chat')?.textContent).toContain(answer);
+      if (mode === 'reaccepted') current.revision++;
+      if (mode === 'different team') member.workspaceId = 'other';
+      if (mode === 'role lost') member.role = 'editor';
+      if (mode === 'archived') project.archived = true;
+      if (mode === 'profile changed') profile.assignmentRevision++;
+      if (mode === 'active' || mode === 'profile changed') await click('Antwort im Teamchat vorbereiten');
+      else await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+      expect(view.host.querySelector('.manager-in-chat')).toBeNull();
+      const body = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value ?? '';
+      if (mode === 'active') expect(body).toContain(answer);
+      else expect(body).not.toContain(answer);
+      expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    } finally { await view.unmount(); vi.useRealTimers(); }
+  });
+
 it('loads one scoped portrait for repeated authors, keeping the name recorded with the message', async () => {
   const message = { id: 'one', projectId: 'project', authorId: 'other', authorName: 'Earlier', body: 'Shared plan',
     createdAt: '2026-01-03T08:30:00Z' };
@@ -195,7 +248,8 @@ it('keeps the private device manager separate from shared messages for a verifie
   const onDeviceManager = vi.fn();
   const requestTeamManagerReply = vi.fn();
   const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null),
-    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'owner', role: 'owner' }, projects: [{ id: 'remote', canEditDraft: true }] }),
+    teamWorkspace: vi.fn().mockResolvedValue({ member: { id: 'owner', role: 'owner', workspaceId: 'team' },
+      projects: [{ id: 'remote', canEditDraft: true, canStartAgent: true, canManageTask: true, canAcceptPlan: true }] }),
     teamBoard: vi.fn().mockResolvedValue({ cards: [] }),
     listTeamProjectMessages: vi.fn().mockResolvedValue([]), requestTeamManagerReply,
     teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', repliesSupported: false }),

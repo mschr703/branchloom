@@ -1,5 +1,8 @@
 import { AgentIdentity } from './AgentIdentity';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { currentReview, sameReview } from '../team-review-followup';
+import { PublishReviewFollowups, type ReviewFeed } from './ReviewFollowups';
+import { reviewText } from './review-followup-language';
 import { ArrowRight, Bell, SlidersHorizontal, X } from 'lucide-react';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import type { ReleaseUpdateState } from '../../shared/release-update';
@@ -276,9 +279,10 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
         if (active && epoch === reminderEpoch.current && requestId === generation) {
           const currentTime = Date.now();
           const storage = availableStorage();
-          setCalendarNotices(page.items.filter((item) => {
-            return dueTeamReminders([item.event], item.scope, reminderPreferences,
-              loadTeamReminderState(storage, item.scope), new Date(currentTime)).length > 0;
+          setCalendarNotices(page.items.flatMap((item) => {
+            if (!dueTeamReminders([item.event], item.scope, reminderPreferences,
+              loadTeamReminderState(storage, item.scope), new Date(currentTime)).length) return [];
+            return [item.review && !currentReview(item.review, currentTime) ? { ...item, review: undefined } : item];
           }));
           setCalendarLimited(page.limited);
         }
@@ -501,6 +505,57 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
         entry.scope.memberId === item.scope.memberId && entry.key === item.key)));
   }
 
+  const reviews = reviewText(language);
+  const publish = useContext(PublishReviewFollowups);
+  const visibleNotices = useRef(calendarNotices);
+  const checkingReview = useRef(false);
+  const openReview: ReviewFeed['open'] = async (target, to, valid = () => true) => {
+    const epoch = reminderEpoch.current;
+    const visible = () => epoch === reminderEpoch.current && !document.hidden && valid() &&
+      visibleNotices.current.some(item => item.review && sameReview(item.review, target));
+    if (checkingReview.current || !visible() || (to === 'calendar' ? !onOpenTeamCalendar : !onOpenTeamDiscussion))
+      return false;
+    checkingReview.current = true;
+    const { workspaceId, projectId, memberId } = target;
+    const key = target.eventId + '@' + target.startsAt;
+    setCalendarOpening(key);
+    try {
+      const storage = availableStorage();
+      const page = await loadTeamCalendarNotices(projectId, reminderPreferences, storage, undefined, { workspaceId, memberId });
+      if (!visible()) return false;
+      const notice = page.items.find(item => item.review && sameReview(item.review, target));
+      const now = new Date();
+      if (!notice?.review || !currentReview(notice.review, now.getTime()) || !dueTeamReminders([notice.event],
+        notice.scope, reminderPreferences, loadTeamReminderState(storage, notice.scope, now), now).length) {
+        // A failed or empty scoped read invalidates every old title from that account.
+        setCalendarNotices(items => items.filter(item => item.scope.workspaceId !== workspaceId ||
+          item.scope.memberId !== memberId || (!page.limited && page.items.length > 0 && item.key !== key)));
+        setCalendarError(page.limited ? 'accessError' : 'eventStale');
+        return false;
+      }
+      setOpen(false);
+      if (to === 'calendar') onOpenTeamCalendar?.({ workspaceId, projectId, eventId: target.eventId, startsAt: target.startsAt });
+      else onOpenTeamDiscussion?.({ workspaceId, projectId, topicCardId: target.cardId });
+      return true;
+    } catch {
+      if (visible()) { setCalendarNotices([]); setCalendarError('accessError'); }
+      return false;
+    } finally {
+      checkingReview.current = false;
+      if (epoch === reminderEpoch.current) setCalendarOpening('');
+    }
+  };
+  useLayoutEffect(() => {
+    visibleNotices.current = calendarNotices;
+    const active = calendarNotices.flatMap(item => item.review ? [item.review] : []);
+    if (!publish || !active.length || !onOpenTeamDiscussion || !onOpenTeamCalendar) return;
+    publish({ reviews: active, open: openReview, dismiss: target => {
+      const item = visibleNotices.current.find(entry => entry.review && sameReview(entry.review, target));
+      if (item) clearReminder(item, 'dismiss');
+    } });
+    return () => publish(null);
+  }, [calendarNotices, publish, Boolean(onOpenTeamDiscussion), Boolean(onOpenTeamCalendar)]);
+
   return <div className="notification-center" ref={root}>
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
       aria-label={`${label}${badge ? `: ${newCount(badge)}` : ''}`}
@@ -550,6 +605,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           className="notification-item notification-reminder">
           <button type="button" className="notification-reminder-open" disabled={calendarOpening === item.key}
             onClick={() => {
+              if (item.review) { void openReview(item.review, 'calendar'); return; }
               const epoch = reminderEpoch.current;
               setCalendarOpening(item.key);
               void window.studio.teamWorkspace(item.scope.workspaceId).then(async workspace => {
@@ -586,12 +642,16 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
               }).finally(() => { if (epoch === reminderEpoch.current) setCalendarOpening(''); });
             }}>
             <span className="notification-item-meta"><span>{item.event.kind === 'review' ? t.review : t.meeting} · {runNoticeTime(item.event.startsAt, language)}</span>
-              <span className="notification-new">{item.late ? t.missed : t.due}</span></span>
+              <span className="notification-new">{item.review ? reviews('ended') : item.late ? t.missed : t.due}</span></span>
             <strong>{item.event.title}</strong>
-            <span className="notification-item-detail">{t.openEvent}</span>
+            <span className="notification-item-detail">{item.review ?
+              <>{reviews('subject')} · <bdi>{item.review.cardTitle}</bdi></> : t.openEvent}</span>
             <ArrowRight size={14} aria-hidden="true" />
           </button>
-          <div className="notification-reminder-actions"><button type="button" onClick={() => clearReminder(item, 'snooze')}>{t.snooze}</button>
+          <div className="notification-reminder-actions">
+            {item.review && onOpenTeamDiscussion && <button type="button" disabled={calendarOpening === item.key}
+              onClick={() => void openReview(item.review!, 'discussion')}>{reviews('discussion')}</button>}
+            <button type="button" onClick={() => clearReminder(item, 'snooze')}>{t.snooze}</button>
             <button type="button" onClick={() => clearReminder(item, 'dismiss')}>{t.dismissReminder}</button></div>
         </div>)}
         {calendarNotices.length > 5 || calendarLimited ? <p className="notification-more">{calendarLimited

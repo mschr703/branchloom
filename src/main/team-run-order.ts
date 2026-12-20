@@ -31,6 +31,7 @@ function changeEdge(store: StudioStore, change: TeamRunOrderChange): void {
     // Guard both inherited sources even if a legacy database also contains a manual row.
     const removed = db.prepare(`DELETE FROM card_run_dependencies
       WHERE child_card_id = @child AND prerequisite_card_id = @prerequisite
+        AND NOT EXISTS (SELECT 1 FROM workflow_active_links a WHERE a.child=@child AND a.parent=@prerequisite)
         AND NOT EXISTS (SELECT 1 FROM team_workflow_bindings b, json_each(b.after_json) edge
           WHERE b.card_id = @child AND edge.value = @prerequisite)
         AND NOT EXISTS (SELECT 1 FROM card_splits WHERE child_card_id = @child AND depends_on_card_id = @prerequisite)

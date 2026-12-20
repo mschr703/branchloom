@@ -8,6 +8,7 @@ import { managerPlanLabels } from './manager-plan-language';
 import { liveSupplement, type SupplementAction, type SupplementLink } from '../../shared/team-run-supplement';
 import { supplementLabels } from './team-run-supplement-language';
 import { TeamRunSupplement } from './TeamRunSupplement';
+import { checkRunRecipient, runOffer, transmitRunOffer } from './DirectRunSupplement';
 import { useUiLanguage } from '../ui-language';
 
 type Props = {
@@ -96,10 +97,7 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
     setNotice('');
     if (live) {
       if (!settings || !target.memberRun || !canSend) return;
-      setReview({ kind: 'live', command: { workspaceId, projectId, expectedMemberId: memberId, cardId: target.id,
-        runId: target.memberRun.runId, actorId: target.memberRun.actorId, revision: target.revision,
-        action: 'offer', requestId: crypto.randomUUID(), confirmed: true, text: text.trim(),
-        ...(settings.deputy && { assignmentId: settings.deputy.id, assignmentRevision: settings.assignmentRevision }) } });
+      setReview({ kind: 'live', command: runOffer(scope, settings, target, text) });
       return;
     }
     const shared = { workspaceId, projectId, expectedMemberId: memberId, mutationId: crypto.randomUUID() };
@@ -141,14 +139,10 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
         if (alive.current) setReceipt({ id: result.prerequisiteCardId, card: true });
       } else if (review.kind === 'live') {
         const command = review.command;
-        if (!liveSupplement(card, fresh.observedAt) || fresh.queueState === 'running' ||
-          card.memberRun?.runId !== command.runId || card.memberRun.actorId !== command.actorId ||
-          card.memberRun.actorName !== target.memberRun?.actorName) throw Error(TEAM_ORDER_CHANGED);
+        checkRunRecipient(command, target, fresh);
         sent = true;
-        const result = await window.studio.teamRunSupplement(command);
-        if (result.runId !== command.runId || result.requestId !== command.requestId || result.text !== command.text ||
-          result.actorId !== command.actorId || result.senderId !== memberId || result.cardId !== target.id) throw Error();
-        if (alive.current) setSentRun({ cardId: target.id, link: { runId: result.runId, state: result.state } });
+        const link = await transmitRunOffer(command);
+        if (alive.current) setSentRun({ cardId: target.id, link });
       } else {
         sent = true;
         const command = review.command;

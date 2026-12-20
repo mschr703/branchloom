@@ -639,20 +639,22 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           canAssignColors={owner && !archived} agentAccess={agentAccess} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
           observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} />}
         {workArea === 'manager' && <>
-          {board && memberId && !managerOffline && !archived && <TeamJointResults key={memberId} {...scoped} memberId={memberId}
+          {board && memberId && !managerOffline && !archived && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
             board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
-          {!archived && !managerOffline && <TeamManagerDeputyPanel key={memberId} state={deputy} owner={owner} members={members ?? []} />}
+          {!archived && !managerOffline && <TeamManagerDeputyPanel key={'deputy:' + memberId} state={deputy} owner={owner} members={members ?? []} />}
           {archived ? <p className="team-workspace-muted">{t.openActive}</p> : deviceManager ? board && (!managerOffline || managerEditing)
-            ? <DeviceTeamManager key={memberId + (deputy.acting?.id ?? '')} {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard}
+            ? <DeviceTeamManager key={JSON.stringify([memberId, currentMember?.roleRevision, deputy.acting?.id])}
+              {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard}
+              profileAssignment={deputy.acting && deputy.current ? { id: deputy.acting.id, revision: deputy.current.revision } : undefined}
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">{t.needAccess}</p>
             : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)} />}
           {board && !archived && <ManagerRunOrder key={selectedProject.id} cards={board.cards} offline={managerOffline}
             onOpenCard={!managerEditing && !managerOffline ? onOpenCard : undefined} />}
           {owner && memberId && !localOwner && !archived && typeof window.studio.teamMemberReviewRoute === 'function' &&
-            <TeamMemberReviewRoutePanel key={memberId} {...scoped} memberId={memberId} offline={managerOffline} />}
+            <TeamMemberReviewRoutePanel key={'route:' + memberId} {...scoped} memberId={memberId} offline={managerOffline} />}
           {board && memberId && !localOwner && !managerOffline && currentMember?.canStartAgent && selectedProject.canStartAgent &&
-            typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={memberId} {...scoped}
+            typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={'usage:' + memberId} {...scoped}
               expectedMemberId={memberId} cardTitles={new Map(board.cards.map(item => [item.id, item.title]))}
               refreshKey={board.recentMemberRuns?.map(row => row.runId + row.state).join('|')} />}
           <TeamManagerActivity {...scoped} expectedMemberId={memberId} isOwner={owner && !archived} coordinationCards={board?.cards} visibleCards={board?.cards.map((card) => card.id) ?? []}
@@ -666,6 +668,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           <TeamChatChannel {...scoped} memberId={memberId} canPost={selectedProject.canEditDraft}
             canPropose={selectedProject.canProposePlan} canAskManager={owner && !archived} localOwner={Boolean(localOwner)}
             deviceMode={deviceManager && !managerOffline ? 'inline' : undefined} deviceDeputy={deputy.acting}
+            deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
             onDeviceManager={() => setWorkArea('manager')} onOpenCard={onOpenCard} onRecheck={refreshMembers}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}
             focusTopic={managerRunFocus ?? (focusDiscussion && isHere(focusDiscussion) ?

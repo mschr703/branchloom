@@ -6,6 +6,7 @@ import { cardRunGate, runDependencyRows } from './parallel-runs';
 import { projectRunPause } from './project-pause';
 import { profileReader } from './workflow-plan';
 import { workflowRoundGeneration } from './workflow-round-ledger';
+import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanInputs } from './workflow-plan-inputs';
 export { openRoundQuestion } from './workflow-plan-inputs';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
@@ -48,7 +49,8 @@ export function taskScope(store: StudioStore, flow: Workflow): string {
     WHERE workflow_id = ? ORDER BY step_index`).all(flow.id);
   return digest([flow.id, flow.projectId, flow.name, flow.plan, flow.steps, profiles,
     card.id, card.archivedAt, card.completedAt, completionEvent, card.plannedDueDate, card.assigneeMemberId, revision,
-    runDependencyRows(store, [card.id])]);
+    runDependencyRows(store, [card.id]),
+    store.db.prepare('SELECT digest FROM workflow_plan_manual_results WHERE workflow_id=?').pluck().get(flow.id)]);
 }
 
 export function reviewRound(store: StudioStore, projectId: string, runId: string, limits: WorkflowRoundLimits) {
@@ -75,7 +77,7 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
     tasks.push(task);
     // Never call a resume path here. Resume can approve a manual action or repeat prior work.
     if (flow.state === 'done') task.boundary = 'done';
-    else if (stopping) task.boundary = 'blocked';
+    else if (stopping || planInputBlocker(store, flow)) task.boundary = 'blocked';
     else if (flow.state !== 'draft' || flow.currentStep !== 0 || card.archivedAt || card.completedAt
       || store.db.prepare('SELECT 1 FROM workflow_progress WHERE workflow_id = ?').get(flow.id)) task.boundary = 'paused';
     else if (flow.plan.after.some(id => {

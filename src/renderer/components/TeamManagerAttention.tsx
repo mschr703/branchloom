@@ -6,6 +6,9 @@ import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../..
 import { managerReportKey, managerSignals, type ManagerSignal } from '../team-manager-attention';
 import { useUiLanguage } from '../ui-language';
 import { jointLabels } from '../manager-joint-checks';
+import { areasForMember } from '../team-work-areas';
+import { useAreaExpiry } from './TeamWorkAreas';
+import type { TeamWorkAreas } from '../../shared/team-work-areas';
 import { TeamJointReview } from './TeamJointResults';
 import { TeamManagerCoordination, managerAccessDenied } from './TeamManagerCoordination';
 import './team-manager-attention.css';
@@ -19,13 +22,16 @@ type Props = {
   roleRevision?: number;
   /** A timeline already reads this data. null means no confirmed report yet. */
   overview?: TeamManagerCoordinationOverview | null;
+  onWorkAreas?: (data: TeamWorkAreas | undefined) => void;
+  areaRefresh?: number;
 };
 
 const noop = () => {};
 type Review = { proposal: TeamManagerProposal; current: boolean; cancel: () => void; saving: (pending: boolean) => void };
 
-function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, overview }: Props, refresh: number, close: () => void) {
-  const localRead = overview === undefined && !offline && board.cards.length > 1
+function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, overview, onWorkAreas }: Props, refresh: number, close: () => void) {
+  const areas = !!onWorkAreas && typeof window.studio?.changeTeamWorkArea === 'function';
+  const localRead = overview === undefined && !offline && board.cards.length > (areas ? 0 : 1)
     && typeof window.studio?.teamManagerCoordination === 'function';
   const key = useMemo(() => localRead ? managerReportKey(board) : '', [board, localRead]);
   const [last, setLast] = useState<{ key: string; data: TeamManagerCoordinationOverview } | null>(null);
@@ -38,7 +44,8 @@ function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, 
       if (!active || pending || document.hidden) return;
       pending = true;
       try {
-        const data = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId });
+        const data = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId,
+          ...(areas && { includeWorkAreas: true }) });
         if (!active) return;
         if (data?.workspaceId !== workspaceId || data.projectId !== projectId) { setLast(null); close(); }
         else setLast({ key, data });
@@ -56,7 +63,7 @@ function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, 
       clearTimeout(start); clearInterval(timer);
       document.removeEventListener('visibilitychange', read);
     };
-  }, [localRead, workspaceId, projectId, memberId, key, refresh, close]);
+  }, [localRead, workspaceId, projectId, memberId, key, refresh, close, areas]);
   if (offline) return null;
   if (overview !== undefined)
     return overview?.workspaceId === workspaceId && overview.projectId === projectId ? overview : null;
@@ -173,11 +180,17 @@ function Attention(props: Props) {
   // result open across that refresh. Account, role and project changes still unmount Attention.
   const [results, setResults] = useState<string | null>(null);
   const close = useCallback(() => { setOpen(false); setResults(null); }, []);
-  const evidence = useManagerEvidence(props, revision, close);
-  const report = useMemo(() => evidence?.canManage && props.canManage === false
-    ? { ...evidence, canManage: false, canAnalyze: false } : evidence, [props.canManage, evidence]);
+  const evidence = useManagerEvidence(props, revision + (props.areaRefresh ?? 0), close);
+  const data = areasForMember(evidence?.workAreas, props);
+  const expiry = useAreaExpiry(data);
+  useLayoutEffect(() => {
+    props.onWorkAreas?.(data);
+    return () => props.onWorkAreas?.(undefined);
+  }, [props.onWorkAreas, data]);
+  const report = useMemo(() => evidence && { ...evidence, workAreas: data,
+    ...(props.canManage === false && { canManage: false, canAnalyze: false }) }, [props.canManage, evidence, data]);
   const language = useUiLanguage();
-  const signals = useMemo(() => managerSignals(props.board, report, language), [props.board, report, language]);
+  const signals = useMemo(() => managerSignals(props.board, report, language), [props.board, report, language, expiry]);
   const top = signals[0];
   const target = top?.cards.find(c => c.id === top.target);
   return <>

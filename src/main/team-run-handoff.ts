@@ -6,6 +6,7 @@ import type { TeamRunHandoff } from '../shared/team-run-handoff';
 import { runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { planHash } from './team-coordination';
+import { workflowPrerequisites } from './team-workflow-progress';
 
 export function installTeamRunHandoff(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS team_member_prerequisites (
@@ -22,6 +23,11 @@ export function installTeamRunHandoff(db: Database.Database) {
 
 /** Bind the exact shared receipts before handing out a launch. No peer prompts or repository paths. */
 export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamRunGate, group: TeamCoordinationGroup | null) {
+  for (const edge of workflowPrerequisites(store.db, [gate.cardId])) {
+    if (!edge.confirmation) throw new Error('Der vorherige Team-Ablauf ist noch nicht bestätigt.');
+    store.db.prepare(`INSERT INTO team_workflow_handoffs (run_id,card_id,plan_id,confirmation,manual)
+      VALUES (?,?,?,?,?)`).run(runId, edge.parent, edge.planId, edge.confirmation, edge.manual);
+  }
   const insert = store.db.prepare(`INSERT INTO team_member_prerequisites
     (run_id, card_id, predecessor_id, local_id, last_member_id, revision, planned_due_date)
     SELECT ?, id, ?, (SELECT id FROM sessions WHERE card_id = c.id ORDER BY started_at DESC, rowid DESC LIMIT 1),
@@ -118,7 +124,9 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
       OR p.local_id IS NOT (SELECT id FROM sessions WHERE card_id = p.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
       OR p.last_member_id IS NOT (SELECT id FROM team_member_runs WHERE card_id = p.card_id ORDER BY rowid DESC LIMIT 1)
       OR link.group_id IS NOT g.id
-      OR (p.predecessor_id IS NULL AND (p.local_id IS NULL OR c.planned_due_date IS NOT p.planned_due_date
+      OR (step.run_id IS NOT NULL AND (progress.state IS NOT 'confirmed'
+        OR progress.confirmation IS NOT step.confirmation OR progress.step IS NOT progress.total))
+      OR (p.predecessor_id IS NULL AND ((p.local_id IS NULL AND step.manual IS NOT 1) OR c.planned_due_date IS NOT p.planned_due_date
         OR local.group_id IS NOT g.id OR local.revision IS NOT g.revision))
       OR (p.predecessor_id IS NOT NULL AND (
         source.id IS NULL OR source.state <> 'succeeded' OR source.exit_code IS NOT 0
@@ -145,6 +153,8 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
       )) AS stale
     FROM inputs i JOIN team_member_prerequisites p USING(run_id)
     JOIN team_member_runs child ON child.id = p.run_id
+    LEFT JOIN team_workflow_handoffs step ON step.run_id=p.run_id AND step.card_id=p.card_id
+    LEFT JOIN team_workflow_confirmations progress ON progress.card_id=step.card_id AND progress.plan_id=step.plan_id
     LEFT JOIN cards c ON c.id = p.card_id AND c.project_id = child.project_id
     LEFT JOIN team_coordination_cards link ON link.card_id = c.id
     LEFT JOIN team_coordination_groups g ON g.id = link.group_id AND g.project_id = child.project_id

@@ -11,13 +11,23 @@ export type TeamPlanOperation =
   | (Mutation & (
     | { action: 'save'; previous: PlanVersion | null; plan: WorkflowPlan }
     | { action: 'apply'; source: PlanVersion; columnId: string; bindings: Array<CardBinding | null> }
-    | { action: 'advance'; source: PlanVersion; card: CardBinding; step: number }
+    | { action: 'advance'; source: PlanVersion; card: CardBinding; step: number; stepRevision?: number }
+    | { action: 'confirm' | 'restart'; source: PlanVersion; card: CardBinding; step: number; stepRevision: number }
     | { action: 'remove' | 'archive'; source: PlanVersion }
   ));
 export type TeamWorkflowPlanRequest = PlanScope & { operation: TeamPlanOperation };
 export type PlanSummary = PlanVersion & { name: string; active: boolean; size: number };
-export type PlanDetail = PlanSummary & { plan: WorkflowPlan; cards: Array<{ cardId: string; step: number }> };
+export interface StepProgress {
+  revision: number;
+  state: 'waiting' | 'selected' | 'confirmed' | 'stale';
+  cardRevision: number;
+  columnId: string;
+  needsRun: boolean;
+}
+export type PlanPosition = { cardId: string; step: number; progress?: StepProgress };
+export type PlanDetail = PlanSummary & { plan: WorkflowPlan; cards: PlanPosition[] };
 export interface TeamPlanLibrary {
+  supportsConfirmedSteps?: true;
   projectId: string; workspaceId: string; memberId: string;
   entries: PlanSummary[];
   selected: PlanDetail | null;
@@ -71,9 +81,14 @@ function operation(value: unknown): TeamPlanOperation {
     previous: raw.previous === null ? null : version(raw.previous) };
   const source = version(raw.source);
   if (action === 'archive' || action === 'remove') return { action, mutationId, confirmed, source };
-  if (action === 'advance') {
-    if (!revision(raw.step) || raw.step > 29) return invalidPlan();
-    return { action, mutationId, confirmed, source, card: binding(raw.card), step: raw.step };
+  if (action === 'advance' || action === 'confirm' || action === 'restart') {
+    if (!revision(raw.step) || raw.step > 30 || (action === 'advance' ? raw.step === 30 : !raw.step)) return invalidPlan();
+    const card = binding(raw.card);
+    // Older clients may select the first step. They cannot confirm or skip one.
+    if (action === 'advance' && raw.step === 0 && raw.stepRevision === undefined)
+      return { action, mutationId, confirmed, source, card, step: raw.step };
+    if (!revision(raw.stepRevision)) return invalidPlan();
+    return { action, mutationId, confirmed, source, card, step: raw.step, stepRevision: raw.stepRevision };
   }
   if (action !== 'apply' || !uuid(raw.columnId) || !Array.isArray(raw.bindings) ||
       !raw.bindings.length || raw.bindings.length > 30) return invalidPlan();
@@ -97,7 +112,7 @@ function summary(value: unknown): PlanSummary {
 }
 
 export function checkedPlanLibrary(value: unknown, request: TeamWorkflowPlanRequest): TeamPlanLibrary {
-  const { workspaceId, projectId, memberId, entries: items, selected: detail, receipt: proof } = record(value);
+  const { workspaceId, projectId, memberId, entries: items, selected: detail, receipt: proof, supportsConfirmedSteps } = record(value);
   const op = request.operation;
   if (workspaceId !== request.workspaceId || projectId !== request.projectId || memberId !== request.expectedMemberId ||
     !Array.isArray(items) || items.length > libraryLimit) return invalidPlan();
@@ -108,12 +123,19 @@ export function checkedPlanLibrary(value: unknown, request: TeamWorkflowPlanRequ
     const { plan: raw, cards: positions } = record(detail);
     const plan = checkedSharedPlan(raw);
     const info = entries.find(entry => entry.id === record(detail).id);
-    if (!info || info.name !== plan.name || info.size !== plan.tasks.length ||
+    if (!info || info.revision !== version(detail).revision || info.name !== plan.name || info.size !== plan.tasks.length ||
       !Array.isArray(positions) || positions.length !== (info.active ? info.size : 0)) return invalidPlan();
     const cards = Array.from(positions, (value, index) => {
-      const { cardId, step } = record(value);
+      const { cardId, step, progress: rawProgress } = record(value);
       if (!uuid(cardId) || !revision(step) || step > plan.tasks[index]!.steps.length) return invalidPlan();
-      return { cardId, step };
+      if (rawProgress === undefined) return { cardId, step };
+      const { revision: epoch, state, cardRevision, columnId, needsRun } = record(rawProgress);
+      if (!revision(epoch) || !revision(cardRevision) || !uuid(columnId) || typeof needsRun !== 'boolean'
+        || (state !== 'waiting' && state !== 'selected' && state !== 'confirmed' && state !== 'stale')
+        || ((state === 'waiting') !== (step === 0)) || (needsRun && state !== 'selected')
+        || (step && state !== 'stale' && columnId !== plan.tasks[index]!.steps[step - 1]?.columnId)) return invalidPlan();
+      const progress: StepProgress = { revision: epoch, state, cardRevision, columnId, needsRun };
+      return { cardId, step, progress };
     });
     if (new Set(cards.map(card => card.cardId)).size !== cards.length) return invalidPlan();
     selected = { ...info, plan, cards };
@@ -128,10 +150,17 @@ export function checkedPlanLibrary(value: unknown, request: TeamWorkflowPlanRequ
       JSON.stringify(selected.plan) !== JSON.stringify(op.plan))) ||
       (op.action === 'apply' && (!selected?.active || selected.cards.length !== op.bindings.length ||
         op.bindings.some((binding, i) => binding && binding.cardId !== selected!.cards[i]?.cardId))) ||
-      (op.action === 'advance' && (selected?.id !== op.source.id ||
-        !selected.cards.some(item => item.cardId === op.card.cardId && item.step === op.step + 1))) ||
+      ((op.action === 'advance' || op.action === 'confirm' || op.action === 'restart') &&
+        (selected?.id !== op.source.id || selected.revision !== op.source.revision + 1 ||
+          !selected.cards.some(item => item.cardId === op.card.cardId &&
+            item.step === (op.action === 'advance' ? op.step + 1 : op.action === 'restart' ? 0 : op.step) &&
+            item.progress?.state === (op.action === 'advance' ? 'selected' : op.action === 'restart' ? 'waiting' : 'confirmed') &&
+            (item.progress.cardRevision === op.card.revision ||
+              (op.action === 'advance' && item.progress.cardRevision === op.card.revision + 1)) &&
+            item.progress.revision > (op.stepRevision ?? -1)))) ||
       ((op.action === 'remove' || op.action === 'archive') && entries.some(item => item.id === op.source.id)))) return invalidPlan();
     receipt = { mutationId, repeated };
   }
-  return { workspaceId, projectId, memberId, entries, selected, receipt };
+  return { workspaceId, projectId, memberId, entries, selected, receipt,
+    ...(supportsConfirmedSteps === true ? { supportsConfirmedSteps: true } : {}) };
 }

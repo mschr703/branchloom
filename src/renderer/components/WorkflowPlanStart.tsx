@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
+import { workflowLabels } from './workflow-language';
 import { linkLabels } from './workflow-link-language';
-import { ArrowRight, Plus } from 'lucide-react';
+import { ArrowRight, Bug, Check, Code, Coins, ListChecks, Monitor, PenTool, Plus, Users } from 'lucide-react';
 import type { AgentPreset, AgentRole } from '../../shared/types';
-import { workflowPlanAssignment, type WorkflowPlan, type WorkflowPlanTask } from '../../shared/workflow-plan';
+import { workflowPlanAssignment, workflowPlanLevels, type WorkflowPlan, type WorkflowPlanTask } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
 import { workflowPlanLabels } from './workflow-plan-language';
 
@@ -11,11 +12,23 @@ type Column = { id: string; name: string };
 type Props = {
   language: LanguagePreference; columns: Column[]; agents?: AgentPreset[]; disabled: boolean;
   onLink?: () => void;
+  heading?: boolean;
+  illustrate?: boolean;
   onCreate: (example?: WorkflowPlan) => void;
 };
 
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const labels = {
+  example: line('Beispiel', 'Example', 'Exemple', '示例', 'Пример'),
+  try: line('Beispiel anpassen', 'Edit example', 'Adapter l’exemple', '编辑示例', 'Изменить пример'),
+  split: line('Logik und Anzeige können parallel entstehen. Der Test wartet auf beide.',
+    'Work on the game logic and HUD in parallel. Test when both are ready.',
+    'La logique et l’affichage peuvent avancer en parallèle. Le test attend les deux.',
+    '游戏逻辑和界面可以并行开发。两者都完成后再进行测试。', 'Логику и интерфейс можно делать параллельно. Тест начнётся, когда оба будут готовы.'),
+  sequential: line('Jede Aufgabe baut auf der vorherigen auf. Im Entwurf kannst du die Reihenfolge ändern.',
+    'Each task depends on the one before. You can change the order in the draft.',
+    'Chaque tâche dépend de la précédente. Modifiez l’ordre dans le brouillon.',
+    '每个任务都依赖前一个任务。你可以在草稿中更改顺序。', 'Каждая задача зависит от предыдущей. Порядок можно изменить в черновике.'),
   choose: line('Ausgangspunkt', 'Start from', 'Point de départ', '起点', 'Основа'),
   empty: line('Leere Vorlage', 'Blank template', 'Modèle vide', '空白模板', 'Пустой шаблон'),
   game: line('Spiellogik und Anzeige', 'Game logic and HUD', 'Logique et interface de jeu', '游戏逻辑与界面', 'Игровая логика и интерфейс'),
@@ -81,11 +94,44 @@ export function exampleWorkflow(kind: Exclude<Starter, 'empty'>, language: Langu
   return { name, tasks };
 }
 
-export function WorkflowPlanStart({ language, columns, agents, disabled, onCreate, onLink }: Props) {
+function Example({ language, columns, agents, onCreate, disabled, kind }: Props & { kind: Exclude<Starter, 'empty'> }) {
+  const plan = useMemo(() => exampleWorkflow(kind, language, columns, agents), [kind, language, columns, agents]);
+  const levels = workflowPlanLevels(plan.tasks);
+  const icons = {
+    game: [ListChecks, Coins, Monitor, Users], website: [ListChecks, PenTool, Code, Monitor, Check],
+    fix: [Bug, Code, ListChecks, Check],
+  }[kind];
+  return <section className="wf-sample">
+    <div className="wf-sample-copy">
+      <small>{labels.example[language]}</small>
+      <h3>{plan.name}</h3>
+      <p>{kind === 'game' ? labels.split[language] : labels.sequential[language]}</p>
+      <button type="button" className="text-button" disabled={disabled} onClick={() => onCreate(plan)}>
+        {labels.try[language]} <ArrowRight size={15} aria-hidden="true" />
+      </button>
+    </div>
+    <div className="wf-sample-path">
+      {levels.map((level, index) => <Fragment key={level[0]!.id}>
+        {index > 0 && <span aria-hidden="true" className={'wf-sample-joint' +
+          (level.length === 2 ? ' wf-split' : levels[index - 1]!.length === 2 ? ' wf-join' : '')} />}
+        <div className="wf-sample-level">
+          {level.map(task => {
+            const Icon = icons[plan.tasks.indexOf(task)]!;
+            return <span key={task.id}><Icon size={16} aria-hidden="true" />{task.title}</span>;
+          })}
+        </div>
+      </Fragment>)}
+    </div>
+  </section>;
+}
+
+export function WorkflowPlanStart({ language, columns, agents, disabled, onCreate, onLink, heading, illustrate }: Props) {
   const t = workflowPlanLabels(language);
   const [starter, choose] = useState<Starter>('empty');
-  return <div className="wf-plan-tools">
-    <div><h3>{t('library')}</h3><p>{t('intro')}</p></div>
+  const w = workflowLabels(language);
+  return <><div className={heading ? 'wf-plan-tools view-header wf-main-heading' : 'wf-plan-tools'}>
+    {heading ? <div><h2>{w('workflows')}</h2><p>{w('intro')}</p></div>
+      : <div><h3>{t('library')}</h3><p>{t('intro')}</p></div>}
     {onLink && <button className="secondary-button" type="button" disabled={disabled} onClick={onLink}>
       {linkLabels(language)('connect')} <ArrowRight size={16} aria-hidden="true" /></button>}
     <div className="wf-plan-start">
@@ -96,7 +142,10 @@ export function WorkflowPlanStart({ language, columns, agents, disabled, onCreat
       </select>
       <button type="button" className="primary-button" disabled={disabled || !columns.length}
         onClick={() => onCreate(starter === 'empty' ? undefined : exampleWorkflow(starter, language, columns, agents))}>
-        <Plus size={16} />{t('newPlan')}</button>
+        <Plus size={16} />{heading ? w('create') : t('newPlan')}</button>
     </div>
-  </div>;
+  </div>
+  {illustrate && columns.length > 0 && <Example kind={starter === 'empty' ? 'game' : starter}
+    language={language} columns={columns} agents={agents} disabled={disabled} onCreate={onCreate} />}
+  </>;
 }

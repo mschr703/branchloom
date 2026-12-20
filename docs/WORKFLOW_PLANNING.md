@@ -11,7 +11,7 @@ Im Team brauchst du für Änderungen die Rechte zur Aufgabenverwaltung und Planf
 
 ## Vom Beispiel zum eigenen Ablauf
 
-Wähle unter **Workflows** eine leere Vorlage oder einen Ausgangspunkt für ein Spiel, eine Website oder eine Fehlerkorrektur. **Vorlage erstellen** öffnet den Editor. Bis zum Speichern kannst du alles ausprobieren und wieder verwerfen.
+Wähle unter **Workflows** eine leere Vorlage oder einen Ausgangspunkt für ein Spiel, eine Website oder eine Fehlerkorrektur. Öffne **Neuer Workflow** im lokalen Projekt oder **Vorlage erstellen** im Team. Beim ersten Besuch zeigt **Beispiel anpassen** einen bearbeitbaren Entwurf ohne Kartenänderung. Bis zum Speichern kannst du alles ausprobieren und wieder verwerfen.
 
 Beim Spiel legen die Beteiligten zuerst fest, welches Ereignis den Münzstand aktualisiert. Danach können Spiellogik und Anzeige parallel entstehen. Die gemeinsame Spielprobe wartet auf beide Aufgaben. Das Beispiel startet keinen Prozess. Es ist eine Vorlage für dein Projekt.
 
@@ -21,7 +21,7 @@ Beim Spiel legen die Beteiligten zuerst fest, welches Ereignis den Münzstand ak
 
 ## Mit einem Satz anfangen
 
-Öffne **Leere Vorlage → Vorlage erstellen → Aus einem Satz planen**. Beschreibe das Ziel in bis zu 1.800 Zeichen, zum Beispiel „Kunden sollen Produkte suchen, filtern und die Auswahl auf dem Handy prüfen können.“ Erst **Plan vorschlagen** ruft das aktive Codex-Standardprofil deines Workflow-Agenten auf. Dabei können Kosten entstehen. Ohne eingerichtete CLI kannst du den Editor und die Beispiele weiterhin von Hand nutzen.
+Wähle **Leere Vorlage** und öffne den Editor. Wähle dort **Aus einem Satz planen**. Beschreibe das Ziel in bis zu 1.800 Zeichen, zum Beispiel „Kunden sollen Produkte suchen, filtern und die Auswahl auf dem Handy prüfen können.“ Erst **Plan vorschlagen** ruft das aktive Codex-Standardprofil deines Workflow-Agenten auf. Dabei können Kosten entstehen. Ohne eingerichtete CLI kannst du den Editor und die Beispiele weiterhin von Hand nutzen.
 
 Der Agent bekommt dein Ziel, die Sprache und nummerierte Spaltennamen. Karten, Projektdaten, Dateien, private Ideen und Gespräche bleiben außerhalb der Anfrage. Der Aufruf läuft mit gesperrten Werkzeugen und ohne lokale Skills. Bei **Abbrechen** während der Planung bleibt dein Text erhalten. Eine verspätete Antwort wird verworfen.
 
@@ -31,7 +31,7 @@ Mit **Ziel ändern** kommst du zur Eingabe zurück. **In Entwurf übernehmen** �
 
 ## Vorlagen für lokale Projekte
 
-Unter **Workflows → Vorlage erstellen** bekommt jede Aufgabe eine eigene Abfolge von Spalten. Wähle im Diagramm eine Aufgabe aus und bearbeite rechts ihre Schritte. Die Pfeiltasten-Schaltflächen ändern die Schrittfolge. Derselbe Spaltenname darf mehrmals vorkommen. Ein Schritt kann eine eigene Anweisung enthalten. Ein manuell ausgeführter Schritt wartet auf deine Bestätigung. Bei einem Agentenschritt wählst du ein aktiviertes Profil mit seiner Rolle. Die Freigabe vor dem Start ist bei einer neuen Profilwahl eingeschaltet. Du kannst sie für diesen Schritt abwählen.
+Unter **Workflows → Neuer Workflow** bekommt jede Aufgabe eine eigene Abfolge von Spalten. Wähle im Diagramm eine Aufgabe aus und bearbeite rechts ihre Schritte. Die Pfeiltasten-Schaltflächen ändern die Schrittfolge. Derselbe Spaltenname darf mehrmals vorkommen. Ein Schritt kann eine eigene Anweisung enthalten. Ein manuell ausgeführter Schritt wartet auf deine Bestätigung. Bei einem Agentenschritt wählst du ein aktiviertes Profil mit seiner Rolle. Die Freigabe vor dem Start ist bei einer neuen Profilwahl eingeschaltet. Du kannst sie für diesen Schritt abwählen.
 
 Mit **Folgeaufgabe** verbindest du die ausgewählte Aufgabe mit einer neuen. Wähle denselben Ausgangspunkt erneut für einen zweiten Zweig. Unter **Wartet auf** kannst du mehrere Vorgänger für eine gemeinsame Folgeaufgabe markieren. Zum Beispiel können nach dem Entwurf die Oberfläche und die Dokumentation getrennt entstehen. Für die Schlussprüfung wählst du beide als Vorgänger. Mit **Unabhängige Aufgabe** fügst du eine Aufgabe ohne Vorgänger hinzu.
 
@@ -39,6 +39,10 @@ Mit **Folgeaufgabe** verbindest du die ausgewählte Aufgabe mit einer neuen. Wä
 2. **Karten zuordnen** zeigt die Aufgaben, Spalten, Anweisungen und Freigaben zur Prüfung. Pro Aufgabe kannst du eine neue Karte anlegen lassen oder eine bestehende offene Karte desselben Projekts auswählen. Bereits laufende oder in offenen Workflows reservierte Karten sind ausgeschlossen. Vorhandene Karten behalten Text und Position. Neue Karten beginnen in „To Do“ oder, wenn diese Spalte fehlt, in der ersten Spalte.
 3. **Als Entwürfe übernehmen** speichert alle Zuordnungen zusammen. Bei einer veralteten Vorlage, einem ungültigen Profil oder einer nicht mehr verfügbaren Karte wird die gesamte Übernahme abgebrochen. Prüfe dann die Vorlage und wähle die Karten erneut. Die Übernahme startet keinen Agenten.
 4. Unter **Übernommene Abläufe** wählst du eine Aufgabe und klickst auf **Starten**. Die Aufgabe durchläuft ihre Route mit den angezeigten Freigaben und manuellen Zwischenstopps. Ein Agent erhält die Anweisung seines Schritts zusammen mit dem aktuellen Kartentext. Für die Folgeaufgabe müssen alle Vorgänger ihre gesamten Routen beendet haben. Starte die Folgeaufgabe anschließend ausdrücklich. Ein direkter lokaler Agentenstart auf ihrer Karte wartet ebenfalls auf diese Vorgänger.
+
+Wenn die Karten bereits direkt verbunden sind, prüfe die angezeigte Reihenfolge und wähle **Diese Verbindungen für den Ablauf verwenden**. Bis die Folgeaufgabe abgeschlossen oder der Ablauf aufgelöst ist, muss der Vorgänger seine gesamte Route beenden. Die ursprüngliche Verbindung bleibt gespeichert und gilt danach wieder. Abhängigkeiten aus Teilkarten, Whiteboards und Teamplänen lassen sich auf diesem Weg nicht ersetzen.
+
+Ändert sich nach dem Abschluss einer rein manuellen Aufgabe die Karte, warten ihre Folgeaufgaben. Unter **Übernommene Abläufe** kannst du beim Vorgänger oder einer betroffenen Folgeaufgabe **Aktuellen Kartenstand prüfen** wählen. Prüfe Inhalt und Abnahmekriterien, bevor du auf **Abschluss erneut bestätigen** klickst. Bei älteren Abläufen ohne gespeicherten Kartenstand ist die Prüfung ebenfalls nötig. Die Freigabe startet keine Folgeaufgabe.
 
 Die Projektkapazität und die bestehenden Startprüfungen gelten weiterhin. Für gleichzeitige Agentenläufe braucht jede aktive Karte eine eigene Git-Arbeitskopie. Der Abschluss einer Aufgabe führt Änderungen aus getrennten Arbeitskopien nicht zusammen. Prüfe und integriere erforderliche Änderungen vor dem nächsten Start.
 
@@ -74,6 +78,10 @@ Ein aktueller Teamserver stellt die gemeinsamen Vorlagen im selben Bereich berei
 4. Wähle eine Karte in der Grafik. Die Nummer verweist auf die tatsächliche Boardkarte. Bei fehlenden Ergebnissen oder Freigaben zeigt die Reihenfolge, welche Voraussetzung fehlt. Die Schrittwahl ist eine manuelle Spaltenaktion. Die Starts auf den Geräten der Mitglieder und die Ergebnisprüfung bleiben eigene Entscheidungen.
 5. Während der Ablauf aktiv ist, bleiben seine Verbindungen geschützt und seine Karten außerhalb der lokalen Warteschlange. Ein Spaltenwechsel ändert den Kartenstand und kann einen erneuten Nachweis erforderlich machen.
 6. Bei ausgeschalteter Warteschlange und freien Karten entfernt **Ablauf entfernen** die Ansicht. Karten und Abhängigkeiten bleiben bestehen. Prüfe bei Bedarf die Reihenfolge auf dem Board.
+
+**Schritt als erledigt bestätigen** gilt für den ausgewählten Schritt und den angezeigten Kartenstand. Bei einer Agentenrolle brauchst du dafür einen erfolgreichen Lauf nach der Schrittwahl. Ein älterer Erfolg zählt auch dann nicht, wenn er zur selben Karte gehört. Für eine rein manuelle Aufgabe kann die Bestätigung durch einen Projekt-Admin die im Ablauf neu erzeugten Folgeaufgaben freigeben. Bereits vorher bestehende Abhängigkeiten und Prüfpflichten gelten weiter.
+
+Wurde die Karte auf dem Board verschoben oder ihr Inhalt geändert, prüfe die Abweichung. **Schritte zurücksetzen** belässt die Karte in ihrer Spalte und verwirft den Schrittstand dieser Aufgabe. Abhängige Schritte brauchen eine neue Prüfung.
 
 Für Teamvorlagen sind nur Spalten ohne automatischen Start zulässig. Eine Vorlage darf höchstens 192 KiB groß sein. Pro Projekt können bis zu 100 Vorlagen und übernommene Abläufe gemeinsam vorliegen. Bei einem älteren Server bleibt die bisherige Aufgabenplanung zugänglich.
 

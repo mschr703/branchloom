@@ -164,13 +164,14 @@ it('edits routes, branches and joins, protects dirty work and keeps preview sepa
   expect(f.api.setWorkflowState).not.toHaveBeenCalled();
 });
 
+const flow = (id: string, after: string[]): Workflow => ({
+  id, projectId, name: 'Tasks · ' + id, state: 'draft', currentStep: 0, createdAt: time, updatedAt: time,
+  cardIds: [id], steps: [{ id: 'step', columnId: 'step0', requireApproval: true, agentId: 'builder' }],
+  plan: { runId: 'run', name: 'Tasks', task: id, after, instructions: ['Read inputs'] },
+});
+
 it('requires a separate start, blocks a waiting branch and passes the reviewed workflow state', async () => {
   const f = setup();
-  const flow = (id: string, after: string[]): Workflow => ({
-    id, projectId, name: 'Tasks · ' + id, state: 'draft', currentStep: 0, createdAt: time, updatedAt: time,
-    cardIds: [id], steps: [{ id: 'step', columnId: 'step0', requireApproval: true, agentId: 'builder' }],
-    plan: { runId: 'run', name: 'Tasks', task: id, after, instructions: ['Read inputs'] },
-  });
   f.snapshot.workflows = [flow('Prepare', []), flow('Verify', ['Prepare'])];
   await f.render();
   await f.click('Verify');
@@ -358,4 +359,62 @@ it('carries the exact two cards through a graph edit and creates only explicitly
     { taskId: plan.tasks[0].id, card: { id: 'existing', updatedAt: time } },
     { taskId: plan.tasks[1].id, card: { id: 'later', updatedAt: time } },
   ] }));
+});
+
+it('reviews the exact direct link and requires a fresh decision after either card changes', async () => {
+  const f = setup();
+  const link = vi.fn().mockResolvedValue({});
+  Object.assign(f.api, { linkWorkflowCards: link });
+  f.snapshot.cards.push({ ...f.snapshot.cards[0]!, id: 'later', title: 'Preview' });
+  f.snapshot.directLinks = [{ firstId: 'existing', nextId: 'later', revision: 3 }];
+  await f.render();
+  expect(f.host.querySelector('.wf-order')?.textContent).toContain('#later');
+  await f.click('Remove link · Board card → Preview');
+  await f.click('Cancel');
+  expect(link).not.toHaveBeenCalled();
+  await f.click('Remove link · Board card → Preview');
+  f.snapshot.directLinks = [{ firstId: 'existing', nextId: 'later', revision: 4 }];
+  await f.render();
+  expect(f.host.querySelector('.wf-order [role="alert"]')?.textContent).toContain('selection changed');
+  await f.click('Remove link');
+  expect(link).not.toHaveBeenCalled();
+  await f.click('Cancel');
+  await f.click('Remove link · Board card → Preview');
+  await f.click('Remove link');
+  expect(link).toHaveBeenCalledExactlyOnceWith({ projectId, first: { id: 'existing', updatedAt: time },
+    next: { id: 'later', updatedAt: time }, confirmed: true, remove: { revision: 4 } });
+});
+
+it.each([
+  ['empty', 'Game logic and HUD', 4],
+  ['game', 'Game logic and HUD', 4],
+  ['website', 'Website launch', 5],
+  ['fix', 'Bug fix', 4],
+] as const)('opens a matching %s example without saving cards or starting agents', async (value, label, count) => {
+  const f = setup();
+  await f.render();
+  await f.change('.wf-plan-start select', value);
+  const section = f.host.querySelector('.wf-sample')!;
+  expect(section.querySelector('h3')?.textContent).toBe(label);
+  const preview = [...section.querySelectorAll('.wf-sample-level span')].map(node => node.textContent);
+  expect(preview).toHaveLength(count);
+  await f.click('Edit example');
+  const nodes = [...f.host.querySelectorAll('.wf-plan-node')];
+  expect(nodes).toHaveLength(count);
+  for (const title of preview) expect(nodes.some(node => node.textContent?.includes(title!))).toBe(true);
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('hides the example while the library cannot be verified or an active plan exists', async () => {
+  const f = setup();
+  f.api.workflowPlans.mockRejectedValueOnce(new Error('Unavailable'));
+  await f.render();
+  expect(f.host.querySelector('.wf-sample')).toBeNull();
+  expect(f.host.querySelector('[role=alert]')).toBeTruthy();
+  f.snapshot.workflows = [flow('Prepare', [])];
+  await act(async () => f.host.querySelector<HTMLButtonElement>('[role=alert] button')!.click());
+  expect(f.host.querySelector('[role=alert]')).toBeNull();
+  expect(f.host.querySelector('.wf-sample')).toBeNull();
 });

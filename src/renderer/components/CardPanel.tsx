@@ -35,6 +35,9 @@ import { CardBugReplayPanel } from './CardBugReplayPanel';
 import { PrDraftPanel } from './PrDraftPanel';
 import { OutputErrorPanel } from './OutputErrorPanel';
 import { ConflictRadarNotice } from './ConflictRadarNotice';
+import { WorktreeBasis } from './WorktreeBasis';
+import { BASIS_PICKER_UNAVAILABLE, BASIS_RESUME_STALE, BASIS_RESUME_UNCERTAIN } from '../../shared/worktree-basis';
+import { basisCopy } from '../worktree-basis-language';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
 import { AgentPreviewPanel, usePreviewChoice } from './AgentPreviewPanel';
@@ -225,6 +228,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
 
   const sessions = useMemo(() => snapshot.sessions.filter((item) => item.cardId === card.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt)), [snapshot.sessions, card.id]);
   const session = sessions.find((item) => item.id === sessionChoice) ?? sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
+  const basisRestriction = session && snapshot.basisRestrictions?.[session.id];
   const hasRunningSession = sessions.some((item) => item.state === 'running');
   const workflowHaltpoints = snapshot.workflows.filter((flow) => flow.cardIds.includes(card.id) && flow.haltpoint);
   useEffect(() => {
@@ -337,6 +341,15 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   function openAcceptanceEvidence(kind: CardCriterionEvidenceKind, sourceId: string) {
     if (kind === 'qa') setCriterionQaFocus((old) => ({ id: sourceId, token: (old?.token ?? 0) + 1 }));
     else { setShowDiffReview(true); setCriterionReviewFocus((old) => ({ id: sourceId, token: (old?.token ?? 0) + 1 })); }
+  }
+
+  function resumeSession(sessionId: string, picker = false) {
+    return mutate(() => window.studio.resumeCodexSession(picker ? { sessionId, picker } : { sessionId }).catch((error: unknown) => {
+      if (error instanceof Error && error.message.endsWith(BASIS_PICKER_UNAVAILABLE)) throw new Error(basisCopy[language].picker);
+      if (error instanceof Error && error.message.endsWith(BASIS_RESUME_STALE)) throw new Error(basisCopy[language].advanced);
+      if (error instanceof Error && error.message.endsWith(BASIS_RESUME_UNCERTAIN)) throw new Error(basisCopy[language].inspect);
+      throw error;
+    }));
   }
 
   async function reviewWorktree() {
@@ -583,18 +596,20 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         {session ? <>
           <Suspense fallback={<div className="terminal-empty">{t.terminalLoading}</div>}><SessionTerminal key={session.id} session={session} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? t.terminalInteractive : t.terminalReadonly} /></Suspense>
           {inactiveMinutes !== null ? <div className="card-session-inactivity" role="status"><div><strong>{t.inactive.replace('{minutes}', String(inactiveMinutes))}</strong><p>{t.inactiveHint}</p></div><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button></div> : null}
-          <SessionRecoveryPanel key={`recovery-${session.id}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
+          <SessionRecoveryPanel key={`recovery-${session.id}-${basisRestriction ?? ''}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
           {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'
             ? <form onSubmit={(event) => void send(event)}><input aria-label={t.message} value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t.messageHint} /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label={t.send}><Send size={17} /></button></form>
             : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? t.readOnlyHint : t.modeUnknown}</p>}
             {inactiveMinutes === null ? <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button> : null}</div> : null}
           {sessionAgent?.kind === 'codex' && session.state !== 'running' && !hasRunningSession && !card.archivedAt ? <div className="resume-controls">
-            {session.codexEphemeral ? <p className="section-copy">{t.ephemeral}</p> : <>
+            {session.codexEphemeral ? <p className="section-copy">{t.ephemeral}</p>
+              : basisRestriction && basisRestriction !== 'picker' ? <p className="section-copy">{basisCopy[language][basisRestriction]}</p> : <>
               {session.codexThreadId ? <p className="section-copy">{t.threadPrefix}<code>{session.codexThreadId}</code>{t.threadSuffix}</p>
-                : <p className="section-copy">{t.threadUnknown}</p>}
+                : !basisRestriction && <p className="section-copy">{t.threadUnknown}</p>}
               <div className="agent-actions">
-                {session.codexThreadId ? <button className="primary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id }))}><RotateCcw size={15} /> {t.resume}</button> : null}
-                <button className="secondary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id, picker: true }))}><RotateCcw size={15} /> {session.codexThreadId ? t.otherThread : t.chooseThread}</button>
+                {session.codexThreadId ? <button className="primary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void resumeSession(session.id)}><RotateCcw size={15} /> {t.resume}</button> : null}
+                {basisRestriction ? <p className="section-copy">{basisCopy[language].picker}</p> :
+                  <button className="secondary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void resumeSession(session.id, true)}><RotateCcw size={15} /> {session.codexThreadId ? t.otherThread : t.chooseThread}</button>}
               </div>
               {snapshot.queue.state === 'running' ? <p className="inline-note">{t.pauseQueue}</p> : null}
             </>}
@@ -621,6 +636,16 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         {worktreeError ? <p className="inline-error" role="alert">{worktreeError}</p> : null}
         {conflictError ? <p className="inline-error" role="alert">{t.conflict}: {conflictError}</p> : null}
         {conflictRadar ? <ConflictRadarNotice result={conflictRadar} /> : null}
+        {workspaceId === null && !card.archivedAt && <WorktreeBasis key={`${card.id}:${sessions[0]?.id}:${sessions[0]?.state}`} projectId={card.projectId} cardId={card.id}
+          onAdvanced={() => {
+            void mutate(async () => true);
+            cleanupRequest.current += 1;
+            conflictRequest.current += 1;
+            conflictInFlight.current = false;
+            setConflictBusy(false); setConflictError('');
+            setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false);
+            setWorktreeError(''); setConflictRadar(null); setShowDiffReview(false);
+          }} />}
         {worktreeReview === null ? <p className="inline-note">{t.noWorktree}</p> : null}
         {worktreeReview ? <div className="stacked-form"><p className="section-copy"><strong>{worktreeReview.branch}</strong><br />{t.worktree}: <code>{worktreeReview.path}</code><br />{t.target}: <code>{worktreeReview.targetPath}</code> ({worktreeReview.targetBranch ?? t.detached})<br />{t.commits.replace('{ahead}', String(worktreeReview.ahead)).replace('{behind}', String(worktreeReview.behind))}</p>
           {worktreeReview.sourceStatus.length ? <><strong>{t.sourceChanges}</strong><pre className="terminal-output">{worktreeReview.sourceStatus.join('\n')}</pre></> : <p className="section-copy">{t.sourceClean}</p>}

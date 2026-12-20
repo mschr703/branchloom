@@ -10,6 +10,7 @@ type Props = Omit<SupplementScope, 'runId'> & {
   offline?: boolean;
   onChanged?: () => void;
   historyRunId?: string;
+  historyRead?: number;
   title?: string;
 };
 
@@ -22,7 +23,7 @@ export function TeamRunSupplement(props: Props) {
 }
 
 /** Board hints only identify the source. Reading it never records a worker fetch. */
-function Report({ scope, hint, onChanged, historyRunId: historical, title }: Props & { scope: SupplementScope; hint: string }) {
+function Report({ scope, hint, onChanged, historyRunId: historical, historyRead, title }: Props & { scope: SupplementScope; hint: string }) {
   const language = useUiLanguage();
   const t = supplementLabels(language);
   const [view, setView] = useState<SupplementReport>();
@@ -31,9 +32,12 @@ function Report({ scope, hint, onChanged, historyRunId: historical, title }: Pro
   const [failed, setFailed] = useState(false);
   const generation = useRef(0);
   const writing = useRef(false);
+  const historyPending = useRef(false);
   async function send(input: SupplementAction) {
     if (writing.current) return;
     const commit = input.action !== 'status';
+    if (historical && historyPending.current) return;
+    if (historical) historyPending.current = true;
     const id = ++generation.current;
     if (commit) { writing.current = true; setBusy(true); }
     setFailed(false);
@@ -42,21 +46,46 @@ function Report({ scope, hint, onChanged, historyRunId: historical, title }: Pro
       if (id !== generation.current) return;
       if (!Object.entries(scope).every(([key, value]) => current[key as keyof SupplementScope] === value)
         || (input.action !== 'status' && current.requestId !== input.requestId)) throw Error();
-      setView(current);
+      setView({ ...current });
       if (commit) { setNote(''); onChanged?.(); }
     } catch {
       if (id === generation.current) { setFailed(true); setView(undefined); }
     } finally {
+      if (historical && id === generation.current) historyPending.current = false;
       if (commit) { writing.current = false; if (id === generation.current) setBusy(false); }
     }
   }
   const load = () => void send({ ...scope, action: 'status' });
   useEffect(() => {
-    const visible = () => { if (!document.hidden) load(); };
+    const visible = () => {
+      if (historical) {
+        ++generation.current;
+        historyPending.current = false;
+        setView(undefined);
+      }
+      if (!document.hidden) load();
+    };
     document.addEventListener('visibilitychange', visible);
-    return () => { ++generation.current; document.removeEventListener('visibilitychange', visible); };
+    return () => {
+      ++generation.current;
+      historyPending.current = false;
+      document.removeEventListener('visibilitychange', visible);
+    };
   }, []);
-  useEffect(load, [hint]);
+  // The card events are readable by a broader audience than this private receipt.
+  useEffect(() => {
+    if (!historical || (!document.hidden && !failed)) load();
+  }, [hint, historyRead]);
+  useEffect(() => {
+    if (!historical || !view) return;
+    const expiry = setTimeout(() => {
+      ++generation.current;
+      historyPending.current = false;
+      setFailed(true);
+      setView(undefined);
+    }, 10_000);
+    return () => clearTimeout(expiry);
+  }, [historical, view]);
 
   if (!view && (!failed || historical)) return null;
   if (!view) return <p role="alert">{t('unavailable')} <button type="button" className="text-button" onClick={load}>{t('reload')}</button></p>;

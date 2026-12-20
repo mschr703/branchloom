@@ -123,6 +123,8 @@ import { globalInboxItems } from './global-inbox';
 import { acceptReviewedPlan, createPlanComment, listPlanComments, listReviewedPlans, reviseReviewedPlan, saveReviewedPlan } from './plan-review';
 import { createReviewRuleFromComment, deleteReviewRule, listReviewRules, updateReviewRule } from './review-rules';
 import { reviewCardWorktreeConflicts, reviewProjectConflicts } from './conflict-radar';
+import { basisResumeRestrictions } from './worktree-basis-receipts';
+import { advanceCardBasis, reviewCardBasis } from './worktree-basis-update';
 import { exportMemoryVaultToDirectory } from './memory-vault';
 import { scanMemoryVault } from './memory-vault-import';
 import { attachMemoryGitSource, memoryGitCandidates, memoryGitSource, removeMemoryGitSource } from './memory-git-source';
@@ -145,7 +147,7 @@ import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
 import { markDirectSessionForReview } from './session-finalization';
 import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
-import { linkWorkflowCards } from './workflow-card-link';
+import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -174,6 +176,7 @@ import { proposeWorkflow } from './workflow-planner';
 import { WorkflowPlanSuggestions } from './workflow-plan-suggestion';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { endWorkflowPlanRun } from './workflow-plan-end';
+import { confirmManualPlanResult, workflowManualIssues } from './workflow-manual-review';
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
@@ -464,7 +467,7 @@ function installIpc(): void {
     if (input.action === 'offer') {
       const { workspaceId, projectId, expectedMemberId: memberId } = input;
       const current = await deviceManager.settings({ workspaceId, projectId, memberId });
-      if (!current.agentId || current.deputy?.id !== input.assignmentId ||
+      if (!current.agentId || !current.profiles.some(profile => profile.id === current.agentId) || current.deputy?.id !== input.assignmentId ||
         current.assignmentRevision !== input.assignmentRevision) throw Error(supplementDenied);
     }
     return supplements.member(teamRemoteClient, input);
@@ -473,6 +476,7 @@ function installIpc(): void {
   bind('startDeviceManager', (input: Parameters<StudioAPI['startDeviceManager']>[0]) => deviceManager.start(input));
   bind('stopDeviceManager', (input: Parameters<StudioAPI['stopDeviceManager']>[0]) => deviceManager.stop(input));
   bind('teamManagerCoordination', (input: Parameters<StudioAPI['teamManagerCoordination']>[0]) => teamRemoteClient.teamManagerCoordination(input));
+  bind('changeTeamWorkArea', (input: Parameters<StudioAPI['changeTeamWorkArea']>[0]) => teamRemoteClient.changeTeamWorkArea(input));
   bind('analyzeTeamCoordination', (input: Parameters<StudioAPI['analyzeTeamCoordination']>[0]) => teamRemoteClient.analyzeTeamCoordination(input));
   bind('teamCoordination', (input: Parameters<StudioAPI['teamCoordination']>[0]) => teamRemoteClient.teamCoordination(input));
   bind('saveTeamCoordination', (input: Parameters<StudioAPI['saveTeamCoordination']>[0]) => teamRemoteClient.saveTeamCoordination(input));
@@ -1035,7 +1039,11 @@ function installIpc(): void {
     previewedPackage = null;
     return created;
   });
-  bind('snapshot', (projectId: string) => db.snapshot(projectId));
+  bind('snapshot', (projectId: string) => db.db.transaction(() => {
+    const snapshot = db.snapshot(projectId);
+    return { ...snapshot, directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
+      basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
+  })());
   bind('apiContractOverview', (projectId: string) => apiContractOverview(db, projectId));
   bind('previewApiContract', (input: Parameters<StudioAPI['previewApiContract']>[0]) => previewApiContract(db, input));
   bind('saveApiContract', async (input: Parameters<StudioAPI['saveApiContract']>[0]) => {
@@ -1408,6 +1416,7 @@ function installIpc(): void {
   bind('deleteWorkflowPlan', (input: Parameters<StudioAPI['deleteWorkflowPlan']>[0]) => deleteWorkflowPlan(db, input));
   bind('applyWorkflowPlan', (input: Parameters<StudioAPI['applyWorkflowPlan']>[0]) => applyWorkflowPlan(db, input));
   bind('confirmWorkflowPlanProfile', (input: Parameters<StudioAPI['confirmWorkflowPlanProfile']>[0]) => confirmWorkflowPlanProfile(db, input));
+  bind('confirmManualPlanResult', (input: Parameters<StudioAPI['confirmManualPlanResult']>[0]) => confirmManualPlanResult(db, input));
   bind('endWorkflowPlanRun', (input: Parameters<StudioAPI['endWorkflowPlanRun']>[0]) => endWorkflowPlanRun(db, input));
   bind('discardWorkflowPlanRun', (input: Parameters<StudioAPI['discardWorkflowPlanRun']>[0]) => discardWorkflowPlanRun(db, input));
   bind('createWorkflow', (input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }) => db.createWorkflow(input));
@@ -1517,6 +1526,8 @@ function installIpc(): void {
   bind('compareTrelloBoardIdea', async (input: Parameters<StudioAPI['compareTrelloBoardIdea']>[0]) => compareTrelloIdea(db, { projectId: input.projectId, sourceId: input.sourceId, json: await trello.boardJson(input.boardId) }));
   bind('applyTrelloBoardIdeaSource', async (input: Parameters<StudioAPI['applyTrelloBoardIdeaSource']>[0]) => applyTrelloIdeaSource(db, { projectId: input.projectId, sourceId: input.sourceId, fingerprint: input.fingerprint, localSignature: input.localSignature, copyTitle: input.copyTitle, copyBody: input.copyBody, json: await trello.boardJson(input.boardId) }));
   bind('reviewCardWorktree', (cardId: string) => reviewCardWorktree(db, cardId));
+  bind('reviewCardBasis', (input: Parameters<StudioAPI['reviewCardBasis']>[0]) => reviewCardBasis(db, input));
+  bind('advanceCardBasis', (input: Parameters<StudioAPI['advanceCardBasis']>[0]) => advanceCardBasis(db, input));
   bind('openCardWorktree', async (input: { projectId: string; cardId: string }) => {
     const path = verifiedCardWorktreePath(db, input);
     if (!path) throw new Error('Für diese Karte gibt es keinen gespeicherten Git-Worktree.');
@@ -2786,8 +2797,9 @@ function createWindow(): void {
   } else if (smoke) {
     writeFileSync(join(smokeDataDirectory!, 'context.md'), '# BRANCHLOOM_CONTEXT_SMOKE\n');
     writeFileSync(join(smokeDataDirectory!, 'drop.md'), '# BRANCHLOOM_DROP_SMOKE\n');
+    let smokePhase = 'STARTUP';
     const failSmoke = (error: unknown) => {
-      console.error('STUDIO_SMOKE_FAILED: renderer/IPC/SQLite/Board', error);
+      console.error('STUDIO_SMOKE_FAILED: renderer/IPC/SQLite/Board [' + smokePhase + ']', error);
       app.exit(1);
     };
     let stateRouteHits = 0;
@@ -2981,6 +2993,7 @@ function createWindow(): void {
         createPlanComment(smokeStore, { planId: smokePlan.id, fingerprint: smokePlan.fingerprint, line: 1, body: 'BRANCHLOOM_PLAN_REVIEW_SMOKE' });
         smokeStore.db.prepare(`INSERT INTO review_comments (id,card_id,fingerprint,file_path,side,line,body,created_at)
           VALUES (?,?,?,?,?,?,?,?)`).run(randomUUID(), smokeCard.id, 'f'.repeat(64), 'src/synthetic.ts', 'new', 14, 'BRANCHLOOM_DIFF_REVIEW_SMOKE', new Date().toISOString());
+        smokePhase = 'BOARD';
         const secondProjectPath = join(smokeProject.path, 'second-project');
         mkdirSync(secondProjectPath, { recursive: true });
         const smokeWindow = window!;
@@ -4405,6 +4418,7 @@ function createWindow(): void {
               || readFileSync(join(smokeDataDirectory!, 'f07-launches.txt'), 'utf8').trim().split(/\r?\n/).length !== beforeLateCount)
               throw new Error('F07: Late completion launched the next step without explicit resume.');
             }
+            smokePhase = 'CARD_QA';
             const qaSmokeResult = await smokeWindow.webContents.executeJavaScript(`(async () => {
               const projectId = ${JSON.stringify(smokeProject.id)};
               const cardId = ${JSON.stringify(smokeCard.id)};
@@ -4492,6 +4506,7 @@ function createWindow(): void {
             execFileSync('git', ['init', '-q', smokeDataDirectory!], { windowsHide: true });
             execFileSync('git', ['-C', smokeDataDirectory!, 'add', '--', 'src/theme.css'], { windowsHide: true });
             execFileSync('git', ['-C', smokeDataDirectory!, '-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic smoke theme'], { windowsHide: true });
+            smokePhase = 'CHANGELOG';
             const changelogSmokeResult = await smokeWindow.webContents.executeJavaScript(`(async () => {
               const project = (await window.studio.projects())[0];
               const report = await window.studio.projectChangelog({ projectId: project.id, period: 'week', scope: 'saved-worktrees' });
@@ -4521,6 +4536,7 @@ function createWindow(): void {
               return true;
             })().catch((error) => ({ smokeError: error instanceof Error ? error.message : String(error) }))`);
             if (changelogSmokeResult !== true) throw new Error(`Changelog smoke: ${changelogSmokeResult?.smokeError ?? 'unknown failure'}`);
+            smokePhase = 'DESIGN';
             const designSmokeScript = `(async () => {
               const nav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.trim() === 'Design');
               if (!nav) throw new Error('Design-Navigation fehlt.');
@@ -5327,6 +5343,7 @@ function createWindow(): void {
               await new Promise((resolve) => setTimeout(resolve, 50));
             }
             if (!saved) throw new Error('Design-Klick speicherte Selektor, berechneten Stil oder CSS-Variable nicht.');
+            smokePhase = 'PREVIEW';
             const visible = await smokeWindow.webContents.executeJavaScript(`(async () => {
               for (let attempt = 0; attempt < 100 && !document.querySelector('.design-inspection-evidence')?.textContent?.includes('#design-smoke-target'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               return document.querySelector('.design-inspection-evidence')?.textContent?.includes('#design-smoke-target') && document.querySelector('.design-inspection-evidence')?.textContent?.includes('rgb(');
@@ -5510,6 +5527,7 @@ function createWindow(): void {
             await smokeWindow.webContents.executeJavaScript(`[...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.trim() === 'Board')?.click()`);
             for (let attempt = 0; attempt < 100 && designInspector?.state().ready; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
             if (designInspector?.state().ready) throw new Error('Design-Vorschau blieb nach Ansichtswechsel offen.');
+            smokePhase = 'MEMORY';
             const previousContentSize = smokeWindow.getContentSize();
             smokeWindow.setMinimumSize(390, 650);
             smokeWindow.setContentSize(390, 800);
@@ -5720,6 +5738,7 @@ function createWindow(): void {
                 || !record.includes('Der Notizinhalt wurde nicht geprüft')) throw new Error('Git-Quelle wurde nach Reload nicht erneut geprüft: ' + JSON.stringify({ selected: document.querySelector('.memory-item.selected')?.textContent?.slice(0, 100), preview: document.querySelector('.memory-preview h2')?.textContent, source: document.querySelector('.memory-git-source')?.textContent?.slice(0, 220), page: Boolean(document.querySelector('.memory-page')) }));
               return true;
             })()`);
+            smokePhase = 'WORKTREE';
             const cleanupCard = smokeStore.createCard({ projectId: milestoneProjectId, columnId: smokeStore.snapshot(milestoneProjectId).columns[0]!.id, title: 'Worktree-Aufräumprüfung Smoke' });
             const cleanupWorktree = ensureCardWorktree(smokeStore, cleanupCard.id);
             await smokeWindow.webContents.executeJavaScript(`(async () => {
@@ -5931,6 +5950,7 @@ http.createServer((request, response) => {
             execFileSync('git', ['init', '-q', f08ProjectRoot], { windowsHide: true });
             execFileSync('git', ['-C', f08ProjectRoot, 'add', '--', 'README.md'], { windowsHide: true });
             execFileSync('git', ['-C', f08ProjectRoot, '-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic account preview'], { windowsHide: true });
+            smokePhase = 'LOCAL_ACCOUNTS';
             const f08Project = smokeStore.createProject({ name: 'Smoke accounts', path: f08ProjectRoot });
             const f08Card = smokeStore.createCard({ projectId: f08Project.id, columnId: smokeStore.snapshot(f08Project.id).columns[0]!.id, title: 'Synthetic account card' });
             const f08Other = smokeStore.createCard({ projectId: f08Project.id, columnId: smokeStore.snapshot(f08Project.id).columns[0]!.id, title: 'Synthetic second account card' });
@@ -6316,6 +6336,7 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
             execFileSync('git', ['init', '-q', f05Root], { windowsHide: true });
             execFileSync('git', ['-C', f05Root, 'add', 'README.md', 'question-agent.cjs'], { windowsHide: true });
             execFileSync('git', ['-C', f05Root, '-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic F05 project'], { windowsHide: true });
+            smokePhase = 'QUESTIONS';
             const f05Project = smokeStore.createProject({ name: 'F05 Fragenprojekt', path: f05Root });
             setProjectRunCapacity(smokeStore, { projectId: f05Project.id, capacity: 3 });
             const f05Agent = smokeStore.saveAgent({ name: 'F05 synthetic question agent', kind: 'custom', command: 'node', args: [f05AgentPath], model: null, enabled: true });

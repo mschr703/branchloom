@@ -28,7 +28,7 @@
 .notification-reminder-open:focus-visible, .notification-reminder-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .notification-reminder-open > svg { position: absolute; right: 3px; top: 26px; color: var(--muted); }
 .notification-reminder-open strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
-.notification-reminder-actions { display: flex; gap: 12px; margin-top: 6px; }
+.notification-reminder-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; }
 .notification-reminder-actions button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
 .notification-reminder-actions button:hover { text-decoration: underline; }
 .notification-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; color: var(--muted); font-size: 12px; }

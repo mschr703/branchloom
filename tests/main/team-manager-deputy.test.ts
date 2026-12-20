@@ -9,6 +9,7 @@ import { bootstrapHostedWorkspace, claimHostedTeamInvite } from '../../src/main/
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { authenticateTeamMember, changeTeamMemberRole, createTeamMemberInvite, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { DeviceManagerService } from '../../src/main/device-manager';
+import { prepareStagedCoordinatorCopy } from '../../src/main/team-coordinator-backup';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import type { runDeviceManager } from '../../src/main/device-manager-cli';
@@ -72,6 +73,33 @@ async function fixture() {
   };
   return { owner, admin, offer, propose, accept, enable, db, credential, projectId, device, joinTeam, expire: () => { now += 86_400_001; } };
 }
+
+it.each(['backup', 'restore'] as const)('ends pending offers and device acceptances in a staged %s copy', async phase => {
+  const f = await fixture();
+  const pending = await f.propose();
+  const old = { ...f.admin.scope, action: 'accept' as const, expectedRevision: pending.revision, assignmentId: pending.assignment!.id };
+  prepareStagedCoordinatorCopy(f.db, phase);
+  const status = await f.owner.service.deputy(f.owner.scope);
+  expect(status.assignment).toBeNull();
+  expect(status.revision).toBeGreaterThan(pending.revision);
+  await expect(f.admin.service.deputy(f.admin.scope, old)).rejects.toThrow();
+  const next = await f.owner.service.deputy(f.owner.scope, { ...f.offer, expectedRevision: status.revision });
+  const grant = await f.admin.service.deputy(f.admin.scope, { ...old, assignmentId: next.assignment!.id, expectedRevision: next.revision });
+  expect(grant.acceptedHere).toBe(true);
+  const approval = await f.enable();
+  prepareStagedCoordinatorCopy(f.db, phase);
+  expect((await f.admin.create().deputy(f.admin.scope)).acceptedHere).toBe(false);
+  await expect(f.admin.create().settings(f.admin.scope)).rejects.toThrow('DENIED');
+  await expect(f.admin.service.start(approval)).rejects.toThrow();
+  expect(f.admin.run).not.toHaveBeenCalled();
+  const current = await f.owner.service.deputy(f.owner.scope);
+  expect(current.assignment).toBeNull();
+  expect(current.revision).toBeGreaterThan(grant.revision);
+  const replacement = await f.owner.service.deputy(f.owner.scope, { ...f.offer, expectedRevision: current.revision });
+  expect(replacement.assignment!.id).not.toBe(next.assignment!.id);
+  await f.admin.service.deputy(f.admin.scope, { ...old, assignmentId: replacement.assignment!.id, expectedRevision: replacement.revision });
+  expect((await f.admin.service.settings(f.admin.scope)).agentId).toBeNull();
+});
 
 it('requires a current active project admin, explicit local acceptance and a separately selected local profile', async () => {
   const { owner, admin, offer, propose, enable, device, joinTeam } = await fixture();

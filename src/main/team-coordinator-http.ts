@@ -57,6 +57,8 @@ import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
+import { changeWorkArea } from './team-work-areas';
+import { AREA_CHANGED, WORK_AREAS_HEADER } from '../shared/team-work-areas';
 import { MANAGER_CHECKS_ACCEPT } from '../shared/team-manager-joint-checks';
 import { teamHandoffPreview } from './team-handoff-preview';
 import { reviewBaseHistory } from './team-review-base';
@@ -1009,13 +1011,19 @@ export class TeamCoordinatorHttp {
       const memberEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/events$/.exec(path);
       const activeMemberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/active$/.exec(path);
       const cardRunEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-run-events$/.exec(path);
+      const workAreas = /^\/v1\/projects\/([0-9a-f-]{36})\/work-areas$/.exec(path);
+      if (workAreas && request.method === 'POST') {
+        if (!UUID.test(workAreas[1]!) || requestUrl.search) throw Error('Invalid request body');
+        return reply(response, 200, changeWorkArea(this.store, actorCredential, workAreas[1]!, await body(request, 2048), this.now()));
+      }
       const coordinationManager = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/coordination$/.exec(path);
       if (coordinationManager && (request.method === 'GET' || request.method === 'POST')) {
         const projectId = coordinationManager[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid team coordination request.');
         if (request.method === 'GET') return reply(response, 200,
           teamManagerCoordination(this.store, actorCredential, projectId, this.managerExecutor !== null,
-            this.hostedAccountsRequired, request.headers.accept === MANAGER_CHECKS_ACCEPT, this.now()));
+            this.hostedAccountsRequired, request.headers.accept === MANAGER_CHECKS_ACCEPT, this.now(),
+            request.headers['content-type'] === WORK_AREAS_HEADER));
         const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         if (actor.role !== 'owner') return reply(response, 403, { error: 'Team action is not permitted' });
         const value = await body(request);
@@ -1295,7 +1303,7 @@ export class TeamCoordinatorHttp {
         message === TEAM_ORDER_CHANGED || message === TEAM_ORDER_LOCKED) {
         reply(response, message === TEAM_ORDER_DENIED ? 403 : message === TEAM_ORDER_CYCLE ? 422
           : message === TEAM_ORDER_CHANGED ? 409 : message === TEAM_ORDER_LOCKED ? 423 : 400, { error: message });
-      } else if (message === TEAM_RUN_BLOCKED || message === 'Team coordination changed. Reload before retrying.' ||
+      } else if (message === AREA_CHANGED || message === TEAM_RUN_BLOCKED || message === 'Team coordination changed. Reload before retrying.' ||
         message === 'Team coordination is locked by an active run.' ||
         message === 'Team coordination message limit reached.') {
         reply(response, 409, { error: message });

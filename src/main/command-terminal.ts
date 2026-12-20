@@ -1,3 +1,4 @@
+import { recordTerminalObservation, rejectedBeforeLaunch } from './local-launch-observations';
 import { pendingExits } from './local-session-occupancy';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -57,7 +58,8 @@ export class CommandTerminalRunner {
         cols: 100, rows: 30, name: 'xterm-256color',
       });
     } catch (error) {
-      this.store.finishCommandTerminal(row.id, 'failed', null);
+      if (rejectedBeforeLaunch(error)) recordTerminalObservation(this.store, row.id, 'unstarted', null);
+      else this.store.finishCommandTerminal(row.id, 'failed', null);
       throw error;
     }
     this.processes.set(row.id, child);
@@ -69,7 +71,13 @@ export class CommandTerminalRunner {
     });
     child.onExit(({ exitCode }) => {
       this.processes.delete(row.id);
-      if (this.disposed || this.store.commandTerminal(row.id).state !== 'running') return;
+      if (!this.store.db.open) return;
+      if (this.disposed || this.store.commandTerminal(row.id).state !== 'running') {
+        // A stop receipt is final only after this PTY's own onExit, including a synchronous kill.
+        try { recordTerminalObservation(this.store, row.id, 'exited', exitCode); }
+        catch { /* Missing evidence leaves automatic worktree updates blocked. */ }
+        return;
+      }
       const state = exitCode === 0 ? 'exited' : 'failed';
       this.store.finishCommandTerminal(row.id, state, exitCode);
       this.emit({ terminalId: row.id, projectId: row.projectId, type: 'state', data: `Terminal beendet (${exitCode}).`, state });

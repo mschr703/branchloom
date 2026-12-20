@@ -92,7 +92,24 @@ export interface SaveWorkflowPlan {
   plan: WorkflowPlan;
 }
 
+export interface WorkflowManualIssue {
+  workflowId: string;
+  runId: string;
+  cardId: string;
+  stamp: string;
+  revision: number;
+  criteria: string[];
+}
+
+export interface WorkflowManualConfirmation extends WorkflowManualIssue {
+  projectId: string;
+  confirmed: true;
+}
+
 export interface ApplyWorkflowPlan extends WorkflowPlanRef {
+  /** Only explicitly reviewed existing direct prerequisites can be used by a route. */
+  reuseLinks?: import('./parallel-runs').WorkflowEdge[];
+  confirmReuse?: true;
   requestId: string;
   /** One explicit choice for each task. Existing cards keep their content and column. */
   bindings: Array<{ taskId: string; card: { id: string; updatedAt: string } | null }>;

@@ -12,6 +12,9 @@ import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { TeamJointReview } from './TeamJointResults';
 import { useUiLanguage } from '../ui-language';
 import { jointDiscrepancy, jointLabels } from '../manager-joint-checks';
+import { areasForMember } from '../team-work-areas';
+import { TeamAreaPanel, useAreaExpiry } from './TeamWorkAreas';
+import { areaText } from './team-work-area-language';
 import { AgentIdentity } from './AgentIdentity';
 import './team-manager-coordination.css';
 
@@ -277,7 +280,8 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
       pending = true;
       const request = ++reads.current;
       try {
-        const next = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId });
+        const next = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId,
+          ...(!review && typeof window.studio.changeTeamWorkArea === 'function' && { includeWorkAreas: true }) });
         if (!active || request !== reads.current) return;
         if (next.workspaceId !== workspaceId || next.projectId !== projectId) throw new Error('Invalid project');
         setReport(next); setState('ready');
@@ -298,7 +302,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     const timer = window.setInterval(read, 15_000);
     document.addEventListener('visibilitychange', read);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', read); };
-  }, [workspaceId, projectId, memberId, offline, refresh, retry, onAccessDenied]);
+  }, [workspaceId, projectId, memberId, offline, refresh, retry, onAccessDenied, !!review]);
 
   // A settings read is never a request to run the model.
   useEffect(() => {
@@ -329,6 +333,9 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   const cards = new Map(board.cards.map(card => [card.id, card]));
   const proposals = report ? proposalsFor(report, deviceSuggestions ?? results ?? [], cards, standalone) : [];
   const groups = report?.groups ?? [];
+  const workAreas = areasForMember(ready ? report?.workAreas : undefined, { workspaceId, projectId, memberId });
+  useAreaExpiry(workAreas);
+  const hasAreas = workAreas?.lists.some(list => list.requests.length);
   const entries = [...proposals, ...groups];
   const row = draft?.item;
   const saved = row && 'groupId' in row ? row : null;
@@ -467,7 +474,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   if (review && (!draft || state === 'unsupported')) return <p role="status">Die Absprache ist nicht mehr verfügbar. Prüfe deinen Zugriff und die beteiligten Karten.</p>;
   if (state === 'unsupported') return null;
   const summary = !ready ? state === 'offline' || offline ? 'Offline' : state === 'failed' ? 'Nicht verfügbar' : 'Wird geladen…'
-    : draft ? 'Entwurf' : !entries.length ? 'Keine Beziehungen erkannt'
+    : draft ? 'Entwurf' : !entries.length ? hasAreas ? areaText(language)('title') : 'Keine Beziehungen erkannt'
     : [proposals.length && proposals.length + (proposals.length === 1 ? ' Vorschlag' : ' Vorschläge'),
       groups.length && groups.length + (groups.length === 1 ? ' Absprache' : ' Absprachen')].filter(Boolean).join(' · ');
   return <section className="team-manager-coordination" aria-label={standalone ? 'Kartenabsprachen' : 'Team-Manager'}>
@@ -516,8 +523,12 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
         </div>}
         {results && !analyzing && !proposals.some(item => item.source === 'manager') && <p role="status">Keine zusätzlichen KI-Vorschläge.</p>}
         {cardEditing && !standalone && !workflow && <p>Beende zuerst die Bearbeitung der Karte.</p>}
-        {report && !entries.length && workflow && <p>Keine Absprachen oder Vorschläge für diese Karten.</p>}
-        {report && !entries.length && !workflow && <p>{standalone ? 'In Memory kannst du Karten selbst verbinden.' : 'Du kannst Karten unten selbst über eine Absprache verbinden.'}</p>}
+        {workAreas && hasAreas && <TeamAreaPanel data={workAreas} board={board}
+          manage={workspaceAllows !== false && !!report?.canManage} request={workspaceAllows === false ? false : undefined} language={language}
+          disabled={cardEditing || saving || analyzing || workspaceAllows === false} openCard={onOpenCard}
+          changed={(_next, message) => { setNotice(message); setRetry(current => current + 1); }} />}
+        {report && !hasAreas && !entries.length && workflow && <p>Keine Absprachen oder Vorschläge für diese Karten.</p>}
+        {report && !hasAreas && !entries.length && !workflow && <p>{standalone ? 'In Memory kannst du Karten selbst verbinden.' : 'Du kannst Karten unten selbst über eine Absprache verbinden.'}</p>}
         {report?.truncated && <p>Die Übersicht zeigt einen Ausschnitt des Projekts.</p>}
         {entries.length > 0 && <ul className="manager-items">{(more ? entries : entries.slice(0, 3)).map(showItem)}</ul>}
         {entries.length > 3 && <button className="text-button" type="button" aria-expanded={more}

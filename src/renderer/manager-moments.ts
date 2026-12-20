@@ -7,11 +7,12 @@ import { memberRunFreshness } from '../shared/member-run-freshness';
 import { recentFailure } from '../shared/manager-recent-run';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { managerSignals } from './team-manager-attention';
+import { currentReview, type ReviewFollowup } from './team-review-followup';
 import type { LanguagePreference } from './language';
 
 type Board = CollaborativeTeamBoard;
 type Card = Board['cards'][number];
-const priority = ['question', 'failed', 'joint', 'prerequisite', 'changed', 'blocked', 'overdue', 'today', 'check', 'handoff', 'checkpoint'] as const;
+const priority = ['question', 'failed', 'joint', 'prerequisite', 'changed', 'blocked', 'review', 'overdue', 'today', 'check', 'handoff', 'checkpoint'] as const;
 export type MomentKind = typeof priority[number];
 export interface ManagerMoment {
   kind: MomentKind;
@@ -22,12 +23,14 @@ export interface ManagerMoment {
   source?: string;
   assignee?: string;
   explanation?: string;
+  review?: ReviewFollowup;
 }
 export interface MomentEvidence {
   initiative: TeamManagerInitiative;
   muted: Array<string | null>;
   roster: TeamProjectMember[];
   active?: TeamActiveMemberRunPage;
+  calendar?: { memberId: string; reviews: ReviewFollowup[] };
 }
 
 const dateKey = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'),
@@ -49,7 +52,7 @@ export function managerMoments(board: Board, report: TeamManagerCoordinationOver
   const groups = new Map(report.groups.map(group => [group.groupId, group]));
   const suggestions: ManagerMoment[] = [];
 
-  function add(kind: MomentKind, card: Card, source?: string, at?: string, groupId?: string, explanation?: string) {
+  function add(kind: MomentKind, card: Card, source?: string, at?: string, groupId?: string, explanation?: string, review?: ReviewFollowup) {
     if (!visible.has(card.id) || (topicId && topicId !== card.id)
       || (initiative === 'quiet' && !['question', 'failed', 'joint', 'blocked'].includes(kind))
       || (initiative !== 'attentive' && ['today', 'handoff', 'checkpoint'].includes(kind))) return;
@@ -61,9 +64,10 @@ export function managerMoments(board: Board, report: TeamManagerCoordinationOver
     const key = JSON.stringify([kind, card.id, card.revision, card.plannedDueDate, source, at, card.memberRun?.runId,
       card.coordination?.openQuestions, group?.groupId, group?.revision, group?.expectedMessages, group?.state,
       group?.runs.map(r => [r.runId, r.state]), group?.combinedTest?.head, card.coordination?.reportSharedAt,
+      ...(review ? [review.eventId, review.eventRevision, review.startsAt] : []),
       ...(kind === 'joint' ? [group?.sharedChecks?.commit, group?.sharedChecks?.status.revision] : [])]);
     const assignee = evidence.roster.find(m => m.id === card.assigneeMemberId)?.displayName;
-    suggestions.push({ kind, key, card, groupId, source, at, assignee, explanation });
+    suggestions.push({ kind, key, card, groupId, source, at, assignee, explanation, ...(review && { review }) });
   }
 
   for (const signal of managerSignals(board, report, language)) {
@@ -85,6 +89,16 @@ export function managerMoments(board: Board, report: TeamManagerCoordinationOver
     } else if (kind === 'question' || kind === 'changed' || kind === 'check' || kind === 'blocked') {
       if (kind === 'blocked' && !group) continue; // Resolve the actual child and its prerequisite below.
       add(kind, card, undefined, undefined, signal.results ? group?.groupId : undefined);
+    }
+  }
+  const calendar = evidence.calendar;
+  if (calendar && initiative !== 'quiet' && !muted.includes(null)) {
+    for (const review of [...calendar.reviews].sort((a, b) => b.endsAt.localeCompare(a.endsAt))) {
+      const card = visible.get(review.cardId);
+      if (!card || card.revision !== review.cardRevision || card.title !== review.cardTitle ||
+        review.memberId !== calendar.memberId || review.workspaceId !== report.workspaceId || review.projectId !== report.projectId ||
+        !currentReview(review, now.getTime()) || Date.parse(review.endsAt) > observed) continue;
+      add('review', card, undefined, review.endsAt, undefined, undefined, review);
     }
   }
   for (const card of candidates) {
@@ -112,7 +126,7 @@ export function managerMoments(board: Board, report: TeamManagerCoordinationOver
   const covered = new Set<string>();
   for (const item of suggestions.sort((a, b) => priority.indexOf(a.kind) - priority.indexOf(b.kind))) {
     const key = item.card.coordination?.id ?? item.card.id;
-    if (covered.has(key)) continue;
+    if (covered.has(key) || (item.review && selected.some(prior => prior.review))) continue;
     covered.add(key);
     if (!dismissed.includes(item.key)) selected.push(item);
     if (selected.length >= 3) break;

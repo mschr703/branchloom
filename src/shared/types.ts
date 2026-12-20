@@ -99,7 +99,7 @@ export interface MemoryVaultImportPreview { token: string; directoryName: string
 export interface MemoryVaultImportResult { count: number }
 export interface ProjectPackagePreview { fingerprint: string; name: string; columns: number; cards: number; notes: number; workflows: number }
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
-export interface ProjectSnapshot { workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
+export interface ProjectSnapshot { basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
 export interface BrowserTabState { id: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: string | null }
@@ -205,7 +205,8 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
   teamProjectLink(projectId: string): Promise<{ workspaceId: string } | null>;
-  teamManagerCoordination(input: import('./team-manager-coordination').TeamManagerScope & { expectedMemberId?: string }): Promise<import('./team-manager-coordination').TeamManagerCoordinationOverview>;
+  teamManagerCoordination(input: import('./team-manager-coordination').TeamManagerScope & { expectedMemberId?: string; includeWorkAreas?: true }): Promise<import('./team-manager-coordination').TeamManagerCoordinationOverview>;
+  changeTeamWorkArea(input: import('./team-work-areas').AreaCommand): Promise<import('./team-work-areas').TeamWorkAreas>;
   analyzeTeamCoordination(input: import('./team-manager-coordination').TeamManagerAnalysis): Promise<import('./team-manager-coordination').TeamManagerProposal[]>;
   teamCoordination(input: import('./team-coordination').TeamCoordinationTarget): Promise<import('./team-coordination').TeamCoordinationSnapshot>;
   saveTeamCoordination(input: import('./team-coordination').TeamCoordinationSave): Promise<import('./team-coordination').TeamCoordinationSnapshot>;
@@ -679,6 +680,7 @@ export interface StudioAPI {
   deleteWorkflowPlan(input: import('./workflow-plan').WorkflowPlanRef): Promise<void>;
   applyWorkflowPlan(input: import('./workflow-plan').ApplyWorkflowPlan): Promise<string>;
   confirmWorkflowPlanProfile(input: import('./workflow-plan').WorkflowProfileRequest): Promise<import('./workflow-plan').WorkflowProfileReview | null>;
+  confirmManualPlanResult(input: import('./workflow-plan').WorkflowManualConfirmation): Promise<boolean>;
   endWorkflowPlanRun(input: import('./workflow-plan-end').WorkflowPlanEndRequest): Promise<import('./workflow-plan-end').WorkflowPlanEndReview>;
   discardWorkflowPlanRun(input: { projectId: string; runId: string }): Promise<string>;
   createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
@@ -736,6 +738,8 @@ export interface StudioAPI {
   previewTrelloBoard(input: { projectId: string; boardId: string }): Promise<TrelloImportPreview>;
   acceptTrelloBoard(input: { projectId: string; columnId: string; columnByListId?: Record<string, string>; boardId: string; fingerprint: string; sourceIds: string[] }): Promise<TrelloImportResult>;
   reviewCardWorktree(cardId: string): Promise<WorktreeReview | null>;
+  reviewCardBasis(input: import('./worktree-basis').CardBasisTarget): Promise<import('./worktree-basis').CardBasisPreview | null>;
+  advanceCardBasis(input: import('./worktree-basis').CardBasisApproval): Promise<import('./worktree-basis').BasisOutcome>;
   openCardWorktree(input: { projectId: string; cardId: string }): Promise<void>;
   previewCardWorktreeCleanup(cardId: string): Promise<import('./worktree-cleanup').WorktreeCleanupPreview | null>;
   previewPrDraft(cardId: string): Promise<PrDraftPreview | null>;

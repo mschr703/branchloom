@@ -2,6 +2,7 @@ import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus } from '..
 import type { TeamAgentBase } from '../shared/team-agent-setup';
 import { validManagerJointChecks } from '../shared/team-manager-joint-checks';
 import { jointResultRequest } from './team-joint-results';
+import { readWorkAreas } from './team-work-areas';
 import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
 import { readTeamResultFile } from './team-result-file';
@@ -39,7 +40,7 @@ function overviewBase(store: StudioStore, projectId: string, hosted: boolean) {
 
 /** Pure read path. No profile invocation, automatic plan changes or access to another person's checkout. */
 export function teamManagerCoordination(store: StudioStore, credential: string, projectId: string,
-  modelAvailable: boolean, hosted = false, includeChecks = false, now = Date.now()): TeamManagerCoordinationOverview {
+  modelAvailable: boolean, hosted = false, includeChecks = false, now = Date.now(), includeAreas = false): TeamManagerCoordinationOverview {
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
     const { workspaceId } = actor;
@@ -82,6 +83,7 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
       groups.push(item);
     }
     return { workspaceId, projectId, canManage, canAnalyze, truncated: rows.length > 40,
+      ...(includeAreas ? { workAreas: readWorkAreas(store, actor, projectId, now) } : {}),
       proposals: detectManagerRelations(store, projectId), groups };
   })();
 }

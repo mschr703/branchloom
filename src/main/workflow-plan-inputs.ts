@@ -1,3 +1,4 @@
+import { planInputBlocker } from './workflow-manual-review';
 import type { Workflow } from '../shared/types';
 import type { StudioStore } from './store';
 import { reviewCardWorktree, assertCleanWorktreeBase } from './git-worktree';
@@ -36,6 +37,8 @@ function verifyParent(store: StudioStore, parent: Workflow): string {
  * Standalone card dependencies keep their existing rules unless the round passes them explicitly. */
 export function checkPlanInputs(store: StudioStore, flow: Workflow, isolated: boolean,
   parents = new Set<string>()): void {
+  const blocker = planInputBlocker(store, flow);
+  if (blocker) throw Error(blocker);
   const cardId = flow.cardIds[0]!;
   for (const id of flow.plan!.after) {
     const parent = store.workflow(id);

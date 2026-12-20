@@ -44,7 +44,9 @@ async function setup(duplicate = false, initial = settings, language: LanguagePr
   const root = createRoot(host);
   const render = (snapshot = board, who = scope, topicCardId?: string) => act(async () => {
     root.render(<UiLanguageContext.Provider value={language}>
-      <DeviceTeamManager {...who} board={snapshot} onOpenCard={api.onOpenCard} topicCardId={topicCardId} onPrepareReply={api.onPrepareReply} />
+      <DeviceTeamManager {...who} board={snapshot} onOpenCard={api.onOpenCard} topicCardId={topicCardId}
+        profileAssignment={initial.deputy && initial.assignmentRevision ? { id: initial.deputy.id, revision: initial.assignmentRevision } : undefined}
+        onPrepareReply={api.onPrepareReply} />
     </UiLanguageContext.Provider>);
   });
   const button = (label: string) => {
@@ -90,7 +92,8 @@ it('opens a scoped preview from an observed failure, rechecks muted topics, and 
   expect(api.previewDeviceManager).not.toHaveBeenCalled();
   expect(api.startDeviceManager).not.toHaveBeenCalled();
   const text = 'Welcher Beleg fehlt vor einem neuen Versuch?';
-  api.previewDeviceManager.mockResolvedValueOnce({ ...projection, focus: { cardId: 'Shop', revision: 2 }, question: text });
+  api.previewDeviceManager.mockResolvedValueOnce({ ...projection, focus: { cardId: 'Shop', revision: 2 },
+    focusSources: [{ cardId: 'Shop', revision: 2 }], question: text });
   await click('Frage prüfen');
   expect(mutes).toHaveBeenLastCalledWith({ workspaceId: 'team', projectId: 'game', expectedMemberId: 'owner' });
   expect(mutes).toHaveBeenCalledTimes(2);
@@ -514,6 +517,7 @@ it('forgets specialist grants on edit and avoids offering the question in an unr
   const { api, click, render, host } = await setup();
   await render(board, scope, 'Inventar');
   api.previewDeviceManager.mockResolvedValue({ ...projection, focus: { cardId: 'Inventar', revision: 2 },
+    focusSources: [{ cardId: 'Inventar', revision: 2 }],
     specialists: [{ ...plan, approval: 'fresh' }] });
   await click('Vorschau ansehen');
   const choose = () => host.querySelector<HTMLInputElement>('.manager-review-choices input')!;
@@ -534,7 +538,7 @@ it('keeps earlier advice local to the same view and board, with no replay or dra
   const focus = { cardId: 'Shop', revision: 2 };
   await render(board, scope, 'Shop');
   const question = host.querySelector('textarea')!.value;
-  api.previewDeviceManager.mockResolvedValueOnce({ ...projection, focus, question, specialists: [{ ...plan, approval: 'one' }] });
+  api.previewDeviceManager.mockResolvedValueOnce({ ...projection, focus, focusSources: [focus], question, specialists: [{ ...plan, approval: 'one' }] });
   api.startDeviceManager.mockResolvedValueOnce({ ...answer, managerTokens: { inputTokens: 233, outputTokens: 23, cachedInputTokens: null },
     specialists: [{ ...reply, requestId: 'consultation-id',
     finishedAt: '2026-03-01T10:00:00Z', cardRevision: 2, reviewer: { ...plan.reviewer, profileRole: 'design' } }] });
@@ -708,3 +712,133 @@ it('formats the private answer without changing or sharing its raw text', async 
   expect(result.answer).toBe(raw);
   expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
 });
+
+it.each(['unrelated', 'deleted', 'restored', 'dependency', 'peer', 'reassigned', 'general'])(
+  'keeps a pending specialist result only for the same topic and verified sources (%s)', async mode => {
+    const { api, click, render, host } = await setup();
+    const snapshot = structuredClone(board);
+    const focus = { cardId: 'Shop', revision: 2 };
+    const topic = mode === 'general' ? undefined : focus.cardId;
+    const linked = mode === 'dependency' || mode === 'peer';
+    if (mode === 'dependency') snapshot.cards[0]!.runGate = { cardId: 'Shop', canStart: false, dependencies: [
+      { prerequisiteCardId: 'Inventar', status: 'blocked', source: 'manual', runId: null, detail: 'Waiting' },
+    ] };
+    if (mode === 'peer') snapshot.cards.forEach(card => { card.coordination = { id: 'group', openQuestions: 0 }; });
+    await render(snapshot, scope, topic);
+    const question = host.querySelector('textarea')!.value;
+    const peer = { cardId: 'Inventar', revision: 2 };
+    const cards = linked ? [...projection.cards, { ...projection.cards[0]!, number: 2, title: 'Inventar' }] : projection.cards;
+    api.previewDeviceManager.mockResolvedValueOnce({ ...projection, cards, question, specialists: [{ ...plan, approval: 'one' }],
+      ...(topic && { focus, focusSources: linked ? [focus, peer] : [focus] }) });
+    await click('Vorschau ansehen');
+    await act(async () => host.querySelector<HTMLInputElement>('.manager-review-choices input')!.click());
+    let finish!: (value: DeviceManagerAnswer) => void;
+    api.startDeviceManager.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await click('An Codex senden');
+    const next = structuredClone(snapshot);
+    if (mode === 'deleted' || mode === 'restored') next.cards.shift();
+    else if (mode === 'reassigned') next.cards[0]!.assigneeMemberId = 'somebody';
+    else next.cards[1]!.revision++;
+    await render(next, scope, topic);
+    if (mode === 'restored') await render(snapshot, scope, topic);
+    await act(async () => finish({ ...answer, proposals: [], specialists: [{ ...reply, prerequisiteId: undefined }],
+      managerTokens: { inputTokens: 110, outputTokens: 13, cachedInputTokens: null } }));
+    expect(api.startDeviceManager).toHaveBeenCalledOnce();
+    if (mode !== 'unrelated') {
+      expect(host.textContent).not.toContain(reply.observation);
+      expect(host.textContent).not.toContain(answer.answer);
+      expect(host.querySelector('.manager-consultations')).toBeNull();
+    } else {
+      expect(host.textContent).toContain(reply.observation);
+      expect(host.textContent).toContain(answer.answer);
+      expect(host.querySelector('.manager-usage')?.textContent).toContain('123 Token');
+      await render({ ...next, cards: [next.cards[1]!] }, scope, topic);
+      expect(host.textContent).not.toContain(answer.answer);
+      expect(host.querySelector('.manager-usage')).toBeNull();
+    }
+  });
+
+it.each([undefined, { cardId: 'Shop', revision: 1 }, { cardId: 'Inventar', revision: 2 }])(
+  'refuses a focused preview without matching source evidence (%o)', async source => {
+    const { api, click, render, host } = await setup();
+    await render(board, scope, 'Shop');
+    api.previewDeviceManager.mockResolvedValueOnce({ ...projection, focus: { cardId: 'Shop', revision: 2 },
+      focusSources: source && [source] });
+    await click('Vorschau ansehen');
+    expect(host.querySelector('.device-manager-preview')).toBeNull();
+    expect(api.startDeviceManager).not.toHaveBeenCalled();
+  });
+
+it.each([
+  ['de', 'vertritt', 'Nachtrag direkt schreiben', 'Änderung prüfen'],
+  ['en', 'is covering for', 'Write a run request', 'Review change'],
+  ['fr', 'remplace', 'Rédiger une demande', 'Vérifier la modification'],
+  ['zh-CN', '正在代理', '直接填写补充请求', '检查更改'],
+  ['ru', 'замещает', 'Написать дополнение', 'Проверить изменение'],
+] as const)('shows who is covering and the direct request in %s', async (language, role, write, preview) => {
+  const deputy = { id: 'temporary', deputyId: scope.memberId, deputyName: 'Jo', ownerId: 'original',
+    ownerName: 'Sam', expiresAt: Date.now() + 60_000, active: true };
+  const { host, api, render, click, button } = await setup(false, { ...settings, deputy, assignmentRevision: 2 }, language);
+  const snapshot = structuredClone(board);
+  const run = { runId: 'run', actorId: 'worker', actorName: 'Alex', state: 'running' as const,
+    updatedAt: snapshot.observedAt, stopRequestedAt: null };
+  Object.assign(snapshot.cards[0]!, { memberRun: run, supplement: { runId: run.runId, state: 'available' } });
+  Object.assign(api, { teamRunSupplement: vi.fn() });
+  await render(snapshot, scope, 'Shop');
+  expect(host.querySelector('.manager-deputy-identity')?.textContent).toContain('Jo ' + role + ' Sam');
+  await click(write);
+  expect(button(preview).disabled).toBe(true);
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+});
+
+it.each(['sent', 'changed member', 'access denied', 'expired profile', 'reaccepted deputy', 'stale receipt'])(
+  'offers a separate request without model quota or private draft and verifies the member (%s)', async mode => {
+    const deputy = { id: 'temporary', deputyId: scope.memberId, deputyName: 'Jo', ownerId: 'original',
+      ownerName: 'Sam', expiresAt: Date.now() + 60_000, active: true };
+    const profile = { ...settings, attempts: settings.limit, ...(mode === 'reaccepted deputy' && { deputy, assignmentRevision: 2 }) };
+    const { api, click, render, host, change } = await setup(false, profile);
+    const snapshot = structuredClone(board);
+    const run = { runId: 'running-1', actorId: 'worker', actorName: 'Alex', state: 'running' as const,
+      updatedAt: snapshot.observedAt, stopRequestedAt: null };
+    Object.assign(snapshot.cards[0]!, { memberRun: run, nextStep: 'Internal plan',
+      supplement: { runId: run.runId, state: 'available' } });
+    const fresh = structuredClone(snapshot);
+    if (mode === 'changed member') fresh.cards[0]!.memberRun!.actorId = 'other';
+    const text = 'Markiere leere Felder rot';
+    const send = vi.fn(async (command: { requestId?: string }) => ({ ...command,
+      requestId: mode === 'stale receipt' ? 'different' : command.requestId ?? 'sample',
+      state: 'offered', actorId: run.actorId, senderId: scope.memberId, text, createdAt: snapshot.observedAt }));
+    Object.assign(api, { teamBoard: vi.fn(async () => fresh), teamRunSupplement: send });
+    await render(snapshot, scope, 'Shop');
+    await change('textarea', 'Private manager question');
+    await click('Nachtrag direkt schreiben');
+    const input = host.querySelector<HTMLInputElement>('.team-run-supplement.manual input')!;
+    expect(input.value).toBe('');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Änderung prüfen');
+    const summary = host.querySelector('.team-run-supplement.manual')!.textContent!;
+    expect(summary).toContain('Alex');
+    expect(summary).toContain(text);
+    expect(summary).not.toMatch(/Private manager question|Internal plan/);
+    expect(send).not.toHaveBeenCalled();
+    if (mode === 'access denied') api.deviceManagerSettings.mockRejectedValueOnce(Error('denied'));
+    if (mode === 'expired profile') api.deviceManagerSettings.mockResolvedValueOnce({ ...profile, profiles: [] });
+    if (mode === 'reaccepted deputy') api.deviceManagerSettings.mockResolvedValueOnce({ ...profile, assignmentRevision: 3 });
+    await click('Bitte an Mitglied senden');
+    if (mode === 'sent') {
+      expect(send.mock.calls[0]![0]).toEqual({ workspaceId: 'team', projectId: 'game', expectedMemberId: 'owner',
+        cardId: 'Shop', runId: 'running-1', actorId: 'worker', action: 'offer', requestId: expect.any(String),
+        revision: 2, text, confirmed: true });
+      expect(host.textContent).toContain('Freigabe des Mitglieds offen');
+      expect(host.querySelector('textarea')!.value).toBe('Private manager question');
+    } else {
+      expect(send).toHaveBeenCalledTimes(mode === 'stale receipt' ? 1 : 0);
+      expect(host.textContent).not.toContain('Freigabe des Mitglieds offen');
+    }
+    expect(api.previewDeviceManager).not.toHaveBeenCalled();
+    expect(api.startDeviceManager).not.toHaveBeenCalled();
+    expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+  });
