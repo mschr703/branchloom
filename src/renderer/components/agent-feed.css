@@ -140,9 +140,3 @@
 }
 .agent-next-step strong { color: var(--text); font-weight: 550; margin-right: 6px; }
 .agent-next-step:hover { text-decoration: underline; }
-@media (min-width: 1371px) and (max-width: 1580px) {
-  .topbar:has(.project-result-launcher) .topbar-search-slot:not(.is-open) {
-    width: clamp(150px, calc(100vw - 1200px), 320px);
-  }
-  .topbar:has(.project-result-launcher) .topbar-search-slot:not(.is-open) kbd { display: none; }
-}

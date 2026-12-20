@@ -184,7 +184,11 @@ function scriptDefinition(checkout: string, name: string): { body: string; pre: 
   post: string | null; lifecycleHash: string } {
   const file = join(checkout, 'package.json');
   if (!existsSync(file) || !lstatSync(file).isFile()) throw new Error('The source commit has no regular package.json.');
-  const packageInfo = JSON.parse(readFileSync(file, 'utf8')) as { scripts?: Record<string, unknown> };
+  return integrationScriptDefinition(readFileSync(file, 'utf8'), name);
+}
+
+export function integrationScriptDefinition(json: string, name: string) {
+  const packageInfo = JSON.parse(json) as { scripts?: Record<string, unknown> };
   const body = packageInfo.scripts?.[name];
   if (typeof body !== 'string' || !body.trim()) throw new Error(`The source commit has no npm script named ${name}.`);
   const before = packageInfo.scripts?.[`pre${name}`] ?? null;
@@ -292,7 +296,7 @@ function pathCommand(checkout: string, env: NodeJS.ProcessEnv, fileName: string)
   throw new Error(`A trusted ${fileName} executable could not be found on PATH.`);
 }
 
-async function runNpm(checkout: string, script: string, timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
+export async function runNpm(checkout: string, script: string, timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
   const windows = process.platform === 'win32';
   const env = testEnvironment();
   const npm = pathCommand(checkout, env, windows ? 'npm.cmd' : 'npm');

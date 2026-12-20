@@ -117,31 +117,62 @@
 .topbar-search-slot .search-no-results button { display: block; margin: 8px auto 0; }
 .topbar-search-slot .search-warning { padding: 8px 16px; color: var(--muted); font-size: 12px; }
 .topbar-search-slot .search-footer { padding: 8px 16px; font-size: 12px; }
-@media (min-width: 1201px) and (max-width: 1450px) {
-  .topbar-search-slot:not(.is-open) { width: clamp(160px, calc(100vw - 1100px), 320px); }
-  .topbar-search-slot:not(.is-open) .search-trigger kbd { display: none; }
+.header-tools { position: relative; }
+.header-tools-list button svg { flex: none; }
+.header-tools summary { list-style: none; cursor: pointer; }
+.header-tools summary::-webkit-details-marker { display: none; }
+.header-tools[open] summary { background: var(--surface-3); color: var(--text); }
+.header-tools summary:focus-visible, .header-tools-list button:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 1px;
 }
-/* The profile and conversation actions share the right edge with Pause.
-   Keep the search anchored to the workspace centre as the window shrinks. */
-@media (min-width: 1201px) and (max-width: 1490px) {
-  .topbar:has(.project-pause-button) .topbar-search-slot:not(.is-open) {
-    width: clamp(160px, calc(100vw - 1160px), 320px);
-  }
-  .topbar:has(.project-pause-button) .topbar-search-slot:not(.is-open) .search-trigger kbd { display: none; }
+.header-tools-list {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 85;
+  width: max-content; min-width: 214px; max-width: calc(100vw - 76px); padding: 5px; background: var(--surface);
+  color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 26px rgb(0 0 0 / 13%); display: grid;
 }
-@media (min-width: 1201px) and (max-width: 1320px) {
-  .topbar-actions .project-pause-button { min-width: 32px; padding: 6px; justify-content: center; }
-  .topbar-actions .project-pause-button span { display: none; }
+:root[data-theme] .topbar .header-tools-list button {
+  display: flex; width: 100%; justify-content: flex-start; padding-inline: 10px;
+  gap: 12px; height: 36px; border: 0; border-radius: 6px;
+  font: inherit; font-size: 13px; white-space: nowrap; color: var(--text); background: transparent;
 }
-@media (max-width: 1200px) {
-  .topbar-search-slot { position: relative; top: auto; left: auto; transform: none; flex: 0 0 38px; width: 38px; }
-  .topbar-search-slot.is-open { position: absolute; left: 190px; right: 12px; width: auto; transform: translateY(-50%); }
-  :root[data-theme] .topbar-search-slot .search-trigger { width: 38px; justify-content: center; }
-  .topbar-search-slot .search-trigger span,
+:root[data-theme] .topbar .header-tools-list button:hover { background: var(--surface-3); }
+.topbar:has(.topbar-search-slot.is-open) .header-tools { visibility: hidden; }
+:root[data-theme] .topbar-actions:has(.topbar-search-slot) { gap: 6px; flex: none; }
+:root[data-theme] .topbar-actions:has(.topbar-search-slot) .topbar-profile { margin-left: 6px; }
+@media (min-width: 1001px) {
+  .topbar:has(.topbar-search-slot) .topbar-title { max-width: calc(50% - 310px); }
+  .topbar:has(.topbar-search-slot.is-open) .topbar-title { max-width: calc(50% - min(304px, 30%)); }
+  .topbar-search-slot { width: min(568px, calc(100% - 700px)); }
+  .topbar-search-slot.is-open { width: min(584px, 56%); }
+}
+@media (min-width: 1371px) {
+  .topbar:has(.project-pause-button) .topbar-search-slot:not(.is-open) { width: min(568px, calc(100% - 784px)); }
+}
+@media (min-width: 1001px) and (max-width: 1370px) {
+  .topbar-search-slot { width: min(500px, calc(100% - 542px)); }
+  .topbar:has(.topbar-search-slot:not(.is-open)) .topbar-title { max-width: 208px; }
+}
+@media (max-width: 1100px) {
   .topbar-search-slot .search-trigger kbd { display: none; }
 }
-@media (min-width: 851px) and (max-width: 1200px) {
-  .topbar:has(.topbar-search-slot.is-open) .topbar-title { max-width: 144px; }
+@media (max-width: 1000px) {
+  :root[data-theme] .topbar:has(.topbar-search-slot) { gap: 0; padding-inline: 12px; }
+  .topbar:has(.topbar-search-slot) .topbar-title { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  :root[data-theme] .topbar-actions:has(.topbar-search-slot) { width: 100%; gap: 4px; }
+  .topbar-search-slot:not(.is-open) {
+    position: static; transform: none; flex: 1; width: auto; margin-right: auto; max-width: 500px;
+  }
+  .topbar-search-slot.is-open { position: absolute; left: 12px; right: 12px; width: auto; }
+  .topbar:has(.topbar-search-slot.is-open) .topbar-actions > :not(.topbar-search-slot) { visibility: hidden; }
+  :root[data-theme] .topbar .topbar-search-slot .search-trigger { padding-inline: 10px; gap: 8px; }
+}
+@media (max-width: 600px) {
+  :root[data-theme] .topbar-actions:has(.topbar-search-slot) { gap: 2px; }
+  :root[data-theme] .topbar-actions:has(.topbar-search-slot) .topbar-profile { margin: 0; }
+  :root[data-theme] .topbar .header-tools-list button { height: 44px; }
+  .header-tools summary { width: 44px; height: 44px; }
+  .topbar-search-slot .search-trigger span { display: block; }
 }
 @media (max-width: 850px) {
   .topbar { z-index: 40; }
@@ -155,7 +186,6 @@
   .topbar:has(.topbar-search-slot.is-open) .topbar-actions > :not(.topbar-search-slot) { visibility: hidden; }
   :root[data-theme] .topbar:has(.topbar-search-slot) .topbar-actions .topbar-search-slot { height: 44px; }
   .topbar-search-slot.is-open { top: 50%; transform: translateY(-50%); }
-  .topbar-search-slot:not(.is-open) { flex-basis: 44px; }
   :root[data-theme] .topbar-search-slot .search-trigger,
   .topbar-search-slot .search-input-wrap .icon-button { min-width: 44px; min-height: 44px; }
   .topbar-search-slot .search-input-wrap { min-height: 44px; }

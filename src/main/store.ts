@@ -1,5 +1,6 @@
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import Database from 'better-sqlite3';
+import { isMainThread } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -168,11 +169,14 @@ export class StudioStore {
   readonly worktreeBase: string;
   readonly appDataDirectory: string;
 
-  constructor(file: string) {
+  constructor(file: string, mode?: 'attached-worker') {
+    if (mode && isMainThread) throw Error('An existing database may only be attached by a worker.');
     this.appDataDirectory = dirname(file);
     this.worktreeBase = join(this.appDataDirectory, 'worktrees');
-    this.db = new Database(file);
+    this.db = new Database(file, { fileMustExist: mode === 'attached-worker' });
     this.db.pragma('foreign_keys = ON');
+    // Never rerun startup migrations or recover active sessions on a second connection.
+    if (mode === 'attached-worker') return;
     this.db.pragma('journal_mode = WAL');
     const hadUsageOrigins = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_usage_origins'").get());
     this.db.exec(`

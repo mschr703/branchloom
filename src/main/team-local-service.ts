@@ -1,4 +1,7 @@
 import type { StudioStore } from './store';
+import { randomUUID } from 'node:crypto';
+import { LIVE_DENIED, type LiveCommand, type LiveScope, type LiveState } from '../shared/team-live-preview';
+import { liveRequest } from './team-live-preview';
 import { projectCoordinationLinks } from './team-coordination';
 import { listSharedProofs, readSharedProof } from './team-design-proofs';
 import { proofId, PROOF_DENIED, PROOF_UNAVAILABLE, type HostedProofKey, type HostedProofScope } from '../shared/team-design-proofs';
@@ -60,6 +63,7 @@ export interface HostedCardAssigneeOptions {
 /** Loopback is always the default; tailnet hosting requires a separate explicit action. */
 export class TeamLocalService {
   private readonly liveState = new TeamCoordinatorLiveState();
+  private readonly livePublisher = randomUUID();
   private coordinator: TeamCoordinatorHttp | null = null;
   private agentStarter: ((cardId: string, agentId: string) => { id: string }) | null = null;
   private url: string | null = null;
@@ -118,6 +122,16 @@ export class TeamLocalService {
   async hostedProjectOwner(projectId: string): Promise<{ workspaceId: string } | null> {
     const owned = await this.ownedProject(projectId);
     return owned ? { workspaceId: owned.row.id } : null;
+  }
+
+  /** Use the running host's shared state. Opening this view must not restart a stopped listener. */
+  async livePreview(scope: LiveScope, command?: LiveCommand, knownFrameId?: string): Promise<LiveState> {
+    const body = liveRequest(scope, this.livePublisher, command, knownFrameId);
+    const owned = await this.ownedProject(scope.projectId);
+    if (!owned || !this.url || this.url !== owned.connection.coordinatorUrl || owned.row.id !== scope.workspaceId ||
+      owned.connection.memberId !== scope.expectedMemberId) throw Error(LIVE_DENIED);
+    return this.liveState.previews.exchange(this.store, owned.connection.credential, this.livePublisher,
+      scope.projectId, Date.now(), body, knownFrameId);
   }
 
   /** Read only the original member's confirmed shares, even when hosting is stopped. */
@@ -469,6 +483,7 @@ export class TeamLocalService {
     const active = this.coordinator;
     this.coordinator = null;
     this.url = null;
+    this.liveState.previews.close(this.livePublisher);
     await active?.close();
   }
 

@@ -40,7 +40,7 @@ function git(root: string, args: string[], maxBuffer = 8 * 1024 * 1024, signal?:
   });
 }
 
-async function repositoryHead(projectPath: string, signal?: AbortSignal): Promise<string> {
+export async function repositoryHead(projectPath: string, signal?: AbortSignal): Promise<string> {
   await git(projectPath, ['rev-parse', '--show-toplevel'], undefined, signal);
   const prefix = (await git(projectPath, ['rev-parse', '--show-prefix'], undefined, signal)).toString('utf8').trim();
   if (prefix) throw new Error('Die statische Vorschau braucht das Git-Projektwurzelverzeichnis.');
@@ -55,7 +55,7 @@ function safeGitPath(path: string): boolean {
     && !path.split('/').some((part) => !part || part === '.' || part === '..');
 }
 
-async function staticSnapshot(projectPath: string, head: string, signal?: AbortSignal): Promise<{ files: Map<string, SnapshotFile>; manifestSha256: string }> {
+export async function staticSnapshot(projectPath: string, head: string, signal?: AbortSignal): Promise<{ files: Map<string, SnapshotFile>; manifestSha256: string }> {
   const listing = await git(projectPath, ['ls-tree', '-r', '-z', '-l', head], undefined, signal);
   const files = new Map<string, SnapshotFile>();
   const entries: SnapshotEntry[] = [];

@@ -1,3 +1,4 @@
+import { HeaderTools } from './components/HeaderTools';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
 import { ReviewFollowupProvider } from './components/ReviewFollowups';
@@ -1063,9 +1064,11 @@ export function App() {
                 ? { ...current, focusCardId: target.cardId, focusToken: (current.focusToken ?? 0) + 1 } : current);
               else setNavigationTarget((old) => ({ kind: 'card', id: target.cardId, token: (old?.token ?? 0) + 1 }));
             }} />
-          <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} disabled={teamEntryBusy} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" /></button>
-          <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={() => setTheme((previous) => themeColorScheme(previous) === 'dark' ? 'light' : 'dark')}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}</button>
-          {projectId || remoteBoard ? <button className="icon-button" type="button" title={ui('refresh')} aria-label={ui('refresh')} onClick={() => { setTeamEpoch((value) => value + 1); void refresh(); }}><RefreshCw size={17} /></button> : null}
+          <HeaderTools language={language} active={!!selectedProject}>
+            <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} disabled={teamEntryBusy} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" />{selectedProject && ui('settings')}</button>
+            <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={() => setTheme((previous) => themeColorScheme(previous) === 'dark' ? 'light' : 'dark')}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}{selectedProject && ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')}</button>
+            {projectId || remoteBoard ? <button className="icon-button" type="button" title={ui('refresh')} aria-label={ui('refresh')} onClick={() => { setTeamEpoch((value) => value + 1); void refresh(); }}><RefreshCw size={17} aria-hidden />{ui('refresh')}</button> : null}
+          </HeaderTools>
           {connection && selectedProject && !identity.personal ?
             <TopbarProfile key={[connection.workspaceId, selectedProject, connection.memberId].join('/')}
               workspaceId={connection.workspaceId} projectId={selectedProject} memberId={connection.memberId}

@@ -16,6 +16,9 @@ import type { RepairRequest, RepairReservation } from '../shared/team-repair';
 import { jointMessage } from '../shared/team-joint-messages';
 import { checkedTeamHandoffPreview } from '../shared/team-handoff-preview';
 import { checkedTeamDesign } from './team-design-client';
+import { LIVE_CHANGED, LIVE_DENIED, LIVE_LIMIT, type LiveCommand, type LiveScope, type LiveState } from '../shared/team-live-preview';
+import { LIVE_BODY_LIMIT } from './team-live-pixels';
+import { checkedLiveState, liveRequest } from './team-live-preview';
 import { PROOF_BODY_LIMIT, PROOF_DENIED, PROOF_UNAVAILABLE, PROOF_MAX, PROOF_TTL,
   proofId, validProofPixels, type ProofKey, type ProofScope, type ProofCommand,
   type ProofList, type ProofImage } from '../shared/team-design-proofs';
@@ -24,7 +27,7 @@ import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '..
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
 import { emptyTeamCommit } from './team-agent-seed';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { cloudShortCodePattern } from '../shared/team-invite-code';
 import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } from './team-connection-store';
@@ -975,6 +978,7 @@ async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise
 
 /** Network calls never follow redirects with a member credential. Pending joins survive uncertain replies. */
 export class TeamRemoteClient {
+  private readonly livePublisher = randomUUID();
   private startingJoin = false;
   private readonly whiteboardSending = new Set<string>();
   private readonly whiteboardDiscarding = new Set<string>();
@@ -2366,6 +2370,18 @@ export class TeamRemoteClient {
     return result;
   }
 
+  async livePreview(scope: LiveScope, command?: LiveCommand, expected?: { memberId: string; fingerprint: string },
+    knownFrameId?: string): Promise<LiveState> {
+    const body = liveRequest(scope, this.livePublisher, command, knownFrameId);
+    const session = await this.checkoutSession(scope.workspaceId, expected);
+    if (session.memberId !== scope.expectedMemberId) throw Error(LIVE_DENIED);
+    const path = '/v1/projects/' + scope.projectId + '/live-preview' + (knownFrameId ? '/' + knownFrameId : '');
+    const started = performance.now();
+    const value = await this.authenticated(scope.workspaceId, path, body, LIVE_BODY_LIMIT, session.memberId, 6_000, session);
+    await this.checkoutSession(scope.workspaceId, session);
+    return checkedLiveState(value, scope, command, knownFrameId, performance.now() - started);
+  }
+
   async sharedProofs(scope: ProofScope, command?: ProofCommand,
     expected?: { memberId: string; fingerprint: string }): Promise<ProofList> {
     checkSetupScope(scope);
@@ -3117,6 +3133,14 @@ export class TeamRemoteClient {
       if (response.status === 413) throw Error(jointMessage.storage);
       if (response.status === 423) throw Error(PROJECT_PAUSE_MESSAGE);
       throw Error('Der Teamserver konnte die gemeinsame Vorschau nicht bestätigen.');
+    }
+    if (!response.ok && path.includes('/live-preview')) {
+      await response.body?.cancel().catch(() => undefined);
+      if ([401, 403].includes(response.status)) throw Error(LIVE_DENIED);
+      if ([404, 405, 501].includes(response.status)) throw Error('Bitte den Teamserver für die Live-Vorschau aktualisieren.');
+      if (response.status === 409) throw Error(LIVE_CHANGED);
+      if (response.status === 429) throw Error(LIVE_LIMIT);
+      throw Error('Der Teamserver konnte die Live-Vorschau nicht bestätigen.');
     }
     if (!response.ok && path.includes('/design-proofs')) {
       if ([401, 403].includes(response.status)) throw new Error(PROOF_DENIED);

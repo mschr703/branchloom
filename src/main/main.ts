@@ -94,6 +94,9 @@ import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, ver
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
+import { LivePresentation } from './live-presentation';
+import { resultBatchHistory } from './result-batch';
+import { batchWorker } from './result-batch-worker';
 import { ProjectStaticPreviewManager } from './project-static-preview';
 import { runG02VisibleSmoke } from './smoke-g02';
 import { runG02StagedSmoke } from './smoke-g02-staged';
@@ -1593,6 +1596,42 @@ function installIpc(): void {
     if (state && state.state !== 'live') closeProjectStaticPreviewWindow(projectId, state.id);
     return state;
   });
+  const localBatch = async (id: string) => {
+    // A read of the history must never start a stopped host.
+    if (!id || typeof id !== 'string' || db.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(id) ||
+      await teamLocalService!.hostedProject(id)) throw Error('Nur für lokale Projekte.');
+  };
+  bind('resultBatchCandidates', async (id: string) => { await localBatch(id); return batchWorker(db, { action: 'list', projectId: id }); });
+  bind('resultBatchHistory', async (id: string) => { await localBatch(id); return resultBatchHistory(db, id); });
+  bind('previewResultBatch', async (input: Parameters<StudioAPI['previewResultBatch']>[0]) => {
+    await localBatch(input.projectId);
+    return batchWorker(db, { action: 'preview', input });
+  });
+  bind('integrateResultBatch', async (input: Parameters<StudioAPI['integrateResultBatch']>[0]) => {
+    await localBatch(input.projectId);
+    return batchWorker(db, { action: 'apply', input });
+  });
+  const presentation = new LivePresentation(teamLocalService!, teamRemoteClient, teamMemberDevice, jointResults,
+    async (projectId, source) => {
+      const current = projectStaticPreviewWindows.get(projectId);
+      const verify = async () => {
+        const status = await projectStaticPreviewManager!.status(projectId);
+        if (!current || projectStaticPreviewWindows.get(projectId) !== current || current.id !== source.id ||
+          current.window.isDestroyed() || current.window.webContents.isLoading() ||
+          status?.state !== 'live' || status.id !== source.id || status.head !== source.commit ||
+          !current.window.webContents.getURL().startsWith(projectStaticPreviewManager!.url(projectId, source.id) || 'invalid:')) {
+          throw Error('Vorschau nicht mehr verfügbar.');
+        }
+      };
+      await verify();
+      const frame = await current!.window.webContents.capturePage();
+      await verify();
+      if (frame.isEmpty()) throw Error('Leere Aufnahme.');
+      const { width, height } = frame.getSize();
+      return (Math.max(width, height) > 1024 ? frame.resize(width > height ? { width: 1024 } : { height: 1024 }) : frame).toPNG();
+    });
+  bind('livePresentation', (input: Parameters<StudioAPI['livePresentation']>[0]) => presentation.request(input));
+  bind('liveDevicePage', (input: Parameters<StudioAPI['liveDevicePage']>[0]) => presentation.devicePage(input));
   bind('openResultDirectory', (projectId: string) => openResultDirectory(db, projectId, path => shell.openPath(path)));
   bind('projectStaticPreviewAvailability', (projectId: string) => projectStaticPreviewManager!.availability(projectId));
   bind('startProjectStaticPreview', async (projectId: string) => {

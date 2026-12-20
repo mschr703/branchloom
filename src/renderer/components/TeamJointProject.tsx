@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, Monitor, Smartphone } from 'lucide-react';
 import { JOINT_PAGE_LINK_LIMIT, type JointProjectDiff, type JointProjectFrame, type JointProjectPreview } from '../../shared/team-joint-project';
 import type { JointResult, JointScope } from '../../shared/team-joint-result';
+import { useUiLanguage } from '../ui-language';
+import { LiveProject } from './LiveProject';
 import { jointMessage } from '../../shared/team-joint-messages';
 
 const revisionLabel = { current: 'Prüfstand', base: 'Git-Basis' };
@@ -133,9 +135,11 @@ function ProjectImage({ frame, other, page, revision, disabled, navigate }: {
   </>;
 }
 
-export function TeamJointProject({ project, loading, load, close }: {
+export function TeamJointProject({ project, loading, load, close, scope }: {
+  scope?: JointScope;
   project: JointProjectPreview; loading: boolean; load: Navigate; close: () => void;
 }) {
+  const language = useUiLanguage();
   const { current, base, page, pages, viewport, commit, baseCommit } = project;
   const [view, setView] = useState<View>(page ? 'current' : 'changes');
   const back = useRef<HTMLButtonElement>(null);
@@ -172,6 +176,10 @@ export function TeamJointProject({ project, loading, load, close }: {
         </div>
       </div>}
     </div>
+    {scope && page && view === 'current' && current.kind === 'image' &&
+      <LiveProject projectId={scope.projectId} language={language} remote={{ workspaceId: scope.workspaceId,
+        projectId: scope.projectId, expectedMemberId: scope.memberId }} source={{ kind: 'joint', group: scope,
+        fingerprint: project.fingerprint, commit, page, viewport }} />}
     {!page && <p className="joint-web-hint">Keine geeignete HTML-Seite gefunden. Für eine Webvorschau braucht die Kopie
       eine statische HTML-Datei mit lokalen Ressourcen. Prüfe hier die Änderungen oder öffne den Ordner im Prüfbericht.</p>}
     {loading && <p role="status">Die Seite wird lokal geprüft und dargestellt …</p>}

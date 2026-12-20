@@ -620,7 +620,7 @@ function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt,
   const [checking, setChecking] = useState(false);
   const disabled = blocked || loading || checking;
   const canPreview = typeof window.studio.previewTeamJointProject === 'function';
-  if (project) return <TeamJointProject project={project} loading={loading} load={load} close={close} />;
+  if (project) return <TeamJointProject scope={scope} project={project} loading={loading} load={load} close={close} />;
   return <section className="joint-result">
     <div className="joint-summary">
       <h3>Gemeinsamer Prüfstand</h3>

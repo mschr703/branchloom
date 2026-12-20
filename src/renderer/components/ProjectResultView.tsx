@@ -15,6 +15,9 @@ import { projectActivityText } from '../team-project-language';
 import { readConfirmedProject } from './useTeamProjectRead';
 import { projectResultCopy } from './project-result-copy';
 import './project-result-view.css';
+import { TeamJointResults } from './TeamJointResults';
+import { LiveProject } from './LiveProject';
+import { BatchResults } from './BatchResults';
 
 interface Props {
   projectId: string;
@@ -91,7 +94,9 @@ function Dialog({ props, refresh, busy, children, showLinks = true }: {
 function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
   const { t, language, remote: { workspaceId, projectId, expectedMemberId }, onOpenCard } = props;
   const account = useRef(expectedMemberId);
-  const [history, setHistory] = useState<TeamHistory | null>();
+  const [history, setHistory] = useState<(TeamHistory & {
+    people?: Awaited<ReturnType<typeof window.studio.teamProjectMembers>>;
+  }) | null>();
   const [version, setVersion] = useState(0);
   const reload = () => setVersion(v => v + 1);
 
@@ -118,7 +123,10 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
             if (request !== generation || project.archived) throw Error();
             account.current = scope.expectedMemberId;
             // Even members with start rights need only shared records here. Setup would inspect a local checkout.
-            return readTeamHistory({ scope, canStartAgent: false }, 'changelog', projectActivityText[language]);
+            const log = await readTeamHistory({ scope, canStartAgent: false }, 'changelog', projectActivityText[language]);
+            if (!log.jointBoard || !window.studio.teamProjectMembers) return log;
+            const people = await window.studio.teamProjectMembers(scope);
+            return { ...log, people };
           });
         if (request !== generation) return;
         const age = Date.now() - start;
@@ -152,6 +160,7 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
   }, [workspaceId, projectId, language, version]);
 
   return <Dialog props={props} refresh={reload} showLinks={!!history}>
+    {expectedMemberId && <LiveProject projectId={projectId} language={language} remote={{ workspaceId, projectId, expectedMemberId }} />}
     {!history ? history === null ? <p role="alert">{t.denied}</p> : <p role="status">{t.loading}</p> : <>
       <section>
         <h3>{t.sharedProofs}</h3>
@@ -159,6 +168,8 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
           {t.asOf} {t.longDate.format(Date.parse(history.observedAt))}
         </div>
         <p>{t.teamHint}</p>
+        {history.jointBoard && history.people && <TeamJointResults board={history.jointBoard} members={history.people}
+          workspaceId={workspaceId} projectId={projectId} memberId={history.scope.expectedMemberId} onCard={onOpenCard} />}
       </section>
       {[true, false].map(adoption => {
         const entries = history.entries.filter(entry => !!entry.revision === adoption);
@@ -430,6 +441,10 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
       {folderError && <p role="alert">{t.folderError}</p>}
       {error && preview && !stale && <p role="alert">{t.previewError}</p>}
     </section>
+    <LiveProject projectId={projectId} language={props.language}
+      source={live && !stale ? { kind: 'window', id: receipt.id, commit: receipt.head } : undefined} />
+    {!snapshot.team && <BatchResults projectId={projectId} language={props.language} version={version}
+      onIntegrated={() => setVersion(v => v + 1)} />}
     <SavedCaptures key={JSON.stringify([version, ...cards.keys()])} projectId={projectId} cards={cards} t={t} onCheck={props.onCheck} />
     <section>
       <h3>{t.integrations}<span>{t.week}</span></h3>

@@ -395,6 +395,11 @@ export class TeamJointService {
     } finally { this.rendering = false; }
   }
 
+  /** Recheck a displayed joint snapshot and all existing grants without rendering it again. */
+  async validatePresentedProject(input: JointProjectRequest): Promise<void> {
+    await this.verified(input);
+  }
+
   async projectPreview(input: JointProjectRequest): Promise<JointProjectPreview> {
     if (!input || input.confirmed !== true || (input.viewport !== undefined &&
       input.viewport !== 'desktop' && input.viewport !== 'mobile') ||

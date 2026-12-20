@@ -778,6 +778,12 @@ export interface StudioAPI {
   reviewProjectConflicts(projectId: string): Promise<ProjectConflictRadarResult>;
   integrationQueue(projectId: string): Promise<IntegrationItem[]>;
   integrationResultFolder(projectId: string): Promise<import('./integration-results').IntegrationResultFolder>;
+  resultBatchCandidates(projectId: string): Promise<import('./result-batch').ResultBatchCard[]>;
+  resultBatchHistory(projectId: string): Promise<import('./result-batch').ResultBatchReceipt[]>;
+  previewResultBatch(input: import('./result-batch').ResultBatchSelection): Promise<import('./result-batch').ResultBatchPreview>;
+  integrateResultBatch(input: import('./result-batch').ResultBatchApproval): Promise<import('./result-batch').ResultBatchReceipt>;
+  livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
+  liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;
   projectStaticPreviewStatus(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview | null>;
   openResultDirectory(projectId: string): Promise<void>;
   projectStaticPreviewAvailability(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreviewAvailability>;
