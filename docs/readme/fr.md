@@ -15,20 +15,20 @@
   <a href="../../README.md">English</a> · <a href="de.md">Deutsch</a> · <strong>Français</strong> · <a href="zh-CN.md">简体中文</a> · <a href="ru.md">Русский</a> · <a href="es.md">Español</a> · <a href="pt-BR.md">Português (Brasil)</a> · <a href="ja.md">日本語</a>
 </p>
 
-Planifiez ensemble et développez avec vos propres agents — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI ou commandes personnalisées. Chaque tâche réunit son plan, son tableau blanc visuel, la session de l’agent, un worktree Git isolé et sa revue. Travaillez en solo dans un dossier local ou invitez un collègue à partager votre tableau. Vous pouvez planifier le travail sans compte auprès d’un fournisseur d’IA.
+Esquissez une fonctionnalité sur le tableau blanc, puis découpez-la en tâches. Vous pouvez confier une tâche à Codex CLI et une autre à Claude Code, chacune dans son propre worktree Git. Vérifiez les modifications avant de les intégrer. Travaillez dans un dossier local ou invitez un collègue sur votre tableau (préversion). Vous pouvez planifier sans compte auprès d’un fournisseur d’IA.
 
-[![Déplacement d’une tâche liée à un sentier vers la colonne de planification, passage à la vue en tableau et recherche de la tâche par son nom](../assets/atlas-tasks.gif)](https://gitbranchloom.com/fr/demo/)
+[![Déplacer une tâche vers la colonne de planification et la retrouver par son nom dans la vue en tableau de Branchloom](../assets/atlas-tasks.gif)](https://gitbranchloom.com/fr/demo/)
 
-*Atlas est un exemple de guide de randonnée. Ces captures montrent l’application de bureau avec des tâches et des profils d’agents fictifs. [Voir le tableau Kanban](../assets/atlas-board.png) · [Voir la table](../assets/atlas-table.png)*
+*Les vidéos montrent Branchloom pour Windows. Atlas est le projet d’exemple, un guide de randonnée. Les tâches et les profils des agents sont fictifs. [Voir le tableau Kanban](../assets/atlas-board.png) · [Voir la table](../assets/atlas-table.png)*
 
-[Essayer Atlas dans le navigateur](https://gitbranchloom.com/fr/demo/) · [Rechercher dans la documentation](https://gitbranchloom.com/fr/docs/)<br>
+[Essayer la démo de Branchloom dans le navigateur](https://gitbranchloom.com/fr/demo/) · [Rechercher dans la documentation](https://gitbranchloom.com/fr/docs/)<br>
 La simulation utilise des données fictives et ne lance aucun agent.
 
 ## Votre première tâche
 
 1. **Ouvrez un projet.** Téléchargez le programme d’installation `Branchloom-Setup-<version>.exe` depuis la page de la [dernière version pour Windows](https://github.com/mschr703/branchloom/releases/latest). Ouvrez le dossier contenant votre code. Pour travailler en parallèle dans des copies distinctes, choisissez un dépôt Git qui contient déjà un premier commit.
 2. **Essayez le tableau.** Cliquez sur **Nouvelle tâche**, saisissez « Documenter la procédure de lancement des tests » et appuyez sur Entrée. Passez à la vue **Tableau** pour ajouter à cette même carte une prochaine étape, une date ou une priorité.
-3. **Configurez un agent.** Installez séparément un outil en ligne de commande (CLI) et connectez-vous à votre compte — Branchloom n’est pas un fournisseur de modèles, les comptes, frais et limites restent donc liés à votre CLI. Dans **Agents**, vérifiez votre configuration avec les [diagnostics des agents](../AGENT_DIAGNOSTICS.md) et choisissez un profil pour cette tâche. Branchloom prend en charge Codex CLI, Claude Code, Gemini CLI et Antigravity CLI (préversion), ainsi que les commandes personnalisées.
+3. **Configurez un agent.** Installez séparément l’outil en ligne de commande (CLI) et connectez-vous à votre compte. Votre fournisseur gère ce compte et fixe les tarifs et les limites d’utilisation. Dans **Agents**, vérifiez votre configuration avec les [diagnostics des agents](../AGENT_DIAGNOSTICS.md) et choisissez un profil pour cette tâche. Branchloom prend en charge Codex CLI, Claude Code, Gemini CLI et Antigravity CLI (préversion), ainsi que les commandes personnalisées.
 4. **Choisissez où l’agent travaille.** Par défaut, il utilise le dossier du projet. Si vous préférez une copie de travail isolée, activez un [worktree Git](../WORKTREES.md) distinct avant le lancement. Examinez les [modifications](../DIFF_REVIEW.md) et les résultats des tests avant l’intégration.
 
 Le programme d’installation n’est pas encore signé. L’application installée vous demande confirmation avant d’appliquer une mise à jour. Vous devez mettre à jour manuellement la version portable et les copies du code source. Les captures montrent la version issue du code source actuel, qui peut comporter des changements absents de la dernière version publiée.
@@ -37,7 +37,7 @@ Le programme d’installation n’est pas encore signé. L’application install
 
 ## Esquisser une fonctionnalité avant de se lancer
 
-Imaginons qu’Atlas ait besoin d’un mode hors ligne. Décrivez le parcours d’une personne qui enregistre un itinéraire, perd le réseau puis rouvre la carte. Reliez les étapes, ajoutez des notes et comparez le plan au code. L’esquisse reste un brouillon jusqu’à ce que vous décidiez quels éléments transférer sur le tableau de tâches.
+Imaginons que vous souhaitiez ajouter des cartes hors ligne au guide de randonnée. Décrivez le parcours d’une personne qui enregistre un itinéraire, perd le réseau puis rouvre la carte. Reliez les étapes, ajoutez des notes et comparez le plan au code. L’esquisse reste un brouillon jusqu’à ce que vous décidiez quels éléments transférer sur le tableau de tâches.
 
 ![Découverte des outils du tableau blanc, zoom sur l’itinéraire et changement de thème](../assets/atlas-canvas.gif)
 

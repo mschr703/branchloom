@@ -15,20 +15,20 @@
   <a href="../../README.md">English</a> · <a href="de.md">Deutsch</a> · <a href="fr.md">Français</a> · <a href="zh-CN.md">简体中文</a> · <a href="ru.md">Русский</a> · <a href="es.md">Español</a> · <strong>Português (Brasil)</strong> · <a href="ja.md">日本語</a>
 </p>
 
-Planeje em conjunto e desenvolva com seus próprios agentes — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI ou comandos personalizados. Cada tarefa reúne o plano, o quadro branco visual, a sessão do agente, uma árvore de trabalho Git isolada e a revisão. Trabalhe por conta própria em uma pasta local ou convide alguém da equipe para o mesmo quadro. Você pode planejar o trabalho sem ter uma conta em um serviço de IA.
+Esboce uma funcionalidade no quadro branco e divida o trabalho em tarefas. Você pode usar o Codex CLI em uma tarefa e o Claude Code em outra, cada uma em sua própria árvore de trabalho do Git. Revise as alterações antes de integrá-las. Trabalhe em uma pasta local ou convide alguém para o seu quadro (prévia). Você pode planejar sem uma conta de IA.
 
-[![Uma tarefa sobre trilhas é movida para a coluna de planejamento e localizada pelo nome na visualização em tabela](../assets/atlas-tasks.gif)](https://gitbranchloom.com/pt-br/demo/)
+[![Mover uma tarefa para a coluna de planejamento e encontrá-la pelo nome na tabela do Branchloom](../assets/atlas-tasks.gif)](https://gitbranchloom.com/pt-br/demo/)
 
-*Atlas é um guia de trilhas criado para este exemplo. As gravações mostram o aplicativo para computador com tarefas e perfis de agentes fictícios. [Ver o quadro](../assets/atlas-board.png) · [Ver a tabela](../assets/atlas-table.png)*
+*As gravações mostram o Branchloom para Windows. O projeto de exemplo se chama Atlas e é um guia de trilhas. As tarefas e os perfis dos agentes são fictícios. [Ver o quadro](../assets/atlas-board.png) · [Ver a tabela](../assets/atlas-table.png)*
 
-[Testar o Atlas no navegador](https://gitbranchloom.com/pt-br/demo/) · [Pesquisar na documentação](https://gitbranchloom.com/pt-br/docs/)<br>
+[Testar a demonstração do Branchloom no navegador](https://gitbranchloom.com/pt-br/demo/) · [Pesquisar na documentação](https://gitbranchloom.com/pt-br/docs/)<br>
 A simulação usa dados de exemplo e não executa agentes.
 
 ## Sua primeira tarefa
 
 1. **Abra um projeto.** Baixe o instalador `Branchloom-Setup-<version>.exe` na página da [versão mais recente para Windows](https://github.com/mschr703/branchloom/releases/latest). Abra a pasta com o seu código. Para trabalhar em paralelo com cópias isoladas, escolha um repositório Git que já tenha um commit inicial.
 2. **Experimente o quadro.** Com a interface em inglês, selecione **New task**, digite “Documentar como executar os testes” e pressione Enter. Mude para **Table** para definir a próxima etapa, a data ou a prioridade do mesmo cartão.
-3. **Configure um agente.** Instale separadamente uma ferramenta de linha de comando (CLI) e faça login nela — o Branchloom não é um provedor de modelos, então contas, custos e limites continuam com a sua CLI. Em **Agents**, confira a configuração no [diagnóstico de agentes](../AGENT_DIAGNOSTICS.md) e escolha um perfil para a tarefa. O Branchloom aceita Codex CLI, Claude Code, Gemini CLI e Antigravity CLI (prévia), além de comandos personalizados.
+3. **Configure um agente.** Instale a ferramenta de linha de comando (CLI) separadamente e entre na sua conta. O provedor gerencia a conta e define os preços e os limites de uso. Em **Agents**, confira a configuração no [diagnóstico de agentes](../AGENT_DIAGNOSTICS.md) e escolha um perfil para a tarefa. O Branchloom aceita Codex CLI, Claude Code, Gemini CLI e Antigravity CLI (prévia), além de comandos personalizados.
 4. **Escolha onde o agente vai trabalhar.** Por padrão, ele usa a pasta do projeto. Se preferir uma cópia de trabalho isolada, ative uma [árvore de trabalho do Git](../WORKTREES.md) separada antes de iniciar o agente. Confira as [alterações](../DIFF_REVIEW.md) e os resultados dos testes antes da integração.
 
 O instalador ainda não tem assinatura digital. O aplicativo instalado pede sua confirmação antes de aplicar atualizações. Para versões portáteis e cópias do código-fonte, a atualização é manual. As gravações mostram o código-fonte atual, que pode incluir mudanças posteriores à publicação do instalador.
@@ -37,7 +37,7 @@ O instalador ainda não tem assinatura digital. O aplicativo instalado pede sua 
 
 ## Esboce um recurso antes de decidir se vai implementá-lo
 
-Imagine que o Atlas precise de um modo offline. Desenhe o que acontece quando alguém salva uma trilha, perde o sinal e abre o mapa de novo. Conecte as etapas, faça anotações e compare o plano com o código. O esboço continua como rascunho até você escolher o que levar para o quadro de tarefas.
+Imagine que você queira adicionar mapas offline ao guia de trilhas. Desenhe o que acontece quando alguém salva uma trilha, perde o sinal e abre o mapa de novo. Conecte as etapas, faça anotações e compare o plano com o código. O esboço continua como rascunho até você escolher o que levar para o quadro de tarefas.
 
 ![Exploração das ferramentas do quadro branco, ampliação da rota e troca de tema](../assets/atlas-canvas.gif)
 

@@ -15,13 +15,13 @@
   <a href="../../README.md">English</a> · <strong>Deutsch</strong> · <a href="fr.md">Français</a> · <a href="zh-CN.md">简体中文</a> · <a href="ru.md">Русский</a> · <a href="es.md">Español</a> · <a href="pt-BR.md">Português (Brasil)</a> · <a href="ja.md">日本語</a>
 </p>
 
-Plant gemeinsam und baut mit euren eigenen Coding-Agenten – Codex CLI, Claude Code, Gemini CLI, Antigravity CLI oder eigenen Befehlen. Zu jeder Aufgabe gehören der Plan, das visuelle Whiteboard, die Agentensitzung, ein isolierter Git-Worktree und die Prüfung. Öffne einen lokalen Ordner oder lade jemanden zu deinem Board ein. Zum Planen brauchst du kein KI-Konto.
+Skizziere eine Funktion auf dem Whiteboard und teile sie in Aufgaben auf. Lass zum Beispiel Codex CLI und Claude Code parallel an zwei Aufgaben arbeiten, jeweils in einem eigenen Git-Worktree. Prüfe die Änderungen vor der Übernahme. Du kannst allein in einem lokalen Ordner arbeiten oder jemanden auf dein Board einladen (Vorschau). Zum Planen brauchst du kein KI-Konto.
 
-[![Eine Wanderung in die Planung ziehen, zur Tabelle wechseln und die Aufgabe wiederfinden](../assets/atlas-tasks.gif)](https://gitbranchloom.com/de/demo/)
+[![Eine Aufgabe in die Planung verschieben und in der Tabellenansicht von Branchloom nach ihrem Namen suchen](../assets/atlas-tasks.gif)](https://gitbranchloom.com/de/demo/)
 
-*Atlas ist ein Beispielprojekt für einen Wanderführer. Die Aufnahmen zeigen die Desktop-App mit erfundenen Aufgaben und Agentenprofilen. [Board ansehen](../assets/atlas-board.png) · [Tabelle ansehen](../assets/atlas-table.png)*
+*Die Aufnahmen zeigen Branchloom für Windows am Beispiel des Wanderführers Atlas. Die Aufgaben und Agentenprofile sind erfunden. [Board ansehen](../assets/atlas-board.png) · [Tabelle ansehen](../assets/atlas-table.png)*
 
-[Atlas im Browser ausprobieren](https://gitbranchloom.com/de/demo/) · [Doku durchsuchen](https://gitbranchloom.com/de/docs/)<br>
+[Branchloom-Demo im Browser ausprobieren](https://gitbranchloom.com/de/demo/) · [Doku durchsuchen](https://gitbranchloom.com/de/docs/)<br>
 Die Simulation verwendet Beispieldaten und startet keine Agenten.
 
 <a id="start"></a>
@@ -29,7 +29,7 @@ Die Simulation verwendet Beispieldaten und startet keine Agenten.
 
 1. **Projekt öffnen.** Lade `Branchloom-Setup-<version>.exe` aus dem [aktuellen Windows-Release](https://github.com/mschr703/branchloom/releases/latest) und öffne einen Ordner mit deinem Code. Für parallele Arbeit in getrennten Kopien brauchst du ein Git-Repository mit mindestens einem Commit.
 2. **Board ausprobieren.** Wähle **Neue Aufgabe**, schreibe „Den lokalen Testbefehl dokumentieren“ und drücke die Eingabetaste. Wechsle zur **Tabelle** und gib derselben Karte einen nächsten Schritt, ein Datum oder eine Priorität.
-3. **Agent einrichten.** Installiere ein Kommandozeilenprogramm und melde dich separat an – Branchloom ist kein Modellanbieter, sodass Konten, Kosten und Limits bei deiner gewählten CLI bleiben. Prüfe unter **Agenten** die Einrichtung über die [Agentendiagnose](../AGENT_DIAGNOSTICS.md) und wähle für deine Aufgabe ein Profil. Unterstützt werden Codex CLI, Claude Code, Gemini CLI, Antigravity CLI (Vorschau) und eigene Befehle.
+3. **Agent einrichten.** Installiere die CLI separat und melde dich bei deinem Anbieter an. Er verwaltet dein Konto und legt Preise und Nutzungslimits fest. Prüfe unter **Agenten** die Einrichtung über die [Agentendiagnose](../AGENT_DIAGNOSTICS.md) und wähle für deine Aufgabe ein Profil. Unterstützt werden Codex CLI, Claude Code, Gemini CLI, Antigravity CLI (Vorschau) und eigene Befehle.
 4. **Arbeitsort wählen.** Normalerweise arbeitet der Agent im Projektordner. Für eine getrennte Arbeitskopie aktivierst du vor dem Start einen [Git-Worktree](../WORKTREES.md). Sieh dir [Änderungen](../DIFF_REVIEW.md) und Testergebnisse vor der Übernahme an.
 
 Das Installationsprogramm ist derzeit unsigniert. Die installierte App fragt vor einem Update nach. Portable Ausgaben und Quellcode aktualisierst du selbst. Die Aufnahmen zeigen den aktuellen Quellstand, der dem Installer voraus sein kann.
@@ -38,7 +38,7 @@ Das Installationsprogramm ist derzeit unsigniert. Die installierte App fragt vor
 
 ## Eine Idee skizzieren
 
-Atlas soll auch ohne Netz funktionieren. Skizziere, was passiert, wenn jemand eine Route speichert, die Verbindung verliert und die Karte erneut öffnet. Verbinde die Schritte, ergänze Notizen und vergleiche den Plan mit dem Code. Du entscheidest, welche Teile des Entwurfs zu Aufgaben werden.
+Der Wanderführer soll Karten auch ohne Netz anzeigen. Skizziere, was passiert, wenn jemand eine Route speichert, die Verbindung verliert und die Karte erneut öffnet. Verbinde die Schritte, ergänze Notizen und vergleiche den Plan mit dem Code. Du entscheidest, welche Teile des Entwurfs zu Aufgaben werden.
 
 ![Werkzeugpalette öffnen, die Route vergrößern und zum dunklen Design wechseln](../assets/atlas-canvas.gif)
 
