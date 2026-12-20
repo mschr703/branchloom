@@ -58,7 +58,18 @@
   --surface-3: #eeedea; --danger: #a5342e; --success: #256a50;
   font-size: 13px; line-height: 1.45; color: var(--text);
 }
-.bl-app { padding: 0; height: clamp(500px, calc(100dvh - 316px), 790px); }
+[data-demo-root] { --board-height: clamp(500px, calc(100dvh - 316px), 790px); }
+/* Reserve the board and both toolbars before deferred scripts run. */
+@media (scripting: enabled) {
+  html .section--demo [data-demo-root].js-only:empty {
+    display: block;
+    height: calc(var(--board-height) + 99px);
+  }
+}
+@media (scripting: enabled) and (max-width: 1030px) {
+  html .section--demo [data-demo-root].js-only:empty { height: calc(var(--board-height) + 144px); }
+}
+.bl-app { padding: 0; height: var(--board-height); }
 .bl-app .board-page { display: flex; flex-direction: column; height: 100%; padding: 0; min-height: 0; }
 .bl-app :is(.project-pause-button,.board-more-tools,.board-view-tabs,.board-project-masthead,.column-settings-trigger,
   .board-selection-toggle,.new-column-form,.board-layout-label) { display: none; }
