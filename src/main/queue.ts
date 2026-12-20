@@ -4,6 +4,7 @@ import { StudioStore } from './store';
 import { WorkflowEngine } from './workflows';
 import { detectQueueFailureLoop } from './loop-guard';
 import { AgentSpawnError } from './cli';
+import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { teamCoordinationBlocker } from './team-coordination';
 import { cardRunGate } from './parallel-runs';
@@ -86,6 +87,7 @@ export class ProjectQueueEngine {
     const current = this.store.projectQueue(input.projectId);
     const templateWorkflowId = input.templateWorkflowId ?? current.templateWorkflowId;
     if (input.state === 'running') {
+      assertNoWorkflowRound(this.store.db, input.projectId);
       const runUntil = input.runUntil === undefined ? current.runUntil ?? null : input.runUntil;
       if (current.autoResumeAfterRestart && runUntil === null)
         throw new Error('Für die Wiederaufnahme nach App-Neustart ist eine Queue-Endzeit nötig.');

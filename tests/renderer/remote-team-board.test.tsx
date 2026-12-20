@@ -594,8 +594,9 @@ it('keeps a late stop receipt on its original card when the admin opens another 
     cardTitle: 'Build profile', actorId: uuid('000000000097') };
   view.teamMemberRunForCard.mockImplementation(({ cardId: requestedCard }: { cardId: string }) =>
     Promise.resolve(requestedCard === cardId ? runA : runB));
-  let resolveA!: (value: { run: typeof runA; repeated: boolean }) => void;
-  const pendingA = new Promise<{ run: typeof runA; repeated: boolean }>((resolve) => { resolveA = resolve; });
+  type StopReceipt = { run: Omit<typeof runA, 'stopRequestedAt'> & { stopRequestedAt: string }; repeated: boolean };
+  let resolveA!: (value: StopReceipt) => void;
+  const pendingA = new Promise<StopReceipt>((resolve) => { resolveA = resolve; });
   view.requestTeamMemberRunStop.mockImplementation(({ runId }: { runId: string }) =>
     runId === runA.id ? pendingA : Promise.resolve({ run: { ...runB, stopRequestedAt: new Date().toISOString() }, repeated: false }));
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -2082,10 +2083,243 @@ it('limits bulk moves to the visible cards across both layouts and clears a draf
   } finally { proto.showModal = show; proto.close = close; await view.cleanup(); localStorage.removeItem(positionsLayout); }
 });
 
+const archivePreview = { archiveStamp: 'a'.repeat(32), plannedDueDate: '2028-04-04', completedAt: null };
+const archiveBoard = { ...board, supportsCardArchive: true, cards: [{ ...board.cards[0]!, ...archivePreview }] };
+
+it('archives only on explicit review and restores the same card from the authorized team archive', async () => {
+  const view = setup(true, false, false, 'owner', { canAcceptPlan: true });
+  const scope = { workspaceId, projectId, expectedMemberId: uuid('000000000097') };
+  const live = archiveBoard;
+  view.teamBoard.mockResolvedValue(live);
+  const archived = { id: cardId, title: board.cards[0]!.title, columnName: 'To Do', revision: 1,
+    ...archivePreview, archiveStamp: 'b'.repeat(32), archivedAt: '2028-04-04T00:00:00.000Z' };
+  const read = vi.fn().mockResolvedValueOnce({ ...scope, cards: [archived], next: null, requests: [] })
+    .mockResolvedValue({ ...scope, cards: [], next: null, requests: [] });
+  const write = vi.fn().mockImplementationOnce(async () => { view.teamBoard.mockResolvedValue({ ...live, cards: [] }); })
+    .mockImplementationOnce(async () => { view.teamBoard.mockResolvedValue(live); });
+  window.studio.changeTeamCardArchive = write;
+  window.studio.teamCardArchive = read;
+  const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
+  const click = async (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    expect(read).not.toHaveBeenCalled();
+    await click('.task-card');
+    await click('.remote-team-card-detail .team-card-archive-action button');
+    expect(write).not.toHaveBeenCalled();
+    await click('.remote-team-card-detail .team-card-archive-action .secondary-button');
+    expect(write).toHaveBeenCalledExactlyOnceWith({ ...scope, action: 'archive', cardId, expectedRevision: 0,
+      expectedArchiveStamp: archivePreview.archiveStamp, expectedArchivedAt: null, confirmed: true, mutationId: expect.any(String) });
+    expect(view.host.querySelector('.task-card')).toBeNull();
+    await click('.team-archive-open');
+    expect(read).toHaveBeenCalledExactlyOnceWith(scope);
+    await click('.team-card-archive li .team-card-archive-action button');
+    expect(write).toHaveBeenCalledTimes(1);
+    await click('.team-card-archive li .team-card-archive-action .secondary-button');
+    expect(write).toHaveBeenLastCalledWith({ ...scope, action: 'restore', cardId, expectedRevision: 1,
+      expectedArchiveStamp: archived.archiveStamp, expectedArchivedAt: archived.archivedAt, confirmed: true, mutationId: expect.any(String) });
+    expect(view.host.querySelector('.team-card-archive li')).toBeNull();
+    expect(view.host.querySelector('.task-card')).toBeTruthy();
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); proto.showModal = show; proto.close = close; }
+});
+
+it('invalidates an archive confirmation on a new stamp despite unchanged revision and date', async () => {
+  const view = setup(true, false, false, 'owner', { canAcceptPlan: true });
+  view.teamBoard.mockResolvedValue(archiveBoard);
+  const write = vi.fn().mockResolvedValue({});
+  window.studio.changeTeamCardArchive = write; window.studio.teamCardArchive = vi.fn();
+  const query = (selector: string) => view.host.querySelector<HTMLButtonElement>(selector)!;
+  const click = async (selector: string) => act(async () => query(selector).click());
+  const action = '.remote-team-card-detail .team-card-archive-action';
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    await click('.task-card');
+    await click(action + ' button');
+    expect(query(action + ' time').getAttribute('datetime')).toBe(archivePreview.plannedDueDate);
+    expect(query(action + ' time').textContent).toMatch(/^04\. Apr\.? 2028$/);
+    expect(query(action).textContent).toContain('To Do');
+    const archiveStamp = 'c'.repeat(32);
+    view.teamBoard.mockResolvedValue({ ...archiveBoard, cards: [{ ...archiveBoard.cards[0], archiveStamp }] });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(query(action + ' .secondary-button').disabled).toBe(true);
+    expect(query(action + ' [role=alert]')).toBeTruthy();
+    await click(action + ' .secondary-button');
+    expect(write).not.toHaveBeenCalled();
+    await click(action + ' .text-button');
+    await click(action + ' button');
+    await click(action + ' .secondary-button');
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedArchiveStamp: archiveStamp }));
+  } finally { await view.cleanup(); }
+});
+
+it.each(['legacy', 'editor', 'archive', 'viewer'])('keeps archive history and direct changes hidden for %s', async mode => {
+  const view = setup(mode !== 'viewer', false, false, mode === 'legacy' ? 'owner' : mode,
+    { canAcceptPlan: true, canProposePlan: mode === 'legacy' });
+  view.teamBoard.mockResolvedValue({ ...archiveBoard, supportsCardArchive: mode !== 'legacy' });
+  if (mode === 'archive') view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000097'), role: 'owner' },
+    projects: [{ id: projectId, canManageTask: true, canAcceptPlan: true, archived: true }] });
+  const read = vi.fn(), write = vi.fn();
+  window.studio.teamCardArchive = read; window.studio.changeTeamCardArchive = write;
+  window.studio.reviewTeamCardArchive = vi.fn();
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Board" onTeam={() => undefined} />));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    expect(view.host.querySelector('.team-archive-open, .team-card-archive-action, .team-archive-proposal')).toBeNull();
+    expect(read).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('keeps an archive proposal separate from direct changes and binds retries to the reviewed revision', async () => {
+  const view = setup(false, false, false, 'editor', { canProposePlan: true });
+  const live = archiveBoard;
+  view.teamBoard.mockResolvedValue(live);
+  const review = vi.fn().mockRejectedValueOnce(new Error('Network lost')).mockResolvedValue({});
+  window.studio.reviewTeamCardArchive = review;
+  window.studio.changeTeamCardArchive = vi.fn();
+  window.studio.teamCardArchive = vi.fn();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const query = <T extends HTMLElement = HTMLButtonElement,>(selector: string) => view.host.querySelector<T>(selector)!;
+  const click = async (selector: string) => act(async () => query(selector).click());
+  const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const reason = 'Already on the next board';
+  let leave = () => true;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} registerLeaveGuard={guard => { leave = guard; return () => {}; }} />));
+    await click('.task-card');
+    expect(query('.team-archive-open, .team-card-archive-action')).toBeNull();
+    await click('.team-archive-proposal button');
+    const text = query<HTMLInputElement>('.team-archive-proposal input');
+    expect(query('.team-archive-proposal .secondary-button').disabled).toBe(true);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(text, reason);
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(leave()).toBe(false);
+    const archiveStamp = 'd'.repeat(32);
+    view.teamBoard.mockResolvedValue({ ...live, cards: [{ ...live.cards[0], archiveStamp, plannedDueDate: '2028-04-06' }] });
+    await poll();
+    expect(query('.team-archive-proposal .secondary-button')).toBeNull();
+    expect(query('.team-archive-proposal time').getAttribute('datetime')).toBe('2028-04-06');
+    expect(query('.team-archive-proposal time').textContent).toMatch(/^06\. Apr\.? 2028$/);
+    expect(text.value).toBe(reason);
+    await click('.team-archive-proposal button');
+    expect(review).not.toHaveBeenCalled();
+    await click('.team-archive-proposal .secondary-button');
+    expect(review).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
+      cardId, expectedRevision: 0, expectedArchiveStamp: archiveStamp, action: 'propose', reason, confirmed: true,
+      mutationId: expect.any(String) });
+    expect(text.disabled).toBe(true);
+    await click('.team-archive-proposal .secondary-button');
+    expect(review.mock.calls[1]).toEqual(review.mock.calls[0]);
+    expect(query('.team-archive-proposal [role=status]')).toBeTruthy();
+    expect(leave()).toBe(true);
+    await click('.team-archive-proposal button');
+    view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000097'), role: 'editor' },
+      projects: [{ id: projectId, canProposePlan: false }] });
+    await poll();
+    expect(query('.team-archive-proposal')).toBeNull();
+    expect(leave()).toBe(true);
+    expect(query('.task-card')).toBeTruthy();
+    expect(window.studio.teamCardArchive).not.toHaveBeenCalled();
+    expect(window.studio.changeTeamCardArchive).not.toHaveBeenCalled();
+  } finally { confirm.mockRestore(); await view.cleanup(); }
+});
+
+it.each(['accept', 'reject', 'revoked'])('confirms the precise archive request and clears protected data on %s', async mode => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  view.teamBoard.mockResolvedValue({ ...archiveBoard, pendingArchiveRequests: true });
+  const scope = { projectId, workspaceId, expectedMemberId: uuid('000000000097') };
+  const request = { id: uuid('000000000091'), cardId, revision: 0, authorName: 'Ada', reason: 'Moved to next edition',
+    ...archivePreview, columnName: 'To Do', title: board.cards[0]!.title, createdAt: '2028-04-04T00:00:00.000Z' };
+  const read = vi.fn().mockResolvedValueOnce({ ...scope, cards: [], next: null, requests: [request] })
+    .mockResolvedValue({ ...scope, cards: [], next: null, requests: [] });
+  const review = mode === 'revoked' ? vi.fn().mockRejectedValue(new Error('Team action is not permitted for this project.')) :
+    vi.fn().mockResolvedValue({});
+  window.studio.reviewTeamCardArchive = review;
+  window.studio.changeTeamCardArchive = vi.fn();
+  window.studio.teamCardArchive = read;
+  const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
+  const click = async (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} />));
+    expect(view.host.textContent).not.toContain(request.reason);
+    await click('.team-archive-open');
+    expect(view.host.textContent).toContain(request.reason);
+    await click('.team-archive-requests .team-card-archive-action button:' + (mode === 'reject' ? 'last-child' : 'first-child'));
+    expect(review).not.toHaveBeenCalled();
+    await click('.team-archive-requests .secondary-button');
+    expect(review).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId, requestId: request.id, expectedRevision: 0,
+      expectedArchiveStamp: request.archiveStamp,
+      action: mode === 'reject' ? 'reject' : 'accept', confirmed: true, mutationId: expect.any(String) });
+    expect(view.host.textContent).not.toContain(request.reason);
+    expect(view.host.querySelector('.team-card-archive [role=alert]') !== null).toBe(mode === 'revoked');
+    expect(window.studio.changeTeamCardArchive).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); proto.showModal = show; proto.close = close; }
+});
+
+it('binds table edits to the active board member and clears them when the project becomes read-only', async () => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  const card = { ...board.cards[0]!, plannedDueDate: null, planningArea: null, nextStep: null };
+  view.teamBoard.mockResolvedValue({ ...board, cards: [card], supportsTableEdits: true });
+  let complete!: () => void;
+  const inFlight = new Promise<void>(resolve => { complete = resolve; });
+  const save = vi.fn(async () => { await inFlight; return { cardId, plannedDueDate: '2028-02-29', revision: 1 }; });
+  window.studio.setTeamCardPlanning = save;
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const query = <T extends HTMLElement = HTMLButtonElement,>(selector: string) => view.host.querySelector<T>(selector)!;
+  const edit = async () => {
+    await act(async () => query('.planner-table-date-cell button').click());
+    await act(async () => {
+      const input = query<HTMLInputElement>('.planner-table-edit-row input[type=date]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '2028-02-29');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    let leave = () => true;
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} registerLeaveGuard={guard => { leave = guard; return () => {}; }} />));
+    await act(async () => query('.board-layout-switch button:last-child').click());
+    await edit();
+    expect(leave()).toBe(false);
+    await act(async () => query('.board-layout-switch button:first-of-type').click());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    await act(async () => query('.planner-table-edit-row button[type=submit]').click());
+    expect(save).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
+      cardId, expectedRevision: 0, expectedPlannedDueDate: null, plannedDueDate: '2028-02-29', planningArea: null,
+      nextStep: null, mutationId: expect.any(String) });
+    expect(leave()).toBe(false);
+    expect(query('.board-layout-switch').getAttribute('aria-busy')).toBe('true');
+    expect(query('.board-layout-switch button:first-of-type').disabled).toBe(true);
+    await act(async () => { complete(); await inFlight; });
+    expect(query('.board-layout-switch button:first-of-type').disabled).toBe(false);
+    expect(leave()).toBe(true);
+    await edit();
+    view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000097'), role: 'admin' },
+      projects: [{ id: projectId, name: 'Board', canManageTask: false, canAcceptPlan: false }] });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(query('.planner-table-edit-row, .planner-table-edit-trigger, .planner-table-priority-select')).toBeNull();
+    expect(leave()).toBe(true);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
+  } finally { confirm.mockRestore(); await view.cleanup(); localStorage.removeItem(positionsLayout); }
+});
+
 it.each(['legacy', 'viewer', 'queue', 'archive'])('does not expose new write controls to %s', async mode => {
   const view = setup(mode !== 'viewer');
   view.teamBoard.mockResolvedValue({ ...boardWithPositions,
-    supportsBoardChanges: mode === 'legacy' ? undefined : true, queueState: mode === 'queue' ? 'running' : 'off' });
+    supportsBoardChanges: mode === 'legacy' ? undefined : true, supportsTableEdits: mode !== 'legacy',
+    queueState: mode === 'queue' ? 'running' : 'off' });
   if (mode === 'archive') view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000097'), role: 'owner' },
     projects: [{ id: projectId, name: 'Board', canManageTask: true, archived: true }] });
   window.studio.changeTeamBoard = vi.fn();
@@ -2098,6 +2332,8 @@ it.each(['legacy', 'viewer', 'queue', 'archive'])('does not expose new write con
       expect(document.querySelectorAll('.card-quick-actions button')).toHaveLength(1);
       expect(document.querySelector('.card-quick-actions')?.textContent).toContain('Verschieben');
     } else expect(view.host.querySelector('.card-quick-trigger')).toBeNull();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.board-layout-switch button:last-child')!.click());
+    expect(view.host.querySelector('.planner-table-edit-trigger:enabled, .planner-table-priority-select:enabled')).toBeNull();
     expect(window.studio.changeTeamBoard).not.toHaveBeenCalled();
   } finally { await view.cleanup(); localStorage.removeItem(positionsLayout); }
 });

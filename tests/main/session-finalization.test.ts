@@ -2,6 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { cardSessionOccupied } from '../../src/main/local-session-occupancy';
+import { cardRunGate } from '../../src/main/parallel-runs';
+import { setProjectRunPause } from '../../src/main/project-pause';
+import { CommandTerminalRunner } from '../../src/main/command-terminal';
 import { SessionRunner } from '../../src/main/cli';
 import { recordSessionLaunch } from '../../src/main/session-evidence';
 import { directSessionReviewGate, markDirectSessionForReview, recordGitCaptureSettled,
@@ -39,6 +44,44 @@ const waitUntil = async (condition: () => boolean, timeoutMs = 8_000) => {
 };
 
 describe('direct session finalization and manual Review routing', () => {
+  it('holds a stopped checkout across app connections until exit, including a read-only legacy connection', () => {
+    const f = fixture();
+    const reader = new Database(f.file, { readonly: true });
+    const projectId = f.project.id;
+    try {
+      const session = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+      recordStopRequested(f.store, session.id);
+      f.store.finishSession(session.id, 'stopped', null);
+      expect(cardSessionOccupied(reader, f.card.id)).toBe(true);
+      expect(cardRunGate(f.store, f.card.id).canStart).toBe(false);
+      expect(() => f.store.setCardArchived({ id: f.card.id, archived: true })).toThrow();
+      expect(() => new CommandTerminalRunner(f.store, () => {}, () => { throw Error('unexpected spawn'); })
+        .start({ projectId, shell: 'cmd' })).toThrow(/Prozessende/);
+      expect(setProjectRunPause(f.store, { projectId, paused: true }).state).toBe('requested');
+      expect(() => setProjectRunPause(f.store, { projectId, paused: false })).toThrow(/Warte/);
+      recordProcessExited(f.store, session.id, 1);
+      expect(cardSessionOccupied(reader, f.card.id)).toBe(false);
+      expect(setProjectRunPause(f.store, { projectId, paused: false }).state).toBe('active');
+      expect(cardRunGate(f.store, f.card.id).canStart).toBe(true);
+      expect(f.store.session(session.id).state).toBe('stopped');
+    } finally { reader.close(); f.store.close(); }
+  });
+
+  it('keeps an unconfirmed restart receipt without fabricating an exit or permanently occupying the card', () => {
+    const f = fixture();
+    const session = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+    recordStopRequested(f.store, session.id);
+    f.store.finishSession(session.id, 'stopped', null);
+    f.store.close();
+    const restarted = new StudioStore(f.file);
+    try {
+      expect(cardSessionOccupied(restarted.db, f.card.id)).toBe(false);
+      expect(sessionFinalization(restarted, session.id)).toMatchObject({ processExitedAt: null, processExitCode: null, gitCapture: 'pending' });
+      expect(directSessionReviewGate(restarted, session.id).eligible).toBe(false);
+      expect(restarted.session(session.id).state).toBe('stopped');
+    } finally { restarted.close(); }
+  });
+
   it('persists stop intent separately from process exit and Git capture, then requires an explicit current-card move', () => {
     const f = fixture();
     let closed = false;
@@ -131,6 +174,7 @@ describe('direct session finalization and manual Review routing', () => {
       const session = runner.start({ cardId: f.card.id, agentId: agent.id, prompt: '' });
       runner.stop(session.id);
       expect(f.store.session(session.id).state).toBe('stopped');
+      expect(() => runner.send({ sessionId: session.id, text: 'late input' })).toThrow(/not running/);
       expect(sessionFinalization(f.store, session.id)?.stopRequestedAt).toBeTruthy();
       await waitUntil(() => Boolean(sessionFinalization(f.store, session.id)?.processExitedAt));
       expect(sessionFinalization(f.store, session.id)?.gitCapture).toBe('pending');

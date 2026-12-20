@@ -16,7 +16,9 @@ import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { TEAM_RUN_BLOCKED, teamRunGate } from '../../src/main/team-run-gate';
 import { setProjectRunPause } from '../../src/main/project-pause';
-import { changeTeamRunOrder, saveOrderedTeamCoordination } from '../../src/main/team-run-order';
+import { changeTeamRunOrder, insertTeamCardBefore, saveOrderedTeamCoordination } from '../../src/main/team-run-order';
+import { TeamCardCreateOutboxStore } from '../../src/main/team-card-create-outbox';
+import { proposeTeamCardPlanning, decideTeamCardPlanning } from '../../src/main/team-card-planning-requests';
 import { addTeamProject, changeTeamAgentBase, claimTeamMemberRun, createTeamMemberInvite, reportTeamMemberRun,
   reserveTeamMemberRun, setTeamCapabilityGrant, setTeamCardTitle, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { confirmWhiteboardEdgeDependency, createWhiteboardEdge, createWhiteboardNode,
@@ -404,6 +406,89 @@ it('commits only the confirmed pair and its agreement over the wire, for the cur
     await expect(client.saveTeamCoordination(input)).rejects.toThrow();
     expect(f.revision(child)).toBe(1);
   } finally { await server.close(); }
+});
+
+function before(f: ReturnType<typeof fixture>) {
+  return { workspaceId: f.workspaceId, projectId: f.projectId, expectedMemberId: f.memberId, mutationId: randomUUID(),
+    childCardId: f.child, expectedChildRevision: f.revision(f.child), columnId: f.columnId,
+    title: 'Validate jump height before HUD integration', confirmed: true as const };
+}
+
+it('commits a new prerequisite and real run gate atomically, retaining both receipts across a lost HTTP response', async () => {
+  const f = fixture();
+  const { workspaceId, projectId, memberId, credential, child } = f;
+  const server = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined, null, true);
+  const command = before(f);
+  try {
+    const coordinatorUrl = await server.start();
+    const sealed = { isAsyncEncryptionAvailable: async () => true,
+      encryptStringAsync: async (value: string) => Buffer.from(Buffer.from(value).toString('base64')),
+      decryptStringAsync: async (value: Buffer) => ({ result: Buffer.from(value.toString(), 'base64').toString(), shouldReEncrypt: false }) };
+    let lose = true;
+    const client = () => new TeamRemoteClient({
+      get: async () => ({ workspaceId, projectId, memberId, credential, coordinatorUrl }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore,
+    (async (url, init) => {
+      const response = await fetch(url, init);
+      if (lose && String(url).endsWith('/manager/predecessor')) {
+        lose = false;
+        await response.body?.cancel();
+        throw Error('Lost reply');
+      }
+      return response;
+    }) as typeof fetch, undefined, undefined, undefined, undefined, new TeamCardCreateOutboxStore(f.dataDirectory, sealed));
+    await expect(client().insertCardBefore(command)).rejects.toThrow('Coordinator is unavailable');
+    const second = client();
+    const pending = await second.pendingCardCreate({ workspaceId, projectId });
+    expect(pending).toMatchObject({ title: command.title, before: { childCardId: child, expectedChildRevision: 0 } });
+    await expect(second.createCard({ workspaceId, projectId, columnId: command.columnId, title: command.title,
+      mutationId: command.mutationId })).rejects.toThrow('Resolve the pending');
+    const receipt = await second.insertCardBefore(command);
+    expect(receipt).toMatchObject({ action: 'add', childCardId: child, revision: 1, repeated: true });
+    expect(f.store.snapshot(projectId).cards.filter(item => item.title === command.title)).toHaveLength(1);
+    expect(f.gate().canStart).toBe(false);
+    expect(f.gate().dependencies.map(item => item.prerequisiteCardId)).toEqual([receipt.prerequisiteCardId]);
+    expect(f.store.snapshot(projectId).sessions).toHaveLength(0);
+    expect(f.store.db.prepare('SELECT 1 FROM team_member_runs').get()).toBeUndefined();
+    await second.acknowledgeCardCreate({ workspaceId, projectId, mutationId: command.mutationId, cardId: receipt.prerequisiteCardId });
+    expect(await second.pendingCardCreate({ workspaceId, projectId })).toBeNull();
+    await expect(second.insertCardBefore({ ...before(f), expectedChildRevision: 0 })).rejects.toThrow(TEAM_ORDER_CHANGED);
+    expect(await second.pendingCardCreate({ workspaceId, projectId })).toBeNull();
+  } finally { await server.close(); }
+});
+
+it('does not leave an orphan task or a receipt after stale, forbidden, running or unconfirmed insertion', () => {
+  const f = fixture();
+  const identity = f.invite('developer');
+  const input = before(f);
+  const apply = (value: object, auth = f.credential) => insertTeamCardBefore(f.store, auth, value);
+  expect(() => apply({ ...input, confirmed: false })).toThrow(TEAM_ORDER_INVALID);
+  expect(() => apply({ ...input, autoStart: true })).toThrow(TEAM_ORDER_INVALID);
+  expect(() => apply({ ...input, expectedMemberId: identity.id }, identity.token)).toThrow(TEAM_ORDER_DENIED);
+  expect(() => apply({ ...input, expectedMemberId: identity.id })).toThrow(TEAM_ORDER_DENIED);
+  expect(() => apply({ ...input, expectedChildRevision: 7 })).toThrow(TEAM_ORDER_CHANGED);
+  expect(() => apply({ ...input, childCardId: randomUUID() })).toThrow(TEAM_ORDER_CHANGED);
+  f.reserve(f.child);
+  expect(() => apply(input)).toThrow(TEAM_ORDER_LOCKED);
+  expect(f.store.snapshot(f.projectId).cards).toHaveLength(2);
+  expect(f.store.db.prepare('SELECT 1 FROM team_card_creations').get()).toBeUndefined();
+  expect(f.store.db.prepare('SELECT 1 FROM team_card_commands').get()).toBeUndefined();
+  expect(f.revision(f.child)).toBe(0);
+});
+
+it('can propose an addition during a reserved team run without changing its input or simulating delivery', () => {
+  const f = fixture();
+  f.reserve(f.child);
+  const input = { credential: f.credential, projectId: f.projectId, cardId: f.child, planningArea: null,
+    nextStep: 'Check the controller UI', rationale: 'Support for another device', mutationId: randomUUID(), baseRevision: 0 };
+  const { request } = proposeTeamCardPlanning(f.store, input);
+  expect(request).toMatchObject({ status: 'pending', sourceMessageId: null, sourceManagerReplyId: null });
+  expect(proposeTeamCardPlanning(f.store, input).repeated).toBe(true);
+  expect(() => decideTeamCardPlanning(f.store, { ...input, requestId: request.id, decision: 'accept',
+    expectedRevision: 0, reason: 'Reviewed', mutationId: randomUUID() })).toThrow();
+  expect(f.revision(f.child)).toBe(0);
+  expect(f.store.card(f.child).nextStep).toBeNull();
+  expect(f.store.db.prepare('SELECT 1 FROM team_coordination_messages').get()).toBeUndefined();
 });
 
 it.each(['cycle', 'pause', 'existing', 'denied', 'different child', 'stale', 'remove', 'scope', 'wrong group', 'no order'] as const)(

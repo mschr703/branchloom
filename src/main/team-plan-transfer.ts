@@ -5,15 +5,16 @@ import type { CloudAccountClient } from './cloud-account-client';
 import type { TeamMemberDevice } from './team-member-device';
 import type { StudioStore } from './store';
 import { snapshotTeamPlan } from './team-plan-snapshot';
+import { checkedTransferIds, type DraftSelection } from './team-plan-selection';
 import { transferGitStatus } from './team-agent-checkout';
 
 const validId = (v: unknown) => typeof v === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 const fingerprint = (plan: TeamPlan) => createHash('sha256').update(JSON.stringify(plan)).digest('hex');
 const stale = (): never => { throw new Error('PLAN_CHANGED'); };
-type Pending = { requestId: string; workspaceId: string; memberId: string; digest: string; remoteId: string | null };
+type Pending = { requestId: string; workspaceId: string; memberId: string; digest: string; remoteId: string | null; selectionJson: string | null };
 type Proposal = { scope: TransferSource; digest: string; prior?: TransferReceipt; expires: number;
-  git: string; pendingId?: string; canConfirm: boolean };
+  git: string; pendingId?: string; canConfirm: boolean; selection: DraftSelection };
 type Remote = Pick<CloudAccountClient, 'teamProjectDirectory' | 'importPlan' | 'cancelImport'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout'>;
 
@@ -56,6 +57,10 @@ export class TeamPlanTransfer {
       digest TEXT NOT NULL, remote_id TEXT, transferred_at TEXT,
       UNIQUE(workspace_id, remote_id), CHECK((remote_id IS NULL) = (transferred_at IS NULL))
     );
+    CREATE TABLE IF NOT EXISTS project_team_transfer_choices (
+      request_id TEXT PRIMARY KEY REFERENCES project_team_transfers(request_id) ON DELETE CASCADE,
+      selection_json TEXT NOT NULL
+    );
     CREATE TRIGGER IF NOT EXISTS prevent_double_host BEFORE INSERT ON team_projects
     WHEN EXISTS(SELECT 1 FROM project_team_transfers WHERE project_id=NEW.project_id)
     BEGIN SELECT RAISE(ABORT, 'PLAN_TRANSFER_PENDING'); END;`);
@@ -82,7 +87,8 @@ export class TeamPlanTransfer {
     const { projectId, workspaceId, expectedMemberId } = scope;
     if (this.store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId)) throw Error('PLAN_LINKED');
     const saved = this.store.db.prepare(`SELECT request_id AS requestId, workspace_id AS workspaceId,
-      member_id AS memberId, digest, remote_id AS remoteId FROM project_team_transfers WHERE project_id=?`)
+      member_id AS memberId, digest, remote_id AS remoteId, selection_json AS selectionJson
+      FROM project_team_transfers LEFT JOIN project_team_transfer_choices USING(request_id) WHERE project_id=?`)
       .get(projectId) as Pending | undefined;
     if (saved?.remoteId) throw Error('PLAN_LINKED');
     if (saved && (saved.workspaceId !== workspaceId || saved.memberId !== expectedMemberId)) throw Error('PLAN_PENDING');
@@ -110,11 +116,20 @@ export class TeamPlanTransfer {
     const { projectId } = scope;
     if (this.sending.has(projectId)) return stale();
     const previous = this.existing(scope);
+    // The existing request owns its choices, even across a restart. Old journals have no choice row.
+    // Reconstruct those with the private default. A mismatched digest requires cancellation or a verified receipt.
+    if (previous && input.includeIds !== undefined) return stale();
+    let includeIds: string[];
+    try {
+      includeIds = checkedTransferIds(previous ? JSON.parse(previous.selectionJson ?? '[]')
+        : input.includeIds === undefined ? [] : input.includeIds);
+    } catch { throw Error('PLAN_INVALID'); }
+    const selection = { includeIds, recovering: Boolean(previous) };
     const project = this.store.project(projectId);
     const [directory, git] = await Promise.all([this.directory(scope), this.observeGit(project.path)]);
     const prior = previous ? await this.recover(scope, previous) : undefined;
     if (this.sending.has(projectId) || this.existing(scope)?.requestId !== previous?.requestId) return stale();
-    const snapshot = this.store.db.transaction(() => snapshotTeamPlan(this.store, projectId))();
+    const snapshot = snapshotTeamPlan(this.store, projectId, selection);
     const digest = fingerprint(snapshot.plan);
     const used = directory.projects.filter(p => !p.archived).length;
     if (prior && !directory.projects.some(p => p.id === prior.id && !p.archived)) throw Error('PLAN_PENDING');
@@ -128,12 +143,13 @@ export class TeamPlanTransfer {
     const canConfirm = !snapshot.blocked && !pendingChanges && (!!prior || used < directory.limit);
     if (canConfirm || canCancel) {
       this.proposals.set(previewId, { scope, digest, prior, expires: Date.now() + 300000, git: JSON.stringify(git),
-        pendingId: previous?.requestId, canConfirm });
+        pendingId: previous?.requestId, canConfirm, selection });
     }
     return { ...scope, previewId, name: prior?.name ?? snapshot.plan.name, used, limit: directory.limit, git,
       ...(canCancel ? { canCancel, pendingChanges } : {}),
       previouslyImported: !!prior, localChanged: !!prior && prior.digest !== digest,
-      ...summarize(snapshot.plan), ...(snapshot.blocked ? { review: [] } : {}), excluded: snapshot.excluded, blocked: snapshot.blocked,
+      ...summarize(snapshot.plan), ...(!prior && snapshot.choices?.length ? { choices: snapshot.choices } : {}),
+      ...(snapshot.blocked ? { review: [] } : {}), excluded: snapshot.excluded, blocked: snapshot.blocked,
       ...(snapshot.blockedAt ? { blockedAt: snapshot.blockedAt } : {}) };
   }
 
@@ -162,7 +178,7 @@ export class TeamPlanTransfer {
     const scope = source(input);
     const { projectId, workspaceId, expectedMemberId } = scope;
     const proposal = this.proposals.get(input.previewId);
-    if (!proposal?.canConfirm || input.confirmed !== true || proposal.expires <= Date.now() ||
+    if (!proposal?.canConfirm || input.includeIds !== undefined || input.confirmed !== true || proposal.expires <= Date.now() ||
         this.sending.has(projectId) || JSON.stringify(scope) !== JSON.stringify(proposal.scope)) return stale();
     this.proposals.delete(input.previewId);
     this.sending.add(projectId);
@@ -178,7 +194,7 @@ export class TeamPlanTransfer {
       if (!prior && directory.projects.filter(p => !p.archived).length >= directory.limit) throw Error('CLOUD_FULL');
       const body = this.store.db.transaction((): ImportTeamPlan => {
         if (this.existing(scope)?.requestId !== previous?.requestId || proposal.expires <= Date.now()) return stale();
-        const { plan, blocked } = snapshotTeamPlan(this.store, projectId);
+        const { plan, blocked } = snapshotTeamPlan(this.store, projectId, proposal.selection);
         if (blocked || fingerprint(plan) !== proposal.digest) return stale();
         const requestId = previous?.requestId ?? randomUUID();
         const digest = prior?.digest ?? proposal.digest;
@@ -187,6 +203,8 @@ export class TeamPlanTransfer {
         this.store.db.prepare(`INSERT INTO project_team_transfers(project_id,workspace_id,member_id,request_id,digest)
           VALUES(?,?,?,?,?) ON CONFLICT(project_id) DO NOTHING`)
           .run(projectId, workspaceId, expectedMemberId, requestId, digest);
+        if (!previous) this.store.db.prepare('INSERT INTO project_team_transfer_choices(request_id,selection_json) VALUES(?,?)')
+          .run(requestId, JSON.stringify(proposal.selection.includeIds));
         return payload;
       }).immediate();
       let receipt: TransferReceipt;
@@ -202,11 +220,12 @@ export class TeamPlanTransfer {
       const created = verified.projects.find(p => p.id === receipt.id && !p.archived && !p.primary);
       if (!created || created.name !== receipt.name) return stale();
       this.store.db.transaction(() => {
-        const { plan, blocked } = snapshotTeamPlan(this.store, projectId);
+        const { plan, blocked } = snapshotTeamPlan(this.store, projectId, proposal.selection);
         if (blocked || fingerprint(plan) !== proposal.digest || this.existing(scope)?.requestId !== body.requestId) return stale();
         const changed = this.store.db.prepare(`UPDATE project_team_transfers SET remote_id=?, transferred_at=?
           WHERE request_id=? AND digest=? AND remote_id IS NULL`).run(receipt.id, new Date().toISOString(), body.requestId, body.digest);
         if (changed.changes !== 1) return stale();
+        this.store.db.prepare('DELETE FROM project_team_transfer_choices WHERE request_id=?').run(body.requestId);
         // Keep the original working copy on this device. Publishing a base and starting agents are separate actions.
         if (git.head && !this.device.checkout(workspaceId, receipt.id, expectedMemberId))
           this.device.setCheckout(workspaceId, receipt.id, expectedMemberId, project.path);

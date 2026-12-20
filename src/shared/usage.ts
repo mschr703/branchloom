@@ -11,6 +11,13 @@ export interface CodexTokenUsage {
   outputTokens: number;
 }
 
+/** Ephemeral receipt for one local advisory response. Never part of a plan or shared design history. */
+export interface AdvisoryUsage {
+  name: string;
+  role: 'design' | 'planning';
+  tokens?: CodexTokenUsage;
+}
+
 /** Validate on ingestion and when reading old databases. Keep even a full page's sum exact. */
 export function codexTokenUsage(input: unknown, cached: unknown, output: unknown): CodexTokenUsage | null {
   const count = (value: unknown): value is number =>

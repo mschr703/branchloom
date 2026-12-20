@@ -1,0 +1,20 @@
+.agent-preview { border-top: 1px solid var(--border); padding-block: 16px; }
+.agent-preview summary { font-size: 14px; font-weight: 600; cursor: pointer; }
+.agent-preview-tools { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; margin-top: 12px; font-size: 14px; }
+.agent-preview-tools p, .agent-preview-tools ul { margin: 0; max-width: 65ch; overflow-wrap: anywhere; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.agent-preview-tools ul { max-height: 180px; overflow-y: auto; padding-left: 20px; }
+.agent-preview-tools button { max-width: 100%; min-height: 34px; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+.agent-preview-tools label { display: grid; gap: 4px; width: 100%; }
+.agent-preview-tools input { min-width: 0; width: 100%; }
+.agent-preview-tools button:disabled { opacity: .56; }
+.agent-preview :is(summary, button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.agent-preview-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.agent-preview-frame { width: 100%; aspect-ratio: 900 / 640; display: grid; place-items: center; border: 1px solid var(--border); overflow: hidden; }
+.agent-preview-frame img { display: block; width: 100%; height: auto; }
+@media (max-width: 600px) {
+  .agent-preview-tools button, .agent-preview-tools input, .agent-preview summary { min-height: 44px; }
+}
+.agent-preview-choice { display: grid; justify-items: start; gap: 8px; font-size: 14px; }
+.agent-preview-choice label { display: inline-flex; align-items: center; gap: 8px; }
+.agent-preview-choice input[type=checkbox] { width: auto; margin: 0; }
+.agent-preview-choice p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }

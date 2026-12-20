@@ -154,6 +154,44 @@
   color: var(--text);
   font-size: 14px;
 }
+.manager-plan-action {
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+  padding-block: 10px;
+  border-block: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.manager-plan-action input {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+.manager-plan-action strong { color: var(--text); }
+.manager-plan-action input:disabled, .manager-plan-action select:disabled { opacity: 1; }
+.manager-plan-action .device-manager-actions button { white-space: normal; }
+.manager-moments { font-size: 13px; min-width: 0; line-height: 1.45; }
+.manager-moments > small { margin-inline-start: 10px; color: var(--muted); }
+.manager-moments > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.manager-moments > div > div:first-child { flex: 1 1 280px; min-width: 0; }
+.manager-moments .device-manager-actions { gap: 4px 10px; }
+.manager-moments button { white-space: normal; }
+.manager-moments .manager-moment-source { display: inline; padding: 0; min-height: 0; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.manager-skill-criteria { display: grid; gap: 4px; padding-left: 9px; border-left: 2px solid var(--border); }
 @media (max-width: 760px) {
   .device-manager-preview li { grid-template-columns: 3em 1fr; }
   .device-manager-preview li span:last-child { grid-column: 2; }

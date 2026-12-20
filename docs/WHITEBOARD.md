@@ -26,6 +26,14 @@ Ein gespeicherter Entwurf kann ausgewählt und mit dem Projektagenten besprochen
 - Prüfe die Richtung der vorgeschlagenen Linie. Die beiden Namen auf der Fläche führen zu den jeweiligen Endpunkten. Über das Stiftsymbol gelangst du zur Beschriftung. Wähle eine durchgezogene oder gestrichelte Linie und bei Bedarf eine Pfeilspitze. Mit dem Kreuz oder Escape kannst du den Entwurf verwerfen.
 - **Verbindung übernehmen** im lokalen Projekt und **Verbindung speichern** im Team speichern die Verbindung als Skizze. Eine Planfreigabe oder Startabhängigkeit erfordert einen eigenen Schritt.
 
+## Ideen und Skizzen beim Cloud-Transfer
+
+Bei einer neuen Projektübernahme bleiben gespeicherte Ideen, Entwurfsboxen, Entwurfsverbindungen, freie Linien und Bereiche ohne bestätigte Elemente zunächst lokal. Öffne **Ideen und Skizzen auswählen**. Markiere nur die gewünschten Einträge und wähle **Auswahl prüfen**. Prüfe die ausgehenden Texte, bevor du die Übernahme bestätigst. Wählst du eine Box wieder ab, entfallen ihre Entwurfsverbindungen. Eine Idee und ihre Skizze lassen sich unabhängig wählen. Ein Verweis auf eine nicht ausgewählte Quelle entfällt.
+
+Karten, bereits bestätigte Planelemente und verbindliche Abhängigkeiten gehören weiterhin zum gemeinsamen Plan. Texte, die du dort schon übernommen hast, können deshalb auch ohne die ursprüngliche Idee enthalten sein. Bilder, Links sowie Datei- und Ordnerbezüge bleiben auf dem Gerät. An ihrer Stelle steht höchstens ein neutraler Platzhalter. Private Gesprächsverläufe werden nicht übernommen.
+
+Bei einer unterbrochenen Übernahme bleibt die Auswahl an den ursprünglichen Auftrag gebunden. Ändere sie erst nach einem bestätigten Abbruch. Bereits bestätigte Übernahmen sendet die App bei der Wiederaufnahme nicht erneut. Die bisherige lokale Fassung findest du unter **Lokale Sicherungen**. Der gesonderte Projektpaketexport enthält weder das Whiteboard noch die Ideen.
+
 ## Gemeinsames Team-Whiteboard
 
 Das Team sieht die gespeicherte Größe und Position der Boxen. Die Detailansicht zeigt alle Punkte einer Aufgabenliste mit ihrem jeweiligen Erledigungsstand. Bereiche und freie Linien erscheinen an ihren ursprünglichen Positionen, wenn der Koordinator sie über die optionale Erweiterung der v1-Schnittstelle liefert. Bei älteren Koordinatoren bleiben Boxen und Verbindungen sichtbar. Bereiche, freie Linien und die einzelnen Listeneinträge sind in dieser Ansicht schreibgeschützt.

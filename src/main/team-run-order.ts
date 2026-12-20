@@ -5,11 +5,14 @@ import { insertManualRunDependency, validateCardRunDependencyAddition } from './
 import type { StudioStore } from './store';
 import { busyCards, saveTeamCoordination, teamCoordination } from './team-coordination';
 import { projectPauseRequested } from './project-pause';
-import { requireTeamProjectCapability } from './team-workspace';
+import { createTeamCard, requireTeamProjectCapability } from './team-workspace';
+import { checkedTeamCardBefore, newPrerequisite } from '../shared/team-run-order';
+import { suspiciousTeamPlanText } from './team-plan-snapshot';
+import { obviousTerminalColumnName } from '../shared/review-destination';
 
 export { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED };
 
-function authorize(store: StudioStore, credential: string, change: TeamRunOrderChange): void {
+function authorize(store: StudioStore, credential: string, change: Pick<TeamRunOrderChange, 'workspaceId' | 'projectId' | 'expectedMemberId'>): void {
   try {
     const actor = requireTeamProjectCapability(store.db, credential, change.projectId, 'manage_task');
     requireTeamProjectCapability(store.db, credential, change.projectId, 'accept_plan');
@@ -89,6 +92,28 @@ export function changeTeamRunOrder(store: StudioStore, credential: string, input
       command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, 'run_order', ?, ?, ?, ?)`)
       .run(workspaceId, mutationId, expectedMemberId, projectId, childCardId, payload, expectedChildRevision, revision, stamp);
     return { ...receipt, repeated: false };
+  }).immediate();
+}
+
+/** The two existing command ledgers are keyed separately. Reuse the same mutation ID for both
+ * so a retry can recover the original pair but can never convert an ordinary creation into an edge. */
+export function insertTeamCardBefore(store: StudioStore, credential: string, input: unknown): TeamRunOrderResult {
+  const command = checkedTeamCardBefore(input);
+  const { projectId, title, columnId, childCardId, mutationId } = command;
+  return store.db.transaction(() => {
+    authorize(store, credential, command);
+    if (suspiciousTeamPlanText(title)) throw Error(TEAM_ORDER_INVALID);
+    const creation = createTeamCard(store, { credential, projectId, title, columnId, mutationId });
+    if (!creation.repeated) {
+      const current = store.db.prepare(`SELECT column_id FROM cards
+        WHERE id = ? AND project_id = ? AND completed_at IS NULL AND archived_at IS NULL`)
+        .pluck().get(childCardId, projectId) as string | undefined;
+      if (!current || [columnId, current].some(id => obviousTerminalColumnName(store.column(id).name)))
+        throw Error(TEAM_ORDER_CHANGED);
+    }
+    const order = changeTeamRunOrder(store, credential, newPrerequisite(command, creation.cardId));
+    if (order.repeated !== creation.repeated) throw Error(TEAM_ORDER_CHANGED);
+    return order;
   }).immediate();
 }
 

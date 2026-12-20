@@ -31,7 +31,21 @@ export interface ImportTeamPlan {
   plan: TeamPlan;
 }
 
-export interface TransferSource { projectId: string; workspaceId: string; expectedMemberId: string }
+export interface TransferSource {
+  projectId: string; workspaceId: string; expectedMemberId: string;
+  /** Preview input only. These local selectors are never sent as part of the transfer scope. */
+  includeIds?: string[];
+}
+export interface TransferChoice {
+  id: string;
+  kind: 'idea' | 'section' | 'node' | 'edge' | 'line';
+  title: string;
+  selected: boolean;
+  withheld?: boolean;
+  attachment?: boolean;
+  endpoints?: [string, string];
+  requires?: string[];
+}
 export interface TransferGit {
   head: string | null;
   remote: boolean;
@@ -65,6 +79,7 @@ export interface TransferPreview extends TransferSource {
   blocked: boolean;
   blockedAt?: { area: string; index: number };
   review: { title: string; detail: string }[];
+  choices?: TransferChoice[];
 }
 export interface TransferCancellation extends TransferSource { previewId: string; confirmed: true }
 export interface TransferConfirmation extends TransferCancellation {

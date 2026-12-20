@@ -1,9 +1,11 @@
+import { pendingExits } from './local-session-occupancy';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn as ptySpawn, type IPty } from 'node-pty';
 import type { CommandShell, CommandTerminal, CommandTerminalEvent } from '../shared/types';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
+import { assertNoWorkflowRound } from './workflow-round-ledger';
 
 /** Fixed executable and argument lists; the project path is only a cwd. */
 export function commandShellPlan(shell: CommandShell, systemRoot = process.env.SystemRoot ?? 'C:\\Windows', platform = process.platform): { executable: string; args: string[] } {
@@ -29,6 +31,10 @@ export class CommandTerminalRunner {
   start(input: { projectId: string; shell: CommandShell; cardId?: string | null }): CommandTerminal {
     if (this.disposed) throw new Error('Terminal-Laufzeit wurde beendet.');
     const project = this.store.project(input.projectId);
+    assertNoWorkflowRound(this.store.db, project.id);
+    if (this.store.db.prepare(`SELECT 1 FROM sessions WHERE project_id=@projectId AND id IN
+      (SELECT value FROM json_each(@pendingExits)) LIMIT 1`).get({ projectId: project.id, ...pendingExits(this.store.db) }))
+      throw new Error('Das Prozessende ist noch nicht bestätigt.');
     if (this.store.projectQueue(project.id).state === 'running') throw new Error('Projektwarteschlange zuerst pausieren, bevor das Befehlsterminal startet.');
     let cwd = project.path;
     let worktreePath: string | null = null;

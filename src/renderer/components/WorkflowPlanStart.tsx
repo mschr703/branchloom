@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { AgentPreset, AgentRole } from '../../shared/types';
-import { workflowPlanAgentReady, type WorkflowPlan, type WorkflowPlanTask } from '../../shared/workflow-plan';
+import { workflowPlanAssignment, type WorkflowPlan, type WorkflowPlanTask } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
 import { workflowPlanLabels } from './workflow-plan-language';
 
@@ -55,12 +55,8 @@ export function exampleWorkflow(kind: Exclude<Starter, 'empty'>, language: Langu
     const id = crypto.randomUUID();
     const stage = role === 'planning' ? 'planning' : role === 'testing' || !role ? 'review' : 'executing';
     const column = columns.find(item => item.name.toLowerCase().trim() === stage) ?? columns[0]!;
-    const matches = role && agents?.filter(item => workflowPlanAgentReady(item) && item.role === role);
-    const agent = matches && matches.length === 1 ? matches[0] : undefined;
-    const assigned = agents && !agent ? null : role;
     tasks.push({ id, title: labels[key][language], after: parents, description,
-      steps: [{ columnId: column.id, role: assigned, requireApproval: !!assigned, instruction: '',
-        ...(agent ? { agentId: agent.id } : {}) }] });
+      steps: [{ columnId: column.id, ...workflowPlanAssignment(role, agents), instruction: '' }] });
     return id;
   }
   if (kind === 'game') {

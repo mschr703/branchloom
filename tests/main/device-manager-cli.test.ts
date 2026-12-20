@@ -52,6 +52,15 @@ afterEach(() => {
 });
 
 describe('device manager input boundary', () => {
+  it('accepts one advisory draft only for a cited source and rejects extra commands, personal links and fabricated cards', () => {
+    const draft = { kind: 'before', target: 2, text: 'Sprunghöhe abgleichen' };
+    expect(checkedDeviceManagerResult({ ...answer, draft }, input.cards).draft).toEqual(draft);
+    expect(checkedDeviceManagerResult({ ...answer, draft: null }, input.cards)).toEqual(answer);
+    expect(checkedDeviceManagerResult({ ...answer, draft: { ...draft, kind: 'supplement' } }, input.cards).draft?.target).toBe(2);
+    for (const change of [{ kind: 'execute' }, { target: 3 }, { target: 9 }, { confirmed: true }, { text: 'https://example.test' },
+      { text: 'Git push' }, { text: 'A'.repeat(161) }, { text: '' }])
+      expect(() => checkedDeviceManagerResult({ ...answer, draft: { ...draft, ...change } }, input.cards)).toThrow();
+  });
   it('uses the completed turn after a clean exit for both roles and keeps the receipt out of the advice', async () => {
     const report = vi.fn();
     const task = { role: 'design', title: 'Anzeige', activity: 'Geplant', blocker: 'planning', trigger: 'title' } as const;
@@ -132,8 +141,10 @@ describe('device manager input boundary', () => {
     expect(dirname(cwd)).toBe(resolve(tmpdir()));
     expect(readdirSync(cwd)).toEqual(['schema.json']);
     expect(JSON.parse(readFileSync(join(cwd, 'schema.json'), 'utf8'))).toMatchObject({
-      additionalProperties: false, required: ['answer', 'references', 'proposals'],
-      properties: { proposals: { items: { additionalProperties: false } } },
+      additionalProperties: false, required: ['answer', 'references', 'proposals', 'draft'],
+      properties: { proposals: { items: { additionalProperties: false } }, draft: { anyOf: [
+        { type: 'null' }, { additionalProperties: false, required: ['kind', 'target', 'text'] },
+      ] } },
     });
     expect(args).toEqual(expect.arrayContaining(['--no-daemon', '-a', 'never', 'exec', '--ignore-user-config', '--ignore-rules',
       '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '--json', 'skip_host_skill_discovery',

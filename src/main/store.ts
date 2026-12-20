@@ -1,3 +1,4 @@
+import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
@@ -14,6 +15,7 @@ import { normalizedWorkflowStep, workflowStepSettings } from '../shared/workflow
 import { validateWorkflowProposal } from './workflow-proposal';
 import { installTeamWorkflowPlans } from './team-workflow-plan';
 import { installWorkflowPlans, workflowPlanMember } from './workflow-plan';
+import { installWorkflowRounds, latestWorkflowRound } from './workflow-round-ledger';
 import { parseTrelloBoard } from './trello-import';
 import { installSessionSearch, searchSessionTranscripts } from './session-search';
 import { installProjectMemoryIndex } from './project-memory-index';
@@ -79,6 +81,8 @@ import { installAgentQuestions } from './agent-questions';
 import { installCardQa } from './card-qa';
 import { installTeamReview } from './team-review';
 import { installTeamBoard } from './team-board';
+import { guardSharedArchive } from './team-card-archive';
+import { installTeamArchiveRequests } from './team-archive-requests';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
 import { installHostedAccounts } from './team-hosted-accounts';
 import { installBugReplay, installDesignInspection } from './browser-schema';
@@ -300,6 +304,7 @@ export class StudioStore {
     installHostedAccounts(this.db);
     installTeamManagerSettings(this.db);
     installTeamManagerDeputies(this.db);
+    installTeamArchiveRequests(this.db);
     installTeamWhiteboard(this.db);
     installTeamProjectDiscussion(this.db);
     installTeamManagerReplies(this.db);
@@ -335,6 +340,7 @@ export class StudioStore {
     installDevAccounts(this.db);
     installParallelRuns(this.db);
     installWorkflowPlans(this.db);
+    installWorkflowRounds(this.db);
     installTeamWorkflowPlans(this.db);
     installTeamRunGate(this.db);
     installTeamRunHandoff(this.db);
@@ -539,6 +545,7 @@ export class StudioStore {
       workflows: (this.db.prepare('SELECT * FROM workflows WHERE project_id = ? ORDER BY created_at DESC').all(projectId) as WorkflowRow[]).map((row) => this.hydrateWorkflow(row)),
       notes: (this.db.prepare(`${noteSelect} WHERE n.project_id = ? ORDER BY n.updated_at DESC`).all(projectId) as NoteRow[]).map(note),
       queue: this.projectQueue(projectId),
+      workflowRound: latestWorkflowRound(this.db, projectId),
       runPause: projectRunPause(this, projectId),
     };
   }
@@ -949,14 +956,14 @@ export class StudioStore {
         }
       }
       const selected = new Set(input.cardIds);
-      const runningSessions = this.db.prepare("SELECT card_id FROM sessions WHERE project_id = ? AND state = 'running'").all(input.projectId) as Array<{ card_id: string }>;
+      const runningSessions = this.db.prepare(`SELECT card_id FROM ${occupiedSessions} WHERE project_id=@projectId`)
+        .all({ projectId: input.projectId, ...pendingExits(this.db) }) as Array<{ card_id: string }>;
       if (runningSessions.some((row) => selected.has(row.card_id))) throw new Error('Laufende Agentensitzung zuerst stoppen.');
       const workflows = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state IN ('running', 'paused')").all(input.projectId) as Array<{ card_ids_json: string }>;
       if (workflows.some((row) => parseArray<string>(row.card_ids_json).some((id) => selected.has(id)))) throw new Error('Aktiven Workflow mit ausgewählter Karte zuerst beenden.');
       const stamp = now();
       if (input.action === 'archive') {
-        const update = this.db.prepare('UPDATE cards SET archived_at = ?, updated_at = ? WHERE id = ?');
-        for (const item of cards) update.run(stamp, stamp, item.id);
+        for (const item of cards) this.writeArchiveState(item, true, stamp, shared);
       } else if (priority !== null) {
         const update = this.db.prepare('UPDATE cards SET priority = ?, updated_at = ? WHERE id = ?');
         for (const item of cards) if (item.priority !== priority) update.run(priority, stamp, item.id);
@@ -995,19 +1002,26 @@ export class StudioStore {
       return this.card(current.id);
     })();
   }
+  private writeArchiveState(card: Card, archive: boolean, stamp: string, shared: boolean) {
+    if (shared) guardSharedArchive(this.db, card.projectId, card.id, archive);
+    this.db.prepare('UPDATE cards SET archived_at=?, updated_at=?, content_revision=content_revision+? WHERE id=?')
+      .run(archive ? stamp : null, stamp, Number(shared), card.id);
+  }
   setCardArchived(input: { id: string; archived: boolean }): Card {
     if (typeof input.archived !== 'boolean') throw new Error('Archivstatus muss wahr oder falsch sein.');
-    const old = this.card(input.id);
-    if (Boolean(old.archivedAt) === input.archived) return old;
-    if (input.archived) {
-      assertNoTeamMemberRun(this.db, old.id);
-      if (this.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(old.id)) throw new Error('Laufende Agentensitzung zuerst stoppen.');
-      const running = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state = 'running'").all(old.projectId) as Array<{ card_ids_json: string }>;
-      if (running.some((row) => parseArray<string>(row.card_ids_json).includes(old.id))) throw new Error('Laufenden Workflow mit dieser Karte zuerst pausieren.');
-    }
-    const stamp = now();
-    this.db.prepare('UPDATE cards SET archived_at = ?, updated_at = ? WHERE id = ?').run(input.archived ? stamp : null, stamp, old.id);
-    return this.card(old.id);
+    return this.db.transaction(() => {
+      const old = this.card(input.id);
+      if (Boolean(old.archivedAt) === input.archived) return old;
+      if (input.archived) assertNoTeamMemberRun(this.db, old.id);
+      const shared = Boolean(this.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(old.projectId));
+      if (input.archived && !shared) {
+        if (cardSessionOccupied(this.db, old.id)) throw new Error('Laufende Agentensitzung zuerst stoppen.');
+        const running = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state = 'running'").all(old.projectId) as Array<{ card_ids_json: string }>;
+        if (running.some((row) => parseArray<string>(row.card_ids_json).includes(old.id))) throw new Error('Laufenden Workflow mit dieser Karte zuerst pausieren.');
+      }
+      this.writeArchiveState(old, input.archived, now(), shared);
+      return this.card(old.id);
+    }).immediate();
   }
 
   previewCardDeletion(id: string): { canDelete: boolean; reason: string | null } {

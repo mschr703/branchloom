@@ -29,6 +29,37 @@ export interface TeamRunOrderResult {
   repeated: boolean;
 }
 
+/** Create one new prerequisite and bind exactly the reviewed target. */
+export interface TeamCardBefore {
+  workspaceId: string;
+  projectId: string;
+  expectedMemberId: string;
+  childCardId: string;
+  expectedChildRevision: number;
+  columnId: string;
+  title: string;
+  mutationId: string;
+  confirmed: true;
+}
+
+export function checkedTeamCardBefore(input: unknown): TeamCardBefore {
+  const { workspaceId, projectId, expectedMemberId, childCardId, expectedChildRevision, columnId, title,
+    mutationId, confirmed } = exact(input, ['workspaceId', 'projectId', 'expectedMemberId', 'childCardId',
+    'expectedChildRevision', 'columnId', 'title', 'mutationId', 'confirmed']);
+  if (!validManagerId(workspaceId) || !validManagerId(projectId) || !validManagerId(expectedMemberId)
+    || !validManagerId(childCardId) || !validManagerId(columnId) || !validManagerId(mutationId)
+    || !revision(expectedChildRevision) || expectedChildRevision === Number.MAX_SAFE_INTEGER
+    || typeof title !== 'string' || !title || title !== title.trim() || title.length > 160
+    || /[\p{C}\p{Zl}\p{Zp}]/u.test(title) || confirmed !== true) throw Error(TEAM_ORDER_INVALID);
+  return { workspaceId, projectId, expectedMemberId, childCardId, expectedChildRevision, columnId, title, mutationId, confirmed };
+}
+
+export function newPrerequisite(input: TeamCardBefore, prerequisiteCardId: string): TeamRunOrderChange {
+  const { workspaceId, projectId, expectedMemberId, childCardId, expectedChildRevision, mutationId } = input;
+  return checkedTeamRunOrderChange({ workspaceId, projectId, expectedMemberId, childCardId, expectedChildRevision,
+    mutationId, action: 'add', confirmed: true, prerequisiteCardId, expectedPrerequisiteRevision: 0 });
+}
+
 function exact(value: unknown, fields: string[]) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
     (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) ||

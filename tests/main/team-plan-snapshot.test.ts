@@ -286,7 +286,7 @@ it('retains the ninth prerequisite locally and rejects the transfer when the com
   expect(db.prepare('SELECT COUNT(*) FROM card_run_dependencies').pluck().get()).toBe(9);
 });
 
-it('projects local file links as text only and never follows a linked path during preview', () => {
+it('replaces local file links with a neutral label and never follows the linked path during preview', () => {
   const { store, db, projectId, read } = fixture();
   const item = createWhiteboardNode(store, { projectId, title: 'Source material', x: 1, y: 1 });
   db.prepare("UPDATE whiteboard_nodes SET reference_kind='file', folder_path=? WHERE id=?")
@@ -294,7 +294,7 @@ it('projects local file links as text only and never follows a linked path durin
   const result = read();
   expect(result.blocked).toBe(false);
   expect(result.excluded.references).toBe(1);
-  expect(result.plan.nodes[0]).toMatchObject({ id: item.id, title: item.title, cardId: null, ideaId: null });
+  expect(result.plan.nodes[0]).toMatchObject({ id: item.id, title: '[Local attachment]', description: '', cardId: null, ideaId: null });
   expect(JSON.stringify(result.plan)).not.toContain('local-only-folder');
 });
 

@@ -6,6 +6,7 @@ import type { CardBinding, PlanDetail, PlanScope, PlanSummary, PlanVersion, Team
 import type { WorkflowPlanTask, WorkflowPlan } from '../../shared/workflow-plan';
 import { useUiLanguage } from '../ui-language';
 import { agentRoleName } from './AgentIdentity';
+import { WorkflowPlanRoute } from './WorkflowPlanRoute';
 import { WorkflowPlanStart } from './WorkflowPlanStart';
 import { WorkflowPlanEditor } from './WorkflowPlanEditor';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
@@ -26,16 +27,6 @@ const mutation = () => ({ mutationId: crypto.randomUUID(), confirmed: true as co
 const version = ({ id, revision }: PlanVersion) => ({ id, revision });
 const bind = (card: Binding) => ({ cardId: card.id, revision: card.revision });
 const available = (card: Binding) => !card.completedAt && !card.memberRun && !card.runningSince;
-
-function Route({ board, task, step }: Pick<Props, 'board'> & { task: WorkflowPlanTask; step?: number }) {
-  const language = useUiLanguage();
-  const w = workflowLabels(language);
-  return <ol>{task.steps.map((item, index) => <li key={index} aria-current={index === step ? 'step' : undefined}>
-    {board.columns.find(column => column.id === item.columnId)?.name ?? w('removedColumn')} · {item.role
-      ? agentRoleName(item.role, language) : w('manualMode')}
-    {item.instruction && <p className="wf-plan-instruction">{item.instruction}</p>}
-  </li>)}</ol>;
-}
 
 function Assign({ board, detail, apply, back }: Pick<Props, 'board'> & { detail: PlanDetail; apply: Apply; back: () => void }) {
   const language = useUiLanguage();
@@ -61,7 +52,7 @@ function Assign({ board, detail, apply, back }: Pick<Props, 'board'> & { detail:
           <strong>{task.title}</strong>
           <small>{task.after.length ? [t('after'), ...task.after.map(id =>
             detail.plan.tasks.find(item => item.id === id)?.title)].join(' · ') : t('independent')}</small>
-          <Route board={board} task={task} />
+          <WorkflowPlanRoute language={language} columns={board.columns} task={task} />
         </div>
         <div>
           <label>{task.title}<select value={current?.cardId ?? ''} onChange={event => {
@@ -130,7 +121,7 @@ function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 
       {detail.active && <small>{status(task)}</small>}
       {card && card.title !== task.title && <small>{t('title')} · {task.title}</small>}
       {!detail.active && task.description && <p>{task.description}</p>}
-      <Route board={board} task={task} step={link ? link.step - 1 : undefined} />
+      <WorkflowPlanRoute language={language} columns={board.columns} task={task} current={link ? link.step - 1 : undefined} />
       {card && <button type="button" className="text-button" onClick={() => onOpenCard(card.id)}>
         {w('goToCard')} <ArrowUpRight size={15} /></button>}
       {manage && !detail.active && <button type="button" className="primary-button" onClick={review}>{t('review')}</button>}
@@ -238,6 +229,7 @@ export function TeamWorkflowLibrary(props: Props) {
       {mode === 'new' || mode === 'edit' ? <>
         <p>{s('draft')} {s('role')}</p>
         <WorkflowPlanEditor key={mode === 'new' ? 'new' : detail?.id} language={language} columns={columns}
+          suggestionScope={manage ? { projectId, team: { workspaceId, expectedMemberId } } : undefined}
           initialPlan={mode === 'edit' ? detail?.plan : example} onCancel={back}
           onSave={async plan => {
             if (!await apply({ action: 'save', ...mutation(), plan, previous: mode === 'edit' && detail ? version(detail) : null }))

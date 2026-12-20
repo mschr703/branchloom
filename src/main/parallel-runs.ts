@@ -1,3 +1,4 @@
+import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
 import type { CardRunGate, ReserveCardSessionInput, RunDependency } from '../shared/parallel-runs';
 import type { Session } from '../shared/types';
@@ -129,7 +130,7 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
   const coordination = new Map<string, string>();
   const items = rows.map((row): RunDependency => {
     if (row.child_card_id !== card.id || row.project_id !== card.projectId) throw new Error('Vorgänger gehört nicht zum Projekt der Karte.');
-    const active = store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(row.prerequisite_id);
+    const active = cardSessionOccupied(store.db, row.prerequisite_id);
     const latest = store.db.prepare(`SELECT id, state, ended_at AS endedAt FROM sessions
       WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(row.prerequisite_id) as
       Pick<Session, 'id' | 'state' | 'endedAt'> | undefined;
@@ -193,7 +194,7 @@ export function validateCardRunDependencyAddition(store: StudioStore, childCardI
   if (child.projectId !== prerequisite.projectId || child.archivedAt || prerequisite.archivedAt)
     throw new Error('Both dependency cards must be active in the same project.');
   if (childCardId === prerequisiteCardId) throw new Error('A card cannot depend on itself.');
-  if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(child.id))
+  if (cardSessionOccupied(store.db, child.id))
     throw new Error('Dependencies of a running card cannot change.');
   const existing = dependencyIds(store, childCardId);
   if (existing.includes(prerequisiteCardId)) throw new Error('This prerequisite already exists.');
@@ -212,8 +213,9 @@ export function validateCardRunDependencyAddition(store: StudioStore, childCardI
 export function cardRunGate(store: StudioStore, cardId: string, proposedWorktreePath?: string | null): CardRunGate {
   const card = store.card(cardId);
   const running = store.db.prepare(`SELECT session.id AS session_id, session.card_id, card.title, session.worktree_path
-    FROM sessions session JOIN cards card ON card.id = session.card_id
-    WHERE session.project_id = ? AND session.state = 'running' ORDER BY session.started_at, session.id`).all(card.projectId) as Array<{
+    FROM ${occupiedSessions} session JOIN cards card ON card.id = session.card_id
+    WHERE session.project_id = @projectId ORDER BY session.started_at, session.id`)
+    .all({ projectId: card.projectId, ...pendingExits(store.db) }) as Array<{
     session_id: string; card_id: string; title: string; worktree_path: string | null;
   }>;
   const capacity = projectRunCapacity(store, card.projectId);
@@ -255,7 +257,7 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
   return store.db.transaction(() => {
     const card = store.card(input.cardId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
-    if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(card.id)) {
+    if (cardSessionOccupied(store.db, card.id)) {
       throw new Error('Abhängigkeiten einer laufenden Karte können nicht geändert werden.');
     }
     const split = store.db.prepare('SELECT depends_on_card_id AS id FROM card_splits WHERE child_card_id = ?').get(card.id) as { id: string | null } | undefined;
@@ -321,7 +323,7 @@ export function approveCardDependency(store: StudioStore, input: { cardId: strin
     if (reason) throw new Error(reason);
     if (before.status === 'workflow') throw new Error('Der Vorgänger hat bereits ein belegtes Workflow-Ergebnis.');
     if (!before.reports.some((report) => report.id === input.qaReportId)) throw new Error('Nur ein aktueller bestandener QA-Bericht des Vorgängers kann die Freigabe belegen.');
-    if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(before.prerequisiteCardId)) throw new Error('Der Vorgänger läuft noch.');
+    if (cardSessionOccupied(store.db, before.prerequisiteCardId)) throw new Error('Der Vorgänger läuft noch.');
     const edge = edges.find(row => row.prerequisite_id === before.prerequisiteCardId)!;
     const approvedAt = new Date(Math.max(Date.now(), Date.parse(edge.created_at))).toISOString();
     store.db.prepare(`INSERT INTO card_dependency_approvals_v2 (child_card_id, prerequisite_card_id, qa_report_id, note, approved_at)

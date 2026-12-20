@@ -1,5 +1,8 @@
+import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { profileNameKey, validProfileName } from '../shared/team-profile';
+import { validCalendarDate } from '../shared/card-schedule';
+import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { bindManagerRun, recordMemberManagerResult } from './team-manager-results';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import type { TeamManagerProof } from '../shared/team-manager-coordination';
@@ -12,7 +15,7 @@ export { TEAM_MEMBER_COLORS, memberColor } from '../shared/team-member-color';
 export type { TeamMemberColor } from '../shared/team-member-color';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { withMemberDesign } from './design-guide';
-import { coordinationForCard } from './team-coordination';
+import { busyCards, coordinationForCard } from './team-coordination';
 import type { TeamCoordinationRef } from '../shared/team-coordination';
 import type { StudioStore } from './store';
 import { shareableTeamMemberPath } from './team-member-changes';
@@ -611,10 +614,10 @@ export function changeTeamAgentBase(store: StudioStore, credential: string, proj
     expireMemberReservations(store.db, new Date().toISOString());
     if (store.db.prepare(`SELECT 1 FROM team_member_runs WHERE project_id = @projectId AND state IN ('reserved','dispatching','running')
       UNION ALL SELECT 1 FROM team_agent_launches WHERE project_id = @projectId AND state IN ('pending','dispatching')
-      UNION ALL SELECT 1 FROM sessions WHERE project_id = @projectId AND state = 'running'
+      UNION ALL SELECT 1 FROM ${occupiedSessions} WHERE project_id = @projectId
       UNION ALL SELECT 1 FROM workflows WHERE project_id = @projectId AND state IN ('running','paused')
       UNION ALL SELECT 1 FROM project_queues WHERE project_id = @projectId AND state = 'running' LIMIT 1`)
-      .get({ projectId }))
+      .get({ projectId, ...pendingExits(store.db) }))
       throw new Error('Team agent base is locked while a run is active.');
     const revision = current.revision + 1;
     store.db.prepare(`INSERT INTO team_project_agent_bases (project_id, kind, base_commit, revision) VALUES (?, ?, ?, ?)
@@ -665,7 +668,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?').get(card.id) as { revision: number };
     if (revision.revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
     if (store.projectQueue(input.projectId).state === 'running' ||
-      store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(card.id) ||
+      cardSessionOccupied(store.db, card.id) ||
       store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running','paused') AND card_ids_json LIKE ? LIMIT 1")
         .get(input.projectId, `%\"${card.id}\"%`) ||
       store.db.prepare("SELECT 1 FROM team_agent_launches WHERE card_id = ? AND state IN ('pending','dispatching')").get(card.id))
@@ -1001,7 +1004,7 @@ export function setTeamCardTitle(store: StudioStore, input: {
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
     assertNoTeamMemberRun(store.db, card.id);
     if (store.projectQueue(input.projectId).state === 'running' ||
-      store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(card.id) ||
+      cardSessionOccupied(store.db, card.id) ||
       store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running', 'paused') AND card_ids_json LIKE ? LIMIT 1")
         .get(input.projectId, `%"${card.id}"%`))
       throw new Error('Team card is active. Pause the queue and finish its run before changing its title.');
@@ -1017,24 +1020,45 @@ export function setTeamCardTitle(store: StudioStore, input: {
   }).immediate();
 }
 
-/** A revisioned business command. Free-form collaborative text uses a separate document path. */
+/** Call after authorization and matching receipt replay, in the mutation transaction. */
+export function assertCardPlanningIdle(db: Database.Database, cardId: string): void {
+  assertNoTeamMemberRun(db, cardId);
+  if (busyCards(db, new Set([cardId]))) throw new Error('Team card planning is locked by an active run.');
+}
+
+interface PlanningActor { workspaceId?: string; expectedMemberId?: string }
+function checkPlanningActor(input: PlanningActor, actor: TeamMember, required = false) {
+  if ((required || input.workspaceId !== undefined || input.expectedMemberId !== undefined) &&
+      (input.workspaceId !== actor.workspaceId || input.expectedMemberId !== actor.id))
+    throw Error('Team card edit is not permitted for this account.');
+}
+
+/** Older planning clients do not send a date and must never clear it. */
 export function setTeamCardPlanning(store: StudioStore, input: {
   credential: string; projectId: string; cardId: string; planningArea: string | null; nextStep: string | null;
+  plannedDueDate?: string | null; expectedPlannedDueDate?: string | null;
   expectedRevision: number; mutationId: string;
-}): { cardId: string; revision: number; planningArea: string | null; nextStep: string | null; repeated: boolean } {
+} & PlanningActor): { cardId: string; revision: number; planningArea: string | null; nextStep: string | null;
+  plannedDueDate?: string | null; repeated: boolean } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const validText = (value: unknown, max: number) => value === null ||
     (typeof value === 'string' && value.length <= max && !/[\x00-\x1f\x7f]/.test(value));
   if (!input || ![input.projectId, input.cardId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
     !validText(input.planningArea, 80) || !validText(input.nextStep, 240)) throw new Error('Invalid team card planning command.');
+  const dated = input.plannedDueDate !== undefined || input.expectedPlannedDueDate !== undefined;
+  const date = (v: unknown) => v === null || (typeof v === 'string' && validCalendarDate(v));
+  if (dated && (!date(input.plannedDueDate) || !date(input.expectedPlannedDueDate)))
+    throw Error('Invalid team card date.');
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'manage_task');
+    checkPlanningActor(input, actor, dated);
     if (actor.role !== 'owner' && actor.role !== 'admin')
       throw new Error('Only a project owner or admin may apply card planning directly.');
     const planningArea = input.planningArea?.trim() || null;
     const nextStep = input.nextStep?.trim() || null;
-    const payload = JSON.stringify({ planningArea, nextStep });
+    const schedule = dated ? { plannedDueDate: input.plannedDueDate } : {};
+    const payload = JSON.stringify({ planningArea, nextStep, ...schedule, expectedPlannedDueDate: input.expectedPlannedDueDate });
     const previous = store.db.prepare(`SELECT actor_id, project_id, card_id, command, payload_json, base_revision, committed_revision
       FROM team_card_commands WHERE workspace_id = ? AND mutation_id = ?`)
       .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string; card_id: string;
@@ -1043,20 +1067,33 @@ export function setTeamCardPlanning(store: StudioStore, input: {
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
         previous.command !== 'set_planning' || previous.payload_json !== payload || previous.base_revision !== input.expectedRevision)
         throw new Error('Mutation ID was already used for another card planning action.');
-      return { cardId: input.cardId, revision: previous.committed_revision, planningArea, nextStep, repeated: true };
+      return { cardId: input.cardId, revision: previous.committed_revision, planningArea, nextStep, ...schedule, repeated: true };
     }
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
-    assertNoTeamMemberRun(store.db, card.id);
+    assertCardPlanningIdle(store.db, card.id);
     const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
     if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
-    const saved = store.updateCard({ id: card.id, planningArea, nextStep });
+    if (dated) {
+      // Scheduling alone does not advance the general content revision on older hosts.
+      if ((card.plannedDueDate ?? null) !== input.expectedPlannedDueDate)
+        throw Error('Card changed. Reload before applying this team action.');
+      if ([card.planningArea, card.nextStep, planningArea, nextStep].some(value =>
+        value && (value === '[Sensitive planning text hidden]' || suspiciousTeamPlanText(value))))
+        throw Error('Invalid team card planning content.');
+    }
+    const saved = store.updateCard({ id: card.id, planningArea, nextStep, ...schedule });
+    // Invalidate pending proposals on a date-only edit. The content trigger already
+    // advances the revision when the same command also modifies the text.
+    if (dated && input.plannedDueDate !== input.expectedPlannedDueDate)
+      store.db.prepare('UPDATE cards SET content_revision=content_revision+1 WHERE id=? AND content_revision=?')
+        .run(card.id, input.expectedRevision);
     const after = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
     store.db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
       command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(actor.workspaceId, input.mutationId, actor.id, input.projectId, card.id, 'set_planning', payload,
         current.content_revision, after.content_revision, new Date().toISOString());
-    return { cardId: card.id, revision: after.content_revision, planningArea: saved.planningArea ?? null,
+    return { cardId: card.id, revision: after.content_revision, planningArea: saved.planningArea ?? null, ...schedule,
       nextStep: saved.nextStep ?? null, repeated: false };
   }).immediate();
 }
@@ -1065,24 +1102,26 @@ export function setTeamCardPlanning(store: StudioStore, input: {
 export function setTeamCardPriority(store: StudioStore, input: {
   credential: string; projectId: string; cardId: string; priority: CardPriority;
   expectedRevision: number; mutationId: string;
-}): { cardId: string; revision: number; priority: CardPriority; repeated: boolean } {
+} & PlanningActor): { cardId: string; revision: number; priority: CardPriority; repeated: boolean } {
   if (!input || typeof input.mutationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.mutationId) ||
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid team card command.');
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'manage_task');
+    checkPlanningActor(input, actor);
     const payload = JSON.stringify({ priority: input.priority });
-    const previous = store.db.prepare(`SELECT actor_id, project_id, card_id, command, payload_json, committed_revision
+    const previous = store.db.prepare(`SELECT actor_id, project_id, card_id, command, payload_json, base_revision, committed_revision
       FROM team_card_commands WHERE workspace_id = ? AND mutation_id = ?`)
       .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string; card_id: string;
-        command: string; payload_json: string; committed_revision: number } | undefined;
+        command: string; payload_json: string; base_revision: number; committed_revision: number } | undefined;
     if (previous) {
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId || previous.card_id !== input.cardId ||
-        previous.command !== 'set_priority' || previous.payload_json !== payload) throw new Error('Mutation ID was already used for another action.');
+        previous.command !== 'set_priority' || previous.payload_json !== payload || previous.base_revision !== input.expectedRevision)
+        throw new Error('Mutation ID was already used for another action.');
       return { cardId: input.cardId, revision: previous.committed_revision, priority: input.priority, repeated: true };
     }
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
-    assertNoTeamMemberRun(store.db, card.id);
+    assertCardPlanningIdle(store.db, card.id);
     const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
     if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
     store.updateCard({ id: card.id, priority: input.priority });
@@ -1121,7 +1160,7 @@ export function assignTeamCard(store: StudioStore, input: {
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
     assertNoTeamMemberRun(store.db, card.id);
-    if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(card.id))
+    if (cardSessionOccupied(store.db, card.id))
       throw new Error('Team card has an active agent run. Finish it before assigning a member.');
     const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
     if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
@@ -1168,7 +1207,7 @@ function moveTeamCardPosition(store: StudioStore, cardId: string, columnId: stri
   const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
   if (current.content_revision !== expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
   if (store.projectQueue(card.projectId).state === 'running' ||
-    store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(card.id) ||
+    cardSessionOccupied(store.db, card.id) ||
     store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running', 'paused') AND card_ids_json LIKE ? LIMIT 1")
       .get(card.projectId, `%"${card.id}"%`)) throw new Error('Team card is active. Pause the queue and finish its run before moving it.');
   if (card.columnId === columnId) throw new Error('Team card is already in this column.');

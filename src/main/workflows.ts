@@ -1,5 +1,7 @@
 import type { Session, Workflow } from '../shared/types';
 import { assertWorkflowPlanProfile } from './workflow-plan';
+import { WorkflowRounds } from './workflow-round';
+import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { DONE_MARKER, SessionRunner } from './cli';
 import { StudioStore } from './store';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
@@ -44,7 +46,12 @@ type WorkflowCommand = { id: string; state: 'running' | 'paused';
 /** Durable per-card route. Only a live agent's final gated result advances automatically. */
 export class WorkflowEngine {
   private readonly pumping = new Set<string>();
-  constructor(private readonly store: StudioStore, private readonly runner: SessionRunner, private readonly deviceOnline: () => boolean = () => true) {}
+  readonly rounds: WorkflowRounds;
+  constructor(private readonly store: StudioStore, private readonly runner: SessionRunner, private readonly deviceOnline: () => boolean = () => true) {
+    this.rounds = new WorkflowRounds(store, deviceOnline, draft => {
+      this.claim({ id: draft.id, state: 'running', expected: draft });
+    });
+  }
 
   setStepHaltpoint(input: { id: string; afterStepIndex: number | null }): Workflow {
     const workflow = this.store.setWorkflowStepHaltpoint(input);
@@ -53,7 +60,16 @@ export class WorkflowEngine {
   }
 
   setState(input: WorkflowCommand): Workflow {
-    if (input.state !== 'running') return this.transition(input);
+    if (input.state !== 'running') {
+      const paused = this.transition(input);
+      this.rounds.stopFor(paused);
+      return paused;
+    }
+    assertNoWorkflowRound(this.store.db, this.store.workflow(input.id).projectId);
+    return this.claim(input);
+  }
+
+  private claim(input: WorkflowCommand): Workflow {
     // A member's reservation and this claim must serialize. Never spawn a process inside the transaction.
     const claimed = this.store.db.transaction(() => this.transition(input)).immediate();
     if (claimed.state !== 'running') return claimed;
@@ -154,6 +170,7 @@ export class WorkflowEngine {
         if (!completed && !this.store.workflow(current.id).startError)
           this.store.saveWorkflowStartError(current.id, new Error('Independent review verdict or clean, matching Git evidence is missing. Inspect this run before retrying.'));
       }
+      if (current.plan) completed = this.rounds.record(current, session, completed);
       this.store.finishWorkflowCard(session.id, completed);
       if (current.state === 'running' && current.currentStep === linked.stepIndex && !completed) this.store.setWorkflowState(current.id, 'paused');
     }
@@ -162,6 +179,7 @@ export class WorkflowEngine {
     for (const workflow of this.store.snapshot(session.projectId).workflows) {
       if (workflow.state === 'running') this.pump(workflow.id);
     }
+    this.rounds.settle(session.projectId);
   }
 
   private pauseAfterError(id: string, error: unknown): void {
@@ -185,7 +203,7 @@ export class WorkflowEngine {
         if (!this.deviceOnline()) { this.store.setWorkflowState(id, 'paused'); return; }
         const step = workflow.steps[workflow.currentStep];
         if (!step) { this.store.setWorkflowState(id, 'done'); return; }
-        if (step.requireApproval && !this.store.isStepApproved(id, workflow.currentStep)) {
+        if (step.requireApproval && !this.store.isStepApproved(id, workflow.currentStep) && !this.rounds.approves(workflow)) {
           const queueActivationId = queueRouteStepPreapproved(this.store, workflow, workflow.currentStep);
           if (queueActivationId)
             this.store.approveStep(id, workflow.currentStep, queueActivationId);
@@ -243,9 +261,11 @@ export class WorkflowEngine {
               continue;
             }
           }
+          let attempt: ReturnType<WorkflowRounds['reserve']>;
           try {
             // Automatic follow-up steps also use the current profile and occupancy of this card.
             this.checkPlanStep(workflow);
+            if (workflow.plan && step.agentId) attempt = this.rounds.reserve(workflow);
             if (card.columnId !== step.columnId) this.store.moveCard({ id: card.id, columnId: step.columnId });
           } catch (error) {
             this.pauseAfterError(id, error);
@@ -270,12 +290,15 @@ export class WorkflowEngine {
               : `Work on the following card in the selected project.\n\nWorkflow: ${workflow.name}\nCurrent stage: ${stage} (step ${workflow.currentStep + 1} of ${workflow.steps.length})\nComplete the work appropriate to this stage. For review or testing stages, inspect the actual repository state and report unresolved findings instead of relying on a previous agent's claims.\n\nTitle: ${card.title}\n\n${card.description}${instruction ? '\n\nInstructions for this stage:\n' + instruction : ''}\n\nWhen you have finished this stage and checked your work, make ${DONE_MARKER} the exact final line of your response. If blocked or incomplete, explain why and omit the marker.`;
             this.store.clearWorkflowStartError(id);
             const session = this.runner.start({ cardId: card.id, agentId, prompt, mode: 'one-shot', useWorktree: step.useWorktree === true,
+              ...(attempt && { beforeRoundSpawn: attempt.beforeRoundSpawn }),
               readOnly: step.qualityReview === true, overrides: { model: step.model ?? null, effort: step.effort ?? null } });
+            attempt?.attached(session.id);
             if (review) recordQueueReviewLaunch(this.store, { sessionId: session.id, sourceHead: review.sourceHead, targetHead: review.targetHead });
             this.store.beginWorkflowCard(id, workflow.currentStep, card.id, session.id);
             launched = true;
           } catch (error) {
             this.pauseAfterError(id, error);
+            if (attempt) return;
             throw error;
           }
           if (!step.parallel) return;

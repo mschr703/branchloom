@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, GitBranch, Plus, Trash2 } from 'lucide-react';
 import { AGENT_ROLES, type AgentPreset, type AgentRole } from '../../shared/types';
-import { PLAN_LIMITS, validateWorkflowPlan, workflowPlanAgentReady, type WorkflowPlan, type WorkflowPlanStep, type WorkflowPlanTask } from '../../shared/workflow-plan';
+import { PLAN_LIMITS, validateWorkflowPlan, workflowPlanAgentReady, type WorkflowPlan, type WorkflowPlanStep, type WorkflowPlanTask, type WorkflowSuggestionScope } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
 import { agentOptionLabel, agentRoleName } from './AgentIdentity';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
+import { WorkflowPlanSuggestion } from './WorkflowPlanSuggestion';
 import { workflowPlanLabels } from './workflow-plan-language';
 import { workflowLabels } from './workflow-language';
 
@@ -13,6 +14,7 @@ export interface WorkflowPlanEditorProps {
   columns: { id: string; name: string }[];
   agents?: AgentPreset[];
   initialPlan?: WorkflowPlan;
+  suggestionScope?: WorkflowSuggestionScope;
   onSave: (plan: WorkflowPlan) => Promise<void>;
   onCancel: () => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
@@ -32,18 +34,19 @@ function downstream(tasks: WorkflowPlanTask[], id: string): Set<string> {
   return result;
 }
 
-export function WorkflowPlanEditor({ language, columns, agents, initialPlan, onSave, onCancel, registerLeaveGuard }: WorkflowPlanEditorProps) {
+export function WorkflowPlanEditor({ language, columns, agents, initialPlan, suggestionScope, onSave, onCancel, registerLeaveGuard }: WorkflowPlanEditorProps) {
   const w = workflowLabels(language);
   const t = workflowPlanLabels(language);
   const [original] = useState<WorkflowPlan>(() => initialPlan ?? { name: '', tasks: [newTask(columns[0]?.id ?? '')] });
   const [plan, setPlan] = useState(original);
+  const [suggesting, setSuggesting] = useState(false);
   const [selection, select] = useState(plan.tasks[0]!.id);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const titleField = useRef<HTMLInputElement>(null);
   const task = plan.tasks.find(item => item.id === selection)!;
   const excluded = downstream(plan.tasks, task.id);
-  const dirty = JSON.stringify(plan) !== JSON.stringify(original);
+  const dirty = suggesting || JSON.stringify(plan) !== JSON.stringify(original);
   const profiles = agents?.filter(workflowPlanAgentReady);
 
   function canLeave() { return !saving && (!dirty || window.confirm(w('discard'))); }
@@ -104,11 +107,16 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, onS
     catch (reason) { setError(reason instanceof Error ? reason.message : t('failed')); }
     finally { setSaving(false); }
   }
+  if (suggesting && suggestionScope && !initialPlan) return <WorkflowPlanSuggestion
+    scope={suggestionScope} language={language} columns={columns} agents={agents} onCancel={() => setSuggesting(false)}
+    onUse={value => { update(value); select(value.tasks[0]!.id); setSuggesting(false); }} />;
   const full = plan.tasks.length >= PLAN_LIMITS.tasks;
   return <fieldset className="wf-plan-editor" disabled={saving} aria-label={t('library')} aria-busy={saving}>
     <div className="wf-plan-tools">
       <label>{t('name')}<input maxLength={PLAN_LIMITS.name} autoFocus autoComplete="off" value={plan.name}
         onChange={event => update({ ...plan, name: event.target.value })} /></label>
+      {!initialPlan && suggestionScope && !dirty && <button type="button" className="secondary-button"
+        onClick={() => setSuggesting(true)}>{t('fromGoal')}</button>}
       <button type="button" className="text-button" onClick={() => { if (canLeave()) onCancel(); }}>{w('cancel')}</button>
       <button type="button" className="primary-button" onClick={() => void save()}>{saving ? t('saving') : t('save')}</button>
     </div>

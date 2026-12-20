@@ -10,6 +10,7 @@ import { AGENT_KIND_NAMES, agentKindName, AgentIdentity, AgentProviderMark, agen
 import { AgentProfileFields, agentProfileInput, emptyAgentDraft as emptyDraft, type AgentProfileDraft as Draft } from './AgentProfileFields';
 import { ApiContractPanel } from './ApiContractPanel';
 import './agent-overview.css';
+import { ReviewSkills } from './ReviewSkills';
 import { ConversationAssignments, type OpenConversation } from './ConversationAssignments';
 import { AgentAssignments, projectAgentAssignments } from './AgentAssignments';
 import { AgentProgramHelp } from './AgentProgramHelp';
@@ -160,6 +161,7 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
     {snapshot.team && <TeamManagerSettingsPanel key={snapshot.team.workspaceId}
       workspaceId={snapshot.team.workspaceId} isOwner profiles={snapshot.agents} />}
     <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} detections={detections} onOpen={onOpenConversation} />
+    <ReviewSkills projectId={snapshot.project.id} />
     <section className="agent-project-profiles" aria-label={t('profiles')}>
       <div className="agent-profiles-head"><h3>{t('saved')}</h3>
         <button className="text-button" type="button" aria-label={t('detect')}

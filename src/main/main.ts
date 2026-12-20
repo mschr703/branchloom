@@ -23,6 +23,7 @@ import { CardDisclosureCheckService } from './card-disclosure-check';
 import { dismissDisclosureNotice } from './disclosure-monitor';
 import { designInvitationsEnabled, dismissDesignInvitation, setDesignInvitationsEnabled } from './design-invitations';
 import { decideDesignGuide, designGuide } from './design-guide';
+import { ReviewSkillsService } from './review-skills';
 import { discussDesign } from './design-discussion';
 import { brainstormIdeas, shareBrainstormFeature } from './brainstorm';
 import { discussTeamDesign } from './team-design-client';
@@ -158,6 +159,7 @@ import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-polic
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
+import { installPreviewControls } from './agent-preview-wiring';
 import { TeamAgentBridge } from './team-agent-bridge';
 import { inspectAgentBrowserPage } from './agent-browser-inspector';
 import { DevEnvironmentRunner, devEnvironmentAudit, devEnvironmentProfile, saveDevEnvironmentProfile, startApprovedDevEnvironment } from './dev-environment';
@@ -166,6 +168,7 @@ import { DevAccountBrowser } from './dev-account-browser';
 import { assignDevAccount, createDevAccount, devAccountForProject, devAccountOverview } from './dev-account';
 import { GuidedDevEnvironment, inspectDevEnvironment } from './guided-dev-environment';
 import { proposeWorkflow } from './workflow-planner';
+import { WorkflowPlanSuggestions } from './workflow-plan-suggestion';
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
@@ -325,6 +328,8 @@ function installIpc(): void {
   app.on('browser-window-created', (_event, candidate) => {
     const cancelReview = () => {
       if (candidate === window) {
+        previewControls.revoke();
+        suggestions.stop();
         specialists.cancel(); visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); teamTerminal.cancel();
       }
     };
@@ -356,6 +361,8 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')),
     new TeamCardCreateOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
+  const suggestions = new WorkflowPlanSuggestions(db, teamRemoteClient);
+  app.once('before-quit', () => suggestions.stop());
   const deviceManager = new DeviceManagerService(db, teamConnections, teamRemoteClient, cloudOrigin);
   const teamMemberDevice = new TeamMemberDevice(db.db);
   const teamProofPreview = new TeamProofPreview(db.db, teamRemoteClient, () => teamMemberDevice.deviceId(), proofRgb);
@@ -409,8 +416,10 @@ function installIpc(): void {
   }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector);
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
+  app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
   const devRunner = new DevEnvironmentRunner(db);
   devEnvironmentRunner = devRunner;
+  const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId));
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
@@ -586,6 +595,7 @@ function installIpc(): void {
     return board;
   });
   bind('createTeamCard', (input: Parameters<StudioAPI['createTeamCard']>[0]) => teamRemoteClient.createCard(input));
+  bind('insertTeamCardBefore', (input: Parameters<StudioAPI['insertTeamCardBefore']>[0]) => teamRemoteClient.insertCardBefore(input));
   bind('pendingTeamCardCreate', (input: Parameters<StudioAPI['pendingTeamCardCreate']>[0]) => teamRemoteClient.pendingCardCreate(input));
   bind('acknowledgeTeamCardCreate', (input: Parameters<StudioAPI['acknowledgeTeamCardCreate']>[0]) => teamRemoteClient.acknowledgeCardCreate(input));
   bind('teamCalendarEvents', (input: Parameters<StudioAPI['teamCalendarEvents']>[0]) =>
@@ -787,6 +797,9 @@ function installIpc(): void {
   bind('decideTeamCardPlanning', (input: Parameters<StudioAPI['decideTeamCardPlanning']>[0]) => teamRemoteClient.decideCardPlanning(input));
   bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
+  bind('teamCardArchive', (input: Parameters<StudioAPI['teamCardArchive']>[0]) => teamRemoteClient.cardArchive(input));
+  bind('changeTeamCardArchive', (input: Parameters<StudioAPI['changeTeamCardArchive']>[0]) => teamRemoteClient.changeCardArchive(input));
+  bind('reviewTeamCardArchive', (input: Parameters<StudioAPI['reviewTeamCardArchive']>[0]) => teamRemoteClient.reviewCardArchive(input));
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
@@ -1174,6 +1187,11 @@ function installIpc(): void {
   bind('projectCodexWorkflowAccess', (projectId: string) => projectCodexWorkflowAccess(db, projectId));
   bind('setProjectCodexWorkflowAccess', (input: Parameters<StudioAPI['setProjectCodexWorkflowAccess']>[0]) => setProjectCodexWorkflowAccess(db, input));
   bind('agentBrowserAvailable', () => agentBrowserBridge?.available === true);
+  bind('agentPreviewLaunch', ({ cardId, agentId }: Parameters<StudioAPI['agentPreviewLaunch']>[0]) =>
+    agentBrowserBridge?.reviewPreview(cardId, agentId) ?? null);
+  bind('agentPreviewCommand', (input: Parameters<StudioAPI['agentPreviewCommand']>[0]) => previewControls.user(input));
+  bind('agentPreviewImage', async (input: Parameters<StudioAPI['agentPreviewImage']>[0]) =>
+    'data:image/png;base64,' + (await previewControls.image(input)).toString('base64'));
   bind('setAgentBrowserPolicy', (input: Parameters<StudioAPI['setAgentBrowserPolicy']>[0]) => {
     const policy = setAgentBrowserPolicy(db, input);
     agentBrowserBridge?.revokeProject(input.projectId);
@@ -1195,7 +1213,10 @@ function installIpc(): void {
   });
   bind('stopCardDevEnvironment', (runId: string) => {
     const run = devEnvironmentRunner?.stop(runId);
-    if (run) devAccountBrowser?.closeCard(run.cardId);
+    if (run) {
+      previewControls.stopPreview(run.id);
+      devAccountBrowser?.closeCard(run.cardId);
+    }
     return run;
   });
   bind('devAccountOverview', (input: Parameters<StudioAPI['devAccountOverview']>[0]) => devAccountOverview(db, input));
@@ -1328,8 +1349,8 @@ function installIpc(): void {
     return saved;
   });
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemory(db, input));
-  bind('startSession', ({ cardId, agentId, prompt, mode, useWorktree, memory }: Parameters<StudioAPI['startSession']>[0]) =>
-    runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, directCardStart: true }));
+  bind('startSession', ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval }: Parameters<StudioAPI['startSession']>[0]) =>
+    runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, directCardStart: true }));
   bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner?.resumeCodex(input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
@@ -1361,6 +1382,7 @@ function installIpc(): void {
   bind('startAgentHandoff', (input: Parameters<StudioAPI['startAgentHandoff']>[0]) => { if (!runner) throw new Error('Agentenlauf ist nicht verfügbar.'); return startAgentHandoff(db, runner, input); });
   bind('agentHandoffReceipt', (input: Parameters<StudioAPI['agentHandoffReceipt']>[0]) => agentHandoffReceipt(db, input));
   bind('workflowPlans', (projectId: string) => workflowPlans(db, projectId));
+  bind('workflowRound', (input: Parameters<StudioAPI['workflowRound']>[0]) => workflowEngine.rounds.request(input));
   bind('saveWorkflowPlan', (input: Parameters<StudioAPI['saveWorkflowPlan']>[0]) => saveWorkflowPlan(db, input));
   bind('deleteWorkflowPlan', (input: Parameters<StudioAPI['deleteWorkflowPlan']>[0]) => deleteWorkflowPlan(db, input));
   bind('applyWorkflowPlan', (input: Parameters<StudioAPI['applyWorkflowPlan']>[0]) => applyWorkflowPlan(db, input));
@@ -1408,6 +1430,7 @@ function installIpc(): void {
       visualChecks.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
       deviceManager.cancelProject(input.projectId);
+      suggestions.stop(input.projectId);
       queueEngine.cancelProjectRetry(input.projectId);
     }
     return state;
@@ -1418,10 +1441,17 @@ function installIpc(): void {
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
   bind('workflowAgentSettings', (check?: 'codex') => check === 'codex'
     ? { ...db.workflowAgentSettings(), codexStatus: standardCodexStatus() } : db.workflowAgentSettings());
+  const skills = new ReviewSkillsService(db, teamRemoteClient, scope => {
+    if (scope.team) deviceManager.cancelProject(scope.projectId);
+    else specialists.cancelProject(scope.projectId);
+  }, fetch, scope => deviceManager.settings(scope));
+  bind('reviewSkills', (request: Parameters<StudioAPI['reviewSkills']>[0]) => skills.handle(request));
   bind('conversationAgent', (scope: Parameters<StudioAPI['conversationAgent']>[0]) => conversationAgent(db, teamRemoteClient, scope));
   bind('saveConversationAgent', (input: Parameters<StudioAPI['saveConversationAgent']>[0]) =>
     conversationAgent(db, teamRemoteClient, input.scope, input.agentId));
   bind('saveWorkflowAgentSettings', (input: WorkflowAgentSettings) => db.saveWorkflowAgentSettings(input));
+  bind('suggestWorkflowPlan', (input: Parameters<StudioAPI['suggestWorkflowPlan']>[0]) => suggestions.suggest(input));
+  bind('cancelWorkflowPlanSuggestion', (requestId: string) => suggestions.cancel(requestId));
   bind('proposeWorkflow', (input: { projectId: string; request: string }) => proposeWorkflow(db, input));
   bind('proposeReviewedWorkflow', async (input: { projectId: string; request: string }) => saveReviewedPlan(db, { ...input, proposal: await proposeWorkflow(db, input) }));
   bind('reviseReviewedPlan', (input: Parameters<StudioAPI['reviseReviewedPlan']>[0]) => reviseReviewedPlan(db, input));

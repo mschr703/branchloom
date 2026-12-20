@@ -157,6 +157,11 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   return { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken };
 }
 
+export function assertCleanWorktreeBase(path: string): void {
+  if (git(gitRoot(path), ['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '--untracked-files=all']))
+    throw new Error('Ein neuer Worktree würde lokale Änderungen nicht enthalten. Prüfe zuerst den Projektstand.');
+}
+
 /** Return only an already saved checkout that still belongs to this project and card. */
 export function verifiedCardWorktreePath(store: StudioStore, input: { projectId: string; cardId: string }): string | null {
   const card = store.card(input.cardId);

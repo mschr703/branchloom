@@ -10,6 +10,16 @@ Beim Spiel legen die Beteiligten zuerst fest, welches Ereignis den Münzstand ak
 - Die Zielaufgabe zeigt ihre Vorgänger unter **Wartet auf**. Entferne dort das Häkchen, um eine Verbindung zu lösen. Der Editor verhindert Kreise.
 - Ordne jeder Aufgabe eine Folge von Spalten zu. Die Anweisung eines Schritts gehört nur zu diesem Schritt. Eine geänderte Vorlage beeinflusst bereits übernommene Abläufe nicht.
 
+## Mit einem Satz anfangen
+
+Öffne **Leere Vorlage → Vorlage erstellen → Aus einem Satz planen**. Beschreibe das Ziel in bis zu 1.800 Zeichen, zum Beispiel „Kunden sollen Produkte suchen, filtern und die Auswahl auf dem Handy prüfen können.“ Erst **Plan vorschlagen** ruft das aktive Codex-Standardprofil deines Workflow-Agenten auf. Dabei können Kosten entstehen. Ohne eingerichtete CLI kannst du den Editor und die Beispiele weiterhin von Hand nutzen.
+
+Der Agent bekommt dein Ziel, die Sprache und nummerierte Spaltennamen. Karten, Projektdaten, Dateien, private Ideen und Gespräche bleiben außerhalb der Anfrage. Der Aufruf läuft mit gesperrten Werkzeugen und ohne lokale Skills. Bei **Abbrechen** während der Planung bleibt dein Text erhalten. Eine verspätete Antwort wird verworfen.
+
+Der Vorschlag enthält zwei bis acht Aufgaben mit jeweils bis zu vier Schritten. Der letzte manuelle Abnahmepunkt wartet auf alle Zweige. Wähle im Diagramm eine Aufgabe, um ihre Spalten, Anweisungen und Zuständigkeiten zu prüfen. Lokal ist ein passendes aktives Profil nur bei eindeutiger Zuordnung mit Freigabe vorgewählt. Bei mehreren oder fehlenden Treffern bleibt der Schritt manuell. Über der Vorschau kannst du für jede noch offene Rolle ein Profil wählen. Damit weist du alle dazugehörigen Schritte im Entwurf zu. Die abschließende Abnahme bleibt manuell. Aufklappen des Agentennamens zeigt gemeldete Eingabe- und Ausgabetokens des Modellaufrufs. Im Team enthalten die Schritte nur Rollen und Spalten ohne automatischen Start.
+
+Mit **Ziel ändern** kommst du zur Eingabe zurück. **In Entwurf übernehmen** öffnet den bearbeitbaren Plan. Bis **Vorlage speichern** bleibt er ungespeichert und für andere Teammitglieder unsichtbar. Karten zuordnen und Arbeit starten sind separate Schritte.
+
 ## Vorlagen für lokale Projekte
 
 Unter **Workflows → Vorlage erstellen** bekommt jede Aufgabe eine eigene Abfolge von Spalten. Wähle im Diagramm eine Aufgabe aus und bearbeite rechts ihre Schritte. Die Pfeiltasten-Schaltflächen ändern die Schrittfolge. Derselbe Spaltenname darf mehrmals vorkommen. Ein Schritt kann eine eigene Anweisung enthalten. Ein manuell ausgeführter Schritt wartet auf deine Bestätigung. Bei einem Agentenschritt wählst du ein aktiviertes Profil mit seiner Rolle. Die Freigabe vor dem Start ist bei einer neuen Profilwahl eingeschaltet. Du kannst sie für diesen Schritt abwählen.
@@ -28,6 +38,16 @@ Pro Vorlage sind bis zu 30 Aufgaben möglich, pro Aufgabe bis zu 30 Schritte und
 Bei einem Beispiel übernimmt Branchloom ein lokales Profil nur, wenn genau ein aktiviertes Profil zur Rolle passt. Der Start erfordert dann eine Freigabe. Bei mehreren passenden Profilen oder ohne Treffer beginnt der Schritt als manuell. Prüfe vor dem Speichern die Zuordnung unter **Wer übernimmt?**.
 
 Eigene CLI-Profile brauchen in den Argumenten den Platzhalter `{prompt}`, damit sie den Auftrag im Einmalmodus erhalten. Bei einer geänderten Profil- oder Rechtezuordnung hält der Ablauf an. Prüfe den aktuellen Schritt, bestätige bei Bedarf die neue Zuordnung und starte ihn anschließend ausdrücklich. Eine ältere Vorlage ohne gespeicherten Vergleichswert musst du vor der Übernahme erneut speichern. Der Vergleich erfasst die Konfiguration in Branchloom, keine externen Kontowechsel oder Änderungen am Inhalt des installierten Programms.
+
+## Lokale Arbeitsrunde starten
+
+Unter **Übernommene Abläufe** kannst du für einen frischen Ablauf **Arbeitsrunde planen** wählen. Gib unter **Neue Starts bis** eine Endzeit innerhalb der nächsten 24 Stunden ein und lege die maximale Zahl an Startversuchen fest. Auch erfolglose Starts können einen Versuch verbrauchen. Das ist keine Preis- oder Tokenobergrenze.
+
+1. Wähle **Umfang prüfen**. Prüfe die aufgeführten Karten, Spalten, Programme und Rechte. Entscheide, ob die markierten Agentenschritte für genau diese Runde vorab freigegeben sind und unabhängige Zweige bei einer Blockade weiterlaufen dürfen.
+2. **Diese Runde starten** beginnt mit den ausführbaren Schritten. Die Runde bearbeitet die Zweige nacheinander. Gemeinsame Folgeaufgaben warten auf belegte Ergebnisse aller Vorgänger. Änderungen in getrennten Arbeitsverzeichnissen müssen erst im Zielstand vorliegen.
+3. **Weitere Starts stoppen** verhindert neue Aufträge. Laufende Programme können weiterarbeiten und Kosten verursachen. Zum Beenden eines einzelnen Prozesses verwende den Stopp in seiner Sitzung und warte auf den Exit-Beleg.
+
+Die Freigabe erlischt bei Projektpause, Offline-Unterbrechung oder Neustart. Die Runde führt keine automatischen Git-Übernahmen, Veröffentlichungen oder zusätzlichen Testskripte aus. Die lokale Warteschlange und eine Arbeitsrunde können im selben Projekt nicht gleichzeitig laufen.
 
 ## Einen Ablauf im Team verwenden
 

@@ -134,3 +134,16 @@
 .wf-plan-inspector button { white-space: normal; }
 .wf-plan-instruction { display: block; margin-top: 4px; white-space: pre-wrap; max-width: 48ch; overflow-wrap: anywhere; }
 @container (max-width: 740px) { .wf-plan-binding { grid-template-columns: minmax(0, 1fr); } }
+
+.wf-plan-editor .wf-plan-assignment {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr));
+  border: none;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0 16px;
+  margin: 0;
+  gap: 12px;
+  min-width: 0;
+}
+.wf-plan-assignment legend { padding: 0; font-size: 13px; color: var(--muted); }
+.wf-plan-assignment label, .wf-plan-assignment select { min-width: 0; width: 100%; }

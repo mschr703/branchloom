@@ -88,6 +88,24 @@ it('uses one form and one outbox for all column buttons, keeps the title and res
   expect(f.available).toHaveBeenLastCalledWith(false);
 });
 
+it('rechecks a recovered prerequisite only through the ordered route and only after a click', async () => {
+  const f = columnForm();
+  const insertTeamCardBefore = vi.fn(async () => ({ prerequisiteCardId: 'made' }));
+  Object.assign(window.studio, { insertTeamCardBefore });
+  f.pendingTeamCardCreate.mockResolvedValue({ workspaceId: 'workspace', projectId: 'project', columnId: 'todo',
+    memberId: 'owner', title: 'Jump height', mutationId: 'same-request', cardId: null,
+    before: { childCardId: 'hud', expectedChildRevision: 7 } });
+  await f.render();
+  expect(f.host.textContent).toContain('#hud');
+  expect(insertTeamCardBefore).not.toHaveBeenCalled();
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click());
+  expect(f.createTeamCard).not.toHaveBeenCalled();
+  expect(insertTeamCardBefore).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project',
+    expectedMemberId: 'owner', columnId: 'todo', title: 'Jump height', childCardId: 'hud',
+    expectedChildRevision: 7, confirmed: true, mutationId: 'same-request' });
+  expect(f.onCreated).toHaveBeenCalledWith('made');
+});
+
 it('keeps unsent creation details locked during an outage without sending or redirecting the task', async () => {
   const f = columnForm();
   await f.render();

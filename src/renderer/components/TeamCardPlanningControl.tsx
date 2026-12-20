@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 const hidden = '[Sensitive planning text hidden]';
 type Plan = { planningArea: string | null; nextStep: string | null; revision: number };
 type Props = {
-  workspaceId: string; projectId: string; card: Plan & { id: string };
+  workspaceId: string; projectId: string; expectedMemberId?: string; card: Plan & { id: string };
   canApply: boolean; offline?: boolean; onReload: () => Promise<void>; onSaved?: () => void;
   onEditing?: (dirty: boolean) => void;
 };
@@ -12,11 +12,11 @@ type Props = {
 export function TeamCardPlanningControl(props: Props) {
   const { workspaceId, projectId, card } = props;
   const protectedText = card.planningArea === hidden || card.nextStep === hidden;
-  return <PlanningFields key={JSON.stringify([workspaceId, projectId, card.id, props.canApply, protectedText])}
+  return <PlanningFields key={JSON.stringify([workspaceId, projectId, props.expectedMemberId, card.id, props.canApply, protectedText])}
     {...props} protectedText={protectedText} />;
 }
 
-function PlanningFields({ workspaceId, projectId, card, canApply, offline, onReload, onSaved, onEditing, protectedText }: Props & { protectedText: boolean }) {
+function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApply, offline, onReload, onSaved, onEditing, protectedText }: Props & { protectedText: boolean }) {
   const [draft, setDraft] = useState<{ area: string; step: string; base: Plan } | null>(null);
   const [saved, setSaved] = useState<Plan | null>(null);
   const [operation, setOperation] = useState<'saving' | 'loading' | null>(null);
@@ -55,6 +55,7 @@ function PlanningFields({ workspaceId, projectId, card, canApply, offline, onRel
     setOperation('saving'); setError('');
     try {
       const result = await window.studio.setTeamCardPlanning({ workspaceId, projectId, cardId: card.id,
+        ...(expectedMemberId && { expectedMemberId }),
         planningArea: area.trim() || null, nextStep: step.trim() || null,
         expectedRevision: base.revision, mutationId });
       setSaved(result); setDraft(null); setRetry(null);

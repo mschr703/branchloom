@@ -86,6 +86,89 @@ function fixture(scope = identity(), file = ':memory:') {
 }
 type Fixture = ReturnType<typeof fixture>;
 
+it('shows the due date and last reported failure for a focused source before consent, then invalidates changes', async () => {
+  const f = fixture();
+  await f.enable();
+  const target = f.board.cards[1]!;
+  target.plannedDueDate = '2026-03-16';
+  f.board.recentMemberRuns = [{ cardId: target.id, actorId: f.scope.memberId, actorName: 'Owner Example',
+    updatedAt: f.board.observedAt, state: 'failed', runId: randomUUID() }];
+  const request = { ...f.scope, question: 'Welcher Beleg fehlt vor einem neuen Versuch?',
+    focus: { cardId: target.id, revision: target.revision } };
+  const preview = await service.preview(request);
+  expect(preview.cards[0]?.activity).toContain('Termin 2026-03-16');
+  expect(preview.cards[0]?.activity).toContain('Fehler gemeldet');
+  expect(JSON.stringify(preview.cards)).not.toContain(f.board.recentMemberRuns[0]!.runId);
+  target.plannedDueDate = '2026-03-18';
+  await expect(service.start({ ...request, approval: preview.approval, confirmed: true })).rejects.toThrow(errors.changed);
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+it('resolves an editable suggestion to the confirmed source revision without sharing planning text or accepting identity leakage', async () => {
+  const f = fixture();
+  await f.enable();
+  const text = 'Vor der Zeitmessung eine Prüfung der Uhrzeit einplanen';
+  const suggestion = { kind: 'before' as const, target: 2, text: 'Uhrzeit abgleichen' };
+  f.run.mockResolvedValueOnce({ ...result, references: [2], proposals: [], draft: suggestion });
+  const preview = await f.preview(text);
+  const response = await service.start({ ...f.scope, question: text, approval: preview.approval, confirmed: true });
+  expect(response.draft).toEqual({ kind: 'before', cardId: f.board.cards[1]!.id,
+    revision: f.board.cards[1]!.revision, text: suggestion.text });
+  expect(response.targetChoices).toBeUndefined();
+  expect(f.run).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(f.run.mock.calls[0]![0].cards)).not.toContain('Private draft');
+  f.run.mockResolvedValueOnce({ ...result, draft: { ...suggestion, text: 'Stand von Alice Example' } });
+  await expect(service.start(await f.approval())).rejects.toThrow(errors.invalidAnswer);
+});
+
+it('keeps a private draft unbound when the manager cites several cards, in board order rather than model order', async () => {
+  const f = fixture();
+  await f.enable();
+  const draft = { kind: 'before' as const, text: 'Restenergie berechnen' };
+  f.run.mockResolvedValueOnce({ ...result, draft: { ...draft, target: 2 } });
+  const response = await service.start(await f.approval());
+  expect(response.references).toEqual([f.board.cards[1]!.id, f.board.cards[0]!.id]);
+  expect(response.draft).toStrictEqual(draft);
+  expect(response.targetChoices).toEqual(f.board.cards.map(({ id, revision }) => ({ cardId: id, revision })));
+});
+
+it.each([
+  ['masked', 'HUD Alice Example', 'HUD Owner Example'],
+  ['normalized', 'ＨＵＤ  Energie', 'hud energie'],
+])('requires a choice for %s duplicates even if only one card was cited, without adding citations', async (_, first, second) => {
+  const f = fixture();
+  await f.enable();
+  f.board.cards[0]!.title = first;
+  f.board.cards[1]!.title = second;
+  const draft = { kind: 'supplement' as const, text: 'Gamepad beachten' };
+  f.run.mockResolvedValueOnce({ answer, references: [2], proposals: [], draft: { ...draft, target: 2 } });
+  const response = await service.start(await f.approval());
+  expect(response.references).toEqual([f.board.cards[1]!.id]);
+  expect(response.draft).toStrictEqual(draft);
+  expect(response.targetChoices).toEqual(f.board.cards.map(({ id, revision }) => ({ cardId: id, revision })));
+  expect(JSON.stringify(response)).not.toContain('Example');
+  expect(JSON.stringify(f.run.mock.calls[0]![0].cards)).not.toContain('Example');
+});
+
+it('requires a choice on an incomplete board unless the user already selected a specific card revision', async () => {
+  const f = fixture();
+  await f.enable();
+  f.board.truncated = true;
+  const focus = { cardId: f.board.cards[1]!.id, revision: f.board.cards[1]!.revision };
+  const draft = { kind: 'before' as const, text: 'Uhr prüfen' };
+  f.run.mockResolvedValueOnce({ answer, references: [2], proposals: [], draft: { ...draft, target: 2 } });
+  const partial = await service.start(await f.approval());
+  expect(partial.draft).toStrictEqual(draft);
+  expect(partial.targetChoices).toEqual([focus]);
+  const request = { ...f.scope, question, focus };
+  const preview = await service.preview(request);
+  expect(preview.truncated).toBe(true);
+  f.run.mockResolvedValueOnce({ answer, references: [1], proposals: [], draft: { ...draft, target: 1 } });
+  const explicit = await service.start({ ...request, confirmed: true, approval: preview.approval });
+  expect(explicit.draft).toStrictEqual({ ...draft, ...focus });
+  expect(explicit.targetChoices).toBeUndefined();
+});
+
 it('uses only the explicitly selected one-card specialists, binds the blocker and returns attributed source links', async () => {
   const { enable, scope, board, agent, run, review, preview } = fixture();
   await enable();
@@ -336,7 +419,8 @@ it('sends only the confirmed preview, maps references and returns fixed revision
   expect(run).not.toHaveBeenCalled();
   const inputResult = await service.start(input);
   const [a, b] = board.cards.map(c => c.id);
-  expect(inputResult).toEqual({ ...scope, answer, attempts: 1, limit: 5, references: [b, a], proposals: [{
+  expect(inputResult).toEqual({ ...scope, answer, attempts: 1, limit: 5, references: [b, a],
+    targetChoices: [{ cardId: a, revision: 4 }, { cardId: b, revision: 5 }], proposals: [{
     cardIds: [a, b], expectedCards: { [a!]: 4, [b!]: 5 }, source: 'manager',
     reason: 'Die Karten könnten dieselbe Schnittstelle verwenden.', agreement: expect.stringContaining('Stimmt die Eingaben'),
   }] });
@@ -850,4 +934,57 @@ it('resolves a suggested order from the exact numbered preview without changing 
     suggestedPredecessorId: board.cards[1]!.id, cardIds: [board.cards[1]!.id, board.cards[0]!.id] })]);
   expect(review.proposals[0]).not.toHaveProperty('confirmed');
   expect(board).toEqual(before);
+});
+
+it('requires a new manager approval after a local skill change and sends only the selected role its criteria', async () => {
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  const f = fixture();
+  f.board.cards[1]!.title = 'Design der Anzeige';
+  await f.enable();
+  const prior = await f.preview();
+  const { memberId, projectId, workspaceId } = f.scope;
+  const scope = { projectId, team: { workspaceId, expectedMemberId: memberId } };
+  const skills = new ReviewSkillsService(store, { workspace: async () => f.workspace,
+    checkoutSession: async () => ({ memberId }) } as unknown as TeamRemoteClient, () => undefined);
+  const { draft } = await skills.handle({ ...scope, action: 'preview', role: 'design', from: { source: 'built-in', language: 'en' } });
+  await skills.handle({ ...scope, action: 'activate', ticket: draft!.ticket, selected: [1], confirmed: true, revision: 0 });
+  await expect(service.start({ ...f.scope, question, confirmed: true, approval: prior.approval,
+    specialistApprovals: prior.specialists!.map(item => item.approval) })).rejects.toThrow();
+  expect(f.review).not.toHaveBeenCalled();
+  const next = await f.preview();
+  expect(next.specialists!.find(item => item.task.role === 'design')!.task.criteria).toEqual([draft!.criteria[1]]);
+  await service.start({ ...f.scope, question, confirmed: true, approval: next.approval,
+    specialistApprovals: next.specialists!.map(item => item.approval) });
+  expect(f.review.mock.calls.map(([, , task]) => task.criteria)).toEqual([[draft!.criteria[1]], undefined]);
+  expect(JSON.stringify(f.run.mock.calls)).not.toContain(draft!.criteria[1]);
+});
+
+it('does not silently choose another specialist when several match or a saved reviewer becomes unavailable', async () => {
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  const f = fixture();
+  f.board.cards[1]!.title = 'Design der Anzeige';
+  const first = store.saveAgent({ ...f.agent, id: undefined, name: 'Layout one', role: 'design' });
+  const second = store.saveAgent({ ...f.agent, id: undefined, name: 'Layout two', role: 'design' });
+  await f.enable();
+  const ask = () => f.preview('Welche Bedienelemente fehlen beim Design der Anzeige?')
+    .then(value => value.specialists!.find(p => p.task.role === 'design')!);
+  const automatic = await ask();
+  expect(automatic.reviewer.managerProfile).toBe(true);
+  expect(automatic.automaticReason).toBeUndefined();
+  const { projectId, workspaceId, memberId } = f.scope;
+  const skills = new ReviewSkillsService(store, { workspace: async () => f.workspace, checkoutSession: async () => ({ memberId }) } as unknown as TeamRemoteClient, () => service.cancelProject(projectId), fetch, scope => service.settings(scope));
+  const options = await service.settings(f.scope);
+  const request = { action: 'reviewer' as const, managerId: options.agentId!, managerRevision: options.revision,
+    role: 'design' as const, projectId, team: { workspaceId, expectedMemberId: memberId } };
+  await skills.handle({ ...request, revision: 0, agentId: second.id });
+  expect((await ask()).reviewer.name).toBe('Layout two');
+  store.saveAgent({ ...second, enabled: false });
+  const unavailable = await ask();
+  expect(unavailable.reviewer.managerProfile).toBe(true);
+  expect(unavailable.automaticReason).toBeUndefined();
+  await skills.handle({ ...request, revision: 1, agentId: first.id });
+  expect((await ask()).reviewer.name).toBe('Layout one');
+  await skills.handle({ ...request, revision: 2, agentId: null });
+  expect((await ask()).reviewer.managerProfile).toBe(true);
+  expect(f.review).not.toHaveBeenCalled();
 });

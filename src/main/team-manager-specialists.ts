@@ -48,7 +48,7 @@ export function specialistStep(card: Card, group?: TeamManagerGroupStatus): Team
 /** Choose one current source per discipline. A named card outranks a blocker, then keep board order. */
 export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview,
   roster: TeamProjectMember[], cards: DeviceManagerCard[], question: string, manager: AgentPreset,
-  agents: AgentPreset[], truncated: boolean, topicId?: string): Profile[] {
+  agents: AgentPreset[], truncated: boolean, topicId?: string, preferences: import('../shared/review-skills').ReviewerPreference = {}): Profile[] {
   const available = agents.filter(isVisualReviewer);
   const groups = new Map(overview.groups.flatMap(group => group.cardIds.map(id => [id, group] as const)));
   const normalized = normalize(question);
@@ -77,8 +77,12 @@ export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: Tea
     const task: TeamSpecialistTask = { role, title: row.title, activity: row.activity, blocker,
       trigger: matches(row.title) ? 'title' : card.labels?.some(matches) ? 'label' : 'question',
       ...(focus ? { focus } : {}) };
-    const agent = available.find(candidate => candidate.id !== manager.id &&
-      candidate.role === (role === 'design' ? 'design' : 'review')) ?? manager;
+    const eligibleProfiles = available.filter(candidate => candidate.id !== manager.id &&
+      candidate.role === (role === 'design' ? 'design' : 'review'));
+    // Never charge another profile when a chosen specialist disappeared or several could respond.
+    const preferred = preferences[role];
+    const agent = (preferred === undefined ? eligibleProfiles.length === 1 ? eligibleProfiles[0] : undefined
+      : eligibleProfiles.find(candidate => candidate.id === preferred)) ?? manager;
     let automaticReason: TeamSpecialistReason | undefined;
     // Automatic routing never guesses a source, silently substitutes the manager or interprets a suggestion as consent.
     const review = requestReview.test(normalized);

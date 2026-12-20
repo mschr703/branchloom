@@ -19,6 +19,8 @@ export interface DeviceManagerInput {
 }
 
 export interface DeviceManagerResult {
+  /** One private, editable suggestion. The model never chooses a project, column or mutation. */
+  draft?: { kind: 'before' | 'supplement'; target: number; text: string };
   answer: string;
   references: number[];
   proposals: Array<{

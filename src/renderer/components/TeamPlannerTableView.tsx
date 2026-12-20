@@ -1,13 +1,15 @@
 import { boardLabels, boardCount } from '../board-language';
+import { Fragment } from 'react';
+import { useTeamTableEditing, type TableAccess } from './TeamTableEditing';
 import { BoardCardLabels } from './BoardCardLabels';
 import { TeamRunBlocker } from './TeamRunDependencies';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { CardPresenceLines } from './RemoteTeamCardActivity';
 import type { TeamPresenceMember } from '../../shared/team-presence';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
-import type { CardPriority } from '../../shared/types';
 import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
-import { languageLocale, type LanguagePreference } from '../language';
+import type { LanguagePreference } from '../language';
+import { plannedDayLabel } from '../planned-day';
 import { validCalendarDate } from '../../shared/card-schedule';
 import type { BoardTableSort } from '../board-view-preference';
 import { projectMemberColor, type TeamMemberColor } from '../../shared/team-member-color';
@@ -18,6 +20,8 @@ type TeamCard = CollaborativeTeamBoard['cards'][number];
 export type TeamPlannerGrouping = 'area' | 'stage';
 
 interface Props {
+  edit?: TableAccess;
+  registerLeaveGuard?: (guard: () => boolean, saving: boolean) => () => void;
   board: CollaborativeTeamBoard;
   allCards?: TeamCard[];
   members: TeamProjectMember[] | null;
@@ -37,7 +41,7 @@ interface Props {
 
 interface Group { key: string; label: string; cards: TeamCard[] }
 
-/** A remote table is a read-only projection of the board, never an independent plan. */
+/** The table follows the board's canonical order and never stores a separate plan. */
 export function groupTeamPlannerCards(board: CollaborativeTeamBoard, groupBy: TeamPlannerGrouping, sortBy: BoardTableSort = 'board'): Group[] {
   // The coordinator's card array is the canonical board order. Sorting a copy
   // keeps equal and missing dates stable without changing Kanban or agent order.
@@ -82,20 +86,16 @@ function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, langua
     color: projectMemberColor(member.id, members) };
 }
 
-function plannedDayLabel(value: string | null, language: LanguagePreference): string {
-  const t = boardLabels(language);
-  if (!value || !validCalendarDate(value)) return t('notPlanned');
-  return new Intl.DateTimeFormat(languageLocale(language), {
-    day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC',
-  }).format(new Date(`${value}T00:00:00Z`));
-}
-
 export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, members, presence, groupBy, sortBy = 'board', language, onOpenCard,
   canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
-  onOpenProposal, onReviewRequest }: Props) {
+  onOpenProposal, onReviewRequest, edit, registerLeaveGuard }: Props) {
   const t = boardLabels(language);
   const groups = groupTeamPlannerCards(board, groupBy, sortBy);
+  const edits = useTeamTableEditing(board.supportsTableEdits ? edit : undefined, allCards, language, registerLeaveGuard);
   return <section className="team-planner-table" aria-label={t('teamTasksTable')}>
+    {edits.feedback}
+    {edits.editor && !board.cards.some(card => card.id === edits.editing) &&
+      <div className="planner-table-edit-row team-table-filtered"><p>{t('outside')}</p>{edits.editor}</div>}
     {groups.length === 0 ? <p className="team-planner-table-empty">{t('emptyBoard')}</p> : null}
     {groups.map((group) => {
       const label = group.label || (groupBy === 'stage' ? (t('otherStage')) : (t('noArea')));
@@ -114,7 +114,7 @@ export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, 
               const owner = memberLabel(card, members, language);
               const people = presence?.get(card.id);
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
-              return <tr key={card.id} data-card-id={card.id}>
+              return <Fragment key={card.id}><tr data-card-id={card.id}>
                 <td className="team-planner-table-task">{checkbox?.(card)}<button type="button" aria-describedby={[
                   card.labels?.length ? 'team-labels-' + card.id : null,
                   card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
@@ -127,9 +127,14 @@ export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, 
                   <CardPresenceLines cardId={card.id} people={people} members={members} language={language} />
                 </button></td>
                 <td data-label={t('responsibility')}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
-                <td data-label={t('nextStep')} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>{card.nextStep?.trim() || (t('notSet'))}</td>
-                <td data-label={t('plannedDay')} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>{plannedDayLabel(card.plannedDueDate, language)}</td>
-                <td data-label={t('priority')}><span className={`team-planner-table-priority is-${card.priority}`}>{t(card.priority)}</span></td>
+                <td data-label={t('nextStep')} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>
+                  <div className="planner-table-next-cell"><span>{card.nextStep?.trim() || t('notSet')}</span>{edits.trigger(card, 'area')}</div>
+                </td>
+                <td data-label={t('plannedDay')} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>
+                  <div className="planner-table-date-cell"><span>{plannedDayLabel(card.plannedDueDate, language)}</span>{edits.trigger(card, 'date')}</div>
+                </td>
+                <td data-label={t('priority')}>{edits.priority(card) ??
+                  <span className={`team-planner-table-priority is-${card.priority}`}>{t(card.priority)}</span>}</td>
                 <td data-label={t('planning')} className="team-planner-table-action">
                   {canReview && reviewCoverage !== 'complete' ? <button type="button" onClick={() => onOpenCard(card.id)}>
                     {t('checkTask')}
@@ -139,7 +144,8 @@ export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, 
                     {t('propose')}
                   </button> : <span className="team-planner-table-muted">—</span>}
                 </td>
-              </tr>;
+              </tr>{edits.editing === card.id && edits.editor &&
+                <tr className="planner-table-edit-row"><td colSpan={6}>{edits.editor}</td></tr>}</Fragment>;
             })}
           </tbody></table>
         </div>

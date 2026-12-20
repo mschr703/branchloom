@@ -7,6 +7,7 @@ import { previewLabels } from './design-preview-language';
 import { guideLabels } from './design-guide-language';
 
 interface ConversationProps {
+  receipt?: ReactNode;
   active: boolean; guide: DesignGuide; remote: boolean; profile: ReactNode;
   paused?: boolean; busy: boolean; sending: boolean; ready: boolean;
   canClear: boolean; question: string; failure: string; notice: string;
@@ -15,7 +16,7 @@ interface ConversationProps {
   onReview: () => void; onReload: () => void; onRefresh?: () => void;
 }
 
-export function DesignConversation({ active, guide, remote, profile, paused, busy, sending, ready, canClear,
+export function DesignConversation({ receipt, active, guide, remote, profile, paused, busy, sending, ready, canClear,
   question, failure, notice, proposal, conflict, onChange, onAsk, onClear, onReview, onReload, onRefresh }: ConversationProps) {
   const language = useUiLanguage();
   const t = guideLabels(language), common = previewLabels(language);
@@ -55,7 +56,8 @@ export function DesignConversation({ active, guide, remote, profile, paused, bus
       </div>}
       {guide.history.map((item, index) => <div key={index} className="design-turn">
         {message('user', <p>{item.question}</p>)}
-        {message('agent', <p><ModelAnswerText text={item.reply} /></p>)}
+        {message('agent', <><p><ModelAnswerText text={item.reply} /></p>
+          {index === guide.history.length - 1 && receipt}</>)}
       </div>)}
       {pending && <div className="design-turn">
         {message('user', <p>{question.trim()}</p>)}

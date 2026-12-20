@@ -1,0 +1,15 @@
+.transfer-plan .transfer-choices { display: grid; min-width: 0; gap: 8px; padding: 12px 0; border-block: 1px solid var(--border); }
+.transfer-plan .transfer-choices details { margin: 0; min-width: 0; }
+.transfer-plan .transfer-choices summary { font-size: 14px; font-variant-numeric: tabular-nums; }
+.transfer-choices > p, .transfer-choices .account-line > p { margin: 0; max-width: 68ch; font-size: 13px; line-height: 1.5; }
+.transfer-choices details > label { display: grid; gap: 4px; padding-top: 12px; }
+.transfer-choice-list { max-height: min(32vh, 280px); overflow: auto; margin-top: 8px; scrollbar-width: thin; }
+.transfer-choice-list label { display: flex; align-items: baseline; gap: 8px; padding: 8px 4px; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.transfer-choice-list label:has(input:enabled):hover { background: var(--sidebar); cursor: pointer; }
+.transfer-choice-list label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.transfer-choice-list input[type=checkbox] { width: auto; flex: none; margin: 0; }
+.transfer-choice-list small { font-size: 13px; font-variant-numeric: tabular-nums; }
+.transfer-choices .account-line { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 610px) {
+  .transfer-choice-list label { min-height: 44px; }
+}

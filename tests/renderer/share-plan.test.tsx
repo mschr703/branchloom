@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { TransferPreview, TransferSource } from '../../src/shared/team-plan-transfer';
 import { SharePlan } from '../../src/renderer/components/SharePlan';
+import { transferChoiceText } from '../../src/renderer/components/transfer-choice-language';
 import { accountText } from '../../src/renderer/components/account-language';
 import { teamAccessText } from '../../src/renderer/components/team-access-language';
 import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
@@ -45,6 +46,70 @@ function setup(changes: Partial<TransferPreview> = {}) {
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
   return { api, host, render, busy, onOpen, onStopped, button, click, alert };
 }
+
+const choices: NonNullable<TransferPreview['choices']> = [
+  { id: 'idea', kind: 'idea', title: 'Reviewed idea', selected: false },
+  { id: 'draft', kind: 'node', title: 'Optional box', selected: false },
+  { id: 'edge', kind: 'edge', title: 'Visible edge', selected: false, requires: ['draft'], endpoints: ['Optional box','Accepted'] },
+  { id: 'private', kind: 'node', title: '', selected: false, withheld: true },
+  { id: 'placeholder', kind: 'node', title: '', selected: false, attachment: true },
+];
+
+async function expandChoices(host: HTMLElement) {
+  const panel = host.querySelector<HTMLDetailsElement>('.transfer-choices details')!;
+  await act(async () => { panel.open = true; panel.dispatchEvent(new Event('toggle')); });
+  return [...host.querySelectorAll<HTMLInputElement>('.transfer-choice-list input')];
+}
+
+it.each(LANGUAGE_OPTIONS)('requires a new review after selecting a private sketch in $value', async ({ value }) => {
+  const { host, api, render, click, button } = setup({ choices });
+  const t = transferChoiceText(value);
+  await render(source, value);
+  expect(host.textContent).toContain(t('title'));
+  expect(host.textContent).not.toContain('Optional box');
+  const fields = await expandChoices(host);
+  expect(fields).toHaveLength(5);
+  expect(fields.every(item => !item.checked)).toBe(true);
+  expect(fields[2]!.disabled).toBe(true);
+  expect(fields[3]!.disabled).toBe(true);
+  expect(host.textContent).toContain(t('placeholder'));
+  await click(fields[1]!);
+  expect(fields[2]!.disabled).toBe(false);
+  await click(fields[2]!);
+  expect(button().disabled).toBe(true);
+  expect(host.textContent).not.toContain('Find the open requests');
+  expect(api.previewTeamTransfer).toHaveBeenCalledTimes(1);
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  await click(fields[1]!);
+  expect(fields[2]!.checked).toBe(false);
+  expect(fields[2]!.disabled).toBe(true);
+  expect(button().disabled).toBe(false);
+  await click(fields[0]!);
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...preview, previewId: 'updated',
+    choices: choices.map(item => ({ ...item, selected: item.id === 'idea' })),
+    review: [{ title: 'Reviewed idea', detail: 'The exact selected text' }] });
+  await click([...host.querySelectorAll('button')].find(item => item.textContent === t('check'))!);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: ['idea'] });
+  expect(host.textContent).toContain('The exact selected text');
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  await click(button());
+  expect(api.confirmTeamTransfer).toHaveBeenCalledExactlyOnceWith({
+    ...source, previewId: 'updated', confirmed: true, retainLocalChanges: false,
+  });
+});
+
+it('does not let a pending request pick other entries or carry its choices to another team', async () => {
+  const { api, host, render } = setup({ choices: choices.map(item => ({ ...item, selected: item.id === 'idea' })), canCancel: true });
+  await render();
+  const inputs = await expandChoices(host);
+  expect(inputs[0]!.checked).toBe(true);
+  expect(inputs.every(field => field.disabled)).toBe(true);
+  const target = { ...source, workspaceId: 'next', expectedMemberId: 'other' };
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...preview, ...target, previewId: 'different', choices });
+  await render(target);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith(target);
+  expect((await expandChoices(host)).every(field => !field.checked)).toBe(true);
+});
 
 it.each(LANGUAGE_OPTIONS)('reviews the local plan, omissions and Git status before sharing in $value', async ({ value }) => {
   const { host, api, render, button, onOpen, busy } = setup();

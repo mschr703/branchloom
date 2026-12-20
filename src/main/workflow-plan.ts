@@ -75,7 +75,7 @@ function agentDigest(agent: AgentPreset) {
 }
 
 /** Reuse lookups only within one read or transaction. Neither the arguments nor paths enter a receipt. */
-function profileReader(store: StudioStore, projectId: string) {
+export function profileReader(store: StudioStore, projectId: string) {
   const project = store.project(projectId);
   const mode = projectCodexWorkflowAccess(store, projectId).mode;
   const browser = agentBrowserPolicy(store, projectId);

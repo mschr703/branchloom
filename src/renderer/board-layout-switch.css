@@ -78,3 +78,5 @@
   .board-table-create { flex-wrap: wrap; padding-right: 16px; }
   .board-table-create label { flex-basis: 100%; max-width: none; }
 }
+
+.board-layout-switch[aria-busy=true] button { cursor: progress; opacity: .65; }

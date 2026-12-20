@@ -33,6 +33,7 @@ import { TeamCardPlanLinks } from './TeamCardPlanLinks';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardTitleControl } from './TeamCardTitleControl';
 import { TeamCardPlanningControl } from './TeamCardPlanningControl';
+import { TeamCardArchive, TeamCardArchiveAction, TeamCardArchiveProposal } from './TeamCardArchive';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
@@ -80,6 +81,7 @@ function OfflineHelp({ workspaceId, memberId, hasBoard, language }: {
 }
 
 interface RemoteTeamBoardProps {
+  registerLeaveGuard?: (guard: () => boolean) => () => void;
   language?: LanguagePreference;
   expectedMemberId?: string;
   workspaceId: string; projectId: string; projectName: string;
@@ -128,7 +130,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
 }
 
 function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, onOpenWhiteboard, teamPresence,
-  focusCardId, focusToken, teamReviewFocus, initialCardId, restart }: RemoteTeamBoardProps & {
+  focusCardId, focusToken, teamReviewFocus, initialCardId, restart, registerLeaveGuard }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
   const t = boardLabels(language);
@@ -156,7 +158,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [teamEditing, setTeamEditing] = useState(false);
   const [titleEditing, setTitleEditing] = useState(false);
   const [planningEditing, setPlanningEditing] = useState(false);
-  const hasDraft = teamEditing || titleEditing || planningEditing;
+  const [archiveEditing, setArchiveEditing] = useState(false);
+  const hasDraft = teamEditing || titleEditing || planningEditing || archiveEditing;
   const [selectedId, setSelectedId] = useState<string | null>(initialCardId ?? null);
   const [proposalFocusCardId, setProposalFocusCardId] = useState<string | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ cardId: string; requestId: string; token?: number } | null>(null);
@@ -222,7 +225,17 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     if (pending.assignee) saveTeamBoardAssigneeFilter(storage, viewPreferenceId, pending.assignee);
     pendingViewChoices.current = {};
   }, [viewPreferenceId]);
+  const tableGuard = useRef<() => boolean>(() => true);
+  const [tableSaving, setTableSaving] = useState(false);
+  const guardTable = useCallback((guard: () => boolean, saving: boolean) => {
+    tableGuard.current = guard;
+    setTableSaving(saving);
+    return () => { tableGuard.current = () => true; setTableSaving(false); };
+  }, []);
+  useLayoutEffect(() => registerLeaveGuard?.(() =>
+    (!archiveEditing || window.confirm(t('discard'))) && tableGuard.current()), [archiveEditing, language, registerLeaveGuard]);
   const chooseBoardLayout = (next: BoardLayout) => {
+    if (boardLayout !== next && !tableGuard.current()) return;
     setBoardLayout(next);
     if (viewPreferenceId) saveBoardLayout(boardPreferenceStorage(), viewPreferenceId, next);
     else pendingViewChoices.current.layout = next;
@@ -344,6 +357,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   }, [workspaceId, projectId, ownMemberId]);
 
   const selected = board?.cards.find((card) => card.id === selectedId);
+  const archiveTarget = selected?.archiveStamp && board ? { ...selected, archiveStamp: selected.archiveStamp,
+    columnName: board.columns.find(column => column.id === selected.columnId)?.name ?? '—' } : null;
   const detail = useRef<HTMLDialogElement>(null);
   const detailOpen = Boolean(selected && rights && board);
   // A modal stays above the global search and makes background controls inert.
@@ -569,6 +584,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       || presence.get(card.id)?.some((person) => matches(person.displayName)))) ?? [];
   const [moving, setMoving] = useState(false);
   const canManage = editable && !!rights?.canManageTask && board?.queueState !== 'running';
+  const archiveScope = board?.supportsCardArchive && ownMemberId && rights?.canManageTask && rights.canAcceptPlan &&
+    canApplyPlanning && !rights.archived && !offline && typeof window.studio.changeTeamCardArchive === 'function' &&
+    typeof window.studio.teamCardArchive === 'function'
+    ? { workspaceId, projectId, expectedMemberId: ownMemberId } : null;
   const canArrange = canManage && !!board?.supportsBoardChanges && typeof window.studio.changeTeamBoard === 'function';
   const positions = useTeamBoardPositions({ workspaceId, projectId, memberId: ownMemberId, language, reload,
     enabled: canArrange });
@@ -614,6 +633,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         presence={presence} members={members} onOpenCard={switchDetail} />}
       {board && ownMemberId && !offline && !rights?.archived && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
           board={board} members={members} key={ownMemberId} onCard={selectCard} />}
+      {archiveScope && <TeamCardArchive key={'archive:' + archiveScope.expectedMemberId} scope={archiveScope} language={language}
+        disabled={!canManage || selection.selecting || positions.busy || moving} pending={board?.pendingArchiveRequests}
+        onSaved={() => { void reload().catch(() => undefined); }} />}
       <button className="text-button" type="button" onClick={() => onTeam()}>{t('rights')}</button>
       {board && rights && ownMemberId && (rights.canCreateCard || (!offline && rights.canProposePlan && onOpenWhiteboard)) ?
         <TeamCardCreateControl key={`${ownMemberId}:${rights.canCreateCard}`} workspaceId={workspaceId} projectId={projectId} board={board}
@@ -636,7 +658,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         ? t('requestedHint')
         : t('pausedHint')}</p> : null}
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label={t('filters')}>
-      <BoardLayoutSwitch language={language} value={boardLayout} onChange={chooseBoardLayout} />
+      <BoardLayoutSwitch language={language} value={boardLayout} onChange={chooseBoardLayout} saving={tableSaving} />
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder={t('peopleSearch')} aria-label={t('search')} title={t('peopleHint')} /></label>
       <label className="board-table-sort remote-team-assignee-filter">{t('responsibility')}<select value={effectiveAssigneeFilter} onChange={(event) => chooseAssigneeFilter(event.target.value as TeamBoardAssigneeFilter)} aria-label={t('byOwner')} title={t('personalView')}><option value="all">{t('allCards')}</option>{board && rights && ownMemberId ? <option value={`member:${ownMemberId}`}>{t('mine')}</option> : null}<option value="unassigned">{t('unassigned')}</option>{board && rights && ownMemberId ? members?.filter((member) => member.id !== ownMemberId).map((member) => <option key={member.id} value={`member:${member.id}`}>{member.displayName}</option>) : null}</select></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label={t('group')}><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>{t('area')}</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>{t('stage')}</button></div> : null}
@@ -654,6 +676,11 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     {board && !error && selectedId && !selected && <p className="inline-note" role="status">{t('loadingCard')}</p>}
     {!board && !error ? <p className="content-message" role="status">{t('loadingBoard')}</p> : null}
     {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView checkbox={selection.checkbox} board={{ ...board, cards: matching }} allCards={board.cards} members={members} presence={presence} groupBy={groupBy} sortBy={tableSort} language={language}
+      key={ownMemberId} registerLeaveGuard={guardTable}
+      edit={board.supportsTableEdits && ownMemberId && rights?.canManageTask && !rights.archived ? {
+        workspaceId, projectId, expectedMemberId: ownMemberId, canPlan: canApplyPlanning, reload,
+        locked: offline || selection.selecting || positions.busy || moving || board.queueState === 'running',
+      } : undefined}
       canPropose={Boolean(rights?.canProposePlan && !(rights.canAcceptPlan && canApplyPlanning) && !offline)}
       canReview={Boolean(rights?.canAcceptPlan && canApplyPlanning && !offline)}
       pendingRequests={rights?.canAcceptPlan && canApplyPlanning && !offline ? pendingPlanning : []}
@@ -730,6 +757,19 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         {onOpenChat && !rights.archived && <button className="text-button" type="button" disabled={offline} onClick={() => { if (!hasDraft || window.confirm(t('discard'))) onOpenChat(selected.id); }}>
           <MessageCircle size={15} aria-hidden="true" /> {t('discuss')}</button>}</div><button className="icon-button" type="button" onClick={closeDetails} aria-label={t('closeCard')}>×</button></header>
       <BoardCardLabels labels={selected.labels} expanded />
+      {archiveScope && archiveTarget && <TeamCardArchiveAction key={archiveScope.expectedMemberId + selected.id}
+        scope={archiveScope} language={language} card={archiveTarget}
+        disabled={!canManage || hasDraft || workerBusy || moving || positions.busy || selection.selecting ||
+          Boolean(selected.runningSince || selected.memberRun)} onSaved={() => {
+            if (focusedCard.current === selected.id) selectCard(null);
+            setFocusNotice(t('archivedOne'));
+            void reload().catch(() => undefined);
+          }} />}
+      {board.supportsCardArchive && archiveTarget && ownMemberId && rights.canProposePlan && !canApplyPlanning && !rights.archived &&
+        typeof window.studio.reviewTeamCardArchive === 'function' &&
+        <TeamCardArchiveProposal key={'archive-proposal:' + ownMemberId + selected.id}
+          scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} language={language} card={archiveTarget}
+          disabled={!editable} onEditing={setArchiveEditing} onDenied={() => { void reload().catch(() => undefined); }} />}
       {offline && <p className="inline-note" role="status">{t('draftsOffline')}</p>}
       {!offline && <OpenCardActivity language={language} key={selected.id} card={selected} observedAt={board.observedAt}
         people={presence.get(selected.id)} members={members} />}
@@ -746,7 +786,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       <TeamCardAssigneeControl key={`assignee:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId}
         card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
       <TeamCardPlanningControl onEditing={setPlanningEditing} key={`planning:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
-        card={selected} canApply={canApplyPlanning} offline={offline} onReload={reload} onSaved={() => setNotice(t('savedPlan'))} />
+        card={selected} expectedMemberId={ownMemberId ?? undefined} canApply={canApplyPlanning} offline={offline} onReload={reload} onSaved={() => setNotice(t('savedPlan'))} />
       <TeamCardPlanningRequests key={`planning-requests:${selected.id}`} workspaceId={workspaceId}
         projectId={projectId} card={selected} canPropose={rights.canProposePlan} canDecide={rights.canAcceptPlan && canApplyPlanning}
         offline={offline} onReload={reload} focusProposal={proposalFocusCardId === selected.id}
@@ -770,7 +810,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         visibleMemberRun.actorId === ownMemberId ? <TeamMemberResultPreview key={visibleMemberRun.id} workspaceId={workspaceId}
           projectId={projectId} cardId={selected.id} runId={visibleMemberRun.id} canShareResult={rights.canShareResult && !offline} /> : null}
       {pendingReport ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? t('localEnd') : t('localFailed')} {t('pendingReport', pendingReport.runId.slice(0, 8))}</p> : null}
-      {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
+      {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
         <TeamCardColumnControl canStartAgent={!!rights.canStartAgent}
           disabled={!canManage || !!selected.runningSince || !!selected.memberRun || workerBusy || moving || positions.busy}
           key={`column:${selected.id}:${selected.revision}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? t('columnStarted') : state ? t('columnCheck') : t('columnSaved'))} /></> : null}

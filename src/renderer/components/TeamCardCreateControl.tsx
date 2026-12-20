@@ -46,6 +46,7 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
   const [pending, setPending] = useState<PendingTeamCardCreate | null>(null);
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
+  const [orderRejected, setOrderRejected] = useState(false);
   const safeColumns = board.columns.filter((column) => !column.startsAgent);
   const selectedColumnId = safeColumns.some((column) => column.id === columnId) ? columnId : '';
   const ready = canCreate && !offline && !loading && !busy && !pending && !error && safeColumns.length > 0 && board.queueState !== 'running';
@@ -61,6 +62,7 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
     opener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : headerButton.current;
     // Pin even the default selection. A board refresh must never redirect an unfinished task.
     setColumnId(target ?? (columnId || safeColumns[0]!.id));
+    setOrderRejected(false);
     setFormError('');
     setOpen(true);
     if (open) focusTitle();
@@ -95,8 +97,10 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
     sending.current = true;
     setBusy(true); setError('');
     try {
-      const cardId = command.cardId ?? (await window.studio.createTeamCard({ workspaceId, projectId,
-        columnId: command.columnId, title: command.title, mutationId: command.mutationId })).cardId;
+      const fields = { workspaceId, projectId, columnId: command.columnId, title: command.title, mutationId: command.mutationId };
+      const cardId = command.cardId ?? (command.before
+        ? (await window.studio.insertTeamCardBefore({ ...fields, ...command.before, expectedMemberId: command.memberId, confirmed: true })).prerequisiteCardId
+        : (await window.studio.createTeamCard(fields)).cardId);
       const confirmed = { ...command, cardId };
       setPending(confirmed);
       await finish(confirmed, cardId);
@@ -104,6 +108,7 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
       try {
         const saved = await window.studio.pendingTeamCardCreate({ workspaceId, projectId });
         if (!saved) {
+          if (command.before) { setPending(null); setOrderRejected(true); setOpen(false); return; }
           setPending(null); setOpen(true); setTitle(command.title); setColumnId(command.columnId);
           setFormError(messageOf(reason)); return;
         }
@@ -127,10 +132,13 @@ function CardCreation({ workspaceId, projectId, board, canCreate, canPropose, on
   if (offline && !open && !pending) return null;
   if (!canCreate) return canPropose ? <p className="team-card-create-proposal">Neue Aufgabe vorschlagen: <button type="button" className="text-button" onClick={onOpenWhiteboard}>Im Whiteboard entwerfen</button></p> : null;
   return <div className="team-card-create-area">
+    {orderRejected && <p role="alert">Die Anlage mit Vorgänger wurde abgelehnt. Prüfe den aktuellen Ablauf vor einer neuen Freigabe.</p>}
     {loading ? <p className="team-card-create-hint" role="status">Offene Anlage wird geprüft…</p> :
       pending ? <div className="team-card-create-pending" role="status">
         <div><strong>{pending.cardId ? 'Aufgabe angelegt' : 'Anlage noch nicht bestätigt'}</strong>
           <p>{pending.title} · {board.columns.find((column) => column.id === pending.columnId)?.name ?? 'Spalte nicht mehr verfügbar'}</p>
+          {pending.before && <p>Als Voraussetzung für „{board.cards.find(item => item.id === pending.before?.childCardId)?.title
+            ?? '#' + pending.before.childCardId.slice(0, 8)}“ · Stand {pending.before.expectedChildRevision}</p>}
           <p>{pending.cardId ? 'Die Karte ist bestätigt. Prüfe, ob sie im gemeinsamen Board angezeigt wird.' :
             'Die Antwort kann verloren gegangen sein. Prüfe dieselbe Anlage mit ihrer gespeicherten Kennung.'}</p></div>
         <button type="button" className="secondary-button" disabled={busy || offline}

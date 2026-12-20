@@ -43,7 +43,8 @@ export function isVisualReviewer(agent: AgentPreset): boolean {
 }
 
 /** Both local reviewers use the same fixed capabilities. Never forward profile arguments. */
-export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, prompt: string, mode: 'image' | 'text'): CodexPipeProcess {
+export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, prompt: string, mode: 'image' | 'text',
+  effort?: import('../shared/types').WorkflowAgentSettings['effort']): CodexPipeProcess {
   const env = environment();
   const launcher = resolveAgentLauncher('codex', env);
   if (!isVisualReviewer(agent) || !launcher || launcher.prefixArgs.length > 1 ||
@@ -59,6 +60,10 @@ export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, promp
   if (mode === 'image') args.push('--image', 'capture.png');
   args.push('--output-schema', 'schema.json');
   if (agent.model) args.push('--model', agent.model);
+  if (effort) {
+    if (!['low', 'medium', 'high'].includes(effort)) throw new Error(failure);
+    args.push('-c', 'model_reasoning_effort="' + effort + '"');
+  }
   // Only the fixed image-review instruction belongs in argv. Owner-selected text goes through stdin.
   args.push(mode === 'image' ? prompt : '-');
   return new CodexPipeProcess(launcher.executable, args, { cwd, env, ...(mode === 'text' ? { stdin: prompt } : {}) });

@@ -9,6 +9,8 @@ import type {
 import type { DeviceManagerCard, DeviceManagerResult } from '../shared/device-manager-cli';
 import type { CodexTokenUsage } from '../shared/usage';
 import { memberRunFreshness } from '../shared/member-run-freshness';
+import { validCalendarDate } from '../shared/card-schedule';
+import { recentFailure } from '../shared/manager-recent-run';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../shared/team-manager-coordination';
@@ -22,6 +24,7 @@ import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-cli
 import { managerProposal } from './team-manager-proposal';
 import { isVisualReviewer } from './visual-review-cli';
 import { planTeamSpecialists, specialistStep } from './team-manager-specialists';
+import { reviewSkills } from './review-skills';
 import { checkedTeamSpecialistReply, runTeamSpecialist } from './team-manager-specialist-cli';
 import type { TeamSpecialistNote, TeamSpecialistReply } from '../shared/team-manager-specialists';
 
@@ -52,6 +55,20 @@ function scopeOf(input: DeviceManagerScope): DeviceManagerScope {
 }
 const matches = (a: DeviceManagerScope, b: DeviceManagerScope) =>
   a.workspaceId === b.workspaceId && a.projectId === b.projectId && a.memberId === b.memberId;
+
+/** Match what the reviewer actually saw, including titles made identical by masking.
+ * The expanded choices are not citations. Keep their order independent of the model's preference. */
+function targetChoices(preview: Pick<DeviceManagerPreview, 'cards' | 'truncated'>, sources: number[], targets: Target[]) {
+  if (!sources.length) return;
+  const normalize = (text: string) => text.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+  const names = new Set(sources.map(number => normalize(preview.cards[number - 1]!.title)));
+  const choices = preview.cards.filter(card => names.has(normalize(card.title)));
+  if (choices.length === 1 && !preview.truncated) return;
+  return choices.map(card => {
+    const { id, revision } = targets[card.number - 1]!;
+    return { cardId: id, revision };
+  });
+}
 
 function authorizedProject(scope: DeviceManagerScope, workspace: Awaited<ReturnType<Remote['workspace']>>, deputy = false) {
   const { member, projects } = workspace;
@@ -139,10 +156,12 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
       const column = columns.get(card.columnId);
       if (!column || !validManagerId(card.id) || !Number.isSafeInteger(card.revision) || card.revision < 0) fail(errors.input);
       const group = focused ? overview.groups.find(item => item.cardIds.includes(card.id)) : undefined;
-      const progress = activity(card, board.observedAt);
+      const selected = focused && cards.length === 0;
+      const progress = selected && recentFailure(board, card) ? 'Zuletzt Fehler gemeldet' : activity(card, board.observedAt);
       const extra = focused ? topicState[specialistStep(card, group)] : '';
+      const due = selected && card.plannedDueDate && validCalendarDate(card.plannedDueDate) ? 'Termin ' + card.plannedDueDate : '';
       const fact = { number: cards.length + 1, title: field(card.title, 160), column: field(column, 80),
-        activity: extra && !progress.startsWith(extra) ? progress + ' · ' + extra : progress,
+        activity: [progress, !progress.startsWith(extra) && extra, due].filter(Boolean).join(' · '),
         linked: Boolean(card.coordination) || linked.has(card.id.toLowerCase()) };
       size += Buffer.byteLength(JSON.stringify(fact)) + Number(cards.length > 0);
       // Reserve up to 6 KiB for two validated, 660-character opinions and fixed next steps.
@@ -188,10 +207,10 @@ export class DeviceManagerService {
   private local(scope: DeviceManagerScope, deputy?: TeamManagerDeputy): DeviceManagerSettings {
     const selected = this.store.db.prepare('SELECT agent_id agentId, revision FROM device_manager_profiles WHERE scope = ?')
       .get(this.key(scope, deputy)) as { agentId: string | null; revision: number } | undefined;
-    const profiles = this.store.agents().filter(isVisualReviewer).map(({ id, name, model }) => ({ id, name, model }));
+    const profiles = this.store.agents().filter(isVisualReviewer).map(({ id, name, model, role }) => ({ id, name, model, ...(role && { role }) }));
     if (deputy && (!selected || !deputy.assignment?.active || deputy.assignment.expiresAt <= Date.now())) fail(errors.denied);
     return { ...scope, agentId: selected?.agentId ?? null, revision: selected?.revision ?? 0, profiles,
-      ...(deputy?.assignment ? { deputy: deputy.assignment } : {}), ...this.budget(scope) };
+      ...(deputy?.assignment ? { deputy: deputy.assignment, assignmentRevision: deputy.revision } : {}), ...this.budget(scope) };
   }
 
   private async connection(scope: DeviceManagerScope) {
@@ -287,7 +306,8 @@ export class DeviceManagerService {
       const { deputy } = await this.authorized(scope);
       const saved = this.store.db.transaction(() => {
         const current = this.local(scope, deputy);
-        if (current.revision !== expectedRevision) fail(errors.changed);
+        if (current.revision !== expectedRevision || current.deputy?.id !== input.assignmentId ||
+          current.assignmentRevision !== input.assignmentRevision) fail(errors.changed);
         if (agentId && !current.profiles.some(p => p.id === agentId)) fail(errors.profile);
         this.store.db.prepare(`INSERT INTO device_manager_profiles(scope,agent_id,revision) VALUES (?, ?, ?)
           ON CONFLICT(scope) DO UPDATE SET agent_id=excluded.agent_id, revision=excluded.revision`)
@@ -309,10 +329,18 @@ export class DeviceManagerService {
     if (!agent) fail(errors.profile);
     const { cards, targets, truncated, bytes, mask } = projectCards(board, overview, question, names, !!focus);
     const bindings = board.cards.slice(0, cards.length).map(c => [c.columnId, c.coordination?.id, c.memberRun?.runId,
-      c.runningSince, c.completedAt, c.assigneeMemberId, c.runGate, c.labels, c.coordination?.openQuestions]);
-    const specialists = planTeamSpecialists(board, overview, roster, cards, question, agent, agents, truncated, focus?.cardId);
+      c.runningSince, c.completedAt, c.assigneeMemberId, c.runGate, c.labels, c.coordination?.openQuestions,
+      c.id === focus?.cardId ? recentFailure(board, c)?.runId : undefined]);
+    const skills = reviewSkills(this.store, { projectId: scope.projectId, assignmentId: deputy?.assignment?.id, assignmentRevision: deputy?.revision,
+      team: { workspaceId: scope.workspaceId, expectedMemberId: scope.memberId } });
+    const specialists = planTeamSpecialists(board, overview, roster, cards, question, agent, agents, truncated,
+      focus?.cardId, skills.reviewers);
+    for (const { plan } of specialists) {
+      const match = skills.active.find(item => item.role === plan.task.role);
+      if (match) plan.task.criteria = match.criteria;
+    }
     const group = focus && overview.groups.find(item => item.cardIds.includes(focus.cardId));
-    const digest = hash([membership, settings.revision, agent, question, cards, targets, truncated, bindings, specialists,
+    const digest = hash([membership, settings.revision, agent, question, cards, targets, truncated, bindings, specialists, skills.revision,
       focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, group.runs]]);
     return { agent, connection, digest, targets, mask, specialists, deputy, preview: { ...settings, cards, question, truncated, bytes,
       ...(focus ? { focus: { cardId: focus.cardId, revision: focus.revision } } : {}) } };
@@ -463,7 +491,15 @@ export class DeviceManagerService {
       catch { fail(errors.invalidAnswer); }
       if (after.mask(checked.answer) !== checked.answer || (input.focus && !checked.references.includes(1)) ||
         notes.some(note => !checked.references.includes(note.number))) fail(errors.invalidAnswer);
+      const draft = checked.draft;
+      if (draft && (after.mask(draft.text) !== draft.text || (input.focus && draft.target !== 1))) fail(errors.invalidAnswer);
+      const choices = input.focus ? undefined : targetChoices(after.preview, checked.references, after.targets);
+      const target = draft && !choices && after.targets[draft.target - 1];
       return { ...scope, answer: checked.answer, references: checked.references.map(n => after.targets[n - 1]!.id),
+        ...(choices && { targetChoices: choices }),
+        ...(draft && { draft: target
+          ? { kind: draft.kind, text: draft.text, cardId: target.id, revision: target.revision }
+          : { kind: draft.kind, text: draft.text } }),
         proposals: proposals(checked, after.targets), ...(specialists.length ? { specialists } : {}),
         ...(managerTokens ? { managerTokens } : {}), ...budget };
     } catch (reason) {

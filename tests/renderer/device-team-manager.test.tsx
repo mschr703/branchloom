@@ -5,6 +5,8 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerSettings, DeviceManagerScope, StartDeviceManager } from '../../src/shared/device-manager';
 import { DeviceTeamManager } from '../../src/renderer/components/DeviceTeamManager';
+import type { LanguagePreference } from '../../src/renderer/language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const scope = { projectId: 'game', workspaceId: 'team', memberId: 'owner' };
 const settings: DeviceManagerSettings = { ...scope, revision: 1, agentId: 'fixed', attempts: 0, limit: 5,
@@ -22,7 +24,7 @@ const answer: DeviceManagerAnswer = { ...scope, attempts: 1, limit: 5, answer: '
   proposals: [{ source: 'manager', cardIds: ['Shop', 'Inventar'], expectedCards: { Shop: 2, Inventar: 2 },
     agreement: 'Abgleich im Inventar.', reason: 'Gleiche Daten.' }] };
 
-async function setup(duplicate = false, initial = settings) {
+async function setup(duplicate = false, initial = settings, language: LanguagePreference = 'de') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const api = {
     deviceManagerSettings: vi.fn(async (_: DeviceManagerScope) => initial),
@@ -41,7 +43,9 @@ async function setup(duplicate = false, initial = settings) {
   document.body.append(host);
   const root = createRoot(host);
   const render = (snapshot = board, who = scope, topicCardId?: string) => act(async () => {
-    root.render(<DeviceTeamManager {...who} board={snapshot} onOpenCard={api.onOpenCard} topicCardId={topicCardId} onPrepareReply={api.onPrepareReply} />);
+    root.render(<UiLanguageContext.Provider value={language}>
+      <DeviceTeamManager {...who} board={snapshot} onOpenCard={api.onOpenCard} topicCardId={topicCardId} onPrepareReply={api.onPrepareReply} />
+    </UiLanguageContext.Provider>);
   });
   const button = (label: string) => {
     const control = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
@@ -68,6 +72,277 @@ const plan = {
   task: { role: 'design', title: 'Auswahl', activity: 'Lauf aktiv', blocker: 'prerequisite', trigger: 'label' },
 } as const;
 const reply = { ...plan, observation: 'Die Abnahme ist noch offen.', question: 'Ist die Ansicht mit Tastatur bedienbar?' };
+
+it('opens a scoped preview from an observed failure, rechecks muted topics, and sends nothing before approval', async () => {
+  const { api, click, host, render } = await setup();
+  const snapshot = structuredClone(board);
+  snapshot.observedAt = new Date().toISOString();
+  snapshot.recentMemberRuns = [{ runId: 'incident', cardId: 'Shop', actorId: 'agent', actorName: 'Kim',
+    state: 'failed', updatedAt: snapshot.observedAt }];
+  const mutes = vi.fn(async (): Promise<string[]> => []);
+  Object.assign(api, {
+    listTeamTopicMutes: mutes,
+    teamProjectMembers: vi.fn(async () => [{ id: 'owner', role: 'owner', canStartAgent: true, canManageTask: true, projectAccess: 'edit' }]),
+    teamManagerSettings: vi.fn(async () => ({ workspaceId: 'team', repliesSupported: false, initiative: 'attentive' })),
+  });
+  await render(snapshot);
+  expect(host.querySelector('.manager-moments')?.textContent).toContain('Fehler gemeldet');
+  expect(api.previewDeviceManager).not.toHaveBeenCalled();
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+  const text = 'Welcher Beleg fehlt vor einem neuen Versuch?';
+  api.previewDeviceManager.mockResolvedValueOnce({ ...projection, focus: { cardId: 'Shop', revision: 2 }, question: text });
+  await click('Frage prüfen');
+  expect(mutes).toHaveBeenLastCalledWith({ workspaceId: 'team', projectId: 'game', expectedMemberId: 'owner' });
+  expect(mutes).toHaveBeenCalledTimes(2);
+  expect(api.previewDeviceManager).toHaveBeenCalledWith({ ...scope, focus: { cardId: 'Shop', revision: 2 }, question: text });
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+  expect(host.querySelector('.device-manager-question')?.textContent).toBe(text);
+  await click('An Codex senden');
+  expect(api.startDeviceManager).toHaveBeenCalledWith(expect.objectContaining({ focus: { cardId: 'Shop', revision: 2 }, question: text }));
+});
+
+it('hides signals on a mute or lost permission between observation and click and isolates deep card topics', async () => {
+  const { api, host, render, click } = await setup();
+  const snapshot = structuredClone(board);
+  snapshot.observedAt = new Date().toISOString();
+  snapshot.recentMemberRuns = snapshot.cards.map(card => ({ runId: 'incident-' + card.id, cardId: card.id, actorId: 'agent',
+    actorName: 'Kim', state: 'failed', updatedAt: snapshot.observedAt }));
+  const mutes = vi.fn(async (): Promise<string[]> => []);
+  const roster = vi.fn(async () => [{ id: 'owner', role: 'owner', canStartAgent: true, canManageTask: true, projectAccess: 'edit' }]);
+  Object.assign(api, { listTeamTopicMutes: mutes, teamProjectMembers: roster,
+    teamManagerSettings: vi.fn(async () => ({ workspaceId: 'team', repliesSupported: false, initiative: 'attentive' })) });
+  await render(snapshot, scope, 'Inventar');
+  expect(host.querySelector('.manager-moments')?.textContent).toContain('Inventar');
+  expect(host.querySelector('.manager-moments')?.textContent).not.toContain('Shop');
+  mutes.mockResolvedValueOnce(['Inventar']);
+  await click('Frage prüfen');
+  expect(host.querySelector('.manager-moments')).toBeNull();
+  await render(snapshot, scope, 'Shop');
+  roster.mockResolvedValueOnce([]);
+  await click('Frage prüfen');
+  expect(host.querySelector('.manager-moments')).toBeNull();
+  expect(api.previewDeviceManager).not.toHaveBeenCalled();
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+});
+
+it('still opens a verified source without a model when the daily allowance is exhausted', async () => {
+  const { api, host, render } = await setup(false, { ...settings, attempts: settings.limit });
+  const snapshot = structuredClone(board);
+  snapshot.observedAt = new Date().toISOString();
+  snapshot.recentMemberRuns = [{ runId: 'incident', cardId: 'Shop', actorId: 'agent', actorName: 'Kim',
+    state: 'failed', updatedAt: snapshot.observedAt }];
+  Object.assign(api, { listTeamTopicMutes: vi.fn(async () => []),
+    teamProjectMembers: vi.fn(async () => [{ id: 'owner', role: 'owner', canStartAgent: true, canManageTask: true, projectAccess: 'edit' }]),
+    teamManagerSettings: vi.fn(async () => ({ workspaceId: 'team', repliesSupported: false, initiative: 'attentive' })) });
+  await render(snapshot);
+  expect(host.querySelector('.manager-moments')?.textContent).not.toContain('Frage prüfen');
+  await act(async () => host.querySelector<HTMLButtonElement>('.manager-moment-source')!.click());
+  expect(api.onOpenCard).toHaveBeenCalledWith('Shop');
+  expect(api.previewDeviceManager).not.toHaveBeenCalled();
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+});
+
+it('drops delayed hint reads after switching account and project', async () => {
+  const { api, host, render } = await setup();
+  const snapshot = structuredClone(board);
+  snapshot.observedAt = new Date().toISOString();
+  snapshot.recentMemberRuns = [{ runId: 'incident', cardId: 'Shop', actorId: 'agent', actorName: 'Kim',
+    state: 'failed', updatedAt: snapshot.observedAt }];
+  let release!: () => void;
+  const delayed = new Promise<string[]>(resolve => { release = () => resolve([]); });
+  const mutes = vi.fn(async () => delayed);
+  Object.assign(api, { listTeamTopicMutes: mutes,
+    teamProjectMembers: vi.fn(async () => [{ id: 'owner', role: 'owner', canStartAgent: true, canManageTask: true, projectAccess: 'edit' }]),
+    teamManagerSettings: vi.fn(async () => ({ workspaceId: 'team', repliesSupported: false, initiative: 'attentive' })) });
+  await render(snapshot);
+  expect(mutes).toHaveBeenCalledOnce();
+  const replacement = { ...scope, memberId: 'other', projectId: 'other-project' };
+  api.deviceManagerSettings.mockResolvedValueOnce({ ...settings, ...replacement });
+  await render({ ...snapshot, cards: [], recentMemberRuns: [] }, replacement);
+  await act(async () => release());
+  expect(host.querySelector('.manager-moments')).toBeNull();
+  expect(host.textContent).not.toContain('incident');
+  expect(api.previewDeviceManager).not.toHaveBeenCalled();
+});
+
+it('identifies active skill questions before selection without implicitly consenting to a specialist', async () => {
+  const { api, click, host } = await setup();
+  const criteria = ['Ist die Beschriftung auch bei schmaler Ansicht sichtbar?'];
+  api.previewDeviceManager.mockResolvedValueOnce({ ...projection,
+    specialists: [{ ...plan, task: { ...plan.task, criteria }, approval: 'review', automaticReason: 'named' }] });
+  await click('Vorschau ansehen');
+  expect(host.querySelector('.manager-skill-criteria')?.textContent).toContain(criteria[0]);
+  expect(host.textContent).toContain('Nur die ausgewählten Fachprofile');
+  expect(host.querySelectorAll('.manager-review-choices input:checked')).toHaveLength(0);
+  await click('An Codex senden');
+  expect(api.startDeviceManager.mock.calls[0]![0]).not.toHaveProperty('specialistApprovals');
+  expect(api.startDeviceManager.mock.calls[0]![0]).not.toHaveProperty('specialistDecision');
+});
+
+it('shows a private editable manager draft and submits only the reviewed new task and source revision', async () => {
+  const { api, click, host } = await setup();
+  const insert = vi.fn(async () => ({ prerequisiteCardId: 'created', childCardId: 'Shop', revision: 3, action: 'add', repeated: false }));
+  const acknowledge = vi.fn(async () => undefined);
+  Object.assign(api, { teamBoard: vi.fn(async () => board), insertTeamCardBefore: insert, acknowledgeTeamCardCreate: acknowledge });
+  api.startDeviceManager.mockResolvedValueOnce({ ...answer, draft: { kind: 'before', cardId: 'Shop', revision: 2, text: 'Preise abgleichen' } });
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  const title = host.querySelector<HTMLInputElement>('.manager-plan-action input')!;
+  expect(title.value).toBe('Preise abgleichen');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Einkaufspreise abgleichen');
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('Änderung prüfen');
+  expect(insert).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Das Gespräch bleibt privat');
+  await click('Aufgabe anlegen und verknüpfen');
+  expect(insert).toHaveBeenCalledWith({ workspaceId: 'team', projectId: 'game', expectedMemberId: 'owner',
+    childCardId: 'Shop', expectedChildRevision: 2, columnId: 'todo', title: 'Einkaufspreise abgleichen',
+    confirmed: true, mutationId: expect.any(String) });
+  expect(acknowledge).toHaveBeenCalledTimes(1);
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Aufgabe als Vorgänger angelegt');
+});
+
+it.each([
+  ['de', 'Vorschau ansehen', 'An Codex senden', 'Das Ziel ist nicht eindeutig', 'Änderung prüfen', 'Aufgabe anlegen und verknüpfen'],
+  ['en', 'View preview', 'Send to Codex', 'The target is unclear', 'Review change', 'Create and link task'],
+  ['fr', 'Afficher l’aperçu', 'Envoyer à Codex', 'La cible est ambiguë', 'Vérifier la modification', 'Créer et lier la tâche'],
+  ['zh-CN', '查看预览', '发送给 Codex', '目标不明确', '检查更改', '创建并关联任务'],
+  ['ru', 'Открыть предпросмотр', 'Отправить в Codex', 'Цель не определена', 'Проверить изменение', 'Создать и связать задачу'],
+] as const)('requires an explicit card in %s, preserving the draft and submitting only the selected version',
+  async (language, preview, send, clarification, review, confirm) => {
+    const { api, click, host, render, button } = await setup(false, settings, language);
+    const snapshot = structuredClone(board);
+    const targetChoices = snapshot.cards.map((card, index) => {
+      card.id = '123456-' + index;
+      card.title = 'HUD';
+      card.revision = 2 + index;
+      return { cardId: card.id, revision: card.revision };
+    });
+    await render(snapshot);
+    const insert = vi.fn(async () => ({ prerequisiteCardId: 'new', childCardId: '123456-1', revision: 4, action: 'add' }));
+    Object.assign(api, { teamBoard: vi.fn(async () => snapshot), insertTeamCardBefore: insert,
+      acknowledgeTeamCardCreate: vi.fn(async () => undefined) });
+    api.startDeviceManager.mockResolvedValueOnce({ ...answer, references: ['123456-0'], proposals: [], targetChoices,
+      draft: { kind: 'before', text: 'Restenergie' } });
+    await click(preview);
+    await click(send);
+    const target = host.querySelector<HTMLSelectElement>('.manager-plan-action select')!;
+    const text = host.querySelector<HTMLInputElement>('.manager-plan-action input')!;
+    expect(target.value).toBe('');
+    expect([...target.options].slice(1).map(item => item.text)).toEqual(['HUD · Offen · #123456-0', 'HUD · Offen · #123456-1']);
+    expect(text.value).toBe('Restenergie');
+    expect(host.querySelector('.manager-plan-action [role="status"]')?.textContent).toContain(clarification);
+    expect(button(review).disabled).toBe(true);
+    for (const id of ['123456-0', '123456-1']) {
+      await act(async () => {
+        target.value = id;
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(text.value).toBe('Restenergie');
+    }
+    await click(review);
+    expect(insert).not.toHaveBeenCalled();
+    expect(target.disabled).toBe(true);
+    await click(confirm);
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ childCardId: '123456-1', expectedChildRevision: 3,
+      title: 'Restenergie', confirmed: true }));
+    expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+  });
+
+it('does not silently select the sole remaining target when another revision is stale', async () => {
+  const { api, click, host, button } = await setup();
+  const submit = vi.fn();
+  Object.assign(api, { proposeTeamCardPlanning: submit });
+  api.startDeviceManager.mockResolvedValueOnce({ ...answer,
+    targetChoices: [{ cardId: 'Shop', revision: 1 }, { cardId: 'Inventar', revision: 2 }],
+    draft: { kind: 'supplement', text: 'Gamepad beachten' } });
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  const field = host.querySelector<HTMLSelectElement>('.manager-plan-action select')!;
+  expect([...field.options].map(item => item.value)).toEqual(['', 'Inventar']);
+  expect(field.value).toBe('');
+  expect(button('Änderung prüfen').disabled).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('preserves the next step when preparing an addition, never publishing the private question or claiming delivery', async () => {
+  const { api, click, host, render } = await setup();
+  const snapshot = structuredClone(board);
+  Object.assign(snapshot.cards[0]!, { runningSince: '2026-03-01T10:00:00Z', planningArea: 'UI', nextStep: 'Ansicht prüfen' });
+  await render(snapshot);
+  const submit = vi.fn(async (command: object) => ({ request: { ...command, id: 'suggestion', authorId: 'owner', status: 'pending' } }));
+  Object.assign(api, { teamBoard: vi.fn(async () => snapshot), proposeTeamCardPlanning: submit });
+  api.startDeviceManager.mockResolvedValueOnce({ ...answer, draft: { kind: 'supplement', cardId: 'Shop', revision: 2, text: 'Tastatur beachten' } });
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  await click('Änderung prüfen');
+  expect(host.textContent).toContain('Ansicht prüfen · Tastatur beachten');
+  expect(submit).not.toHaveBeenCalled();
+  await click('Vorschlag einreichen');
+  expect(submit).toHaveBeenCalledWith({ workspaceId: 'team', projectId: 'game', expectedMemberId: 'owner',
+    cardId: 'Shop', baseRevision: 2, planningArea: 'UI', nextStep: 'Ansicht prüfen · Tastatur beachten',
+    rationale: 'Ergänzung zum Auftrag', mutationId: expect.any(String) });
+  expect(host.textContent).toContain('Keine Zustellung an den Agenten');
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
+it('cancels the confirmed insertion when the target changed during the private draft', async () => {
+  const { api, click, host } = await setup();
+  const insert = vi.fn();
+  Object.assign(api, { teamBoard: vi.fn(async () => ({ ...board, cards: [{ ...board.cards[0], revision: 3 }] })),
+    insertTeamCardBefore: insert });
+  api.startDeviceManager.mockResolvedValueOnce({ ...answer, draft: { kind: 'before', cardId: 'Shop', revision: 2, text: 'Preis' } });
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  await click('Änderung prüfen');
+  await click('Aufgabe anlegen und verknüpfen');
+  expect(insert).not.toHaveBeenCalled();
+  expect(host.querySelector('.manager-plan-action [role="alert"]')?.textContent).toContain('Kartenstand');
+});
+
+it('does not apply a private plan after accepting the same appointment on this device again', async () => {
+  const deputy = { id: 'temporary', deputyId: scope.memberId, deputyName: 'Jo', ownerId: 'original',
+    ownerName: 'Sam', expiresAt: Date.now() + 60_000, active: true };
+  const { api, click } = await setup(false, { ...settings, deputy, assignmentRevision: 2 });
+  const insert = vi.fn();
+  Object.assign(api, { teamBoard: vi.fn(async () => board), insertTeamCardBefore: insert });
+  api.previewDeviceManager.mockResolvedValueOnce({ ...projection, deputy, assignmentRevision: 2 });
+  api.startDeviceManager.mockResolvedValueOnce({ ...answer,
+    draft: { kind: 'before', cardId: 'Shop', revision: 2, text: 'Preis' } });
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  await click('Änderung prüfen');
+  api.deviceManagerSettings.mockResolvedValueOnce({ ...settings, deputy, assignmentRevision: 4 });
+  await click('Aufgabe anlegen und verknüpfen');
+  expect(insert).not.toHaveBeenCalled();
+});
+
+it('opens the current joint review only for a referenced group and refreshes the group before showing evidence', async () => {
+  const { api, click, host, render } = await setup();
+  const snapshot = structuredClone(board);
+  snapshot.cards.forEach(card => { card.coordination = { id: 'group-' + card.id, openQuestions: 0 }; });
+  const descriptor = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype);
+  Object.assign(HTMLDialogElement.prototype, { showModal() {}, close() {} });
+  onTestFinished(() => {
+    for (const key of ['showModal', 'close']) if (descriptor[key]) Object.defineProperty(HTMLDialogElement.prototype, key, descriptor[key]!);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, key);
+  });
+  Object.assign(api, { teamJointOverview: vi.fn() });
+  await render(snapshot);
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  expect(host.querySelector('.manager-plan-action')?.textContent).not.toContain('Inventar');
+  api.teamManagerCoordination.mockClear();
+  await click('Gemeinsame Ergebnisse prüfen · Shop');
+  expect(api.teamManagerCoordination).toHaveBeenCalledWith({ workspaceId: 'team', projectId: 'game', expectedMemberId: 'owner' });
+  expect(document.querySelector('dialog')).not.toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Ergebnisse schließen"]')!.click());
+  expect(document.querySelector('dialog')).toBeNull();
+});
 
 it('shows per-call input, output and cached subsets, with a consultation total separate from the quota', async () => {
   const { host, api, click } = await setup();

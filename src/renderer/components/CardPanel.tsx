@@ -37,6 +37,7 @@ import { OutputErrorPanel } from './OutputErrorPanel';
 import { ConflictRadarNotice } from './ConflictRadarNotice';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
+import { AgentPreviewPanel, usePreviewChoice } from './AgentPreviewPanel';
 import { CardTeamDraftSection, type TeamReviewFocus } from './CardTeamDraftSection';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
 import { TeamCardTitleControl } from './TeamCardTitleControl';
@@ -266,6 +267,8 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   // Never reuse an earlier choice after a recipient, task, or launch setting changes.
   const memoryKey = JSON.stringify([request, card.updatedAt, unsavedCard, chosenAgent?.kind, chosenAgent?.model,
     codexStartMode, useWorktree, hasRunningSession, memoryRevision]);
+  const previewChoice = usePreviewChoice(card.id, chosenAgentId, JSON.stringify([memoryKey, chosenAgent]),
+    Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, starting);
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
   const chooseMemory = useCallback((selection: CardMemorySelection | null) => {
     setMemoryChoice(selection ? { key: memoryKey, selection } : null);
@@ -279,13 +282,14 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }, [memoryChoice, memory]);
   useEffect(() => { setMemoryNotice(''); }, [card.id]);
   async function startAgent() {
-    if (starting) return;
+    if (starting || previewChoice.blocked) return;
     setStarting(true);
     setMemoryNotice('');
     setMemoryChoice(null);
     try {
       const session = await mutate(() => window.studio.startSession({
         cardId: card.id, agentId: chosenAgentId, prompt: request.prompt, useWorktree,
+        ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
         ...(chosenAgent?.kind === 'codex' ? { mode: codexStartMode } : {}),
         ...(memory ? { memory } : {}),
       }).catch((error: unknown) => {
@@ -296,10 +300,13 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       if (lastCard.current.id !== card.id) return;
       if (session === 'stale') {
         setMemoryNotice('memoryStale');
+      } else if (session && previewChoice.approval) {
+        setSessionChoice(session.id);
+        previewChoice.setOpened(session.id);
       } else if (!session && memory) {
         setMemoryNotice('memoryUnknown');
       }
-    } finally { setMemoryRevision((n) => n + 1); setStarting(false); }
+    } finally { previewChoice.reset(); setMemoryRevision((n) => n + 1); setStarting(false); }
   }
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const parallelWarning = parallelStartWarning(runGate, useWorktree);
@@ -553,13 +560,14 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
         {chosenAgent?.kind === 'codex' ? <><label className="field-label">{t.codexMode}<select aria-label={t.codexMode} value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">{t.oneShot}</option><option value="interactive">{t.interactive}</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? t.oneShotHint : t.interactiveHint}</p></> : null}
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> {t.useWorktree}</span></label>
+        {previewChoice.option}
         <ParallelRunPanel key={card.id} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}
         {memoryAvailable && !starting && (unsavedCard
           ? <p className="field-help">{t.saveForMemory}</p>
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
-        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || hasRunningSession || startBlocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? t.stopRecording : t.voice}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? t.transcribing : recording ? t.stopRecording : t.speak}</button></div>
+        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || hasRunningSession || startBlocked || previewChoice.blocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? t.stopRecording : t.voice}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? t.transcribing : recording ? t.stopRecording : t.speak}</button></div>
         <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />
         {voiceError ? <p className="inline-error" role="alert">{diagnostic(voiceError)}</p> : null}
         {enabledAgents.length === 0 ? <p className="inline-note">{t.noProfiles}</p> : null}
@@ -597,6 +605,9 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         </> : <div className="terminal-empty">{t.noRuns}</div>}
         <div className="drawer-divider" />
         <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onOpenBrowser={() => { if (closePanel()) onOpenBrowser?.(); }} />
+        {session && workspaceId === null && !card.archivedAt && session.worktreePath &&
+          <AgentPreviewPanel key={session.id} cardId={card.id} cardTitle={card.title} sessionId={session.id}
+            language={language} initiallyOpen={previewChoice.opened === session.id} />}
         <DevAccountPanel key={`dev-account-${card.id}`} cardId={card.id} projectId={card.projectId} />
         <div className="drawer-divider" />
         <CardQaPanel key={`qa-${card.id}`} card={card} onOpenDesignOverview={onOpenDesignOverview}

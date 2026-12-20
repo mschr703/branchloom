@@ -1,6 +1,8 @@
+import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
 import type { ProjectRunPause, ProjectRunPauseActivity } from '../shared/types';
 import type { StudioStore } from './store';
+import { revokeWorkflowRounds } from './workflow-round-ledger';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
 
 export const PROJECT_PAUSE_MESSAGE = 'Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.';
@@ -28,8 +30,8 @@ export function assertProjectCanStart(store: StudioStore, projectId: string): vo
 
 function runningActivity(store: StudioStore, projectId: string): ProjectRunPauseActivity[] {
   const agents = store.db.prepare(`SELECT session.id, card.id AS card_id, card.title, session.started_at
-    FROM sessions session JOIN cards card ON card.id = session.card_id
-    WHERE session.project_id = ? AND session.state = 'running'`).all(projectId) as Array<{
+    FROM ${occupiedSessions} session JOIN cards card ON card.id = session.card_id
+    WHERE session.project_id = @projectId`).all({ projectId, ...pendingExits(store.db) }) as Array<{
     id: string; card_id: string; title: string; started_at: string;
   }>;
   const tests = store.db.prepare(`SELECT test.id, test.card_id, card.title, test.started_at
@@ -75,6 +77,7 @@ export function setProjectRunPause(store: StudioStore, input: { projectId: strin
       store.db.prepare('INSERT OR IGNORE INTO project_run_pauses (project_id, requested_at) VALUES (?, ?)')
         .run(input.projectId, new Date().toISOString());
       store.db.prepare('DELETE FROM queue_launch_retries WHERE project_id = ?').run(input.projectId);
+      revokeWorkflowRounds(store.db, input.projectId);
       // A reservation without a claim has not launched a member process.
       // Expire it atomically so a late claim cannot start work after the pause.
       const expiredAt = new Date().toISOString();

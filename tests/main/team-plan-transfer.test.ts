@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { globalInboxItems } from '../../src/main/global-inbox';
 import { StudioStore } from '../../src/main/store';
+import { saveIdea } from '../../src/main/ideas';
+import { createWhiteboardNode, createWhiteboardSection, createWhiteboardEdge } from '../../src/main/whiteboard';
+import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
 import { TeamPlanTransfer } from '../../src/main/team-plan-transfer';
 import { transferGitStatus } from '../../src/main/team-agent-checkout';
 import { CloudAccountClient } from '../../src/main/cloud-account-client';
@@ -57,6 +60,118 @@ function fixture() {
   return { manager, scope, create, primary, store, folder, directory, replies, git, cloud, checkout, remoteId,
     loseReply: () => { drop = true; }, restart: () => { store.close(); store = new StudioStore(file); return transfer(); } };
 }
+
+it('keeps new ideas, work-in-progress boxes, lines and unattached areas private by default', async () => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const idea = saveIdea(f.store, { projectId, title: 'Private idea', body: 'Private content', category: 'idea', turns: [] });
+  const box = createWhiteboardNode(f.store, { projectId, title: 'Private box', x: 40, y: 30, planState: 'draft',
+    reference: { kind: 'idea', ideaId: idea.id } });
+  const fixed = createWhiteboardNode(f.store, { projectId, title: 'Accepted', x: 80, y: 30 });
+  createWhiteboardEdge(f.store, { projectId, sourceId: fixed.id, targetId: box.id, planState: 'draft', label: 'Private edge' });
+  createWhiteboardSection(f.store, { projectId, title: 'Private area', x: 20, y: 40 });
+  createWhiteboardFreeLine(f.store, { projectId, x1: 0, y1: 0, x2: 60, y2: 0, label: 'Private line' });
+  const preview = await f.manager.preview(f.scope);
+  expect(preview).toMatchObject({ ideas: 0, nodes: 1, edges: 0, lines: 0, sections: 0 });
+  expect(preview.choices?.map(choice => choice.kind)).toEqual(['idea','section','node','edge','line']);
+  expect(preview.choices?.every(choice => !choice.selected)).toBe(true);
+  expect(JSON.stringify(preview.review)).not.toContain('Private');
+  await f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true });
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(sent.plan.nodes.map(node => node.id)).toEqual([fixed.id]);
+  expect(JSON.stringify(sent)).not.toMatch(/Private|includeIds|choices/);
+  expect(f.store.db.prepare('SELECT body FROM ideas WHERE id=?').pluck().get(idea.id)).toBe('Private content');
+  expect(f.manager.backups()).toHaveLength(1);
+});
+
+it('reviews only explicit choices, drops unselected idea references and never transmits captions or private discussions', async () => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const source = saveIdea(f.store, { projectId, title: 'Unselected source', body: 'Personal notes', category: 'idea', turns: [] });
+  const idea = saveIdea(f.store, { projectId, title: 'Reviewed', body: 'Selected content', category: 'idea', turns: [] });
+  f.store.db.prepare('UPDATE ideas SET turns_json=? WHERE id=?').run('[{"role":"user","text":"Local conversation"}]',idea.id);
+  const a = createWhiteboardNode(f.store, { projectId, title: 'Sketch A', x: 10, y: 10, planState: 'draft',
+    reference: { kind: 'idea', ideaId: source.id } });
+  const b = createWhiteboardNode(f.store, { projectId, title: 'local-host.example', description: 'Private caption',
+    materialUrl: 'https://local-host.example/internal-doc', x: 230, y: 10, planState: 'draft' });
+  const edge = createWhiteboardEdge(f.store, { projectId, sourceId: a.id, targetId: b.id, label: 'Depends on', planState: 'draft' });
+  for (const includeIds of [[a.id,edge.id],[a.id,a.id],[randomUUID()],[f.primary.id]]) {
+    await expect(f.manager.preview({ ...f.scope, includeIds })).rejects.toThrow('PLAN_INVALID');
+  }
+  const includeIds = [a.id,b.id,edge.id,idea.id];
+  const preview = await f.manager.preview({ ...f.scope, includeIds });
+  expect(preview).toMatchObject({ ideas: 1, nodes: 2, edges: 1 });
+  expect(JSON.stringify(preview)).not.toMatch(/local-host|Private caption|Local conversation|Personal notes/);
+  expect(preview.choices?.find(c => c.id === edge.id)?.requires).toEqual([a.id,b.id]);
+  const confirm = { ...f.scope, previewId: preview.previewId, confirmed: true as const };
+  await expect(f.manager.confirm({ ...confirm, includeIds: [source.id] })).rejects.toThrow('PLAN_CHANGED');
+  await f.manager.confirm(confirm);
+  const [scope, payload] = f.cloud.importPlan.mock.calls[0]!;
+  expect(scope).toEqual(f.scope);
+  const sent = (payload as ImportTeamPlan).plan;
+  expect(sent.ideas.map(i => i.id)).toEqual([idea.id]);
+  expect(sent.nodes.find(n => n.id === a.id)?.ideaId).toBeNull();
+  expect(sent.nodes.find(n => n.id === b.id)).toMatchObject({ title: '[Local attachment]', description: '', contentKind: 'plain' });
+  expect(sent.edges[0]).toMatchObject({ id: edge.id, sourceId: a.id, targetId: b.id, planState: 'draft' });
+  expect(JSON.stringify(payload)).not.toMatch(/includeIds|Unselected|Personal notes|conversation|local-host|Private caption|internal-doc/);
+});
+
+it('does not disclose a sensitive private sketch, and refuses stale or unsafe selections', async () => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const secret = 'password=synthetic-fixture';
+  const risky = createWhiteboardNode(f.store, { projectId, title: 'Private title', description: secret, x: 15, y: 20, planState: 'draft' });
+  const chosen = createWhiteboardNode(f.store, { projectId, title: 'Safe', x: 80, y: 20, planState: 'draft' });
+  const initial = await f.manager.preview(f.scope);
+  expect(initial.blocked).toBe(false);
+  expect(initial.choices?.find(c => c.id === risky.id)).toMatchObject({ title: '', withheld: true });
+  const blocked = await f.manager.preview({ ...f.scope, includeIds: [risky.id] });
+  expect(blocked.blocked).toBe(true);
+  expect(JSON.stringify([blocked,initial])).not.toMatch(/synthetic-fixture|Private title/);
+  await expect(f.manager.confirm({ ...f.scope, previewId: blocked.previewId, confirmed: true })).rejects.toThrow();
+  const safe = await f.manager.preview({ ...f.scope, includeIds: [chosen.id] });
+  f.store.db.prepare("UPDATE whiteboard_nodes SET description='Changed' WHERE id=?").run(chosen.id);
+  await expect(f.manager.confirm({ ...f.scope, previewId: safe.previewId, confirmed: true })).rejects.toThrow('PLAN_CHANGED');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+});
+
+it.each(['lost-receipt','retry','deleted','legacy'])('binds a pending selection to its original request across restart (%s)', async mode => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const selected = saveIdea(f.store, { projectId, title: 'Shared', body: 'Reviewed body', category: 'idea', turns: [] });
+  const local = saveIdea(f.store, { projectId, title: 'Stay private', body: 'Only here', category: 'idea', turns: [] });
+  const preview = await f.manager.preview({ ...f.scope, includeIds: [selected.id] });
+  if (mode === 'lost-receipt') f.loseReply();
+  else f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  const ids = f.store.db.prepare('SELECT selection_json FROM project_team_transfer_choices').pluck().get();
+  expect(ids).toBe(JSON.stringify([selected.id]));
+  if (mode === 'deleted') f.store.db.prepare('DELETE FROM ideas WHERE id=?').run(selected.id);
+  if (mode === 'legacy') f.store.db.exec('DROP TABLE project_team_transfer_choices');
+  const manager = f.restart();
+  await expect(manager.preview({ ...f.scope, includeIds: [local.id] })).rejects.toThrow('PLAN_CHANGED');
+  const resumed = await manager.preview(f.scope);
+  const confirm = { ...f.scope, previewId: resumed.previewId, confirmed: true as const };
+  if (mode === 'deleted' || mode === 'legacy') {
+    expect(resumed.pendingChanges).toBe(true);
+    await expect(manager.confirm(confirm)).rejects.toThrow('PLAN_CHANGED');
+    await manager.cancel(confirm);
+    expect(f.cloud.cancelImport).toHaveBeenLastCalledWith(f.scope, { requestId: sent.requestId, digest: sent.digest });
+    expect(manager.pending()).toHaveLength(0);
+  } else {
+    expect(resumed.localChanged).toBe(false);
+    expect(resumed.previouslyImported).toBe(mode === 'lost-receipt');
+    await manager.confirm(confirm);
+    expect(manager.backups()).toHaveLength(1);
+  }
+  const bodies = f.cloud.importPlan.mock.calls.map(([, body]) => body).filter(body => 'plan' in body);
+  expect(bodies).toHaveLength(mode === 'retry' ? 2 : 1);
+  for (const body of bodies) {
+    expect(body).toEqual(sent);
+    expect(JSON.stringify(body)).not.toContain('Stay private');
+  }
+});
 
 it('previews locally and preserves cards, local files and a private backup after a verified receipt', async () => {
   const f = fixture();

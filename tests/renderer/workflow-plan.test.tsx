@@ -51,6 +51,71 @@ function setup() {
   return { host, api, render, click, change, snapshot, leave: () => leave?.() };
 }
 
+
+function goalSuggestion() {
+  const step = { columnId: 'step1', role: null, requireApproval: false, instruction: 'Review the result' };
+  const task = { id: 'api', title: 'API', description: 'Serve the list', after: [], steps: [step] };
+  return { status: 'ready', plan: { name: 'Search', tasks: [
+    task, { ...task, id: 'page', title: 'Page' }, { ...task, id: 'check', title: 'Inspect', after: ['api', 'page'] },
+  ] } };
+}
+
+it('keeps the sentence proposal private and editable until an explicit template save', async () => {
+  const f = setup();
+  const suggest = vi.fn().mockResolvedValue({ ...goalSuggestion(), unassigned: ['api', 'page'].map(taskId =>
+    ({ role: 'coding', step: 0, taskId })), usage: { name: 'Planning only', role: 'planning',
+      tokens: { inputTokens: 840, cachedInputTokens: 120, outputTokens: 92 } } });
+  Object.assign(f.api, { suggestWorkflowPlan: suggest });
+  await f.render();
+  await f.click('Create template');
+  await f.click('Plan from a sentence');
+  await f.change('.wf-plan-editor textarea', 'Find products by name');
+  expect(suggest).not.toHaveBeenCalled();
+  await f.click('Suggest a plan');
+  expect(suggest).toHaveBeenCalledWith({ projectId, requestId: expect.any(String), language: 'en', request: 'Find products by name' });
+  expect(f.host.querySelector('.advisory-receipt')?.textContent).toContain('932');
+  expect(f.host.querySelector('.advisory-receipt')?.textContent).toContain('Planning only');
+  await f.change('.wf-plan-assignment select', 'builder');
+  await f.click('Inspect');
+  expect(f.host.querySelector('.wf-plan-inspector')?.textContent).toContain('API · Page');
+  expect(f.host.querySelector('.wf-plan-inspector')?.textContent).toContain('Review the result');
+  await f.click('Use in draft');
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.host.textContent).not.toContain('Plan from a sentence');
+  expect(f.host.querySelectorAll('.wf-plan-node')).toHaveLength(3);
+  expect(f.host.querySelector<HTMLSelectElement>('.wf-plan-step label:nth-of-type(2) select')?.value).toBe('builder');
+  await f.change('.wf-plan-inspector input', 'API for product search');
+  await f.click('Save template');
+  expect(f.api.saveWorkflowPlan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    previous: null, plan: expect.objectContaining({ tasks: expect.arrayContaining([expect.objectContaining({ title: 'API for product search' })]) }),
+  }));
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('cancels the isolated review, ignores late proposals and retains manual planning without a CLI', async () => {
+  const f = setup();
+  let resolve!: (value: unknown) => void;
+  const suggest = vi.fn().mockImplementationOnce(() => new Promise(done => { resolve = done; })).mockResolvedValue({ status: 'profile' });
+  const cancel = vi.fn().mockResolvedValue(undefined);
+  Object.assign(f.api, { suggestWorkflowPlan: suggest, cancelWorkflowPlanSuggestion: cancel });
+  await f.render();
+  await f.click('Create template');
+  await f.click('Plan from a sentence');
+  await f.change('.wf-plan-editor textarea', 'Add search');
+  await f.click('Suggest a plan');
+  await f.click('Cancel');
+  expect(cancel).toHaveBeenCalledWith(suggest.mock.calls[0]![0].requestId);
+  await act(async () => resolve(goalSuggestion()));
+  expect(f.host.querySelector<HTMLTextAreaElement>('.wf-plan-editor textarea')?.value).toBe('Add search');
+  await f.click('Suggest a plan');
+  expect(f.host.querySelector('[role=alert]')?.textContent).toContain('Codex');
+  await f.click('Cancel');
+  await f.change('.wf-plan-inspector input', 'Manual task');
+  expect(f.host.textContent).not.toContain('Plan from a sentence');
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+});
+
 it('edits routes, branches and joins, protects dirty work and keeps preview separate from launch', async () => {
   const f = setup();
   await f.render();
@@ -120,10 +185,13 @@ it('requires a separate start, blocks a waiting branch and passes the reviewed w
     expected: { state: 'draft', currentStep: 0, updatedAt: time, pauseReason: undefined } });
 });
 
-it.each([['de', 'Vorlage speichern'], ['en', 'Save template'], ['fr', 'Enregistrer le modèle'],
-  ['zh-CN', '保存模板'], ['ru', 'Сохранить шаблон']] as const)('shows localized controls and portable roles in %s', (language, save) => {
-  const markup = renderToStaticMarkup(<WorkflowPlanEditor columns={columns} language={language} onSave={vi.fn()} onCancel={vi.fn()} />);
+it.each([['de', 'Vorlage speichern', 'Aus einem Satz planen'], ['en', 'Save template', 'Plan from a sentence'],
+  ['fr', 'Enregistrer le modèle', 'Partir d’une phrase'], ['zh-CN', '保存模板', '用一句话规划'],
+  ['ru', 'Сохранить шаблон', 'План по описанию']] as const)('shows localized controls and portable roles in %s', (language, save, suggest) => {
+  const markup = renderToStaticMarkup(<WorkflowPlanEditor suggestionScope={{ projectId }} columns={columns}
+    language={language} onSave={vi.fn()} onCancel={vi.fn()} />);
   expect(markup).toContain(save);
+  expect(markup).toContain(suggest);
   expect(markup).toContain('value="coding"');
   expect(markup).not.toContain('value="builder"');
 });

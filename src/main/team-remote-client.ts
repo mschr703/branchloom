@@ -63,7 +63,13 @@ import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from '.
 import { checkedTeamWhiteboardProjection, projectTeamNode } from './team-whiteboard-projection';
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-card-create-outbox';
+import { checkedTeamCardBefore, newPrerequisite, type TeamCardBefore } from '../shared/team-run-order';
+import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { checkedBoardChange, checkedBoardReceipt, type TeamBoardChange, type TeamBoardReceipt } from '../shared/team-board-change';
+import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
+  checkedArchiveChange, checkedArchivePage, checkedArchiveQuery,
+  checkedArchiveReceipt, checkedArchiveReview, type ArchiveQuery, type TeamArchiveChange, type TeamArchivePage,
+  type TeamArchiveReceipt, type TeamArchiveReview } from '../shared/team-card-archive';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
@@ -178,8 +184,12 @@ export class TeamRemoteAccessDeniedError extends Error {
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   supportsBoardChanges?: boolean;
+  supportsTableEdits?: boolean;
+  supportsCardArchive?: boolean;
+  pendingArchiveRequests?: boolean;
   supportsWorkflowPlans?: boolean;
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
+    archiveStamp?: string;
     labels?: string[];
     coordination?: TeamCoordinationLink; runGate?: TeamRunGate;
     plannedDueDate: string | null; completedAt: string | null;
@@ -576,6 +586,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     return { id: column.id, name: column.name, startsAgent: column.startsAgent === true };
   });
   const columnIds = new Set(columns.map((column) => column.id));
+  const archive = item.supportsCardArchive === true && item.cardArchiveVersion === ARCHIVE_VERSION;
   const cards = item.cards.map((raw) => {
     const card = record(raw);
     // Older coordinators omit these optional planning fields. Missing means
@@ -590,6 +601,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
         new Date(card.completedAt).toISOString() !== card.completedAt)) ||
       (card.runningSince !== null && (typeof card.runningSince !== 'string' || Number.isNaN(Date.parse(card.runningSince)))) ||
       typeof card.revision !== 'number' || !Number.isSafeInteger(card.revision) || card.revision < 0 ||
+      (archive && !validArchiveStamp(card.archiveStamp)) ||
       (card.assigneeMemberId !== null &&
         (typeof card.assigneeMemberId !== 'string' || !UUID.test(card.assigneeMemberId)))) {
       throw new Error('Coordinator returned an invalid team board.');
@@ -614,6 +626,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     }
     const labels = checkedTeamLabels(card.labels);
     return { id: card.id, columnId: card.columnId, title: card.title,
+      ...(archive && validArchiveStamp(card.archiveStamp) ? { archiveStamp: card.archiveStamp } : {}),
       ...(labels ? { labels } : {}),
       ...(card.runGate !== undefined ? { runGate: checkedTeamRunGate(card.runGate, card.id) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
@@ -649,6 +662,9 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     ...(item.supportsWorkflowPlans === true ? { supportsWorkflowPlans: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
+    ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
+    ...(archive ? { supportsCardArchive: true } : {}),
+    ...(archive && item.pendingArchiveRequests === true ? { pendingArchiveRequests: true } : {}),
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
     truncated: item.truncated, recentMemberRuns };
@@ -1536,6 +1552,33 @@ export class TeamRemoteClient {
     return { cardId: value.cardId, repeated: value.repeated };
   }
 
+  async insertCardBefore(input: TeamCardBefore): Promise<TeamRunOrderResult> {
+    const command = checkedTeamCardBefore(input);
+    if (suspiciousTeamPlanText(command.title)) throw Error(TEAM_ORDER_INVALID);
+    const { workspaceId, projectId, expectedMemberId, columnId, title, childCardId, expectedChildRevision, mutationId } = command;
+    const session = await this.checkoutSession(workspaceId);
+    if (session.memberId !== expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    const scope = { projectId, workspaceId, memberId: expectedMemberId, mutationId };
+    await this.cardCreateOutbox?.enqueue({ ...scope, columnId, title, cardId: null, before: { childCardId, expectedChildRevision } });
+    let response: unknown;
+    try {
+      response = await this.authenticated(workspaceId, `/v1/projects/${projectId}/manager/predecessor`,
+        { ...command }, 2048, expectedMemberId, 15_000, session);
+    } catch (reason) {
+      // Only a definitive rejection can clear a command that might already have reached the server.
+      if (reason instanceof Error && [TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_INVALID,
+        'Coordinator request failed (HTTP 404).', 'Coordinator request failed (HTTP 405).'].includes(reason.message))
+        await this.cardCreateOutbox?.reject(scope);
+      throw reason;
+    }
+    await this.checkoutSession(workspaceId, session);
+    const cardId = record(response)?.prerequisiteCardId;
+    if (typeof cardId !== 'string') throw Error(TEAM_ORDER_INVALID);
+    const result = checkedTeamRunOrderResult(response, newPrerequisite(command, cardId));
+    await this.cardCreateOutbox?.confirm(scope, cardId);
+    return result;
+  }
+
   async pendingCardCreate(input: { workspaceId: string; projectId: string }): Promise<PendingTeamCardCreate | null> {
     if (!UUID.test(input.projectId) || !this.cardCreateOutbox) throw new Error('Team card recovery is unavailable.');
     const connection = await this.connections.get(input.workspaceId);
@@ -1548,7 +1591,8 @@ export class TeamRemoteClient {
       (await this.connections.get(input.workspaceId))?.memberId !== connection.memberId)
       throw new Error('Team account changed before the request was sent.');
     if (!['owner', 'admin'].includes(workspace.member.role) ||
-      !workspace.projects.some((project) => project.id === input.projectId && project.canAcceptPlan))
+      !workspace.projects.some((project) => project.id === input.projectId && project.canAcceptPlan
+        && (!pending.before || project.canManageTask)))
       throw new Error('Team card creation is no longer permitted.');
     return pending;
   }
@@ -2368,7 +2412,23 @@ export class TeamRemoteClient {
     return { cardId: input.cardId, title, revision: value.revision as number, repeated: value.repeated };
   }
 
-  async setCardPriority(input: { workspaceId: string; projectId: string; cardId: string;
+  private async editTeamCard(input: { workspaceId: string; expectedMemberId?: string; projectId: string; cardId: string },
+    action: 'priority' | 'planning' | 'table-plan', data: Record<string, unknown>) {
+    const { workspaceId, expectedMemberId, projectId, cardId } = input;
+    const path = `/v1/projects/${projectId}/cards/${cardId}/${action}`;
+    if (expectedMemberId === undefined && action !== 'table-plan')
+      return record(await this.authenticated(workspaceId, path, data));
+    if (!expectedMemberId || !UUID.test(expectedMemberId) || !UUID.test(workspaceId))
+      throw new TeamRemoteAccessDeniedError(403);
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const receipt = await this.authenticated(workspaceId, path, { ...data, workspaceId, expectedMemberId },
+      4096, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return record(receipt);
+  }
+
+  async setCardPriority(input: { workspaceId: string; expectedMemberId?: string; projectId: string; cardId: string;
     priority: CardPriority; expectedRevision: number; mutationId: string }): Promise<{
     cardId: string; revision: number; priority: CardPriority; repeated: boolean;
   }> {
@@ -2376,10 +2436,9 @@ export class TeamRemoteClient {
       !PRIORITIES.includes(input.priority) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) {
       throw new Error('Invalid team card priority command.');
     }
-    const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/cards/${input.cardId}/priority`, {
-        priority: input.priority, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
-      }));
+    const value = await this.editTeamCard(input, 'priority', {
+      priority: input.priority, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+    });
     if (!value || value.cardId !== input.cardId || value.priority !== input.priority ||
       !Number.isSafeInteger(value.revision) || Number(value.revision) < 0 || typeof value.repeated !== 'boolean') {
       throw new Error('Coordinator returned an invalid card priority result.');
@@ -2387,9 +2446,10 @@ export class TeamRemoteClient {
     return { cardId: input.cardId, revision: value.revision as number, priority: input.priority, repeated: value.repeated };
   }
 
-  async setCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+  async setCardPlanning(input: { workspaceId: string; expectedMemberId?: string; projectId: string; cardId: string;
+    plannedDueDate?: string | null; expectedPlannedDueDate?: string | null;
     planningArea: string | null; nextStep: string | null; expectedRevision: number; mutationId: string }): Promise<{
-    cardId: string; revision: number; planningArea: string | null; nextStep: string | null; repeated: boolean;
+    cardId: string; revision: number; planningArea: string | null; nextStep: string | null; plannedDueDate?: string | null; repeated: boolean;
   }> {
     const validText = (value: unknown, max: number) => value === null ||
       (typeof value === 'string' && value.length <= max && !/[\x00-\x1f\x7f]/.test(value));
@@ -2397,17 +2457,23 @@ export class TeamRemoteClient {
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
       !validText(input.planningArea, 80) || !validText(input.nextStep, 240))
       throw new Error('Invalid team card planning command.');
-    const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/cards/${input.cardId}/planning`, {
-        planningArea: input.planningArea, nextStep: input.nextStep,
-        expectedRevision: input.expectedRevision, mutationId: input.mutationId,
-      }));
+    // An older planning endpoint would silently ignore a date, including an explicit clear.
+    const { plannedDueDate, expectedPlannedDueDate } = input;
+    const dated = plannedDueDate !== undefined || expectedPlannedDueDate !== undefined;
+    const date = (v: unknown) => v === null || (typeof v === 'string' && validCalendarDate(v));
+    if (dated && (!date(plannedDueDate) || !date(expectedPlannedDueDate))) throw Error('Invalid team card date.');
+    const value = await this.editTeamCard(input, dated ? 'table-plan' : 'planning', {
+      planningArea: input.planningArea, nextStep: input.nextStep, expectedRevision: input.expectedRevision,
+      mutationId: input.mutationId, ...(dated && { plannedDueDate, expectedPlannedDueDate }),
+    });
     if (!value || value.cardId !== input.cardId || !Number.isSafeInteger(value.revision) ||
-      Number(value.revision) < 0 || !validText(value.planningArea, 80) || !validText(value.nextStep, 240) ||
+      Number(value.revision) < input.expectedRevision || !validText(value.planningArea, 80) || !validText(value.nextStep, 240) ||
+      (dated && (value.plannedDueDate !== plannedDueDate || value.planningArea !== (input.planningArea?.trim() || null) ||
+        value.nextStep !== (input.nextStep?.trim() || null))) ||
       typeof value.repeated !== 'boolean') throw new Error('Coordinator returned an invalid card planning result.');
     return { cardId: input.cardId, revision: value.revision as number,
       planningArea: value.planningArea as string | null, nextStep: value.nextStep as string | null,
-      repeated: value.repeated };
+      repeated: value.repeated, ...(dated && { plannedDueDate }) };
   }
 
   async cardPlanningRequests(input: { workspaceId: string; projectId: string; cardId: string }): Promise<TeamCardPlanningRequest[]> {
@@ -2521,6 +2587,26 @@ export class TeamRemoteClient {
     }
     return { cardId: input.cardId, assigneeMemberId: input.assigneeMemberId,
       revision: value.revision as number, repeated: value.repeated };
+  }
+
+  async cardArchive(input: ArchiveQuery): Promise<TeamArchivePage> {
+    const query = checkedArchiveQuery(input);
+    const path = '/v1/projects/' + query.projectId + '/card-archive' + (query.before ? '?before=' + query.before : '');
+    return checkedArchivePage(await this.projectRead(query, path, undefined, 15_000, 192 * 1024), query);
+  }
+
+  async changeCardArchive(input: TeamArchiveChange): Promise<TeamArchiveReceipt> {
+    const change = checkedArchiveChange(input);
+    const path = '/v1/projects/' + change.projectId + '/cards/' + change.cardId + '/archive';
+    const reply = await this.projectRead(change, path, { ...change }, 15_000, 2048);
+    return checkedArchiveReceipt(reply, change);
+  }
+
+  async reviewCardArchive(input: TeamArchiveReview): Promise<TeamArchiveReceipt> {
+    const change = checkedArchiveReview(input);
+    const path = '/v1/projects/' + change.projectId + '/cards/' + change.cardId + '/archive-requests';
+    const reply = await this.projectRead(change, path, { ...change }, 15_000, 2048);
+    return checkedArchiveReceipt(reply, change);
   }
 
   async changeBoard(input: TeamBoardChange): Promise<TeamBoardReceipt> {
@@ -2820,7 +2906,7 @@ export class TeamRemoteClient {
       if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');
       if (response.status === 413) throw Error(SNAPSHOT_TOO_LARGE);
     }
-    if (!response.ok && path.includes('/workflow-plans')) {
+    if (!response.ok && (path.includes('/workflow-plans') || path.endsWith('/manager/predecessor'))) {
       if (response.status === 409) throw Error(TEAM_ORDER_CHANGED);
       if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
       if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
@@ -2897,6 +2983,9 @@ export class TeamRemoteClient {
     }
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
+    if (response.status === 423 && /\/archive(?:-requests)?$/.test(path)) throw Error(ARCHIVE_LOCKED);
+    if (response.status === 429 && path.endsWith('/archive-requests')) throw Error(ARCHIVE_LIMIT);
+    if (response.status === 400 && path.endsWith('/archive-requests')) throw Error(ARCHIVE_INVALID);
     if (response.status === 423 && path.endsWith('/whiteboard/promotions'))
       throw new Error('Pause the project queue before promoting a Whiteboard draft.');
     if (response.status === 423 && path.endsWith('/cards'))
@@ -2906,6 +2995,7 @@ export class TeamRemoteClient {
     if (response.status === 423) {
       const detail = record(await limitedJson(response, 2_048));
       if (detail?.error === PROJECT_PAUSE_MESSAGE) throw new Error(PROJECT_PAUSE_MESSAGE);
+      if (detail?.error === 'Team card planning is locked by an active run.') throw new Error(detail.error);
       throw new Error('Pause the project queue and finish the active run before moving this card.');
     }
     if (response.status === 503 && path.endsWith('/manager/brief'))

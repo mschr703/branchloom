@@ -5,6 +5,29 @@ export function workflowPlanAgentReady(agent: AgentPreset): boolean {
   return agent.enabled && (agent.kind !== 'custom' || agent.args.some(arg => arg.includes('{prompt}')));
 }
 
+/** Match a suggestion only when there is one unambiguous local choice. Shared plans keep just the role. */
+export function workflowPlanAssignment(role: AgentRole | null, agents?: AgentPreset[]) {
+  const matches = role && agents?.filter(item => workflowPlanAgentReady(item) && item.role === role);
+  const agent = matches && matches.length === 1 ? matches[0] : undefined;
+  const assigned = agents && !agent ? null : role;
+  return { role: assigned, requireApproval: !!assigned, ...(agent ? { agentId: agent.id } : {}) };
+}
+
+export const WORKFLOW_GOAL_LIMIT = 1800;
+export type WorkflowSuggestionScope = {
+  projectId: string;
+  team?: { workspaceId: string; expectedMemberId: string };
+};
+export type WorkflowSuggestionInput = WorkflowSuggestionScope & {
+  requestId: string;
+  request: string;
+  language: 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
+};
+export interface SuggestedRole { taskId: string; step: number; role: AgentRole }
+export type WorkflowSuggestion =
+  | { status: 'ready'; plan: WorkflowPlan; usage?: import('./usage').AdvisoryUsage; unassigned?: SuggestedRole[] }
+  | { status: 'profile' | 'invalid' | 'changed' | 'failed' | 'cancelled' };
+
 export interface WorkflowPlan {
   name: string;
   tasks: WorkflowPlanTask[];

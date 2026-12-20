@@ -5,8 +5,9 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
 
 vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: () => null }));
+vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({ RemoteTeamBoardView: () => null }));
 
-async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported' | 'deputy') {
+async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported' | 'deputy', viaAgents = false) {
   const scope = { workspaceId: 'ws', projectId: 'game' };
   const origin = 'https://service.example.org';
   const owner = {id: 'owner', workspaceId:scope.workspaceId, revokedAt:null, displayName: 'Ada', role: mode === 'deputy' ? 'admin' : 'owner', projectAccess: 'edit', roleRevision: 1,
@@ -36,7 +37,12 @@ async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported' | 'd
     teamConnections: vi.fn().mockResolvedValue([{...scope,role:owner.role,memberId:owner.id,coordinatorUrl:origin+'/cloud'}]),
     supportsDeviceManager: () => mode !== 'unsupported',
     teamManagerSettings: vi.fn().mockResolvedValue({...scope,repliesSupported:mode==='server'}),
-    deviceManagerSettings: vi.fn().mockResolvedValue({...desk, ...(mode === 'deputy' ? { deputy: { ...assignment, active: true } } : {}), agentId: 'planner', profiles: [{id:'planner', name:'Lou'}]}),
+    deviceManagerSettings: vi.fn().mockResolvedValue({ ...desk, ...(mode === 'deputy'
+      ? { deputy: { ...assignment, active: true }, assignmentRevision: 2 } : {}), agentId: 'planner',
+      profiles: [{ id: 'planner', name: 'Lou', role: 'design' }, { id: 'layout', name: 'Layout', role: 'design' },
+        { id: 'layout-b', name: 'Layout B', role: 'design' },
+        { id: 'review', name: 'Review', role: 'review' }] }),
+    reviewSkills: vi.fn().mockResolvedValue({ revision: 0, active: [] }),
     teamCoordination: vi.fn().mockResolvedValue({ ...scope, cardId: 'Shop', canManage: true, group: {
       id: 'group', revision: 1, cards: cards.map(c => ({ ...c, active: true })), agreement: 'Private agreement',
       messages: [
@@ -67,8 +73,23 @@ async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported' | 'd
     host.remove(); vi.unstubAllGlobals();
   });
   const click = (sel: string) => act(async () => host.querySelector<HTMLButtonElement>(sel)!.click());
-  await act(async () => root.render(<TeamWorkspaceView {...scope} onSignedOut={vi.fn()} registerLeaveGuard={register}/>));
-  await click('[data-area=manager]');
+  if (viaAgents) {
+    Object.assign(service, {
+      projects: async () => [], agents: async () => [], pendingTeamJoin: async () => null,
+      projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
+      ownedTeamWorkspaces: async () => [], teamMemberRunEvents: async () => ({ events: [], hasMore: false }),
+      personalAccount: async () => null, setTeamProjectPresence: async () => [], agentQuestionDecisionCount: async () => 0,
+      reviewInboxItems: async () => ({ items: [], hasMore: false }),
+      onSessionEvent: () => () => undefined, onBrowserSearchShortcut: () => () => undefined,
+    });
+    const { App } = await import('../../src/renderer/App');
+    await act(async () => root.render(<App />));
+    await click('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Agenten"]');
+    await act(async () => { await import('../../src/renderer/components/SharedAgentView'); });
+  } else {
+    await act(async () => root.render(<TeamWorkspaceView {...scope} onSignedOut={vi.fn()} registerLeaveGuard={register}/>));
+    await click('[data-area=manager]');
+  }
   return { host, service, click, confirm, leave: () => guard?.() ?? true };
 }
 
@@ -77,6 +98,49 @@ it.each(['restricted','server','unsupported'] as const)('leaves the existing man
   expect(host.querySelector('.device-manager')).toBeNull();
   expect(service.deviceManagerSettings).not.toHaveBeenCalled();
   expect(host.querySelector('.team-manager-settings')).not.toBeNull();
+});
+
+it('opens the same team manager directly from Agents and waits for separate acceptance on this device', async () => {
+  const { host, service, click } = await load('deputy', true);
+  const entry = [...host.querySelectorAll<HTMLButtonElement>('.agent-overview button')]
+    .find(button => button.textContent?.trim() === 'Zum Team-Manager');
+  expect(entry).toBeTruthy();
+  await act(async () => { entry!.click(); await vi.dynamicImportSettled(); });
+  expect(host.querySelector('[data-area=manager]')?.getAttribute('aria-current')).toBe('page');
+  expect(host.querySelector('.manager-deputy')?.textContent).toContain('Ada als Vertretung für Jana');
+  expect(service.deviceManagerSettings).not.toHaveBeenCalled();
+  expect(service.changeTeamManagerDeputy).not.toHaveBeenCalled();
+  expect(service.reviewSkills).not.toHaveBeenCalled();
+  await click('.manager-deputy .secondary-button');
+  expect(service.changeTeamManagerDeputy).toHaveBeenCalledExactlyOnceWith({ memberId: 'owner', projectId: 'game',
+    workspaceId: 'ws', expectedRevision: 1, action: 'accept', assignmentId: 'key' });
+  expect(host.querySelector('.device-manager')?.textContent).toContain('Ada vertritt Jana');
+  await click('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Agenten"]');
+  expect(service.reviewSkills).toHaveBeenCalledExactlyOnceWith({ action: 'list', assignmentId: 'key', assignmentRevision: 2,
+    projectId: 'game', team: { workspaceId: 'ws', expectedMemberId: 'owner' } });
+  expect(host.querySelector('.review-skills')?.textContent).toContain('während dieser Vertretung');
+  await click('.review-skills h3 button');
+  expect(host.querySelectorAll('.review-skill-roles button')).toHaveLength(2);
+  const activeRole = () => host.querySelector<HTMLSelectElement>('.review-skill-profile select')!;
+  expect([...activeRole().options].map(option => option.value)).toEqual(['', 'layout', 'layout-b']);
+  expect(activeRole().value).toBe('');
+  expect(service.reviewSkills).toHaveBeenCalledTimes(1);
+  service.reviewSkills.mockResolvedValueOnce({ revision: 1, active: [], reviewers: { design: 'layout-b' } });
+  await act(async () => {
+    activeRole().value = 'layout-b';
+    activeRole().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(activeRole().value).toBe('layout-b');
+  expect(service.reviewSkills).toHaveBeenLastCalledWith({ action: 'reviewer', role: 'design', agentId: 'layout-b',
+    assignmentId: 'key', assignmentRevision: 2, projectId: 'game', team: { workspaceId: 'ws', expectedMemberId: 'owner' },
+    revision: 0, managerId: 'planner', managerRevision: 1 });
+  await click('.review-skill-roles button:nth-child(2)');
+  expect(activeRole().value).toBe('review');
+  expect(service.reviewSkills).toHaveBeenCalledTimes(2);
+  expect(service.previewDeviceManager).not.toHaveBeenCalled();
+  service.teamManagerDeputy.mockRejectedValue(new Error('withdrawn'));
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.querySelector('.review-skills, .device-manager')).toBeNull();
 });
 
 it('shows who represents whom in the project and private chat and clears access on withdrawal', async () => {

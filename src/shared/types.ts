@@ -99,7 +99,7 @@ export interface MemoryVaultImportPreview { token: string; directoryName: string
 export interface MemoryVaultImportResult { count: number }
 export interface ProjectPackagePreview { fingerprint: string; name: string; columns: number; cards: number; notes: number; workflows: number }
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
-export interface ProjectSnapshot { team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
+export interface ProjectSnapshot { workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
 export interface BrowserTabState { id: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: string | null }
@@ -176,6 +176,7 @@ export interface StudioAPI {
   createJointBranch(input: import('./team-joint-result').JointBranchCreate): Promise<import('./team-joint-result').JointBranchCreated>;
   teamWorkflowPlans(input: import('./team-workflow-plan').TeamWorkflowPlanRequest): Promise<import('./team-workflow-plan').TeamPlanLibrary>;
   changeTeamRunOrder(input: import('./team-run-order').TeamRunOrderChange): Promise<import('./team-run-order').TeamRunOrderResult>;
+  insertTeamCardBefore(input: import('./team-run-order').TeamCardBefore): Promise<import('./team-run-order').TeamRunOrderResult>;
   teamFollowView(input: import('./team-follow').FollowScope): Promise<import('./team-follow').FollowView>;
   teamFollowActivity(input: import('./team-follow').FollowProject): Promise<import('./team-follow').FollowActivity | null>;
   startTeamFollow(input: import('./team-follow').FollowConsent): Promise<import('./team-follow').FollowView>;
@@ -341,13 +342,14 @@ export interface StudioAPI {
   openTeamMemberWorktree(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<string | null>;
   onTeamMemberWorkerEvent(callback: (event: { workspaceId: string; projectId: string; cardId: string;
     actorId: string; runId: string; type: 'state' | 'output' | 'raw'; data: string }) => void): () => void;
-  setTeamCardPriority(input: { workspaceId: string; projectId: string; cardId: string; priority: CardPriority;
+  setTeamCardPriority(input: { workspaceId: string; projectId: string; expectedMemberId?: string; cardId: string; priority: CardPriority;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; revision: number; priority: CardPriority; repeated: boolean }>;
   setTeamCardTitle(input: { workspaceId: string; projectId: string; cardId: string; title: string;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; title: string; revision: number; repeated: boolean }>;
-  setTeamCardPlanning(input: { workspaceId: string; projectId: string; cardId: string;
+  setTeamCardPlanning(input: { workspaceId: string; projectId: string; expectedMemberId?: string; cardId: string;
+    plannedDueDate?: string | null; expectedPlannedDueDate?: string | null;
     planningArea: string | null; nextStep: string | null; expectedRevision: number; mutationId: string }): Promise<{
-      cardId: string; revision: number; planningArea: string | null; nextStep: string | null; repeated: boolean }>;
+      cardId: string; revision: number; planningArea: string | null; nextStep: string | null; plannedDueDate?: string | null; repeated: boolean }>;
   teamCardPlanningRequests(input: { workspaceId: string; projectId: string; cardId: string }):
     Promise<import('../main/team-card-planning-requests').TeamCardPlanningRequest[]>;
   pendingCardPlanningDecisions(input: { workspaceId: string; projectId: string }):
@@ -367,6 +369,9 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
   changeTeamBoard(input: import('./team-board-change').TeamBoardChange): Promise<import('./team-board-change').TeamBoardReceipt>;
+  teamCardArchive(input: import('./team-card-archive').ArchiveQuery): Promise<import('./team-card-archive').TeamArchivePage>;
+  changeTeamCardArchive(input: import('./team-card-archive').TeamArchiveChange): Promise<import('./team-card-archive').TeamArchiveReceipt>;
+  reviewTeamCardArchive(input: import('./team-card-archive').TeamArchiveReview): Promise<import('./team-card-archive').TeamArchiveReceipt>;
   moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string; expectedAutoStart?: boolean;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
@@ -452,6 +457,9 @@ export interface StudioAPI {
   projectCodexWorkflowAccess(projectId: string): Promise<import('./project-agent-rights').ProjectCodexWorkflowAccess>;
   setProjectCodexWorkflowAccess(input: import('./project-agent-rights').SetProjectCodexWorkflowAccessInput): Promise<import('./project-agent-rights').ProjectCodexWorkflowAccess>;
   agentBrowserAvailable(): Promise<boolean>;
+  agentPreviewLaunch(input: { cardId: string; agentId: string }): Promise<import('./agent-preview').PreviewLaunch | null>;
+  agentPreviewCommand(input: import('./agent-preview').PreviewCommand): Promise<import('./agent-preview').PreviewStatus>;
+  agentPreviewImage(input: import('./agent-preview').PreviewImageRequest): Promise<string>;
   setAgentBrowserPolicy(input: import('./agent-browser').AgentBrowserPolicy): Promise<import('./agent-browser').AgentBrowserPolicy>;
   devEnvironmentProfile(projectId: string): Promise<import('./dev-environment').DevEnvironmentProfile | null>;
   saveDevEnvironmentProfile(input: import('./dev-environment').SaveDevEnvironmentProfile): Promise<import('./dev-environment').DevEnvironmentProfile>;
@@ -629,7 +637,7 @@ export interface StudioAPI {
   approveCardDependency(input: { cardId: string; prerequisiteCardId?: string; qaReportId: string; note: string }): Promise<CardRunGate>;
   saveAgent(input: Omit<AgentPreset, 'id'> & { id?: string }): Promise<AgentPreset>;
   previewCardMemory(input: CardMemoryRequest): Promise<CardMemoryPreview>;
-  startSession(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; memory?: CardMemorySelection }): Promise<Session>;
+  startSession(input: { cardId: string; agentId?: string; previewApproval?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; memory?: CardMemorySelection }): Promise<Session>;
   resumeCodexSession(input: { sessionId: string; picker?: boolean }): Promise<Session>;
   acknowledgeInterruptedSession(input: { projectId: string; sessionId: string }): Promise<void>;
   sendSession(input: { sessionId: string; text: string }): Promise<void>;
@@ -663,6 +671,7 @@ export interface StudioAPI {
   startAgentHandoff(input: { preview: AgentHandoffPreview; selected: AgentHandoffSelection[] }): Promise<Session>;
   agentHandoffReceipt(input: { projectId: string; sessionId: string }): Promise<AgentHandoffReceipt | null>;
   workflowPlans(projectId: string): Promise<import('./workflow-plan').SavedWorkflowPlan[]>;
+  workflowRound(input: import('./workflow-round').WorkflowRoundRequest): Promise<import('./workflow-round').WorkflowRoundPreview | null>;
   saveWorkflowPlan(input: import('./workflow-plan').SaveWorkflowPlan): Promise<import('./workflow-plan').SavedWorkflowPlan>;
   deleteWorkflowPlan(input: import('./workflow-plan').WorkflowPlanRef): Promise<void>;
   applyWorkflowPlan(input: import('./workflow-plan').ApplyWorkflowPlan): Promise<string>;
@@ -689,9 +698,12 @@ export interface StudioAPI {
   queueResults(projectId: string): Promise<import('./queue-results').QueueResults>;
   skipQueuedCard(input: { projectId: string; workflowId: string; reason: string }): Promise<ProjectQueue>;
   workflowAgentSettings(check?: 'codex'): Promise<WorkflowAgentSettings & Pick<import('./conversation-agent').ConversationProfile, 'codexStatus'>>;
+  reviewSkills(request: import('./review-skills').SkillRequest): Promise<import('./review-skills').SkillResponse>;
   conversationAgent(scope: import('./conversation-agent').ConversationScope): Promise<import('./conversation-agent').ConversationProfile>;
   saveConversationAgent(input: import('./conversation-agent').ConversationChoice): Promise<import('./conversation-agent').ConversationProfile>;
   saveWorkflowAgentSettings(input: WorkflowAgentSettings): Promise<WorkflowAgentSettings>;
+  suggestWorkflowPlan(input: import('./workflow-plan').WorkflowSuggestionInput): Promise<import('./workflow-plan').WorkflowSuggestion>;
+  cancelWorkflowPlanSuggestion(requestId: string): Promise<void>;
   proposeWorkflow(input: { projectId: string; request: string }): Promise<WorkflowProposal>;
   proposeReviewedWorkflow(input: { projectId: string; request: string }): Promise<import('./plan-review').ReviewedPlan>;
   reviseReviewedPlan(input: { planId: string; fingerprint: string; proposal: WorkflowProposal }): Promise<import('./plan-review').ReviewedPlan>;

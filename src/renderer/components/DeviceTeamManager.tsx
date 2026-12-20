@@ -8,17 +8,23 @@ import type { DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerScope, Dev
 import { memberRunFreshness } from '../../shared/member-run-freshness';
 import { includeTokens, type TokenTotals } from '../token-usage';
 import { activityFormats, activityText, displayTokens } from './activity-language';
-import { AgentIdentity } from './AgentIdentity';
+import { AgentIdentity, agentRoleName } from './AgentIdentity';
 import { ModelAnswerText } from './ModelAnswerText';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
 import { DeputyIdentity } from './TeamManagerDeputy';
 import { TeamSpecialistChoices, TeamSpecialistResults } from './TeamManagerSpecialists';
+import { ManagerPlanAction } from './ManagerPlanAction';
+import { ManagerMoments } from './ManagerMoments';
+import { momentCopy } from './manager-moment-language';
+import type { ManagerFocus } from '../../shared/device-manager';
+import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
 import './device-team-manager.css';
 
 interface Props extends DeviceManagerScope {
   board: CollaborativeTeamBoard;
   profileOnly?: boolean;
+  profileAssignment?: { id: string; revision: number };
   initialQuestion?: string;
   topicCardId?: string | null;
   onPrepareReply?: (answer: string) => void;
@@ -34,9 +40,10 @@ function safeCode(reason: unknown) {
 // Observation times and presence are refreshed independently of card facts.
 function fingerprint(board: CollaborativeTeamBoard) {
   return JSON.stringify([board.truncated, board.projectPauseState, board.columns.map(c => [c.id, c.name]),
+    board.recentMemberRuns?.map(r => [r.cardId, r.runId, r.state]),
     board.cards.map(c => [c.id, c.revision, c.title, c.columnId, c.completedAt, c.coordination?.id,
       c.coordination?.openQuestions, c.memberRun?.runId, c.memberRun?.state, c.memberRun?.stopRequestedAt,
-      c.assigneeMemberId, c.labels, c.runGate, c.runningSince, c.memberRun && memberRunFreshness(c.memberRun.state, c.memberRun.updatedAt, board.observedAt)])]);
+      c.assigneeMemberId, c.plannedDueDate, c.labels, c.runGate, c.runningSince, c.memberRun && memberRunFreshness(c.memberRun.state, c.memberRun.updatedAt, board.observedAt)])]);
 }
 function same(scope: DeviceManagerScope, value: DeviceManagerScope) {
   return value.workspaceId === scope.workspaceId && value.projectId === scope.projectId && value.memberId === scope.memberId;
@@ -95,9 +102,11 @@ export function DeviceTeamManager(props: Props) {
   return <Manager key={JSON.stringify([props.workspaceId, props.projectId, props.memberId, props.topicCardId])} {...props} />;
 }
 
-function Manager({ workspaceId, projectId, memberId, board, profileOnly, initialQuestion, topicCardId,
+function Manager({ workspaceId, projectId, memberId, board, profileOnly, profileAssignment, initialQuestion, topicCardId,
   onPrepareReply, onOpenCard, onEditing, offline = false }: Props) {
-  const t = teamManagerText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = teamManagerText[language];
+  const { label } = momentCopy(language);
   const messages: Record<typeof codes[keyof typeof codes], string> = {
     [codes.denied]: t.denied,
     [codes.changed]: t.changed,
@@ -118,9 +127,13 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
   const [agentId, setAgentId] = useState('');
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState<'load' | 'save' | 'preview' | 'run' | 'stop' | 'history' | null>('load');
-  const topic = topicCardId ? board.cards.find(card => card.id === topicCardId) : undefined;
-  const [question, setQuestion] = useState(initialQuestion ?? (topicCardId ? t.cardHelp
-    : board.cards.length ? 'Welche Karten hängen zusammen und was fehlt noch?' : ''));
+  const [report, setReport] = useState<TeamManagerCoordinationOverview | null>(null);
+  const [guided, setGuided] = useState<ManagerFocus>();
+  const selectedTopic = topicCardId ?? guided?.cardId;
+  const topic = selectedTopic ? board.cards.find(card => card.id === selectedTopic) : undefined;
+  const defaultQuestion = initialQuestion ?? (topicCardId ? t.cardHelp
+    : board.cards.length ? label('defaultQuestion') : '');
+  const [question, setQuestion] = useState(defaultQuestion);
   const [projection, setProjection] = useState<DeviceManagerPreview | null>(null);
   const [answer, setAnswer] = useState<DeviceManagerAnswer | null>(null);
   // One view, one verified board version. History has no persistence, draft or model handoff.
@@ -131,17 +144,20 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
   const [requests, setRequests] = useState(1);
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState(false);
+  const [planning, setPlanning] = useState(false);
   useLayoutEffect(() => {
-    onEditing?.(editing);
+    onEditing?.(editing || planning);
     return () => onEditing?.(false);
-  }, [editing, onEditing]);
+  }, [editing, planning, onEditing]);
   const [changed, setChanged] = useState(false);
   const [retry, setRetry] = useState(0);
   const version = fingerprint(board);
   const current = useRef(version);
   const generation = useRef(0);
   const running = useRef(false);
-  const pendingProfile = useRef<(DeviceManagerSettings['profiles'][number] & { revision: number }) | null>(null);
+  const pendingProfile = useRef<(DeviceManagerSettings['profiles'][number] & {
+    revision: number; assignmentId?: string; assignmentRevision?: number;
+  }) | null>(null);
   const profileChoice = useRef<HTMLSelectElement>(null);
   const focusProfile = useRef(false);
   const questionBox = useRef<HTMLTextAreaElement>(null);
@@ -153,7 +169,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
   const dirty = Boolean(settings && agentId !== (settings.agentId ?? ''));
   const selected = settings?.profiles.find(p => p.id === agentId);
   const available = selected && !choosing && !dirty && settings;
-  const blocked = Boolean(busy || editing || offline);
+  const blocked = Boolean(busy || editing || planning || offline);
   const quota = settings && settings.attempts >= settings.limit;
   const clear = useCallback(() => {
     setProjection(null); setApprovals([]); setAutomatic(false); setAnswer(null); setChanged(false); setNotice('');
@@ -182,11 +198,12 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
     if (offline) { clear(); setHistory([]); }
   }, [offline, clear]);
   const acceptSettings = useCallback((next: DeviceManagerSettings) => {
-    if (!same(scope, next)) throw new Error(codes.denied);
-    const { workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy } = next;
-    setSettings({ workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy });
+    if (!same(scope, next) || (profileOnly && (next.deputy?.id !== profileAssignment?.id ||
+      next.assignmentRevision !== profileAssignment?.revision))) throw new Error(codes.denied);
+    const { workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision } = next;
+    setSettings({ workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision });
     setAgentId(agentId ?? ''); setChoosing(false);
-  }, [scope]);
+  }, [scope, profileOnly, profileAssignment?.id, profileAssignment?.revision]);
   useEffect(() => {
     const key = ++generation.current;
     const created = pendingProfile.current;
@@ -197,7 +214,8 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
       acceptSettings(next);
       // Saving a local profile neither grants manager access nor assigns it to a team.
       if (!created) return;
-      if (next.revision !== created.revision) {
+      if (next.revision !== created.revision || next.deputy?.id !== created.assignmentId ||
+        next.assignmentRevision !== created.assignmentRevision) {
         setNotice(t.selectionChanged);
       } else if (!next.profiles.some(p => p.id === created.id && p.name === created.name && p.model === created.model)) {
         setNotice(t.profileLocal);
@@ -211,24 +229,31 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
     return () => { generation.current++; };
   }, [scope, retry, acceptSettings]);
 
-  async function act(action: 'save' | 'preview' | 'run') {
+  async function act(action: 'save' | 'preview' | 'run', followUp?: { focus: ManagerFocus; text: string }) {
     if (!settings || blocked || running.current) return;
-    if (action !== 'save' && (!available || quota || !question.trim())) return;
+    if (action !== 'save' && (!available || quota || !(followUp?.text ?? question).trim())) return;
     if (action === 'run' && !projection) return;
-    if (topicCardId && !topic && action !== 'save') return;
+    if (selectedTopic && !topic && action !== 'save') return;
     const key = ++generation.current;
     clear(); setBusy(action);
     try {
       if (action === 'save') {
-        const next = await window.studio.saveDeviceManager({ ...scope, expectedRevision: settings.revision, agentId: agentId || null });
+        const next = await window.studio.saveDeviceManager({ ...scope, expectedRevision: settings.revision, agentId: agentId || null,
+          ...(settings.deputy && { assignmentId: settings.deputy.id, assignmentRevision: settings.assignmentRevision }) });
         if (key === generation.current) acceptSettings(next);
       } else if (action === 'preview') {
-        const focus = topic ? { cardId: topic.id, revision: topic.revision } : undefined;
-        const next = await window.studio.previewDeviceManager({ ...scope, question: question.trim(), ...(focus ? { focus } : {}) });
+        const focus = followUp?.focus ?? (topic ? { cardId: topic.id, revision: topic.revision } : undefined);
+        const requested = followUp?.text ?? question.trim();
+        const next = await window.studio.previewDeviceManager({ ...scope, question: requested, ...(focus ? { focus } : {}) });
         if (key !== generation.current) return;
-        if (!same(scope, next)) throw new Error(codes.denied);
+        if (!same(scope, next) || next.deputy?.id !== settings.deputy?.id ||
+          next.assignmentRevision !== settings.assignmentRevision) throw new Error(codes.denied);
         if (version !== current.current || next.agentId !== agentId || next.revision !== settings.revision ||
           next.focus?.cardId !== focus?.cardId || next.focus?.revision !== focus?.revision) throw new Error(codes.changed);
+        if (followUp) {
+          if (next.question !== requested) throw new Error(codes.changed);
+          setGuided(followUp.focus); setQuestion(requested);
+        }
         acceptSettings(next); setProjection(next);
       } else if (projection) {
         running.current = true;
@@ -269,7 +294,8 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
     try {
       const currentSettings = await window.studio.deviceManagerSettings(scope);
       if (key !== generation.current) return;
-      if (!same(scope, currentSettings) || currentSettings.deputy?.id !== settings.deputy?.id)
+      if (!same(scope, currentSettings) || currentSettings.deputy?.id !== settings.deputy?.id ||
+        currentSettings.assignmentRevision !== settings.assignmentRevision)
         throw new Error(codes.denied);
       if (version !== current.current || currentSettings.agentId !== settings.agentId ||
         currentSettings.revision !== settings.revision || !currentSettings.profiles.some(item =>
@@ -304,6 +330,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
         {(settings.profiles.length > 0 || settings.agentId) && <div className="device-manager-profile">
           {available ? <>
             <AgentIdentity agentId={selected.id} name={selected.name} kind="codex" role="management" />
+            {selected.role && selected.role !== 'management' && <span>{agentRoleName(selected.role, language)}</span>}
             {selected.model && <span>{selected.model}</span>}
             {!projection && <button type="button" className="text-button" disabled={blocked}
               onClick={() => { clear(); setHistory([]); setChoosing(true); }}>{t.changeProfile}</button>}
@@ -314,7 +341,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
             }}>
               <option value="">{t.noAgent}</option>
               {agentId && !selected && <option value={agentId} disabled>{t.missingProfile}</option>}
-              {settings.profiles.map(p => <option key={p.id} value={p.id}>{p.name}{/\bcodex\b/i.test(p.name) ? '' : ' · Codex'}{p.model ? ' · ' + p.model : ''}</option>)}
+              {settings.profiles.map(p => <option key={p.id} value={p.id}>{p.name}{/\bcodex\b/i.test(p.name) ? '' : ' · Codex'}{p.role && <> · {agentRoleName(p.role, language)}</>}{p.model ? ' · ' + p.model : ''}</option>)}
             </select>
           </label>
           {dirty ? <button className="secondary-button small" type="button" disabled={blocked}
@@ -330,14 +357,21 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
             : t.needProfile}</p>
           {!offline && typeof window.studio.saveAgent === 'function' && <MemberAgentProfile forManager disabled={blocked}
             onSaved={({ id, name, model }) => {
-              pendingProfile.current = { id, name, model, revision: settings.revision };
+              pendingProfile.current = { id, name, model, revision: settings.revision,
+                assignmentId: settings.deputy?.id, assignmentRevision: settings.assignmentRevision };
               clear(); setRetry(value => value + 1);
             }} />}
         </div> : !available && !settings.deputy && <p>{t.privacy}</p>}
         {profileOnly && available && <p>{t.openChat}{t.privateAction.replace('{name}', () => selected.name)}{t.privateSuffix}</p>}
         {!board.cards.length && available && <p>{t.firstSteps}</p>}
         {!profileOnly && available && <>
-          {topicCardId && (topic ? <div><strong><bdi>{topic.title}</bdi> · {t.revision} {topic.revision}</strong>
+          {report && !blocked && !projection && !answer && !initialQuestion && !guided && question === defaultQuestion &&
+            <ManagerMoments key={settings.deputy?.id ?? memberId} scope={scope} settings={settings} report={report}
+              board={board} topicId={topicCardId} onOpenCard={onOpenCard}
+              onAsk={quota ? undefined : (focus, text) => void act('preview', { focus, text })} />}
+          {guided && !projection && <div><button type="button" className="text-button" disabled={blocked}
+            onClick={() => { clear(); setGuided(undefined); setQuestion(defaultQuestion); }}>{label('clear')}</button></div>}
+          {selectedTopic && (topic ? <div><strong><bdi>{topic.title}</bdi> · {t.revision} {topic.revision}</strong>
             <p>{t.topicHint}</p></div> : <p role="alert">{t.topicMissing}</p>)}
           {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>{t.projectQuestion}
             <textarea rows={2} ref={questionBox} maxLength={600} disabled={blocked}
@@ -363,7 +397,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
                   clear(); requestAnimationFrame(() => questionBox.current?.focus());
                 }}>{t.editQuestion}</button>
               </> : <button type="button" className="secondary-button small"
-                disabled={blocked || Boolean(quota) || !question.trim() || Boolean(topicCardId && !topic)}
+                disabled={blocked || Boolean(quota) || !question.trim() || Boolean(selectedTopic && !topic)}
                 onClick={() => void act('preview')}>{busy === 'preview' ? t.loadingData : t.previewAction}</button>}
               <span>{settings.attempts} {t.of} {settings.limit} {t.requests}</span>
             </>}
@@ -396,6 +430,8 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
           {answer && <div className="device-manager-answer">
             <strong>{t.replyFrom} {selected.name}</strong>
             <p role="status"><ModelAnswerText text={answer.answer} /></p>
+            <ManagerPlanAction board={board} scope={scope} settings={settings} answer={answer} topicCardId={selectedTopic}
+              disabled={Boolean(busy || editing || offline)} onOpenCard={onOpenCard} onEditing={setPlanning} />
             {!!answer.specialists?.length && <TeamSpecialistResults replies={answer.specialists} disabled={blocked}
               onOpenCard={onOpenCard} topicCardId={topicCardId} onPrepareReply={onPrepareReply} />}
             {onPrepareReply && <div>
@@ -405,7 +441,7 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
             </div>}
             {answers.length > 0 && <div className="device-manager-sources">
               {answers.map(card => onOpenCard ? <button key={card.id} type="button" className="text-button"
-                  disabled={editing} onClick={() => onOpenCard(card.id)}>{card.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
+                  disabled={editing || planning} onClick={() => onOpenCard(card.id)}>{card.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
                 : <span key={card.id}>{card.title}</span>)}
             </div>}
             {board.cards.length > 0 && <p>{answer.proposals.length ? t.review
@@ -418,8 +454,8 @@ function Manager({ workspaceId, projectId, memberId, board, profileOnly, initial
       {notice && <p role="alert">{notice}</p>}
     </section>
     {!profileOnly && settings && board.cards.length > 0 && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} memberId={memberId} standalone
-      deviceSuggestions={answer?.proposals} board={board} offline={offline} refresh={0}
-      cardEditing={Boolean(busy || projection || choosing)} onEditing={setEditing} onOpenCard={onOpenCard}
+      deviceSuggestions={answer?.proposals} board={board} offline={offline} refresh={0} onOverview={setReport}
+        cardEditing={Boolean(busy || projection || choosing || planning)} onEditing={setEditing} onOpenCard={onOpenCard}
       onSelect={id => onOpenCard?.(id)} onSaved={() => { clear(); setHistory([]); }} onAccessDenied={denied} />}
   </>;
 }

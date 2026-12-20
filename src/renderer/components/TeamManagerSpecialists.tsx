@@ -3,6 +3,7 @@ import type { TeamSpecialistOffer, TeamSpecialistPlan, TeamSpecialistReply } fro
 import { teamSpecialistAssignment, teamSpecialistSteps } from '../../shared/team-manager-specialists';
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
+import { momentCopy } from './manager-moment-language';
 
 function Identity({ plan }: { plan: TeamSpecialistPlan }) {
   const t = teamManagerText[useUiLanguage()];
@@ -36,6 +37,7 @@ type Choices = {
 
 export function TeamSpecialistChoices({ offers, automatic, onAutomatic, selected, change, disabled, remaining }: Choices) {
   const t = teamManagerText[useUiLanguage()];
+  const { label } = momentCopy(useUiLanguage());
   const routed = offers.filter(item => item.automaticReason);
   const count = 1 + (automatic ? routed.length : selected.length);
   const full = remaining <= count;
@@ -43,6 +45,7 @@ export function TeamSpecialistChoices({ offers, automatic, onAutomatic, selected
   return <fieldset className="manager-review-choices" disabled={disabled}>
     <legend>{t.specialists}</legend>
     <p>{t.specialistScope}</p>
+    {offers.some(item => item.task.criteria?.length) && <p>{label('consent')}</p>}
     {routed.length ? <label>
       <input type="checkbox" checked={automatic} disabled={remaining < routed.length + 1}
         onChange={event => onAutomatic(event.currentTarget.checked)} />
@@ -64,6 +67,10 @@ export function TeamSpecialistChoices({ offers, automatic, onAutomatic, selected
           <Source plan={offer} />
           {offer.automaticReason && <span>{reason[offer.automaticReason]}</span>}
           <span lang="de">{teamSpecialistAssignment(task)}</span>
+          {!!task.criteria?.length && <span className="manager-skill-criteria">
+            <strong>{label('criteria')} · {task.criteria.length}</strong>
+            {task.criteria.map(text => <span key={text} dir="auto">{text}</span>)}
+          </span>}
           <span lang="de">{task.activity} · {teamSpecialistSteps[task.blocker]}</span>
         </span>
       </label>;
@@ -96,6 +103,7 @@ export function TeamSpecialistResults({ replies, disabled, topicCardId, onOpenCa
         {' · '}<time dateTime={reply.finishedAt}>{new Date(reply.finishedAt).toLocaleString()}</time></p>}
       <p lang="de">{reply.observation}</p>
       <strong lang="de">{reply.question}</strong>
+      {reply.task.criteria?.map(text => <small key={text} dir="auto">+ {text}</small>)}
       <p lang="de">{teamSpecialistSteps[reply.task.blocker]}</p>
       <div className="device-manager-sources">
         {onOpenCard && reply.prerequisiteId && <button className="text-button" type="button" disabled={disabled}

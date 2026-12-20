@@ -26,6 +26,7 @@ export interface TeamSpecialistTask {
   role: TeamSpecialistRole;
   title: string;
   activity: string;
+  criteria?: string[];
   trigger: 'title' | 'label' | 'question';
   focus?: keyof typeof teamSpecialistFocus;
   blocker: keyof typeof teamSpecialistSteps;

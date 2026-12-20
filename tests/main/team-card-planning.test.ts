@@ -4,15 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
+import { reserveCardSession } from '../../src/main/parallel-runs';
+import { recordProcessExited, recordStopRequested } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
-import { checkedBoard } from '../../src/main/team-remote-client';
+import { checkedBoard, TeamRemoteAccessDeniedError, TeamRemoteClient } from '../../src/main/team-remote-client';
+import type { TeamConnectionStore } from '../../src/main/team-connection-store';
+import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from '../../src/main/team-card-planning-requests';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
-  revokeTeamMember, setTeamCapabilityGrant, setTeamCardPlanning, setTeamProjectAccess } from '../../src/main/team-workspace';
+  revokeTeamMember, setTeamCapabilityGrant, setTeamCardPlanning, setTeamCardPriority, setTeamProjectAccess } from '../../src/main/team-workspace';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
@@ -34,6 +38,145 @@ function fixture() {
 const cardRevision = (store: StudioStore, cardId: string): number =>
   (store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
     .get(cardId) as { revision: number }).revision;
+
+it.each(['legacy', 'dated', 'priority', 'proposal'])('protects %s planning through stop and exit without losing an existing receipt', kind => {
+  const { store, card, admin, editor, owner, project } = fixture();
+  try {
+    const common = { credential: admin.credential, projectId: project.id, cardId: card.id };
+    const scope = { workspaceId: owner.workspaceId, expectedMemberId: admin.member.id };
+    const change = (expectedRevision: number) => {
+      const base = { ...common, expectedRevision, mutationId: randomUUID() };
+      const text = { planningArea: 'Navigation', nextStep: 'Check part ' + expectedRevision };
+      if (kind === 'priority') return () => setTeamCardPriority(store, { ...base, priority: expectedRevision ? 'urgent' : 'high' });
+      if (kind === 'legacy') return () => setTeamCardPlanning(store, { ...base, ...text });
+      if (kind === 'dated') return () => setTeamCardPlanning(store, { ...base, ...scope, ...text, plannedDueDate: '2028-04-04',
+        expectedPlannedDueDate: expectedRevision ? '2028-04-04' : null });
+      const { request } = proposeTeamCardPlanning(store, { ...text, credential: editor.credential, projectId: project.id,
+        cardId: card.id, baseRevision: expectedRevision, mutationId: randomUUID(), rationale: 'Keep access clear' });
+      return () => decideTeamCardPlanning(store, { ...base, requestId: request.id, decision: 'accept', reason: 'Reviewed' });
+    };
+    const first = change(0);
+    expect(first().repeated).toBe(false);
+    const second = change(1);
+    const live = reserveCardSession(store, { cardId: card.id, agentId: store.agents()[0]!.id });
+    expect(first().repeated).toBe(true);
+    expect(second).toThrow(/active run/);
+    recordStopRequested(store, live.id);
+    store.finishSession(live.id, 'stopped', null);
+    expect(first().repeated).toBe(true);
+    expect(second).toThrow(/active run/);
+    expect(() => store.setCardArchived({ id: card.id, archived: true })).toThrow(/active work/);
+    expect(cardRevision(store, card.id)).toBe(1);
+    recordProcessExited(store, live.id, 1);
+    expect(second().repeated).toBe(false);
+    expect(second().repeated).toBe(true);
+    expect(cardRevision(store, card.id)).toBe(2);
+    setTeamProjectAccess(store.db, owner.credential, project.id, admin.member.id, 'read');
+    expect(second).toThrow();
+  } finally { store.close(); }
+});
+
+async function tableService() {
+  const f = fixture();
+  const server = new TeamCoordinatorHttp(f.store);
+  const coordinatorUrl = await server.start();
+  const target = { workspaceId: f.owner.workspaceId, projectId: f.project.id, cardId: f.card.id,
+    expectedMemberId: f.owner.owner.id, expectedRevision: 0 };
+  const change = { ...target, mutationId: randomUUID(), planningArea: null, nextStep: null,
+    plannedDueDate: '2028-02-29', expectedPlannedDueDate: null };
+  let connection = { workspaceId: target.workspaceId, memberId: target.expectedMemberId, credential: f.owner.credential,
+    coordinatorUrl };
+  const client = (send: typeof fetch = fetch) => new TeamRemoteClient({ get: async () => ({ ...connection }) } as
+    unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, send);
+  const switchTo = (actor: typeof f.admin) => {
+    connection = { ...connection, memberId: actor.member.id, credential: actor.credential };
+  };
+  const post = (body: object, action = 'table-plan') => fetch(coordinatorUrl + '/v1/projects/' + target.projectId +
+    '/cards/' + target.cardId + '/' + action, { method: 'POST', headers: { Authorization: 'Bearer ' + connection.credential,
+      'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return { ...f, target, change, client, switchTo, post, close: async () => { await server.close(); f.store.close(); } };
+}
+
+it('commits table dates with the plan, detects concurrent host edits and does not replay a different date', async () => {
+  const f = await tableService();
+  try {
+    const client = f.client(), { change } = f;
+    expect((await client.board(f.target)).supportsTableEdits).toBe(true);
+    const proposal = proposeTeamCardPlanning(f.store, { ...f.target, credential: f.editor.credential, baseRevision: 0,
+      mutationId: randomUUID(), planningArea: 'Tools', nextStep: 'Check the route', rationale: 'Resolve date', plannedDueDate: null });
+    const first = await client.setCardPlanning(change);
+    expect(first).toMatchObject({ plannedDueDate: change.plannedDueDate, revision: 1, repeated: false });
+    expect(await client.setCardPlanning(change)).toEqual({ ...first, repeated: true });
+    expect(f.store.db.prepare('SELECT count(*) FROM card_schedule_events').pluck().get()).toBe(1);
+    await expect(client.setCardPlanning({ ...change, plannedDueDate: null })).rejects.toThrow();
+    expect(() => decideTeamCardPlanning(f.store, { ...f.target, credential: f.admin.credential, requestId: proposal.request.id,
+      decision: 'accept', mutationId: randomUUID(), reason: '' })).toThrow(/changed/);
+    const next = { ...change, planningArea: 'Routes', nextStep: 'Review', plannedDueDate: null, expectedRevision: 1,
+      expectedPlannedDueDate: change.plannedDueDate, mutationId: randomUUID() };
+    f.store.updateCard({ id: f.card.id, plannedDueDate: '2028-02-22' });
+    await expect(client.setCardPlanning(next)).rejects.toThrow(/changed/);
+    expect(f.store.card(f.card.id)).toMatchObject({ planningArea: null, plannedDueDate: '2028-02-22' });
+    const saved = await client.setCardPlanning({ ...next, expectedPlannedDueDate: '2028-02-22' });
+    expect(saved).toMatchObject({ revision: 2, nextStep: 'Review', plannedDueDate: null });
+    expect((await client.board(f.target)).cards[0]).toMatchObject({ id: f.card.id, planningArea: 'Routes', plannedDueDate: null });
+    expect(f.store.runningSessionsForProject(f.project.id)).toEqual([]);
+  } finally { await f.close(); }
+});
+
+it('binds table writes to the authenticated reader, current project rights, revision and session', async () => {
+  const f = await tableService();
+  try {
+    const client = f.client(), { change } = f;
+    expect((await f.post({ ...change, expectedMemberId: f.admin.member.id })).status).toBe(403);
+    expect((await f.post({ ...change, workspaceId: randomUUID() })).status).toBe(403);
+    for (const extra of [{ expectedPlannedDueDate: undefined }, { plannedDueDate: '2027-02-29' },
+      { nextStep: 'password=synthetic' }]) expect((await f.post({ ...change, ...extra })).status).toBe(400);
+    expect((await f.post(change, 'planning')).status).toBe(400);
+    const priority = { ...f.target, priority: 'urgent' as const, mutationId: randomUUID() };
+    f.switchTo(f.editor);
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.editor.member.id, 'manage_task', true);
+    await expect(client.setCardPlanning({ ...change, expectedMemberId: f.editor.member.id })).rejects.toThrow(TeamRemoteAccessDeniedError);
+    f.switchTo(f.admin);
+    await expect(client.setCardPlanning(change)).rejects.toThrow(TeamRemoteAccessDeniedError);
+    await expect(client.setCardPriority(priority)).rejects.toThrow(TeamRemoteAccessDeniedError);
+    expect((await f.post(priority, 'priority')).status).toBe(403);
+    const set = { ...priority, expectedMemberId: f.admin.member.id };
+    expect(await client.setCardPriority(set)).toMatchObject({ priority: 'urgent', revision: 1 });
+    await expect(client.setCardPriority({ ...set, expectedRevision: 1 })).rejects.toThrow();
+    const dated = { ...change, expectedMemberId: f.admin.member.id, expectedRevision: 1 };
+    const interrupted = f.client(async (url, init) => {
+      const response = await fetch(url, init);
+      f.switchTo(f.editor);
+      return response;
+    });
+    await expect(interrupted.setCardPlanning(dated)).rejects.toThrow(TeamRemoteAccessDeniedError);
+    f.switchTo(f.admin);
+    expect((await client.setCardPlanning(dated)).repeated).toBe(true);
+    setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, f.admin.member.id, 'read');
+    await expect(client.setCardPlanning(dated)).rejects.toThrow(TeamRemoteAccessDeniedError);
+    await expect(client.setCardPriority(set)).rejects.toThrow(TeamRemoteAccessDeniedError);
+    revokeTeamMember(f.store.db, f.owner.credential, f.admin.member.id);
+    await expect(client.setCardPlanning(dated)).rejects.toThrow(TeamRemoteAccessDeniedError);
+    expect(cardRevision(f.store, f.card.id)).toBe(2);
+  } finally { await f.close(); }
+});
+
+it('never retries a dated edit through an old text-only endpoint or trusts a partial receipt', async () => {
+  const f = await tableService();
+  try {
+    const paths: string[] = [];
+    for (const response of [new Response(null, { status: 404 }), Response.json({ cardId: f.card.id, revision: 1,
+      planningArea: null, nextStep: null, repeated: false })]) {
+      const client = f.client(async url => { paths.push(new URL(String(url)).pathname); return response; });
+      await expect(client.setCardPlanning(f.change)).rejects.toThrow();
+    }
+    expect(paths).toEqual(Array(2).fill('/v1/projects/' + f.project.id + '/cards/' + f.card.id + '/table-plan'));
+    f.store.updateCard({ id: f.card.id, plannedDueDate: '2028-03-20' });
+    const legacy = { ...f.target, expectedMemberId: undefined, mutationId: randomUUID(), planningArea: null, nextStep: 'Read' };
+    await f.client().setCardPlanning(legacy);
+    expect(f.store.card(f.card.id).plannedDueDate).toBe('2028-03-20');
+  } finally { await f.close(); }
+});
 
 it('lists bounded pending card decisions only for current project approvers', async () => {
   const f = fixture();

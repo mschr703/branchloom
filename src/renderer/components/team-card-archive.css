@@ -1,0 +1,24 @@
+.team-card-archive { width: min(580px, calc(100vw - 32px)); max-height: 82dvh; padding: 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+.team-card-archive::backdrop { background: rgb(0 0 0 / 32%); }
+.team-card-archive :is(header, footer, li) { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.team-card-archive h2 { font-size: 17px; margin: 0; }
+.team-card-archive h3 { font-size: 15px; margin: 16px 0 0; }
+.team-card-archive .team-archive-requests li { align-items: start; flex-direction: column; gap: 6px; }
+.team-archive-requests p { margin: 6px 0 0; }
+.team-archive-proposal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.team-archive-proposal label, .team-archive-proposal p { width: 100%; margin: 0; }
+.team-archive-proposal input { width: 100%; margin-top: 4px; }
+.team-archive-proposal button { display: inline-flex; gap: 6px; align-items: center; }
+.team-card-archive ul { list-style: none; padding: 0; margin: 12px 0; }
+.team-card-archive li { border-top: 1px solid var(--border); padding: 12px 0; }
+.team-card-archive small { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.team-card-archive-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.team-card-archive-action p { width: 100%; margin: 0; overflow-wrap: anywhere; }
+.team-card-archive-action small, .team-archive-proposal small { width: 100%; font-size: 13px; overflow-wrap: anywhere; }
+.team-card-archive-action button, .team-archive-open { display: inline-flex; gap: 6px; align-items: center; }
+.team-card-archive li:has(.team-card-archive-action p) { align-items: start; flex-direction: column; }
+@media (max-width: 580px) {
+  .team-card-archive li { align-items: start; flex-direction: column; gap: 4px; }
+  .team-card-archive button, .team-card-archive-action button, .team-archive-open,
+  .team-archive-proposal :is(button,input) { min-height: 44px; min-width: 44px; }
+}

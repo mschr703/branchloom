@@ -64,7 +64,8 @@ async function fixture() {
   };
   const enable = async () => {
     const current = await admin.service.settings(admin.scope);
-    await admin.service.save({ ...admin.scope, agentId: current.profiles[0]!.id, expectedRevision: current.revision });
+    await admin.service.save({ ...admin.scope, agentId: current.profiles[0]!.id, expectedRevision: current.revision,
+      assignmentId: current.deputy!.id, assignmentRevision: current.assignmentRevision });
     const question = 'Was ist offen?';
     const preview = await admin.service.preview({ ...admin.scope, question });
     return { ...admin.scope, question, confirmed: true as const, approval: preview.approval };
@@ -102,6 +103,33 @@ it('requires a current active project admin, explicit local acceptance and a sep
   expect(moved.acceptedHere).toBe(true);
   expect((await another.service.settings(admin.scope)).agentId).toBeNull();
   await expect(admin.service.settings(admin.scope)).rejects.toThrow('DENIED');
+});
+
+it('cannot save an old profile choice after moving away and back or starting a new appointment at the same profile revision', async () => {
+  const { accept, admin, owner, device, offer } = await fixture();
+  const first = await accept();
+  const firstLocal = await admin.service.settings(admin.scope);
+  expect(firstLocal).toMatchObject({ agentId: null, revision: 0, assignmentRevision: first.revision });
+  const choice = { ...admin.scope, agentId: firstLocal.profiles[0]!.id, expectedRevision: firstLocal.revision };
+  await expect(admin.service.save(choice)).rejects.toThrow('CHANGED');
+  const stale = { ...choice, assignmentId: first.assignment!.id, assignmentRevision: firstLocal.assignmentRevision };
+  const other = device(admin.scope.memberId, admin.token, 'admin');
+  const take = { ...admin.scope, action: 'accept' as const, assignmentId: first.assignment!.id };
+  const moved = await other.service.deputy(other.scope, { ...take, expectedRevision: first.revision });
+  const back = await admin.service.deputy(admin.scope, { ...take, expectedRevision: moved.revision });
+  expect(back.assignment?.id).toBe(first.assignment!.id);
+  await expect(admin.service.save(stale)).rejects.toThrow('CHANGED');
+  expect(await admin.service.settings(admin.scope)).toMatchObject({ agentId: null, revision: 0, assignmentRevision: back.revision });
+  const ended = await owner.service.deputy(owner.scope, { ...owner.scope, action: 'end',
+    assignmentId: first.assignment!.id, expectedRevision: back.revision });
+  const next = await owner.service.deputy(owner.scope, { ...offer, expectedRevision: ended.revision });
+  const active = await admin.service.deputy(admin.scope, { ...take, assignmentId: next.assignment!.id, expectedRevision: next.revision });
+  expect(active.assignment!.id).not.toBe(first.assignment!.id);
+  await expect(admin.service.save({ ...stale, assignmentRevision: active.revision })).rejects.toThrow('CHANGED');
+  expect(await admin.service.settings(admin.scope)).toMatchObject({ agentId: null, revision: 0 });
+  await expect(admin.service.save({ ...choice, assignmentId: active.assignment!.id, assignmentRevision: active.revision }))
+    .resolves.toMatchObject({ agentId: choice.agentId, revision: 1 });
+  expect(admin.run).not.toHaveBeenCalled();
 });
 
 it.each(['expire', 'revoke', 'project', 'role', 'account'] as const)('never revives a delegated preview after %s', async mode => {

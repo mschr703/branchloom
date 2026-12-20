@@ -213,6 +213,32 @@ function templates(role = 'admin') {
   return { ...f, plans: api, selected };
 }
 
+
+it('sends only an explicit goal and the team scope to the local planner, then waits for a separate team save', async () => {
+  const f = templates();
+  const suggest = vi.fn().mockResolvedValue({ status: 'ready', plan: f.selected.plan });
+  Object.assign(f.api, { suggestWorkflowPlan: suggest });
+  await f.render();
+  await f.click('Vorlage erstellen');
+  await f.click('Aus einem Satz planen');
+  await act(async () => {
+    const field = f.host.querySelector<HTMLTextAreaElement>('.wf-plan-editor textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Eine neue Seite entwickeln');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await f.click('Plan vorschlagen');
+  expect(suggest).toHaveBeenCalledWith({ projectId: scope.projectId, team: { workspaceId: scope.workspaceId,
+    expectedMemberId: scope.expectedMemberId }, requestId: expect.any(String), language: 'de', request: 'Eine neue Seite entwickeln' });
+  expect(f.host.querySelector('.wf-plan-inspector')?.textContent).toContain('Use the shared spacing.');
+  await f.click('In Entwurf übernehmen');
+  expect(f.plans.mock.calls.every(([request]) => request.operation.action === 'read')).toBe(true);
+  await f.click('Vorlage speichern');
+  expect(f.plans).toHaveBeenLastCalledWith({ ...scope, operation: { action: 'save', confirmed: true, mutationId: expect.any(String),
+    previous: null, plan: f.selected.plan } });
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+});
+
 it('shares the template editor with role selection only and keeps automatic columns out', async () => {
   const f = templates();
   await f.render();
@@ -256,6 +282,7 @@ it('allows project readers to see a graph without any write controls', async () 
   await f.click('Ablauf ansehen');
   expect(f.host.querySelectorAll('.wf-plan-graph .wf-plan-node')).toHaveLength(2);
   expect(f.button('Vorlage erstellen')).toBeUndefined();
+  expect(f.button('Aus einem Satz planen')).toBeUndefined();
   expect(f.button('Karten zuordnen')).toBeUndefined();
   expect(f.host.querySelector('.wf-plan-library')?.textContent).not.toContain('Bearbeiten');
   expect(f.plans.mock.calls.every(([request]) => request.operation.action === 'read')).toBe(true);

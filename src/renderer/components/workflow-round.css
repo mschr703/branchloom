@@ -1,0 +1,12 @@
+.wf-round, .wf-round-review { display: grid; min-width: 0; gap: 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.wf-round { padding: 10px 0; border-block: 1px solid var(--border); font-size: 14px; }
+.wf-round summary { cursor: pointer; }
+.wf-plan-view .wf-round label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.wf-round input[type="checkbox"] { margin: 0; flex: none; width: 16px; height: 16px; min-height: 16px; accent-color: var(--accent); }
+.wf-round :is(ol, p) { margin: 0; }
+.wf-round ol { padding-left: 20px; }
+.wf-round li { margin: 4px 0; }
+.wf-round-review, .wf-round details > ol { max-height: 38vh; overflow-y: auto; padding-block: 6px; }
+.wf-round-review > div + div { padding-top: 8px; border-top: 1px solid var(--border); }
+.wf-round-review p { white-space: pre-wrap; }
+.wf-round-review strong { color: var(--text); }

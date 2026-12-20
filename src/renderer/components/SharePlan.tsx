@@ -6,6 +6,7 @@ import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { teamAccessText } from './team-access-language';
 import type { AccountTeam } from './AccountDirectory';
+import { TransferChoices } from './TransferChoices';
 
 function LocalGit({ git }: { git: TransferGit }) {
   const t = accountText(useUiLanguage());
@@ -68,20 +69,30 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
   const [attempt, setAttempt] = useState(0);
   const [retain, setRetain] = useState(false);
   const pending = useRef(false);
+  const review = useRef<{ scope: string; includeIds: string[] } | null>(null);
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const { workspaceId, memberId: expectedMemberId } = team;
   const projectId = project.id;
+  const scope = JSON.stringify([projectId, workspaceId, expectedMemberId]);
+  const reviewed = new Set(data?.choices?.filter(item => item.selected).map(item => item.id));
+  const selected = picked ?? reviewed;
+  const dirty = selected.size !== reviewed.size || [...selected].some(id => !reviewed.has(id));
   const fail = (reason: unknown) => setError(String(reason).match(/\b(?:PLAN|CLOUD)_[A-Z]+\b/)?.[0] ?? 'FAILED');
   useEffect(() => {
     let live = true;
-    setError(''); setData(null); setRetain(false);
-    void window.studio.previewTeamTransfer({ projectId, workspaceId, expectedMemberId }).then(result => {
+    setError(''); setData(null); setRetain(false); setPicked(null);
+    const chosen = review.current?.scope === scope ? review.current.includeIds : null;
+    review.current = null;
+    void window.studio.previewTeamTransfer({ projectId, workspaceId, expectedMemberId,
+      ...(chosen ? { includeIds: chosen } : {}) }).then(result => {
       if (!live) return;
       if (result.projectId !== projectId || result.workspaceId !== workspaceId || result.expectedMemberId !== expectedMemberId)
         setError('CLOUD_CONFLICT');
       else setData(result);
     }).catch(e => { if (live) fail(e); });
     return () => { live = false; };
-  }, [projectId, workspaceId, expectedMemberId, attempt]);
+  }, [projectId, workspaceId, expectedMemberId, scope, attempt]);
   async function stop() {
     if (!data?.canCancel || data.previouslyImported || pending.current || !onStopped) return;
     pending.current = true;
@@ -94,22 +105,24 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     finally { pending.current = false; busy(false); }
   }
   async function confirm() {
-    if (!data || pending.current || data.pendingChanges || data.blocked || (data.localChanged && !retain)) return;
+    if (!data || dirty || pending.current || data.pendingChanges || data.blocked || (data.localChanged && !retain)) return;
     pending.current = true;
+    setConfirming(true);
     busy(true);
     try {
       const result = await window.studio.confirmTeamTransfer({ projectId, workspaceId, expectedMemberId,
         previewId: data.previewId, confirmed: true, retainLocalChanges: retain });
       onOpen({ workspaceId, workspaceName: team.workspaceName, projectId: result.id, projectName: result.name, expectedMemberId }, false);
     } catch (e) { fail(e); }
-    finally { pending.current = false; busy(false); }
+    finally { pending.current = false; busy(false); setConfirming(false); }
   }
   const problem: Record<string, string> = { PLAN_PENDING: t('pending'), PLAN_ACTIVE: t('busy'), PLAN_INVALID: t('bad'),
     PLAN_LINKED: a.alreadyHosted, PLAN_CHANGED: t('updated'), CLOUD_LOCKED: a.ownerOnly, CLOUD_LIMIT: a.limited,
     CLOUD_UPDATE: t('unsupported'), CLOUD_INVALID: t('bad'), CLOUD_FULL: t('full'), CLOUD_EXPIRED: t('changed') };
   if (error) return <div className="account-form"><p role="alert">{problem[error] || t('retry')}</p>
     <button type="button" className="secondary-button" onClick={() => setAttempt(v => v + 1)}>{a.retry}</button></div>;
-  if (!data) return <p role="status">{t('checking')}</p>;
+  if (!data || data.projectId !== projectId || data.workspaceId !== workspaceId || data.expectedMemberId !== expectedMemberId)
+    return <p role="status">{t('checking')}</p>;
   const full = !data.previouslyImported && data.used >= data.limit;
   return <div className="transfer-plan">
     <div className="account-line"><strong>{data.name || project.name}</strong><ArrowRight size={16} /><bdi>{team.label ?? team.workspaceName} · Cloud</bdi></div>
@@ -127,10 +140,19 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
         onChange={event => setRetain(event.currentTarget.checked)} />{t('differs')}</label>}
     </> : <>
       <p>{t('access')}</p>
-      <div className="transfer-blocks"><Summary data={data} /></div>
-      <p>{t('afterTransfer')}</p>
+      {!!data.choices?.length && <TransferChoices key={data.previewId} choices={data.choices} selected={selected}
+        locked={!!data.canCancel || confirming} dirty={dirty} onChange={setPicked} onReview={() => {
+          if (pending.current || data.canCancel || !dirty) return;
+          review.current = { scope, includeIds: [...selected] };
+          setData(null);
+          setAttempt(n => n + 1);
+        }} />}
+      {!dirty && <>
+        <div className="transfer-blocks"><Summary data={data} /></div>
+        <p>{t('afterTransfer')}</p>
+      </>}
     </>}
-    <button type="button" className="primary-button" disabled={data.blocked || data.pendingChanges || full || (data.localChanged && !retain)}
+    <button type="button" className="primary-button" disabled={dirty || confirming || data.blocked || data.pendingChanges || full || (data.localChanged && !retain)}
       onClick={() => void confirm()}>{data.previouslyImported ? t('open') : t('confirmTransfer')}</button>
   </div>;
 }

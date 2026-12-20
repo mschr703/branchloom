@@ -100,7 +100,7 @@ export function App() {
       return () => { if (guards.current[id] === guard) delete guards.current[id]; };
     };
     return {
-      ideas: forView('ideas'), design: forView('design'), whiteboard: forView('whiteboard'),
+      board: forView('board'), ideas: forView('ideas'), design: forView('design'), whiteboard: forView('whiteboard'),
       memory: forView('memory'), team: forView('team'), calendar: forView('calendar'),
       workflows: forView('workflows'), terminal: forView('terminal'),
     };
@@ -716,6 +716,12 @@ export function App() {
   }, [openManagerFor, view, selectedWorkspace, selectedProject]);
   const resolvingTeam = projectId && !localLink;
   const shared = remoteBoard && { ...remoteBoard, expectedMemberId: remoteMemberId ?? undefined };
+  function openTeamManager() {
+    if (!setView('team')) return;
+    setChatDockOpen(false);
+    setTeamFocusDiscussion(null);
+    setManagerFocus(value => value + 1);
+  }
   const pageKey = shared ? JSON.stringify([shared.workspaceId, shared.projectId, shared.expectedMemberId]) : projectId;
   const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme };
   const common = {
@@ -746,6 +752,7 @@ export function App() {
     return {
       ...common,
       board: () => <RemoteTeamBoardView {...target} language={language} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
+        registerLeaveGuard={register.board}
         onOpenChat={(id) => openCardChat(id, 'team')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
       ideas: () => <SharedIdeasView {...scope} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} />,
@@ -761,7 +768,7 @@ export function App() {
       milestones: () => <TeamMilestonesView {...scope} onOpenCard={openProjectCard} />,
       activity: () => collaboration('activity'),
       changelog: () => <TeamChangelogView {...scope} onOpenCard={openProjectCard} />,
-      agents: () => <SharedAgentView {...scope} onOpenConversation={setView} onNavigate={setView} />,
+      agents: () => <SharedAgentView {...scope} onOpenConversation={setView} onNavigate={setView} onOpenManager={openTeamManager} />,
       terminal: () => <TeamTerminalView {...scope} onOpenTeam={() => setView('team')} onOpenAgents={openAgents} registerLeaveGuard={register.terminal} />,
       settings: () => <ProjectSettingsView {...settings} sharedProject={{ ...scope, projectName: target.projectName }}
         onOpenAgents={openAgents} onOpenTeam={() => setView('team')} onOpenWorkflows={() => setView('workflows')} />,
@@ -973,10 +980,7 @@ export function App() {
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
               onOpenCard={id => { if (openProjectCard(id)) setChatDockOpen(false); }}
               active={chatScope === 'team' && (chatDockOpen || view === 'chat')}
-              onDeviceManager={() => {
-                if (!setView('team')) return;
-                setChatDockOpen(false); setTeamFocusDiscussion(null); setManagerFocus(value => value + 1);
-              }} />
+              onDeviceManager={openTeamManager} />
           </Suspense>
         </div>
       </ProjectChatHost> : null}

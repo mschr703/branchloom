@@ -11,6 +11,7 @@ import { resolveCardMemory } from './card-memory';
 import { columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
+import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { cardRunGate, reserveCardSession } from './parallel-runs';
 import { buildAntigravityArgs } from './antigravity';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
@@ -231,8 +232,9 @@ export class SessionRunner {
     else this.pendingGitCaptures.delete(key);
   }
 
-  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; memory?: CardMemorySelection; overrides?: { model: string | null; effort: ColumnEffort | null } }): Session {
+  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; previewApproval?: string; memory?: CardMemorySelection; overrides?: { model: string | null; effort: ColumnEffort | null }; beforeRoundSpawn?: () => void }): Session {
     const card = this.store.card(input.cardId);
+    if (!input.beforeRoundSpawn) assertNoWorkflowRound(this.store.db, card.projectId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     assertNoTeamMemberRun(this.store.db, card.id);
     assertCardWireframeReady(this.store, card.id);
@@ -275,8 +277,12 @@ export class SessionRunner {
     const sharedLaunch = shared && teamAgentLaunch(shared, card.id, input.readOnly, agent.kind === 'codex');
     const directTask = input.directCardStart === true && !input.readOnly && Boolean(taskPrompt);
     const metadataInstructions = input.readOnly ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
-    const browserInstructions = input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
-    const proofInstructions = browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
+    if (input.previewApproval !== undefined && (!directTask || shared || input.useWorktree !== true || !this.browserBridge))
+      throw new Error('Offline preview requires a direct local card run.');
+    const browserInstructions = input.previewApproval !== undefined
+      ? this.browserBridge!.requirePreview(card.id, agent.id, input.previewApproval)
+      : input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
+    const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
     const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
@@ -339,7 +345,7 @@ export class SessionRunner {
           post: async (message) => postLocalCoordination(this.store, { ...scope, ...message }) });
       }
       metadataEnv = input.readOnly ? {} : this.metadataBridge?.environment(row.id, directTask) ?? {};
-      browserEnv = input.readOnly ? {} : this.browserBridge?.environment(row.id) ?? {};
+      browserEnv = input.readOnly ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent),
@@ -366,6 +372,8 @@ export class SessionRunner {
         cols: 100, rows: 30,
         name: 'xterm-256color',
       };
+      // Worktree preparation can outlast the explicitly authorized window.
+      input.beforeRoundSpawn?.();
       child = agent.kind === 'codex' && input.mode === 'one-shot'
         ? new CodexPipeProcess(launcher.executable, args, options)
         : spawnPty(launcher.executable, args, options);
@@ -432,6 +440,7 @@ export class SessionRunner {
   /** Resume a CLI-confirmed conversation ID, or open the cwd-scoped picker. Never replay the old prompt. */
   resumeCodex(input: { sessionId: string; picker?: boolean }): Session {
     const previous = this.store.session(input.sessionId);
+    assertNoWorkflowRound(this.store.db, previous.projectId);
     if (previous.state === 'running') throw new Error('Laufende Sitzung kann nicht erneut geöffnet werden.');
     if (previous.codexEphemeral) throw new Error('Dieser Codex-Einzellauf wurde ohne gespeichertes Codex-Gespräch gestartet. Starte für die Karte einen neuen Lauf.');
     const card = this.store.card(previous.cardId);
@@ -620,7 +629,7 @@ export class SessionRunner {
 
   send(input: { sessionId: string; text: string }): void {
     const child = this.processes.get(input.sessionId);
-    if (!child) throw new Error('Session is not running');
+    if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Session is not running');
     if (!input.text.trim() || input.text.length > 10_000 || /\0/.test(input.text)) throw new Error('Message must be 1-10000 characters');
     child.write(`${input.text}\r`);
     this.recordCapability(input.sessionId, 'input');

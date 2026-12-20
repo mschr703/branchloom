@@ -1,3 +1,4 @@
+import { holdSessionUntilExit, releaseExitedSession } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
 import type { Card } from '../shared/types';
 import type { DirectSessionReviewGate, SessionFinalizationReceipt } from '../shared/session-recovery';
@@ -39,12 +40,13 @@ export function sessionFinalization(store: StudioStore, sessionId: string): Sess
 
 /** Persist intent before kill(); a stopped session is not an exited process. */
 export function recordStopRequested(store: StudioStore, sessionId: string): void {
-  store.session(sessionId);
+  const session = store.session(sessionId);
   const stamp = new Date().toISOString();
   store.db.transaction(() => {
     store.db.prepare('INSERT OR IGNORE INTO session_finalizations (session_id) VALUES (?)').run(sessionId);
     store.db.prepare('UPDATE session_finalizations SET stop_requested_at = COALESCE(stop_requested_at, ?) WHERE session_id = ?').run(stamp, sessionId);
   })();
+  if (session.state === 'running') holdSessionUntilExit(store.db, sessionId);
 }
 
 /** Called only by the attached child process's onExit event. */
@@ -56,6 +58,7 @@ export function recordProcessExited(store: StudioStore, sessionId: string, exitC
     store.db.prepare(`UPDATE session_finalizations SET process_exited_at = ?, process_exit_code = ?
       WHERE session_id = ? AND process_exited_at IS NULL`).run(stamp, exitCode, sessionId);
   })();
+  releaseExitedSession(store.db, sessionId);
 }
 
 export function recordGitCaptureSettled(store: StudioStore, sessionId: string, captured: boolean): void {

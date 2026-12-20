@@ -15,6 +15,9 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
 import { applyTeamBoardChange } from './team-board-change';
+import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
+import { hasArchiveRequests } from './team-archive-requests';
+import { ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION } from '../shared/team-card-archive';
 import { checkedTeamLabels } from './team-board-labels';
 import { readTeamPlanSnapshot, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { teamBoardSnapshot } from './team-board';
@@ -30,6 +33,8 @@ import { checkedPlanRequest, sharedPlanBytes } from '../shared/team-workflow-pla
 import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM_ORDER_CHANGED, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED } from './team-run-order';
 import { checkedTeamRunOrderChange } from '../shared/team-run-order';
+import { checkedTeamCardBefore } from '../shared/team-run-order';
+import { insertTeamCardBefore } from './team-run-order';
 import { teamRunGates, TEAM_RUN_BLOCKED } from './team-run-gate';
 import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
@@ -344,6 +349,12 @@ export class TeamCoordinatorHttp {
         if (input.projectId !== projectId || (!read && (workflowPlans[2] || input.operation.action === 'read')))
           throw Error(TEAM_ORDER_INVALID);
         return reply(response, 200, teamWorkflowPlans(this.store, actorCredential, input, this.hostedAccountsRequired));
+      }
+      const before = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/predecessor$/.exec(path);
+      if (before && request.method === 'POST') {
+        const command = checkedTeamCardBefore(await body(request, 4096));
+        if (requestUrl.search || command.projectId !== before[1]) throw Error(TEAM_ORDER_INVALID);
+        return reply(response, 200, insertTeamCardBefore(this.store, actorCredential, command));
       }
       const order = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/order$/.exec(path);
       if (order && request.method === 'POST') {
@@ -836,6 +847,26 @@ export class TeamCoordinatorHttp {
         this.refreshWhiteboard();
         return reply(response, 200, { members: this.whiteboardSelections(projectId) });
       }
+      const cardArchive = /^\/v1\/projects\/([0-9a-f-]{36})\/card-archive$/.exec(path);
+      if (request.method === 'GET' && cardArchive) {
+        const projectId = cardArchive[1]!;
+        const before = requestUrl.searchParams.get('before') ?? undefined;
+        if (!UUID.test(projectId) || (before !== undefined && !UUID.test(before)) ||
+            request.url !== path + (before ? '?before=' + before : '')) throw Error('Invalid request body');
+        return reply(response, 200, readTeamCardArchive(this.store, actorCredential, projectId, before));
+      }
+      const archiveCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/(archive|archive-requests)$/.exec(path);
+      if (request.method === 'POST' && archiveCard) {
+        const command = await body(request);
+        if (request.url !== path || command.projectId !== archiveCard[1] || command.cardId !== archiveCard[2])
+          throw Error('Invalid request body');
+        const apply = archiveCard[3] === 'archive' ? changeTeamCardArchive : reviewTeamCardArchive;
+        const receipt = apply(this.store, actorCredential, command);
+        reply(response, 200, receipt);
+        if (!receipt.repeated && receipt.action !== 'reject' && receipt.action !== 'propose')
+          this.broadcastCard(archiveCard[1]!, receipt.cardId, receipt.revision);
+        return;
+      }
       const board = /^\/v1\/projects\/([0-9a-f-]{36})\/board$/.exec(path);
       const createCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards$/.exec(path);
       if (request.method === 'POST' && createCard) {
@@ -850,7 +881,7 @@ export class TeamCoordinatorHttp {
         if (focusValues.length > 1 || (focusValues.length === 1 && !UUID.test(focusValues[0]!)))
           return reply(response, 400, { error: 'Invalid focused card ID' });
         const view = this.store.db.transaction(() => {
-          requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
+          const reader = requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
           const snapshot = teamBoardSnapshot(this.store, board[1]!, focusValues[0]);
           const visibleCardIds = snapshot.cards.map((card) => card.id);
           const labels = new Map<string, string[]>();
@@ -861,9 +892,13 @@ export class TeamCoordinatorHttp {
           }
           // Only the authenticated project board carries group links. Shared viewer links stay unchanged.
           const groups = projectCoordinationLinks(this.store.db, board[1]!, visibleCardIds, this.now());
-          const rows = visibleCardIds.length ? this.store.db.prepare(`SELECT id, content_revision, assignee_member_id, planned_due_date, completed_at
-            FROM cards WHERE project_id = ? AND archived_at IS NULL AND id IN (${visibleCardIds.map(() => '?').join(',')})`)
-            .all(board[1]!, ...visibleCardIds) as Array<{ id: string; content_revision: number; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null }> : [];
+          const rows = visibleCardIds.length ? this.store.db.prepare(`SELECT id, content_revision, assignee_member_id,
+              planned_due_date, completed_at, s.stamp AS archiveStamp
+            FROM cards c LEFT JOIN team_card_archive_states s ON s.card_id=c.id
+            WHERE project_id = ? AND archived_at IS NULL AND id IN (${visibleCardIds.map(() => '?').join(',')})`)
+            .all(board[1]!, ...visibleCardIds) as Array<{ id: string; content_revision: number; assignee_member_id: string | null;
+              planned_due_date: string | null; completed_at: string | null; archiveStamp: string | null }> : [];
+          const stamps = new Map(rows.map(row => [row.id, row.archiveStamp]));
           const gates = teamRunGates(this.store, board[1]!, visibleCardIds, this.hostedAccountsRequired);
           const revisions = new Map(rows.map((row) => [row.id, row.content_revision]));
           const assignees = new Map(rows.map((row) => [row.id, row.assignee_member_id]));
@@ -891,7 +926,11 @@ export class TeamCoordinatorHttp {
             .all(board[1]!, ...visibleCardIds) as Array<{ runId: string; cardId: string;
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null }> : [];
-          return { ...snapshot, supportsBoardChanges: true, supportsWorkflowPlans: true, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
+          return { ...snapshot, supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
+            cardArchiveVersion: ARCHIVE_VERSION,
+            ...(hasArchiveRequests(this.store.db, reader, board[1]!) ? { pendingArchiveRequests: true } : {}),
+            cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
+            archiveStamp: stamps.get(card.id),
             ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
             ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
@@ -1086,7 +1125,7 @@ export class TeamCoordinatorHttp {
       }
       const priority = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/priority$/.exec(path);
       const title = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/title$/.exec(path);
-      const planning = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning$/.exec(path);
+      const planning = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/(planning|table-plan)$/.exec(path);
       const planningRequests = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning-requests$/.exec(path);
       const planningDecisions = /^\/v1\/projects\/([0-9a-f-]{36})\/planning-decisions$/.exec(path);
       const planningSource = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/planning-requests\/([0-9a-f-]{36})\/source$/.exec(path);
@@ -1127,7 +1166,13 @@ export class TeamCoordinatorHttp {
       }
       if (request.method === 'POST' && planning) {
         const value = await body(request);
+        const dated = planning[3] === 'table-plan';
+        if (requestUrl.search || dated !== Object.hasOwn(value, 'plannedDueDate') ||
+          dated !== Object.hasOwn(value, 'expectedPlannedDueDate')) throw Error('Invalid request body');
         const result = setTeamCardPlanning(this.store, { credential: actorCredential,
+          workspaceId: value.workspaceId as string | undefined, expectedMemberId: value.expectedMemberId as string | undefined,
+          plannedDueDate: value.plannedDueDate as string | null | undefined,
+          expectedPlannedDueDate: value.expectedPlannedDueDate as string | null | undefined,
           projectId: planning[1]!, cardId: planning[2]!, planningArea: value.planningArea as string | null,
           nextStep: value.nextStep as string | null, expectedRevision: value.expectedRevision as number,
           mutationId: value.mutationId as string });
@@ -1138,6 +1183,7 @@ export class TeamCoordinatorHttp {
       if (request.method === 'POST' && priority) {
         const value = await body(request);
         const result = setTeamCardPriority(this.store, { credential: actorCredential,
+          workspaceId: value.workspaceId as string | undefined, expectedMemberId: value.expectedMemberId as string | undefined,
           projectId: priority[1]!, cardId: priority[2]!, priority: value.priority as CardPriority,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string });
         reply(response, 200, result);
@@ -1312,7 +1358,9 @@ export class TeamCoordinatorHttp {
         reply(response, 503, { error: 'Selected team manager CLI is unavailable or failed.' });
       } else if (message.startsWith('Team manager returned')) {
         reply(response, 502, { error: 'Team manager returned an invalid answer.' });
-      } else if (message === 'Team card is active. Pause the queue and finish its run before moving it.') {
+      } else if (message === ARCHIVE_LIMIT) {
+        reply(response, 429, { error: message });
+      } else if (message === ARCHIVE_LOCKED || message === 'Team card is active. Pause the queue and finish its run before moving it.') {
         reply(response, 423, { error: message });
       } else if (message === 'Team card is active. Pause the queue and finish its run before changing its title.') {
         reply(response, 423, { error: message });
@@ -1322,7 +1370,8 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === 'Team card creation ID was already used for another action.') {
         reply(response, 409, { error: message });
-      } else if (message === 'Team card has an active agent run. Finish it before assigning a member.') {
+      } else if (message === 'Team card planning is locked by an active run.' ||
+        message === 'Team card has an active agent run. Finish it before assigning a member.') {
         reply(response, 423, { error: message });
       } else if (message === PROJECT_PAUSE_MESSAGE) {
         reply(response, 423, { error: PROJECT_PAUSE_MESSAGE });

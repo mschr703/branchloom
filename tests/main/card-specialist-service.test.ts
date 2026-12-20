@@ -242,3 +242,22 @@ it('counts failures, rejects reuse, limits the project across role changes and r
   clock.now += 86_400_001;
   expect(await service.start(request(await service.preview(cardId)))).toMatchObject({ attempts: 1, opinion });
 });
+
+it('rechecks the approved skill before starting a card review and sends only matching criteria', async () => {
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  const { projectId, cardId, service, select, request, run, qa } = fixture();
+  qa('receipt');
+  const old = await select(['qa']);
+  const skills = new ReviewSkillsService(store, {} as never, () => service.cancelProject(projectId));
+  const { draft } = await skills.handle({ projectId, role: 'qa', action: 'preview', from: { source: 'built-in', language: 'fr' } });
+  const enable = { projectId, action: 'activate' as const, ticket: draft!.ticket, selected: [0], confirmed: true as const, revision: 0 };
+  await skills.handle(enable);
+  await expect(service.start(request(old))).rejects.toThrow();
+  const current = await service.preview(cardId);
+  expect(current.criteria).toEqual([{ role: 'qa', criteria: [draft!.criteria[0]] }]);
+  const result = await service.start(request(current));
+  expect(result.opinion?.observation).toBe(opinion.observation);
+  expect(run.mock.calls[0]?.[3]).toEqual(current.criteria);
+  await skills.handle({ projectId, action: 'remove', role: 'qa', revision: 1 });
+  expect((await service.preview(cardId)).opinion).toBeFalsy();
+});

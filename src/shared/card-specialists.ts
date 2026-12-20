@@ -33,6 +33,7 @@ export interface SpecialistOpinion {
 
 interface Scope { projectId: string; cardId: string }
 export interface CardSpecialistPreview extends Scope {
+  criteria?: import('./review-skills').ReviewCriteria[];
   revision: number;
   roles: SpecialistRole[];
   paused: boolean;

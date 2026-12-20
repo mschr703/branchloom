@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AdvisoryReceipt } from './AdvisoryReceipt';
+import { DesignSkillHint } from './ReviewSkills';
 import { DesignConversation } from './DesignConversation';
 import { DesignRuleChange } from './DesignRuleChange';
 import { guideLabels } from './design-guide-language';
@@ -67,7 +69,7 @@ function GuideEditor({ projectId, actions, initial, onOpenAgents, team, onRefres
   const chat = (view ?? standaloneView) === 'chat';
   const [restored] = useState(() => ownerEdits.get(scope));
   const [conflict, setConflict] = useState(Boolean(restored?.draft && restored.revision !== initial.revision));
-  const [guide, setGuide] = useState(initial);
+  const [guide, setGuide] = useState<DesignReply>(initial);
   const [draft, setDraft] = useState<DesignRules>(restored?.draft ?? initial.draft);
   const [proposal, setProposal] = useState(restored?.proposal);
   const [question, setQuestion] = useState(restored?.question ?? '');
@@ -190,7 +192,7 @@ function GuideEditor({ projectId, actions, initial, onOpenAgents, team, onRefres
         <RefreshCw size={15} aria-hidden /> {t('reload')}
       </button>
     </div>}
-    <DesignConversation active={chat} guide={guide} remote={Boolean(team)} paused={paused} busy={busy}
+    <DesignConversation receipt={guide.usage && <AdvisoryReceipt usage={guide.usage} />} active={chat} guide={guide} remote={Boolean(team)} paused={paused} busy={busy}
       sending={pending === 'thinking'} ready={agentReady} canClear={!changed} question={question}
       failure={failure} notice={status} proposal={Boolean(proposal)} conflict={conflict}
       onChange={value => { setQuestion(value); setFailure(''); setNotice(''); }}
@@ -199,8 +201,9 @@ function GuideEditor({ projectId, actions, initial, onOpenAgents, team, onRefres
       profile={agents === null ? <div className="conversation-agent inline-error" role="alert">{t('loadAgents')}
         <button type="button" className="text-button" disabled={busy}
           onClick={() => { setAgents(undefined); setProfileAttempt(value => value + 1); }}>{t('reload')}</button>
-      </div> : agents ? <ConversationAgentSetup scope={{ projectId, role: 'design', team }} agents={agents}
-        onReadyChange={setAgentReady} disabled={busy} onOpenAgents={onOpenAgents} /> : null} />
+      </div> : agents ? <><ConversationAgentSetup scope={{ projectId, role: 'design', team }} agents={agents}
+        onReadyChange={setAgentReady} disabled={busy} onOpenAgents={onOpenAgents} />
+        <DesignSkillHint projectId={projectId} team={team} /></> : null} />
     <div className="design-rules" hidden={chat} ref={rules} tabIndex={-1}>
       {conflict && <div className="design-rule-conflict" role="alert">
         <strong>{t(team ? 'teamConflict' : 'conflict')}</strong>

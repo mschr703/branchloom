@@ -18,6 +18,7 @@ interface Props extends TeamManagerScope {
   board: CollaborativeTeamBoard;
   offline: boolean;
   deviceSuggestions?: TeamManagerProposal[];
+  onOverview?: (value: TeamManagerCoordinationOverview | null) => void;
   standalone?: boolean;
   workflow?: boolean;
   canReorder?: boolean;
@@ -220,7 +221,7 @@ export function TeamManagerCoordination(props: Props) {
 }
 
 function ProjectManager({ workspaceId, projectId, memberId, canManage: workspaceAllows, board, offline, refresh, cardEditing, onEditing, onOpenCard,
-  onSelect, onSaved, onAccessDenied, deviceSuggestions, review, standalone = false, workflow = false, canReorder = true, onSaving }: Props) {
+  onSelect, onSaved, onAccessDenied, deviceSuggestions, onOverview, review, standalone = false, workflow = false, canReorder = true, onSaving }: Props) {
   const panelId = useId();
   const [expanded, setExpanded] = useState(standalone || workflow);
   useEffect(() => { if (deviceSuggestions?.length) setExpanded(true); }, [deviceSuggestions]);
@@ -240,6 +241,10 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   const writing = useRef(false);
   const scope = { workspaceId, projectId, expectedMemberId: memberId };
   const ready = state === 'ready' && !offline;
+  useLayoutEffect(() => {
+    onOverview?.(ready ? report : null);
+    return () => onOverview?.(null);
+  }, [ready, report, onOverview]);
   const canAnalyze = workspaceAllows !== false && !standalone && report?.canManage && report.canAnalyze && typeof window.studio.analyzeTeamCoordination === 'function'
     && typeof window.studio.teamManagerSettings === 'function';
   const canManage = workspaceAllows !== false && report?.canManage && typeof window.studio.saveTeamCoordination === 'function';
