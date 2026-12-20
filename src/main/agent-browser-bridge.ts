@@ -92,6 +92,7 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
     const token = authorization?.[1];
     const grant = token ? this.grants.get(token) : undefined;
     if (!grant) { respond(response, 401, { error: 'Invalid or expired browser capability.' }); return; }
+    let ownsRead = false;
     try {
       const route = new URL(request.url ?? '', `http://127.0.0.1:${this.port}`);
       const proof = route.searchParams.has('proof');
@@ -104,6 +105,7 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
       if (session.state !== 'running' || !policy.enabled || !policy.origin || policy.origin !== grant.origin || grant.used >= MAX_READS_PER_SESSION || grant.inFlight) throw new Error('Browser inspection is unavailable, busy or exhausted.');
       grant.used += 1;
       grant.inFlight = true;
+      ownsRead = true;
       const allowed = () => {
         try {
           const current = this.store.session(grant.sessionId);
@@ -120,7 +122,7 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
     } catch (reason) {
       respond(response, 409, { error: reason instanceof Error ? reason.message : 'Browser inspection failed.' });
     } finally {
-      grant.inFlight = false;
+      if (ownsRead) grant.inFlight = false;
     }
   }
 }

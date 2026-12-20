@@ -16,6 +16,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   type TeamRole } from './team-workspace';
 import { applyTeamBoardChange } from './team-board-change';
 import { checkedTeamLabels } from './team-board-labels';
+import { readTeamPlanSnapshot, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { teamBoardSnapshot } from './team-board';
 import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from './team-design-proofs';
 import { PROOF_BODY_LIMIT, PROOF_UNAVAILABLE, type ProofCommand } from '../shared/team-design-proofs';
@@ -24,6 +25,8 @@ import type { TeamCoordinationPost } from '../shared/team-coordination';
 import { decideTeamCardPlanning, listPendingTeamCardPlanningDecisions, listTeamCardPlanningRequests, proposeTeamCardPlanning,
   teamCardPlanningSource } from './team-card-planning-requests';
 import { assessTeamMemberRunCollisions } from './team-member-collisions';
+import { teamWorkflowPlans } from './team-workflow-plan';
+import { checkedPlanRequest, sharedPlanBytes } from '../shared/team-workflow-plan';
 import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM_ORDER_CHANGED, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED } from './team-run-order';
 import { checkedTeamRunOrderChange } from '../shared/team-run-order';
@@ -40,6 +43,8 @@ import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
 import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
+import { readTeamDeputy, changeTeamDeputy } from './team-manager-deputy';
+import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
@@ -313,6 +318,33 @@ export class TeamCoordinatorHttp {
       }
       const actorCredential = credential(request);
       const hostedAccount = this.hostedAccountsRequired ? requireHostedAccount(this.store.db, actorCredential) : null;
+      const planSnapshot = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-snapshot$/.exec(path);
+      if (planSnapshot && request.method === 'GET') {
+        if (!UUID.test(planSnapshot[1]!) || request.url !== path || request.headers['transfer-encoding'] ||
+          Number(request.headers['content-length'] ?? 0) !== 0) throw Error('Invalid request body');
+        return reply(response, 200, readTeamPlanSnapshot(this.store, actorCredential, planSnapshot[1]!, this.now(), this.sharedLabels));
+      }
+      const deputy = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/deputy$/.exec(path);
+      if (deputy && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = deputy[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
+        if (this.managerExecutor || !this.hostedAccountsRequired) throw new Error(deputyDenied);
+        return reply(response, 200, request.method === 'GET'
+          ? readTeamDeputy(this.store.db, actorCredential, projectId, this.now())
+          : changeTeamDeputy(this.store.db, actorCredential, projectId, await body(request, 2048), this.now()));
+      }
+      const workflowPlans = /^\/v1\/projects\/([0-9a-f-]{36})\/workflow-plans(?:\/([0-9a-f-]{36}))?$/.exec(path);
+      if (workflowPlans && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = workflowPlans[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw Error(TEAM_ORDER_INVALID);
+        const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        const read = request.method === 'GET';
+        const input = checkedPlanRequest(read ? { workspaceId: actor.workspaceId, expectedMemberId: actor.id, projectId,
+          operation: { action: 'read', select: workflowPlans[2] ?? null } } : await body(request, sharedPlanBytes + 8192));
+        if (input.projectId !== projectId || (!read && (workflowPlans[2] || input.operation.action === 'read')))
+          throw Error(TEAM_ORDER_INVALID);
+        return reply(response, 200, teamWorkflowPlans(this.store, actorCredential, input, this.hostedAccountsRequired));
+      }
       const order = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/order$/.exec(path);
       if (order && request.method === 'POST') {
         const input = checkedTeamRunOrderChange(await body(request, 4096));
@@ -859,7 +891,7 @@ export class TeamCoordinatorHttp {
             .all(board[1]!, ...visibleCardIds) as Array<{ runId: string; cardId: string;
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null }> : [];
-          return { ...snapshot, supportsBoardChanges: true, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
+          return { ...snapshot, supportsBoardChanges: true, supportsWorkflowPlans: true, cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
             ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
@@ -1181,7 +1213,7 @@ export class TeamCoordinatorHttp {
         message === 'Team plan request has already been decided.' ||
         message === 'Team plan requester no longer has project access.') {
         reply(response, 409, { error: message });
-      } else if (message === 'Whiteboard snapshot is too large for team preview.') {
+      } else if (message === 'Whiteboard snapshot is too large for team preview.' || message === SNAPSHOT_TOO_LARGE) {
         reply(response, 413, { error: message });
       } else if (message === 'Only a project owner or admin may accept a Whiteboard plan.' ||
         message === 'Accepted Whiteboard objects cannot be changed through a draft edit.' ||
@@ -1189,6 +1221,8 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: message });
       } else if (message === 'Pause the project queue before promoting a Whiteboard draft.') {
         reply(response, 423, { error: message });
+      } else if (message === deputyDenied || message === deputyChanged) {
+        reply(response, message === deputyDenied ? 403 : 409, { error: message });
       } else if (message === TEAM_ORDER_INVALID || message === TEAM_ORDER_DENIED || message === TEAM_ORDER_CYCLE ||
         message === TEAM_ORDER_CHANGED || message === TEAM_ORDER_LOCKED) {
         reply(response, message === TEAM_ORDER_DENIED ? 403 : message === TEAM_ORDER_CYCLE ? 422

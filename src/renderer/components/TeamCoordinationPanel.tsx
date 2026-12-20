@@ -22,6 +22,7 @@ interface BoardCard {
 }
 
 interface Props extends TeamCoordinationTarget {
+  discussion?: { onAsk?: (id: string) => void };
   previewGate?: import('../../shared/team-run-gate').TeamRunGate;
   cards: readonly BoardCard[];
   canManage?: boolean;
@@ -187,7 +188,7 @@ export function TeamCoordinationPanel(props: Props) {
   return <CardCoordination key={[props.workspaceId, props.projectId, props.cardId, props.expectedMemberId, props.canManage].join('/')} {...props} />;
 }
 
-function CardCoordination({ previewGate, workspaceId, projectId, cardId, expectedMemberId, canManage: workspaceAllows, cards, offline = false, initiallyOpen = false,
+function CardCoordination({ discussion, previewGate, workspaceId, projectId, cardId, expectedMemberId, canManage: workspaceAllows, cards, offline = false, initiallyOpen = false,
   onOpenCard, onSaved, onEditing, onQuestions, onAccessDenied, onSaving }: Props) {
   const [open, setOpen] = useState(initiallyOpen);
   const [snapshot, setSnapshot] = useState<TeamCoordinationSnapshot | null>(null);
@@ -325,6 +326,24 @@ function CardCoordination({ previewGate, workspaceId, projectId, cardId, expecte
         : /Agent arbeitet noch|locked by an active run/.test(detail) ? 'Warte auf das Ende der beteiligten Agentenläufe.'
         : 'Änderung nicht bestätigt. Prüfe den Teamstand und ob eine Karte schon zu einer anderen Absprache gehört.');
     } finally { writing.current = false; setBusy(false); }
+  }
+
+  if (discussion) {
+    if (!ready || !group) return null;
+    return <details className="team-coordination team-discussion-coordination">
+      <summary><ChevronRight size={14} aria-hidden="true" /><MessagesSquare size={16} aria-hidden="true" />
+        Agentenabstimmung <span>{summary}</span>
+      </summary>
+      <div className="team-coordination-content">
+        <p>{group.stale ? 'Diese Absprache ist veraltet.' : 'Nur zum Lesen. Teamnachrichten erreichen die Agenten nicht automatisch.'}</p>
+        <CoordinationHistory group={group} board={board} pending={pending} ready={false} />
+        {questions > 0 && !group.stale && <p>Nur der Lauf einer anderen beteiligten Karte kann hier antworten.
+          Der Abruf durch den fragenden Lauf wird gesondert belegt.</p>}
+        {questions > 0 && !group.stale && discussion.onAsk &&
+          <button type="button" className="text-button" onClick={() => discussion.onAsk?.(cardId)}>
+            Blockade privat mit dem Manager klären</button>}
+      </div>
+    </details>;
   }
 
   return <details className="team-coordination" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>

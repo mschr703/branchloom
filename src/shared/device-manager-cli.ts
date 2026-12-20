@@ -12,6 +12,8 @@ export interface DeviceManagerCard {
 export interface DeviceManagerInput {
   agent: AgentPreset;
   signal: AbortSignal;
+  focused?: true;
+  advice?: import('./team-manager-specialists').TeamSpecialistNote[];
   question: string;
   cards: DeviceManagerCard[];
 }

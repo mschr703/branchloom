@@ -75,6 +75,15 @@ export class JointProjectSnapshot {
     this.current.put(path, mime, bytes);
   };
 
+  /** A removed HTML target is still selectable when it belonged to the verified base. */
+  checkPages() {
+    const removed = this.receipt.comparison?.before.filter(([path, oid]) => oid && webType(path) && isPage(path))
+      .map(([path]) => path) ?? [];
+    return [...new Set([...this.current.files.keys()].filter(isPage).concat(removed))].sort();
+  }
+
+  checkFrame = (page: string, viewport: 'desktop' | 'mobile') => this.current.frame(page, viewport);
+
   contributions() {
     return this.receipt.contributions.map(({ runId }, i) => ({
       runId, files: this.receipt.paths![i]!.map(path => ({

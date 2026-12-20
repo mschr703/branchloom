@@ -137,10 +137,15 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     finally { inFlight.current = false; setBusy(false); }
   }
 
-  function submit(action: AccountAction) {
+  function submit(action: AccountAction, challenge?: () => void) {
     if (action.action === 'logout' && !beforeTransfer()) return Promise.resolve(false);
     return run(async () => {
-      const result = await window.studio.personalAccount(action);
+      let result;
+      try { result = await window.studio.personalAccount(action); }
+      catch (reason) {
+        if (action.action !== 'login' || !challenge || !/\bCLOUD_MFA\b/.test(String(reason))) throw reason;
+        challenge(); return;
+      }
       replace(result);
       if (action.action === 'logout') {
         onSignedOut(connections.filter(c => c.personal).map(c => c.workspaceId));
@@ -244,7 +249,10 @@ export function AccountHub({ target, personal, replace, reload, projects, active
           onConnectionChange={onConnected} onSignedOut={refresh} />
       </>;
       return <PersonalLogin key={page} busy={busy} submit={submit} register={page === 'register'}
-        change={() => go(page === 'login' ? 'register' : 'login')} />;
+        reset={input => run(async () => {
+          const result = await window.studio.personalMfa(input);
+          if (result.action !== 'reset') throw new Error('CLOUD_INVALID');
+        })} clearError={() => setError('')} change={() => go(page === 'login' ? 'register' : 'login')} />;
     }
     if (page === 'manage' && selected) return <AccountTeamAdmin team={selected} busy={setBusy}
       onChanged={() => updateDirectory(selected)} open={(id, area) => open(selected, id, area)}

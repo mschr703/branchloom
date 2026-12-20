@@ -94,7 +94,7 @@ function Editor({ card, board, workspaceId, projectId, memberId, onReload, initi
     {links.length >= 8 && <p>Es sind bereits acht Vorgänger hinterlegt.</p>}
     {!selection && editable.map(c => <button key={c.id} type="button" className="text-button" disabled={saving || lock || busy(c)}
       onClick={() => choose('remove', c)}>Vorgänger {label(c)} lösen …</button>)}
-    {links.some(d => d.source !== 'manual') && <p>Verknüpfungen aus dem Whiteboard oder aus Teilaufgaben bleiben erhalten.</p>}
+    {links.some(d => d.source !== 'manual') && <p>Verknüpfungen aus Vorlagen, dem Whiteboard und Teilaufgaben bleiben erhalten.</p>}
     {selection && <div>
       <div className="team-order-direction"><bdi>{selection.parent}</bdi>
         <span><ArrowDown size={14} aria-hidden="true" /> {selection.command.action === 'add' ? 'danach' : 'Verknüpfung lösen'}</span>

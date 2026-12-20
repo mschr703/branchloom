@@ -4,7 +4,7 @@ import { currentRunBase } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
-import { cardRunDependencies, runDependencyRows } from './parallel-runs';
+import { cardRunDependencies, pendingWorkflowEdges, runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
 import { coordinationForCard } from './team-coordination';
@@ -155,13 +155,34 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       .all(projectId, JSON.stringify(cardIds)) as { id: string }[];
     for (const { id } of rows) gates.set(id, { cardId: id, canStart: true, dependencies: [] });
     const producers = new Map<string, Evidence | null>();
+    // A project may also be hosted from a local desktop. An unfinished local route
+    // must block the same card on a member device, including a reservation retry.
+    for (const edge of pendingWorkflowEdges(store.db, [...gates.keys()])) {
+      const gate = gates.get(edge.child)!;
+      if (!edge.prerequisite) throw new Error(TEAM_RUN_BLOCKED);
+      gate.dependencies.push({ prerequisiteCardId: edge.prerequisite, source: 'plan',
+        status: 'blocked', detail: TEAM_RUN_WAITING.plan, runId: null });
+      gate.canStart = false;
+    }
+    const required = store.db.prepare(`SELECT b.card_id AS child, edge.value AS parent
+      FROM team_workflow_bindings b, json_each(b.after_json) edge
+      WHERE b.card_id IN (SELECT value FROM json_each(?))`)
+      .all(JSON.stringify([...gates.keys()])) as { child: string; parent: string }[];
     const edges = runDependencyRows(store, [...gates.keys()]);
+    const protectedPairs = new Set(required.map(({ child, parent }) => child + '/' + parent));
+    for (const { child, parent } of required) {
+      if (edges.some(item => item.child_card_id === child && item.prerequisite_id === parent)) continue;
+      const gate = gates.get(child)!;
+      gate.canStart = false;
+      gate.dependencies.push({ prerequisiteCardId: parent, source: 'plan', status: 'blocked', detail: TEAM_RUN_WAITING.plan, runId: null });
+    }
     if (!edges.length) return gates;
     const receipts = latestMembers(store, projectId, [...new Set(edges.map(edge => edge.prerequisite_id))]);
     const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
     for (const edge of edges) {
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
+      if (gate.dependencies.some(value => value.prerequisiteCardId === id)) continue;
       if (!producers.has(id)) producers.set(id, producerEvidence(store, projectId, id, base, receipts.get(id), stale));
       let evidence = producers.get(id);
       if (!evidence) {
@@ -169,7 +190,8 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
         const { status } = cardRunDependencies(store, child, [edge]).items[0]!;
         evidence = { status, detail: status === 'blocked' ? TEAM_RUN_WAITING.local : TEAM_RUN_READY[status], runId: null };
       }
-      gate.dependencies.push({ prerequisiteCardId: id, source, ...evidence });
+      gate.dependencies.push({ prerequisiteCardId: id,
+        source: protectedPairs.has(child + '/' + id) ? 'plan' : source, ...evidence });
       if (evidence.status === 'blocked') gate.canStart = false;
     }
     return gates;

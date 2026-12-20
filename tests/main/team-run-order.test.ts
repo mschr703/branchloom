@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { approveCardDependency, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
+import { saveWorkflowPlan, applyWorkflowPlan } from '../../src/main/workflow-plan';
 import { StudioStore } from '../../src/main/store';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { coordinationForCard, saveTeamCoordination } from '../../src/main/team-coordination';
@@ -432,3 +433,25 @@ it.each(['cycle', 'pause', 'existing', 'denied', 'different child', 'stale', 're
     expect(store.db.prepare('SELECT 1 FROM team_card_commands WHERE mutation_id = ?').get(input.order?.mutationId ?? 'none'))
       .toBeUndefined();
   });
+
+it('enforces a local plan on member devices and rejects adding it while another device holds a reservation', () => {
+  function prepare() {
+    const f = fixture();
+    const steps = [{ columnId: f.columnId, role: null, requireApproval: false, instruction: '' }];
+    const plan = saveWorkflowPlan(f.store, { previous: null, projectId: f.projectId, plan: { name: 'Private route name',
+      tasks: [{ id: 'later', description: '', title: 'Later', steps, after: ['first'] },
+        { id: 'first', description: '', title: 'First', steps, after: [] }] } });
+    return { ...f, attach: () => applyWorkflowPlan(f.store, { ...plan, requestId: 'route',
+      bindings: [{ taskId: 'later', card: f.store.card(f.child) }, { taskId: 'first', card: f.store.card(f.parent) }] }) };
+  }
+  const f = prepare();
+  f.attach();
+  expect(f.gate()).toMatchObject({ canStart: false,
+    dependencies: [{ source: 'plan', prerequisiteCardId: f.parent, status: 'blocked', runId: null }] });
+  expect(JSON.stringify(f.gate())).not.toContain('Private route name');
+  expect(() => f.reserve(f.child)).toThrow(TEAM_RUN_BLOCKED);
+  const busy = prepare();
+  busy.reserve(busy.child);
+  expect(busy.attach).toThrow('Wait until the selected cards are free.');
+  expect(busy.store.snapshot(busy.projectId).workflows).toHaveLength(0);
+});

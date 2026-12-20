@@ -129,6 +129,38 @@ describe('local browser agent policy', () => {
     } finally { runner.dispose(); bridge.close(); store.close(); }
   }, 15_000);
 
+  it('keeps the active read locked across rejected requests until its own inspection finishes', async () => {
+    const { store, project, run } = fixture();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const inspected: string[] = [];
+    const bridge = new AgentBrowserBridge(store, async (origin, path) => {
+      inspected.push(path);
+      if (path === '/first') { entered(); await pending; }
+      return { url: origin + path, title: '', text: '', readAt: new Date().toISOString(), truncated: false };
+    });
+    setAgentBrowserPolicy(store, { projectId: project.id, enabled: true, origin: 'http://127.0.0.1:5173' });
+    await bridge.start();
+    const env = bridge.environment(run.id);
+    const get = (query: string) => fetch(env.BRANCHLOOM_AGENT_BROWSER_URL + query,
+      { headers: { Authorization: 'Bearer ' + env.BRANCHLOOM_AGENT_BROWSER_TOKEN } });
+    const first = get('?path=/first');
+    try {
+      await started;
+      expect((await get('?path=/second')).status).toBe(409);
+      expect((await get('?path=/third')).status).toBe(409);
+      expect((await get('?unsupported=1')).status).toBe(409);
+      expect((await get('?path=/fourth')).status).toBe(409);
+      expect(inspected).toEqual(['/first']);
+      release();
+      expect((await first).status).toBe(200);
+      expect((await get('?path=/next')).status).toBe(200);
+      expect(inspected).toEqual(['/first', '/next']);
+    } finally { release(); await first; bridge.close(); store.close(); }
+  });
+
   it('does not return page text when permission is revoked during a pending read', async () => {
     const { store, project, run } = fixture();
     let release!: () => void;

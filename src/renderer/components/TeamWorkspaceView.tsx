@@ -26,6 +26,7 @@ import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamChatChannel } from './TeamChatChannel';
 import { DeviceTeamManager } from './DeviceTeamManager';
+import { TeamManagerDeputyPanel, useTeamManagerDeputy } from './TeamManagerDeputy';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import { TeamManagerActivity } from './TeamManagerActivity';
 import { TeamJointResults, TeamShareSwitch } from './TeamJointResults';
@@ -409,7 +410,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       if (!active || !saved || (expectedMemberId && saved.memberId !== expectedMemberId)) return;
       const profile = { memberId: saved.memberId, displayName: saved.displayName };
       setCloud(profile);
-      if (saved.role === 'owner' && window.studio.supportsDeviceManager?.()) {
+      if (window.studio.supportsDeviceManager?.() && (saved.role === 'owner' || typeof window.studio.teamManagerDeputy === 'function')) {
         const manager = await window.studio.teamManagerSettings(workspaceId, saved.memberId);
         if (active && manager.workspaceId === workspaceId && manager.repliesSupported === false)
           setCloud({ ...profile, onDevice: true });
@@ -453,9 +454,13 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const managerOffline = Boolean(error || rosterError);
   const ownerPermission = currentMember?.role === 'owner' && currentMember.projectAccess === 'edit'
     && currentMember.canManageTask && currentMember.canStartAgent;
-  const deviceManager = owner && !localOwner && cloud?.onDevice && cloud.memberId === memberId
+  const deputy = useTeamManagerDeputy({ workspaceId, projectId, memberId }, Boolean(admin && !managerOffline &&
+    !localOwner && !archived && cloud?.onDevice && cloud.memberId === memberId && currentMember?.projectAccess === 'edit' &&
+    selectedProject?.canAcceptPlan && selectedProject.canManageTask && selectedProject.canStartAgent));
+  const deviceManager = (owner || deputy.acting) && !localOwner && cloud?.onDevice && cloud.memberId === memberId
     && selectedProject?.canAcceptPlan && selectedProject.canManageTask && selectedProject.canStartAgent
-    && (ownerPermission || (managerEditing && !currentMember && isTransportOutage(rosterError)))
+    && (ownerPermission || (deputy.acting && currentMember?.role === 'admin') ||
+      (managerEditing && !currentMember && isTransportOutage(rosterError)))
     && typeof window.studio.deviceManagerSettings === 'function';
   const agentAccess = localOwner || error || !currentMember || !selectedProject || archived ? undefined
     : owner && currentMember.role === 'owner' ? 'owner'
@@ -636,8 +641,9 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         {workArea === 'manager' && <>
           {board && memberId && !managerOffline && !archived && <TeamJointResults key={memberId} {...scoped} memberId={memberId}
             board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
+          {!archived && !managerOffline && <TeamManagerDeputyPanel key={memberId} state={deputy} owner={owner} members={members ?? []} />}
           {archived ? <p className="team-workspace-muted">{t.openActive}</p> : deviceManager ? board && (!managerOffline || managerEditing)
-            ? <DeviceTeamManager key={memberId} {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard}
+            ? <DeviceTeamManager key={memberId + (deputy.acting?.id ?? '')} {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard}
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">{t.needAccess}</p>
             : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)} />}
@@ -659,7 +665,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         {memberId && <div hidden={workArea !== 'discussion'}>
           <TeamChatChannel {...scoped} memberId={memberId} canPost={selectedProject.canEditDraft}
             canPropose={selectedProject.canProposePlan} canAskManager={owner && !archived} localOwner={Boolean(localOwner)}
-            deviceMode={deviceManager && !managerOffline ? 'inline' : undefined}
+            deviceMode={deviceManager && !managerOffline ? 'inline' : undefined} deviceDeputy={deputy.acting}
             onDeviceManager={() => setWorkArea('manager')} onOpenCard={onOpenCard} onRecheck={refreshMembers}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}
             focusTopic={managerRunFocus ?? (focusDiscussion && isHere(focusDiscussion) ?

@@ -1,0 +1,42 @@
+import type { LanguagePreference } from '../language';
+
+const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
+
+const copy = {
+  draft: line('Die Vorlage ist im Projekt sichtbar. Erst die Übernahme legt Karten und Abhängigkeiten an.',
+    'The project can see the template. Cards and dependencies are created only when you apply it.',
+    'Le modèle est visible dans le projet. Son application crée les cartes et leurs dépendances.',
+    '模板对项目成员可见，应用后才会创建卡片及依赖关系。', 'Шаблон виден в проекте. Карточки и зависимости создаются только при применении.'),
+  apply: line('Karten und Ablauf übernehmen', 'Apply cards and workflow', 'Appliquer les cartes et le flux', '应用卡片和工作流', 'Применить карточки и процесс'),
+  policy: line('Vorhandene Karten behalten Text und Position. Neue Abhängigkeiten können Starts blockieren. Es startet kein Agent.',
+    'Existing cards keep their text and position. New dependencies can block runs. No agent starts.',
+    'Les cartes existantes gardent leur texte et leur position. Les dépendances peuvent bloquer des exécutions. Aucun agent ne démarre.',
+    '现有卡片保留原文和位置。新增依赖可能阻止运行。不会启动智能体。', 'Содержимое и позиции карточек сохраняются. Новые зависимости могут блокировать запуск. Агенты не запустятся.'),
+  role: line('Rollen sind Vorschläge. Jedes Mitglied startet den eigenen Agenten selbst.', 'Roles are suggestions. Each member starts their own agent.',
+    'Les rôles sont suggérés. Chaque membre lance son propre agent.', '角色仅为建议，每位成员自行启动其智能体。', 'Роли рекомендованы. Каждый участник сам запускает своего агента.'),
+  start: line('Startspalte für neue Karten', 'First column for new cards', 'Colonne initiale des nouvelles cartes', '新卡片的起始列', 'Столбец для новых карточек'),
+  open: line('Ablauf ansehen', 'View workflow', 'Voir le flux', '查看工作流', 'Открыть процесс'),
+  next: line('Schritt wählen', 'Select stage', 'Choisir l’étape', '选择步骤', 'Выбрать этап'),
+  move: line('Karte verschieben', 'Move card', 'Déplacer la carte', '移动卡片', 'Переместить карточку'),
+  inactive: line('Spalte ohne automatischen Start nötig.', 'A column without auto-start is required.', 'Il faut une colonne sans démarrage automatique.',
+    '需要不自动启动的列。', 'Нужен столбец без автозапуска.'),
+  moveWarning: line('Der Spaltenwechsel ändert den Kartenstand. Folgeaufgaben können einen neuen Nachweis brauchen.',
+    'Moving changes the card revision. Follow-up tasks may need fresh evidence.',
+    'Un déplacement change la révision de la carte. Les tâches suivantes peuvent demander une nouvelle preuve.',
+    '移动会更改卡片版本。后续任务可能需要新的证明。', 'При перемещении меняется версия карточки. Для следующих задач может понадобиться новое подтверждение.'),
+  close: line('Ablauf entfernen', 'Remove workflow', 'Retirer le flux', '移除工作流', 'Удалить процесс'),
+  question: line('Ablauf entfernen? Die Karten und ihre Abhängigkeiten bleiben auf dem Board.',
+    'Remove workflow? Cards and dependencies stay on the board.', 'Retirer le flux ? Les cartes et leurs dépendances restent sur le tableau.',
+    '移除工作流？卡片及其依赖关系会保留在看板上。', 'Удалить процесс? Карточки и зависимости останутся на доске.'),
+  lock: line('Diese Karte oder das Projekt ist gerade gesperrt.', 'This card or project is currently locked.',
+    'Cette carte ou ce projet est verrouillé.', '该卡片或项目已锁定。', 'Карточка или проект сейчас заблокированы.'),
+  stale: line('Der Stand hat sich geändert. Aktualisiere die Ansicht und prüfe die Zuordnung.', 'The project changed. Refresh and check the assignments.',
+    'Le projet a changé. Actualisez et vérifiez les associations.', '项目已更改。请刷新并检查分配。', 'Проект изменился. Обновите данные и проверьте связи.'),
+  conflict: line('Diese Zuordnung würde einen Kreis bilden.', 'These assignments would create a cycle.',
+    'Ces associations créeraient un cycle.', '此分配将产生循环依赖。', 'При таком назначении возникнет цикл.'),
+  confirm: line('Bitte diesen Vorgang erneut bestätigen. Die erste Antwort fehlt.', 'Confirm the same action again. The first reply was lost.',
+    'Confirmez cette opération à nouveau. La réponse manque.', '请再次确认同一操作，未收到首次响应。', 'Подтвердите то же действие ещё раз. Первый ответ не получен.'),
+  update: line('Für gemeinsame Vorlagen braucht der Teamserver ein Update.', 'Update the team server to use shared templates.',
+    'Mettez à jour le serveur d’équipe pour les modèles partagés.', '请更新团队服务器以使用共享模板。', 'Обновите сервер команды для использования общих шаблонов.'),
+};
+export const teamPlanText = (language: LanguagePreference) => (key: keyof typeof copy) => copy[key][language];

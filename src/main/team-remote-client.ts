@@ -1,6 +1,7 @@
 import { checkedProfileChange, profileBodyLimit, profileChanged, profileInvalid, profileTaken, profileUnavailable,
   validProfileName, validProfilePicture, validProfileRevision, type MemberProfile, type ProfileChange, type ProfileScope } from '../shared/team-profile';
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
+import { checkedPlanRequest, checkedPlanLibrary, type TeamPlanLibrary, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
 import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
   TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID } from '../shared/team-run-order';
 import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
@@ -31,9 +32,12 @@ import type { ActiveTeamInvitation, TeamMember, TeamRole, TeamMemberColor, TeamM
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
 import { checkedTeamLabels } from './team-board-labels';
+import { TEAM_PLAN_SNAPSHOT_LIMIT, type TeamPlanSnapshot, type TeamPlanSnapshotTarget } from '../shared/team-plan-snapshot';
+import { checkedSnapshotReply, checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { checkedCoordinationText, validCoordinationExpectations } from './team-coordination';
 import { checkedManagerOverview, checkedManagerProposals } from './team-manager-response';
 import { validManagerCheck, validManagerProof } from '../shared/team-manager-check-validation';
+import { checkedDeputy, validDeputyCommand, type DeputyCommand } from '../shared/team-manager-deputy';
 import type { TeamManagerAnalysis, TeamManagerScope, TeamManagerProof } from '../shared/team-manager-coordination';
 import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, TEAM_MESSAGE_LIMIT,
   type TeamCoordinationLink, type TeamCoordinationRef, type TeamCoordinationMessage, type TeamRunCoordinationTarget,
@@ -174,6 +178,7 @@ export class TeamRemoteAccessDeniedError extends Error {
 
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
   supportsBoardChanges?: boolean;
+  supportsWorkflowPlans?: boolean;
   cards: Array<TeamBoardSnapshot['cards'][number] & { revision: number; assigneeMemberId: string | null;
     labels?: string[];
     coordination?: TeamCoordinationLink; runGate?: TeamRunGate;
@@ -642,6 +647,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       exitCode: run.exitCode as number | null };
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
+    ...(item.supportsWorkflowPlans === true ? { supportsWorkflowPlans: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
@@ -1960,6 +1966,31 @@ export class TeamRemoteClient {
     return { memberId: connection.memberId, fingerprint };
   }
 
+  async teamPlanSnapshot(input: TeamPlanSnapshotTarget,
+    expectedSession?: { memberId: string; fingerprint: string }): Promise<TeamPlanSnapshot> {
+    const target = checkedSnapshotTarget(input);
+    const { workspaceId, projectId, expectedMemberId } = target;
+    const session = await this.checkoutSession(workspaceId, expectedSession);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const response = await this.authenticated(workspaceId, '/v1/projects/' + projectId + '/plan-snapshot',
+      undefined, TEAM_PLAN_SNAPSHOT_LIMIT + 128, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedSnapshotReply(response, target);
+  }
+
+  async teamWorkflowPlans(input: TeamWorkflowPlanRequest): Promise<TeamPlanLibrary> {
+    const checked = checkedPlanRequest(input);
+    const { workspaceId, projectId, expectedMemberId, operation } = checked;
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const path = '/v1/projects/' + projectId + '/workflow-plans' +
+      (operation.action === 'read' && operation.select ? '/' + operation.select : '');
+    const response = await this.authenticated(workspaceId, path, operation.action === 'read' ? undefined : { ...checked },
+      MAX_RESPONSE, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedPlanLibrary(response, checked);
+  }
+
   async changeTeamRunOrder(input: TeamRunOrderChange): Promise<TeamRunOrderResult> {
     const change = checkedTeamRunOrderChange(input);
     const { workspaceId, projectId, expectedMemberId } = change;
@@ -2023,6 +2054,16 @@ export class TeamRemoteClient {
       run.deviceId !== input.deviceId || run.mutationId !== input.mutationId || run.state !== 'reserved')
       throw new Error('Die Korrektur konnte nicht bestätigt werden.');
     return { run, coordination: { id: input.groupId, revision: input.revision }, repeated: false };
+  }
+
+  async teamManagerDeputy(input: TeamManagerScope & { memberId: string }, change?: DeputyCommand) {
+    checkSetupScope(input);
+    const { workspaceId, memberId, projectId } = input;
+    if (!coordinationId(memberId) || change && (!validDeputyCommand(change) || change.memberId !== memberId ||
+      change.workspaceId !== workspaceId || change.projectId !== projectId)) throw new TeamRemoteAccessDeniedError(403);
+    const value = await this.projectRead({ workspaceId, expectedMemberId: memberId },
+      `/v1/projects/${projectId}/manager/deputy`, change ? { ...change } : undefined, 15_000, 4096);
+    return checkedDeputy(value, input, change);
   }
 
   async teamMemberReviewRoute(input: TeamMemberReviewScope): Promise<TeamMemberReviewRoute> {
@@ -2774,6 +2815,16 @@ export class TeamRemoteClient {
     if ([429, 502, 503, 504].includes(response.status) && /\/member-runs\/[a-f0-9-]+\/report$/i.test(path)) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error('Coordinator is unavailable.');
+    }
+    if (!response.ok && path.endsWith('/plan-snapshot')) {
+      if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');
+      if (response.status === 413) throw Error(SNAPSHOT_TOO_LARGE);
+    }
+    if (!response.ok && path.includes('/workflow-plans')) {
+      if (response.status === 409) throw Error(TEAM_ORDER_CHANGED);
+      if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
+      if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
+      if (response.status === 400) throw Error(TEAM_ORDER_INVALID);
     }
     if (!response.ok && (path.endsWith('/manager/order') || path.endsWith('/coordination/ordered'))) {
       if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);

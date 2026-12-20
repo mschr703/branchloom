@@ -1,0 +1,145 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { bootstrapHostedWorkspace, claimHostedTeamInvite } from '../../src/main/team-hosted-accounts';
+import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { authenticateTeamMember, changeTeamMemberRole, createTeamMemberInvite, setTeamProjectAccess } from '../../src/main/team-workspace';
+import { DeviceManagerService } from '../../src/main/device-manager';
+import type { TeamConnectionStore } from '../../src/main/team-connection-store';
+import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import type { runDeviceManager } from '../../src/main/device-manager-cli';
+
+async function fixture() {
+  const dataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-deputy-'));
+  const serverStore = new StudioStore(join(dataDirectory, 'team.sqlite'));
+  const db = serverStore.db;
+  const { workspaceId, projectId, credentialFile } = bootstrapHostedWorkspace(serverStore, {
+    dataDirectory, workspaceName: 'Synthetic', projectName: 'Example', ownerName: 'Owner' });
+  const credential = readFileSync(credentialFile, 'utf8').trim();
+  const ownerId = authenticateTeamMember(db, credential).id;
+  let now = Date.now();
+  const server = new TeamCoordinatorHttp(serverStore, undefined, () => now, undefined, null, true);
+  const coordinatorUrl = await server.start();
+  const origin = 'https://synthetic.example';
+  const locals: StudioStore[] = [];
+  onTestFinished(async () => {
+    await server.close();
+    for (const local of locals) local.close();
+    serverStore.close();
+    rmSync(dataDirectory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const device = (memberId: string, token: string, role: 'owner' | 'admin' | 'developer') => {
+    const scope = { projectId, workspaceId, memberId };
+    const contact = { workspaceId, memberId, credential: token, role, displayName: role };
+    const remote = new TeamRemoteClient({ get: async () => ({ ...contact, coordinatorUrl }) } as unknown as TeamConnectionStore,
+      {} as TeamJoinAttemptStore);
+    const client = { get: async () => ({ ...contact, coordinatorUrl: origin + '/cloud' }) };
+    const local = new StudioStore(':memory:');
+    locals.push(local);
+    const run = vi.fn<typeof runDeviceManager>().mockResolvedValue({
+      answer: 'Die Planung ist offen.', references: [], proposals: [],
+    });
+    const create = () => new DeviceManagerService(local, client, remote, origin, run, 'win32');
+    return { scope, remote, local, service: create(), create, run, token };
+  };
+  function joinTeam(role: 'admin' | 'developer', displayName: string) {
+    const token = randomBytes(32).toString('base64url');
+    const inviteSecret = createTeamMemberInvite(db, credential, workspaceId, role).secret;
+    const { member } = claimHostedTeamInvite(db, { inviteSecret, requestId: randomUUID(), credential: token, displayName });
+    return device(member.id, token, role);
+  }
+  const owner = device(ownerId, credential, 'owner');
+  const admin = joinTeam('admin', 'Deputy');
+  const offer = { ...owner.scope, action: 'offer' as const, expectedRevision: 0,
+    deputyId: admin.scope.memberId, expectedRoleRevision: 0, hours: 24 as const };
+  const propose = () => owner.service.deputy(owner.scope, offer);
+  const accept = async () => {
+    const pending = await propose();
+    const change = { ...admin.scope, expectedRevision: pending.revision, assignmentId: pending.assignment!.id, action: 'accept' as const };
+    return admin.service.deputy(admin.scope, change);
+  };
+  const enable = async () => {
+    const current = await admin.service.settings(admin.scope);
+    await admin.service.save({ ...admin.scope, agentId: current.profiles[0]!.id, expectedRevision: current.revision });
+    const question = 'Was ist offen?';
+    const preview = await admin.service.preview({ ...admin.scope, question });
+    return { ...admin.scope, question, confirmed: true as const, approval: preview.approval };
+  };
+  return { owner, admin, offer, propose, accept, enable, db, credential, projectId, device, joinTeam, expire: () => { now += 86_400_001; } };
+}
+
+it('requires a current active project admin, explicit local acceptance and a separately selected local profile', async () => {
+  const { owner, admin, offer, propose, enable, device, joinTeam } = await fixture();
+  const developer = joinTeam('developer', 'Other');
+  await expect(owner.remote.teamManagerDeputy(owner.scope, { ...offer, deputyId: developer.scope.memberId })).rejects.toMatchObject({ status: 403 });
+  await expect(owner.remote.teamManagerDeputy(owner.scope, { ...offer, expectedRoleRevision: 2 })).rejects.toThrow('Team data changed');
+  await expect(admin.service.settings(admin.scope)).rejects.toThrow('DENIED');
+  const pending = await propose();
+  expect(pending).toMatchObject({ acceptedHere: false, revision: 1, assignment: { ownerName: 'Owner', deputyName: 'Deputy', active: false } });
+  await expect(propose()).rejects.toThrow('Team data changed');
+  await expect(admin.service.settings(admin.scope)).rejects.toThrow('DENIED');
+  const other = joinTeam('admin', 'Third');
+  expect((await other.remote.teamManagerDeputy(other.scope)).assignment).toBeNull();
+  const accept = { action: 'accept' as const, assignmentId: pending.assignment!.id, expectedRevision: 1 };
+  await expect(owner.remote.teamManagerDeputy(owner.scope, { ...owner.scope, ...accept })).rejects.toMatchObject({ status: 403 });
+  const accepted = await admin.service.deputy(admin.scope, { ...admin.scope, ...accept });
+  expect(accepted).toMatchObject({ acceptedHere: true, revision: 2, assignment: { active: true } });
+  expect(await admin.service.settings(admin.scope)).toMatchObject({ agentId: null, deputy: { ownerName: 'Owner' } });
+  await expect(admin.service.preview({ ...admin.scope, question: 'Noch offen?' })).rejects.toThrow('PROFILE');
+  const input = await enable();
+  expect(admin.run).not.toHaveBeenCalled();
+  await expect(admin.service.start(input)).resolves.toMatchObject({ attempts: 1 });
+  expect(owner.run).not.toHaveBeenCalled();
+  expect((await owner.service.settings(owner.scope)).agentId).toBeNull();
+  expect((await admin.create().settings(admin.scope)).agentId).toBeTruthy();
+  const another = device(admin.scope.memberId, admin.token, 'admin');
+  await expect(another.service.settings(admin.scope)).rejects.toThrow('DENIED');
+  const moved = await another.service.deputy(admin.scope, { ...admin.scope, ...accept, expectedRevision: 2 });
+  expect(moved.acceptedHere).toBe(true);
+  expect((await another.service.settings(admin.scope)).agentId).toBeNull();
+  await expect(admin.service.settings(admin.scope)).rejects.toThrow('DENIED');
+});
+
+it.each(['expire', 'revoke', 'project', 'role', 'account'] as const)('never revives a delegated preview after %s', async mode => {
+  const f = await fixture();
+  const { owner, admin, db, credential, projectId } = f;
+  const assignment = await f.accept();
+  const input = await f.enable();
+  const memberId = admin.scope.memberId;
+  if (mode === 'expire') f.expire();
+  if (mode === 'revoke') await owner.service.deputy(owner.scope, { ...owner.scope, action: 'end',
+    expectedRevision: assignment.revision, assignmentId: assignment.assignment!.id });
+  if (mode === 'project') {
+    setTeamProjectAccess(db, credential, projectId, memberId, 'read');
+    setTeamProjectAccess(db, credential, projectId, memberId, 'edit');
+  }
+  if (mode === 'role') {
+    changeTeamMemberRole(db, { credential, memberId, role: 'editor', expectedRevision: 0, mutationId: randomUUID() });
+    changeTeamMemberRole(db, { credential, memberId, role: 'admin', expectedRevision: 1, mutationId: randomUUID() });
+  }
+  if (mode === 'account') {
+    const set = db.prepare('UPDATE hosted_accounts SET disabled_at=? WHERE id=(SELECT hosted_account_id FROM team_members WHERE id=?)');
+    set.run(new Date().toISOString(), memberId);
+    set.run(null, memberId);
+  }
+  await expect(admin.service.start(input)).rejects.toThrow('DENIED');
+  expect(admin.run).not.toHaveBeenCalled();
+  expect((await owner.service.deputy(owner.scope)).assignment).toBeNull();
+});
+
+it('discards the answer on server withdrawal during execution', async () => {
+  const { accept, enable, admin, owner } = await fixture();
+  const assignment = await accept();
+  const input = await enable();
+  admin.run.mockImplementationOnce(async () => {
+    await owner.service.deputy(owner.scope, { ...owner.scope, action: 'end', expectedRevision: assignment.revision,
+      assignmentId: assignment.assignment!.id });
+    return { answer: 'Die Planung ist offen.', references: [], proposals: [] };
+  });
+  await expect(admin.service.start(input)).rejects.toThrow('DENIED');
+  expect(admin.run).toHaveBeenCalledTimes(1);
+});

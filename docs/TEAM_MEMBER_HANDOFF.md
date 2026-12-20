@@ -15,6 +15,12 @@ The coordinator checks live `share_result` permission, member/run ownership, pro
 
 The owner can list up to 50 recent project receipts and explicitly request **isolated review**. The inbox checks receipt metadata and package size; the exact package hash is checked when the owner opens a result. Import verifies the quarantined hash, single allowed Git ref, base availability and ancestry, exact changed paths, commit content and metadata again. Git hooks from transferred content are disabled during checkout. It creates a separate review checkout in host app data; it does not move the canonical checkout, rebase, merge, push, run tests or mark QA complete. After import, the owner can read a bounded 256 KiB code diff in the inbox. It is tied to the saved receipt and unchanged review checkout, and labels whether the host is still at the reserved base, has advanced, or diverged. Oversized diffs require direct inspection in the isolated checkout. Repeating the same import returns the existing exact checkout; a changed receipt, review HEAD or working tree fails.
 
+## Check a combined result before integration
+
+Open the combined result for a reviewed group to inspect the exact working copy. A static navigation check follows a selected path through the captured HTML at desktop and mobile widths. It can show that a link is hidden or its target is missing. It cannot test a JavaScript application or run a game.
+
+For an interactive project, open the verified copy and record the steps, expectations and actual observations of a manual trial. The local report identifies the tested revision, contribution commits, cards and runs. A repeat carries over the steps only. Results from other revisions stay associated with their original revision. Neither check publishes the report or merges the changes.
+
 ## Manual owner integration
 
 The owner can continue from the imported result in **Team → Eingegangene Ergebnisse**. **Zur Übernahme vormerken** creates a first-class `member-transfer` entry in the same project integration queue as local agent results; it does not invent a host agent session. **Git-Stand prüfen** prepares the exact receipt, card revision, source HEAD and target HEAD. This first path needs a clean host checkout still at the member run's reserved base and a reviewable diff within 256 KiB. An advanced or diverged host, a changed review checkout, unsafe Git attributes, a conflicting target path or another queued result can block it. A blocked entry does not change the host project.

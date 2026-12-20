@@ -78,6 +78,60 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
+.device-manager .manager-review-choices {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 4px 0 0;
+  border: none;
+  gap: 8px;
+}
+.manager-review-choices legend { padding: 0; font-size: 14px; font-weight: 600; }
+.device-manager .manager-review-choices label {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.manager-review-choices label:has(input:disabled) { color: var(--muted); cursor: default; }
+.manager-review-choices input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--text); }
+.manager-review-choices input:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.manager-review-choices label:hover:has(input:enabled) .manager-review-identity strong { text-decoration: underline; }
+.manager-review-choices label:active input:enabled { transform: scale(.97); }
+.manager-review-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-width: 74ch; font-weight: 400; }
+.manager-review-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.manager-review-body strong { font-size: 14px; font-weight: 600; }
+.manager-review-identity > span, .manager-review-source, .manager-review-choices .manager-review-body > span:last-child {
+  color: var(--muted);
+}
+.manager-review-results > div { border-top: 1px solid var(--border); padding-block: 12px; }
+.manager-review-results .device-manager-sources:empty { display: none; }
+.manager-review-results button svg { flex-shrink: 0; }
+@media (max-width: 520px), (pointer: coarse) {
+  .manager-review-results button, .manager-review-choices label { min-height: 44px; }
+}
+.manager-consultations {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  max-height: min(45vh, 480px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.manager-consultations details { padding-block: 4px; }
+:is(.manager-consultations, .manager-usage) summary { cursor: pointer; padding: 8px 0; font-size: 14px; }
+:is(.manager-consultations, .manager-usage) summary:hover { text-decoration: underline; }
+:is(.manager-consultations, .manager-usage) summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.manager-consultations time, .manager-usage { font-variant-numeric: tabular-nums; }
+.manager-usage dl { margin: 0 0 10px; }
+.manager-usage dl > div { padding: 8px 0; border-top: 1px solid var(--border); }
+.manager-usage dt { font-weight: 600; }
+.manager-usage dd { margin: 2px 0 0; }
+@media (max-width: 520px), (pointer: coarse) {
+  :is(.manager-consultations, .manager-usage) summary, .manager-consultations button { min-height: 44px; }
+}
 .device-manager-preview ol {
   padding: 0;
   max-height: min(30vh, 240px);

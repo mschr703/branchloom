@@ -88,6 +88,7 @@ async function setup(status = draft, groups = [group]) {
       ...draft, parts: [{ ...draft.parts[0]!, generation: 5 }, draft.parts[1]!],
     }),
     prepareTeamJointResult: vi.fn<StudioAPI['prepareTeamJointResult']>().mockResolvedValue(result),
+    checkTeamJointResult: vi.fn<StudioAPI['checkTeamJointResult']>(),
     openTeamJointResult: vi.fn<StudioAPI['openTeamJointResult']>().mockResolvedValue(true),
     setTeamResultSharing: vi.fn<StudioAPI['setTeamResultSharing']>().mockResolvedValue(true),
     teamJointWatch: vi.fn<StudioAPI['teamJointWatch']>().mockResolvedValue(null),
@@ -119,6 +120,65 @@ async function setup(status = draft, groups = [group]) {
   await render();
   return { api, root, render, onCard, open: () => click(find('.joint-trigger')) };
 }
+
+const edit = (selector: string, value: string) => act(async () => {
+  const input = find<HTMLInputElement | HTMLSelectElement>(selector)!;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
+  input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+});
+
+it('keeps individual observations local, explicitly confirmed, and clears prior outcomes before repeating', async () => {
+  const { api, open } = await setup(complete);
+  const list = { commit: result.commit, fingerprint, pages: [], history: [] };
+  const steps = [{ state: 'failed' as const, expected: 'Spieler öffnet Shop', observed: 'Menü fehlt' }];
+  api.checkTeamJointResult.mockResolvedValueOnce(list).mockResolvedValueOnce({ ...list, history: [{
+    ...result, source: 'manual', revision: 3, steps, id: 'check', checkedAt: stamp,
+  }] });
+  await open();
+  await click(find('.joint-build'));
+  expect(api.checkTeamJointResult).not.toHaveBeenCalled();
+  await click(button('Linkfolge prüfen oder eigene Probe dokumentieren'));
+  expect(text()).toContain('Branchloom startet kein Spiel');
+  await edit('.joint-manual-step input', steps[0]!.expected);
+  await edit('.joint-manual-step select', 'failed');
+  await edit('.joint-manual-step label:nth-child(3) input', steps[0]!.observed);
+  expect(button('Eigene Probe speichern')?.disabled).toBe(true);
+  await click(find('.joint-checks .joint-consent input'));
+  await click(button('Eigene Probe speichern'));
+  expect(api.checkTeamJointResult).toHaveBeenLastCalledWith({ ...scope, memberId: owner, commit: result.commit,
+    fingerprint, confirmed: true, action: 'manual', witnessed: true, steps });
+  expect(text()).toContain('Abweichung beobachtet');
+  await click(button('Für neuen Versuch übernehmen'));
+  expect(find<HTMLInputElement>('.joint-manual-step input')?.value).toBe(steps[0]!.expected);
+  expect(find<HTMLSelectElement>('.joint-manual-step select')?.value).toBe('open');
+  expect(find<HTMLInputElement>('.joint-manual-step label:nth-child(3) input')?.value).toBe('');
+  expect(button('Eigene Probe speichern')?.disabled).toBe(true);
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+});
+
+it('requires a chosen route, shows a distinct mobile break and keeps an earlier result tied to its source', async () => {
+  const { api, open } = await setup(complete);
+  const pages = ['login.html', 'menu.html'];
+  const list = { commit: result.commit, fingerprint, pages, history: [] };
+  const evidence = { ...result, source: 'route' as const, revision: 3, pages, id: 'check', checkedAt: stamp,
+    desktop: ['visible' as const, 'visible' as const], mobile: ['missing-link' as const, 'skipped' as const] };
+  api.checkTeamJointResult.mockResolvedValueOnce(list).mockResolvedValueOnce({ ...list, history: [
+    evidence, { ...evidence, id: 'old', commit: 'a'.repeat(40) },
+  ] });
+  await open();
+  await click(find('.joint-build'));
+  await click(button('Linkfolge prüfen oder eigene Probe dokumentieren'));
+  expect(button('Linkfolge prüfen')?.disabled).toBe(true);
+  await edit('.joint-checks fieldset label:nth-of-type(2) select', pages[0]!);
+  await edit('.joint-checks fieldset label:nth-of-type(3) select', pages[1]!);
+  await click(button('Linkfolge prüfen'));
+  expect(api.checkTeamJointResult).toHaveBeenLastCalledWith({ ...scope, memberId: owner, commit: result.commit,
+    fingerprint, confirmed: true, action: 'route', pages });
+  expect(text()).toContain('Mobil · Kein sichtbarer Link');
+  expect(text()).toContain('Früherer Stand');
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+});
 
 it('opens only on request, previews only the local contribution and binds explicit consent to one review', async () => {
   const { api, open } = await setup();

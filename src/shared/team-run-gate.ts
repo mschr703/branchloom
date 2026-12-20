@@ -5,7 +5,7 @@ export const TEAM_RUN_BLOCKED = 'Team card prerequisites are not ready.';
 
 export interface TeamRunDependency {
   prerequisiteCardId: string;
-  source: RunDependency['source'];
+  source: RunDependency['source'] | 'plan';
   status: RunDependency['status'] | 'member';
   detail: string;
   /** Only a shared, authenticated member receipt can expose a run link. */
@@ -26,6 +26,7 @@ export const TEAM_RUN_READY = {
   member: 'Das Gerät meldet den erfolgreichen Vorgängerlauf. Dateien werden nicht automatisch übernommen.',
 } as const;
 export const TEAM_RUN_WAITING = {
+  plan: 'Der vorherige Ablauf ist noch nicht vollständig abgeschlossen.',
   missing: 'Für den Vorgänger fehlt ein aktueller Laufbeleg.',
   archived: 'Der Vorgänger ist archiviert. Prüft die Abhängigkeit.',
   active: 'Der Vorgänger hat einen reservierten oder aktiven Lauf.',
@@ -59,7 +60,8 @@ export function checkedTeamRunGate(value: unknown, cardId: string): TeamRunGate 
     const { prerequisiteCardId, source, status, detail, runId } =
       exact(item, ['prerequisiteCardId', 'source', 'status', 'detail', 'runId']);
     if (!validManagerId(prerequisiteCardId) || cards.has(prerequisiteCardId.toLowerCase())
-      || (source !== 'manual' && source !== 'split' && source !== 'whiteboard')
+      || (source !== 'manual' && source !== 'split' && source !== 'whiteboard' && source !== 'plan')
+      || (source !== 'plan' && detail === TEAM_RUN_WAITING.plan)
       || (status !== 'blocked' && status !== 'member' && status !== 'workflow' && status !== 'approved')
       || typeof detail !== 'string' || (status === 'blocked'
         ? !Object.values(TEAM_RUN_WAITING).some(text => text === detail)

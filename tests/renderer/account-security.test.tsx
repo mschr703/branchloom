@@ -156,3 +156,63 @@ it('discards late list results, unfinished confirmations and password inputs whe
   expect(f.changePersonalPassword).not.toHaveBeenCalled();
   expect(f.revokePersonalSession).not.toHaveBeenCalled();
 });
+
+it('shows the setup key and then the recovery code once and reloads devices after confirmation', async () => {
+  const { render, field, click, busy, personalDeviceSessions, changePersonalPassword } = setup();
+  const secret = 'BASE'.repeat(8), backupCode = 'BLM1.' + 'x'.repeat(43);
+  const personalMfa = vi.fn()
+    .mockResolvedValueOnce({ action: 'status', enabled: false, setupAvailable: true })
+    .mockResolvedValueOnce({ action: 'setup', secret, expiresAt: new Date(Date.now() + 300000).toISOString() })
+    .mockResolvedValueOnce({ action: 'confirm', backupCode })
+    .mockResolvedValue({ action: 'status', enabled: true, setupAvailable: true });
+  Object.assign(window.studio, { personalMfa });
+  await render();
+  await click('Anmeldung in zwei SchrittenEinrichten');
+  const currentPassword = 'An example phrase 42';
+  const password = field('currentPassword');
+  password.value = currentPassword;
+  await click('Einrichten');
+  expect(personalMfa).toHaveBeenLastCalledWith({ action: 'setup', accountId: 'owner', currentPassword });
+  const key = host.querySelector<HTMLInputElement>('.personal-one-time')!;
+  expect(key.value).toBe(secret);
+  expect(host.innerHTML).not.toContain(secret);
+  field('totp').value = '123456';
+  await click('Code prüfen und aktivieren');
+  expect(personalMfa).toHaveBeenLastCalledWith({ action: 'confirm', accountId: 'owner', currentPassword, totp: '123456' });
+  expect(busy).toHaveBeenLastCalledWith(false);
+  expect(personalDeviceSessions).toHaveBeenCalledTimes(2);
+  expect(password.value).toBe('');
+  expect(key.value).toBe('');
+  const recovery = host.querySelector<HTMLInputElement>('.personal-one-time')!;
+  expect(recovery.value).toBe(backupCode);
+  expect(host.innerHTML).not.toContain(backupCode);
+  await click('Ersatzcode gesichert');
+  expect(recovery.value).toBe('');
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('.account-project')[1]!.click());
+  field('currentPassword').value = currentPassword;
+  field('newPassword').value = field('repeatPassword').value = currentPassword + '!';
+  await act(async () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  expect(changePersonalPassword).not.toHaveBeenCalled();
+  field('totp').value = '001234';
+  await act(async () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  expect(changePersonalPassword).toHaveBeenCalledWith({ accountId: 'owner', currentPassword, newPassword: currentPassword + '!', totp: '001234' });
+});
+
+it('treats a late setup response as belonging to the former user', async () => {
+  const { render, click, field } = setup();
+  let resolve!: (value: object) => void;
+  const personalMfa = vi.fn().mockResolvedValueOnce({ action: 'status', enabled: false, setupAvailable: true })
+    .mockImplementationOnce(() => new Promise(done => { resolve = done; }))
+    .mockResolvedValue({ action: 'status', enabled: false, setupAvailable: false });
+  Object.assign(window.studio, { personalMfa });
+  await render();
+  await click('Anmeldung in zwei SchrittenEinrichten');
+  const password = field('currentPassword');
+  password.value = 'An example phrase 42';
+  await click('Einrichten');
+  await render('other');
+  await act(async () => resolve({ action: 'setup', secret: 'BASE'.repeat(8), expiresAt: new Date(Date.now() + 60000).toISOString() }));
+  expect(host.querySelector('.personal-one-time')).toBeNull();
+  expect(host.querySelector('.personal-factor')).toBeNull();
+  expect(password.value).toBe('');
+});

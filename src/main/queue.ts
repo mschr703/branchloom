@@ -106,6 +106,7 @@ export class ProjectQueueEngine {
       if (!templateWorkflowId) throw new Error('Zuerst eine Workflow-Route als Vorlage wählen.');
       this.store.queueCandidates(input.projectId, 1); // Validate To Do before persisting a running queue.
       const template = this.store.workflow(templateWorkflowId);
+      if (template.plan) throw new Error('Choose a standalone route for the queue.');
       if (template.projectId !== input.projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
       if (current.activeWorkflowId) {
         const active = this.store.workflow(current.activeWorkflowId);

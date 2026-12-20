@@ -1,0 +1,282 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, ArrowUpRight, Pencil, Trash2 } from 'lucide-react';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../../shared/team-run-order';
+import type { CardBinding, PlanDetail, PlanScope, PlanSummary, PlanVersion, TeamPlanLibrary, TeamPlanOperation } from '../../shared/team-workflow-plan';
+import type { WorkflowPlanTask, WorkflowPlan } from '../../shared/workflow-plan';
+import { useUiLanguage } from '../ui-language';
+import { agentRoleName } from './AgentIdentity';
+import { WorkflowPlanStart } from './WorkflowPlanStart';
+import { WorkflowPlanEditor } from './WorkflowPlanEditor';
+import { WorkflowPlanGraph } from './WorkflowPlanGraph';
+import { workflowLabels } from './workflow-language';
+import { workflowPlanLabels } from './workflow-plan-language';
+import { teamPlanText } from './team-plan-language';
+
+type Props = PlanScope & {
+  board: CollaborativeTeamBoard; manage: boolean; disabled: boolean; offline: boolean;
+  onAccessDenied: () => void; onOpenCard: (id: string) => void; reload: () => void;
+  onEditing: (value: boolean) => void; onSaving: (value: boolean) => void;
+};
+type Change = Exclude<TeamPlanOperation, { action: 'read' }>;
+type Binding = CollaborativeTeamBoard['cards'][number];
+type Apply = (change: Change) => Promise<boolean>;
+type Mode = 'list' | 'new' | 'edit' | 'review' | 'view';
+const mutation = () => ({ mutationId: crypto.randomUUID(), confirmed: true as const });
+const version = ({ id, revision }: PlanVersion) => ({ id, revision });
+const bind = (card: Binding) => ({ cardId: card.id, revision: card.revision });
+const available = (card: Binding) => !card.completedAt && !card.memberRun && !card.runningSince;
+
+function Route({ board, task, step }: Pick<Props, 'board'> & { task: WorkflowPlanTask; step?: number }) {
+  const language = useUiLanguage();
+  const w = workflowLabels(language);
+  return <ol>{task.steps.map((item, index) => <li key={index} aria-current={index === step ? 'step' : undefined}>
+    {board.columns.find(column => column.id === item.columnId)?.name ?? w('removedColumn')} · {item.role
+      ? agentRoleName(item.role, language) : w('manualMode')}
+    {item.instruction && <p className="wf-plan-instruction">{item.instruction}</p>}
+  </li>)}</ol>;
+}
+
+function Assign({ board, detail, apply, back }: Pick<Props, 'board'> & { detail: PlanDetail; apply: Apply; back: () => void }) {
+  const language = useUiLanguage();
+  const t = workflowPlanLabels(language), w = workflowLabels(language), s = teamPlanText(language);
+  const columns = board.columns.filter(item => item.startsAgent === false);
+  const [columnId, setColumnId] = useState(columns[0]?.id ?? '');
+  const [bindings, setBindings] = useState<(CardBinding | null)[]>(() => detail.plan.tasks.map(() => null));
+  const choices = board.cards.filter(available);
+  const stale = bindings.some(item => item && !choices.some(card => card.id === item.cardId && card.revision === item.revision))
+    || !columns.some(column => column.id === columnId)
+    || detail.plan.tasks.some(task => task.steps.some(step => !columns.some(column => column.id === step.columnId)));
+  return <div className="wf-plan-review">
+    <strong>{detail.name}</strong><p>{s('policy')}</p>
+    <label>{s('start')}<select value={columnId} onChange={event => setColumnId(event.target.value)}>
+      {!columns.some(item => item.id === columnId) && <option value={columnId} disabled>{t('missing')}</option>}
+      {columns.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
+    </select></label>
+    {detail.plan.tasks.map((task, index) => {
+      const current = bindings[index];
+      const shown = choices.find(card => card.id === current?.cardId);
+      return <div className="wf-plan-binding" key={task.id}>
+        <div className="wf-plan-inspector">
+          <strong>{task.title}</strong>
+          <small>{task.after.length ? [t('after'), ...task.after.map(id =>
+            detail.plan.tasks.find(item => item.id === id)?.title)].join(' · ') : t('independent')}</small>
+          <Route board={board} task={task} />
+        </div>
+        <div>
+          <label>{task.title}<select value={current?.cardId ?? ''} onChange={event => {
+            const match = choices.find(card => card.id === event.target.value);
+            setBindings(bindings.map((row, i) => index === i ? match ? bind(match) : null : row));
+          }}>
+            <option value="">{t('newCard')}</option>
+            {current && !shown && <option value={current.cardId} disabled>{t('missing')}</option>}
+            {choices.map(card => <option value={card.id} key={card.id}
+              disabled={bindings.some((item, i) => i !== index && item?.cardId === card.id)}>
+              {card.title} · #{card.id.slice(0, 6)}</option>)}
+          </select></label>
+          {!current && task.description && <p>{task.description}</p>}
+          {current && shown?.revision !== current.revision && <p role="alert">{s('stale')}</p>}
+        </div>
+      </div>;
+    })}
+    {stale && <p role="alert">{s('stale')}</p>}
+    <div className="wf-plan-tools">
+      <button type="button" className="secondary-button" onClick={back}>{w('cancel')}</button>
+      <button type="button" className="primary-button" disabled={stale || board.queueState === 'running' || board.projectPauseState !== 'active'}
+        onClick={() => void apply({ action: 'apply', ...mutation(), source: version(detail), bindings, columnId })}>{s('apply')}</button>
+    </div>
+  </div>;
+}
+
+function View({ board, detail, apply, manage, onOpenCard, review }: Pick<Props, 'board' | 'manage' | 'onOpenCard'> & {
+  detail: PlanDetail; apply: Apply; review: () => void;
+}) {
+  const language = useUiLanguage();
+  const t = workflowPlanLabels(language), w = workflowLabels(language), s = teamPlanText(language);
+  const { tasks } = detail.plan;
+  const [selected, select] = useState(tasks[0]!.id);
+  const index = Math.max(0, tasks.findIndex(item => item.id === selected));
+  const task = tasks[index]!;
+  const link = detail.cards[index];
+  const find = (task: WorkflowPlanTask) => board.cards.find(card => card.id === detail.cards[tasks.indexOf(task)]?.cardId);
+  const card = find(task);
+  const blocked = (item: WorkflowPlanTask) => {
+    const gate = find(item)?.runGate;
+    return gate?.canStart === false || item.after.some(id =>
+      !gate?.dependencies.some(dep => dep.prerequisiteCardId === detail.cards[tasks.findIndex(other => other.id === id)]?.cardId));
+  };
+  const status = (item: WorkflowPlanTask) => {
+    const current = find(item);
+    if (!current) return t('missing');
+    if (current.completedAt) return w('done');
+    if (blocked(item)) return t('blocked');
+    const pos = detail.cards[tasks.indexOf(item)]?.step;
+    const active = pos ? item.steps[pos - 1] : undefined;
+    if (active && current.columnId === active.columnId)
+      return t('step') + ' ' + pos + ' · ' + (active.role ? agentRoleName(active.role, language) : w('manualMode'));
+    const first = item.steps[0]!;
+    if (first.columnId === current.columnId) return first.role ? agentRoleName(first.role, language) : w('manualMode');
+    return [t('column'), board.columns.find(c => c.id === current.columnId)?.name ?? w('removedColumn')].join(' · ');
+  };
+  const step = task.steps[link?.step ?? -1];
+  const next = board.columns.find(item => item.id === step?.columnId && item.startsAgent === false);
+  return <div className="wf-plan-split">
+    <div className="wf-plan-overview">
+      <WorkflowPlanGraph language={language} tasks={tasks} columns={board.columns} selectedId={task.id}
+        card={detail.active ? find : undefined} status={detail.active ? status : undefined} onSelect={select} />
+    </div>
+    <div className="wf-plan-inspector">
+      <strong>{card ? card.title + ' · #' + card.id.slice(0, 6) : task.title}</strong>
+      {detail.active && <small>{status(task)}</small>}
+      {card && card.title !== task.title && <small>{t('title')} · {task.title}</small>}
+      {!detail.active && task.description && <p>{task.description}</p>}
+      <Route board={board} task={task} step={link ? link.step - 1 : undefined} />
+      {card && <button type="button" className="text-button" onClick={() => onOpenCard(card.id)}>
+        {w('goToCard')} <ArrowUpRight size={15} /></button>}
+      {manage && !detail.active && <button type="button" className="primary-button" onClick={review}>{t('review')}</button>}
+      {manage && card && link && next && available(card) && !blocked(task) &&
+        <button type="button" className="secondary-button" disabled={board.queueState === 'running' || board.projectPauseState !== 'active'}
+          onClick={() => void apply({ action: 'advance', ...mutation(), source: version(detail), card: bind(card), step: link.step })}>
+          {next.id === card.columnId ? s('next') : s('move')} <ArrowRight size={14} />{next.name}
+        </button>}
+      {next && card && manage && next.id !== card.columnId && !blocked(task) && available(card) &&
+        board.cards.some(other => other.runGate?.dependencies.some(dep => dep.prerequisiteCardId === card.id && dep.status !== 'blocked')) &&
+        <small>{s('moveWarning')}</small>}
+      {step && !next && <p>{s('inactive')}</p>}
+      <small>{s('role')}</small>
+    </div>
+  </div>;
+}
+
+export function TeamWorkflowLibrary(props: Props) {
+  const { workspaceId, projectId, expectedMemberId, board, manage, onAccessDenied, onEditing, onSaving } = props;
+  const language = useUiLanguage();
+  const t = workflowPlanLabels(language), s = teamPlanText(language), w = workflowLabels(language);
+  const scope = { workspaceId, projectId, expectedMemberId };
+  const columns = board.columns.filter(item => item.startsAgent === false);
+  const [library, setLibrary] = useState<TeamPlanLibrary>();
+  const [example, setExample] = useState<WorkflowPlan>();
+  const [mode, setMode] = useState<Mode>('list');
+  const [alert, setAlert] = useState('');
+  const [retry, setRetry] = useState<Change>();
+  const [pending, setPending] = useState(false);
+  const sequence = useRef(0);
+  const writing = useRef(false);
+  const editing = mode === 'new' || mode === 'edit' || mode === 'review';
+  const detail = library?.selected;
+  useLayoutEffect(() => { onEditing(editing || !!retry); }, [editing, retry, onEditing]);
+  useLayoutEffect(() => () => { sequence.current++; }, []);
+
+  function failure(error: unknown, command?: Change) {
+    const message = String(error);
+    if (message.includes(TEAM_ORDER_DENIED) || /Team (?:access was revoked|action is not permitted|account changed)/.test(message)) {
+      onAccessDenied(); return;
+    }
+    if (message.includes(TEAM_ORDER_CHANGED)) setAlert(s('stale'));
+    else if (message.includes(TEAM_ORDER_LOCKED)) setAlert(s('lock'));
+    else if (message.includes(TEAM_ORDER_CYCLE)) setAlert(s('conflict'));
+    else if (message.includes(TEAM_ORDER_INVALID)) setAlert(t('invalid'));
+    else if (command) { setRetry(command); setAlert(s('confirm')); }
+    else setAlert(t('failed'));
+  }
+
+  async function read(select: string | null, next: Mode, background = false) {
+    if (writing.current || props.offline || retry) return;
+    const seq = ++sequence.current;
+    if (!background) setPending(true);
+    try {
+      const current = await window.studio.teamWorkflowPlans({ ...scope, operation: { action: 'read', select } });
+      if (sequence.current !== seq) return;
+      setLibrary(current); setMode(next); setAlert('');
+    } catch (reason) {
+      if (sequence.current !== seq) return;
+      failure(reason);
+      if (select) { setMode('list'); setLibrary(undefined); }
+    } finally { if (sequence.current === seq) setPending(false); }
+  }
+  useEffect(() => {
+    if (!editing && !retry && !writing.current && !props.offline && !pending)
+      void read(mode === 'view' ? detail?.id ?? null : null, mode, true);
+  }, [board.observedAt, props.offline]);
+
+  async function apply(command: Change) {
+    if (writing.current || props.offline || props.disabled || !manage || (retry && retry !== command)) return false;
+    writing.current = true;
+    const seq = ++sequence.current;
+    setPending(true); onSaving(true); setAlert('');
+    try {
+      const result = await window.studio.teamWorkflowPlans({ ...scope, operation: command });
+      if (seq !== sequence.current) return false;
+      setRetry(undefined); setLibrary(result); setMode(result.selected ? 'view' : 'list');
+      if (command.action === 'apply' || command.action === 'advance') props.reload();
+      return true;
+    } catch (reason) {
+      if (seq === sequence.current) { setRetry(undefined); failure(reason, command); }
+      return false;
+    } finally {
+      writing.current = false;
+      if (seq === sequence.current) { onSaving(false); setPending(false); }
+    }
+  }
+
+  // A poll started in the list or preview must never close a newer edit.
+  function enter(next: 'new' | 'review' | 'edit') {
+    sequence.current++; setAlert(''); setPending(false); setMode(next);
+  }
+  const back = () => { setAlert(''); setMode('list'); void read(null, 'list'); };
+  const remove = (entry: PlanSummary) => {
+    if (!window.confirm(entry.active ? s('question') : t('deleteQuestion'))) return;
+    void apply({ action: entry.active ? 'archive' : 'remove', ...mutation(), source: version(entry) });
+  };
+  return <section className="wf-plan-library" aria-label={t('library')}>
+    {alert && <div role="alert">{alert}
+      {retry ? <button type="button" className="text-button" disabled={pending || props.offline}
+        onClick={() => void apply(retry)}>{w('refresh')}</button>
+        : !editing && <button type="button" className="text-button" disabled={pending} onClick={back}>{w('refresh')}</button>}
+    </div>}
+    <fieldset className="team-plan-content" disabled={pending || props.disabled || !!retry || props.offline} aria-busy={pending}>
+      {mode === 'new' || mode === 'edit' ? <>
+        <p>{s('draft')} {s('role')}</p>
+        <WorkflowPlanEditor key={mode === 'new' ? 'new' : detail?.id} language={language} columns={columns}
+          initialPlan={mode === 'edit' ? detail?.plan : example} onCancel={back}
+          onSave={async plan => {
+            if (!await apply({ action: 'save', ...mutation(), plan, previous: mode === 'edit' && detail ? version(detail) : null }))
+              throw new Error(t('failed'));
+          }} />
+      </> : mode === 'review' && detail ? <Assign board={board} detail={detail} apply={apply} back={back} />
+        : mode === 'view' && detail ? <>
+          <div className="wf-plan-tools">
+            <button type="button" className="text-button" onClick={back}>{t('library')}</button>
+            <strong>{detail.name}</strong>
+            {manage && !detail.active && <button type="button" className="text-button" onClick={() => enter('edit')}>
+              <Pencil size={14} />{t('edit')}</button>}
+          </div>
+          <View key={detail.id} board={board} detail={detail} apply={apply} manage={manage} onOpenCard={props.onOpenCard}
+            review={() => enter('review')} />
+        </> : <>
+          {manage ? <WorkflowPlanStart language={language} columns={columns} disabled={!library}
+            onCreate={plan => { setExample(plan); enter('new'); }} />
+            : <div><h3>{t('library')}</h3><p>{s('role')}</p></div>}
+          {!library && !alert && <p role="status">{w('loading')}</p>}
+          {manage && !columns.length && <p role="status">{s('inactive')}</p>}
+          {[true, false].map(active => {
+            const entries = library?.entries.filter(plan => plan.active === active);
+            if (!entries?.length) return null;
+            return <div key={String(active)} className="team-plan-content">
+              {active && <strong>{t('applied')}</strong>}
+              {entries.map(entry => <div key={entry.id} className="wf-plan-tools">
+                <strong>{entry.name}{active && <small> · #{entry.id.slice(0, 6)}</small>}</strong>
+                <button type="button" className="secondary-button" onClick={() => void read(entry.id, 'view')}>
+                  {s('open')} <ArrowUpRight size={14} /></button>
+                {manage && !active && <button type="button" className="text-button" onClick={() => void read(entry.id, 'edit')}>
+                  <Pencil size={14} />{t('edit')}</button>}
+                {manage && <button type="button" className="icon-button" title={active ? s('close') : t('delete')}
+                  aria-label={(active ? s('close') : t('delete')) + ' · ' + entry.name}
+                  onClick={() => remove(entry)}><Trash2 size={15} /></button>}
+              </div>)}
+            </div>;
+          })}
+        </>}
+    </fieldset>
+  </section>;
+}

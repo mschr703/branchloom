@@ -1,0 +1,188 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished } from 'vitest';
+import { changeTeamRunOrder } from '../../src/main/team-run-order';
+import { setCardRunDependencies } from '../../src/main/parallel-runs';
+import { StudioStore } from '../../src/main/store';
+import type { TeamConnectionStore } from '../../src/main/team-connection-store';
+import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { bootstrapHostedWorkspace, claimHostedTeamInvite, requireHostedAccount } from '../../src/main/team-hosted-accounts';
+import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { teamRunGate } from '../../src/main/team-run-gate';
+import { setProjectRunPause } from '../../src/main/project-pause';
+import { teamWorkflowPlans } from '../../src/main/team-workflow-plan';
+import { createTeamMemberInvite, setTeamProjectAccess } from '../../src/main/team-workspace';
+import { checkedPlanLibrary, checkedPlanRequest, type TeamPlanOperation } from '../../src/shared/team-workflow-plan';
+import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../../src/shared/team-run-order';
+
+const mutation = () => ({ mutationId: randomUUID(), confirmed: true as const });
+
+function fixture() {
+  const dataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-plan-'));
+  const file = join(dataDirectory, 'team.sqlite');
+  let store = new StudioStore(file);
+  onTestFinished(() => {
+    store.close();
+    rmSync(dataDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const { workspaceId, projectId, credentialFile } = bootstrapHostedWorkspace(store, {
+    dataDirectory, workspaceName: 'Synthetic', projectName: 'Example', ownerName: 'Owner' });
+  const credential = readFileSync(credentialFile, 'utf8').trim();
+  const { memberId } = requireHostedAccount(store.db, credential);
+  const scope = { projectId, workspaceId, expectedMemberId: memberId };
+  const columns = store.snapshot(projectId).columns.filter(item => !item.autoStart);
+  const columnId = columns[0]!.id, target = columns[1]!.id;
+  const task = (title: string, ...after: string[]) => ({ id: randomUUID(), title, description: 'Shared brief', after,
+    steps: [{ columnId: target, role: 'design' as const, requireApproval: true, instruction: 'Check the layout' }] });
+  const first = task('Prepare'), left = task('Left', first.id), right = task('Right', first.id);
+  const plan = { name: 'Release route', tasks: [first, left, right, task('Review', left.id, right.id)] };
+  const save = { action: 'save' as const, previous: null, plan, ...mutation() };
+  const run = (operation: TeamPlanOperation) => teamWorkflowPlans(store, credential, { ...scope, operation }, true);
+  const apply = () => ({ action: 'apply' as const, ...mutation(), source: run(save).selected!, columnId,
+    bindings: [null, null, null, null] });
+  const bind = (cardId: string) => ({ cardId, revision: (store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
+    .get(cardId) as { revision: number }).revision });
+  const create = (title: string) => bind(store.createCard({ title, projectId, columnId }).id);
+  function invite(role: 'admin' | 'developer') {
+    const token = randomBytes(32).toString('base64url');
+    const inviteSecret = createTeamMemberInvite(store.db, credential, workspaceId, role).secret;
+    const { member } = claimHostedTeamInvite(store.db, { inviteSecret, requestId: randomUUID(), credential: token, displayName: role });
+    return { token, id: member.id };
+  }
+  return { get store() { return store; }, scope, credential, save, apply, run, bind, create, target, invite, columnId,
+    restart() { store.close(); store = new StudioStore(file); } };
+}
+
+it('shares a fork and join across authenticated clients, retains existing content, and retries without new tasks', async () => {
+  const f = fixture();
+  const { projectId, workspaceId, expectedMemberId: memberId } = f.scope;
+  const developer = f.invite('developer');
+  const existing = f.create('Existing title');
+  const server = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined, null, true);
+  try {
+    const coordinatorUrl = await server.start();
+    const client = (id: string, credential: string) => new TeamRemoteClient({
+      get: async () => ({ workspaceId, projectId, memberId: id, credential, coordinatorUrl }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+    const owner = client(memberId, f.credential), reader = client(developer.id, developer.token);
+    const shared = { ...f.scope, expectedMemberId: developer.id };
+    const plan = (await owner.teamWorkflowPlans({ ...f.scope, operation: f.save })).selected!;
+    const op = { ...f.apply(), bindings: [existing, null, null, null] };
+    const preview = await reader.teamWorkflowPlans({ ...shared, operation: { action: 'read', select: plan.id } });
+    expect(preview.selected?.plan).toEqual(f.save.plan);
+    await expect(reader.teamWorkflowPlans({ ...shared, operation: op })).rejects.toThrow();
+    await expect(reader.teamWorkflowPlans({ ...f.scope, operation: op })).rejects.toThrow();
+    const result = await owner.teamWorkflowPlans({ ...f.scope, operation: op });
+    const retry = await owner.teamWorkflowPlans({ ...f.scope, operation: op });
+    expect(retry.receipt?.repeated).toBe(true);
+    expect(retry.selected).toEqual(result.selected);
+    const active = result.selected!;
+    expect((await reader.teamWorkflowPlans({ ...shared, operation: { action: 'read', select: active.id } })).selected).toEqual(active);
+    const board = await reader.board({ projectId, workspaceId });
+    expect(board.supportsWorkflowPlans).toBe(true);
+    expect(board.cards).toHaveLength(4);
+    expect(f.store.card(existing.cardId).title).toBe('Existing title');
+    const last = board.cards.find(item => item.id === active.cards[3]!.cardId)!;
+    expect(last.runGate?.canStart).toBe(false);
+    expect(new Set(last.runGate?.dependencies.map(edge => edge.prerequisiteCardId)))
+      .toEqual(new Set(active.cards.slice(1, 3).map(item => item.cardId)));
+    const advance = (card: typeof existing) => owner.teamWorkflowPlans({ ...f.scope,
+      operation: { action: 'advance', ...mutation(), card, step: 0, source: active } });
+    await expect(advance(f.bind(last.id))).rejects.toThrow(TEAM_ORDER_LOCKED);
+    expect((await advance(existing)).selected?.cards[0]?.step).toBe(1);
+    expect(f.store.card(existing.cardId).columnId).toBe(f.target);
+    await expect(advance(existing)).rejects.toThrow(TEAM_ORDER_CHANGED);
+    expect(f.store.runningSessionsForProject(projectId)).toHaveLength(0);
+    expect(teamRunGate(f.store, projectId, last.id, true).canStart).toBe(false);
+  } finally { await server.close(); }
+});
+
+it('rolls back all new cards and edges on a stale binding or an existing reverse edge', () => {
+  const f = fixture();
+  const before = f.create('Before'), after = f.create('After');
+  const op = f.apply();
+  expect(() => f.run({ ...op, bindings: [null, null, null, { ...before, revision: 99 }] })).toThrow(TEAM_ORDER_CHANGED);
+  expect(f.store.snapshot(f.scope.projectId).cards).toHaveLength(2);
+  f.store.db.prepare('INSERT INTO card_run_dependencies VALUES (?, ?, ?)').run(after.cardId, before.cardId, new Date().toISOString());
+  expect(() => f.run({ ...op, bindings: [after, null, null, before] })).toThrow(TEAM_ORDER_CYCLE);
+  expect(f.store.snapshot(f.scope.projectId).cards).toHaveLength(2);
+  expect(f.store.db.prepare('SELECT * FROM card_run_dependencies').all()).toHaveLength(1);
+  expect(f.bind(before.cardId)).toEqual(before);
+  expect(f.run({ ...op, bindings: [before, null, null, after] }).selected?.active).toBe(true);
+});
+
+it('retains the applied snapshot on template update and restart and preserves the gates on archive', () => {
+  const f = fixture();
+  const op = f.apply();
+  const result = f.run(op);
+  const instance = result.selected!;
+  const update = { ...f.save, ...mutation(), previous: op.source, plan: { ...f.save.plan, name: 'New plan' } };
+  expect(f.run(update).selected?.revision).toBe(2);
+  f.restart();
+  expect(f.run(op).selected).toEqual(instance);
+  expect(() => f.run({ ...op, ...mutation() })).toThrow(TEAM_ORDER_CHANGED);
+  expect(() => f.run({ ...op, bindings: [null, null] })).toThrow(TEAM_ORDER_CHANGED);
+  expect(() => f.run({ ...update, ...mutation() })).toThrow(TEAM_ORDER_CHANGED);
+  expect(() => f.run({ ...mutation(), action: 'remove', source: instance })).toThrow(TEAM_ORDER_CHANGED);
+  expect(f.run({ ...mutation(), action: 'archive', source: instance }).entries).toHaveLength(1);
+  expect(f.run(op).receipt?.repeated).toBe(true);
+  expect(f.run(op).selected).toBeNull();
+  expect(f.store.snapshot(f.scope.projectId).cards).toHaveLength(4);
+  expect(teamRunGate(f.store, f.scope.projectId, instance.cards[1]!.cardId, true).canStart).toBe(false);
+});
+
+it('rechecks authorization before receipts and refuses active columns or paused projects', () => {
+  const f = fixture();
+  const admin = f.invite('admin');
+  const input = { ...f.scope, operation: { ...f.save, ...mutation() }, expectedMemberId: admin.id };
+  expect(teamWorkflowPlans(f.store, admin.token, input).receipt?.repeated).toBe(false);
+  setTeamProjectAccess(f.store.db, f.credential, f.scope.projectId, admin.id, 'read');
+  expect(() => teamWorkflowPlans(f.store, admin.token, input)).toThrow(TEAM_ORDER_DENIED);
+  const op = f.apply();
+  setProjectRunPause(f.store, { projectId: f.scope.projectId, paused: true });
+  expect(() => f.run(op)).toThrow(TEAM_ORDER_LOCKED);
+  setProjectRunPause(f.store, { projectId: f.scope.projectId, paused: false });
+  f.store.db.prepare('UPDATE columns SET auto_start = 1 WHERE id = ?').run(f.columnId);
+  expect(() => f.run(op)).toThrow(TEAM_ORDER_CHANGED);
+});
+
+it('rejects malformed or unconfirmed data, duplicate bindings and mismatched server replies', () => {
+  const f = fixture();
+  const save = { ...f.scope, operation: f.save };
+  const op = f.apply(), card = f.create('Only one');
+  const unsafe = { ...f.save.plan, tasks: [{ ...f.save.plan.tasks[0]!, steps: [{
+    ...f.save.plan.tasks[0]!.steps[0]!, agentId: randomUUID(),
+  }] }] };
+  for (const operation of [{ ...f.save, confirmed: false }, { ...f.save, plan: unsafe },
+    { ...op, bindings: [card, card] }, { ...op, mutationId: '../test' }]) {
+    expect(() => checkedPlanRequest({ ...save, operation })).toThrow(TEAM_ORDER_INVALID);
+  }
+  const result = f.run(f.save);
+  expect(() => checkedPlanLibrary({ ...result, memberId: randomUUID() }, save)).toThrow(TEAM_ORDER_INVALID);
+  expect(() => checkedPlanLibrary({ ...result, entries: [] }, save)).toThrow(TEAM_ORDER_INVALID);
+  expect(() => checkedPlanLibrary({ ...result, receipt: null }, save)).toThrow(TEAM_ORDER_INVALID);
+});
+
+it('protects links and excludes active team tasks from local queue claiming until explicitly released', () => {
+  const f = fixture();
+  const active = f.run(f.apply()).selected!;
+  const parent = active.cards[0]!.cardId, child = active.cards[1]!.cardId;
+  const remove = () => changeTeamRunOrder(f.store, f.credential, { ...f.scope, ...mutation(),
+    childCardId: child, prerequisiteCardId: parent, expectedChildRevision: f.bind(child).revision,
+    expectedPrerequisiteRevision: f.bind(parent).revision, action: 'remove' });
+  expect(f.store.queueCandidates(f.scope.projectId)).toHaveLength(0);
+  expect(teamRunGate(f.store, f.scope.projectId, child, true)).toMatchObject({
+    canStart: false, dependencies: [{ source: 'plan', status: 'blocked' }] });
+  expect(remove).toThrow(TEAM_ORDER_CHANGED);
+  expect(() => setCardRunDependencies(f.store, { cardId: child, prerequisiteCardIds: [] })).toThrow('Workflow-Vorlage');
+  expect(() => f.store.createWorkflow({ projectId: f.scope.projectId, name: 'Another route', cardIds: [child],
+    steps: [{ id: randomUUID(), columnId: f.columnId, agentId: null, requireApproval: false }] })).toThrow('shared workflow');
+  f.run({ action: 'archive', ...mutation(), source: active });
+  expect(f.store.queueCandidates(f.scope.projectId)).toHaveLength(4);
+  expect(teamRunGate(f.store, f.scope.projectId, child, true)).toMatchObject({
+    canStart: false, dependencies: [{ source: 'manual', status: 'blocked' }] });
+  expect(remove().repeated).toBe(false);
+});

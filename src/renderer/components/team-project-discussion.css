@@ -37,6 +37,14 @@
 .team-discussion-channels button:hover:enabled { background: var(--surface); }
 .team-discussion-channels button[aria-current="page"] { background: var(--surface); color: var(--text); font-weight: 620; box-shadow: inset 2px 0 var(--focus); }
 .team-discussion-channels small { padding: 4px 8px; color: var(--muted); font-size: 12px; }
+.team-discussion-main .team-discussion-coordination {
+  flex: 0 0 auto;
+  max-height: min(36vh, 360px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  margin-block: 4px 8px;
+}
+.team-discussion-main .team-discussion-coordination .team-coordination-history > .team-coordination-line > strong { display: none; }
 .team-discussion-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .team-discussion-heading {
   display: flex; align-items: center; flex: none; gap: 4px; padding: 8px var(--chat-inset); min-height: 56px;

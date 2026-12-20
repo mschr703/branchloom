@@ -16,10 +16,11 @@ vi.mock('@xyflow/react', async () => {
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
     MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
     useNodesState: (initial: unknown[]) => { const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, () => undefined]; },
-    ReactFlow: ({ children, nodes, edges, onInit, onNodeClick, onEdgeClick, onNodeDragStop, onPaneClick, onSelectionChange, selectionOnDrag }: {
+    ReactFlow: ({ children, nodes, edges, onInit, onConnect, onConnectEnd, onNodeClick, onEdgeClick, onNodeDragStop, onPaneClick, onSelectionChange, selectionOnDrag }: {
       children: React.ReactNode; nodes: Array<{ id: string; className?: string; position?: { x: number; y: number }; style?: { width?: number; height?: number }; data?: { label?: React.ReactNode } }>;
       edges?: Array<{ id: string }>; onInit: (api: unknown) => void; onNodeClick?: (event: unknown, node: { id: string }) => void;
       onEdgeClick?: (event: unknown, edge: { id: string }) => void;
+      onConnect?: (link: unknown) => void; onConnectEnd?: (event: React.MouseEvent, state: unknown) => void;
       onNodeDragStop?: (event: unknown, node: { id: string; position: { x: number; y: number } }) => void;
       onPaneClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
       onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void; selectionOnDrag: boolean;
@@ -27,6 +28,9 @@ vi.mock('@xyflow/react', async () => {
       React.useEffect(() => { onInit({ fitView: mockFitView, screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
       return <div className="react-flow"><button type="button" data-testid="empty-pane" onClick={onPaneClick}>Empty canvas</button>{selectionOnDrag ? <button onClick={() => onSelectionChange({ nodes: nodes.filter((node) => !node.id.startsWith('whiteboard-section:')) })}>Select saved items</button> : null}
         {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y} data-width={node.style?.width} data-height={node.style?.height}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} onDoubleClick={(event) => onNodeDragStop?.(event, { ...node, position: { x: 340, y: 180 } })} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}
+        {onConnect && <button type="button" data-testid="drag-link" onClick={() => onConnect({ source: 'n1', target: 'n2' })} />}
+        {onConnectEnd && <button type="button" className="react-flow__node" data-id="n2" data-testid="drag-box"
+          onClick={event => onConnectEnd(event, { fromNode: { id: 'n1' }, fromHandle: { type: 'source' }, isValid: false })} />}
         {edges?.map((edge) => <button key={edge.id} type="button" data-edge-id={edge.id} onClick={(event) => onEdgeClick?.(event, edge)} />)}{children}</div>;
     },
     NodeResizer: ({ isVisible, shouldResize, onResizeEnd }: { isVisible: boolean; shouldResize: typeof mockResizeCallbacks.shouldResize;
@@ -937,4 +941,64 @@ describe('Whiteboard planning surface', () => {
       host.remove();
     }
   });
+});
+
+it('previews local pointer connections and preserves untitled descriptions when the canvas or a node is clicked', async () => {
+  const host = document.createElement('main');
+  document.body.append(host);
+  const root = createRoot(host);
+  const board: WhiteboardSnapshot = { nodes: [makeNode(), makeNode({ id: 'n2', title: 'Target', x: 550 })], edges: [] };
+  const createWhiteboardEdge = vi.fn(async input => {
+    const edge = { ...input, id: 'saved', updatedAt: '', createdAt: '', cardId: null };
+    board.edges.push(edge); return edge;
+  });
+  const createWhiteboardNode = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
+    previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), createWhiteboardNode, createWhiteboardEdge });
+  const click = (css: string) => act(async () => host.querySelector<HTMLButtonElement>(css)!.click());
+  try {
+    await act(async () => root.render(<WhiteboardView snapshot={snapshot} mutate={action => action()} onOpenCard={vi.fn()} />));
+    await click('.wb-tool-connect');
+    await click('[data-node-id="n1"]');
+    expect(host.querySelector('.wb-connector-picker')).toBeTruthy();
+    await click('[data-testid="empty-pane"]');
+    expect(host.querySelector('.wb-connector-picker')).toBeNull();
+    await click('[data-testid="drag-link"]');
+    await click('.wb-connector-preview button[title="Target"]');
+    expect(mockFitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'n2' }] }));
+    await click('.wb-connector-preview button[aria-label="Beschriftung"]');
+    expect(document.activeElement).toBe(host.querySelector('.wb-inspector [data-wb-field="title"]'));
+    expect(host.querySelector('[data-edge-id="whiteboard-unsaved-edge"]')).toBeTruthy();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(host.querySelector('[data-edge-id="whiteboard-unsaved-edge"]')).toBeNull();
+    expect(createWhiteboardEdge).not.toHaveBeenCalled();
+    await click('[data-testid="drag-box"]');
+    expect(host.querySelector('[data-edge-id="whiteboard-unsaved-edge"]')).toBeTruthy();
+    await act(async () => { [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Verbindung übernehmen'))!.click(); });
+    expect(createWhiteboardEdge).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceId: 'n1', targetId: 'n2', planState: 'draft',
+      expectedSourceUpdatedAt: board.nodes[0]!.updatedAt, expectedTargetUpdatedAt: board.nodes[1]!.updatedAt }));
+    await click('[data-testid="empty-pane"]');
+    await click('.wb-tool-shortcut[data-tool="text"]');
+    await act(async () => setText(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea[maxlength="2000"]')!, 'Without title'));
+    await click('[data-testid="empty-pane"]');
+    await click('[data-node-id="n1"]');
+    expect(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea[maxlength="2000"]')!.value).toBe('Without title');
+    expect(createWhiteboardNode).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it('does not pass a remote image URL from a malformed preview response into the DOM', async () => {
+  const host = document.createElement('main');
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', { whiteboard: vi.fn(async () => ({ nodes: [makeNode({ contentKind: 'image' })], edges: [] })),
+    whiteboardImage: vi.fn(async () => 'https://example.invalid/blocked.png'), whiteboardFreeLines: vi.fn(async () => []),
+    previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })) });
+  try {
+    await act(async () => root.render(<WhiteboardView snapshot={snapshot} mutate={action => action()} onOpenCard={vi.fn()} />));
+    expect(host.querySelector('.wb-image-preview img')).toBeNull();
+    expect(host.textContent).toContain('Bild nicht verfügbar');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });

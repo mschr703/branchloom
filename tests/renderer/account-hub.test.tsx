@@ -392,3 +392,55 @@ it('never opens team administration on Back after the session check failed', asy
   expect(host.querySelector('.team-admin')).toBeNull();
   expect(host.querySelector('.account-directory')).toBeTruthy();
 });
+
+it('requests a fresh second factor only after a challenge and keeps the sign-in form intact', async () => {
+  const { host, api, actions, field, render, click } = setup({ page: 'login' }, null);
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_MFA'));
+  await render();
+  expect(field('totp')).toBeNull();
+  field('username').value = 'alex_1';
+  const secret = field('password');
+  secret.value = password;
+  await click(a.login);
+  expect(actions.replace).not.toHaveBeenCalled();
+  expect(secret.value).toBe(password);
+  const code = field('totp');
+  code.value = '00023';
+  await click(a.login);
+  expect(api.personalAccount).toHaveBeenCalledOnce();
+  code.value = '000239';
+  await click(a.login);
+  expect(api.personalAccount).toHaveBeenLastCalledWith({ action: 'login', username: 'alex_1', password, totp: '000239' });
+  expect(code.value).toBe('');
+  expect(secret.value).toBe('');
+  expect(host.textContent).not.toContain(password);
+  expect(actions.replace).toHaveBeenCalledWith(signedIn);
+});
+
+it('resets with explicit credentials and a recovery code without signing in automatically', async () => {
+  const { host, api, actions, field, render, click } = setup({ page: 'login' }, null);
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_MFA'));
+  const personalMfa = vi.fn().mockResolvedValue({ action: 'reset' });
+  Object.assign(api, { personalMfa });
+  await render();
+  field('username').value = 'alex_1';
+  const secret = field('password');
+  secret.value = password;
+  await click(a.login);
+  await click('Authenticator verloren?');
+  expect(secret.value).toBe('');
+  expect(field('password').value).toBe('');
+  field('username').value = 'alex_1';
+  field('password').value = password;
+  const backup = field('backupCode');
+  const backupCode = 'BLM1.' + 'x'.repeat(43);
+  backup.value = backupCode;
+  await click('Mit Ersatzcode zurücksetzen');
+  expect(personalMfa).toHaveBeenCalledWith({ action: 'reset', username: 'alex_1', password, backupCode });
+  expect(api.personalAccount).toHaveBeenCalledOnce();
+  expect(actions.replace).not.toHaveBeenCalled();
+  expect(backup.value).toBe('');
+  expect(host.textContent).not.toContain(backupCode);
+  expect(field('totp')).toBeNull();
+  expect(field('password').value).toBe('');
+});

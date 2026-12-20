@@ -7,6 +7,8 @@ import { installLocalReviewBase, rememberStage, reviewPacket, stageKey } from '.
 import { randomUUID } from 'node:crypto';
 import { TeamJointWatch } from './team-joint-watch';
 import { JointProjectSnapshot } from './team-joint-project';
+import { inspectJointCheck, jointCheckHistory } from './team-joint-checks';
+import type { JointCheckRequest, JointChecks } from '../shared/team-joint-checks';
 import type { JointProjectRequest, JointProjectPreview } from '../shared/team-joint-project';
 import type { JointProject, JointWatchRequest, JointCancelWatch, JointBranchConsent, JointBranchCreate,
   JointBranchPreview, JointBranchCreated } from '../shared/team-joint-result';
@@ -137,6 +139,10 @@ export class TeamJointService {
     db.exec(`CREATE TABLE IF NOT EXISTS local_joint_results (
       run_id TEXT PRIMARY KEY, scope TEXT NOT NULL, digest TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS local_joint_checks (
+      id INTEGER PRIMARY KEY, scope TEXT NOT NULL, attempt TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS local_joint_checks_scope ON local_joint_checks(scope, id);
     CREATE TABLE IF NOT EXISTS local_joint_previews (
       id TEXT PRIMARY KEY, receipt TEXT NOT NULL
     );`);
@@ -275,7 +281,7 @@ export class TeamJointService {
       this.remote.jointResult(scope, { action: 'verify' }, actor), this.remote.workspace(scope.workspaceId)]);
     const overview = checkedJointOverview(response, scope);
     if (!overview.owner || workspace.member.role !== 'owner' || workspace.member.id !== actor.memberId ||
-      !workspace.projects.some(project => project.id === scope.projectId))
+      workspace.member.revokedAt != null || !workspace.projects.some(project => project.id === scope.projectId && !project.archived))
       throw Error(NOT_READY);
     const checkout = this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId);
     if (!checkout || await readTeamCheckoutHead(checkout) !== overview.baseCommit) throw Error(NOT_READY);
@@ -340,20 +346,25 @@ export class TeamJointService {
     } finally { this.active.delete(id); }
   }
 
-  private async verified(input: JointProjectRequest, render = false) {
+  private async verified(input: JointProjectRequest, render = false, check?: JointCheckRequest) {
     const scope = jointScope(input);
     const actor = await this.actor(scope);
     const { id, overview, checkout } = await this.ownerView(scope, actor, input);
     const receipt = this.saved(id);
     if (!receipt || receipt.commit !== input.commit || receipt.fingerprint !== input.fingerprint ||
       receipt.baseCommit !== overview.baseCommit) throw Error(NOT_READY);
-    const snapshot = render ? new JointProjectSnapshot(receipt) : undefined;
+    const snapshot = render || check ? new JointProjectSnapshot(receipt) : undefined;
+    let pages: string[] | undefined;
+    let evidence: Awaited<ReturnType<typeof inspectJointCheck>> = null;
     const folder = await confirmedJointFolder(this.appData, receipt, snapshot?.collect);
     let preview: JointProjectPreview | undefined;
     if (snapshot) {
       checkedContributions(snapshot.contributions(), overview);
       if (receipt.contributions.some((part, i) => part.cardId !== overview.parts[i]?.cardId)) throw Error(CHANGED);
-      preview = await snapshot.preview(folder, input);
+      if (check) {
+        pages = snapshot.checkPages();
+        evidence = await inspectJointCheck(check, pages, snapshot.checkFrame);
+      } else preview = await snapshot.preview(folder, input);
     }
     const next = await this.ownerView(scope, actor, input);
     if (next.checkout !== checkout || JSON.stringify(next.overview) !== JSON.stringify(overview)) throw Error(CHANGED);
@@ -364,7 +375,18 @@ export class TeamJointService {
       if (current?.commit !== receipt.commit || current.directory !== receipt.directory ||
         current.checkoutHash !== receipt.checkoutHash) throw Error(CHANGED);
     }
-    return { folder, receipt, scope, actor, overview, preview, checkout };
+    return { folder, receipt, scope, actor, overview, preview, checkout, evidence, pages };
+  }
+
+  async check(input: JointCheckRequest): Promise<JointChecks> {
+    if (!input || input.confirmed !== true || !['list', 'route', 'manual'].includes(input.action)) throw Error(INVALID);
+    if (this.rendering) throw Error(jointMessage.busy);
+    this.rendering = true;
+    try {
+      const { receipt, evidence, pages } = await this.verified(input, false, input);
+      if (!pages) throw Error(NOT_READY);
+      return jointCheckHistory(this.db, input, receipt, pages, evidence);
+    } finally { this.rendering = false; }
   }
 
   async projectPreview(input: JointProjectRequest): Promise<JointProjectPreview> {

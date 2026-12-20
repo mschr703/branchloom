@@ -8,6 +8,7 @@ import { teamAccessText } from './team-access-language';
 import { teamAccountText } from './team-account-language';
 import { accountText } from './account-language';
 import { LocalPlanBackups } from './LocalPlanBackups';
+import { OpenPlanCopy } from './TeamPlanFile';
 import { ProfileFace } from './AccountProfile';
 import { ProfileButton } from './TeamProfile';
 import { TeamAccountButton } from './TeamAccountDialog';
@@ -106,6 +107,7 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
       </section>;
     })}
     <LocalPlanBackups />
+    <OpenPlanCopy />
     {person && <div className="account-line">
       <button type="button" className="text-button" onClick={() => go('logout')}><LogOut size={15} />{t('logout')}</button>
     </div>}

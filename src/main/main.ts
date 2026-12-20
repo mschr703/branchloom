@@ -145,6 +145,9 @@ import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
+import { checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
+import { openPlanFile, savePlanFile } from './team-plan-file';
+import { applyWorkflowPlan, confirmWorkflowPlanProfile, deleteWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan, workflowPlans } from './workflow-plan';
 import { workflowRunEvidence } from './workflow-evidence';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
@@ -437,6 +440,8 @@ function installIpc(): void {
       .get(projectId) as { workspaceId: string } | undefined;
     return row ?? null;
   });
+  bind('teamManagerDeputy', (input: Parameters<StudioAPI['teamManagerDeputy']>[0]) => deviceManager.deputy(input));
+  bind('changeTeamManagerDeputy', (input: Parameters<StudioAPI['changeTeamManagerDeputy']>[0]) => deviceManager.deputy(input, input));
   bind('deviceManagerSettings', (input: Parameters<StudioAPI['deviceManagerSettings']>[0]) => deviceManager.settings(input));
   bind('saveDeviceManager', (input: Parameters<StudioAPI['saveDeviceManager']>[0]) => deviceManager.save(input));
   bind('previewDeviceManager', (input: Parameters<StudioAPI['previewDeviceManager']>[0]) => deviceManager.preview(input));
@@ -490,6 +495,7 @@ function installIpc(): void {
   bind('personalAccountSupported', () => identity.supported());
   bind('personalDeviceSessions', (accountId: string) => identity.sessions(accountId));
   bind('revokePersonalSession', (input: Parameters<StudioAPI['revokePersonalSession']>[0]) => identity.revoke(input));
+  bind('personalMfa', (input: Parameters<StudioAPI['personalMfa']>[0]) => identity.mfa(input));
   bind('changePersonalPassword', (input: Parameters<StudioAPI['changePersonalPassword']>[0]) => identity.password(input));
   bind('personalAccount', (input: Parameters<StudioAPI['personalAccount']>[0]) => {
     if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); }
@@ -638,6 +644,7 @@ function installIpc(): void {
   bind('withdrawTeamJointShare', (input: Parameters<StudioAPI['withdrawTeamJointShare']>[0]) => jointResults.withdraw(input));
   bind('prepareTeamJointResult', (input: Parameters<StudioAPI['prepareTeamJointResult']>[0]) => jointResults.build(input));
   bind('publishTeamJointReport', (input: Parameters<StudioAPI['publishTeamJointReport']>[0]) => jointResults.publish(input));
+  bind('checkTeamJointResult', (input: Parameters<StudioAPI['checkTeamJointResult']>[0]) => jointResults.check(input));
   bind('previewTeamJointProject', (input: Parameters<StudioAPI['previewTeamJointProject']>[0]) => jointResults.projectPreview(input));
   bind('cardSpecialists', (cardId: string) => specialists.preview(cardId));
   bind('setCardSpecialists', (input: Parameters<StudioAPI['setCardSpecialists']>[0]) => specialists.setRoles(input));
@@ -651,6 +658,7 @@ function installIpc(): void {
   bind('setJointBranchConsent', (input: Parameters<StudioAPI['setJointBranchConsent']>[0]) => jointResults.branchConsent(input));
   bind('prepareJointBranch', (input: Parameters<StudioAPI['prepareJointBranch']>[0]) => jointResults.prepareBranch(input));
   bind('createJointBranch', (input: Parameters<StudioAPI['createJointBranch']>[0]) => jointResults.createBranch(input));
+  bind('teamWorkflowPlans', (input: Parameters<StudioAPI['teamWorkflowPlans']>[0]) => teamRemoteClient.teamWorkflowPlans(input));
   bind('changeTeamRunOrder', (input: Parameters<StudioAPI['changeTeamRunOrder']>[0]) => teamRemoteClient.changeTeamRunOrder(input));
   bind('teamFollowView', (input: Parameters<StudioAPI['teamFollowView']>[0]) => followPilot.read(input));
   bind('teamFollowActivity', (input: Parameters<StudioAPI['teamFollowActivity']>[0]) => followPilot.activity(input));
@@ -935,6 +943,33 @@ function installIpc(): void {
     if (!window || window.isDestroyed()) throw new Error('Das Projektfenster ist nicht verfügbar.');
     const choice = await dialog.showOpenDialog(window, { title: 'Vorhandenen Codeordner auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
+  });
+  const copyFilters = [{ name: 'Branchloom · JSON', extensions: ['json'] }];
+  bind('saveTeamPlanCopy', async (input: Parameters<StudioAPI['saveTeamPlanCopy']>[0]) => {
+    const parent = window;
+    if (!parent || parent.isDestroyed()) throw new Error('PLAN_COPY_FILE');
+    const target = checkedSnapshotTarget(input);
+    const session = await teamRemoteClient.checkoutSession(target.workspaceId).catch(() => { throw new Error('PLAN_COPY_ACCESS'); });
+    if (session.memberId !== target.expectedMemberId || parent.isDestroyed()) throw new Error('PLAN_COPY_ACCESS');
+    const choice = await dialog.showSaveDialog(parent, {
+      filters: copyFilters, defaultPath: 'branchloom-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json',
+    });
+    if (choice.canceled || !choice.filePath || parent.isDestroyed()) return null;
+    const plan = await teamRemoteClient.teamPlanSnapshot(target, session).catch(error => {
+      throw new Error(error instanceof Error && error.message === SNAPSHOT_TOO_LARGE ? 'PLAN_COPY_LIMIT' : 'PLAN_COPY_ACCESS');
+    });
+    if (parent.isDestroyed()) return null;
+    try { return savePlanFile(choice.filePath, plan); }
+    catch (error) {
+      throw new Error((error as NodeJS.ErrnoException).code === 'EEXIST' ? 'PLAN_COPY_EXISTS' : 'PLAN_COPY_FILE');
+    }
+  });
+  bind('openTeamPlanCopy', async () => {
+    const parent = window;
+    if (!parent || parent.isDestroyed()) throw new Error('PLAN_COPY_FILE');
+    const choice = await dialog.showOpenDialog(parent, { properties: ['openFile'], filters: copyFilters });
+    if (choice.canceled || !choice.filePaths[0] || parent.isDestroyed()) return null;
+    try { return openPlanFile(choice.filePaths[0]); } catch { throw new Error('PLAN_COPY_FILE'); }
   });
   bind('exportProjectPackage', async (projectId: string) => {
     if (!window || window.isDestroyed()) throw new Error('Das Exportfenster ist nicht verfügbar.');
@@ -1325,6 +1360,12 @@ function installIpc(): void {
   bind('previewAgentHandoff', (input: Parameters<StudioAPI['previewAgentHandoff']>[0]) => previewAgentHandoff(db, input));
   bind('startAgentHandoff', (input: Parameters<StudioAPI['startAgentHandoff']>[0]) => { if (!runner) throw new Error('Agentenlauf ist nicht verfügbar.'); return startAgentHandoff(db, runner, input); });
   bind('agentHandoffReceipt', (input: Parameters<StudioAPI['agentHandoffReceipt']>[0]) => agentHandoffReceipt(db, input));
+  bind('workflowPlans', (projectId: string) => workflowPlans(db, projectId));
+  bind('saveWorkflowPlan', (input: Parameters<StudioAPI['saveWorkflowPlan']>[0]) => saveWorkflowPlan(db, input));
+  bind('deleteWorkflowPlan', (input: Parameters<StudioAPI['deleteWorkflowPlan']>[0]) => deleteWorkflowPlan(db, input));
+  bind('applyWorkflowPlan', (input: Parameters<StudioAPI['applyWorkflowPlan']>[0]) => applyWorkflowPlan(db, input));
+  bind('confirmWorkflowPlanProfile', (input: Parameters<StudioAPI['confirmWorkflowPlanProfile']>[0]) => confirmWorkflowPlanProfile(db, input));
+  bind('discardWorkflowPlanRun', (input: Parameters<StudioAPI['discardWorkflowPlanRun']>[0]) => discardWorkflowPlanRun(db, input));
   bind('createWorkflow', (input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }) => db.createWorkflow(input));
   bind('updateDraftWorkflow', (input: Parameters<StudioAPI['updateDraftWorkflow']>[0]) => {
     const result = db.updateDraftWorkflow(input);

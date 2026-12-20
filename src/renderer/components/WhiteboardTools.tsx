@@ -8,9 +8,10 @@ type Tool = 'note' | 'text' | 'decision' | 'image' | 'checklist' | 'line' | 'car
 type Common = {
   dragType: string; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void;
   onShape: (shape: WhiteboardNodeShape) => void; children: ReactNode;
+  connectDisabled: boolean; onConnect: () => void; connecting: boolean;
 };
 type ToolProps = Common & ({
-  team: true; connectDisabled: boolean; onConnect: () => void;
+  team: true;
 } | {
   team?: false; drawing: boolean; lineDisabled: boolean; onLine: () => void; onChecklist: () => void; onImage: () => void;
 });
@@ -60,9 +61,9 @@ export function WhiteboardTools(props: ToolProps) {
         : tool('image', tx('Bild hinzufügen'), tx('Bild'), <Image />, props.onImage)}
       <hr />
       {tool('decision', tx('Entscheidung hinzufügen'), tx('Raute'), <Diamond />, () => onShape('decision'))}
-      {team ? <button className="team-wb-tool-connect" type="button" disabled={props.connectDisabled} onClick={props.onConnect}
+      {!team && tool('line', tx('Linie zeichnen'), tx('Linie'), <Minus />, props.onLine, !props.lineDisabled)}
+      <button className={prefix + '-tool-connect'} type="button" aria-pressed={props.connecting} disabled={props.connectDisabled} onClick={props.onConnect}
         title={tx('Zwei Elemente verbinden')}><Link2 /><span>{tx('Verbinden')}</span></button>
-        : tool('line', tx('Linie zeichnen'), tx('Linie'), <Minus />, props.onLine, !props.lineDisabled)}
       <hr />
       <button ref={trigger} className={prefix + '-tool-add'} type="button" disabled={!adding} aria-label={tx('Elemente hinzufügen')}
         aria-expanded={open} aria-controls={paletteId} title={tx('Alle Elemente')} onClick={() => onOpenChange(!open)}><Plus /><span>{tx('Mehr')}</span></button>

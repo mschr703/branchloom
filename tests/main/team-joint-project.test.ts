@@ -75,6 +75,47 @@ function fixture() {
   return { service, input, db, home, remote, checkout, open, withdraw, sensitive };
 }
 
+it('records distinct manual and static checks only on the confirmed combined checkout, reopens and rejects withdrawal', async () => {
+  const f = fixture();
+  const service = f.service();
+  const built = await service.build(f.input);
+  const target = { ...f.input, commit: built.commit };
+  const page = vi.spyOn(capture, 'captureJointPage').mockImplementation(async (_files, path, viewport) => {
+    const visible = path === 'index.html' && viewport === 'desktop';
+    return { kind: 'image', image: 'pixels', width: 1280, height: 800, incomplete: false, clipped: false,
+      links: visible ? [{ page: 'items.html', x: 0, y: 0, width: 100, height: 20 }] : [],
+      linkCheck: { limited: false, present: visible ? ['items.html'] : [], missing: [] } };
+  });
+  const list = { ...target, action: 'list' as const };
+  expect(await service.check(list)).toMatchObject({ pages: ['index.html', 'items.html', 'retired.html'], history: [] });
+  const manual = { ...target, action: 'manual' as const, witnessed: true as const,
+    steps: [{ expected: 'Der Shop zeigt den neuen Bestand', observed: 'Der alte Bestand blieb sichtbar', state: 'failed' as const }] };
+  await expect(service.check({ ...manual, witnessed: false } as unknown as typeof manual)).rejects.toThrow(jointMessage.checkInput);
+  await expect(service.check({ ...manual, steps: [{ ...manual.steps[0]!, observed: 'passwort=synthetic' }] }))
+    .rejects.toThrow(jointMessage.checkInput);
+  await expect(service.check({ ...manual, steps: [{ ...manual.steps[0]!, state: 'open' }] })).rejects.toThrow(jointMessage.checkInput);
+  const saved = await service.check(manual);
+  expect(saved.history).toMatchObject([{ source: 'manual', steps: manual.steps, commit: built.commit,
+    baseCommit: built.baseCommit, contributions: built.contributions }]);
+  const probe = { ...target, action: 'route' as const, pages: ['index.html', 'items.html'] };
+  for (const path of ['local.html', 'other.html', '../owner/index.html', 'https://example.invalid']) {
+    await expect(service.check({ ...probe, pages: ['index.html', path] })).rejects.toThrow(jointMessage.checkInput);
+  }
+  expect(page).not.toHaveBeenCalled();
+  const checked = await service.check(probe);
+  expect(checked.history).toMatchObject([
+    { source: 'route', pages: probe.pages, desktop: ['visible', 'visible'], mobile: ['missing-link', 'skipped'] },
+    { source: 'manual', id: saved.history[0]!.id },
+  ]);
+  expect(JSON.stringify(checked.history)).not.toContain('pixels');
+  expect(f.open).not.toHaveBeenCalled();
+  expect(await f.service().check(list)).toEqual(checked);
+  page.mockImplementationOnce(async () => { f.withdraw(); return { kind: 'failed' }; });
+  await expect(service.check(probe)).rejects.toThrow();
+  expect(f.db.prepare('SELECT count(*) FROM local_joint_checks').pluck().get()).toBe(2);
+  await expect(service.check(list)).rejects.toThrow();
+}, 120_000);
+
 it('compares only a confirmed owner copy with its Git base, even after reopening, without collecting again', async () => {
   const f = fixture();
   const built = await f.service().build(f.input);

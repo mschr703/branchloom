@@ -86,7 +86,7 @@ export interface CommandTerminalEvent { terminalId: string; projectId: string; t
 export interface SessionSearchHit { sessionId: string; cardId: string; cardTitle: string; agentName: string; startedAt: string; snippet: string }
 export interface WorkflowStep { id: string; columnId: string; agentId: string | null; requireApproval: boolean; model?: string | null; effort?: ColumnEffort | null; useWorktree?: boolean; parallel?: boolean; qualityReview?: boolean }
 export interface WorkflowStepHaltpoint { id: string; afterStepIndex: number; stepId: string; state: 'requested' | 'reached'; requestedAt: string; reachedAt: string | null }
-export interface Workflow { id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; createdAt: string; updatedAt: string }
+export interface Workflow { plan?: import('./workflow-plan').WorkflowPlanMember; id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; createdAt: string; updatedAt: string }
 export interface ProjectQueue { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; pauseReason: string | null; completedCount: number; updatedAt: string | null; continueBlocked?: boolean; autoResumeIdle?: boolean; autoResumeAfterRestart?: boolean; autoTest?: boolean; autoQa?: boolean; autoIntegrateUnreviewed?: boolean; autoApproveRouteSteps?: boolean; runUntil?: string | null }
 export interface ProjectRunPauseActivity { kind: 'agent' | 'team-agent' | 'integration-test' | 'integration'; id: string; cardId: string; title: string; startedAt: string }
 export interface ProjectRunPause { projectId: string; state: 'active' | 'requested' | 'paused'; requestedAt: string | null; running: ProjectRunPauseActivity[] }
@@ -160,6 +160,7 @@ export interface StudioAPI {
     Promise<import('./team-joint-result').JointResult>;
   publishTeamJointReport(input: import('./team-joint-result').JointOpen):
     Promise<import('./team-joint-result').JointOverview>;
+  checkTeamJointResult(input: import('./team-joint-checks').JointCheckRequest): Promise<import('./team-joint-checks').JointChecks>;
   previewTeamJointProject(input: import('./team-joint-project').JointProjectRequest): Promise<import('./team-joint-project').JointProjectPreview>;
   cardSpecialists(cardId: string): Promise<import('./card-specialists').CardSpecialistPreview>;
   setCardSpecialists(input: import('./card-specialists').SetCardSpecialists): Promise<import('./card-specialists').CardSpecialistPreview>;
@@ -173,6 +174,7 @@ export interface StudioAPI {
   setJointBranchConsent(input: import('./team-joint-result').JointBranchConsent): Promise<import('./team-joint-result').JointOverview>;
   prepareJointBranch(input: import('./team-joint-result').JointOpen): Promise<import('./team-joint-result').JointBranchPreview>;
   createJointBranch(input: import('./team-joint-result').JointBranchCreate): Promise<import('./team-joint-result').JointBranchCreated>;
+  teamWorkflowPlans(input: import('./team-workflow-plan').TeamWorkflowPlanRequest): Promise<import('./team-workflow-plan').TeamPlanLibrary>;
   changeTeamRunOrder(input: import('./team-run-order').TeamRunOrderChange): Promise<import('./team-run-order').TeamRunOrderResult>;
   teamFollowView(input: import('./team-follow').FollowScope): Promise<import('./team-follow').FollowView>;
   teamFollowActivity(input: import('./team-follow').FollowProject): Promise<import('./team-follow').FollowActivity | null>;
@@ -231,6 +233,7 @@ export interface StudioAPI {
   personalAccountSupported(): Promise<boolean>;
   personalDeviceSessions(accountId: string): Promise<import('./cloud-account').CloudSession[]>;
   revokePersonalSession(input: import('./account-security').PersonalSessionRevoke): Promise<void>;
+  personalMfa(input: import('./account-security').PersonalMfaAction): Promise<import('./account-security').PersonalMfaResult>;
   changePersonalPassword(input: import('./account-security').PersonalPasswordChange): Promise<void>;
   personalAccount(input: import('./personal-account').AccountAction): Promise<import('./personal-account').PersonalAccount | null>;
   inspectAccountInvitation(accountId: string, code: string): Promise<import('./personal-account').AccountInvitation>;
@@ -289,6 +292,8 @@ export interface StudioAPI {
   teamCalendarEvents(input: import('./team-calendar').TeamCalendarScope): Promise<import('./team-calendar').TeamCalendarSnapshot>;
   saveTeamCalendarEvent(input: import('./team-calendar').TeamCalendarScope &
     import('./team-calendar').TeamCalendarMutationInput): Promise<import('./team-calendar').TeamCalendarMutationResult>;
+  teamManagerDeputy(input: import('./device-manager').DeviceManagerScope): Promise<import('./team-manager-deputy').DeviceDeputy>;
+  changeTeamManagerDeputy(input: import('./team-manager-deputy').DeputyCommand): Promise<import('./team-manager-deputy').DeviceDeputy>;
   supportsDeviceManager(): boolean;
   deviceManagerSettings(input: import('./device-manager').DeviceManagerScope): Promise<import('./device-manager').DeviceManagerSettings>;
   saveDeviceManager(input: import('./device-manager').SaveDeviceManager): Promise<import('./device-manager').DeviceManagerSettings>;
@@ -494,6 +499,9 @@ export interface StudioAPI {
   cardComponentVariantScreenshot(input: { cardId: string; variantId: string }): Promise<string>;
   createProject(input: { name: string; path: string }): Promise<Project>;
   chooseProjectFolder(): Promise<string | null>;
+  saveTeamPlanCopy(input: import('./team-plan-snapshot').TeamPlanSnapshotTarget):
+    Promise<{ cards: number; nodes: number; omissions: import('./team-plan-snapshot').TeamPlanOmission[] } | null>;
+  openTeamPlanCopy(): Promise<import('./team-plan-snapshot').TeamPlanSnapshot | null>;
   exportProjectPackage(projectId: string): Promise<ProjectPackageExportResult | null>;
   previewProjectPackage(): Promise<ProjectPackagePreview | null>;
   importProjectPackage(input: { fingerprint: string; name: string; path: string }): Promise<Project>;
@@ -654,10 +662,16 @@ export interface StudioAPI {
   previewAgentHandoff(input: { projectId: string; cardId: string; sourceSessionId: string; targetAgentId: string; useWorktree: boolean }): Promise<AgentHandoffPreview>;
   startAgentHandoff(input: { preview: AgentHandoffPreview; selected: AgentHandoffSelection[] }): Promise<Session>;
   agentHandoffReceipt(input: { projectId: string; sessionId: string }): Promise<AgentHandoffReceipt | null>;
+  workflowPlans(projectId: string): Promise<import('./workflow-plan').SavedWorkflowPlan[]>;
+  saveWorkflowPlan(input: import('./workflow-plan').SaveWorkflowPlan): Promise<import('./workflow-plan').SavedWorkflowPlan>;
+  deleteWorkflowPlan(input: import('./workflow-plan').WorkflowPlanRef): Promise<void>;
+  applyWorkflowPlan(input: import('./workflow-plan').ApplyWorkflowPlan): Promise<string>;
+  confirmWorkflowPlanProfile(input: import('./workflow-plan').WorkflowProfileRequest): Promise<import('./workflow-plan').WorkflowProfileReview | null>;
+  discardWorkflowPlanRun(input: { projectId: string; runId: string }): Promise<string>;
   createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
   updateDraftWorkflow(input: { id: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
   deleteDraftWorkflow(id: string): Promise<string>;
-  setWorkflowState(input: { id: string; state: 'running' | 'paused' }): Promise<Workflow>;
+  setWorkflowState(input: { id: string; state: 'running' | 'paused'; expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> }): Promise<Workflow>;
   setWorkflowStepHaltpoint(input: { id: string; afterStepIndex: number | null }): Promise<Workflow>;
   workflowRunEvidence(input: { projectId: string; workflowId: string }): Promise<import('./workflow-evidence').WorkflowRunEvidence>;
   queueStartPreview(input: { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string }): Promise<import('./queue-start-review').QueueStartReview>;

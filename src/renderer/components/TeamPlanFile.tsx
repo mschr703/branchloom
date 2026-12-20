@@ -1,0 +1,181 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Download, FolderOpen, Search, X } from 'lucide-react';
+import type { TeamPlanOmission, TeamPlanSnapshot } from '../../shared/team-plan-snapshot';
+import { languageLocale } from '../language';
+import { useUiLanguage } from '../ui-language';
+import type { AccountTeam } from './AccountDirectory';
+import { teamAccessText } from './team-access-language';
+import { teamProjectText } from './team-project-language';
+import { copyText } from './team-plan-file-language';
+import './team-plan-file.css';
+
+function Omissions({ values }: { values: TeamPlanOmission[] }) {
+  const t = copyText(useUiLanguage());
+  return values.length ? <small>{[t('subset'), ...values.map(value => t(value))].join(' · ')}</small> : null;
+}
+
+type Receipt = { cards: number; nodes: number; omissions: TeamPlanOmission[] };
+
+export function SavePlanCopy({ team, busy }: { team: AccountTeam; busy: (value: boolean) => void }) {
+  const language = useUiLanguage();
+  const t = copyText(language);
+  const p = teamProjectText[language];
+  const [selected, select] = useState(team.projects[0]?.id ?? '');
+  const project = team.projects.find(item => item.id === selected);
+  const [saved, setSaved] = useState<Receipt>();
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; if (pending.current) busy(false); };
+  }, []);
+  if (!team.projects.length || team.role !== 'owner') return null;
+
+  async function save() {
+    if (!project || pending.current || !mounted.current) return;
+    pending.current = true; busy(true); setError(''); setSaved(undefined);
+    try {
+      const expectedMemberId = team.source === 'local'
+        ? (await window.studio.teamWorkspace(team.workspaceId)).member.id : team.memberId;
+      if (!mounted.current) return;
+      const result = await window.studio.saveTeamPlanCopy({
+        workspaceId: team.workspaceId, projectId: project.id, expectedMemberId,
+      });
+      if (mounted.current && result) setSaved(result);
+    } catch (reason) {
+      if (mounted.current) setError(t(String(reason).includes('PLAN_COPY_EXISTS') ? 'exists' :
+        String(reason).includes('PLAN_COPY_FILE') ? 'file' : String(reason).includes('PLAN_COPY_LIMIT') ? 'limit' : 'access'));
+    } finally { pending.current = false; if (mounted.current) busy(false); }
+  }
+  return <details className="team-copy-export">
+    <summary>{t('preparing')}</summary>
+    <div>
+      <label>{p.project}<select value={project?.id ?? ''} onChange={event => {
+        select(event.target.value); setSaved(undefined); setError('');
+      }}>
+        {!project && <option value="">{p.chooseProject}</option>}
+        {team.projects.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+      </select></label>
+      <p>{t('notice')}</p>
+      <small>{t('scope')}</small>
+      <button type="button" className="secondary-button" disabled={!project} onClick={() => void save()}>
+        <Download size={15} />{t('save')}</button>
+      {saved && <div role="status">{t('saved')} · {t('board')} {saved.cards} · {t('sketch')} {saved.nodes}
+        <Omissions values={saved.omissions} /></div>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  </details>;
+}
+
+const includes = (query: string, ...parts: (string | null | undefined)[]) =>
+  parts.some(part => part?.toLowerCase().includes(query));
+
+function CopyReader({ copy, onClose }: { copy: TeamPlanSnapshot; onClose: () => void }) {
+  const language = useUiLanguage();
+  const t = copyText(language);
+  const modal = useRef<HTMLDialogElement>(null);
+  const [page, show] = useState<'board' | 'sketch' | 'agreement'>('board');
+  const [text, search] = useState('');
+  const query = text.trim().toLowerCase();
+  useLayoutEffect(() => {
+    const current = modal.current!;
+    current.showModal();
+    return () => current.close();
+  }, []);
+  const { columns, cards, agreements, whiteboard: board } = copy;
+  const cardNames = new Map(cards.map(item => [item.id, item.title + ' · #' + item.id.slice(0, 6)]));
+  const names = new Map(board.nodes.map(item => [item.id, item.title || '#' + item.id.slice(0, 6)]));
+  const chunks = [
+    ...board.sections.map(section => ({ key: section.id, title: section.title, nodes: board.nodes.filter(item => item.sectionId === section.id) })),
+    { key: 'others', title: '', nodes: board.nodes.filter(item => !item.sectionId) },
+  ];
+  const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
+  const when = (value: string) => <time dateTime={value}>{date.format(new Date(value))}</time>;
+  return <dialog className="team-copy-reader" aria-labelledby="team-copy-title" ref={modal}
+    onCancel={event => { event.preventDefault(); onClose(); }}>
+    <header>
+      <div>
+        <small>{t('copy')} · {when(copy.exportedAt)}</small>
+        <h2 id="team-copy-title"><bdi>{copy.projectName}</bdi></h2>
+      </div>
+      <button type="button" className="icon-button" aria-label={teamAccessText[language].close} onClick={onClose}><X size={18} /></button>
+    </header>
+    <div className="team-copy-toolbar">
+      <nav aria-label={t('copy')}>
+        {(['board', 'sketch', 'agreement'] as const).map((key, index) =>
+          <button type="button" key={key} aria-pressed={page === key} className="text-button"
+            onClick={() => { show(key); search(''); }}>{t(key)} <span>{[cards.length, board.nodes.length, agreements.length][index]}</span></button>)}
+      </nav>
+      <label><Search size={15} /><input type="search" value={text} placeholder={t('search')} aria-label={t('search')}
+        onChange={event => search(event.target.value)} /></label>
+    </div>
+    <div key={page} className="team-copy-body">
+      {page === 'board' && columns.map(column => {
+        const matches = cards.filter(item => item.columnId === column.id && includes(query, cardNames.get(item.id), column.name,
+          item.nextStep, item.planningArea, ...item.labels));
+        return !!matches.length && <section key={column.id}>
+          <h3>{column.name} · {matches.length}</h3>
+          {matches.map(item => <article key={item.id}>
+            <strong><bdi>{cardNames.get(item.id)}</bdi></strong>
+            <small>{[item.plannedDueDate, item.priority === 'none' ? null : item.priority, ...item.labels].filter(Boolean).join(' · ')}</small>
+            {item.planningArea && <p>{item.planningArea}</p>}
+            {item.nextStep && <p>{item.nextStep}</p>}
+            {item.completedAt && <small>{t('done')} · {when(item.completedAt)}</small>}
+          </article>)}
+        </section>;
+      })}
+      {page === 'agreement' && agreements.map((item, index) => {
+        const cards = item.cardIds.map(id => cardNames.get(id)).join(' · ');
+        return includes(query, item.agreement, cards) && <article key={index}>
+          <strong>{cards}</strong><small>{when(item.updatedAt)} {item.stale ? ' · ' + t('outdated') : ''}</small>
+          <p>{item.agreement}</p>
+        </article>;
+      })}
+      {page === 'sketch' && <>
+        {chunks.map(group => {
+          const nodes = group.nodes.filter(node => includes(query, group.title, node.title, node.description,
+            node.cardId && cardNames.get(node.cardId), ...node.checklistItems.map(item => item.text)));
+          if (!nodes.length) return null;
+          return <section key={group.key}>
+            {group.title && <h3>{group.title}</h3>}
+            {nodes.map(node => <article key={node.id}>
+              <strong>{names.get(node.id)}</strong>
+              <small>{[node.planState === 'draft' ? t('draft') : null, node.cardId && cardNames.get(node.cardId),
+                node.localAttachment && t('local-attachments')].filter(Boolean).join(' · ')}</small>
+              {node.description && <p>{node.description}</p>}
+              {node.checklistItems.map((item, i) => <p key={i}>{item.done ? '☑' : '☐'} {item.text}</p>)}
+            </article>)}
+          </section>;
+        })}
+        {board.edges.map(edge => includes(query, edge.label, names.get(edge.sourceId), names.get(edge.targetId)) &&
+          <article key={edge.id}><strong>{names.get(edge.sourceId)} {edge.endMarker === 'arrow' ? '→' : '—'} {names.get(edge.targetId)}</strong>
+            {edge.label && <p>{edge.label}</p>}</article>)}
+        {board.lines.map(line => line.label && includes(query, line.label) && <article key={line.id}>{line.label}</article>)}
+      </>}
+      <p className="team-copy-empty">{t('none')}</p>
+    </div>
+    <footer><small>{t('scope')}</small><Omissions values={copy.omissions} /></footer>
+  </dialog>;
+}
+
+export function OpenPlanCopy() {
+  const t = copyText(useUiLanguage());
+  const [copy, setCopy] = useState<TeamPlanSnapshot>();
+  const [failed, setFailed] = useState(false);
+  const [opening, setOpening] = useState(false);
+  async function open() {
+    if (opening || copy) return;
+    setOpening(true); setFailed(false);
+    try { setCopy((await window.studio.openTeamPlanCopy()) ?? undefined); }
+    catch { setFailed(true); }
+    finally { setOpening(false); }
+  }
+  return <div>
+    <button className="text-button" type="button" disabled={opening} onClick={() => void open()}>
+      <FolderOpen size={16} aria-hidden />{t('open')}</button>
+    {failed && <p role="alert">{t('problem')}</p>}
+    {copy && createPortal(<CopyReader copy={copy} onClose={() => setCopy(undefined)} />, document.body)}
+  </div>;
+}

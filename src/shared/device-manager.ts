@@ -8,6 +8,7 @@ export interface DeviceManagerScope extends TeamManagerScope {
 
 export interface DeviceManagerSettings extends DeviceManagerScope {
   agentId: string | null;
+  deputy?: import('./team-manager-deputy').DeputyAssignment;
   revision: number;
   profiles: Array<{ id: string; name: string; model: string | null }>;
   attempts: number;
@@ -19,27 +20,38 @@ export interface SaveDeviceManager extends DeviceManagerScope {
   expectedRevision: number;
 }
 
+export interface ManagerFocus { cardId: string; revision: number }
+
 export interface DeviceManagerRequest extends DeviceManagerScope {
+  focus?: ManagerFocus;
   question: string;
 }
 
 export interface DeviceManagerPreview extends DeviceManagerSettings {
+  focus?: ManagerFocus;
   question: string;
   cards: DeviceManagerCard[];
   truncated: boolean;
   bytes: number;
+  specialists?: import('./team-manager-specialists').TeamSpecialistOffer[];
+  specialistDecision?: string;
   approval: string;
 }
 
 export interface StartDeviceManager extends DeviceManagerRequest {
   approval: string;
   confirmed: true;
+  specialistApprovals?: string[];
+  specialistDecision?: string;
 }
 
 /** All references are real card IDs resolved by Main from the confirmed numbered projection. */
 export interface DeviceManagerAnswer extends DeviceManagerScope {
   answer: string;
+  /** Private usage of the final call only. Absent when the CLI supplied no valid receipt. */
+  managerTokens?: import('./usage').CodexTokenUsage;
   references: string[];
+  specialists?: import('./team-manager-specialists').TeamSpecialistReply[];
   proposals: TeamManagerProposal[];
   attempts: number;
   limit: number;

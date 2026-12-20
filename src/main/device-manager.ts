@@ -1,15 +1,17 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { deviceManagerErrors as errors } from '../shared/device-manager';
+import { checkedDeputy, validDeputyCommand, type DeputyCommand, type DeviceDeputy,
+  type TeamManagerDeputy } from '../shared/team-manager-deputy';
 import type {
   DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerRequest, DeviceManagerScope, DeviceManagerSettings,
-  SaveDeviceManager, StartDeviceManager,
+  SaveDeviceManager, StartDeviceManager, ManagerFocus,
 } from '../shared/device-manager';
 import type { DeviceManagerCard, DeviceManagerResult } from '../shared/device-manager-cli';
+import type { CodexTokenUsage } from '../shared/usage';
 import { memberRunFreshness } from '../shared/member-run-freshness';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../shared/team-manager-coordination';
-import type { AgentPreset } from '../shared/types';
 import { cloudAccountOrigin } from './cloud-account-origin';
 import { checkedDeviceManagerField, checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager } from './device-manager-cli';
 import { projectPauseRequested } from './project-pause';
@@ -19,11 +21,16 @@ import type { TeamConnectionStore } from './team-connection-store';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 import { managerProposal } from './team-manager-proposal';
 import { isVisualReviewer } from './visual-review-cli';
+import { planTeamSpecialists, specialistStep } from './team-manager-specialists';
+import { checkedTeamSpecialistReply, runTeamSpecialist } from './team-manager-specialist-cli';
+import type { TeamSpecialistNote, TeamSpecialistReply } from '../shared/team-manager-specialists';
 
-type Remote = Pick<TeamRemoteClient, 'workspace' | 'projectMembers' | 'board' | 'teamManagerCoordination' | 'teamManagerSettings'>;
+type Remote = Pick<TeamRemoteClient, 'workspace' | 'projectMembers' | 'board' | 'teamManagerCoordination' | 'teamManagerSettings'>
+  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy'>>;
 type Code = typeof errors[keyof typeof errors];
 type Target = { id: string; revision: number; available: boolean };
-type Pending = { scope: DeviceManagerScope; agentId: string; digest: string; approval: string; expires: number };
+type Pending = { scope: DeviceManagerScope; agentId: string; digest: string; approval: string; expires: number;
+  deputy?: TeamManagerDeputy; specialistDecision?: string; offers: Array<{ approval: string; agentId: string }> };
 type Active = Pending & { controller: AbortController };
 const limit = 5;
 const day = 86_400_000;
@@ -46,12 +53,12 @@ function scopeOf(input: DeviceManagerScope): DeviceManagerScope {
 const matches = (a: DeviceManagerScope, b: DeviceManagerScope) =>
   a.workspaceId === b.workspaceId && a.projectId === b.projectId && a.memberId === b.memberId;
 
-function authorizedProject(scope: DeviceManagerScope, workspace: Awaited<ReturnType<Remote['workspace']>>) {
+function authorizedProject(scope: DeviceManagerScope, workspace: Awaited<ReturnType<Remote['workspace']>>, deputy = false) {
   const { member, projects } = workspace;
   const matches = projects.filter(project => project.id === scope.projectId);
   const project = matches[0];
-  if (member.workspaceId !== scope.workspaceId || member.id !== scope.memberId || member.role !== 'owner'
-    || member.revokedAt !== null || matches.length !== 1 || !project || project.canAcceptPlan !== true
+  if (member.workspaceId !== scope.workspaceId || member.id !== scope.memberId || member.role !== (deputy ? 'admin' : 'owner')
+    || member.revokedAt !== null || matches.length !== 1 || !project || project.archived || project.canAcceptPlan !== true
     || project.canStartAgent !== true || project.canManageTask !== true) fail(errors.denied);
   return project;
 }
@@ -76,8 +83,30 @@ function activity(card: CollaborativeTeamBoard['cards'][number], observedAt: str
   return 'Kein aktiver Lauf gemeldet';
 }
 
+/** A card discussion can narrow the source set, never supply new cards or arbitrary model context. */
+function focusBoard(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, focus: ManagerFocus) {
+  if (!focus || !validManagerId(focus.cardId) || !Number.isSafeInteger(focus.revision) || focus.revision < 0 ||
+    Object.keys(focus).length !== 2) fail(errors.input);
+  const card = board.cards.find(item => item.id === focus.cardId);
+  if (!card || card.revision !== focus.revision ||
+    new Set(board.cards.map(item => item.id.toLowerCase())).size !== board.cards.length) fail(errors.changed);
+  const group = overview.groups.find(item => item.cardIds.includes(card.id));
+  const selected = new Set([...(group?.cardIds ?? []),
+    ...(card.runGate?.dependencies.map(dependency => dependency.prerequisiteCardId) ?? [])]);
+  selected.delete(card.id);
+  const peers = board.cards.filter(item => selected.has(item.id));
+  if (peers.length > 15) fail(errors.changed);
+  return { ...board, cards: [card, ...peers], truncated: board.truncated || peers.length !== selected.size };
+}
+
+const topicState = {
+  prerequisite: 'Vorgänger nicht bereit', question: 'Offene Rückfrage', changed: 'Absprache veraltet',
+  failed: 'Lauf oder Prüfung fehlgeschlagen', blocked: 'Absprache blockiert', running: 'Auftrag vorgemerkt oder aktiv',
+  unverified: 'Gemeinsame Prüfung offen', planning: '',
+};
+
 /** The model gets only numbered public board facts. IDs, assignments, names, drafts and receipts stay in Main. */
-function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, question: string, names: string[]) {
+function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, question: string, names: string[], focused: boolean) {
   // A genuinely empty project is valid. An incomplete read must never masquerade as one.
   if (!board.cards.length && (board.truncated || overview.truncated || overview.groups.length)) fail(errors.empty);
   const columns = new Map(board.columns.map(c => [c.id, c.name]));
@@ -109,10 +138,15 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
     for (const card of board.cards) {
       const column = columns.get(card.columnId);
       if (!column || !validManagerId(card.id) || !Number.isSafeInteger(card.revision) || card.revision < 0) fail(errors.input);
+      const group = focused ? overview.groups.find(item => item.cardIds.includes(card.id)) : undefined;
+      const progress = activity(card, board.observedAt);
+      const extra = focused ? topicState[specialistStep(card, group)] : '';
       const fact = { number: cards.length + 1, title: field(card.title, 160), column: field(column, 80),
-        activity: activity(card, board.observedAt), linked: Boolean(card.coordination) || linked.has(card.id.toLowerCase()) };
+        activity: extra && !progress.startsWith(extra) ? progress + ' · ' + extra : progress,
+        linked: Boolean(card.coordination) || linked.has(card.id.toLowerCase()) };
       size += Buffer.byteLength(JSON.stringify(fact)) + Number(cards.length > 0);
-      if (cards.length >= 200 || size > 65_536) { truncated = true; break; }
+      // Reserve up to 6 KiB for two validated, 660-character opinions and fixed next steps.
+      if (cards.length >= 200 || size > 58 * 1024) { truncated = true; break; }
       cards.push(fact);
       targets.push({ id: card.id, revision: card.revision, available: !fact.linked && !card.memberRun && !card.runningSince
         && !card.completedAt && !obviousTerminalColumnName(column) });
@@ -121,7 +155,7 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
   } catch { fail(errors.input); }
 }
 
-/** Windows owner fallback for the configured cloud service. The remote interface contains only authenticated reads. */
+/** Advice uses authenticated reads. Only the separate deputy command can change the appointment on the server. */
 export class DeviceManagerService {
   private readonly secret = randomBytes(32);
   private preparing?: DeviceManagerScope;
@@ -131,7 +165,7 @@ export class DeviceManagerService {
 
   constructor(private readonly store: StudioStore, private readonly connections: Pick<TeamConnectionStore, 'get'>,
     private readonly remote: Remote, private readonly origin: string | null, private readonly run = runDeviceManager,
-    private readonly platform: NodeJS.Platform = process.platform) {
+    private readonly platform: NodeJS.Platform = process.platform, private readonly review = runTeamSpecialist) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS device_manager_profiles (
       scope TEXT PRIMARY KEY, agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL, revision INTEGER NOT NULL
     );
@@ -141,44 +175,88 @@ export class DeviceManagerService {
     CREATE INDEX IF NOT EXISTS device_manager_budget ON device_manager_attempts(workspace, started_at);`);
   }
 
-  private key(scope: DeviceManagerScope) { return hash([this.origin, scope.workspaceId, scope.memberId]); }
+  private key(scope: DeviceManagerScope, deputy?: TeamManagerDeputy) {
+    return deputy ? hash([this.origin, scope.workspaceId, scope.memberId, scope.projectId, deputy.assignment?.id, deputy.revision])
+      : hash([this.origin, scope.workspaceId, scope.memberId]);
+  }
   private budget(scope: DeviceManagerScope) {
     const workspace = hash([this.origin, scope.workspaceId]);
     const attempts = this.store.db.prepare('SELECT count(*) FROM device_manager_attempts WHERE workspace = ? AND started_at > ?')
       .pluck().get(workspace, Date.now() - day) as number;
     return { attempts, limit };
   }
-  private local(scope: DeviceManagerScope): DeviceManagerSettings {
+  private local(scope: DeviceManagerScope, deputy?: TeamManagerDeputy): DeviceManagerSettings {
     const selected = this.store.db.prepare('SELECT agent_id agentId, revision FROM device_manager_profiles WHERE scope = ?')
-      .get(this.key(scope)) as { agentId: string | null; revision: number } | undefined;
+      .get(this.key(scope, deputy)) as { agentId: string | null; revision: number } | undefined;
     const profiles = this.store.agents().filter(isVisualReviewer).map(({ id, name, model }) => ({ id, name, model }));
-    return { ...scope, agentId: selected?.agentId ?? null, revision: selected?.revision ?? 0, profiles, ...this.budget(scope) };
+    if (deputy && (!selected || !deputy.assignment?.active || deputy.assignment.expiresAt <= Date.now())) fail(errors.denied);
+    return { ...scope, agentId: selected?.agentId ?? null, revision: selected?.revision ?? 0, profiles,
+      ...(deputy?.assignment ? { deputy: deputy.assignment } : {}), ...this.budget(scope) };
   }
 
   private async connection(scope: DeviceManagerScope) {
     if (this.platform !== 'win32' || !cloudAccountOrigin(this.origin)) fail(errors.denied);
     const current = await this.connections.get(scope.workspaceId);
     if (!current || current.workspaceId !== scope.workspaceId || current.memberId !== scope.memberId
-      || current.role !== 'owner' || current.coordinatorUrl !== this.origin + '/cloud'
+      || (current.role !== 'owner' && !this.remote.teamManagerDeputy) || current.coordinatorUrl !== this.origin + '/cloud'
       || !/^[A-Za-z0-9_-]{43}$/.test(current.credential)) fail(errors.denied);
-    return createHmac('sha256', this.secret).update(JSON.stringify([
-      current.coordinatorUrl, current.workspaceId, current.memberId, current.credential,
-    ])).digest('hex');
+    return { owner: current.role === 'owner', token: createHmac('sha256', this.secret).update(JSON.stringify([
+      current.coordinatorUrl, current.workspaceId, current.memberId, current.credential, current.role,
+    ])).digest('hex') };
   }
 
-  private async authorized(scope: DeviceManagerScope) {
+  /** The server records the new revision. Only the accepting device binds it to a local profile. */
+  async deputy(input: DeviceManagerScope, change?: DeputyCommand): Promise<DeviceDeputy> {
+    const scope = scopeOf(input);
+    if (!this.remote.teamManagerDeputy || change && !validDeputyCommand(change)) fail(errors.denied);
     const generation = this.generation;
-    const connection = await this.connection(scope);
+    const { token, owner } = await this.connection(scope);
+    if (change && change.action !== 'end') {
+      if ((change.action === 'offer') !== owner) fail(errors.denied);
+      authorizedProject(scope, await this.remote.workspace(scope.workspaceId), !owner);
+      if ((await this.connection(scope)).token !== token || generation !== this.generation) fail(errors.changed);
+    }
+    const result = checkedDeputy(await this.remote.teamManagerDeputy(scope, change), scope, change);
+    if ((await this.connection(scope)).token !== token || generation !== this.generation) fail(errors.changed);
+    const { assignment } = result;
+    if (assignment && ((assignment.ownerId === scope.memberId) !== owner || assignment.expiresAt <= Date.now())) fail(errors.denied);
+    const key = this.key(scope, result);
+    if (change && !owner) {
+      this.cancelProject(scope.projectId);
+      if (change.action === 'accept' && assignment?.active && assignment.deputyId === scope.memberId) {
+        this.store.db.prepare('INSERT INTO device_manager_profiles(scope,agent_id,revision) VALUES (?,NULL,0)').run(key);
+      }
+    }
+    return { ...result, acceptedHere: !owner && !!assignment?.active &&
+      !!this.store.db.prepare('SELECT 1 FROM device_manager_profiles WHERE scope=?').get(key) };
+  }
+
+  private async activeDeputy(scope: DeviceManagerScope): Promise<TeamManagerDeputy> {
+    if (!this.remote.teamManagerDeputy) fail(errors.denied);
+    const grant = checkedDeputy(await this.remote.teamManagerDeputy(scope), scope);
+    if (!grant.assignment?.active || grant.assignment.deputyId !== scope.memberId ||
+      grant.assignment.expiresAt <= Date.now() ||
+      !this.store.db.prepare('SELECT 1 FROM device_manager_profiles WHERE scope=?').get(this.key(scope, grant)))
+      fail(errors.denied);
+    return grant;
+  }
+
+  private async authorized(scope: DeviceManagerScope, focus?: ManagerFocus) {
+    if (focus !== undefined && !validManagerId(focus?.cardId)) fail(errors.input);
+    const generation = this.generation;
+    const { token: connection, owner } = await this.connection(scope);
     const { workspaceId, projectId, memberId } = scope;
     const target = { workspaceId, projectId };
-    const [workspace, roster, board, manager, overview] = await Promise.all([
-      this.remote.workspace(workspaceId), this.remote.projectMembers(target), this.remote.board(target),
+    const [workspace, roster, board, manager, overview, deputy] = await Promise.all([
+      this.remote.workspace(workspaceId), this.remote.projectMembers(target),
+      this.remote.board(focus ? { ...target, focusCardId: focus.cardId, expectedMemberId: memberId } : target),
       this.remote.teamManagerSettings(workspaceId), this.remote.teamManagerCoordination(target),
+      owner ? undefined : this.activeDeputy(scope),
     ]);
-    if (await this.connection(scope) !== connection || generation !== this.generation) fail(errors.changed);
-    const project = authorizedProject(scope, workspace);
+    if ((await this.connection(scope)).token !== connection || generation !== this.generation) fail(errors.changed);
+    const project = authorizedProject(scope, workspace, !!deputy);
     const actor = roster.find(m => m.id === memberId);
-    if (!actor || actor.role !== 'owner' || actor.projectAccess !== 'edit' || !actor.canManageTask || !actor.canStartAgent
+    if (!actor || actor.role !== (deputy ? 'admin' : 'owner') || actor.projectAccess !== 'edit' || !actor.canManageTask || !actor.canStartAgent
       || overview.workspaceId !== workspaceId || overview.projectId !== projectId || overview.canManage !== true
       || overview.canAnalyze !== false || manager.workspaceId !== workspaceId || manager.repliesSupported !== false
       || board.projectName !== sharedTeamTitle(project.name) || board.projectPauseState !== 'active'
@@ -188,14 +266,15 @@ export class DeviceManagerService {
       ...board.cards.flatMap(c => c.memberRun ? [c.memberRun.actorName] : []), ...board.recentMemberRuns.map(r => r.actorName)];
     const members = roster.map(m => [m.id, m.role, m.roleRevision, m.projectAccess, m.canManageTask, m.canStartAgent])
       .sort(([a], [b]) => String(a).localeCompare(String(b)));
-    return { connection, board, overview, names, membership: hash([scope, connection, project, members, manager.revision]) };
+    return { connection, board, overview, roster, names, deputy,
+      membership: hash([scope, connection, project, members, manager.revision, deputy]) };
   }
 
   async settings(input: DeviceManagerScope): Promise<DeviceManagerSettings> {
     try {
       const scope = scopeOf(input);
-      await this.authorized(scope);
-      return this.local(scope);
+      const { deputy } = await this.authorized(scope);
+      return this.local(scope, deputy);
     } catch (reason) { throw safeFailure(reason); }
   }
 
@@ -205,32 +284,38 @@ export class DeviceManagerService {
       const { agentId, expectedRevision } = input;
       if ((agentId !== null && !validManagerId(agentId)) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
         fail(errors.input);
-      await this.authorized(scope);
+      const { deputy } = await this.authorized(scope);
       const saved = this.store.db.transaction(() => {
-        const current = this.local(scope);
+        const current = this.local(scope, deputy);
         if (current.revision !== expectedRevision) fail(errors.changed);
         if (agentId && !current.profiles.some(p => p.id === agentId)) fail(errors.profile);
         this.store.db.prepare(`INSERT INTO device_manager_profiles(scope,agent_id,revision) VALUES (?, ?, ?)
           ON CONFLICT(scope) DO UPDATE SET agent_id=excluded.agent_id, revision=excluded.revision`)
-          .run(this.key(scope), agentId, expectedRevision + 1);
-        return this.local(scope);
+          .run(this.key(scope, deputy), agentId, expectedRevision + 1);
+        return this.local(scope, deputy);
       }).immediate();
       this.cancel(scope.workspaceId);
       return saved;
     } catch (reason) { throw safeFailure(reason); }
   }
 
-  private async prepare(scope: DeviceManagerScope, question: string) {
+  private async prepare(scope: DeviceManagerScope, question: string, focus?: ManagerFocus) {
     if (typeof question !== 'string' || !question.trim() || question.length > 600) fail(errors.input);
-    const { connection, board, overview, names, membership } = await this.authorized(scope);
-    const settings = this.local(scope);
-    const agent = this.store.agents().find(a => a.id === settings.agentId && isVisualReviewer(a));
+    const { connection, board: allCards, overview, roster, names, membership, deputy } = await this.authorized(scope, focus);
+    const board = focus === undefined ? allCards : focusBoard(allCards, overview, focus);
+    const settings = this.local(scope, deputy);
+    const agents = this.store.agents();
+    const agent = agents.find(a => a.id === settings.agentId && isVisualReviewer(a));
     if (!agent) fail(errors.profile);
-    const { cards, targets, truncated, bytes, mask } = projectCards(board, overview, question, names);
+    const { cards, targets, truncated, bytes, mask } = projectCards(board, overview, question, names, !!focus);
     const bindings = board.cards.slice(0, cards.length).map(c => [c.columnId, c.coordination?.id, c.memberRun?.runId,
-      c.runningSince, c.completedAt, c.assigneeMemberId]);
-    const digest = hash([membership, settings.revision, agent, question, cards, targets, truncated, bindings]);
-    return { agent, connection, digest, targets, mask, preview: { ...settings, cards, question, truncated, bytes } };
+      c.runningSince, c.completedAt, c.assigneeMemberId, c.runGate, c.labels, c.coordination?.openQuestions]);
+    const specialists = planTeamSpecialists(board, overview, roster, cards, question, agent, agents, truncated, focus?.cardId);
+    const group = focus && overview.groups.find(item => item.cardIds.includes(focus.cardId));
+    const digest = hash([membership, settings.revision, agent, question, cards, targets, truncated, bindings, specialists,
+      focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, group.runs]]);
+    return { agent, connection, digest, targets, mask, specialists, deputy, preview: { ...settings, cards, question, truncated, bytes,
+      ...(focus ? { focus: { cardId: focus.cardId, revision: focus.revision } } : {}) } };
   }
 
   async preview(input: DeviceManagerRequest): Promise<DeviceManagerPreview> {
@@ -239,19 +324,23 @@ export class DeviceManagerService {
     this.pending = undefined;
     this.preparing = scope;
     try {
-      const { digest, preview, agent } = await this.prepare(scope, input.question);
+      const { digest, preview, agent, specialists, deputy } = await this.prepare(scope, input.question, input.focus);
       if (this.preparing !== scope) fail(errors.changed);
       if (preview.attempts >= limit) fail(errors.limit);
       const approval = createHmac('sha256', this.secret).update(digest).update(randomUUID()).digest('hex');
-      this.pending = { scope, approval, digest, agentId: agent.id, expires: Date.now() + 600_000 };
-      return { ...preview, approval };
+      const offers = specialists.map(({ agent }) => ({ approval: randomUUID(), agentId: agent.id }));
+      const automatic = specialists.some(({ plan }) => plan.automaticReason) ? { specialistDecision: randomUUID() } : {};
+      this.pending = { scope, approval, digest, offers, deputy, ...automatic, agentId: agent.id,
+        expires: Math.min(Date.now() + 600_000, deputy?.assignment?.expiresAt ?? Infinity) };
+      return { ...preview, approval, ...automatic, ...(offers.length ? { specialists: specialists.map(({ plan }, index) =>
+        ({ ...plan, approval: offers[index]!.approval })) } : {}) };
     } catch (reason) { throw safeFailure(reason); }
     finally { if (this.preparing === scope) this.preparing = undefined; }
   }
 
-  private charge(scope: DeviceManagerScope) {
+  private charge(scope: DeviceManagerScope, remaining = 1) {
     return this.store.db.transaction(() => {
-      if (this.budget(scope).attempts >= limit) fail(errors.limit);
+      if (this.budget(scope).attempts + remaining > limit) fail(errors.limit);
       const now = Date.now();
       this.store.db.prepare('DELETE FROM device_manager_attempts WHERE started_at <= ?').run(now - day);
       this.store.db.prepare('INSERT INTO device_manager_attempts VALUES (?, ?, ?)')
@@ -260,7 +349,7 @@ export class DeviceManagerService {
     }).immediate();
   }
 
-  private async invoke(active: Active, agent: AgentPreset, connection: string, question: string, cards: DeviceManagerCard[]) {
+  private async invoke<T>(active: Active, connection: string, request: () => Promise<T>) {
     const { controller, scope } = active;
     const { signal } = controller;
     let finished = false;
@@ -270,7 +359,7 @@ export class DeviceManagerService {
       checking = true;
       try {
         if (projectPauseRequested(this.store, scope.projectId)) controller.abort(errors.cancelled);
-        else if (await this.connection(scope) !== connection && !finished) controller.abort(errors.changed);
+        else if ((await this.connection(scope)).token !== connection && !finished) controller.abort(errors.changed);
       } catch { if (!finished) controller.abort(errors.changed); }
       finally { checking = false; }
     }, 2_000);
@@ -282,27 +371,34 @@ export class DeviceManagerService {
       if (probing || signal.aborted) return;
       probing = true;
       try {
-        authorizedProject(scope, await this.remote.workspace(scope.workspaceId));
+        const [workspace, grant] = await Promise.all([
+          this.remote.workspace(scope.workspaceId), active.deputy ? this.activeDeputy(scope) : undefined,
+        ]);
+        if (finished || signal.aborted) return;
+        authorizedProject(scope, workspace, !!active.deputy);
+        if (active.deputy && hash(grant) !== hash(active.deputy)) fail(errors.denied);
         missed = 0;
       } catch (reason) {
         if (finished || signal.aborted) return;
-        if (safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
+        if (active.deputy || safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
         else if (++missed >= 2) controller.abort(errors.unavailable);
       } finally { probing = false; }
     }, 6_000);
     // The CLI has its own 90 s deadline. Retain the lock until process cleanup or a reported unconfirmed stop.
     const timeout = setTimeout(() => controller.abort(errors.timeout), 95_000);
+    const expiry = active.deputy?.assignment ? setTimeout(() => controller.abort(errors.denied),
+      Math.min(95_000, Math.max(0, active.deputy.assignment.expiresAt - Date.now()))) : undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let rejectStop!: (reason: Error) => void;
     const stopped = new Promise<never>((_, reject) => { rejectStop = reject; });
     const onAbort = () => { grace = setTimeout(() => rejectStop(new Error(errors.stop)), 4_000); };
     signal.addEventListener('abort', onAbort, { once: true });
     try {
-      return await Promise.race([this.run({ agent, question, cards, signal }), stopped]);
+      return await Promise.race([request(), stopped]);
     } finally {
       finished = true;
       signal.removeEventListener('abort', onAbort);
-      clearInterval(accessMonitor); clearInterval(monitor); clearTimeout(timeout); clearTimeout(grace);
+      clearInterval(accessMonitor); clearInterval(monitor); clearTimeout(timeout); clearTimeout(grace); clearTimeout(expiry);
     }
   }
 
@@ -311,28 +407,65 @@ export class DeviceManagerService {
     if (this.active) fail(errors.busy);
     const pending = this.pending;
     if (input.confirmed !== true || typeof input.approval !== 'string' ||
-      Object.keys(input).some(k => !['workspaceId', 'projectId', 'memberId', 'question', 'approval', 'confirmed'].includes(k)))
+      Object.keys(input).some(k => !['workspaceId', 'projectId', 'memberId', 'question', 'approval', 'confirmed', 'specialistApprovals', 'specialistDecision', 'focus'].includes(k)))
       fail(errors.input);
     if (!pending || !matches(pending.scope, scope) || pending.approval !== input.approval || pending.expires <= Date.now())
       fail(errors.changed);
+    const automatic = input.specialistDecision !== undefined;
+    if (automatic && (!pending.specialistDecision || pending.specialistDecision !== input.specialistDecision ||
+      input.specialistApprovals !== undefined)) fail(errors.input);
+    const approvals = input.specialistApprovals === undefined ? [] : input.specialistApprovals;
+    if (!Array.isArray(approvals) || approvals.length > pending.offers.length ||
+      new Set(approvals).size !== approvals.length ||
+      !Array.from(approvals).every(token => pending.offers.some(offer => offer.approval === token))) fail(errors.input);
     this.pending = undefined;
     const active = this.active = { ...pending, controller: new AbortController() };
     const { signal } = active.controller;
     const question = input.question;
     try {
-      const before = await this.prepare(scope, question);
-      if (signal.aborted || before.digest !== pending.digest || pending.expires <= Date.now()) fail(errors.changed);
+      const recheck = async () => {
+        const current = await this.prepare(scope, question, input.focus);
+        if (signal.aborted || current.digest !== pending.digest || pending.expires <= Date.now()) fail(errors.changed);
+        return current;
+      };
+      let before = await recheck();
+      const selected = before.specialists.flatMap(({ plan }, index) =>
+        (automatic ? plan.automaticReason : approvals.includes(pending.offers[index]!.approval)) ? [index] : []);
+      const specialists: TeamSpecialistReply[] = [];
+      const notes: TeamSpecialistNote[] = [];
+      // A paid attempt never grants another one. Recheck the whole projection and access between calls.
+      for (const index of selected) {
+        const { agent, plan } = before.specialists[index]!;
+        this.charge(scope, selected.length - specialists.length + 1);
+        const requestId = randomUUID();
+        // Usage comes from the CLI event stream, never from the model's answer or the next prompt.
+        let tokens: CodexTokenUsage | undefined;
+        const value = await this.invoke(active, before.connection, () => this.review(agent, signal, plan.task,
+          usage => { tokens = usage; }));
+        if (signal.aborted) fail(errors.cancelled);
+        const { role, observation, question: followUp } = checkedTeamSpecialistReply(value, plan.task);
+        if (before.mask(observation) !== observation || before.mask(followUp) !== followUp) fail(errors.invalidAnswer);
+        specialists.push({ ...plan, observation, question: followUp, requestId, finishedAt: new Date().toISOString(),
+          ...(tokens ? { tokens } : {}) });
+        notes.push({ number: plan.number, role, blocker: plan.task.blocker, observation, question: followUp });
+        before = await recheck();
+      }
       const budget = this.charge(scope);
-      const result = await this.invoke(active, before.agent, before.connection, question, before.preview.cards);
+      let managerTokens: CodexTokenUsage | undefined;
+      const result = await this.invoke(active, before.connection, () => this.run({ agent: before.agent, signal, question,
+        cards: before.preview.cards, ...(input.focus ? { focused: true as const } : {}),
+        ...(notes.length ? { advice: notes } : {}) }, usage => { managerTokens = usage; }));
       if (signal.aborted) fail(errors.cancelled);
-      const after = await this.prepare(scope, question);
+      const after = await this.prepare(scope, question, input.focus);
       if (signal.aborted || after.digest !== pending.digest) fail(errors.changed);
       let checked: DeviceManagerResult;
       try { checked = checkedDeviceManagerResult(result, after.preview.cards); }
       catch { fail(errors.invalidAnswer); }
-      if (after.mask(checked.answer) !== checked.answer) fail(errors.invalidAnswer);
+      if (after.mask(checked.answer) !== checked.answer || (input.focus && !checked.references.includes(1)) ||
+        notes.some(note => !checked.references.includes(note.number))) fail(errors.invalidAnswer);
       return { ...scope, answer: checked.answer, references: checked.references.map(n => after.targets[n - 1]!.id),
-        proposals: proposals(checked, after.targets), ...budget };
+        proposals: proposals(checked, after.targets), ...(specialists.length ? { specialists } : {}),
+        ...(managerTokens ? { managerTokens } : {}), ...budget };
     } catch (reason) {
       const sanitized = safeFailure(reason);
       if (signal.aborted && sanitized.message !== errors.stop && sanitized.message !== errors.cleanup) fail(signal.reason);
@@ -353,8 +486,10 @@ export class DeviceManagerService {
   }
   cancelReviewer(id: string): void {
     this.preparing = undefined;
-    if (this.active?.agentId === id) this.active.controller.abort(errors.changed);
-    if (this.pending?.agentId === id) this.pending = undefined;
+    if (this.active && (this.active.agentId === id || this.active.offers.some(item => item.agentId === id)))
+      this.active.controller.abort(errors.changed);
+    if (this.pending && (this.pending.agentId === id || this.pending.offers.some(item => item.agentId === id)))
+      this.pending = undefined;
   }
   cancel(workspaceId?: string): void {
     this.generation++;

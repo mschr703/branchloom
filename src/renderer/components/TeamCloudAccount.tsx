@@ -62,7 +62,9 @@ export function readCloudCredentials(form: HTMLFormElement, language: LanguagePr
   return { username: username.value, password: password.value };
 }
 
-export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, onRejoin, busy, problem, personal }: {
+export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, onRejoin, busy, problem, personal, children, submitLabel }: {
+  children?: React.ReactNode;
+  submitLabel?: string;
   personal?: string;
   activation?: boolean;
   rejoin: boolean;
@@ -114,8 +116,9 @@ export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, 
     </label>
     {!signingIn && !rejoin && <label>{t.repeat}<input ref={confirm} name="confirmPassword"
       type="password" autoComplete="new-password" maxLength={256} required disabled={disabled} /></label>}
+    {children}
     <button type="submit" className="primary-button" disabled={disabled}>
-      {busy ? t.connecting : signingIn ? t.login : rejoin ? t.rejoin : activation ? t.activate : personal ?? t.register}
+      {busy ? t.connecting : submitLabel ? submitLabel : signingIn ? t.login : rejoin ? t.rejoin : activation ? t.activate : personal ?? t.register}
     </button>
   </>;
 }

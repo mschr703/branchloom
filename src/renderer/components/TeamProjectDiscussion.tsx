@@ -14,6 +14,9 @@ import type { TeamManagerReply } from '../../main/team-manager-replies';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
 import { TeamCardRunUpdates } from './TeamCardRunUpdates';
 import { TeamManagerReplyItem } from './TeamManagerReplyItem';
+import type { DeputyAssignment } from '../../shared/team-manager-deputy';
+import { DeputyIdentity } from './TeamManagerDeputy';
+import { TeamCoordinationPanel } from './TeamCoordinationPanel';
 import { TeamChatPlanningDraft, type PlanningSource } from './TeamChatPlanningDraft';
 import './team-project-discussion.css';
 
@@ -35,6 +38,8 @@ type DiscussionProps = {
   workspaceId: string; projectId: string; memberId: string; canPost: boolean; canPropose?: boolean; canAskManager?: boolean; localOwner?: boolean; active: boolean;
   topicCards?: Array<{ id: string; title: string }>;
   onDeviceManager?: () => void;
+  deviceDeputy?: DeputyAssignment;
+  onDiscussCard?: (cardId: string) => void;
   deviceManagerName?: string;
   onDiscussMessage?: (message: TeamProjectMessage) => void;
   managerDraft?: ManagerDraft | null;
@@ -50,7 +55,7 @@ const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards = [], focusTopic, onDeviceManager, deviceManagerName,
-  onDiscussMessage, managerDraft, onDraftHandled }: DiscussionProps) {
+  onDiscussMessage, onDiscussCard, managerDraft, onDraftHandled, deviceDeputy }: DiscussionProps) {
   const language = useUiLanguage();
   const t = teamPeopleText[language];
   const [messages, setMessages] = useState<TeamProjectMessage[]>([]);
@@ -147,8 +152,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (!mayAskManager) setManagerSelected(null);
   }, [mayAskManager]);
 
-  // A mention is an ordinary, visible message. Only an owner can take it into a private preview.
-  const ownerQuestion = manager?.repliesSupported === false && !canAskManager && canPost;
+  // A mention remains an ordinary, visible message. The private advisor cannot post on anyone’s behalf.
+  const ownerQuestion = manager?.repliesSupported === false && !canAskManager && !deviceDeputy && canPost;
   const marked = ownerQuestion && markedForOwner(body);
   const incomplete = marked && (body.trim() === ownerMention.trim() || body.trim().length > 600);
   function toggleMention() {
@@ -160,7 +165,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const managerControl = active && !readError && <div className="team-discussion-manager">
     <span className="team-manager-heading"><Bot size={16} aria-hidden="true" />{t.manager}</span>
     {manager?.agentName && manager.agentId && <AgentIdentity name={manager.agentName} kind={manager.agentKind} role="management" />}
-    {managerHostDisabled && onDeviceManager ? <button type="button" onClick={onDeviceManager}>
+    {managerHostDisabled && deviceDeputy && <DeputyIdentity assignment={deviceDeputy} />}
+    {managerHostDisabled && onDeviceManager ? <button type="button"
+      onClick={() => topicCardId && onDiscussCard ? onDiscussCard(topicCardId) : onDeviceManager()}>
       <LockKeyhole size={13} aria-hidden="true" />{deviceManagerName ? teamManagerText[language].privateAction.replace('{name}', () => deviceManagerName) : t.private}</button>
       : managerUnavailable ? <span>{t.noChoice}</span> : !manager ? <span>{t.loading}</span>
       : ownerQuestion ? <button type="button" onClick={toggleMention} aria-pressed={marked}
@@ -333,7 +340,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       source.projectId === projectId && source.topicCardId === topicCardId &&
       messages.some(row => row.id === source.id && row.authorId === source.authorId && row.body === source.body);
     onDraftHandled?.();
-    if (!exact || !canAskManager || !canPost || readError || busy || pending || bodyRef.current) {
+    if (!exact || !(canAskManager || (deviceDeputy && managerHostDisabled)) || !canPost || readError || busy || pending || bodyRef.current) {
       setNotice(t.draftChanged);
       return;
     }
@@ -343,7 +350,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     setNotice(t.inserted);
     document.getElementById('team-discussion-body')?.focus();
   }, [managerDraft, active, loading, lastRead, readError, workspaceId, memberId, projectId, topicCardId, messages,
-    canAskManager, canPost, pending, busy, onDraftHandled]);
+    canAskManager, canPost, pending, busy, onDraftHandled, deviceDeputy, managerHostDisabled]);
 
   const trimmed = body.trim();
   const muted = mutedTopics.includes(topicCardId);
@@ -464,6 +471,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             aria-label={t.refreshChat} title={t.refreshChat}><RefreshCw size={16} aria-hidden="true" /></button>
         </header>
         {managerControl}
+    {topicCardId && !readError && !loading && <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId}
+      expectedMemberId={memberId} cardId={topicCardId} cards={topicCards} canManage={false}
+      discussion={{ onAsk: managerHostDisabled && (canAskManager || deviceDeputy) ? onDiscussCard : undefined }} />}
     {topicCardId && !readError ? <TeamCardRunUpdates expectedMemberId={memberId} workspaceId={workspaceId} projectId={projectId}
       cardId={topicCardId} active={active}
       focusRun={focusTopic?.cardId === topicCardId && focusTopic.runId
@@ -515,7 +525,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             {new Date(entry.time).toLocaleTimeString(languageLocale(language), { timeStyle: 'short' })}</time></div>
           <p>{entry.message.body}</p>
           {(mayAskManager || canPropose || onDiscussMessage) && !entry.message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) && <div className="team-message-actions">
-          {onDiscussMessage && managerHostDisabled && canAskManager && canPost && entry.message.body.length <= 600 &&
+          {onDiscussMessage && managerHostDisabled && (canAskManager || deviceDeputy) && canPost && entry.message.body.length <= 600 &&
             <button type="button" className="team-manager-ask-link" disabled={busy || Boolean(pending) || Boolean(body)}
               title={body ? t.finish : t.privateCheck}
               onClick={() => onDiscussMessage(entry.message)}>{t.discuss}</button>}

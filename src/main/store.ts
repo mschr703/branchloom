@@ -12,6 +12,8 @@ import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedu
 import { columnSettings } from '../shared/column-settings';
 import { normalizedWorkflowStep, workflowStepSettings } from '../shared/workflow-step-settings';
 import { validateWorkflowProposal } from './workflow-proposal';
+import { installTeamWorkflowPlans } from './team-workflow-plan';
+import { installWorkflowPlans, workflowPlanMember } from './workflow-plan';
 import { parseTrelloBoard } from './trello-import';
 import { installSessionSearch, searchSessionTranscripts } from './session-search';
 import { installProjectMemoryIndex } from './project-memory-index';
@@ -55,6 +57,7 @@ import { installTeamReviewBase } from './team-review-base';
 import { installTeamProjectDiscussion } from './team-project-discussion';
 import { installTeamManagerReplies } from './team-manager-replies';
 import { installTeamManagerSettings } from './team-manager-settings';
+import { installTeamManagerDeputies } from './team-manager-deputy';
 import { installTeamTopicMutes } from './team-topic-mutes';
 import { installWhiteboardFreeLines } from './whiteboard-lines';
 import { installReviewComments } from './diff-review';
@@ -296,6 +299,7 @@ export class StudioStore {
     installTeamReviewBase(this.db);
     installHostedAccounts(this.db);
     installTeamManagerSettings(this.db);
+    installTeamManagerDeputies(this.db);
     installTeamWhiteboard(this.db);
     installTeamProjectDiscussion(this.db);
     installTeamManagerReplies(this.db);
@@ -330,6 +334,8 @@ export class StudioStore {
     installDevEnvironments(this);
     installDevAccounts(this.db);
     installParallelRuns(this.db);
+    installWorkflowPlans(this.db);
+    installTeamWorkflowPlans(this.db);
     installTeamRunGate(this.db);
     installTeamRunHandoff(this.db);
     installProjectRunPause(this.db);
@@ -696,6 +702,9 @@ export class StudioStore {
     const todo = snapshot.columns.find((item) => item.name.trim().toLowerCase() === 'to do');
     if (!todo) throw new Error('Für die Warteschlange fehlt eine To-Do-Spalte.');
     const linked = new Set(snapshot.workflows.flatMap((item) => item.cardIds));
+    const shared = this.db.prepare(`SELECT b.card_id FROM team_workflow_bindings b
+      JOIN team_workflow_plans p ON p.id = b.plan_id WHERE p.project_id = ?`).all(projectId) as { card_id: string }[];
+    for (const item of shared) linked.add(item.card_id);
     const claimed = new Set((this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ?').all(projectId) as Array<{ card_id: string }>).map((item) => item.card_id));
     return snapshot.cards.filter((item) => item.columnId === todo.id && !item.archivedAt && !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
@@ -718,6 +727,7 @@ export class StudioStore {
       const gitBlockers = queueUnintegratedDependencies(this, cardId);
       if (gitBlockers.length) throw new Error(gitBlockers.join(' '));
       const template = this.workflow(templateWorkflowId);
+      if (template.plan) throw new Error('Choose a standalone route for the queue.');
       if (template.projectId !== projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
       const card = this.card(cardId);
       const flow = this.createWorkflow({ projectId, name: `${template.name}: ${card.title}`.slice(0, 200), cardIds: [cardId], steps: template.steps.map((step) => ({ ...step, id: randomUUID() })) });
@@ -1312,6 +1322,8 @@ export class StudioStore {
   workflow(id: string): Workflow { return this.hydrateWorkflow(required(this.db.prepare('SELECT * FROM workflows WHERE id = ?').get(id) as WorkflowRow | undefined, 'Workflow not found')); }
   private hydrateWorkflow(row: WorkflowRow): Workflow {
     const value = workflow(row);
+    const plan = workflowPlanMember(this.db, row.id);
+    if (plan) value.plan = plan;
     const haltpoint = this.db.prepare("SELECT id, after_step_index, step_id, state, requested_at, reached_at FROM workflow_step_haltpoints WHERE workflow_id = ? AND state IN ('requested', 'reached')").get(value.id) as { id: string; after_step_index: number; step_id: string; state: 'requested' | 'reached'; requested_at: string; reached_at: string | null } | undefined;
     if (haltpoint) value.haltpoint = { id: haltpoint.id, afterStepIndex: haltpoint.after_step_index, stepId: haltpoint.step_id, state: haltpoint.state, requestedAt: haltpoint.requested_at, reachedAt: haltpoint.reached_at };
     const startError = this.db.prepare('SELECT message, failed_at FROM workflow_start_errors WHERE workflow_id = ?').get(value.id) as { message: string; failed_at: string } | undefined;
@@ -1364,6 +1376,8 @@ export class StudioStore {
     this.project(input.projectId);
     if (!Array.isArray(input.cardIds) || !Array.isArray(input.steps) || input.cardIds.length === 0 || input.steps.length === 0 || input.steps.length > 30) throw new Error('Workflow needs cards and 1-30 steps');
     if (new Set(input.cardIds).size !== input.cardIds.length) throw new Error('Workflow has duplicate cards');
+    if (this.db.prepare('SELECT 1 FROM team_workflow_bindings WHERE card_id IN (SELECT value FROM json_each(?)) LIMIT 1')
+      .get(JSON.stringify(input.cardIds))) throw new Error('Finish the existing shared workflow first.');
     for (const cardId of input.cardIds) {
       const item = this.card(cardId);
       if (item.projectId !== input.projectId) throw new Error('Workflow card belongs to another project');
@@ -1378,6 +1392,7 @@ export class StudioStore {
   updateDraftWorkflow(input: { id: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Workflow {
     return this.db.transaction(() => {
       const old = this.workflow(input.id);
+      if (old.plan) throw new Error('Applied workflows keep their approved route. Edit the template for future runs.');
       if (old.state !== 'draft' || old.currentStep !== 0) throw new Error('Nur ungestartete Workflow-Entwürfe können bearbeitet werden.');
       if (this.db.prepare('SELECT 1 FROM workflow_progress WHERE workflow_id = ? LIMIT 1').get(old.id) || this.db.prepare('SELECT 1 FROM workflow_step_approvals WHERE workflow_id = ? LIMIT 1').get(old.id)) throw new Error('Workflow hat bereits Fortschritt und bleibt unverändert.');
       if (this.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ? LIMIT 1').get(old.id)) throw new Error('Beanspruchte Queue-Workflows bleiben unverändert.');
@@ -1401,6 +1416,7 @@ export class StudioStore {
   deleteDraftWorkflow(id: string): string {
     return this.db.transaction(() => {
       const workflow = this.workflow(id);
+      if (workflow.plan) throw new Error('Remove the entire unstarted plan to preserve task dependencies.');
       if (workflow.state !== 'draft' || workflow.currentStep !== 0) throw new Error('Nur ungestartete Workflow-Entwürfe können gelöscht werden.');
       if (this.db.prepare('SELECT 1 FROM workflow_progress WHERE workflow_id = ? LIMIT 1').get(id) || this.db.prepare('SELECT 1 FROM workflow_step_approvals WHERE workflow_id = ? LIMIT 1').get(id)) throw new Error('Workflow hat bereits Fortschritt und bleibt im Verlauf erhalten.');
       if (this.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ? LIMIT 1').get(id)) throw new Error('Beanspruchte Queue-Workflows bleiben im Verlauf erhalten.');

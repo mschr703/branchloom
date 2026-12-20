@@ -870,3 +870,135 @@ it('keeps live remote selection visible and heartbeats a stationary selection', 
     expect(view.selection.mock.lastCall?.[0].nodeIds).toEqual(['draft']);
   } finally { vi.useRealTimers(); await view.cleanup(); }
 });
+
+it('previews connections from real port clicks or selectors, excludes local attachments and never saves on Escape', async () => {
+  const view = setup({ projectId: 'p', revision: 1, nodes: [node('draft'), node('right'), { ...node('hidden'), localAttachment: true }], edges: [] });
+  const click = (css: string) => act(async () => view.host.querySelector<HTMLButtonElement>(css)!.click());
+  const escape = () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+  try {
+    await view.render();
+    const port = document.createElement('button');
+    port.className = 'react-flow__handle source';
+    port.dataset.nodeid = 'draft';
+    view.host.querySelector('.team-wb-canvas')!.append(port);
+    await act(async () => port.click());
+    expect(view.host.querySelector('.wb-connector-picker')).toBeTruthy();
+    expect(view.host.querySelector('.wb-connector-picker [value="hidden"]')).toBeNull();
+    await click('[data-node="right"]');
+    expect(view.host.querySelector('[data-edge="team-whiteboard-unsaved-edge"]')).toBeTruthy();
+    expect(view.host.querySelector('.team-wb-connector')?.textContent).toContain('draft → right');
+    await click('.wb-connector-preview button[title="right"]');
+    expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'right' }] }));
+    await click('.wb-connector-preview button[aria-label="Beschriftung"]');
+    expect(document.activeElement).toBe(view.host.querySelector('.team-wb-connector input'));
+    await escape();
+    expect(view.host.querySelector('.team-wb-connector')).toBeNull();
+    expect(view.mutate).not.toHaveBeenCalled();
+    await click('.team-wb-tool-connect');
+    for (const id of ['right', 'draft']) await act(async () => {
+      const field = view.host.querySelector<HTMLSelectElement>('.wb-connector-picker select')!;
+      field.value = id; field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      const input = view.host.querySelector<HTMLInputElement>('.team-wb-connector input')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Review');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('.team-wb-connector .wb-edge-style-controls button:nth-child(2)');
+    expect(view.mutate).not.toHaveBeenCalled();
+    await click('.team-wb-connector .team-wb-actions button');
+    expect(view.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operation: {
+      kind: 'create-edge', sourceId: 'right', targetId: 'draft', label: 'Review', lineStyle: 'dashed', endMarker: 'arrow',
+    } }));
+    expect(view.accept).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('blocks saving a changed endpoint and denies starting new connections without edit rights', async () => {
+  const view = setup();
+  const click = (css: string) => act(async () => view.host.querySelector<HTMLButtonElement>(css)!.click());
+  try {
+    await view.render(false);
+    expect(view.host.querySelector<HTMLButtonElement>('.team-wb-tool-connect')!.disabled).toBe(true);
+    await view.render();
+    await click('.team-wb-tool-connect');
+    await click('[data-node="draft"]');
+    await click('[data-node="accepted"]');
+    view.load.mockResolvedValue({ projectId: 'p', revision: 2, nodes: [{ ...node('draft'), revision: 2 }, node('accepted', 'accepted')], edges: [] });
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(view.host.querySelector('.team-wb-connector [role="alert"]')).toBeTruthy();
+    expect(view.host.querySelector<HTMLButtonElement>('.team-wb-connector .team-wb-actions button')?.disabled).toBe(true);
+    expect(view.mutate).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('keeps description-only drafts when clicking away and shows delayed input separately from the durable outbox', async () => {
+  vi.useFakeTimers();
+  const view = setup();
+  const click = (css: string) => act(async () => view.host.querySelector<HTMLButtonElement>(css)!.click());
+  const change = (css: string, value: string) => act(async () => {
+    const field = view.host.querySelector<HTMLInputElement | HTMLTextAreaElement>(css)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  let fail!: (reason: Error) => void;
+  view.mutate.mockImplementationOnce(input => {
+    view.listOutbox.mockResolvedValue([{ ...input, state: 'uncertain' }]);
+    return new Promise((_resolve, reject) => { fail = reject; });
+  });
+  try {
+    await view.render();
+    await click('[data-tool="card"]');
+    await change('.team-wb-inspector textarea', 'Keep this description');
+    await click('[data-pane]');
+    expect(view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector textarea')!.value).toBe('Keep this description');
+    expect(view.mutate).not.toHaveBeenCalled();
+    await change('.team-wb-inline-input', 'First title');
+    await act(async () => vi.advanceTimersByTimeAsync(800));
+    expect(view.host.querySelector('.team-wb-unsaved')).toBeNull();
+    await change('.team-wb-inline-input', 'Later typing');
+    await act(async () => fail(new Error('Offline')));
+    expect(view.host.querySelector<HTMLInputElement>('.team-wb-unsent input')!.value).toBe('Later typing');
+    expect(view.host.querySelector<HTMLInputElement>('.team-wb-outbox-review input')!.value).toBe('First title');
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(view.mutate).toHaveBeenCalledTimes(1);
+  } finally { await view.cleanup(); }
+});
+
+it('keeps unsent text across loss of edit rights and does not silently restart the selection stream', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const field = view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'My unsent text');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await view.render(false);
+    expect(view.start).toHaveBeenCalledTimes(1);
+    expect(view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector textarea[readonly]')?.value).toBe('My unsent text');
+    expect(view.mutate).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('does not rebase a conflicting connection label onto someone else’s newer revision', async () => {
+  const nodes = [node('draft'), node('right')];
+  const edge = { id: 'arrow', projectId: 'p', sourceId: 'draft', targetId: 'right', label: 'Old', lineStyle: 'solid' as const,
+    endMarker: 'arrow' as const, revision: 1, planState: 'draft' as const, createdAt: '', updatedAt: '', cardId: null };
+  const view = setup({ projectId: 'p', revision: 1, nodes, edges: [edge] });
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-edge="arrow"]')!.click());
+    const field = view.host.querySelector<HTMLInputElement>('.team-wb-inspector input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'My label');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    view.load.mockResolvedValue({ projectId: 'p', revision: 2, nodes, edges: [{ ...edge, revision: 2, label: 'Peer label' }] });
+    await act(async () => view.emit({ event: { type: 'revision', revision: 2 } }));
+    expect(view.host.querySelector<HTMLInputElement>('.team-wb-inspector [role="alert"] input')?.value).toBe('My label');
+    expect(view.host.textContent).not.toContain('Verbindung speichern');
+    expect(view.mutate).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});

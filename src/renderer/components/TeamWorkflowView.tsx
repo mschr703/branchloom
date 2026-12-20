@@ -9,6 +9,8 @@ import { TeamFollowNotice } from './TeamFollowStart';
 import { ManagerRunOrder } from './TeamRunDependencies';
 import { TeamRunOrderEditor } from './TeamRunOrderEditor';
 import { useTeamProjectRead, type TeamReadScope } from './useTeamProjectRead';
+import { TeamWorkflowLibrary } from './TeamWorkflowLibrary';
+import { teamPlanText } from './team-plan-language';
 import './team-workflows.css';
 
 interface Props extends TeamReadScope {
@@ -82,7 +84,8 @@ function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, boa
   const [orderEditing, setOrderEditing] = useState(false);
   const [agreementEditing, setAgreementEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const editing = orderEditing || agreementEditing || managerEditing;
+  const [planEditing, setPlanEditing] = useState(false);
+  const editing = orderEditing || agreementEditing || managerEditing || planEditing;
   useLayoutEffect(() => registerLeaveGuard?.(() => !saving &&
     (!editing || window.confirm(t('discard')))),
   [editing, saving, registerLeaveGuard, language]);
@@ -95,6 +98,12 @@ function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, boa
   return <>
     {paused && <p role="status">{paused}</p>}
     {board.truncated && <p role="status">{t('partial')}</p>}
+    {board.supportsWorkflowPlans ? <TeamWorkflowLibrary workspaceId={workspaceId} projectId={projectId}
+      expectedMemberId={memberId} board={board} manage={reorder} onEditing={setPlanEditing} onSaving={setSaving}
+      disabled={orderEditing || agreementEditing || managerEditing} offline={offline} reload={reload}
+      onOpenCard={onOpenCard} onAccessDenied={onAccessDenied} />
+      : reorder && <p className="team-workspace-muted">{teamPlanText(language)('update')}</p>}
+    {!planEditing && <>
     {!offline && <TeamFollowNotice {...scope} cards={board.cards} onOpenCard={onOpenCard} />}
     {!board.cards.length ? <p>{t('startPlanning')}</p> : <>
       {hasLinks && <ManagerRunOrder language={language} cards={board.cards} onOpenCard={onOpenCard} initiallyOpen />}
@@ -129,6 +138,7 @@ function PlanEditor({ workspaceId, projectId, memberId, coordinate, reorder, boa
             onEditing={setAgreementEditing} onSaving={setSaving} />}
         </>}
       </section>}
+    </>}
     </>}
   </>;
 }

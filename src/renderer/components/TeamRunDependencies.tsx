@@ -1,4 +1,5 @@
 import type { LanguagePreference } from '../language';
+import { workflowLabels } from './workflow-language';
 import { boardLabels, boardCount } from '../board-language';
 import { useState } from 'react';
 import { ArrowDown, ArrowUpRight, Check, Clock3 } from 'lucide-react';
@@ -21,7 +22,7 @@ export function TeamRunBlocker({ card, cards, english, language = english ? 'en'
 
 export function TeamRunDependencies({ card, cards, offline, onOpenCard, language = 'de' }: Props) {
   const t = boardLabels(language);
-  const source = { split: t('subtask'), manual: t('card'), whiteboard: t('whiteboard') };
+  const source = { plan: workflowLabels(language)('workflows'), split: t('subtask'), manual: t('card'), whiteboard: t('whiteboard') };
   if (!card.runGate?.dependencies.length) return null;
   return <section className="team-run-links" aria-label={t('prereqs')}>
     <strong>{offline ? t('lastOrder') : card.runGate.canStart ? t('met') : t('beforeStart')}</strong>

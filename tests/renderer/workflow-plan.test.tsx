@@ -1,0 +1,234 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { WorkflowPlanEditor } from '../../src/renderer/components/WorkflowPlanEditor';
+import { WorkflowPlanLibrary } from '../../src/renderer/components/WorkflowPlanLibrary';
+import type { ProjectSnapshot, Workflow } from '../../src/shared/types';
+import type { SavedWorkflowPlan } from '../../src/shared/workflow-plan';
+
+const time = '2026-03-01T10:00:00Z';
+const projectId = 'local';
+const columns = ['To Do', 'Build', 'Test'].map((name, position) => ({ id: 'step' + position, projectId, name,
+  position, autoStart: false, agentId: null, model: null, effort: null }));
+const agents = [{ id: 'builder', role: 'coding' as const, name: 'Alex', kind: 'custom' as const, enabled: true, model: null, command: 'sample', args: ['{prompt}'] }];
+
+function setup() {
+  const snapshot: ProjectSnapshot = {
+    project: { id: projectId, name: 'Atlas', path: 'example', createdAt: time }, columns, agents,
+    cards: [{ id: 'existing', projectId, title: 'Board card', description: 'Original', columnId: 'step0', createdAt: time,
+      updatedAt: time, archivedAt: null, priority: 'none', labels: [], wireframeRequired: false, position: 0, assigneeMemberId: null }],
+    queue: { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
+    runPause: { projectId, state: 'active', requestedAt: null, running: [] }, sessions: [], workflows: [], notes: [],
+  };
+  const host = document.createElement('main');
+  document.body.append(host);
+  const root = createRoot(host);
+  const api = {
+    workflowPlans: vi.fn().mockResolvedValue([]), saveWorkflowPlan: vi.fn().mockImplementation(async ({ plan }) =>
+      ({ ...plan, id: 'saved', projectId, revision: 1 })), applyWorkflowPlan: vi.fn().mockResolvedValue('run'),
+    setWorkflowState: vi.fn().mockResolvedValue({}),
+  };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', api);
+  onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+  let leave: (() => boolean) | undefined;
+  const registerLeaveGuard = (guard: () => boolean) => { leave = guard; return () => { leave = undefined; }; };
+  const render = () => act(async () => root.render(<WorkflowPlanLibrary language="en" snapshot={snapshot}
+    mutate={fn => fn()} pauseCopy={() => ({ action: 'Allow', description: 'Confirm' })} registerLeaveGuard={registerLeaveGuard} />));
+  const click = (name: string) => act(async () => {
+    const button = Array.from(host.querySelectorAll('button')).find(item =>
+      item.textContent?.trim() === name || item.getAttribute('aria-label') === name || item.querySelector('strong')?.textContent === name);
+    if (!button) throw new Error('Missing button ' + name);
+    button.click();
+  });
+  const change = (css: string, value: string) => act(async () => {
+    const field = host.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(css)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+  return { host, api, render, click, change, snapshot, leave: () => leave?.() };
+}
+
+it('edits routes, branches and joins, protects dirty work and keeps preview separate from launch', async () => {
+  const f = setup();
+  await f.render();
+  await f.click('Create template');
+  const title = '.wf-plan-inspector input';
+  await f.change('.wf-plan-editor > .wf-plan-tools input', 'Build and test');
+  await f.change(title, 'Prepare');
+  vi.stubGlobal('confirm', vi.fn(() => false));
+  expect(f.leave()).toBe(false);
+  await f.click('Cancel');
+  await f.click('Add step');
+  await f.click('Move step up 2');
+  await f.change('.wf-plan-step label:nth-child(3) select', 'builder');
+  await f.change('.wf-plan-step textarea', 'Check the settings');
+  await f.click('Follow-up task');
+  await f.change(title, 'Frontend');
+  await f.click('Prepare');
+  await f.click('Follow-up task');
+  await f.change(title, 'Backend');
+  await f.click('Follow-up task');
+  await f.change(title, 'Verify');
+  const link = Array.from(f.host.querySelectorAll('.wf-plan-links label')).find(label => label.textContent?.includes('Frontend'))!;
+  await act(async () => link.querySelector('input')!.click());
+  await f.click('Independent task');
+  await f.change(title, 'Docs');
+  expect(f.host.querySelectorAll('.wf-plan-graph svg path[data-selected]')).toHaveLength(4);
+  await f.click('Save template');
+  expect(f.api.saveWorkflowPlan).toHaveBeenCalledTimes(1);
+  const plan = f.api.saveWorkflowPlan.mock.calls[0]![0].plan as SavedWorkflowPlan;
+  expect(plan.tasks[0]!.steps.map(step => step.columnId)).toEqual(['step1', 'step0']);
+  expect(plan.tasks[0]!.steps[0]).toMatchObject({ role: 'coding', agentId: 'builder', requireApproval: true, instruction: 'Check the settings' });
+  expect(plan.tasks[3]!.after).toEqual([plan.tasks[2]!.id, plan.tasks[1]!.id]);
+  expect(plan.tasks[4]!.after).toEqual([]);
+  await f.click('Edit');
+  expect(f.host.querySelectorAll('.wf-plan-graph .wf-plan-node')).toHaveLength(5);
+  expect(f.leave()).toBe(true);
+  f.api.workflowPlans.mockResolvedValue([{ ...plan, projectId, id: 'saved', revision: 1 }]);
+  await f.click('Cancel');
+  await f.click('Assign cards');
+  await f.change('.wf-plan-binding select', 'existing');
+  expect(f.host.textContent).toContain('Original');
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  await f.click('Create drafts');
+  expect(f.api.applyWorkflowPlan).toHaveBeenCalledWith(expect.objectContaining({ id: 'saved', revision: 1, projectId,
+    bindings: plan.tasks.map((task, index) => ({ taskId: task.id, card: index === 0 ? { id: 'existing', updatedAt: time } : null })) }));
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('requires a separate start, blocks a waiting branch and passes the reviewed workflow state', async () => {
+  const f = setup();
+  const flow = (id: string, after: string[]): Workflow => ({
+    id, projectId, name: 'Tasks · ' + id, state: 'draft', currentStep: 0, createdAt: time, updatedAt: time,
+    cardIds: [id], steps: [{ id: 'step', columnId: 'step0', requireApproval: true, agentId: 'builder' }],
+    plan: { runId: 'run', name: 'Tasks', task: id, after, instructions: ['Read inputs'] },
+  });
+  f.snapshot.workflows = [flow('Prepare', []), flow('Verify', ['Prepare'])];
+  await f.render();
+  await f.click('Verify');
+  expect(f.host.querySelector<HTMLButtonElement>('.wf-plan-view .primary-button')!.disabled).toBe(true);
+  await f.click('Start');
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  f.snapshot.workflows[0] = { ...f.snapshot.workflows[0]!, state: 'done', currentStep: 1 };
+  await f.render();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  await f.click('Start');
+  expect(f.api.setWorkflowState).toHaveBeenCalledWith({ id: 'Verify', state: 'running',
+    expected: { state: 'draft', currentStep: 0, updatedAt: time, pauseReason: undefined } });
+});
+
+it.each([['de', 'Vorlage speichern'], ['en', 'Save template'], ['fr', 'Enregistrer le modèle'],
+  ['zh-CN', '保存模板'], ['ru', 'Сохранить шаблон']] as const)('shows localized controls and portable roles in %s', (language, save) => {
+  const markup = renderToStaticMarkup(<WorkflowPlanEditor columns={columns} language={language} onSave={vi.fn()} onCancel={vi.fn()} />);
+  expect(markup).toContain(save);
+  expect(markup).toContain('value="coding"');
+  expect(markup).not.toContain('value="builder"');
+});
+
+it('connects tasks directly in the diagram, offers cancellation and blocks cycles and duplicate links', async () => {
+  const f = setup();
+  await f.render();
+  await f.click('Create template');
+  const title = '.wf-plan-inspector input';
+  await f.change('.wf-plan-editor > .wf-plan-tools input', 'Paired checks');
+  await f.change(title, 'Prepare');
+  await f.click('Independent task');
+  await f.change(title, 'Build');
+  await f.click('Independent task');
+  await f.change(title, 'Verify');
+  const links = () => f.host.querySelectorAll('.wf-plan-graph path[data-selected]').length;
+  const node = (label: string) => Array.from(f.host.querySelectorAll<HTMLButtonElement>('.wf-plan-node'))
+    .find(el => el.querySelector('strong')?.textContent === label)!;
+  await f.click('Link a follow-up · Prepare');
+  expect(node('Build').dataset.link).toBe('target');
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+  expect(node('Build').dataset.link).toBeUndefined();
+  expect(links()).toBe(0);
+  await f.click('Link a follow-up · Prepare');
+  await f.click('Build');
+  await f.click('Link a follow-up · Build');
+  expect(node('Prepare').disabled).toBe(true);
+  await f.click('Verify');
+  expect(links()).toBe(2);
+  await f.click('Link a follow-up · Prepare');
+  expect(node('Build').disabled).toBe(true);
+  await f.click('Verify');
+  expect(links()).toBe(3);
+  await f.click('Save template');
+  const tasks = f.api.saveWorkflowPlan.mock.calls[0]![0].plan.tasks;
+  expect(tasks[2].after).toEqual([tasks[1].id, tasks[0].id]);
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+});
+
+it('previews the game example with a shared contract, independent tasks and a joint play test', async () => {
+  const f = setup();
+  await f.render();
+  await f.change('.wf-plan-start select', 'game');
+  await f.click('Create template');
+  expect(f.host.querySelectorAll('.wf-plan-node')).toHaveLength(4);
+  expect(f.host.querySelectorAll('[data-selected]')).toHaveLength(4);
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  await f.click('Save template');
+  const tasks = f.api.saveWorkflowPlan.mock.calls[0]![0].plan.tasks;
+  expect(tasks[1].steps[0]).toMatchObject({ agentId: 'builder', role: 'coding', requireApproval: true });
+  expect(tasks[2].steps[0]).toMatchObject({ role: null, requireApproval: false });
+  expect(tasks[3].after).toEqual([tasks[1].id, tasks[2].id]);
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
+
+it('omits custom commands without a prompt from examples and prevents saving stale selections', async () => {
+  const f = setup();
+  const unsupported = { ...agents[0]!, args: ['--batch'] };
+  f.snapshot.agents = [unsupported];
+  await f.render();
+  await f.change('.wf-plan-start select', 'game');
+  await f.click('Create template');
+  expect(f.host.querySelector('.wf-plan-step option[value="builder"]')).toBeNull();
+  await f.click('Save template');
+  const saved = f.api.saveWorkflowPlan.mock.calls[0]![0].plan as SavedWorkflowPlan;
+  expect(saved.tasks[1]!.steps[0]).toEqual(expect.objectContaining({ role: null, requireApproval: false }));
+  expect(saved.tasks[1]!.steps[0]).not.toHaveProperty('agentId');
+  f.snapshot.agents = [...agents];
+  await f.render();
+  await f.click('Edit');
+  await f.change('.wf-plan-step label:nth-child(3) select', 'builder');
+  f.snapshot.agents = [unsupported];
+  await f.render();
+  expect(f.host.querySelector<HTMLSelectElement>('.wf-plan-step label:nth-child(3) select')!.selectedOptions[0]!.disabled).toBe(true);
+  await f.click('Save template');
+  expect(f.api.saveWorkflowPlan).toHaveBeenCalledTimes(1);
+  expect(f.host.querySelector('[role=alert]')?.textContent).toContain('Check the name');
+});
+
+it('shows only a private profile check and requires a separate click for resuming', async () => {
+  const f = setup();
+  const flow: Workflow = { id: 'step-profile', projectId, name: 'Route', state: 'paused', currentStep: 0,
+    createdAt: time, updatedAt: time, cardIds: ['existing'], pauseReason: 'approval',
+    steps: [{ id: 'step', columnId: 'step0', requireApproval: true, agentId: 'builder' }],
+    plan: { runId: 'run', name: 'Build', task: 'Review', after: [], instructions: ['Check contract'] } };
+  f.snapshot.workflows = [flow];
+  const digest = 'bc'.repeat(32);
+  const preview = { digest, name: 'Alex', kind: 'codex', model: 'sample', effort: 'low', role: 'review',
+    argumentCount: 2, access: 'full', editMetadata: true, browserOrigin: 'http://127.0.0.1:5000' };
+  const confirm = vi.fn().mockResolvedValueOnce(preview).mockResolvedValue(null);
+  Object.assign(f.api, { confirmWorkflowPlanProfile: confirm });
+  f.api.workflowPlans.mockResolvedValue([{ id: 'old', name: 'Legacy', profileReviewRequired: true }]);
+  await f.render();
+  const scope = { projectId, workflowId: flow.id, stepIndex: 0, updatedAt: time };
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({ ...scope, action: 'preview' });
+  expect(f.host.textContent).toContain('save the template again');
+  expect(f.host.textContent).toContain('Full access');
+  expect(f.host.textContent).toContain('Edit priority and labels');
+  expect(f.host.textContent).toContain(preview.browserOrigin);
+  expect(f.host.textContent).toContain(digest);
+  expect(f.host.textContent).not.toContain('{prompt}');
+  await f.click('Confirm profile for this step');
+  expect(confirm).toHaveBeenCalledWith({ ...scope, action: 'confirm', digest, confirmed: true });
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+  await f.click('Allow');
+  expect(f.api.setWorkflowState).toHaveBeenCalledTimes(1);
+});

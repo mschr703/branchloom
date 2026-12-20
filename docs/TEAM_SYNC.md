@@ -1,5 +1,15 @@
 # Team synchronization design
 
+## Working with a manager on your device
+
+In a card topic, open the private manager to discuss a blocker. Review the selected card, its dependencies and the scope shown before sending. Private advice stays in the current view. An earlier consultation is visible only after a new access check. Sending a team message requires an explicit action.
+
+For a single request you can select a design or review consultation, or let the manager decide which of those roles can help. The preview shows the reason and maximum number of calls. Each specialist receives the relevant question and a bounded card context. Specialist answers are advice. A chat answer cannot certify a build, security review or successful integration. A separate agent requires a suitable local profile.
+
+Where the device manager supports delegation, the owner can offer a qualified project admin a limited period of cover. The admin accepts on their own device and chooses a local profile. No owner credentials are shared. Revocation, expiry and changes to account or project rights end access. The team conversation identifies who is providing cover.
+
+The [workflow editor](WORKFLOW_PLANNING.md) shares its graph and example plans between local and team projects. Applying a team plan connects real cards and checks their revisions. Moving to a step never starts a member's CLI.
+
 ## Current Team conversation and Manager context
 
 The Team conversation now has a channel header, a desktop list for General and card conversations, a compact topic selector in narrow windows, grouped human messages, day markers, and a composer action **Manager fragen**. That action first posts the question as a visible human Team message and then explicitly asks the Manager about it; a failed Manager call leaves the human question visible. Authorized readers see Manager replies separately, with cited message links and expandable saved card citations.
@@ -8,7 +18,7 @@ For a broad planning question, the host reads the current catalog of all project
 
 This is the implementation direction for the first real team release. It describes intended behavior, not a shipped service. The [current guest board](TEAM_BOARD.md) remains a short-lived view hosted by one running desktop app.
 
-VPS-hosted coordination remains future work. The current local-network setup and its limits are described in [TEAM_LOCAL_PREVIEW.md](TEAM_LOCAL_PREVIEW.md).
+For a local coordinator, see [local network setup and limitations](TEAM_LOCAL_PREVIEW.md). Availability on a hosted coordinator depends on its version and the signed-in member’s project access.
 
 The [local two-client preview](TEAM_LOCAL_PREVIEW.md) has concrete startup steps and limits. Its S03e foundation, live presence, and revisioned card controls are in `main`.
 

@@ -1,3 +1,4 @@
+import { SavePlanCopy } from './TeamPlanFile';
 import { useState } from 'react';
 import { ArrowUpRight, FolderPlus, Settings2, UserPlus, Users, Workflow } from 'lucide-react';
 import { languageText } from '../language';
@@ -45,6 +46,7 @@ export function AccountTeamAdmin({ team, add, open, busy, onChanged }: {
       {managed && <ManagedTeamProjects workspaceId={team.workspaceId} expectedMemberId={team.memberId}
         projectId={team.projects[0]?.id ?? ''} expanded visible offline={false}
         onWorking={busy} onChanged={onChanged} />}
+      <SavePlanCopy key={[team.workspaceId, team.memberId].join('/')} team={team} busy={busy} />
       {team.projects.map(item => <div key={item.id} className="account-line team-admin-project">
         <strong className="account-primary">{item.name}</strong>
         <button type="button" className="text-button" onClick={() => open(item.id, 'members')}>

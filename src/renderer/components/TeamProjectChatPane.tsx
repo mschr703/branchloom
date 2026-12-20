@@ -3,9 +3,10 @@ import { projectChatText } from './project-chat-language';
 import { requireProjectMember } from '../project-member';
 import { useLayoutEffect, useState } from 'react';
 import { TeamChatChannel } from './TeamChatChannel';
+import { useTeamManagerDeputy } from './TeamManagerDeputy';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-type Access = { workspaceId: string; memberId: string; canPost: boolean; canPropose: boolean; canAskManager: boolean;
+type Access = { workspaceId: string; memberId: string; deputyEligible: boolean; canPost: boolean; canPropose: boolean; canAskManager: boolean;
   topicCards: Array<{ id: string; title: string }> };
 interface Props {
   projectId: string;
@@ -46,6 +47,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
         if (!current) return;
         const owner = workspace.member.role === 'owner' && !project.archived;
         setAccess({ workspaceId, memberId, canPost: project.canEditDraft, canPropose: project.canProposePlan,
+          deputyEligible: workspace.member.role === 'admin' && project.canAcceptPlan && project.canManageTask && project.canStartAgent,
           canAskManager: owner, topicCards: board.cards.map(({ id, title }) => ({ id, title })) });
         setLoading(false);
       } catch (reason) { if (current) { setAccess(null); setError(messageOf(reason)); setLoading(false); } }
@@ -74,9 +76,10 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
           return;
         }
         const owner = workspace.member.role === 'owner' && !project.archived;
+        const deputyEligible = workspace.member.role === 'admin' && project.canAcceptPlan && project.canManageTask && project.canStartAgent;
         setAccess(previous => previous?.workspaceId === workspaceId && previous.memberId === memberId &&
-          (previous.canPost !== project.canEditDraft || previous.canPropose !== project.canProposePlan || previous.canAskManager !== owner)
-          ? { ...previous, canPost: project.canEditDraft, canPropose: project.canProposePlan, canAskManager: owner } : previous);
+          (previous.canPost !== project.canEditDraft || previous.canPropose !== project.canProposePlan || previous.canAskManager !== owner || previous.deputyEligible !== deputyEligible)
+          ? { ...previous, canPost: project.canEditDraft, canPropose: project.canProposePlan, canAskManager: owner, deputyEligible } : previous);
       } catch {
         // The conversation independently blocks all actions after a failed authenticated read.
       } finally { pending = false; }
@@ -86,6 +89,8 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
     return () => { current = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [active, loading, workspaceId, projectId, memberId]);
 
+  const deputy = useTeamManagerDeputy({ workspaceId: workspaceId ?? '', projectId, memberId: memberId ?? '' },
+    Boolean(remoteWorkspaceId && active && !loading && !error && access?.deputyEligible && window.studio.supportsDeviceManager?.()));
   return <section className="project-chat-team-pane" aria-label={t.teamProjectChat}>
     {loading && active ? <p role="status">{t.checkAccess}</p> : null}
     {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button"
@@ -95,7 +100,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
       <TeamChatChannel workspaceId={access.workspaceId} projectId={projectId} memberId={access.memberId}
         canPost={access.canPost} canPropose={access.canPropose} canAskManager={access.canAskManager}
         localOwner={!remoteWorkspaceId && access.canAskManager} focusTopic={focusTopic}
-        deviceMode={remoteWorkspaceId ? (onPrivateChange ? 'inline' : 'manage') : undefined}
+        deviceDeputy={deputy.acting} deviceMode={remoteWorkspaceId ? (onPrivateChange ? 'inline' : 'manage') : undefined}
         onDeviceManager={onDeviceManager} onPrivateChange={onPrivateChange}
         onRecheck={() => setRetry(value => value + 1)} onOpenCard={onOpenCard}
         topicCards={access.topicCards} active={active && !loading} />

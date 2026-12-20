@@ -7,6 +7,7 @@ import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { jointTest, reviewableGroup as ready } from '../team-manager-evidence';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { TeamJointProject, useJointProject } from './TeamJointProject';
+import { TeamJointChecks } from './TeamJointChecks';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ChevronDown, Files, FolderOpen, GitMerge, PanelsTopLeft, RefreshCw, X } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -592,7 +593,8 @@ function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt,
   const [confirm, setConfirm] = useState(false);
   const test = result.fieldTest;
   const { project, loading, trigger, load, close } = useJointProject(scope, result, invalidate);
-  const disabled = blocked || loading;
+  const [checking, setChecking] = useState(false);
+  const disabled = blocked || loading || checking;
   const canPreview = typeof window.studio.previewTeamJointProject === 'function';
   if (project) return <TeamJointProject project={project} loading={loading} load={load} close={close} />;
   return <section className="joint-result">
@@ -623,13 +625,15 @@ function ResultView({ scope, result, open, disabled: blocked, publish, sharedAt,
     </div>
     {loading && <p role="status">Die Kopie und ihre Git-Basis werden lokal verglichen …</p>}
     {publish && confirm && <div className="joint-publish-review">
-      <p>Das Team sieht den Prüfstatus, den Commit und die Prüfzeit. Beim Teilen des Berichts werden keine weiteren Dateiinhalte gesendet.</p>
+      <p>Das Team sieht den Git- und JSON-Status, den Commit und die Prüfzeit. Linkprüfungen, manuelle Proben und Dateiinhalte bleiben lokal.</p>
       <div className="joint-actions">
         <button className="secondary-button joint-publish-confirm" type="button" disabled={disabled} onClick={publish}>
           Mit Team teilen</button>
         <button className="text-button" type="button" disabled={disabled} onClick={() => setConfirm(false)}>Abbrechen</button>
       </div>
     </div>}
+    {typeof window.studio.checkTeamJointResult === 'function' && <TeamJointChecks scope={scope} result={result}
+      disabled={blocked || loading} onBusy={setChecking} invalidate={invalidate} />}
     <div className="joint-files">{result.files.map(file => <details key={file.path}>
       <summary><ChevronDown size={15} aria-hidden="true" /><span>{file.path}</span><small>{cardNumber(file.cardId)} · {file.deleted ? 'Gelöscht' : size(file.bytes)}</small></summary>
       <pre>{file.deleted ? 'Gelöscht' : file.excerpt || 'Leere Datei'}</pre>

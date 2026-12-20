@@ -197,3 +197,109 @@ it('rejects stale grants if role changes while the board loads', async () => {
   expect(f.host.textContent).not.toContain('Preis festlegen');
   expect(f.api.teamManagerCoordination).not.toHaveBeenCalled();
 });
+
+function templates(role = 'admin') {
+  const f = setup(role);
+  const step = { columnId: 'planning', role: 'design', requireApproval: true, instruction: 'Use the shared spacing.' };
+  const task = { id: 'one', title: 'Komponente', description: 'Layout', after: [], steps: [step] };
+  const plan = { name: 'Neue Seite', tasks: [task, { ...task, id: 'two', title: 'Abnahme', after: ['one'] }] };
+  const source = { name: plan.name, id: 'template', active: false, size: 2, revision: 1 };
+  const selected = { ...source, plan, cards: [] };
+  const reply = { entries: [source], selected: null, receipt: null };
+  Object.assign(f.board, { supportsWorkflowPlans: true, observedAt: '2026-03-04T10:00:00Z',
+    columns: [{ id: 'planning', name: 'Planning', startsAgent: false }, { id: 'run', name: 'Executing', startsAgent: true }] });
+  const api = vi.fn().mockResolvedValueOnce(reply).mockResolvedValue({ ...reply, selected });
+  Object.assign(f.api, { teamWorkflowPlans: api });
+  return { ...f, plans: api, selected };
+}
+
+it('shares the template editor with role selection only and keeps automatic columns out', async () => {
+  const f = templates();
+  await f.render();
+  await f.click('Bearbeiten');
+  expect(f.host.querySelector('.wf-plan-editor')).toBeTruthy();
+  expect(f.host.querySelectorAll('.wf-plan-graph .wf-plan-node')).toHaveLength(2);
+  expect(f.host.querySelector('.wf-plan-step option[value="run"]')).toBeNull();
+  expect(f.host.querySelector('.wf-plan-step option[value="design"]')).toBeTruthy();
+  expect(f.host.querySelector<HTMLInputElement>('.wf-plan-step input[type="checkbox"]')?.disabled).toBe(true);
+  await f.click('Vorlage speichern');
+  expect(f.plans).toHaveBeenLastCalledWith({ ...scope, operation: { action: 'save', confirmed: true, mutationId: expect.any(String),
+    previous: { id: 'template', revision: 1 }, plan: f.selected.plan } });
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+});
+
+it('previews shared assignments, freezes the request on lost reply and retries with the same mutation ID', async () => {
+  const f = templates();
+  await f.render();
+  await f.click('Ablauf ansehen');
+  await f.click('Karten zuordnen');
+  await f.select('.wf-plan-binding select', 'first');
+  expect(f.host.querySelectorAll<HTMLOptionElement>('.wf-plan-binding option[value="first"]')[1]?.disabled).toBe(true);
+  expect(f.plans).toHaveBeenCalledTimes(2);
+  f.plans.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await f.click('Karten und Ablauf übernehmen');
+  const sent = f.plans.mock.calls.at(-1)![0];
+  expect(sent).toEqual({ ...scope, operation: { action: 'apply', confirmed: true, mutationId: expect.any(String),
+    source: { id: 'template', revision: 1 }, bindings: [{ cardId: 'first', revision: 2 }, null], columnId: 'planning' } });
+  expect(f.host.querySelector('.wf-plan-binding select')?.matches(':disabled')).toBe(true);
+  const again = f.host.querySelector<HTMLButtonElement>('.wf-plan-library [role="alert"] button')!;
+  expect(again).toBeTruthy();
+  await act(async () => again.click());
+  expect(f.plans).toHaveBeenLastCalledWith(sent);
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+});
+
+it('allows project readers to see a graph without any write controls', async () => {
+  const f = templates('developer');
+  await f.render();
+  await f.click('Ablauf ansehen');
+  expect(f.host.querySelectorAll('.wf-plan-graph .wf-plan-node')).toHaveLength(2);
+  expect(f.button('Vorlage erstellen')).toBeUndefined();
+  expect(f.button('Karten zuordnen')).toBeUndefined();
+  expect(f.host.querySelector('.wf-plan-library')?.textContent).not.toContain('Bearbeiten');
+  expect(f.plans.mock.calls.every(([request]) => request.operation.action === 'read')).toBe(true);
+});
+
+it('does not expose team templates to an older server or offer a device-local fallback', async () => {
+  const f = setup();
+  await f.render();
+  expect(f.host.textContent).toContain('Teamserver ein Update');
+  expect(f.button('Vorlage erstellen')).toBeUndefined();
+  expect(f.api.snapshot).not.toHaveBeenCalled();
+});
+
+it('offers the same game plan in a team without copying any local profiles or starting work', async () => {
+  const f = templates();
+  await f.render();
+  await f.select('.wf-plan-start select', 'game');
+  await f.click('Vorlage erstellen');
+  expect(f.host.querySelectorAll('.wf-plan-node')).toHaveLength(4);
+  expect(f.host.querySelectorAll('[data-selected]')).toHaveLength(4);
+  expect(f.plans).toHaveBeenCalledTimes(1);
+  await f.click('Vorlage speichern');
+  const request = f.plans.mock.calls.at(-1)![0];
+  expect(request.operation.previous).toBeNull();
+  const tasks = request.operation.plan.tasks;
+  expect(tasks.map((task: { steps: { role: string }[] }) => task.steps[0]?.role)).toEqual(['planning', 'coding', 'design', 'testing']);
+  expect(tasks[3].after).toEqual([tasks[1].id, tasks[2].id]);
+  expect(JSON.stringify(tasks)).not.toContain('agentId');
+  expect(tasks.every((task: { steps: { requireApproval: boolean }[] }) => task.steps[0]?.requireApproval)).toBe(true);
+  expect(f.api.snapshot).not.toHaveBeenCalled();
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+});
+
+it('cannot replace an open editor with a late library poll', async () => {
+  const f = templates();
+  await f.render();
+  let resolve!: (value: object) => void;
+  f.plans.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  f.api.teamBoard.mockResolvedValueOnce({ ...f.board, observedAt: '2026-03-04T10:01:00Z' });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(f.plans).toHaveBeenCalledTimes(2);
+  await f.click('Vorlage erstellen');
+  const input = f.host.querySelector<HTMLInputElement>('.wf-plan-editor input')!;
+  expect(input).toBeTruthy();
+  await act(async () => { resolve({ entries: [], selected: null, receipt: null }); });
+  expect(f.host.querySelector('.wf-plan-editor input')).toBe(input);
+});
