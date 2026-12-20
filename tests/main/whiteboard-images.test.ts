@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
-import { acceptWhiteboardNodeDraft, createWhiteboardNode, deleteWhiteboardNode, updateWhiteboardNode } from '../../src/main/whiteboard';
+import { acceptWhiteboardNodeDraft, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardNode, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
 import { checkedWhiteboardPng, createWhiteboardImage, MAX_WHITEBOARD_IMAGE_BYTES,
   MAX_WHITEBOARD_IMAGES_PER_PROJECT, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage,
   transferredWhiteboardBytes, whiteboardImageDataUrl } from '../../src/main/whiteboard-images';
@@ -33,6 +33,24 @@ function fixture() {
 }
 
 describe('local Whiteboard images', () => {
+  it('uses image height when stacking a PNG and leaves no node or bytes after a rejected insertion', () => {
+    const { store, project: { id: projectId } } = fixture();
+    const column = createWhiteboardSection(store, { projectId, title: 'Images', layout: 'column', x: 20, y: 40 });
+    const placement = { projectId, x: 0, y: 0, sectionId: column.id };
+    const note = createWhiteboardNode(store, { ...placement, title: 'Below the image', height: 700 });
+    const image = createWhiteboardImage(store, { ...placement, title: 'Preview', png });
+    expect(image).toMatchObject({ x: 86, y: 92, width: null, height: null, planState: 'draft', contentKind: 'image' });
+    const board = whiteboardSnapshot(store, projectId);
+    expect(board.nodes.find(item => item.id === image.id)).toEqual(image);
+    expect(board.nodes.find(item => item.id === note.id)?.y).toBe(404);
+    expect(board.sections?.[0]?.height).toBe(1080);
+    createWhiteboardNode(store, { ...placement, title: 'Last', height: 450, y: 1500 });
+    const before = whiteboardSnapshot(store, projectId);
+    expect(() => createWhiteboardImage(store, { ...placement, title: 'Too tall', png })).toThrow('voll');
+    expect(whiteboardSnapshot(store, projectId)).toEqual(before);
+    expect(store.db.prepare('SELECT node_id FROM whiteboard_images').all()).toEqual([{ node_id: image.id }]);
+  });
+
   it('accepts bounded local transfers only, rejecting paths, oversized payloads and shared projects', () => {
     const { store, project, other } = fixture();
     const input = new Uint8Array(png);

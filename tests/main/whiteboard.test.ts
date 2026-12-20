@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { listIdeas, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from '../../src/main/ideas';
 import { convertReviewedIdeaToCard } from './idea-conversion';
 import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
@@ -215,6 +216,132 @@ describe('project whiteboard', () => {
     expect(() => updateWhiteboardSection(store, { projectId: project.id, id: section.id, x: 10, expectedUpdatedAt: section.updatedAt })).toThrow('Position');
     expect(whiteboardSnapshot(store, project.id).sections?.[0]).toMatchObject({ x: 0, y: 0 });
     expect(whiteboardSnapshot(store, project.id).nodes[0]).toMatchObject({ id: member.id, x: 99_999 });
+    store.close();
+  });
+
+  it('migrates existing free sections without changing their shape or adopting nearby nodes', () => {
+    const { store, file, project: { id: projectId } } = fixture();
+    const free = createWhiteboardSection(store, { projectId, title: 'Research', x: 15, y: 20 });
+    const note = createWhiteboardNode(store, { projectId, title: 'Question', x: 40, y: 80, sectionId: free.id });
+    store.db.exec('ALTER TABLE whiteboard_sections DROP COLUMN layout');
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, projectId)).toEqual({ nodes: [note], sections: [free], edges: [] });
+    const column = createWhiteboardSection(reopened, { projectId, title: 'Stack', x: 0, y: 0, layout: 'column' });
+    expect(column).toMatchObject({ width: 372, height: 180, layout: 'column' });
+    expect(whiteboardSnapshot(reopened, projectId).nodes).toEqual([note]);
+    expect(() => createWhiteboardSection(reopened, { projectId, title: 'Unknown', x: 0, y: 0, layout: 'grid' as 'column' }))
+      .toThrow('layout');
+    expect(() => updateWhiteboardSection(reopened, { projectId, id: column.id, width: 500 })).toThrow('Inhalt');
+    reopened.close();
+  });
+
+  it('stacks and reorders column members, preserving task links, approvals and conflicts across restart', () => {
+    const { store, file, project: { id: projectId }, card } = fixture();
+    const column = createWhiteboardSection(store, { projectId, title: 'Plan', x: 20, y: 30, layout: 'column' });
+    const sectionId = column.id;
+    const task = createWhiteboardNode(store, { projectId, sectionId, title: card.title, x: -40, y: 0,
+      reference: { kind: 'card', cardId: card.id } });
+    expect(task).toMatchObject({ x: 95, y: 82, width: null, height: null });
+    const list = createWhiteboardNode(store, { projectId, sectionId, title: 'Checks', x: 0, y: 500,
+      shape: 'note', contentKind: 'checklist', planState: 'draft', width: 340 });
+    expect(list).toMatchObject({ x: 36, y: 204 });
+    const note = createWhiteboardNode(store, { projectId, sectionId, title: 'Start', x: 0, y: task.y,
+      shape: 'note', planState: 'draft', width: 400, height: 80 });
+    expect(note).toMatchObject({ x: 36, y: 82 });
+    const after = whiteboardSnapshot(store, projectId);
+    expect(after.sections?.[0]).toMatchObject({ width: 432, height: 502 });
+    expect(after.nodes.find(item => item.id === task.id)).toMatchObject({
+      x: 125, y: 174, reference: task.reference, linkedTask: task.linkedTask, planState: 'accepted',
+    });
+    expect(after.nodes.find(item => item.id === list.id)).toMatchObject({ x: 66, y: 296, planState: 'draft' });
+    expect(() => updateWhiteboardNode(store, { projectId, id: task.id, y: 0, expectedUpdatedAt: task.updatedAt }))
+      .toThrow('seit dem Entwurf');
+    expect(() => updateWhiteboardSection(store, { projectId, id: sectionId, y: 0, expectedUpdatedAt: column.updatedAt }))
+      .toThrow('changed');
+    const last = updateWhiteboardNode(store, { projectId, id: note.id, x: -800, y: 999, expectedUpdatedAt: note.updatedAt });
+    expect(last).toMatchObject({ x: 36, y: 436, planState: 'draft' });
+    const resized = updateWhiteboardNode(store, { projectId, id: last.id, width: null, height: 160, y: 0,
+      expectedUpdatedAt: last.updatedAt });
+    expect(resized).toMatchObject({ x: 95, y: 436, width: null, height: 160 });
+    const snapshot = whiteboardSnapshot(store, projectId);
+    expect(snapshot.sections?.[0]).toMatchObject({ width: 372, height: 582, layout: 'column' });
+    expect(snapshot.nodes.find(item => item.id === resized.id)).toEqual(resized);
+    const revision = (id: string) => (store.db.prepare('SELECT content_revision AS revision FROM whiteboard_nodes WHERE id = ?')
+      .get(id) as { revision: number }).revision;
+    const before = [revision(task.id), revision(list.id), revision(note.id)];
+    updateWhiteboardNode(store, { projectId, id: list.id, height: 320 });
+    expect([revision(task.id), revision(list.id), revision(note.id)]).toEqual([before[0], before[1]! + 1, before[2]! + 1]);
+    const grown = whiteboardSnapshot(store, projectId);
+    expect(grown.nodes.find(item => item.id === note.id)?.y).toBe(536);
+    expect(grown.sections?.[0]?.height).toBe(682);
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, projectId)).toEqual(grown);
+    reopened.close();
+  });
+
+  it('restacks both columns on transfer, deletion and release and moves the remaining stack as one', () => {
+    const { store, project: { id: projectId } } = fixture();
+    const first = createWhiteboardSection(store, { projectId, title: 'A', x: 0, y: -100, layout: 'column' });
+    const second = createWhiteboardSection(store, { projectId, title: 'B', x: 500, y: 100, layout: 'column' });
+    const insert = (sectionId: string, title: string) =>
+      createWhiteboardNode(store, { projectId, sectionId, title, x: 0, y: 1000 });
+    const one = insert(first.id, 'One');
+    const two = insert(first.id, 'Two');
+    const three = insert(second.id, 'Three');
+    const get = (id: string) => whiteboardSnapshot(store, projectId).nodes.find(item => item.id === id)!;
+    const appended = updateWhiteboardNode(store, { projectId, id: one.id, sectionId: second.id });
+    expect(appended).toMatchObject({ x: 575, y: 274, sectionId: second.id });
+    expect(get(two.id)).toMatchObject({ x: 75, y: -48 });
+    const inserted = updateWhiteboardNode(store, { projectId, id: two.id, sectionId: second.id, y: three.y });
+    expect(inserted.y).toBe(152);
+    expect(get(three.id).y).toBe(274);
+    expect(get(one.id).y).toBe(396);
+    deleteWhiteboardNode(store, { projectId, id: three.id });
+    expect(get(one.id).y).toBe(274);
+    const moved = updateWhiteboardSection(store, { projectId, id: second.id, title: 'Moved', x: -50, y: 0 });
+    expect(moved).toMatchObject({ layout: 'column', title: 'Moved', height: 300 });
+    expect(get(two.id)).toMatchObject({ x: 25, y: 52 });
+    expect(get(one.id)).toMatchObject({ x: 25, y: 174 });
+    const free = updateWhiteboardNode(store, { projectId, id: two.id, x: -400, y: -200, sectionId: null });
+    expect(free).toMatchObject({ x: -400, y: -200, sectionId: null });
+    expect(get(one.id).y).toBe(52);
+    expect(whiteboardSnapshot(store, projectId).sections?.every(value => value.height === 180)).toBe(true);
+    deleteWhiteboardSection(store, { projectId, id: second.id });
+    expect(get(one.id)).toMatchObject({ x: 25, y: 52, sectionId: null, planState: one.planState });
+    store.close();
+  });
+
+  it('rolls back both stacks if an insertion, transfer or resize exceeds column or coordinate limits', () => {
+    const { store, project: { id: projectId } } = fixture();
+    const source = createWhiteboardSection(store, { projectId, title: 'Source', x: 0, y: 0, layout: 'column' });
+    const target = createWhiteboardSection(store, { projectId, title: 'Target', x: 600, y: 99_200, layout: 'column' });
+    const insert = (sectionId: string, height: number) =>
+      createWhiteboardNode(store, { projectId, sectionId, title: 'Note', x: 0, y: 100_000, height });
+    const node = insert(source.id, 400);
+    insert(source.id, 400);
+    insert(target.id, 700);
+    const last = insert(target.id, 700);
+    const before = whiteboardSnapshot(store, projectId);
+    expect(() => updateWhiteboardNode(store, { projectId, id: node.id, sectionId: target.id })).toThrow('voll');
+    expect(() => insert(target.id, 72)).toThrow('Position');
+    expect(() => updateWhiteboardSection(store, { projectId, id: target.id, y: 99_300 })).toThrow('Position');
+    expect(() => updateWhiteboardNode(store, { projectId, id: last.id, width: 1_001 })).toThrow('Größe');
+    expect(whiteboardSnapshot(store, projectId)).toEqual(before);
+    store.close();
+  });
+
+  it('keeps team projects on free sections, including after a local project joins a team', () => {
+    const { store, project: { id: projectId } } = fixture();
+    const column = createWhiteboardSection(store, { projectId, title: 'Local', x: 0, y: 0, layout: 'column' });
+    const node = createWhiteboardNode(store, { projectId, sectionId: column.id, title: 'Note', x: 20, y: 30 });
+    createTeamWorkspace(store.db, { workspaceName: 'Shared', ownerName: 'Owner', projectId });
+    expect(whiteboardSnapshot(store, projectId).sections?.[0]).not.toHaveProperty('layout');
+    expect(() => createWhiteboardSection(store, { projectId, title: 'Column', x: 0, y: 0, layout: 'column' }))
+      .toThrow('lokalen Projekten');
+    expect(createWhiteboardSection(store, { projectId, title: 'Shared area', x: 0, y: 0 })).not.toHaveProperty('layout');
+    expect(updateWhiteboardNode(store, { projectId, id: node.id, x: 42, y: 95 })).toMatchObject({ x: 42, y: 95 });
     store.close();
   });
 

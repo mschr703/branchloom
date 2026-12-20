@@ -1,10 +1,10 @@
 import { useWorkspaceText } from '../workspace-language';
 import { useEffect, useRef, type ReactNode } from 'react';
-import { CheckSquare2, Diamond, Image, Link2, Minus, Plus, Square, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
+import { CheckSquare2, Columns2, Diamond, Image, Link2, Minus, Plus, Square, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
 import type { WhiteboardNodeShape } from '../../shared/types';
 import './whiteboard-tools.css';
 
-type Tool = 'note' | 'text' | 'decision' | 'image' | 'checklist' | 'line' | 'card' | 'step';
+type Tool = 'column' | 'note' | 'text' | 'decision' | 'image' | 'checklist' | 'line' | 'card' | 'step';
 type Common = {
   dragType: string; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void;
   onShape: (shape: WhiteboardNodeShape) => void; children: ReactNode;
@@ -13,7 +13,7 @@ type Common = {
 type ToolProps = Common & ({
   team: true;
 } | {
-  team?: false; drawing: boolean; lineDisabled: boolean; onLine: () => void; onChecklist: () => void; onImage: () => void;
+  team?: false; drawing: boolean; lineDisabled: boolean; onLine: () => void; onChecklist: () => void; onImage: () => void; onColumn?: () => void;
 });
 
 export function WhiteboardTools(props: ToolProps) {
@@ -59,6 +59,7 @@ export function WhiteboardTools(props: ToolProps) {
         : tool('checklist', tx('Aufgabenliste hinzufügen'), tx('Liste'), <CheckSquare2 />, props.onChecklist)}
       {team ? tool('step', tx('Schritt hinzufügen'), tx('Schritt'), <Workflow />, () => onShape('step'))
         : tool('image', tx('Bild hinzufügen'), tx('Bild'), <Image />, props.onImage)}
+      {!team && props.onColumn && tool('column', tx('Spalte hinzufügen'), tx('Spalte'), <Columns2 />, props.onColumn)}
       <hr />
       {tool('decision', tx('Entscheidung hinzufügen'), tx('Raute'), <Diamond />, () => onShape('decision'))}
       {!team && tool('line', tx('Linie zeichnen'), tx('Linie'), <Minus />, props.onLine, !props.lineDisabled)}

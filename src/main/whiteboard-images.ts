@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, type WhiteboardNode } from '../shared/types';
 import type { StudioStore } from './store';
-import { createWhiteboardNode, whiteboardSnapshot } from './whiteboard';
+import { createWhiteboardNode, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 export { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES };
@@ -63,13 +63,17 @@ export function createWhiteboardImage(store: StudioStore, input: {
     const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_images WHERE project_id = ?')
       .get(input.projectId) as { count: number };
     if (count.count >= MAX_WHITEBOARD_IMAGES_PER_PROJECT) throw new Error('This project has reached its limit of 20 Whiteboard images.');
+    // Join the section once the real image dimensions apply, still inside this transaction.
     const draft = createWhiteboardNode(store, { projectId: input.projectId, title: input.title, x: input.x, y: input.y,
-      shape: 'note', sectionId: input.sectionId ?? null, planState: 'draft' });
+      shape: 'note', planState: 'draft' });
     const stamp = new Date(Math.max(Date.now(), Date.parse(draft.updatedAt) + 1)).toISOString();
     store.db.prepare('INSERT INTO whiteboard_images (node_id, project_id, png_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
       .run(draft.id, input.projectId, input.png, stamp, stamp);
     store.db.prepare("UPDATE whiteboard_nodes SET content_kind = 'image', updated_at = ?, content_revision = content_revision + 1 WHERE id = ? AND project_id = ?")
       .run(stamp, draft.id, input.projectId);
+    if (input.sectionId != null) return updateWhiteboardNode(store, {
+      projectId: input.projectId, id: draft.id, sectionId: input.sectionId, y: draft.y, expectedUpdatedAt: stamp,
+    });
     return savedImageNode(store, input.projectId, draft.id);
   }).immediate();
 }
