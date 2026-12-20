@@ -1,9 +1,11 @@
 import { useUiLanguage } from '../ui-language';
 import { chatAgentText } from './chat-agent-language';
 import { agentLabels } from './agent-language';
-import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { agentOptionLabel } from './AgentIdentity';
 import { choiceProblem, standardCodexChecks } from './ConversationAgentOptions';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Bot, Settings, X } from 'lucide-react';
 import type { ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
 import type { ConversationProfile } from '../../shared/conversation-agent';
 import './idea-agent-setup.css';
@@ -18,9 +20,76 @@ export function ideaAgentReady(settings: WorkflowAgentSettings | null, agents: A
   return Boolean(settings?.agentId && usableIdeaAgent(agents.find((agent) => agent.id === settings.agentId)));
 }
 
-export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled = false, context = 'ideas', active = true }: {
+function ProjectAgentPicker({ id, anchor, loading, dismiss, children }: {
+  id: string; anchor: HTMLButtonElement; loading: boolean; dismiss: () => void; children: ReactNode;
+}) {
+  const t = chatAgentText[useUiLanguage()];
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => {
+    dismiss();
+    anchor.focus({ preventScroll: true });
+  }, [anchor, dismiss]);
+  useLayoutEffect(() => {
+    const box = panel.current!;
+    function place() {
+      const rect = anchor.getBoundingClientRect();
+      const above = rect.top - 18;
+      const below = window.innerHeight - rect.bottom - 18;
+      const up = above >= below || above >= box.scrollHeight + 2;
+      box.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - box.offsetWidth - 12))}px`;
+      box.style.maxHeight = `${Math.max(0, up ? above : below)}px`;
+      box.style.bottom = up ? `${window.innerHeight - rect.top + 6}px` : 'auto';
+      box.style.top = up ? 'auto' : `${rect.bottom + 6}px`;
+    }
+    function outside(event: Event) {
+      if (event.target instanceof Node && !box.contains(event.target) && !anchor.contains(event.target)) dismiss();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+    place();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    observer?.observe(anchor);
+    observer?.observe(box);
+    window.addEventListener('resize', place);
+    document.addEventListener('scroll', place, true);
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('click', outside, true);
+    document.addEventListener('focusin', outside, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', place);
+      document.removeEventListener('scroll', place, true);
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('click', outside, true);
+      document.removeEventListener('focusin', outside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [anchor, close, dismiss]);
+  useLayoutEffect(() => {
+    const box = panel.current!;
+    (box.querySelector<HTMLElement>('select:enabled, .text-button:enabled') ?? box).focus({ preventScroll: true });
+  }, [loading]);
+
+  // Keep the popup outside the composer form, but inside the native chat dialog's focus boundary.
+  return createPortal(<div ref={panel} id={id} role="dialog" aria-labelledby={id + '-title'} tabIndex={-1}
+    className="ideas-agent-setup project-agent-picker">
+    <div className="project-agent-heading"><strong id={id + '-title'}>{t.workflow}</strong>
+      <button type="button" className="icon-button" aria-label={t.closePicker} title={t.closePicker} onClick={close}>
+        <X aria-hidden="true" size={16} />
+      </button>
+    </div>
+    {children}
+  </div>, anchor.closest('dialog') ?? document.body);
+}
+
+export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigured, disabled = false, context = 'ideas', active = true }: {
   agents: Agent[]; onReadyChange: (ready: boolean) => void; onOpenAgents?: () => void; disabled?: boolean;
-  context?: 'ideas' | 'project' | 'task'; active?: boolean;
+  context?: 'ideas' | 'project' | 'task'; active?: boolean; onConfigured?: () => void;
 }) {
   const language = useUiLanguage();
   const t = chatAgentText[language];
@@ -32,6 +101,12 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled =
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const project = context === 'project';
+  const pickerId = useId();
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const generation = useRef(0);
+  const returnAfterSave = useRef<HTMLButtonElement | null>(null);
+  const dismiss = useCallback(() => { returnAfterSave.current = null; setAnchor(null); }, []);
   const enabled = agents.filter(usableIdeaAgent);
   const checks = standardCodexChecks(enabled, codexStatus);
   const available = enabled.filter(agent => !choiceProblem(agent, checks));
@@ -39,8 +114,22 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled =
   const ready = active && ideaAgentReady(settings, available);
   const agentKey = JSON.stringify(enabled.map(agent => [agent.id, agent.command]));
 
-  useEffect(() => { onReadyChange(ready); }, [ready, onReadyChange]);
+  const canSend = ready && !(project && saving);
+  useEffect(() => { onReadyChange(canSend); }, [canSend, onReadyChange]);
+  useEffect(() => {
+    if (!returnAfterSave.current || !canSend || disabled) return;
+    // Close in the same commit that enables the composer. Focus only once its field is usable.
+    if (anchor) { setAnchor(null); return; }
+    const trigger = returnAfterSave.current;
+    returnAfterSave.current = null;
+    if (onConfigured) onConfigured();
+    else trigger.focus({ preventScroll: true });
+  }, [canSend, anchor, disabled, onConfigured, settings]);
+  useLayoutEffect(() => { if (!active || disabled || !project) dismiss(); }, [active, disabled, project, dismiss]);
   useLayoutEffect(() => {
+    generation.current++;
+    returnAfterSave.current = null;
+    setSaving(false);
     if (!active) return;
     let live = true;
     setLoading(true); setSettings(null); setCodexStatus(undefined); setError(''); onReadyChange(false);
@@ -57,15 +146,17 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled =
       const hints = standardCodexChecks(enabled, codexStatus);
       const candidates = enabled.filter(agent => !choiceProblem(agent, hints));
       setChoice(current => candidates.find(agent => agent.id === saved.agentId)?.id
-        ?? candidates.find(agent => agent.id === current)?.id ?? candidates[0]?.id ?? '');
+        ?? (project && candidates.length > 1 ? '' : candidates.find(agent => agent.id === current)?.id ?? candidates[0]?.id ?? ''));
     }).catch(() => { if (live) setError(t.loadError); })
       .finally(() => { if (live) setLoading(false); });
-    return () => { live = false; };
+    return () => { live = false; generation.current++; };
   }, [active, agentKey, onReadyChange, context, retry]);
 
   async function save() {
     const selected = available.find((agent) => agent.id === choice);
-    if (!selected || !settings || saving || disabled) return;
+    if (!selected || !settings || saving || disabled || !active) return;
+    const request = generation.current;
+    returnAfterSave.current = anchor;
     setSaving(true); setError('');
     try {
       const saved = await window.studio.saveWorkflowAgentSettings({
@@ -73,34 +164,75 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, disabled =
         model: settings?.agentId === selected.id ? settings.model : null,
         effort: settings?.agentId === selected.id ? settings.effort : null,
       });
+      if (request !== generation.current) return;
+      if (project && saved.agentId !== selected.id) throw new Error(t.workflowError);
       setSettings(saved);
-    } catch { setError(t.workflowError); }
-    finally { setSaving(false); }
+    } catch {
+      if (request !== generation.current) return;
+      returnAfterSave.current = null;
+      setError(t.workflowError);
+    }
+    finally { if (request === generation.current) setSaving(false); }
   }
 
-  if (loading) return <p className="ideas-agent-setup" role="status">{t.checking}</p>;
   const recheck = <button type="button" className="text-button" disabled={disabled || saving}
     onClick={() => setRetry(value => value + 1)}>{label('retry')}</button>;
-  if (!settings && error) return <div className="ideas-agent-setup" role="alert">{error}{recheck}</div>;
-  if (ready) {
-    const agent = available.find(item => item.id === settings?.agentId);
-    return context === 'project' && agent ? <p className="project-chat-recipient">
-      {t.private} <AgentIdentity agent={agent} /> <span>{t.via}</span>
-    </p> : null;
-  }
-  return <section className="ideas-agent-setup" aria-label={t.workflow}>
-    <strong>{missing && settings?.agentId ? t.workflow : t[context]}</strong>
+  const selection = <>
     {missing && <p role="status">{label('installCodex')}</p>}
     {available.length ? <div className="ideas-agent-controls"><label>{t.codexAgent}
-      <select aria-label={context === 'project' ? t.projectAgent : context === 'task' ? t.taskAgent : t.ideaAgent} value={choice} disabled={disabled || saving} onChange={(event) => setChoice(event.target.value)}>
+      <select aria-label={project ? t.projectAgent : context === 'task' ? t.taskAgent : t.ideaAgent}
+        value={choice} disabled={disabled || saving} onChange={event => {
+          setChoice(event.target.value);
+          if (project) setError('');
+        }}>
+        {project && !choice && <option value="" disabled>{t.chooseAgent}</option>}
         {enabled.map(agent => {
           const problem = choiceProblem(agent, checks);
           return <option key={agent.id} value={agent.id} disabled={!!problem}>
             {agentOptionLabel(agent, 'planning', language)}{problem && ' · ' + label(problem)}
           </option>;
         })}
-      </select></label><button className="secondary-button" type="button" disabled={disabled || saving || !choice} onClick={() => void save()}>{saving ? t.savingSelection : context === 'project' ? t.selectChat : context === 'task' ? t.selectTask : t.selectIdea}</button></div>
+      </select></label>
+      <button className="secondary-button" type="button" disabled={disabled || saving || !choice}
+        onClick={() => void save()}>{saving ? t.savingSelection : project ? t.selectChat : context === 'task' ? t.selectTask : t.selectIdea}</button>
+    </div>
       : !enabled.length && <p>{t.createHint}</p>}
+  </>;
+
+  if (project) {
+    const agent = ready && available.find(item => item.id === settings?.agentId);
+    const title = agent ? `${t.changeWorkflow} · ${agent.name} ${t.via}` : t.workflow;
+    const open = active && !disabled && anchor;
+    return <>
+      <button type="button" className={`project-agent-trigger ${agent ? 'project-chat-recipient' : 'project-agent-choose'}`}
+        disabled={disabled || !active} aria-haspopup="dialog" aria-expanded={!!open} aria-controls={open ? pickerId : undefined}
+        title={title} aria-label={agent ? title : undefined} onClick={event => {
+          if (open) { dismiss(); return; }
+          if (agent && !saving) setChoice(agent.id);
+          setAnchor(event.currentTarget);
+        }}>
+        {agent ? <Settings size={17} aria-hidden="true" /> : <><Bot size={17} aria-hidden="true" />{t.chooseAgent}</>}
+      </button>
+      {open && <ProjectAgentPicker id={pickerId} anchor={open} loading={loading} dismiss={dismiss}>
+        {loading ? <p role="status">{t.checking}</p> : <>
+          {settings && selection}
+          {error && <p className="ideas-feedback error" role="alert">{error}</p>}
+          {(!settings || missing || onOpenAgents) && <div className="ideas-agent-controls">
+            {(!settings || missing) && recheck}
+            {onOpenAgents && <button className="text-button project-agent-open-agents" type="button" disabled={saving}
+              onClick={() => { dismiss(); onOpenAgents(); }}>{t.openAgents}</button>}
+          </div>}
+          {settings && <small>{t.workflowScope}</small>}
+        </>}
+      </ProjectAgentPicker>}
+    </>;
+  }
+  if (loading) return <p className="ideas-agent-setup" role="status">{t.checking}</p>;
+  if (!settings && error) return <div className="ideas-agent-setup" role="alert">{error}{recheck}</div>;
+  if (ready) return null;
+  return <section className="ideas-agent-setup" aria-label={t.workflow}>
+    <strong>{missing && settings?.agentId ? t.workflow : t[context]}</strong>
+    {selection}
     {(missing || !enabled.length) && <div className="ideas-agent-controls">
       {onOpenAgents && <button className="text-button" type="button" disabled={disabled || saving} onClick={onOpenAgents}>{t.openAgents}</button>}
       {missing && recheck}

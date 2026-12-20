@@ -99,7 +99,7 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
     {inPrivate && (transfer || retry) && <p role="status">{transfer ? t.loading : t.draftRetry}</p>}
     {inPrivate && <PrivateManagerChat workspaceId={workspaceId} projectId={projectId} memberId={memberId}
       onManage={onDeviceManager} onOpenCard={onOpenCard} onBack={back} deputy={deviceDeputy}
-      onPrivateWork={onPrivateWork} onManagerNavigate={channel.onManagerNavigate}
+      onPrivateWork={onPrivateWork} onBoardDiscussion={channel.onBoardDiscussion} onManagerNavigate={channel.onManagerNavigate}
       deputyRevision={deviceDeputyRevision} agentQuestion={question?.agent}
       topicCardId={source?.topicCardId ?? question?.topicCardId} initialQuestion={source?.body.replace(/\s+/gu, ' ').trim()}
       transferring={!!transfer}

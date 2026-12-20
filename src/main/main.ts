@@ -509,8 +509,9 @@ function installIpc(): void {
       hostCheckoutPath: db.project(input.projectId).path,
       appDataDirectory: userDataDirectory });
   });
-  bind('hostedTeamMemberRunForCard', (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
-    teamLocalService!.memberRunForCard(input.projectId, input.cardId));
+  // A last read from the board can arrive after before-quit has disposed the service.
+  bind('hostedTeamMemberRunForCard', async (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
+    teamLocalService ? teamLocalService.memberRunForCard(input.projectId, input.cardId) : null);
   bind('hostedTeamMemberRunCollisions', (input: Parameters<StudioAPI['hostedTeamMemberRunCollisions']>[0]) =>
     teamLocalService!.memberRunCollisions(input.projectId, input.runId));
   bind('resolveHostedTeamMemberRun', (input: Parameters<StudioAPI['resolveHostedTeamMemberRun']>[0]) =>
@@ -1519,7 +1520,7 @@ function installIpc(): void {
   bind('discussProject', async (input: Parameters<StudioAPI['discussProject']>[0]) => {
     // Only the isolated focused smoke answers its exact synthetic prompt without a model.
     if (smokeChatCanvas && input.turns.length === 1 && input.turns[0]?.role === 'user'
-      && input.turns[0].text === 'BRANCHLOOM_CHAT_CANVAS_SMOKE') {
+      && input.turns[0].text === 'Kanban BRANCHLOOM_CHAT_CANVAS_SMOKE') {
       const { index, sources } = await projectChatSources(db, input.projectId, 'status');
       const source = sources.find((item) => item.kind === 'task' && item.title === 'Canvas smoke source');
       if (!source) throw new Error('Synthetic chat source was not indexed.');
@@ -3397,13 +3398,17 @@ function createWindow(): void {
               for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat textarea'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('.project-chat[aria-label="Projektgespräch"] textarea') || !(await sessionsUnchanged())) throw new Error('Projektgespräch wurde nicht als lesende Arbeitsfläche geöffnet.');
               const conversationField = document.querySelector('.project-chat textarea');
-              document.querySelector('button[aria-label="Projektgespräch als Seitenleiste"]')?.click();
+
               for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock:not([hidden])'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.project-chat-host.dock:not([hidden])') || !conversationField?.isConnected || !(await sessionsUnchanged())) throw new Error('Projektgespräch blieb beim Wechsel in die Seitenleiste nicht erhalten.');
+              if (!document.querySelector('.project-chat-host.dock:not([hidden])') || !conversationField?.isConnected || !(await sessionsUnchanged())) throw new Error('Projektgespräch blieb beim Öffnen des Fensters nicht erhalten.');
+              document.querySelector('.project-chat-close')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock[hidden]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const whiteboardNav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Whiteboard'));
               if (!whiteboardNav) throw new Error('Whiteboard-Navigation fehlt.');
               whiteboardNav.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-view'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              document.querySelector('.project-chat-launcher')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock:not([hidden])'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('.project-chat-host.dock:not([hidden])') || !conversationField?.isConnected) throw new Error('Projektgespräch ging beim Wechsel zum Whiteboard verloren.');
               document.querySelector('button[aria-label="Projektgespräch schließen"]')?.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock[hidden]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));

@@ -116,7 +116,11 @@ class Page {
 
 async function launch(name) {
   const port = await freePort();
-  const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'], {
+  // Both test profiles stay open on the same desktop. A fully covered window
+  // would otherwise suspend the app's visibility-bound review reads on Windows.
+  const visibility = process.platform === 'win32'
+    ? ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows'] : [];
+  const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', ...visibility], {
     cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, JARVIS_STUDIO_DEV_SERVER: '0', BRANCHLOOM_DEV_USER_DATA: join(root, name) },
   });
@@ -294,6 +298,8 @@ try {
   await owner.page.command('Page.bringToFront');
   await owner.page.evaluate('window.focus()');
   await selectTeamArea(owner.page, 'discussion');
+  await waitFor(() => owner.page.evaluate(`document.querySelector('dialog.project-chat-layer[open] #team-discussion-body:not(:disabled)')
+    ?.value === ${JSON.stringify(ownerDraft)}`), 'same unsent team draft after returning from the board');
   await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
     'owner discussion');
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
@@ -537,9 +543,14 @@ try {
     const captured = await member.page.command('Page.captureScreenshot', { format: 'png', fromSurface: true });
     writeFileSync(process.env.BRANCHLOOM_TEAM_CHAT_CAPTURE, Buffer.from(captured.data, 'base64'));
     if (process.env.BRANCHLOOM_TEAM_CHAT_CAPTURE_NARROW) {
+      await member.page.evaluate(`document.querySelector('dialog.project-chat-layer[open] .project-chat-close').click()`);
+      await waitFor(() => member.page.evaluate(`!document.querySelector('dialog.project-chat-layer[open]')`), 'close before changing theme');
+      await member.page.evaluate(`document.querySelector('.theme-toggle').click()`);
+      await member.page.evaluate(`document.querySelector('.project-chat-launcher').click()`);
+      await waitFor(() => member.page.evaluate(`document.querySelector('dialog.project-chat-layer[open] .team-discussion-topic select')?.value
+        === ${JSON.stringify(card.id)} && document.querySelector('.team-manager-reply')?.checkVisibility()`), 'restored topic after changing theme');
       await member.page.command('Emulation.setDeviceMetricsOverride', { width: 430, height: 760,
         deviceScaleFactor: 1, mobile: false });
-      await member.page.evaluate(`document.querySelector('.theme-toggle')?.click()`);
       await member.page.evaluate(`document.querySelector('.team-project-discussion')?.scrollIntoView({ block: 'start' })`);
       await delay(150);
       const narrow = await member.page.command('Page.captureScreenshot', { format: 'png', fromSurface: true });

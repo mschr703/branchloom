@@ -1,3 +1,5 @@
+import { BranchloomMark } from './BranchloomMark';
+import { mentionsBoard } from './chat-board-context';
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -32,6 +34,7 @@ import './device-team-manager.css';
 export type ReplySource = { agentId: string; revision: number; current: () => boolean };
 
 interface Props extends DeviceManagerScope {
+  onBoardDiscussion?: () => void;
   board: CollaborativeTeamBoard;
   members?: TeamProjectMember[];
   onPrivateAnswers?: (held: boolean) => void;
@@ -144,7 +147,7 @@ export function DeviceTeamManager(props: Props) {
 }
 
 function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAnswers, profileOnly, profileAssignment, initialQuestion, topicCardId, agentQuestion,
-  onPrepareReply, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, offline = false }: Props) {
+  onPrepareReply, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, onBoardDiscussion, offline = false }: Props) {
   const language = useUiLanguage();
   const entry = managerEntry[language];
   const plan = managerPlanLabels(language);
@@ -308,6 +311,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
       } else if (action === 'preview') {
         const focus = followUp?.focus ?? (topic ? { cardId: topic.id, revision: topic.revision } : undefined);
         const requested = followUp?.text ?? question.trim();
+        if (focus || mentionsBoard(requested)) onBoardDiscussion?.();
         const selected = agentQuestion && { ref: agentQuestion.ref, topic: discipline, includeText };
         const next = await window.studio.previewDeviceManager({ ...scope, question: requested, ...(focus ? { focus } : {}),
           ...(selected && { agentQuestion: selected }) });
@@ -562,7 +566,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             </>}
           </section>}
           {answer && <div className="device-manager-answer">
-            <strong>{t.replyFrom} {selected.name}</strong>
+            <strong className="manager-reply-byline"><span aria-hidden="true"><BranchloomMark /></span>{t.replyFrom} {selected.name}</strong>
             <p role="status"><ModelAnswerText text={answer.answer} /></p>
             {!agentQuestion && <ManagerPlanAction board={board} scope={scope} settings={settings} answer={answer} topicCardId={selectedTopic}
               onPrerequisite={update => setPrerequisite(previous => update.state === 'saving' ||

@@ -88,7 +88,7 @@ const fixedManager = { workspaceId, agentId: 'agent-id', agentName: 'Mira', agen
   model: null, effort: null, initiative: 'attentive', revision: 3, updatedAt: null };
 
 function mount(api: Record<string, unknown>, canPost = true,
-  topicCards: Array<{ id: string; title: string }> = [], canAskManager = false, canPropose = false) {
+  topicCards: Array<{ id: string; title: string }> = [], canAskManager = false, canPropose = false, onDraftWork?: (held: boolean) => void) {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     pendingTeamProjectMessages: vi.fn().mockResolvedValue([]),
     discardTeamProjectMessage: vi.fn().mockResolvedValue(undefined),
@@ -104,7 +104,7 @@ function mount(api: Record<string, unknown>, canPost = true,
   const root = createRoot(host);
   const view = (active = true, actorId = memberId, focusTopic?: { cardId: string | null; token: number; runId?: string | null }) =>
     <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
-      memberId={actorId} canPost={canPost} canAskManager={canAskManager} canPropose={canPropose}
+      memberId={actorId} canPost={canPost} canAskManager={canAskManager} canPropose={canPropose} onDraftWork={onDraftWork}
       topicCards={topicCards} focusTopic={focusTopic} active={active} />;
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
@@ -257,9 +257,10 @@ it('makes a sourced, editable proposal for a current card and leaves acceptance 
     request: { id: 'request-1', cardId: input.cardId, sourceMessageId: input.sourceMessageId,
       sourceManagerReplyId: input.sourceManagerReplyId }, repeated: false }));
   const teamBoard = vi.fn().mockResolvedValue(board);
+  const draftWork = vi.fn();
   const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
     listTeamManagerReplies: vi.fn().mockResolvedValue([reply]), teamBoard, proposeTeamCardPlanning },
-  true, [{ id: 'card-1', title: 'Review setup' }], false, true);
+  true, [{ id: 'card-1', title: 'Review setup' }], false, true, draftWork);
   try {
     await act(async () => { view.root.render(view.view()); });
     const human = [...view.host.querySelectorAll('button')].find((item) =>
@@ -270,7 +271,16 @@ it('makes a sourced, editable proposal for a current card and leaves acceptance 
     expect(view.host.querySelector<HTMLInputElement>('[aria-label="Planungsbereich aus Gespräch"]')?.value).toBe('Current area');
     await typeInto(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')!,
       'The team agreed to review ownership.');
+    expect(draftWork).toHaveBeenLastCalledWith(true);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      await act(async () => { view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-channels button')[1]!.click(); });
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')?.value)
+        .toBe('The team agreed to review ownership.');
+    } finally { confirm.mockRestore(); }
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-chat-planning-draft button[type="submit"]')!.click(); });
+    expect(draftWork).toHaveBeenLastCalledWith(false);
     expect(proposeTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'card-1', baseRevision: 3,
       sourceMessageId: source.id, sourceManagerReplyId: null, rationale: 'The team agreed to review ownership.' }));
     expect(view.host.textContent).toContain('bis zur Prüfung durch Owner oder Projekt-Admin unverändert');

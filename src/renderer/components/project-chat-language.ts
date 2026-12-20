@@ -1,6 +1,12 @@
 import type { LanguagePreference } from '../language';
 
 const labels = {
+  unsent: { de: 'Deine Nachricht ist noch nicht gesendet.', en: 'You have an unsent message.', fr: 'Ton message n’a pas encore été envoyé.', 'zh-CN': '你还有未发送的消息。', ru: 'У вас есть неотправленное сообщение.' },
+  chatInfo: { de: 'Gespräch und Quellen', en: 'Chat and sources', fr: 'Conversation et sources', 'zh-CN': '对话与来源', ru: 'Чат и источники' },
+  closeInfo: { de: 'Informationen schließen', en: 'Close information', fr: 'Fermer les informations', 'zh-CN': '关闭详情', ru: 'Закрыть сведения' },
+  decisionsPrompt: { de: 'Welche offenen Karten brauchen meine Entscheidung?', en: 'Which open cards need my decision?', fr: 'Quelles cartes ouvertes nécessitent ma décision ?', 'zh-CN': '哪些未完成的卡片需要我做决定？', ru: 'Какие открытые карточки требуют моего решения?' },
+  recentPrompt: { de: 'Was ist zu den letzten Änderungen belegt?', en: 'What evidence is there for the latest changes?', fr: 'Quelles sources confirment les dernières modifications ?', 'zh-CN': '最近的变更有哪些依据？', ru: 'Какие есть подтверждения последних изменений?' },
+  privatePlaceholder: { de: 'Frag etwas zu deinem Projekt …', en: 'Ask about your project…', fr: 'Pose une question sur ton projet…', 'zh-CN': '询问有关项目的问题…', ru: 'Задай вопрос о проекте…' },
   task: { de: 'Aufgabe', en: 'Task', fr: 'Tâche', 'zh-CN': '任务', ru: 'Задача' },
   agentRun: { de: 'Agentenlauf', en: 'Agent run', fr: 'Exécution d’agent', 'zh-CN': '智能体运行', ru: 'Запуск агента' },
   commit: { de: 'Commit', en: 'Commit', fr: 'Commit', 'zh-CN': '提交', ru: 'Коммит' },

@@ -30,6 +30,7 @@ it('keeps suggested questions editable and sends only after Ctrl+Enter while sou
   const discussProject = vi.fn(async () => reply);
   const onSaveTask = vi.fn(async () => undefined);
   const onOpenCard = vi.fn();
+  const onBoardDiscussion = vi.fn();
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     discussProject, workflowAgentSettings: async () => ({ agentId: 'codex', model: null, effort: null }),
   } });
@@ -42,20 +43,32 @@ it('keeps suggested questions editable and sends only after Ctrl+Enter while sou
     expect(document.activeElement).toBe(field);
     const card = { ...snapshot, cards: [{ id: 'task-1', title: 'Review navigation', archivedAt: null }] } as ProjectSnapshot;
     await act(async () => { root.render(<ProjectChat snapshot={card} focusCard={{ cardId: 'task-1', token: 1 }}
-      onSaveTask={onSaveTask} onOpenCard={onOpenCard} />); });
+      onSaveTask={onSaveTask} onOpenCard={onOpenCard} onBoardDiscussion={onBoardDiscussion} />); });
     expect(field.value).not.toContain('Review navigation');
-    expect(mount.querySelector('.project-chat-recipient .agent-identity')?.textContent).toContain('Codex');
+    expect(mount.querySelector('.project-chat-recipient')?.getAttribute('title')).toContain('Codex');
     await act(async () => { mount.querySelector<HTMLButtonElement>('.project-chat-card-reference')!.click(); });
     expect(field.value).toContain('Review navigation');
     expect(field.value).toContain('offenen Karten');
     expect(discussProject).not.toHaveBeenCalled();
+    expect(onBoardDiscussion).not.toHaveBeenCalled();
 
     await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); });
     expect(discussProject).toHaveBeenCalledOnce();
+    expect(onBoardDiscussion).toHaveBeenCalledOnce();
     expect(mount.textContent).toContain('Review navigation');
     expect(mount.textContent).toContain('task:task-1');
     expect(mount.querySelector<HTMLInputElement>('.project-chat-draft input')?.value).toBe('Navigation decision');
     expect(onSaveTask).not.toHaveBeenCalled();
+    const info = mount.querySelector<HTMLButtonElement>('.project-chat-info')!;
+    expect(info.getAttribute('aria-expanded')).toBe('false');
+    expect(mount.querySelector('.project-chat-sources')?.hasAttribute('hidden')).toBe(true);
+    await act(async () => info.click());
+    expect(info.getAttribute('aria-expanded')).toBe('true');
+    expect(mount.querySelector('.project-chat-sources')?.textContent).toContain('task:task-1');
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(info);
+    expect(info.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => info.click());
     const openSource = [...mount.querySelectorAll('button')].find((button) => button.textContent?.includes('Quelle öffnen'))!;
     await act(async () => { openSource.click(); });
     expect(onOpenCard).toHaveBeenCalledWith('task-1');

@@ -49,6 +49,8 @@ import { savePreparedChatCanvasNode } from './project-chat-canvas';
 import './theme.css';
 import './brand.css';
 import './project-chat-dock.css';
+import './project-stage.css';
+import { BesideProjectChat, useChatPlacement } from './components/useChatPlacement';
 import './first-run.css';
 import './signals.css';
 
@@ -113,7 +115,15 @@ export function App() {
     if (currentView.current !== 'chat' && guards.current.chat && !guards.current.chat()) return false;
     return guards.current[currentView.current]?.() ?? true;
   }, []);
+  const [chatDockOpen, setChatDockOpen] = useState(false);
+  const chatWindow = useChatPlacement(chatDockOpen);
   const setView = useCallback((destination: View): boolean => {
+    // All chat launchers keep the current page and its drafts mounted.
+    if (destination === 'chat') {
+      if (currentView.current === 'team' && !canLeaveCurrentView()) return false;
+      setChatDockOpen(true);
+      return true;
+    }
     if (destination !== currentView.current && !canLeaveCurrentView()) return false;
     if (destination === currentView.current && guards.current.chat && !guards.current.chat()) return false;
     currentView.current = destination;
@@ -121,19 +131,22 @@ export function App() {
     return true;
   }, [canLeaveCurrentView]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('app');
-  const [chatDockOpen, setChatDockOpen] = useState(false);
   const [privateManager, setPrivateManager] = useState(false);
   const [privateChatWork, setPrivateChatWork] = useState(false);
+  const [teamDraftWork, setTeamDraftWork] = useState(false);
   const [publicQuestionWork, setPublicQuestionWork] = useState(false);
   const [handoffFocus, setHandoffFocus] = useState<{ workspaceId: string; projectId: string; memberId: string }>();
   const closeChat = () => { if (!guards.current.chat || guards.current.chat()) setChatDockOpen(false); };
   const [localChatScope, setChatScope] = useState<'private' | 'team'>('private');
   const chatScope = remoteBoard ? 'team' : localChatScope;
-  const [chatCard, setChatCard] = useState<{ cardId: string; token: number } | null>(null);
+  const [chatCard, setChatCard] = useState<{
+    cardId: string | null; runId?: string | null; token: number; memberId?: string; workspaceId?: string;
+  } | null>(null);
   const [managerFocus, setManagerFocus] = useState(0);
   const [openManagerFor, setOpenManagerFor] = useState<{ workspaceId: string; projectId: string } | null>(null);
   function openCardChat(cardId: string, scope: 'private' | 'team') {
     setChatCard(current => ({ cardId, token: (current?.token ?? 0) + 1 }));
+    chatWindow.onBoardDiscussion();
     setChatScope(scope); setChatDockOpen(true);
   }
   const [whiteboardOpenNodeId, setWhiteboardOpenNodeId] = useState<string | null>(null);
@@ -214,9 +227,10 @@ export function App() {
   const [theme, setTheme] = useState<ThemePreference>(currentTheme);
   const [language, setLanguage] = useState<LanguagePreference>(currentLanguage);
   const text = shellText[language];
-  useLayoutEffect(() => privateChatWork || publicQuestionWork ? register.chat(() =>
-    window.confirm(publicQuestionWork ? questionLabel(language)('leave') : managerEntry[language].leave)) : undefined,
-    [register, privateChatWork, publicQuestionWork, language]);
+  useLayoutEffect(() => privateChatWork || publicQuestionWork || teamDraftWork ? register.chat(() =>
+    window.confirm(teamDraftWork ? questionLabel(language)('leaveChat')
+      : publicQuestionWork ? questionLabel(language)('leave') : managerEntry[language].leave)) : undefined,
+    [register, privateChatWork, publicQuestionWork, teamDraftWork, language]);
   const [projectRadar, setProjectRadar] = useState<ProjectConflictRadarResult | null>(null);
   const [projectRadarBusy, setProjectRadarBusy] = useState(false);
   const radarGeneration = useRef(0);
@@ -535,7 +549,7 @@ export function App() {
 
   // The link opens an empty form. Do not navigate away from edits or read the clipboard.
   useEffect(() => window.studio.onOpenTeamInvitation?.(() => {
-    if (pendingTeamEntry.current || document.querySelector('dialog[open], [aria-modal="true"], .modal-backdrop')) return;
+    if (pendingTeamEntry.current || document.querySelector('dialog[open]:not(.project-chat-layer.side), [aria-modal="true"], .modal-backdrop')) return;
     if (document.querySelector('.team-workspace-code-join')) return;
     setJoinRequested(true);
   }), []);
@@ -732,6 +746,17 @@ export function App() {
   const currentProjectName = projectId ? projects.find((project) => project.id === projectId)?.name ?? ui('project') : null;
   const teammates = navigationPresence?.workspaceId === selectedWorkspace && navigationPresence?.projectId === selectedProject
     ? navigationPresence?.members ?? [] : [];
+  function openTeamDiscussion(target: { workspaceId: string; projectId: string; memberId: string;
+    topicCardId: string | null; runId?: string | null }) {
+    if (target.projectId !== selectedProject || target.workspaceId !== selectedWorkspace ||
+        accessLost || (remoteMemberId && target.memberId !== remoteMemberId)) return;
+    setChatCard(current => ({ cardId: target.topicCardId, runId: target.runId, token: (current?.token ?? 0) + 1,
+      memberId: target.memberId, workspaceId: target.workspaceId }));
+    setTeamFocusDiscussion(null);
+    if (target.topicCardId) chatWindow.onBoardDiscussion();
+    setChatScope('team');
+    setChatDockOpen(true);
+  }
   const collaboration = (area: 'team' | 'calendar' | 'whiteboard' | 'reviews' | 'activity') =>
     <Suspense fallback={<div className="content-message" role="status">{text.loadingProject}</div>}>
       <TeamWorkspaceView key={`${selectedWorkspace}/${selectedProject}/${area}`} area={area}
@@ -751,6 +776,7 @@ export function App() {
         onOpenCalendar={showCalendar} focusPlanRequest={teamFocusRequest} focusDiscussion={teamFocusDiscussion}
         focusCalendar={teamCalendarFocus} focusWhiteboard={teamWhiteboardFocus}
         onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined}
+        onOpenDiscussion={area === 'team' && selectedProject && selectedWorkspace && !accessLost ? openTeamDiscussion : undefined}
         handoffFocus={handoffFocus} focusManager={managerFocus} chatOverlayProjectId={chatDockOpen && chatScope === 'team' ? selectedProject : null} />
     </Suspense>;
   useEffect(() => {
@@ -790,7 +816,7 @@ export function App() {
         <div className="first-run-settings-back"><button className="text-button" type="button" disabled={teamEntryBusy} onClick={() => setView('board')}>{ui('backToStart')}</button></div>}
       {localLink?.error ? <p className="inline-error" role="alert">{localLink.error}</p> : collaboration('team')}
     </>,
-    browser: () => <BrowserView active={!creatingProject && !searchOpen && !chatDockOpen} shared={Boolean(shared)} snapshot={localSnapshot}
+    browser: () => <BrowserView active={!creatingProject && !searchOpen && (!chatDockOpen || chatWindow.side)} shared={Boolean(shared)} snapshot={localSnapshot}
       onOpenCard={localSnapshot ? async (id) => { await refresh(); navigateToEntity('card', id); } : undefined}
       onOpenSettings={localSnapshot ? () => openSettings('browser') : undefined} />,
     calendar: () => localLink?.error ? <p className="inline-error" role="alert">{localLink.error}</p> : <>
@@ -952,12 +978,11 @@ export function App() {
           </div>}
           {projectId && view !== 'board' ? <button className="project-pause-button" type="button"
             title={pauseLabel} aria-label={pauseLabel} disabled={!snapshot || snapshot.project.id !== projectId || snapshot.runPause.state === 'requested'} onClick={() => snapshot && void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: snapshot.runPause.state === 'active' }))}>{snapshot?.runPause.state === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{pauseLabel}</span></button> : null}
-          {selectedProject && <button className="icon-button" type="button" title={ui('projectConversation')}
+          {selectedProject && <button className="icon-button project-chat-launcher" type="button" aria-haspopup="dialog" title={ui('projectConversation')}
             aria-label={ui('projectConversation')} aria-expanded={view === 'chat' || chatDockOpen}
             disabled={!remoteBoard && (!snapshot || snapshot.project.id !== projectId)} onClick={() => {
-              if (view === 'chat') { if (setView('board')) setChatDockOpen(true); }
-              else if (chatDockOpen) closeChat();
-              else if (view !== 'team' || canLeaveCurrentView()) setChatDockOpen(true);
+              if (chatDockOpen) closeChat();
+              else setView('chat');
             }}><MessageCircle size={17} aria-hidden="true" /></button>}
           <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem}
             reminderAccount={connection && !accessLost ? { workspaceId: connection.workspaceId, memberId: connection.memberId } : null}
@@ -1003,16 +1028,25 @@ export function App() {
         onRefresh={() => void checkProjectRadar()} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
       {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={text.dismissError}>×</button></div> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
-      {projectPage()}
+      <div className={chatWindow.side ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
+      <BesideProjectChat.Provider value={chatWindow.side}>{projectPage()}</BesideProjectChat.Provider>
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat'} open={chatDockOpen} onClose={closeChat}
+        side={chatWindow.side} onSideChange={chatWindow.onSideChange}
         projectName={remoteBoard?.projectName ?? currentProjectName ?? ''} scope={chatScope}
-        privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard ? undefined : setChatScope}>
-        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
+        privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard ? undefined : scope => {
+          if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
+        }}>
+        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
           if (showWhiteboard(nodeId)) setChatDockOpen(false);
-        }} focusCard={chatCard} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')}
+        }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')}
         onOpenAgents={() => { if (setView('agents')) setChatDockOpen(false); }}
-        onOpenCard={id => { if (navigateToEntity('card', id)) setChatDockOpen(false); }}
+        onOpenCard={id => {
+          if (navigateToEntity('card', id)) {
+            if (chatWindow.onSideChange) chatWindow.onSideChange(true);
+            else setChatDockOpen(false);
+          }
+        }}
         onOpenSession={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }}
         onOpenIdea={(id, placement) => {
           if (!setView('ideas')) return;
@@ -1045,17 +1079,24 @@ export function App() {
         }} /></Suspense></div>}
         <div className="project-chat-team" hidden={chatScope !== 'team'}>
           <Suspense fallback={<div className="content-message" role="status">{text.loadingTeamChat}</div>}>
-            <TeamProjectChatPane projectId={selectedProject}
-              remoteWorkspaceId={remoteBoard?.workspaceId} expectedMemberId={remoteMemberId ?? undefined} focusTopic={chatCard}
+            <TeamProjectChatPane projectId={selectedProject} onBoardDiscussion={chatWindow.onBoardDiscussion}
+              remoteWorkspaceId={remoteBoard?.workspaceId} expectedWorkspaceId={chatCard?.workspaceId ?? selectedWorkspace}
+              expectedMemberId={remoteMemberId ?? chatCard?.memberId} focusTopic={chatCard}
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
-              onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork}
+              onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
               onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined}
-              onOpenCard={id => { if (openProjectCard(id)) setChatDockOpen(false); }}
+              onOpenCard={id => {
+                if (openProjectCard(id)) {
+                  if (chatWindow.onSideChange) chatWindow.onSideChange(true);
+                  else setChatDockOpen(false);
+                }
+              }}
               active={chatScope === 'team' && (chatDockOpen || view === 'chat')}
               onDeviceManager={openTeamManager} />
           </Suspense>
         </div>
       </ProjectChatHost> : null}
+      </div>
     </main>
     {identity.target && <Suspense fallback={null}><AccountHub key={JSON.stringify([identity.target.page, identity.target.projectId])}
       target={identity.target} personal={identity.personal} replace={identity.replace} reload={identity.reload}

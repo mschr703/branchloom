@@ -1,11 +1,15 @@
 import { useUiLanguage } from '../ui-language';
 import { projectChatText } from './project-chat-language';
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { LockKeyhole, UsersRound, X } from 'lucide-react';
+import { chatWindowText } from './project-chat-window-language';
+import { useProjectChatWindow } from './useProjectChatWindow';
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { LockKeyhole, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, UsersRound, X } from 'lucide-react';
 
 interface Props {
   page: boolean;
   open: boolean;
+  side?: boolean;
+  onSideChange?: (side: boolean) => void;
   onClose: () => void;
   children: ReactNode;
   projectName?: string;
@@ -14,42 +18,98 @@ interface Props {
   onScope?: (scope: 'team' | 'private') => void;
 }
 
+const keys = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home';
+
 /** Keep drafts mounted. The native modal isolates focus from the underlying card editor. */
-export function ProjectChatHost({ page, open, onClose, children, scope, onScope, projectName, privateManager }: Props) {
-  const t = projectChatText[useUiLanguage()];
+export function ProjectChatHost({ page, open, side, onSideChange, onClose, children, scope, onScope, projectName, privateManager }: Props) {
+  const language = useUiLanguage();
+  const t = projectChatText[language];
+  const text = chatWindowText(language);
   const layer = useRef<HTMLDialogElement>(null);
+  const hadChatFocus = useRef(false);
+  const attached = !!side && open && !page;
+  const modal = open && !page && !attached;
+  const mode = page ? 'page' : attached ? 'side' : 'dock';
+  const frame = useProjectChatWindow(modal || attached, attached, layer);
+  const sideAction = text(attached ? 'float' : 'dock');
+  const movable = modal && !frame.maximized;
+  const maximize = text(frame.maximized ? 'restore' : 'maximize');
   useLayoutEffect(() => {
     const dialog = layer.current!;
+    const previous = document.activeElement;
+    const focusChat = modal || (attached && (hadChatFocus.current || dialog.contains(previous)));
+    hadChatFocus.current = false;
     if (page) dialog.show?.();
-    else if (open) dialog.showModal?.();
-    return () => { if (dialog.open) dialog.close(); };
-  }, [page, open]);
+    else if (modal) dialog.showModal?.();
+    else if (attached) {
+      // show() normally focuses its first control. An automatically opened
+      // column must leave an ongoing edit on the board undisturbed.
+      if (!focusChat) dialog.inert = true;
+      try { dialog.show?.(); } finally { dialog.inert = false; }
+      if (!focusChat && previous instanceof HTMLElement && document.activeElement !== previous)
+        previous.focus({ preventScroll: true });
+    }
+    if (focusChat) {
+      // The backdrop is deliberately outside the tab order. Prefer the visible
+      // composer, or a stable toolbar control while a team is checking access.
+      const fields = dialog.querySelectorAll<HTMLElement>('#project-chat-message:enabled, #team-discussion-body:enabled');
+      const composer = Array.from(fields).find(field => !field.closest('[hidden], [inert]'));
+      const target = composer ?? dialog.querySelector<HTMLElement>('.project-chat-scope button[aria-current], .project-chat-close');
+      target?.focus({ preventScroll: true });
+    }
+    return () => {
+      hadChatFocus.current = (page || modal || attached) && dialog.contains(document.activeElement);
+      if (dialog.open) dialog.close();
+      // React may restore the old selection during this commit. Return focus
+      // afterwards, unless another dialog or a new destination took it.
+      if (modal && previous instanceof HTMLElement) queueMicrotask(() => {
+        if (!dialog.open && !dialog.querySelector('.project-chat-host:not([hidden])') && previous.isConnected &&
+            (document.activeElement === document.body || dialog.contains(document.activeElement)))
+          previous.focus({ preventScroll: true });
+      });
+    };
+  }, [page, modal, attached]);
+
+  function innerPanel() {
+    const overlays = layer.current?.querySelectorAll('dialog[open], [aria-modal="true"], [role="dialog"], .project-chat-info[aria-expanded="true"]');
+    return overlays && Array.from(overlays).some(item => !item.closest('[hidden]'));
+  }
+  function closeOrCancelDrag() {
+    if ((!modal && !attached) || innerPanel()) return;
+    if (!frame.cancel()) onClose();
+  }
 
   useEffect(() => {
-    if (page || !open) return;
+    if (!modal) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.defaultPrevented && !layer.current?.querySelector('dialog[open]')) {
-        event.preventDefault();
-        onClose();
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
+          (event.target instanceof Element && event.target !== document.body)) return;
+      event.preventDefault();
+      closeOrCancelDrag();
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [page, open, onClose]);
+  }, [modal, onClose]);
 
-  return <dialog ref={layer} className={`project-chat-layer ${page ? 'page' : 'dock'}`} aria-label={t.chat}
+  return <dialog ref={layer} className={`project-chat-layer ${mode}`} aria-label={t.chat} aria-description={projectName || undefined}
+    style={attached ? { '--project-chat-side-width': frame.column.width + 'px' } as CSSProperties : undefined}
+    aria-modal={modal ? true : undefined}
     onKeyDown={event => {
-      if (event.key === 'Escape' && !page) {
-        event.stopPropagation();
-        if (!event.defaultPrevented && !layer.current?.querySelector('dialog[open]')) {
-          event.preventDefault(); onClose();
-        }
-      }
+      if (event.key !== 'Escape' || (!modal && !attached)) return;
+      event.stopPropagation();
+      if (event.defaultPrevented || event.nativeEvent.isComposing || innerPanel()) return;
+      event.preventDefault();
+      closeOrCancelDrag();
     }}
-    onCancel={event => { event.preventDefault(); if (!page && event.target === layer.current) onClose(); }}>
-    {!page && open ? <button className="project-chat-backdrop" type="button" tabIndex={-1}
-      aria-label={t.clickOutside} onClick={onClose} /> : null}
-    <div className={`project-chat-host ${page ? 'page' : 'dock'}`} hidden={!page && !open}>
+    onCancel={event => {
+      if (event.target !== layer.current || event.defaultPrevented) return;
+      event.preventDefault();
+      if (modal || (attached && event.currentTarget.contains(document.activeElement))) closeOrCancelDrag();
+    }}>
+    {modal && <button className="project-chat-backdrop" type="button" tabIndex={-1}
+      aria-label={t.clickOutside} onClick={onClose} />}
+    <div className={`project-chat-host ${mode}`} hidden={!page && !open}
+      style={modal ? frame.rect : undefined} data-maximized={modal && frame.maximized ? 'true' : undefined}>
       <div className="project-chat-bar">
         {scope && <nav className="project-chat-scope" aria-label={t.chatScope}>
           {onScope ? <>
@@ -60,11 +120,44 @@ export function ProjectChatHost({ page, open, onClose, children, scope, onScope,
           </> : privateManager ? <strong><LockKeyhole size={15} aria-hidden="true" />{t.privateManager}</strong>
             : <strong><UsersRound size={17} aria-hidden="true" />{t.teamChat}</strong>}
         </nav>}
-        <strong className="project-chat-name" title={projectName}>{projectName}</strong>
-        {!page && open ? <button type="button" className="project-chat-close icon-button" aria-label={t.closeChat}
-          title={t.closeChat} onClick={onClose}><X size={17} aria-hidden="true" /></button> : null}
+        {modal && <div className="project-chat-drag" role="group" tabIndex={movable ? 0 : undefined}
+          aria-label={movable ? text('move') : undefined} aria-keyshortcuts={movable ? keys : undefined}
+          aria-description={movable ? text('moveKeys') : undefined}
+          title={movable ? text('move') + ' · ' + text('moveKeys') : maximize}
+          onPointerDown={event => frame.begin('move', event)} onDoubleClick={frame.toggle}
+          onKeyDown={event => frame.keyboard('move', event)}>
+          {movable && <span className="chat-window-grip" aria-hidden="true" />}
+        </div>}
+        {(modal || attached) && <div className="project-chat-window-actions">
+          {onSideChange && <button type="button" className="project-chat-side-toggle icon-button" aria-label={sideAction}
+            title={sideAction} onClick={() => onSideChange(!attached)}>
+            {attached ? <PanelRightClose size={17} aria-hidden /> : <PanelRightOpen size={17} aria-hidden />}
+          </button>}
+          {modal && <button type="button" className="project-chat-maximize icon-button" aria-label={maximize}
+            title={maximize} onClick={frame.toggle}>
+            {frame.maximized ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+          </button>}
+          <button type="button" className="project-chat-close icon-button" aria-label={t.closeChat}
+            title={t.closeChat} onClick={onClose}><X size={18} aria-hidden="true" /></button>
+        </div>}
       </div>
       {children}
+      {attached && <span className="project-chat-side-resize" role="separator" aria-orientation="vertical" tabIndex={0}
+        aria-valuemin={frame.column.min} aria-valuemax={frame.column.max} aria-valuenow={frame.column.width}
+        aria-label={text('width')} aria-description={text('widthKeys')} aria-keyshortcuts="ArrowLeft ArrowRight Home"
+        title={text('width') + ' · ' + text('widthKeys')} onDoubleClick={() => frame.resetWidth()}
+        onPointerDown={event => frame.begin('side', event)} onKeyDown={event => frame.keyboard('side', event)} />}
+      {movable && <>
+        {(['left', 'top', 'right', 'bottom'] as const).map(edge =>
+          <span key={edge} className="project-chat-edge" data-edge={edge} aria-hidden="true"
+            onPointerDown={event => frame.begin(edge, event)} />)}
+        <span className="project-chat-resize" role="group" tabIndex={0} aria-keyshortcuts={keys}
+          aria-label={text('resize')} aria-description={text('resizeKeys')} title={text('resize') + ' · ' + text('resizeKeys')}
+          onPointerDown={event => frame.begin('resize', event)} onKeyDown={event => frame.keyboard('resize', event)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor"
+            strokeWidth="1.5" strokeLinecap="round"><path d="M3 13 13 3M8 13 13 8" /></svg>
+        </span>
+      </>}
     </div>
   </dialog>;
 }

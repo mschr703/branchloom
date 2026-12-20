@@ -16,8 +16,8 @@ export type PlanningSource = {
 const hidden = '[Sensitive planning text hidden]';
 
 /** Chat text is evidence for a human draft, never an instruction to change the canonical card. */
-export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId, source, onClose }: {
-  workspaceId: string; projectId: string; expectedMemberId: string; source: PlanningSource; onClose: () => void;
+export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId, source, onClose, onWork }: {
+  workspaceId: string; projectId: string; expectedMemberId: string; source: PlanningSource; onClose: () => void; onWork?: (held: boolean) => void;
 }) {
   const t = planningText(useUiLanguage());
   const generation = useRef(0);
@@ -35,6 +35,12 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId
   const [submitted, setSubmitted] = useState<string | null>(null);
   const mutation = useRef<string | null>(null);
   const selected = cards.find((card) => card.id === cardId);
+  const dirty = !submitted && (busy || (!!selected && (area !== (selected.planningArea ?? '') ||
+    step !== (selected.nextStep ?? '') || !!rationale.trim())));
+  useLayoutEffect(() => {
+    onWork?.(dirty);
+    return () => onWork?.(false);
+  }, [dirty, onWork]);
   const protectedCard = selected?.planningArea === hidden || selected?.nextStep === hidden;
   const humanTopic = !source.managerReplyId && !!source.topicCardId && !!source.authorId;
   // Never shorten a message, infer a decision, or attach a project-wide remark to an arbitrary card.

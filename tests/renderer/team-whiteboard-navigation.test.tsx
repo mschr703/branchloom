@@ -86,7 +86,10 @@ it('routes a member board card link to the same team whiteboard node', async () 
     expect(mount.querySelector('.shared-design-rules')?.textContent).toContain('workspace-a:project-a');
     expect(mount.querySelector('.empty-intro')).toBeNull();
     await navigate('Projektgespräch');
-    expect(mount.querySelector('.project-chat-host.page')?.textContent).toContain('Teamchat');
+    expect(mount.querySelector('.project-chat-host.dock:not([hidden])')?.textContent).toContain('Teamchat');
+    expect(mount.querySelector('.shared-design-rules')).not.toBeNull();
+    await act(async () => mount.querySelector<HTMLButtonElement>('.project-chat-close')!.click());
+    expect(mount.querySelector('.project-chat-host.dock[hidden]')).not.toBeNull();
     expect(mount.querySelector('.empty-intro')).toBeNull();
     expect(mount.querySelector('.project-chat-scope button')).toBeNull();
     await navigate('Board');

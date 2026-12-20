@@ -2,6 +2,8 @@ import type { LanguagePreference } from '../language';
 
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const copy = {
+  leaveChat: line('Ungespeicherte Eingaben im Teamchat verwerfen?', 'Discard unsaved edits in the team chat?',
+    'Abandonner les modifications non enregistrées de la discussion d’équipe ?', '放弃团队聊天中未保存的修改？', 'Отменить несохранённые изменения в чате команды?'),
   open: line('Offene Fragen im Projekt', 'Open project questions', 'Questions ouvertes du projet', '项目待答问题', 'Открытые вопросы проекта'),
   more: line('Ältere Fragen', 'Older questions', 'Questions précédentes', '更早的问题', 'Ранние вопросы'),
   reload: line('Aktualisieren', 'Refresh', 'Actualiser', '刷新', 'Обновить'),

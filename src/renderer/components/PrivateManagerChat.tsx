@@ -22,12 +22,13 @@ type Props = {
   transferring?: boolean;
   onOpenCard?: (id: string) => void;
   onPrivateWork?: (held: boolean) => void;
+  onBoardDiscussion?: () => void;
   onManagerNavigate?: ManagerNavigate;
 };
 
 /** A private question is never submitted through the team composer or copied from its draft. */
 export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, topicCardId,
-  onPrepareReply, deputy, deputyRevision, onPrivateWork, onManagerNavigate, agentQuestion, transferring }: Props) {
+  onPrepareReply, deputy, deputyRevision, onPrivateWork, onBoardDiscussion, onManagerNavigate, agentQuestion, transferring }: Props) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
   const label = agentQuestionLabel(language);
@@ -103,7 +104,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
       topicCardId={topicCardId} agentQuestion={agentQuestion} onPrepareReply={agentQuestion ? undefined : onPrepareReply}
       board={board} workspaceId={workspaceId} projectId={projectId}
       profileAssignment={deputy && deputyRevision ? { id: deputy.id, revision: deputyRevision } : undefined}
-      memberId={memberId} onOpenCard={onOpenCard} onPrivateWork={setHeld} onManagerNavigate={onManagerNavigate} />
+      memberId={memberId} onOpenCard={onOpenCard} onPrivateWork={setHeld} onBoardDiscussion={onBoardDiscussion} onManagerNavigate={onManagerNavigate} />
       : failed ? <p role="alert">{t.accessError}</p>
         : <p role="status">{t.checkingAccess}</p>}
   </section>;

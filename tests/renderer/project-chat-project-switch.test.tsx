@@ -52,10 +52,14 @@ it('drops an old project reply after a switch while allowing the new project to 
     expect(discussProject).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'project-a' }));
 
     await act(async () => { root.render(<ProjectChat snapshot={snapshot('project-b')} />); });
-    expect(mount.textContent).toContain('Project project-b');
+    expect(mount.querySelector('.project-chat')?.getAttribute('aria-description')).toBe('Project project-b');
+    expect(mount.querySelector('.project-chat-heading')?.textContent).not.toContain('Project project-b');
     expect(mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!.disabled).toBe(false);
     await act(async () => { ask(mount, 'What changed in B?'); });
     expect(mount.textContent).toContain('Answer for project-b');
+
+    expect(mount.querySelector('.project-chat-turn.assistant .project-chat-avatar .brand-symbol')).not.toBeNull();
+    expect(mount.querySelector('.project-chat-turn.user .project-chat-avatar')).toBeNull();
 
     await act(async () => { firstReply.resolve(answer('project-a')); });
     expect(mount.textContent).toContain('Answer for project-b');

@@ -276,7 +276,7 @@ it('guards the paid private specialist answer before opening a run or leaving Te
   expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
-const chatButton = 'button[aria-label="Projektgespräch als Seitenleiste"]';
+const chatButton = '.topbar-actions .project-chat-launcher';
 async function chooseManagerDestination(host: HTMLElement, value: string) {
   const routes = host.querySelector<HTMLSelectElement>('.project-chat-layer .manager-navigation')!;
   expect(routes).toBeTruthy();
@@ -287,6 +287,45 @@ async function chooseManagerDestination(host: HTMLElement, value: string) {
     await vi.dynamicImportSettled();
   });
 }
+
+it('uses one dialog from Team and the top bar and keeps the unsent public draft separate from a guarded manager draft', async () => {
+  const { host, service, click, confirm } = await load('owner', true);
+  const type = (selector: string, value: string) => act(async () => {
+    const field = host.querySelector<HTMLTextAreaElement>(selector)!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Team"]');
+  await act(async () => vi.dynamicImportSettled());
+  await click('[data-area=discussion]');
+  await act(async () => vi.dynamicImportSettled());
+  expect(host.querySelectorAll('.team-project-discussion')).toHaveLength(1);
+  expect(host.querySelector('[data-area=members][aria-current=page]')).toBeTruthy();
+  const composer = '.project-chat-layer #team-discussion-body';
+  await type(composer, 'Ungesendeter Teamentwurf');
+  await click('.project-chat-close');
+  await click(chatButton);
+  expect(host.querySelector<HTMLTextAreaElement>(composer)?.value).toBe('Ungesendeter Teamentwurf');
+  await click('.project-chat-close');
+  await click('[data-area=manager]');
+  const privateField = '.team-workspace-content .device-manager textarea';
+  await type(privateField, 'Persönliche Frage');
+  await click('[data-area=discussion]');
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(host.querySelector<HTMLTextAreaElement>(privateField)?.value).toBe('Persönliche Frage');
+  expect(host.querySelector('[data-area=discussion][aria-expanded=false]')).toBeTruthy();
+  confirm.mockReturnValue(true);
+  await click('[data-area=discussion]');
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(host.querySelector(privateField)).toBeNull();
+  expect(host.querySelectorAll('#team-discussion-body')).toHaveLength(1);
+  expect(host.querySelector<HTMLTextAreaElement>(composer)?.value).toBe('Ungesendeter Teamentwurf');
+  await click('.project-chat-close');
+  expect(host.querySelector('[data-area=manager][aria-current=page]')).toBeTruthy();
+  expect(host.querySelector(privateField)).toBeTruthy();
+  expect(service.previewDeviceManager).not.toHaveBeenCalled();
+  expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
+});
 
 it('opens verified handoffs from project chat and ends an armed window before showing another manager', async () => {
   const { host, service, click, confirm } = await load('owner', true);

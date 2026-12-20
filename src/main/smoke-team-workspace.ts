@@ -18,14 +18,26 @@ import { readTeamInviteCode } from '../shared/team-invite-code';
 
 const Y = require('yjs') as typeof import('yjs', { with: { 'resolution-mode': 'require' } });
 
-/** Exercise the same project navigation a user sees. Team owns people and conversation only. */
+/** Exercise project navigation with the same modal chat used by the Team page and the top bar. */
 function selectTeamArea(area: 'members' | 'cards' | 'reviews' | 'manager' | 'whiteboard' | 'discussion' | 'calendar'): string {
   const view = { cards: 'Board', reviews: 'Entscheidungen', calendar: 'Kalender', whiteboard: 'Whiteboard',
     manager: 'Team', members: 'Team', discussion: 'Team' }[area];
   return `await (async () => {
+    const chat = 'dialog.project-chat-layer[open]';
+    document.querySelector(chat + ' .project-chat-close')?.click();
+    for (let attempt = 0; document.querySelector(chat); attempt++) {
+      if (attempt === 100) throw new Error('Cannot leave the project conversation.');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     const close = document.querySelector('.card-drawer button[aria-label="Karte schließen"]');
     if (close?.checkVisibility()) close.click();
+    let openingChat = false;
     for (let attempt = 0; attempt < 200; attempt += 1) {
+      if (openingChat) {
+        if (document.querySelector(chat + ' .team-project-discussion')?.checkVisibility()) return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        continue;
+      }
       const entry = [...document.querySelectorAll('nav.side-nav button')].find((item) =>
         item.querySelector('.nav-label')?.textContent?.trim() === '${view}' && item.checkVisibility());
       if (entry && !document.querySelector('.card-drawer')) {
@@ -34,6 +46,7 @@ function selectTeamArea(area: 'members' | 'cards' | 'reviews' | 'manager' | 'whi
         else {
           const tab = document.querySelector('.team-work-area-switch button[data-area="${area}"]');
           if (tab?.checkVisibility()) {
+            openingChat = '${area}' === 'discussion';
             if (tab.getAttribute('aria-current') === 'page') return;
             tab.click();
           }
@@ -1513,10 +1526,15 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Global chat smoke timed out: ' + label);
     };
-    const trigger = document.querySelector('.topbar-actions button[title*="Projektgespräch"]');
+    const chat = 'dialog.project-chat-layer[open]';
+    const close = document.querySelector(chat + ' .project-chat-close');
+    if (!close?.checkVisibility()) throw new Error('The Team conversation did not open in the chat window.');
+    close.click();
+    await wait(() => !document.querySelector(chat), 'closed team conversation');
+    const trigger = document.querySelector('.topbar-actions .project-chat-launcher');
     if (!(trigger instanceof HTMLButtonElement)) throw new Error('Global project chat button is missing.');
     trigger.click();
-    const scope = (name) => [...document.querySelectorAll('.project-chat-scope button')]
+    const scope = (name) => [...document.querySelectorAll(chat + ' .project-chat-scope button')]
       .find((button) => button.textContent === name);
     const team = await wait(() => scope('Team'), 'Team scope');
     team.click();
@@ -1530,14 +1548,15 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     if (privateView.textContent?.includes(${JSON.stringify(ownerMessage)}))
       throw new Error('A team message leaked into private project chat.');
     document.querySelector('.project-chat-close')?.click();
-    // Closing the dock starts a fresh authenticated read in the underlying
-    // channel. Dropping the host before that read tests access denial, not an
-    // interrupted send. A missing element must not satisfy this wait either.
+    await wait(() => !document.querySelector(chat), 'closed private conversation');
+    // Reopen the same window and wait for an authenticated read before
+    // disconnecting the coordinator to exercise an interrupted send.
+    ${selectTeamArea('discussion')}
     await wait(() => {
-      const field = document.querySelector('.team-workspace-content .team-project-discussion #team-discussion-body');
-      return document.querySelector('.team-work-area-switch button[aria-current="page"]')?.textContent === 'Teamgespräch'
-        && field instanceof HTMLTextAreaElement && !field.disabled && field.getClientRects().length > 0;
-    }, 'authenticated background team discussion restored');
+      const field = document.querySelector(chat + ' #team-discussion-body');
+      return document.querySelectorAll('#team-discussion-body').length === 1 &&
+        field instanceof HTMLTextAreaElement && !field.disabled && field.getClientRects().length > 0;
+    }, 'one authenticated team composer in the reopened dialog');
     return true;
   })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
   if (globalChat && typeof globalChat === 'object' && 'smokeError' in globalChat)
@@ -1738,8 +1757,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       if (!link.closest('li')?.textContent?.includes('Start reserviert'))
         throw new Error('Manager run link lacks its truthful reserved state.');
       link.click();
-      await wait(() => document.querySelector('.team-work-area-switch [aria-current="page"]')?.textContent
-        === 'Teamgespräch', 'selected discussion');
+      await wait(() => document.querySelector('dialog.project-chat-layer[open] .team-project-discussion')?.checkVisibility(),
+        'selected discussion in the project chat window');
       const topic = await wait(() => document.querySelector('.team-discussion-topic select')?.value
         === ${JSON.stringify(card.id)} ? document.querySelector('.team-discussion-topic select') : null, 'exact card topic');
       const sources = await wait(() => {
@@ -1893,8 +1912,8 @@ async function runRealQuarterHourMemberUiSmoke(window: BrowserWindow, store: Stu
         === ${JSON.stringify(`Lauf ${run.runId.slice(0, 8)} öffnen`)});
       if (!link) throw new Error('Manager G# source has no exact run link.');
       link.click();
-      await wait(() => document.querySelector('.team-work-area-switch [aria-current="page"]')?.textContent
-        === 'Teamgespräch', 'discussion navigation');
+      await wait(() => document.querySelector('dialog.project-chat-layer[open] .team-project-discussion')?.checkVisibility(),
+        'discussion navigation in the project chat window');
       await wait(() => document.querySelector('.team-discussion-topic select')?.value
         === ${JSON.stringify(cardId)}, 'exact card topic');
       const sourceRow = await wait(() => {

@@ -7,7 +7,8 @@ import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { MemberAgentProfile } from './MemberAgentProfile';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BesideProjectChat } from './useChatPlacement';
 import { BoardCardLabels } from './BoardCardLabels';
 import { Files, Images, Layers2, MessageCircle, Play, Plus, Search } from 'lucide-react';
 import { previewLabels } from './design-preview-language';
@@ -380,16 +381,18 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     columnName: board.columns.find(column => column.id === selected.columnId)?.name ?? '—' } : null;
   const detail = useRef<HTMLDialogElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
+  const besideChat = useContext(BesideProjectChat);
   const detailOpen = Boolean(selected && rights && board);
   // A modal stays above the global search and makes background controls inert.
   // Refreshes must not reopen the sheet, scroll it or steal the editing focus.
   useLayoutEffect(() => {
     const node = detail.current;
     if (!detailOpen || !node) return;
-    if (typeof node.showModal === 'function') node.showModal();
+    if (besideChat && typeof node.show === 'function') node.show();
+    else if (!besideChat && typeof node.showModal === 'function') node.showModal();
     else node.open = true;
     return () => { if (node.open) node.close?.(); };
-  }, [detailOpen]);
+  }, [detailOpen, besideChat]);
   // A link in a nested results dialog can switch cards without remounting this sheet.
   const previousDetail = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -459,13 +462,13 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     const close = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
       const owner = event.target instanceof Element ? event.target.closest('dialog[open]') : null;
-      if (owner && owner !== detail.current) return;
+      if (owner !== detail.current && (owner || besideChat)) return;
       event.preventDefault();
       closeDetails();
     };
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
-  }, [selectedId, closeDetails]);
+  }, [selectedId, closeDetails, besideChat]);
 
   // Use the same authorized snapshot for deep links, post-write refreshes and polling.
   // A focused card can be outside the first 200, even immediately after creation.
@@ -785,7 +788,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">{t('limitCards')}</p> : null}</> : null}
     {selected && rights && board ? <dialog ref={detail} className="remote-team-card-backdrop" role="dialog"
-      aria-modal="true" aria-label={t('cardTitle', selected.title)}
+      aria-modal={besideChat ? undefined : true} aria-label={t('cardTitle', selected.title)}
       onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); closeDetails(); } }}
       onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}>
       <aside className="remote-team-card-detail">

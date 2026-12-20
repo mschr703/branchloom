@@ -12,7 +12,10 @@ vi.mock('../../src/renderer/components/TeamPlanBundleInbox', () => ({ TeamPlanBu
 vi.mock('../../src/renderer/components/TeamSharedWhiteboard', () => ({ TeamSharedWhiteboard: ({ openNodeId, canEdit, onOpenCard }: {
   openNodeId: string | null; canEdit: boolean; onOpenCard: (cardId: string) => void;
 }) => <button data-testid="whiteboard" data-node={openNodeId ?? ''} data-edit={canEdit} onClick={() => onOpenCard('card')}>Open linked card</button> }));
-vi.mock('../../src/renderer/components/TeamManagerSettingsPanel', () => ({ TeamManagerSettingsPanel: () => null }));
+vi.mock('../../src/renderer/components/TeamManagerSettingsPanel', () => ({
+  TeamManagerSettingsPanel: ({ onQuestion }: { onQuestion?: () => void }) =>
+    onQuestion ? <button data-testid="member-question" onClick={onQuestion}>Ask the team</button> : null,
+}));
 vi.mock('../../src/renderer/components/TeamManagerActivity', () => ({ TeamManagerActivity: ({ onOpenRun, onOpenCalendar, onOpenCalendarEvent }: {
   onOpenRun: (cardId: string, runId: string) => void;
   onOpenCalendar: () => void;
@@ -61,7 +64,7 @@ function setup(role: 'viewer' | 'owner' | 'admin' = 'viewer') {
   const admin = role === 'owner' || role === 'admin';
   const project = { id: scope.projectId, name: 'Target', canEditDraft: admin, canManageTask: admin,
     canProposePlan: admin, canAcceptPlan: admin, canStartAgent: false, canShareResult: false };
-  const workspace = { workspaceName: 'Studio', member: { id: 'member', displayName: 'Sam', role },
+  const workspace = { workspaceName: 'Studio', member: { id: 'member', workspaceId: scope.workspaceId, displayName: 'Sam', role },
     projects: [{ ...project, id: 'other', name: 'Other project' }, project] };
   const api = {
     teamConnections: vi.fn(),
@@ -208,6 +211,79 @@ it('opens an exact manager run in the discussion and delegates calendar navigati
   expect(v.host.querySelector<HTMLElement>('[data-testid="focused-run"]')?.dataset)
     .toMatchObject({ card: 'card', run: 'run-source' });
   expect(v.host.querySelector('[aria-label="Teamkalender"]')).toBeNull();
+});
+
+it.each(['owner', 'admin', 'viewer'] as const)('opens one scoped team dialog for %s and restores the underlying tab', async role => {
+  const v = setup(role);
+  const open = vi.fn();
+  const show = (overlay = false) => v.render(<TeamWorkspaceView {...scope} onOpenDiscussion={open} expectedMemberId="member"
+    chatOverlayProjectId={overlay ? scope.projectId : null} />);
+  await show();
+  expect(v.host.querySelector('[data-testid=focused-run]')).toBeNull();
+  await v.click('[data-area=discussion][aria-haspopup=dialog]');
+  const target = { ...scope, memberId: 'member', topicCardId: null };
+  expect(open).toHaveBeenCalledExactlyOnceWith(target);
+  expect(v.host.querySelector('[data-area=members][aria-current=page]')).toBeTruthy();
+  await v.click('[data-area=manager]');
+  if (role === 'admin') {
+    await v.click('[data-testid=member-question]');
+    expect(open).toHaveBeenNthCalledWith(2, target);
+  } else expect(v.host.querySelector('[data-testid=member-question]')).toBeNull();
+  await v.click('[data-testid=open-manager-run]');
+  expect(open).toHaveBeenLastCalledWith({ ...target, topicCardId: 'card', runId: 'run-source' });
+  await show(true);
+  expect(v.host.querySelector('[data-area=discussion][aria-expanded=true]')).toBeTruthy();
+  expect(v.host.querySelector('[data-testid=open-manager-run], [data-testid=focused-run]')).toBeNull();
+  await show();
+  expect(v.host.querySelector('[data-area=manager][aria-current=page]')).toBeTruthy();
+  expect(v.host.querySelector('[data-testid=open-manager-run]')).toBeTruthy();
+  expect(open).toHaveBeenCalledTimes(role === 'admin' ? 3 : 2);
+});
+
+it('waits for the selected membership and forwards each discussion notification just once, including a general topic', async () => {
+  const v = setup();
+  const open = vi.fn();
+  let release!: (workspace: typeof v.workspace) => void;
+  v.teamWorkspace.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  const target = { ...scope, topicCardId: farCard.id, runId: 'run', token: 1 };
+  const show = (focusDiscussion: Omit<typeof target, 'topicCardId'> & { topicCardId: string | null }) =>
+    v.render(<TeamWorkspaceView {...scope} expectedMemberId="member" onOpenDiscussion={action => open(action)}
+      focusDiscussion={focusDiscussion} />);
+  await show(target);
+  expect(open).not.toHaveBeenCalled();
+  await act(async () => release(v.workspace));
+  await refresh();
+  await show({ ...target });
+  await show({ ...target, workspaceId: 'another', token: 2 });
+  await show({ ...target, projectId: 'other', token: 3 });
+  expect(open).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: 'member', topicCardId: farCard.id, runId: 'run' });
+  await show({ ...target, topicCardId: null, token: 4 });
+  expect(open).toHaveBeenNthCalledWith(2, { ...scope, memberId: 'member', topicCardId: null });
+});
+
+it.each(['revoked', 'different account', 'missing project'])('drops a team discussion link on %s', async mode => {
+  const v = setup();
+  const open = vi.fn();
+  if (mode === 'revoked') Object.assign(v.workspace.member, { revokedAt: board.observedAt });
+  if (mode === 'different account') v.workspace.member.id = 'another';
+  if (mode === 'missing project') v.workspace.projects.pop();
+  await v.render(<TeamWorkspaceView {...scope} expectedMemberId="member" onOpenDiscussion={open}
+    focusDiscussion={{ ...scope, topicCardId: farCard.id, token: 1 }} />);
+  expect(open).not.toHaveBeenCalled();
+  expect(v.host.querySelector('[data-area=discussion], [data-testid=focused-run]')).toBeNull();
+});
+
+it('keeps an open embedded channel mounted if a host appears after the user entered the discussion', async () => {
+  const v = setup();
+  const open = vi.fn();
+  await v.render(<TeamWorkspaceView {...scope} />);
+  await v.click('[data-area=discussion]');
+  const channel = v.host.querySelector('[data-testid=focused-run]');
+  expect(channel).toBeTruthy();
+  await v.render(<TeamWorkspaceView {...scope} onOpenDiscussion={open} />);
+  expect(v.host.querySelector('[data-testid=focused-run]')).toBe(channel);
+  expect(v.host.querySelector('[data-area=discussion][aria-current=page]')).toBeTruthy();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it('refreshes owner grants on join without restarting a stopped host after a failed roster poll', async () => {

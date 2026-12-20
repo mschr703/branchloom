@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { projectChatText } from './project-chat-language';
 import { languageLocale } from '../language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, CornerDownLeft, Send } from 'lucide-react';
+import { ArrowUpLeft, ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, ListChecks, LockKeyhole, Plus, Trash2, Clock3 } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
 import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
@@ -11,10 +11,12 @@ import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
 import { parseQueueDeadline } from '../../shared/queue-deadline';
 import { HostedDraftPreview } from './HostedDraftPreview';
+import { BranchloomMark } from './BranchloomMark';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
 import './project-chat.css';
-import { ProjectChatContext } from './ProjectChatContext';
+import { mentionsBoard } from './chat-board-context';
+import { ProjectChatInfo } from './ProjectChatInfo';
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -27,6 +29,7 @@ interface Props {
   onSaveCanvas?: (title: string, description: string) => Promise<void>;
   onQueueCommand?: (text: string) => boolean | void;
   onOpenAgents?: () => void;
+  onBoardDiscussion?: () => void;
   active?: boolean;
   focusCard?: { cardId: string; token: number } | null;
 }
@@ -40,7 +43,7 @@ const chatError = (reason: unknown): string => {
     ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
 };
 
-export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, active = true }: Props) {
+export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, active = true }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const locale = languageLocale(language);
@@ -50,6 +53,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [message, setMessage] = useState('');
   const [agentReady, setAgentReady] = useState(false);
+  const [queueOnly, setQueueOnly] = useState(false);
   const [reply, setReply] = useState<ProjectChatReply | null>(null);
   const [draft, setDraft] = useState<ProjectChatSuggestion | null>(null);
   const [draftReply, setDraftReply] = useState<ProjectChatReply | null>(null);
@@ -78,6 +82,8 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
   const cardIntro = card ? `Zur Karte „${card.title}“ (#${card.id.slice(0, 6)}): ` : '';
   const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
   const queueRequest = Boolean(onQueueCommand && /^(?:(?:hey[, ]*)?arbeite)\s+bis\b/i.test(message.trim()));
+  const locked = !agentReady && !(queueOnly && onQueueCommand);
+  const latest = turns.at(-1);
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
     try { prepareChatCanvasNode(projectId, draftReply, draft); }
@@ -90,7 +96,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     savingCanvas.current = null;
     setReviewScope(null);
     savingIdea.current = null;
-    setUsedFocus(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
+    setQueueOnly(false); setUsedFocus(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
     setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
     setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     setThreadId(null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
@@ -110,7 +116,14 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     }
     return () => { projectEpoch.current++; };
   }, [projectId]);
-  useEffect(() => { if (turns.length && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; }, [turns]);
+  useEffect(() => {
+    const feed = transcript.current;
+    if (!feed || !active) return;
+    if (ideaDraft || draft) {
+      const current = feed.querySelector<HTMLElement>('.project-chat-turn:last-child, .project-chat-idea-draft, .project-chat-draft');
+      if (current) feed.scrollTop = Math.max(0, current.offsetTop - 20);
+    } else feed.scrollTop = feed.scrollHeight;
+  }, [turns, Boolean(ideaDraft), Boolean(draft), active]);
 
   function newConversation() {
     projectEpoch.current++;
@@ -123,7 +136,8 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
 
   function navigateConversation(target: { kind: 'new' } | { kind: 'open'; id: string }) {
     if (busy) return;
-    if (draft && draftEdited && !saved || ideaDraft && !savedIdeaId) { setPendingNavigation(target); return; }
+    if (target.kind === 'open' && target.id === threadId) return;
+    if (message.trim() || (draft && draftEdited && !saved) || (ideaDraft && !savedIdeaId)) { setPendingNavigation(target); return; }
     if (target.kind === 'new') newConversation();
     else void openConversation(target.id);
   }
@@ -167,12 +181,13 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
       try {
         parseQueueDeadline(message.trim());
         if (onQueueCommand(message.trim()) === false) return;
-        setMessage(''); setError('');
+        setQueueOnly(false); setMessage(''); setError('');
       } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
       return;
     }
     if (!agentReady) return;
     if (turns.length >= 200) { setError(t.full); return; }
+    if (mentionsBoard(message)) onBoardDiscussion?.();
     const next: ConversationTurn[] = [...turns.slice(-10), { role: 'user', text: message.trim() }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
     const epoch = projectEpoch.current;
@@ -226,6 +241,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     if (busy || !agentReady || !message.trim()) return;
     if (ideaDraft && !savedIdeaId) { setError(t.reviewFirst); return; }
     const input = message.trim();
+    if (mentionsBoard(input)) onBoardDiscussion?.();
     const turns: DraftTurn[] = [{ role: 'user', text: input }];
     const epoch = projectEpoch.current;
     setBusy(true); setError('');
@@ -294,8 +310,10 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
   }
 
   function suggestQuestion(question: string) {
+    if (busy) return;
     setMessage(question);
-    messageField.current?.focus();
+    if (locked) messageField.current?.form?.querySelector<HTMLButtonElement>('.project-agent-trigger')?.click();
+    else messageField.current?.focus();
   }
 
   const proposedPlacement = ideaDraft?.answer.suggestedPlacement ?? null;
@@ -303,68 +321,67 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     && card.columnId === proposedPlacement.columnId && !card.archivedAt) : null;
   const proposedColumn = proposedPlacement ? snapshot.columns.find((column) => column.id === proposedPlacement.columnId && !column.autoStart) : null;
   const proposedOrderCurrent = currentIdeaPlacement(proposedPlacement, snapshot);
-  return <section className="project-chat" aria-label={t.chat}>
+  return <section className="project-chat" aria-label={t.chat} aria-description={snapshot.project.name}>
     <header className="project-chat-heading">
-      <div><h2>{t.privateChat}</h2><p>{t.privateHint}</p></div>
+      <h2 className="chat-sr-only">{t.privateChat}</h2>
       <div className="project-chat-heading-actions">
-        <span className="project-chat-project" title={snapshot.project.name}>{t.project} <strong>{snapshot.project.name}</strong></span>
+
         {historyAvailable ? <div className="project-chat-history-controls">
-          <label>{t.history} <select aria-label={t.open} value={threadId ?? ''} disabled={busy} onChange={(event) => navigateConversation(event.target.value ? { kind: 'open', id: event.target.value } : { kind: 'new' })}>
+          <label title={t.history}><History size={16} aria-hidden="true" /><select aria-label={t.open} value={threadId ?? ''} disabled={busy} onChange={(event) => navigateConversation(event.target.value ? { kind: 'open', id: event.target.value } : { kind: 'new' })}>
             <option value="">{t.newChat}</option>
             {threads.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select></label>
-          <button type="button" disabled={busy} onClick={() => navigateConversation({ kind: 'new' })}>{t.newAction}</button>
+          </select><ChevronDown size={14} aria-hidden="true" /></label>
+          <button type="button" hidden={!busy && !threadId && !message && !turns.length && !draft && !ideaDraft}
+            disabled={busy} onClick={() => navigateConversation({ kind: 'new' })}><Plus size={16} aria-hidden="true" />{t.newAction}</button>
           {threadId ? <button type="button" disabled={busy || Boolean(ideaDraft && !savedIdeaId)}
-            title={ideaDraft && !savedIdeaId ? t.saveFirst : undefined}
-            onClick={() => { if (confirmDelete) void deleteConversation(); else setConfirmDelete(true); }}>{confirmDelete ? t.confirmDelete : t.delete}</button> : null}
+            title={ideaDraft && !savedIdeaId ? t.saveFirst : t.delete}
+            onClick={() => { if (confirmDelete) void deleteConversation(); else setConfirmDelete(true); }}>{confirmDelete ? t.confirmDelete : <><Trash2 size={15} aria-hidden="true" /><span className="chat-sr-only">{t.delete}</span></>}</button> : null}
           {confirmDelete ? <button type="button" onClick={() => setConfirmDelete(false)}>{t.cancel}</button> : null}
         </div> : null}
-        {pendingNavigation ? <div className="project-chat-navigation-warning" role="alert"><span>{ideaDraft && !savedIdeaId ? t.unsaved : t.notApplied}</span><button type="button" onClick={() => {
+        <ProjectChatInfo key={projectId + ':' + (threadId ?? '') + ':' + turns.length}
+          active={active} reply={reply?.index.projectId === projectId ? reply : null}
+          previous={latest?.role === 'assistant' ? latest : undefined} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
+      </div>
+      <div className="project-chat-notices">
+        {pendingNavigation ? <div className="project-chat-navigation-warning" role="alert"><span>{ideaDraft && !savedIdeaId ? t.unsaved : draft && draftEdited && !saved ? t.notApplied : t.unsent}</span><button type="button" onClick={() => {
           const target = pendingNavigation; setPendingNavigation(null);
           if (target.kind === 'new') newConversation(); else void openConversation(target.id);
         }}>{t.discardSwitch}</button><button type="button" onClick={() => setPendingNavigation(null)}>{t.back}</button></div> : null}
-        {historyNote ? <small className="project-chat-history-note" role="status">{historyNote}</small> : null}
+        {historyNote ? <small className="project-chat-history-note chat-sr-only" role="status">{historyNote}</small> : null}
         {threads.length === 50 ? <small className="project-chat-history-note">{t.latest}</small> : null}
       </div>
     </header>
     <div className="project-chat-layout">
       <div className="project-chat-main">
-        <div ref={transcript} className={`project-chat-transcript${turns.length ? '' : ' is-empty'}`} aria-live="polite">
-          {turns.length ? turns.map((turn, index) => <article key={index} className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn'}><small>{turn.role === 'user' ? t.you : t.projectAgent}</small><p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
-            {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? t.source : t.sources} {t.forAnswer}</summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
+        <div className="project-chat-feed" ref={transcript}>
+        <div className={`project-chat-transcript${turns.length ? '' : ' is-empty'}`} aria-live="polite">
+          {turns.length ? turns.map((turn, index) => <article key={index}
+            className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn assistant'}
+            aria-label={turn.role === 'user' ? t.you : t.projectAgent}>
+            {turn.role === 'assistant' && <span className="project-chat-avatar" title={t.projectAgent} aria-hidden="true">
+              <BranchloomMark />
+            </span>}
+            <p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
+            {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? t.source : t.sources} <span className="chat-sr-only">{t.forAnswer}</span></summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
               {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession)
                 ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
                 : <span>{kindName[hit.kind]} · {hit.title}</span>}
               <code title={t.sourceId}>{hit.sourceId}</code>
             </li>)}</ul>{turn.indexedAt || turn.restored ? <small>{turn.indexedAt ? `${t.index} ${new Date(turn.indexedAt).toLocaleString(locale)} · ` : ''}{turn.restored ? t.restored : t.atReply}</small> : null}</details> : null}
-          </article>) : <div className="project-chat-empty">
-            <p>{t.empty}</p>
+          </article>) : !ideaDraft && !draft ? <div className="project-chat-empty">
+            <h3>{t.empty}</h3>
+            <p><LockKeyhole size={13} aria-hidden="true" />{t.privateHint}</p>
             <div className="project-chat-prompts" aria-label={t.examples}>
-              <button type="button" onClick={() => suggestQuestion('Welche offenen Karten brauchen meine Entscheidung?')}>{t.decisions}</button>
-              <button type="button" onClick={() => suggestQuestion('Was ist zu den letzten Änderungen belegt?')}>{t.recent}</button>
+              <button type="button" disabled={busy} onClick={() => suggestQuestion(t.decisionsPrompt)}>
+                <ListChecks size={17} aria-hidden="true" />{t.decisions}<ArrowUpLeft size={15} aria-hidden="true" />
+              </button>
+              <button type="button" disabled={busy} onClick={() => suggestQuestion(t.recentPrompt)}>
+                <History size={16} aria-hidden="true" />{t.recent}<ArrowUpLeft size={15} aria-hidden="true" />
+              </button>
             </div>
-          </div>}
+          </div> : null}
         </div>
-        <form className="project-chat-compose" onSubmit={(event) => void ask(event)}>
-          <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} disabled={busy} context="project" active={active} />
-          {card && focusCard && <button className="project-chat-card-reference" type="button"
-            disabled={busy || cardIntro.length + message.length > 4_000} onClick={() => {
-              setMessage(cardIntro + message); setUsedFocus(focusCard.token); messageField.current?.focus();
-            }}>{t.reference} {card.title}</button>}
-          <label htmlFor="project-chat-message">{t.question}</label>
-          <textarea ref={messageField} id="project-chat-message" rows={3} maxLength={4_000} disabled={busy} value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }} placeholder={t.placeholder} />
-          <details className="project-chat-disclosure"><summary>{t.disclosure}</summary>
-          <small className="project-chat-idea-disclosure">{t.disclosureText}</small></details>
-          <div><small>{queueRequest && t.queue}<span><CornerDownLeft size={12} aria-hidden="true" /> {t.shortcut}</span></small><div className="project-chat-compose-actions"><button type="button" className="secondary-button" disabled={busy || !agentReady || !message.trim()} onClick={() => void discussCurrentIdea()}>{t.discuss}</button><button type="submit" className="primary-button" disabled={busy || !message.trim() || !agentReady && !queueRequest}><Send size={15} aria-hidden="true" /> {busy ? t.checking : t.ask}</button></div></div>
-        </form>
-        {error ? <p className="inline-error" role="alert">{error}</p> : null}
-      </div>
-      <aside className="project-chat-evidence" aria-label={t.evidence}>
+        {(draft || ideaDraft) && <aside className="project-chat-preview" aria-label={t.evidence}>
         {ideaDraft ? <div className="project-chat-idea-draft" aria-label={t.ideaPreview}>
           <div className="project-chat-draft-head"><h3>{t.ideaPreview}</h3><span>{savedIdeaId ? t.saved : t.draft}</span></div>
           <p role="status">{t.workflowReply} <ModelAnswerText text={ideaDraft.answer.reply} /></p>
@@ -415,15 +432,48 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
             <button type="button" className="secondary-button" disabled={busy || saved || Boolean(canvasProblem)} onClick={() => void saveCanvas()}>{saved ? t.savedBoard : t.saveBoard}</button>
           </> : null}
         </div> : null}
-        <div className="project-chat-sources">
-          <div className="project-chat-evidence-head"><h3>{t.lastSources}{reply ? ` · ${reply.sources.length}` : ''}</h3><small>{reply?.index.indexedAt ? `${t.index} ${new Date(reply.index.indexedAt).toLocaleString(locale)}` : t.noIndex}</small></div>
-          {reply?.supplied && reply.index.projectId === projectId && <ProjectChatContext
-            key={projectId + ':' + turns.length} language={language} supplied={reply.supplied}
-            cited={reply.sources} kinds={kindName} />}
-          {reply?.index.warning ? <p className="project-chat-warning">{reply.index.warning}</p> : null}
-          {reply?.sources.length ? <ol>{reply.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}><span>{kindName[hit.kind]} · {new Date(hit.updatedAt).toLocaleDateString(locale)}{hit.gitRef ? ` · ${hit.gitRef.slice(0, 8)}` : ''}</span><code className="project-chat-source-id">{hit.kind}:{hit.sourceId}</code><strong>{hit.title}</strong><p>{hit.snippet}</p>{(hit.kind === 'task' && onOpenCard || hit.kind === 'conversation' && onOpenSession) ? <button type="button" className="text-button" onClick={() => openSource(hit)}>{t.openSource} <ArrowUpRight size={14} aria-hidden="true" /></button> : null}</li>)}</ol> : <p className="project-chat-muted">{t.emptySources}</p>}
+        </aside>}
         </div>
-      </aside>
+        {error && <p className="inline-error" role="alert">{error}</p>}
+        <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => void ask(event)}>
+          {card && focusCard && <button className="project-chat-card-reference" type="button"
+            disabled={busy || cardIntro.length + message.length > 4_000} onClick={() => {
+              suggestQuestion(cardIntro + message); setUsedFocus(focusCard.token);
+            }}>{t.reference} {card.title}</button>}
+          <div className="project-chat-input">
+            <label htmlFor="project-chat-message" className="chat-sr-only">{t.question}</label>
+            <textarea ref={messageField} id="project-chat-message" rows={1} maxLength={4_000}
+              disabled={busy || locked} hidden={locked && !message} value={message}
+              onChange={event => setMessage(event.target.value)} onKeyDown={event => {
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }} placeholder={!agentReady && queueOnly ? t.queue : t.privatePlaceholder} />
+            <div className="project-chat-tools">
+              <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents}
+                onConfigured={() => { setQueueOnly(false); messageField.current?.focus(); }}
+                disabled={busy} context="project" active={active} />
+              {onQueueCommand && !agentReady && <button type="button" className="project-chat-queue" title={t.queue}
+                aria-label={t.queue} aria-pressed={queueOnly} disabled={busy}
+                onClick={() => { setQueueOnly(!queueOnly); if (!queueOnly) requestAnimationFrame(() => messageField.current?.focus()); }}>
+                <Clock3 size={16} aria-hidden="true" />
+              </button>}
+              <div className="project-chat-compose-actions" hidden={locked}>
+                {agentReady && !queueRequest && <button type="button" className="chat-discuss" disabled={busy || !message.trim()}
+                  onClick={() => void discussCurrentIdea()}><Lightbulb size={15} aria-hidden="true" />{t.discuss}</button>}
+                <button type="submit" className="chat-send" title={queueRequest ? t.queue : t.shortcut}
+                  aria-label={busy ? t.checking : queueRequest ? t.queue : t.ask} aria-keyshortcuts="Control+Enter Meta+Enter"
+                  disabled={busy || !message.trim() || (!agentReady && !queueRequest)}>
+                  <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+          {queueRequest && <small className="project-chat-muted">{t.queue}</small>}
+          {busy && message && <small className="project-chat-muted" role="status">{t.checking}</small>}
+        </form>
+      </div>
     </div>
   </section>;
 }

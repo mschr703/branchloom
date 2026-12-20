@@ -20,6 +20,7 @@ import { TeamManagerReplyItem } from './TeamManagerReplyItem';
 import type { DeputyAssignment } from '../../shared/team-manager-deputy';
 import { DeputyIdentity } from './TeamManagerDeputy';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
+import { mentionsBoard } from './chat-board-context';
 import { TeamChatPlanningDraft, type PlanningSource } from './TeamChatPlanningDraft';
 import './team-project-discussion.css';
 
@@ -48,6 +49,8 @@ type DiscussionProps = {
   deviceDeputy?: DeputyAssignment;
   deviceDeputyRevision?: number;
   onQuestionWork?: (held: boolean) => void;
+  onDraftWork?: (held: boolean) => void;
+  onBoardDiscussion?: () => void;
   onDiscussCard?: (cardId: string) => void;
   onClarify?: (selection: import('../../shared/manager-agent-question').AgentQuestionSelection) => void;
   revealAgentQuestion?: import('../../shared/manager-agent-question').AgentQuestionRef;
@@ -68,7 +71,7 @@ const accountDenied = (reason: unknown) =>
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards = [], focusTopic, onDeviceManager, deviceManagerName,
   onDiscussMessage, onDiscussCard, onClarify, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
-  onManagerNavigate, onOpenCard, canDecide, handoffs, onQuestionWork, revealAgentQuestion, onRevealed }: DiscussionProps) {
+  onManagerNavigate, onOpenCard, canDecide, handoffs, onQuestionWork, onDraftWork, onBoardDiscussion, revealAgentQuestion, onRevealed }: DiscussionProps) {
   const language = useUiLanguage();
   const t = teamPeopleText[language];
   const entryText = managerEntry[language];
@@ -214,8 +217,16 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     requestAnimationFrame(() => document.getElementById('team-discussion-body')?.focus());
   }
 
+  const [planDirty, setPlanDirty] = useState(false);
+  const draftWork = active && (planDirty || managerBusy || (!!managerSelected && !!managerQuestion.trim()));
+  useLayoutEffect(() => {
+    onDraftWork?.(draftWork);
+    return () => onDraftWork?.(false);
+  }, [draftWork, onDraftWork]);
+
+  const managerInHeader = !managerHostDisabled && (mayAskManager || (canConfigure && !manager?.agentId));
   const managerControl = active && !readError && <div className="team-discussion-manager">
-    <span className="team-manager-heading"><Bot size={16} aria-hidden="true" />{t.manager}</span>
+    {!managerInHeader && <span className="team-manager-heading">{!manager?.agentId && <Bot size={16} aria-hidden="true" />}{t.manager}</span>}
     {manager?.agentName && manager.agentId && <AgentIdentity name={manager.agentName} kind={manager.agentKind} role="management" />}
     {managerHostDisabled && deviceDeputy && <DeputyIdentity assignment={deviceDeputy} />}
     {manager?.repliesSupported === false && onDeviceManager ? <button type="button" disabled={answering}
@@ -232,8 +243,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       : !manager.agentId && !canConfigure ? <span>{t.unset}</span>
       : manager.agentId && !mayAskManager ? <span>{t.disabled}</span> : null}
     {canConfigure && manager && <button className="team-manager-configure" type="button" aria-haspopup="dialog"
-      aria-label={t.chooseManager} disabled={managerBusy || busy} onClick={() => setSettingsOpen(true)}>
-      <Settings2 size={14} aria-hidden="true" />{manager.agentId ? t.change : t.chooseAgent}</button>}
+      aria-label={t.chooseManager} title={t.chooseManager} disabled={managerBusy || busy} onClick={() => setSettingsOpen(true)}>
+      <Settings2 size={16} aria-hidden="true" />{!manager.agentId && t.chooseAgent}</button>}
     {managerUnavailable && <button type="button" onClick={() => setManagerReload((n) => n + 1)}>{t.reload}</button>}
     {!mayAnswer && flagged.length > 0 && <select className="manager-marked-questions" aria-label={entryText.marked} value=""
       onChange={event => focusMessage(event.currentTarget.value)}>
@@ -375,6 +386,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (!text || text.length > MAX_BODY || (askAfter && text.length > 600)) return;
     const attempt = current ?? { mutationId: crypto.randomUUID(), body: text, topicCardId };
     if (attempt.topicCardId !== topicCardId) return;
+    if (!current && (topicCardId || mentionsBoard(text))) onBoardDiscussion?.();
     const scope = generation.current;
     pendingRef.current = attempt; setPending(attempt); setBusy(true); setError(''); setNotice('');
     try {
@@ -501,6 +513,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   };
   const askManager = async () => {
     if (!managerSelected) return;
+    if (topicCardId || mentionsBoard(managerQuestion)) onBoardDiscussion?.();
     await requestManagerFor(managerSelected, managerQuestion.trim());
   };
   const topicOptions = topicCardId && !topicCards.some((card) => card.id === topicCardId)
@@ -514,6 +527,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     { weekday: 'long', day: 'numeric', month: 'long' });
   const switchTopic = (next: string | null) => {
     if (next === topicCardId || (canPost && pending) || busy || managerBusy || answering) return;
+    if (draftWork && !window.confirm(q('leaveChat'))) return;
+    if (next) onBoardDiscussion?.();
     drafts.current.set(topicCardId ?? '', body);
     setManagerSelected(null); setPlanningSource(null); setDiscardConfirm(false);
     setTopicCardId(next); setBody(drafts.current.get(next ?? '') ?? '');
@@ -550,13 +565,14 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
               <option value="">{t.general}</option>{topicOptions.map((card) =>
                 <option key={card.id} value={card.id}>{t.card} {card.title}</option>)}</select></label>
           </div>
+          {managerInHeader && managerControl}
           <button type="button" className="team-discussion-mute" aria-pressed={muted} aria-label={muteLabel} title={muteLabel}
             disabled={muteBusy || loading || Boolean(readError)} onClick={() => void toggleMute()}>
             {muted ? <BellOff size={16} aria-hidden="true" /> : <Bell size={16} aria-hidden="true" />}</button>
           <button type="button" className="team-discussion-refresh" onClick={() => void load()} disabled={loading}
             aria-label={t.refreshChat} title={t.refreshChat}><RefreshCw size={16} aria-hidden="true" /></button>
         </header>
-        {managerControl}
+        {!managerInHeader && managerControl}
         {(mayAnswer || answering) && <ManagerQuestions scope={{ workspaceId, projectId, expectedMemberId: memberId,
           ...(deviceDeputy ? { assignmentId: deviceDeputy.id, assignmentRevision: deviceDeputyRevision } : {}) }}
           topic={topicCardId} muted={mutedTopics} messages={messages} ready={mayAnswer && !readError && !loading && lastRead === generation.current}
@@ -653,7 +669,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       <button type="button" onClick={jumpToLatest}><ArrowDown size={14} aria-hidden />{t.latest}</button>
     </div>}
     {planningSource && canPropose && !readError ? <TeamChatPlanningDraft key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
-      workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId} source={planningSource} onClose={() => setPlanningSource(null)} /> : null}
+      workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId} source={planningSource} onWork={setPlanDirty} onClose={() => setPlanningSource(null)} /> : null}
     {mayAskManager && managerSelected && !readError ? <div className="team-manager-ask" aria-label={t.askMessage}>
       <div><strong>{manager?.agentName} {t.ask}</strong><span>{t.source} {managerSelected.authorName} · {new Date(managerSelected.createdAt).toLocaleString(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' })}</span></div>
       <p>{managerSelected.body}</p>

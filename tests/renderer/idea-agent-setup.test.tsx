@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { LanguagePreference } from '../../src/renderer/language';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
 import { IdeaAgentSetup } from '../../src/renderer/components/IdeaAgentSetup';
 import type { Idea } from '../../src/shared/ideas';
@@ -22,6 +24,226 @@ const snapshot = {
 } satisfies ProjectSnapshot;
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
+
+const current: WorkflowAgentSettings = { agentId: 'codex-one', model: 'existing-model', effort: 'high' };
+const empty: WorkflowAgentSettings = { agentId: null, model: null, effort: null };
+const other = { ...snapshot.agents[0]!, id: 'codex-two', name: 'Other Codex', command: 'custom-codex' };
+
+function projectSetup(language: LanguagePreference = 'de') {
+  const workflowAgentSettings = vi.fn(async (): Promise<WorkflowAgentSettings> => empty);
+  const saveWorkflowAgentSettings = vi.fn(async (input: WorkflowAgentSettings) => input);
+  const unrelated = vi.fn();
+  vi.stubGlobal('studio', {
+    workflowAgentSettings, saveWorkflowAgentSettings, detectAgents: unrelated, discussProject: unrelated,
+    saveConversationAgent: unrelated, saveDeviceTeamManager: unrelated, agentProgramAction: unrelated,
+  });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const ready = vi.fn();
+  const configured = vi.fn();
+  const openAgents = vi.fn();
+  const escapeChat = vi.fn();
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => { await act(async () => root.unmount()); });
+  function Composer({ agents, active, disabled }: { agents: ProjectSnapshot['agents']; active: boolean; disabled: boolean }) {
+    const [available, setAvailable] = useState(false);
+    const report = useCallback((value: boolean) => { ready(value); setAvailable(value); }, []);
+    return <UiLanguageContext.Provider value={language}>
+      <dialog open onKeyDown={event => { if (event.key === 'Escape') escapeChat(); }}>
+        <form className="project-chat-compose" onSubmit={event => { event.preventDefault(); unrelated(); }}>
+          <textarea defaultValue="Keep my question" disabled={!available} />
+          <IdeaAgentSetup context="project" agents={agents} active={active} disabled={disabled}
+            onReadyChange={report} onConfigured={() => { configured(); host.querySelector('textarea')?.focus(); }} onOpenAgents={openAgents} />
+        </form>
+      </dialog>
+    </UiLanguageContext.Provider>;
+  }
+  const render = (agents: ProjectSnapshot['agents'] = snapshot.agents, active = true, disabled = false) => act(async () => {
+    root.render(<Composer agents={agents} active={active} disabled={disabled} />);
+  });
+  const trigger = () => host.querySelector<HTMLButtonElement>('.project-agent-trigger')!;
+  const panel = () => host.querySelector<HTMLElement>('.project-agent-picker')!;
+  const select = () => panel().querySelector('select')!;
+  const open = () => act(async () => trigger().click());
+  const save = () => act(async () => panel().querySelector<HTMLButtonElement>('.secondary-button')!.click());
+  const choose = (id: string) => act(async () => {
+    select().value = id;
+    select().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  return { host, render, workflowAgentSettings, saveWorkflowAgentSettings, unrelated, ready, configured,
+    openAgents, escapeChat, trigger, panel, select, open, save, choose };
+}
+
+it.each([
+  ['de', 'Agent auswählen', 'Workflow-Agent für Gespräche'],
+  ['en', 'Select an agent', 'Workflow agent for conversations'],
+  ['fr', 'Choisir un agent', 'Agent de flux pour les discussions'],
+  ['zh-CN', '选择智能体', '对话工作流智能体'],
+  ['ru', 'Выбрать агента', 'Агент процесса для чатов'],
+] as const)('offers a single action in the %s composer, then just a named settings button after confirmation', async (language, action, heading) => {
+  const ui = projectSetup(language);
+  await ui.render();
+  const form = ui.host.querySelector('form')!;
+  expect(form.querySelectorAll('button')).toHaveLength(1);
+  expect(ui.trigger().textContent).toBe(action);
+  expect(ui.trigger().type).toBe('button');
+  expect(ui.trigger().querySelector('svg')).toBeTruthy();
+  expect(ui.trigger().getAttribute('aria-expanded')).toBe('false');
+  expect(ui.ready).toHaveBeenLastCalledWith(false);
+  await ui.open();
+  expect(form.contains(ui.panel())).toBe(false);
+  expect(ui.panel().getAttribute('role')).toBe('dialog');
+  expect(ui.panel().querySelector('strong')?.textContent).toBe(heading);
+  expect(ui.trigger().getAttribute('aria-controls')).toBe(ui.panel().id);
+  expect(document.activeElement).toBe(ui.select());
+  expect(ui.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+  await ui.save();
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ ...empty, agentId: current.agentId });
+  expect(ui.ready).toHaveBeenLastCalledWith(true);
+  expect(ui.configured).toHaveBeenCalledOnce();
+  expect(ui.ready.mock.invocationCallOrder.at(-1)).toBeLessThan(ui.configured.mock.invocationCallOrder[0]!);
+  expect(ui.panel()).toBeNull();
+  expect(ui.trigger().matches('form > button.project-chat-recipient')).toBe(true);
+  expect(ui.trigger().title).toContain('Local Codex');
+  expect(ui.trigger().getAttribute('aria-label')).toBe(ui.trigger().title);
+  expect(ui.trigger().textContent).toBe('');
+  expect(form.querySelector('textarea')?.value).toBe('Keep my question');
+  expect(document.activeElement).toBe(form.querySelector('textarea'));
+  expect(ui.unrelated).not.toHaveBeenCalled();
+});
+
+it('keeps unsaved choices out of the workflow, dismisses before the chat and follows a small viewport', async () => {
+  const ui = projectSetup();
+  ui.workflowAgentSettings.mockResolvedValue(current);
+  vi.stubGlobal('innerWidth', 430);
+  vi.stubGlobal('innerHeight', 760);
+  await ui.render([...snapshot.agents, other]);
+  const rect = vi.spyOn(ui.trigger(), 'getBoundingClientRect').mockReturnValue(new DOMRect(380, 660, 36, 36));
+  await ui.open();
+  expect(ui.panel().style.bottom).toBe('106px');
+  Object.defineProperty(ui.panel(), 'offsetWidth', { configurable: true, value: 340 });
+  rect.mockReturnValue(new DOMRect(380, 12, 36, 36));
+  window.dispatchEvent(new Event('resize'));
+  expect(ui.panel().style.left).toBe('78px');
+  expect(ui.panel().style.top).toBe('54px');
+  expect(ui.select().value).toBe(current.agentId);
+  await ui.choose(other.id);
+  const escape = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' });
+  await act(async () => { ui.select().dispatchEvent(escape); });
+  expect(escape.defaultPrevented).toBe(true);
+  expect(ui.escapeChat).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(ui.trigger());
+  expect(ui.panel()).toBeNull();
+  await ui.open();
+  expect(ui.select().value).toBe(current.agentId);
+  await act(async () => { ui.host.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+  expect(ui.panel()).toBeNull();
+  await ui.open();
+  const draft = ui.host.querySelector('textarea')!;
+  await act(async () => draft.focus());
+  expect(ui.panel()).toBeNull();
+  expect(document.activeElement).toBe(draft);
+  draft.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+  expect(ui.escapeChat).toHaveBeenCalledOnce();
+  expect(ui.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+  expect(ui.configured).not.toHaveBeenCalled();
+  expect(ui.unrelated).not.toHaveBeenCalled();
+});
+
+it('keeps the active profile on save failure and clears its model only on an explicit switch', async () => {
+  const ui = projectSetup();
+  ui.workflowAgentSettings.mockResolvedValue(current);
+  await ui.render([...snapshot.agents, other]);
+  await ui.open();
+  await ui.save();
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith(current);
+  expect(ui.panel()).toBeNull();
+  await ui.open();
+  await ui.choose(other.id);
+  ui.saveWorkflowAgentSettings.mockRejectedValueOnce(new Error('internal detail'));
+  await ui.save();
+  expect(ui.panel().querySelector('[role=alert]')?.textContent).toContain('konnte nicht gespeichert werden');
+  expect(ui.panel().textContent).not.toContain('internal detail');
+  expect(ui.trigger().title).toContain('Local Codex');
+  expect(ui.select().value).toBe(other.id);
+  expect(ui.configured).toHaveBeenCalledOnce();
+  await ui.save();
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenLastCalledWith({ ...empty, agentId: other.id });
+  expect(ui.trigger().title).toContain(other.name);
+  expect(ui.configured).toHaveBeenCalledTimes(2);
+  expect(ui.unrelated).not.toHaveBeenCalled();
+});
+
+it('allows retry and profile setup without treating a missing profile as ready or guessing among several agents', async () => {
+  const ui = projectSetup();
+  ui.workflowAgentSettings.mockRejectedValueOnce(new Error('internal detail'));
+  await ui.render([]);
+  await ui.open();
+  expect(ui.panel().querySelector('[role=alert]')?.textContent).toContain('nicht geladen');
+  await act(async () => ui.panel().querySelector<HTMLButtonElement>('button.text-button')!.click());
+  expect(ui.panel().textContent).toContain('aktives Codex-CLI-Profil');
+  expect(ui.select()).toBeNull();
+  const setup = ui.panel().querySelector<HTMLButtonElement>('.project-agent-open-agents')!;
+  expect(document.activeElement).toBe(setup);
+  await act(async () => setup.click());
+  expect(ui.openAgents).toHaveBeenCalledOnce();
+  expect(ui.panel()).toBeNull();
+  await ui.render([...snapshot.agents, other, { ...other, id: 'disabled', enabled: false }]);
+  await ui.open();
+  expect(ui.select().value).toBe('');
+  expect(ui.select().querySelector('option[value=disabled]')).toBeNull();
+  await ui.save();
+  expect(ui.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+  expect(ui.ready).toHaveBeenLastCalledWith(false);
+  expect(ui.unrelated).not.toHaveBeenCalled();
+});
+
+it('keeps a confirmed switch after dismissal without taking focus back from another control', async () => {
+  const ui = projectSetup();
+  let finish!: (value: WorkflowAgentSettings) => void;
+  ui.workflowAgentSettings.mockResolvedValue(current);
+  ui.saveWorkflowAgentSettings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await ui.render([...snapshot.agents, other]);
+  await ui.open();
+  await ui.choose(other.id);
+  await ui.save();
+  expect(ui.ready).toHaveBeenLastCalledWith(false);
+  const outside = document.createElement('button');
+  ui.host.querySelector('dialog')!.append(outside);
+  await act(async () => outside.click());
+  expect(ui.panel()).toBeNull();
+  outside.focus();
+  await act(async () => finish({ ...empty, agentId: other.id }));
+  expect(ui.ready).toHaveBeenLastCalledWith(true);
+  expect(ui.trigger().title).toContain(other.name);
+  expect(ui.configured).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(outside);
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledOnce();
+});
+
+it('closes on leaving the project and ignores late saves without moving focus or repeating a write', async () => {
+  const ui = projectSetup();
+  let finish!: (value: WorkflowAgentSettings) => void;
+  ui.saveWorkflowAgentSettings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await ui.render();
+  await ui.open();
+  await ui.save();
+  await ui.save();
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledOnce();
+  await ui.render(snapshot.agents, false);
+  expect(ui.panel()).toBeNull();
+  expect(ui.trigger().disabled).toBe(true);
+  await ui.render();
+  await act(async () => finish(current));
+  expect(ui.trigger().textContent).toBe('Agent auswählen');
+  expect(ui.ready).toHaveBeenLastCalledWith(false);
+  expect(ui.configured).not.toHaveBeenCalled();
+  await ui.open();
+  await ui.render(snapshot.agents, true, true);
+  expect(ui.panel()).toBeNull();
+  expect(ui.trigger().disabled).toBe(true);
+  expect(ui.unrelated).not.toHaveBeenCalled();
+});
 
 it.each([1, 2])('keeps %i saved note(s) on the workflow agent and rechecks the launcher without running a CLI', async count => {
   const notes = [idea, { ...idea, id: 'idea-two', title: 'Second thought' }];
