@@ -1,9 +1,10 @@
 import { useUiLanguage } from '../ui-language';
+import { feedCopy } from './agent-feed-copy';
 import { projectChatText } from './project-chat-language';
 import { chatWindowText } from './project-chat-window-language';
 import { useProjectChatWindow, type ChangeChatSide } from './useProjectChatWindow';
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { LockKeyhole, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, UsersRound, X } from 'lucide-react';
+import { Bot, LockKeyhole, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, UsersRound, X } from 'lucide-react';
 
 interface Props {
   page: boolean;
@@ -14,14 +15,17 @@ interface Props {
   children: ReactNode;
   projectName?: string;
   privateManager?: boolean;
-  scope?: 'team' | 'private';
+  scope?: 'team' | 'private' | 'agents';
+  onAgents?: () => void;
+  onReturnToTeam?: () => void;
+  unread?: number;
   onScope?: (scope: 'team' | 'private') => void;
 }
 
 const keys = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home';
 
 /** Keep one non-modal conversation mounted while the user works on the board. */
-export function ProjectChatHost({ page, open, side, onSideChange, onClose, children, scope, onScope, projectName, privateManager }: Props) {
+export function ProjectChatHost({ page, open, side, onSideChange, onClose, children, scope, onScope, onAgents, onReturnToTeam, unread, projectName, privateManager }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const text = chatWindowText(language);
@@ -118,8 +122,12 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
               <LockKeyhole size={15} aria-hidden="true" />{t.private}</button>
             <button type="button" aria-current={scope === 'team' ? 'page' : undefined} onClick={() => onScope('team')}>
               <UsersRound size={16} aria-hidden="true" />{t.team}</button>
-          </> : privateManager ? <strong><LockKeyhole size={15} aria-hidden="true" />{t.privateManager}</strong>
+          </> : scope === 'agents' ? <button type="button" onClick={onReturnToTeam}>
+            <UsersRound size={16} aria-hidden />{t.team}</button> : privateManager ? <strong><LockKeyhole size={15} aria-hidden="true" />{t.privateManager}</strong>
             : <strong><UsersRound size={17} aria-hidden="true" />{t.teamChat}</strong>}
+          {onAgents && <button className="agent-feed-tab" type="button" aria-current={scope === 'agents' ? 'page' : undefined}
+            onClick={onAgents}><Bot size={16} aria-hidden />{feedCopy(language)('agents')}
+            {!!unread && <span className="agent-tab-unread">{unread > 99 ? '99+' : unread}</span>}</button>}
         </nav>}
         {(floating || (attached && onSideChange)) && <div className="project-chat-drag" role="group" tabIndex={movable ? 0 : undefined}
           aria-label={attached ? text('pull') : movable ? text('move') : undefined} aria-keyshortcuts={movable ? keys : undefined}

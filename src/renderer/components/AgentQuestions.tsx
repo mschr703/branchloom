@@ -38,7 +38,8 @@ export function AgentQuestionSuggestionList({ questions, suggestions, disabled, 
   </div>)}</div>;
 }
 
-export function AgentQuestions({ projectId, onOpenCard, onOpenSession }: {
+export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOpenCard, onOpenSession }: {
+  focusQuestion?: string; onFocusConsumed?: () => void;
   projectId: string; onOpenCard: (cardId: string) => void; onOpenSession: (sessionId: string) => void;
 }) {
   const language = useUiLanguage();
@@ -112,6 +113,19 @@ export function AgentQuestions({ projectId, onOpenCard, onOpenSession }: {
     setSelected(ids.filter(id => open.some(item => item.id === id)));
     requestAnimationFrame(() => composeRef.current?.querySelector('textarea')?.focus());
   };
+
+  useEffect(() => {
+    if (!focusQuestion || loading || busy) return;
+    const target = questions.find(q => q.id === focusQuestion && q.projectId === projectId);
+    // Never redirect an existing draft to a different question.
+    if (target?.receivable && !answer && !selected.length) review([target.id]);
+    else if (target) {
+      const row = Array.from(document.querySelectorAll<HTMLElement>('[data-agent-question-id]'))
+        .find(node => node.dataset.agentQuestionId === target.id);
+      row?.scrollIntoView?.({ block: 'center' });
+    }
+    onFocusConsumed?.();
+  }, [focusQuestion, loading, busy, projectId, questions, answer, selected, onFocusConsumed]);
 
   function renderQuestion(item: AgentQuestion) {
     return <article className="agent-question-row" key={item.id} data-agent-question-id={item.id}>

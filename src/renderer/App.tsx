@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
 import { ReviewFollowupProvider } from './components/ReviewFollowups';
-import { Cloud, Download, MessageCircle, Moon, MoreHorizontal, Pause, Play, Plus, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
+import { Cloud, Download, MessageCircle, Moon, MoreHorizontal, PanelsTopLeft, Pause, Play, Plus, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
 import type { Project, ProjectOrganization, ProjectPackagePreview, ProjectSnapshot, Session } from '../shared/types';
 import type { IdeaReply } from '../shared/ideas';
 import { BoardView } from './components/BoardView';
@@ -37,6 +37,10 @@ import { useVisibleTeamPresence } from './use-visible-team-presence';
 import { ProjectConflictBanner } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { NotificationCenter } from './components/NotificationCenter';
+import { useAgentFeed } from './use-agent-feed';
+import type { AgentFeedItem } from './agent-feed-types';
+import { feedCopy } from './components/agent-feed-copy';
+import './components/agent-feed.css';
 import { ProjectChatHost } from './components/ProjectChatHost';
 import { managerEntry, type ManagerNavigate } from './components/ManagerNavigation';
 import { questionLabel } from './components/manager-question-language';
@@ -66,6 +70,8 @@ const TeamProjectChatPane = lazy(() => import('./components/TeamProjectChatPane'
 const WorkflowView = lazy(() => import('./components/WorkflowView').then((module) => ({ default: module.WorkflowView })));
 const MemoryView = lazy(() => import('./components/MemoryView').then((module) => ({ default: module.MemoryView })));
 const TeamMemoryView = lazy(() => import('./components/TeamMemoryView').then((module) => ({ default: module.TeamMemoryView })));
+const AgentFeedPanel = lazy(() => import('./components/AgentFeedPanel').then(m => ({ default: m.AgentFeedPanel })));
+const ProjectResultView = lazy(() => import('./components/ProjectResultView').then(m => ({ default: m.ProjectResultView })));
 const ProjectChat = lazy(() => import('./components/ProjectChat').then((module) => ({ default: module.ProjectChat })));
 const BrowserView = lazy(() => import('./components/BrowserView').then((module) => ({ default: module.BrowserView })));
 const SharedAgentView = lazy(() => import('./components/SharedAgentView').then(module => ({ default: module.SharedAgentView })));
@@ -137,8 +143,8 @@ export function App() {
   const [publicQuestionWork, setPublicQuestionWork] = useState(false);
   const [handoffFocus, setHandoffFocus] = useState<{ workspaceId: string; projectId: string; memberId: string }>();
   const closeChat = () => { if (!guards.current.chat || guards.current.chat()) setChatDockOpen(false); };
-  const [localChatScope, setChatScope] = useState<'private' | 'team'>('private');
-  const chatScope = remoteBoard ? 'team' : localChatScope;
+  const [localChatScope, setChatScope] = useState<'private' | 'team' | 'agents'>('private');
+  const chatScope = remoteBoard && localChatScope !== 'agents' ? 'team' : localChatScope;
   const [chatCard, setChatCard] = useState<{
     cardId: string | null; runId?: string | null; token: number; memberId?: string; workspaceId?: string;
   } | null>(null);
@@ -807,6 +813,56 @@ export function App() {
     setChatDockOpen(false);
   };
   const pageKey = shared ? JSON.stringify([shared.workspaceId, shared.projectId, shared.expectedMemberId]) : projectId;
+  const [feedQuestion, setFeedQuestion] = useState<{ projectId: string; id: string }>();
+  const [resultsFor, setResultsFor] = useState<string | null>(null);
+  const resultPage = Boolean(pageKey && pageKey === resultsFor && !accessLost && (localSnapshot || shared));
+  const feedVisible = chatScope === 'agents' && (chatDockOpen || view === 'chat') && !accessLost;
+  const teamTarget = selectedWorkspace && selectedProject && !accessLost && (!remoteBoard || remoteMemberId)
+    ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: remoteMemberId } : null;
+  const feed = useAgentFeed(localSnapshot, teamTarget, language, feedVisible && !resultPage, resultPage);
+  const feedText = feedCopy(language);
+  const [followUp, setFollowUp] = useState<string>();
+  useLayoutEffect(() => { setResultsFor(null); setFeedQuestion(undefined); setFollowUp(undefined); }, [pageKey, accessLost]);
+  function showFeed() {
+    if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
+    if (!chatDockOpen && !setView('chat')) return;
+    setResultsFor(null);
+    setChatScope('agents');
+  }
+  function showProject() {
+    if (pageKey && !accessLost) setResultsFor(pageKey);
+  }
+  function discussResults(rows: AgentFeedItem[], overview: boolean) {
+    const first = rows[0];
+    if (!first || first.projectId !== selectedProject) return;
+    if (!overview && first.source === 'team') {
+      setChatCard(current => ({ cardId: first.cardId, runId: first.runId, token: (current?.token ?? 0) + 1,
+        workspaceId: selectedWorkspace, memberId: remoteMemberId }));
+      setChatScope('team');
+      return;
+    }
+    if (!localSnapshot) return;
+    // This is an editable local draft. Never post a device report to a team topic.
+    const context = rows.filter(row => row.projectId === localSnapshot.project.id && row.source === 'local')
+      .map(row => [row.cardTitle.slice(0, 120) + ' (#' + row.cardId.slice(0, 6) + ')', row.agentName, row.label,
+        row.at, row.report?.slice(0, overview ? 280 : 1800), row.checks, row.commit?.slice(0, 12),
+        localSnapshot.columns.find(column => column.id === localSnapshot.cards.find(card => card.id === row.cardId)?.columnId)?.name,
+        row.nextStep]
+        .filter(Boolean).join(' · ')).join('\n');
+    if (!context) return;
+    setFollowUp([feedText(overview ? 'followBrief' : 'follow'), feedText('quote'), context].join('\n\n').slice(0, 3600));
+    setChatCard(null);
+    setChatScope('private');
+  }
+  function goFromResults(next: () => boolean | void) {
+    if (next() !== false) { setResultsFor(null); setChatDockOpen(false); }
+  }
+  function openFeedCard(id: string) {
+    if (openProjectCard(id)) {
+      setResultsFor(null);
+      if (!chatWindow.onSideChange) setChatDockOpen(false);
+    }
+  }
   const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme };
   const common = {
     // The persistent chat host below also holds unsent messages while docked.
@@ -816,7 +872,7 @@ export function App() {
         <div className="first-run-settings-back"><button className="text-button" type="button" disabled={teamEntryBusy} onClick={() => setView('board')}>{ui('backToStart')}</button></div>}
       {localLink?.error ? <p className="inline-error" role="alert">{localLink.error}</p> : collaboration('team')}
     </>,
-    browser: () => <BrowserView active={!creatingProject && !searchOpen && (!chatDockOpen || chatWindow.side)} shared={Boolean(shared)} snapshot={localSnapshot}
+    browser: () => <BrowserView active={!resultPage && !creatingProject && !searchOpen && (!chatDockOpen || chatWindow.side)} shared={Boolean(shared)} snapshot={localSnapshot}
       onOpenCard={localSnapshot ? async (id) => { await refresh(); navigateToEntity('card', id); } : undefined}
       onOpenSettings={localSnapshot ? () => openSettings('browser') : undefined} />,
     calendar: () => localLink?.error ? <p className="inline-error" role="alert">{localLink.error}</p> : <>
@@ -883,7 +939,7 @@ export function App() {
       changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
       workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={navigateToWorktree} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} />,
-      decisions: () => <DecisionInbox teamReviews={selectedWorkspace && collaboration('reviews')} snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={navigateToQueue} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { if (setView('workflows')) setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={async (target) => { if (await openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} />,
+      decisions: () => <DecisionInbox focusQuestion={feedQuestion?.projectId === snapshot.project.id ? feedQuestion.id : undefined} onFocusConsumed={() => setFeedQuestion(undefined)} teamReviews={selectedWorkspace && collaboration('reviews')} snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={navigateToQueue} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { if (setView('workflows')) setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={async (target) => { if (await openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} />,
       whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} registerLeaveGuard={register.whiteboard} />,
       memory: () => <MemoryView key={snapshot.project.id} workspaceId={localLink?.workspaceId} registerLeaveGuard={register.memory} snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} />,
       milestones: () => <MilestonesView key={snapshot.project.id} projectId={snapshot.project.id} />,
@@ -893,7 +949,7 @@ export function App() {
       settings: () => <ProjectSettingsView project={snapshot.project} language={language} onLanguageChange={setLanguage} initialSection={settingsSection} onOpenAgents={() => setView('agents')} theme={theme} onThemeChange={setTheme} />,
       terminal: () => <CommandTerminalView key={snapshot.project.id} projectId={snapshot.project.id} projectPath={snapshot.project.path} columns={snapshot.columns} onOpenCard={async (card) => { await refresh(); navigateToEntity('card', card.id); }} />,
       design: () => <DesignInspectionView key={snapshot.project.id} projectId={snapshot.project.id} workspaceId={localLink?.workspaceId}
-        registerLeaveGuard={register.design} onOpenAgents={() => setView('agents')} active={!creatingProject && !searchOpen} cards={snapshot.cards} startCardId={designCardId} startChat={startDesignChat} onOpenQaSetup={navigateToQaSetup} onOpenQaReport={navigateToQaReport} columns={snapshot.columns} queueState={snapshot.queue.state} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onCreated={refresh} />,
+        registerLeaveGuard={register.design} onOpenAgents={() => setView('agents')} active={!resultPage && !creatingProject && !searchOpen} cards={snapshot.cards} startCardId={designCardId} startChat={startDesignChat} onOpenQaSetup={navigateToQaSetup} onOpenQaReport={navigateToQaReport} columns={snapshot.columns} queueState={snapshot.queue.state} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onCreated={refresh} />,
     };
   }
 
@@ -978,12 +1034,18 @@ export function App() {
           </div>}
           {projectId && view !== 'board' ? <button className="project-pause-button" type="button"
             title={pauseLabel} aria-label={pauseLabel} disabled={!snapshot || snapshot.project.id !== projectId || snapshot.runPause.state === 'requested'} onClick={() => snapshot && void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: snapshot.runPause.state === 'active' }))}>{snapshot?.runPause.state === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{pauseLabel}</span></button> : null}
+          {selectedProject && (localSnapshot || shared) && !accessLost && <button type="button" className="project-result-launcher" aria-haspopup="dialog"
+            onClick={showProject} title={feedText('project')} aria-label={feedText('project')}>
+            <PanelsTopLeft size={16} aria-hidden /><span>{feedText('project')}</span>
+          </button>}
           {selectedProject && <button className="icon-button project-chat-launcher" type="button" aria-haspopup="dialog" title={ui('projectConversation')}
-            aria-label={ui('projectConversation')} aria-expanded={view === 'chat' || chatDockOpen}
+            aria-label={ui('projectConversation')} aria-description={feed.unread ? feedText('new') + ' · ' + feed.unread : undefined} aria-expanded={view === 'chat' || chatDockOpen}
             disabled={!remoteBoard && (!snapshot || snapshot.project.id !== projectId)} onClick={() => {
               if (chatDockOpen) closeChat();
+              else if (feed.unread && !guards.current.chat) showFeed();
               else setView('chat');
-            }}><MessageCircle size={17} aria-hidden="true" /></button>}
+            }}><MessageCircle size={17} aria-hidden="true" />
+            {feed.unread > 0 && <span className="agent-unread" aria-hidden="true">{feed.unread > 99 ? '99+' : feed.unread}</span>}</button>}
           <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem}
             reminderAccount={connection && !accessLost ? { workspaceId: connection.workspaceId, memberId: connection.memberId } : null}
             onOpenInbox={() => setView('decisions')} onOpenTeamDiscussion={async (target) => {
@@ -1034,10 +1096,11 @@ export function App() {
         page={view === 'chat'} open={chatDockOpen} onClose={closeChat}
         side={chatWindow.side} onSideChange={chatWindow.onSideChange}
         projectName={remoteBoard?.projectName ?? currentProjectName ?? ''} scope={chatScope}
+        onAgents={accessLost ? undefined : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread}
         privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
-        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
+        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} followUp={followUp} onFollowUpUsed={() => setFollowUp(undefined)} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
           if (showWhiteboard(nodeId)) setChatDockOpen(false);
         }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')}
         onOpenAgents={() => { if (setView('agents')) setChatDockOpen(false); }}
@@ -1089,9 +1152,29 @@ export function App() {
               onDeviceManager={openTeamManager} />
           </Suspense>
         </div>
+        {feedVisible && <div className="project-chat-agents"><Suspense fallback={<p role="status">{text.loadingChat}</p>}>
+          <AgentFeedPanel language={language} feed={feed} target={teamTarget} local={!!localSnapshot}
+            onProject={showProject} onDiscuss={discussResults} onCard={openFeedCard}
+            onBoard={() => goFromResults(() => setView('board'))}
+            onQuestion={id => {
+              if (localSnapshot && setView('decisions')) {
+                setFeedQuestion({ projectId: localSnapshot.project.id, id }); setChatDockOpen(false);
+              }
+            }}
+            onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
+            onRun={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }} />
+        </Suspense></div>}
       </ProjectChatHost> : null}
       </div>
     </main>
+    {resultPage && selectedProject && <Suspense fallback={null}><ProjectResultView key={pageKey}
+      projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? ''}
+      snapshot={localSnapshot} remote={shared || undefined} items={feed.items} language={language}
+      onClose={() => setResultsFor(null)} onFeed={showFeed} onOpenCard={openFeedCard}
+      onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
+      onBrowser={localSnapshot ? () => goFromResults(() => setView('browser')) : undefined}
+      onChanges={() => goFromResults(() => setView('changelog'))}
+      onDesign={() => goFromResults(() => setView('design'))} /></Suspense>}
     {identity.target && <Suspense fallback={null}><AccountHub key={JSON.stringify([identity.target.page, identity.target.projectId])}
       target={identity.target} personal={identity.personal} replace={identity.replace} reload={identity.reload}
       projects={projects} activeId={projectId} connections={teamProjects.connections} teamProjects={teamProjects.projects}

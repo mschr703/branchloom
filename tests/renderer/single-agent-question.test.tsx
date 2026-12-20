@@ -63,3 +63,37 @@ it('lets a user answer one receivable question from the decision view', async ()
     expect(host.querySelector('.agent-question-compose')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('opens only the question linked by the feed and never redirects text to another agent', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  const questions = ['1', '2'].map(id => ({
+    id, projectId: 'project', sessionId: 'session' + id, agentName: 'Agent ' + id, cardId: 'card' + id,
+    cardTitle: 'Card ' + id, cardRevision: 1, currentRevision: 1, sessionState: 'running', question: 'Question ' + id,
+    askedAt: '2026-11-26T09:00:00.000Z', delivery: 'open', receivable: true, answerId: null,
+  }));
+  const answerAgentQuestions = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    agentQuestions: async () => questions, answerAgentQuestions,
+  } });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const consumed = vi.fn();
+  const render = (id: string) => act(async () => { root.render(<AgentQuestions projectId="project"
+    focusQuestion={id} onFocusConsumed={consumed} onOpenCard={vi.fn()} onOpenSession={vi.fn()} />); });
+  try {
+    await render('2');
+    const chosen = () => host.querySelector('.agent-question-recipients')?.textContent;
+    expect(chosen()).toContain('Question 2');
+    expect(chosen()).not.toContain('Question 1');
+    const field = host.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'For agent 2 only');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await render('1');
+    expect(chosen()).toContain('Question 2');
+    expect(field.value).toBe('For agent 2 only');
+    expect(answerAgentQuestions).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); }
+});

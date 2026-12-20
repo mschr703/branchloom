@@ -1,0 +1,79 @@
+import type { Session } from '../shared/types';
+import type { SessionRunEvidence } from '../shared/session-evidence';
+import type { StudioStore } from './store';
+import { sessionRunEvidence } from './session-evidence';
+import { redactSensitiveText } from './sensitive-content';
+import { suspiciousTeamPlanText } from './team-plan-snapshot';
+
+const limit = 8_000;
+const clean = (text: string) => text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+  .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '')
+  .replace(/^[ \t]*\[(?:JARVIS_STEP_DONE|BRANCHLOOM_REVIEW_PASS)\][ \t]*$/gm, '').trim();
+const clip = (text: string) => text.length > limit ? text.slice(0, limit - 1).replace(/[\ud800-\udbff]$/, '') + '…' : text;
+
+/** Screen decoded values before truncation, including strings inside a structured reply. */
+function safeText(value: unknown): string | undefined {
+  if (typeof value !== 'string' || /\x1b\]|\x9d/.test(value)) return;
+  const text = clean(value);
+  if (!text || /-----BEGIN [^\n]*PRIVATE KEY-----|<\/?(?:think|thinking|reasoning|analysis|tool_call)\b|<\|(?:channel|analysis)\|>/i.test(text)
+    || /^[ \t]*(?:\{|\[\s*(?:[{["\]]|-?\d|true\b|false\b|null\b)|`{3}json\b|(?:reasoning|analysis|thinking)\s*:)/im.test(text)
+    || /"(?:type|role|reasoning|analysis|tool_calls?|raw_log|stdout|stderr)"\s*:/i.test(text)) return;
+  const safe = redactSensitiveText(text).text;
+  return suspiciousTeamPlanText(safe) ? undefined : safe;
+}
+
+/** Keep the same answer fields displayed in the local feed. Never persist an arbitrary JSON envelope. */
+function projectReport(message: string | null | undefined): string | undefined {
+  if (!message || message.length > 64_000 || /\x1b\]|\x9d/.test(message)) return;
+  const text = clean(message);
+  const body = text.replace(/^`{3}(?:json)?\s*\n([\s\S]+)\n`{3}$/i, '$1').trim();
+  if (!body.startsWith('{')) {
+    const plain = safeText(text);
+    return plain && clip(plain);
+  }
+  let data: unknown;
+  try { data = JSON.parse(body); } catch { return; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)
+    || ['type', 'role', 'kind', 'event', 'jsonrpc'].some(key => Object.hasOwn(data, key))) return;
+  const fields = data as Record<string, unknown>;
+  const summary = safeText([fields.summary, fields.result, fields.answer, fields.report, fields.message]
+    .find(value => typeof value === 'string' && value.trim()));
+  const section = (value: unknown) => {
+    if (!Array.isArray(value)) return safeText(value);
+    const rows = value.map(safeText).filter(Boolean);
+    return rows.length ? rows : undefined;
+  };
+  const json = JSON.stringify({ summary, changes: section(fields.changes), tests: section(fields.tests),
+    blockers: section(fields.blockers ?? fields.blocker) });
+  if (json === '{}') return;
+  // Keep the summary instead of cutting through a JSON string or escape.
+  return json.length <= limit ? json : summary && clip(summary);
+}
+
+const completedLaunch = `FROM sessions s JOIN session_run_evidence e ON e.session_id = s.id
+  WHERE s.id = ? AND s.project_id = ? AND s.card_id = ? AND s.state = 'exited' AND s.exit_code = 0
+    AND s.codex_ephemeral = 1 AND s.ended_at IS NOT NULL AND e.agent_kind = 'codex' AND e.mode = 'one-shot'`;
+
+// The last-message file belongs to this process. Never infer a reply from PTY text,
+// which also contains prompts, commands, diagnostics and partial tool output.
+export function recordFinalReport(store: StudioStore, session: Session, message: string | null): void {
+  if (session.state !== 'exited' || session.exitCode !== 0 || !session.codexEphemeral) return;
+  const safe = projectReport(message);
+  if (!safe) return;
+  store.db.prepare(`INSERT OR IGNORE INTO session_local_reports(session_id, message)
+    SELECT s.id, ? ${completedLaunch} AND s.agent_id = ? AND s.started_at = ? AND s.ended_at = ?`)
+    .run(safe, session.id, session.projectId, session.cardId, session.agentId, session.startedAt, session.endedAt);
+}
+
+// Only the project-scoped local renderer gets the report. Reviews, exports and
+// team traffic continue using the regular, metadata-only evidence projection.
+export function localRunEvidence(store: StudioStore, input: { projectId: string; sessionId: string }): SessionRunEvidence {
+  const evidence = sessionRunEvidence(store, input);
+  const saved = store.db.prepare(`SELECT message FROM session_local_reports WHERE session_id IN
+    (SELECT s.id ${completedLaunch})`).get(evidence.sessionId, evidence.projectId, evidence.cardId) as { message: string } | undefined;
+  const finalMessage = projectReport(saved?.message);
+  const activity = store.db.prepare(`SELECT kind, observed_at AS at, result, file_count AS fileCount
+    FROM codex_observed_events WHERE session_id = ? ORDER BY id DESC LIMIT 4`)
+    .all(evidence.sessionId) as NonNullable<SessionRunEvidence['recentEvents']>;
+  return { ...evidence, ...(finalMessage ? { finalMessage } : {}), ...(activity.length ? { recentEvents: activity } : {}) };
+}

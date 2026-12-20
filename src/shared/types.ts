@@ -779,6 +779,7 @@ export interface StudioAPI {
   integrationQueue(projectId: string): Promise<IntegrationItem[]>;
   integrationResultFolder(projectId: string): Promise<import('./integration-results').IntegrationResultFolder>;
   projectStaticPreviewStatus(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview | null>;
+  openResultDirectory(projectId: string): Promise<void>;
   projectStaticPreviewAvailability(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreviewAvailability>;
   startProjectStaticPreview(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview>;
   openProjectStaticPreview(projectId: string): Promise<void>;

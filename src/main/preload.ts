@@ -597,6 +597,7 @@ const studio: StudioAPI = {
   integrationQueue: (projectId) => invoke('integrationQueue', projectId),
   integrationResultFolder: (projectId) => invoke('integrationResultFolder', projectId),
   projectStaticPreviewStatus: (projectId) => invoke('projectStaticPreviewStatus', projectId),
+  openResultDirectory: projectId => invoke('openResultDirectory', projectId),
   projectStaticPreviewAvailability: (projectId) => invoke('projectStaticPreviewAvailability', projectId),
   startProjectStaticPreview: (projectId) => invoke('startProjectStaticPreview', projectId),
   openProjectStaticPreview: (projectId) => invoke('openProjectStaticPreview', projectId),

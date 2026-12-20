@@ -28,6 +28,10 @@ export function installSessionEvidence(db: Database.Database): void {
     git_scope TEXT NOT NULL, git_head TEXT, git_dirty INTEGER, git_checked_at TEXT NOT NULL,
     version TEXT, version_check TEXT NOT NULL, version_checked_at TEXT, recorded_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS session_local_reports (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    message TEXT NOT NULL CHECK(length(message) BETWEEN 1 AND 8000)
+  );
   CREATE TABLE IF NOT EXISTS session_run_memory (
     session_id TEXT NOT NULL REFERENCES session_run_evidence(session_id) ON DELETE CASCADE,
     position INTEGER NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL,

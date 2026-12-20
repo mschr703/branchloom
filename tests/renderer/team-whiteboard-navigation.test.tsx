@@ -88,10 +88,23 @@ it('routes a member board card link to the same team whiteboard node', async () 
     await navigate('Projektgespräch');
     expect(mount.querySelector('.project-chat-host.dock:not([hidden])')?.textContent).toContain('Teamchat');
     expect(mount.querySelector('.shared-design-rules')).not.toBeNull();
+    const scopes = () => [...mount.querySelectorAll<HTMLButtonElement>('.project-chat-scope button')];
+    expect(scopes().map((button) => button.textContent)).toEqual(['Agenten']);
+    await act(async () => {
+      scopes()[0]!.click();
+      await import('../../src/renderer/components/AgentFeedPanel');
+    });
+    expect(mount.querySelector('.agent-feed')).not.toBeNull();
+    expect(scopes().map((button) => button.textContent)).toEqual(['Team', 'Agenten']);
+    expect(scopes()[1]?.getAttribute('aria-current')).toBe('page');
+    expect(snapshot).not.toHaveBeenCalled();
+    await act(async () => scopes()[0]!.click());
+    expect(mount.querySelector('.agent-feed')).toBeNull();
+    expect(mount.querySelector('.project-chat-scope strong')?.textContent).toBe('Teamchat');
     await act(async () => mount.querySelector<HTMLButtonElement>('.project-chat-close')!.click());
     expect(mount.querySelector('.project-chat-host.dock[hidden]')).not.toBeNull();
     expect(mount.querySelector('.empty-intro')).toBeNull();
-    expect(mount.querySelector('.project-chat-scope button')).toBeNull();
+    expect(scopes().map((button) => button.textContent)).toEqual(['Agenten']);
     await navigate('Board');
     await act(async () => { [...mount.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent === 'Open linked team plan')!.click(); });

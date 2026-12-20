@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../ui-language';
+import { feedCopy } from './agent-feed-copy';
 import { projectChatText } from './project-chat-language';
 import { languageLocale } from '../language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -30,6 +31,8 @@ interface Props {
   onQueueCommand?: (text: string) => boolean | void;
   onOpenAgents?: () => void;
   onBoardDiscussion?: () => void;
+  followUp?: string;
+  onFollowUpUsed?: () => void;
   active?: boolean;
   focusCard?: { cardId: string; token: number } | null;
 }
@@ -43,7 +46,7 @@ const chatError = (reason: unknown): string => {
     ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
 };
 
-export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, active = true }: Props) {
+export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, onFollowUpUsed, active = true }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const locale = languageLocale(language);
@@ -309,6 +312,18 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     if (hit.kind === 'conversation' && hit.sessionId) onOpenSession?.(hit.sessionId);
   }
 
+  // A feed link prepares a draft for deliberate sending. Keep any existing draft intact.
+  const offered = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!followUp) { offered.current = undefined; return; }
+    if (!active || busy || offered.current === followUp) return;
+    offered.current = followUp;
+    if (message) return;
+    setMessage(followUp);
+    onFollowUpUsed?.();
+    messageField.current?.focus();
+  }, [followUp, active, busy, message, onFollowUpUsed]);
+
   function suggestQuestion(question: string) {
     if (busy) return;
     setMessage(question);
@@ -436,6 +451,10 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
         </div>
         {error && <p className="inline-error" role="alert">{error}</p>}
         <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => void ask(event)}>
+          {followUp && <button className="project-chat-card-reference" type="button"
+            disabled={busy || followUp.length + message.length + 2 > 4_000} onClick={() => {
+              suggestQuestion(followUp + '\n\n' + message); onFollowUpUsed?.();
+            }}>{feedCopy(language)('quote')}</button>}
           {card && focusCard && <button className="project-chat-card-reference" type="button"
             disabled={busy || cardIntro.length + message.length > 4_000} onClick={() => {
               suggestQuestion(cardIntro + message); setUsedFocus(focusCard.token);

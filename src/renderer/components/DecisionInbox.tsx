@@ -18,6 +18,8 @@ import { notifyInboxChanged } from '../decision-navigation';
 import '../decision-inbox.css';
 
 interface Props {
+  focusQuestion?: string;
+  onFocusConsumed?: () => void;
   teamReviews?: ReactNode;
   snapshot: ProjectSnapshot;
   onOpenWorkflow: (id: string) => void;
@@ -76,7 +78,7 @@ export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan,
   </section>;
 }
 
-export function DecisionInbox({ snapshot, teamReviews, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest }: Props) {
+export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamReviews, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest }: Props) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
   const locale = languageLocale(language);
@@ -226,7 +228,7 @@ export function DecisionInbox({ snapshot, teamReviews, onOpenWorkflow, onOpenQue
     {scope === 'all' && onOpenGlobalItem && <CrossProjectInbox onOpen={onOpenGlobalItem}
       onOpenTeamPlanRequest={onOpenTeamPlanRequest ? target => { setScope('project'); onOpenTeamPlanRequest(target); } : undefined} />}
     <div hidden={scope === 'all' && Boolean(onOpenGlobalItem)}>
-    <AgentQuestions key={snapshot.project.id} projectId={snapshot.project.id} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
+    <AgentQuestions key={snapshot.project.id} projectId={snapshot.project.id} focusQuestion={focusQuestion} onFocusConsumed={onFocusConsumed} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
     {teamReviews}
     {teamRequestError ? <p className="inline-error" role="alert">{t.teamFailed}: {teamRequestError}</p> : null}
     {visibleTeamRequests.length ? <section className="decision-review-section" aria-label={t.teamPlans}>

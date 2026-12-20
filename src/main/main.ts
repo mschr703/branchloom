@@ -158,6 +158,8 @@ import { openPlanFile, savePlanFile } from './team-plan-file';
 import { applyWorkflowPlan, confirmWorkflowPlanProfile, deleteWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan, workflowPlans } from './workflow-plan';
 import { workflowRunEvidence } from './workflow-evidence';
 import { workflowRoundResults } from './workflow-round-results';
+import { openResultDirectory } from './open-result-directory';
+import { localRunEvidence } from './local-session-report';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
 import { inspectSelectedCardMemory, previewCardMemoryForCheckout } from './card-memory';
@@ -1431,7 +1433,7 @@ function installIpc(): void {
   bind('readProjectMemorySource', (input: Parameters<StudioAPI['readProjectMemorySource']>[0]) => readProjectMemorySource(db, input));
   bind('sessionForProject', (input: { projectId: string; sessionId: string }) => db.sessionForProject(input.projectId, input.sessionId));
   bind('sessionRawLog', (input: Parameters<StudioAPI['sessionRawLog']>[0]) => db.sessionRawLogForProject(input.projectId, input.cardId, input.sessionId));
-  bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => sessionRunEvidence(db, input));
+  bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => localRunEvidence(db, input));
   bind('linkSessionQa', (input: Parameters<StudioAPI['linkSessionQa']>[0]) => linkSessionQa(db, input));
   bind('unlinkSessionQa', (input: Parameters<StudioAPI['unlinkSessionQa']>[0]) => unlinkSessionQa(db, input));
   bind('previewAgentHandoff', (input: Parameters<StudioAPI['previewAgentHandoff']>[0]) => previewAgentHandoff(db, input));
@@ -1591,6 +1593,7 @@ function installIpc(): void {
     if (state && state.state !== 'live') closeProjectStaticPreviewWindow(projectId, state.id);
     return state;
   });
+  bind('openResultDirectory', (projectId: string) => openResultDirectory(db, projectId, path => shell.openPath(path)));
   bind('projectStaticPreviewAvailability', (projectId: string) => projectStaticPreviewManager!.availability(projectId));
   bind('startProjectStaticPreview', async (projectId: string) => {
     closeProjectStaticPreviewWindow(projectId);
