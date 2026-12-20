@@ -1,4 +1,5 @@
-import { resolveReleaseLocalization } from '../content/changelog-translations.mjs';
+import octicons from '@primer/octicons';
+import { releaseEntries } from './release-entries.mjs';
 import { factAnchor, faqAnchor } from '../content/docs-hub.mjs';
 import { PAGES } from '../content/pages.mjs';
 import { SITE_FACTS, SUPPORTED_AGENTS } from '../content/site-config.mjs';
@@ -113,7 +114,7 @@ const DEFAULT_UI = {
   notFoundDemo: 'Try interactive demo',
 };
 
-function mergeUi(ui = {}) {
+export function mergeUi(ui = {}) {
   return { ...DEFAULT_UI, ...ui };
 }
 
@@ -985,7 +986,11 @@ ${renderCtaBand({
 })}`;
 }
 
-export function renderDemoBody(demoContent, { links = { download: '/download/', docs: '/docs/' } } = {}) {
+export function renderDemoBody(demoContent, { langCode = 'en', links = { download: '/download/', docs: '/docs/' } } = {}) {
+  const heading = {
+    en: 'Try Branchloom', de: 'Branchloom ausprobieren', fr: 'Essayer Branchloom', 'zh-cn': '试用 Branchloom',
+    es: 'Prueba Branchloom', ja: 'Branchloom を試す', 'pt-br': 'Experimente o Branchloom', ru: 'Попробуйте Branchloom',
+  }[langCode] || demoContent.heading;
   const safeConfigJson = JSON.stringify({
     ui: demoContent.ui,
     initialData: demoContent.initialData,
@@ -1009,22 +1014,28 @@ export function renderDemoBody(demoContent, { links = { download: '/download/', 
     )
     .join('');
 
+  const icons = {
+    project: 'repo', board: 'columns', whiteboard: 'workflow', runs: 'play', review: 'git-pull-request',
+    reset: 'sync', expand: 'screen-full', collapse: 'screen-normal', guide: 'checklist', chevron: 'chevron-down',
+  };
+  const sprites = Object.entries(icons).map(([id, name]) =>
+    `<template id="sample-${id}">${octicons[name].toSVG()}</template>`).join('');
   return `<section class="page-hero page-hero--demo">
   <div class="container">
-    <h1>${escapeHtml(demoContent.heading)}</h1>
-    <p>${escapeHtml(demoContent.lead)}</p>
+    <h1>${escapeHtml(heading)}</h1>
+    <div class="demo-sim-badge" role="note">${escapeHtml(demoContent.simBanner)}</div>
   </div>
 </section>
 
 <section class="section section--demo">
   <div class="container">
-    <div class="demo-sim-banner" role="note">
-      <div class="demo-sim-badge">${escapeHtml(demoContent.simBanner)}</div>
-      <p class="demo-sim-disclaimer">${escapeHtml(demoContent.simDisclaimer)}</p>
-    </div>
-
-    <h2 class="sr-demo-heading">${escapeHtml(demoContent.ui.projectTitle)} — ${escapeHtml(demoContent.ui.projectMilestone)}</h2>
+    ${sprites}
+    <h2 class="sr-demo-heading">${escapeHtml(demoContent.ui.projectTitle)} · ${escapeHtml(demoContent.ui.projectMilestone)}</h2>
     <div data-demo-root class="js-only"></div>
+    <div class="demo-fine-print">
+      <p>${escapeHtml(demoContent.lead)}</p>
+      <p>${escapeHtml(demoContent.simDisclaimer)}</p>
+    </div>
     <script type="application/json" id="demo-config">${safeConfigJson}</script>
 
     <noscript>
@@ -1053,76 +1064,7 @@ export function renderChangelogBody({
 } = {}) {
   const ui = mergeUi(rawUi);
 
-  const entriesHtml = snapshot.releases
-    .map((rel, idx) => {
-      const latestPill =
-        idx === 0 ? `<span class="release-latest-pill">${escapeHtml(ui.changelogLatestBadge)}</span>` : '';
-      const resolved = resolveReleaseLocalization(rel, langCode);
-
-      let notesHtml = '';
-      if (resolved.kind === 'empty') {
-        notesHtml = `<p>${escapeHtml(ui.changelogCompareOnlyNote)}</p>`;
-      } else if (resolved.kind === 'native') {
-        const sHtml = resolved.summary ? `<p>${escapeHtml(resolved.summary)}</p>` : '';
-        const hHtml =
-          resolved.highlights.length > 0
-            ? `<ul class="clean-list">${resolved.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
-            : '';
-        notesHtml = `<p class="release-lang-note">${escapeHtml(resolved.badge)}</p>
-  <div lang="${escapeHtml(resolved.originalLang)}">${sHtml}${hHtml}</div>`;
-      } else if (resolved.kind === 'translated') {
-        const sHtml = resolved.summary ? `<p>${escapeHtml(resolved.summary)}</p>` : '';
-        const hHtml =
-          resolved.highlights.length > 0
-            ? `<ul class="clean-list">${resolved.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
-            : '';
-        const origSHtml = resolved.originalSummary ? `<p>${escapeHtml(resolved.originalSummary)}</p>` : '';
-        const origHHtml =
-          resolved.originalHighlights.length > 0
-            ? `<ul class="clean-list">${resolved.originalHighlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
-            : '';
-        notesHtml = `<p class="release-lang-note">${escapeHtml(resolved.badge)}</p>
-  ${sHtml}
-  ${hHtml}
-  <details class="release-original">
-    <summary>${escapeHtml(resolved.showOriginalLabel)}</summary>
-    <div class="release-original-body" lang="${escapeHtml(resolved.originalLang)}">
-      ${origSHtml}
-      ${origHHtml}
-    </div>
-  </details>`;
-      } else {
-        const origSHtml = resolved.originalSummary ? `<p>${escapeHtml(resolved.originalSummary)}</p>` : '';
-        const origHHtml =
-          resolved.originalHighlights.length > 0
-            ? `<ul class="clean-list">${resolved.originalHighlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
-            : '';
-        notesHtml = `<p class="release-lang-note">${escapeHtml(resolved.notice)}</p>
-  <div class="release-original-body" lang="${escapeHtml(resolved.originalLang)}">
-    ${origSHtml}
-    ${origHHtml}
-  </div>`;
-      }
-
-      return `<article class="release-entry" id="release-${escapeHtml(rel.tag)}">
-  <div class="release-entry-head">
-    <div class="release-entry-tag">
-      <h2>${escapeHtml(rel.tag)}</h2>
-      ${latestPill}
-    </div>
-    <span class="release-entry-date">${escapeHtml(ui.changelogReleasedLabel)}: ${escapeHtml(rel.publishedAt)}</span>
-  </div>
-  ${notesHtml}
-  <div class="release-entry-meta tabular">
-    ${rel.installerName ? `<span>${escapeHtml(ui.changelogInstallerLabel)}: <code>${escapeHtml(rel.installerName)}</code>${rel.installerSizeLabel ? ` (${escapeHtml(rel.installerSizeLabel)})` : ''}</span>` : ''}
-    ${rel.installerSha256 ? `<span>${escapeHtml(ui.changelogShaLabel)}: <code>${escapeHtml(rel.installerSha256)}</code></span>` : ''}
-  </div>
-  <div class="demo-links">
-    <a class="text-link" href="${escapeHtml(rel.releaseUrl)}" target="_blank" rel="noopener noreferrer" data-track="github_release_click">${escapeHtml(ui.changelogViewGithub)}</a>
-  </div>
-</article>`;
-    })
-    .join('');
+  const entriesHtml = releaseEntries(snapshot, langCode, ui);
 
   return `<section class="page-hero">
   <div class="container">
@@ -1138,7 +1080,7 @@ export function renderChangelogBody({
       <p>${escapeHtml(changelogPage.notesLanguageDisclaimer)}</p>
     </div>
     <div class="changelog-list">
-      ${entriesHtml}
+      <!-- releases:start -->${entriesHtml}<!-- releases:end -->
     </div>
   </div>
 </section>

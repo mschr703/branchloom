@@ -1,3 +1,5 @@
+import { mountBoard } from './browser-board.jsx';
+
 (() => {
   const root = document.querySelector('[data-demo-root]');
   const configEl = document.getElementById('demo-config');
@@ -27,9 +29,7 @@
   const INITIAL = config.initialData;
   const displayOwner = (val) => (val === 'Unassigned' ? RT.unassigned : val);
   const displayAgent = (val) => (val === 'No AI (manual)' ? RT.noAiManual : val);
-  const displayPriority = (val) => (RT.priorities && RT.priorities[val]) || val;
   const formatGridPos = (col, row) => RT.gridPos.replace('{col}', String(col)).replace('{row}', String(row));
-  const STAGES = ['todo', 'planning', 'executing', 'review', 'done'];
   const prefersReducedMotion =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -56,13 +56,29 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
+  const locale = document.documentElement.lang.split('-')[0];
+  const [hint, ...examples] = {
+    en: ['Drag a card or open it to edit', 'Check the saved map size', 'Show trail length in kilometres', 'Import the sample route'],
+    de: ['Zieh eine Karte in eine andere Spalte oder öffne sie zum Bearbeiten', 'Größe der gespeicherten Karte prüfen', 'Weglänge in Kilometern anzeigen', 'Beispielroute importieren'],
+    fr: ['Déplacez une carte ou ouvrez-la pour la modifier', 'Vérifier la taille de la carte', 'Afficher la distance en kilomètres', 'Importer le parcours exemple'],
+    es: ['Arrastra una tarjeta o ábrela para editarla', 'Revisar el tamaño del mapa', 'Mostrar la distancia en kilómetros', 'Importar la ruta de ejemplo'],
+    ja: ['カードをドラッグするか、開いて編集します', '保存した地図の容量を確認', 'ルートの長さをキロメートルで表示', 'サンプルルートを読み込む'],
+    zh: ['拖动卡片，或打开卡片进行编辑', '检查已保存的地图大小', '以公里显示路线长度', '导入示例路线'],
+    pt: ['Arraste um cartão ou abra-o para editar', 'Verificar o tamanho do mapa salvo', 'Mostrar a distância em quilômetros', 'Importar a rota de exemplo'],
+    ru: ['Перетащите карточку или откройте её для правки', 'Проверить размер карты', 'Показать длину маршрута в километрах', 'Импортировать пример маршрута'],
+  }[locale];
+
   function createInitialState() {
     return {
       activeTab: 'board',
       boardView: 'kanban',
-      tasks: deepClone(INITIAL.tasks),
+      tasks: [...deepClone(INITIAL.tasks), ...examples.map((title, i) => ({
+        title, id: 'atlas-' + (98 + i), stage: ['executing', 'review', 'done'][i],
+        owner: ['Mira', 'Alex', 'Mira'][i], priority: ['Low', 'Medium', 'Low'][i],
+        agent: 'No AI (manual)', nextStep: ['map-size.ts', 'trail-notes.ts', 'atlas.gpx'][i],
+        worktree: '', feedback: '',
+      }))],
       nextTaskNum: 104,
-      editingTaskId: null,
       notes: deepClone(INITIAL.notes),
       edges: deepClone(INITIAL.edges),
       nextNoteNum: 4,
@@ -126,27 +142,6 @@
     render();
   }
 
-  function moveTask(taskId, delta) {
-    const task = state.tasks.find((t) => t.id === taskId);
-    if (!task) return;
-    const idx = STAGES.indexOf(task.stage);
-    const nextIdx = idx + delta;
-    if (nextIdx < 0 || nextIdx >= STAGES.length) return;
-    task.stage = STAGES[nextIdx];
-    state.checklist.taskCreatedOrMoved = true;
-    setStatus(`${task.title} -> ${UI.board.stages[task.stage]}`);
-    render();
-  }
-
-  function setTaskStage(taskId, newStage) {
-    const task = state.tasks.find((t) => t.id === taskId);
-    if (!task || !STAGES.includes(newStage)) return;
-    task.stage = newStage;
-    state.checklist.taskCreatedOrMoved = true;
-    setStatus(`${task.title} -> ${UI.board.stages[task.stage]}`);
-    render();
-  }
-
   function promoteSelectedNote() {
     const note = state.notes.find((n) => n.id === state.selectedNoteId);
     if (!note) return;
@@ -176,13 +171,16 @@
     clearAllTimers();
     const alexTask = state.tasks.find((t) => t.id === state.runState.alexTaskId) || state.tasks[0];
     const miraTask = state.tasks.find((t) => t.id === state.runState.miraTaskId) || state.tasks[1];
-    if (!alexTask || !miraTask) return;
+    if (!alexTask || !miraTask || alexTask === miraTask) return;
+    if (alexTask.agent === 'No AI (manual)') alexTask.agent = 'Codex CLI';
+    if (miraTask.agent === 'No AI (manual)') miraTask.agent = 'Claude Code';
 
     alexTask.stage = 'executing';
     miraTask.stage = 'executing';
     alexTask.worktree = alexTask.worktree || 'wt/atlas-tile-cache';
     miraTask.worktree = miraTask.worktree || 'wt/atlas-offline-ui';
 
+    state.completedCycle = false;
     state.runState = {
       ...state.runState,
       phase: 'running',
@@ -205,17 +203,24 @@
       if (state.runState.phase !== 'running') return;
       state.runState.alexProgress = 75;
       state.runState.miraProgress = 55;
-      render();
-    }, 320);
+      if (state.activeTab === 'runs') {
+        root.querySelector('[data-run-slot="a"] progress').value = 75;
+        root.querySelector('[data-run-slot="b"] progress').value = 55;
+      }
+    }, 550);
 
     scheduleTimer(() => {
       if (state.runState.phase !== 'running') return;
       state.runState.phase = 'paused';
       state.runState.alexProgress = 90;
       state.runState.miraProgress = 60;
-      state.statusMessage = UI.runs.conflictTitle;
-      render();
-    }, 680);
+      if (state.activeTab === 'runs') {
+        state.statusMessage = UI.runs.conflictTitle;
+        render();
+      } else {
+        setStatus(UI.runs.conflictTitle);
+      }
+    }, 1150);
   }
 
   function resolveConflict(choiceLabel) {
@@ -258,280 +263,95 @@
     render();
   }
 
-  function renderBoardPanel() {
-    const panel = el('section', {
-      className: 'demo-panel',
-      id: 'demo-panel-board',
-      role: 'tabpanel',
-      'aria-labelledby': 'demo-tab-board',
-      hidden: state.activeTab !== 'board',
+  let unmount;
+  let expanded = false;
+  const tabKeys = ['board', 'whiteboard', 'runs', 'review'];
+  const labels = {
+    en: ['Board', 'Whiteboard', 'Runs', 'Review', 'Expand workspace', 'Exit expanded view'],
+    de: ['Board', 'Whiteboard', 'Läufe', 'Review', 'Arbeitsfläche vergrößern', 'Ansicht verkleinern'],
+    fr: ['Tableau', 'Tableau blanc', 'Exécutions', 'Revue', 'Agrandir', 'Réduire'],
+    zh: ['看板', '白板', '运行', '审查', '展开工作区', '缩小工作区'],
+    es: ['Tablero', 'Pizarra', 'Ejecuciones', 'Revisión', 'Ampliar', 'Reducir'],
+    ja: ['ボード', 'ホワイトボード', '実行', 'レビュー', '拡大する', '縮小する'],
+    pt: ['Quadro', 'Lousa', 'Execuções', 'Revisão', 'Ampliar', 'Reduzir'],
+    ru: ['Доска', 'Холст', 'Запуски', 'Проверка', 'Развернуть', 'Свернуть'],
+  }[locale];
+
+  function icon(key) {
+    return document.getElementById('sample-' + key).content.cloneNode(true);
+  }
+
+  function updateGuide() {
+    const guide = root.querySelector('.demo-guide');
+    const steps = Object.keys(UI.checklist);
+    const next = steps.find(key => !state.checklist[key]);
+    guide.querySelectorAll('li').forEach(li => {
+      const done = state.checklist[li.dataset.checkKey];
+      li.classList.toggle('is-done', done);
+      li.firstElementChild.textContent = done ? '✓' : '○';
     });
+    guide.querySelector('strong').textContent = steps.filter(key => state.checklist[key]).length + ' / ' + steps.length;
+    guide.querySelector('summary span').textContent = next === 'taskCreatedOrMoved' ? hint : next ? UI.checklist[next] : UI.checklistTitle + ' ✓';
+  }
 
-    // Toolbar: Kanban / Table switcher
-    const switcher = el('div', { className: 'demo-segmented', role: 'group', 'aria-label': RT.boardModeAria }, [
-      el('button', {
-        type: 'button',
-        'data-demo-view': 'kanban',
-        'aria-pressed': state.boardView === 'kanban' ? 'true' : 'false',
-        textContent: UI.board.kanbanBtn,
-        onClick: () => {
-          state.boardView = 'kanban';
-          state.checklist.viewSwitched = true;
-          render();
-        },
-      }),
-      el('button', {
-        type: 'button',
-        'data-demo-view': 'table',
-        'aria-pressed': state.boardView === 'table' ? 'true' : 'false',
-        textContent: UI.board.tableBtn,
-        onClick: () => {
-          state.boardView = 'table';
-          state.checklist.viewSwitched = true;
-          render();
-        },
-      }),
-    ]);
+  function changeTab(key) {
+    state.activeTab = key;
+    state.statusMessage = '';
+    render();
+    root.querySelector('#demo-tab-' + key).focus({ preventScroll: true });
+  }
 
-    panel.appendChild(el('div', { className: 'demo-toolbar' }, [switcher]));
-
-    // Add task form
-    const titleInput = el('input', {
-      id: 'demo-new-title',
-      type: 'text',
-      required: true,
-      maxlength: '90',
-      placeholder: UI.board.titlePlaceholder,
-    });
-    const ownerSelect = el('select', { id: 'demo-new-owner' }, [
-      el('option', { value: 'Alex', textContent: 'Alex' }),
-      el('option', { value: 'Mira', textContent: 'Mira' }),
-      el('option', { value: 'Unassigned', textContent: RT.unassigned }),
-    ]);
-    const agentSelect = el('select', { id: 'demo-new-agent' }, [
-      el('option', { value: 'Codex CLI', textContent: 'Codex CLI' }),
-      el('option', { value: 'Claude Code', textContent: 'Claude Code' }),
-      el('option', { value: 'No AI (manual)', textContent: RT.noAiManual }),
-    ]);
-    const prioritySelect = el('select', { id: 'demo-new-priority' }, [
-      el('option', { value: 'High', textContent: displayPriority('High') }),
-      el('option', { value: 'Medium', textContent: displayPriority('Medium') }),
-      el('option', { value: 'Low', textContent: displayPriority('Low') }),
-    ]);
-
-    const addForm = el(
-      'form',
-      {
-        className: 'demo-form',
-        'data-demo-add-task-form': 'true',
-        onSubmit: (e) => {
-          e.preventDefault();
-          const title = titleInput.value.trim();
-          if (!title) return;
-          const id = `atlas-${state.nextTaskNum++}`;
-          state.tasks.unshift({
-            id,
-            title,
-            stage: 'todo',
-            owner: ownerSelect.value,
-            agent: agentSelect.value,
-            priority: prioritySelect.value,
-            nextStep: RT.newTaskNextStep,
-            worktree: '',
-            feedback: '',
-          });
-          state.checklist.taskCreatedOrMoved = true;
-          state.statusMessage = `${UI.board.addBtn}: ${title} (${id})`;
-          render();
-        },
-      },
-      [
-        el('div', { className: 'demo-field demo-field--wide' }, [
-          el('label', { for: 'demo-new-title', textContent: UI.board.titleLabel }),
-          titleInput,
-        ]),
-        el('div', { className: 'demo-field' }, [
-          el('label', { for: 'demo-new-owner', textContent: UI.board.ownerLabel }),
-          ownerSelect,
-        ]),
-        el('div', { className: 'demo-field' }, [
-          el('label', { for: 'demo-new-agent', textContent: UI.board.agentLabel }),
-          agentSelect,
-        ]),
-        el('div', { className: 'demo-field' }, [
-          el('label', { for: 'demo-new-priority', textContent: UI.board.priorityLabel }),
-          prioritySelect,
-        ]),
-        el('div', { className: 'demo-field' }, [
-          el('button', { type: 'submit', className: 'btn btn--primary', textContent: UI.board.addBtn }),
-        ]),
-      ],
-    );
-    panel.appendChild(addForm);
-
-    if (state.boardView === 'kanban') {
-      const kanban = el('div', { className: 'demo-kanban', 'data-demo-kanban': 'true' });
-      for (const stageKey of STAGES) {
-        const items = state.tasks.filter((t) => t.stage === stageKey);
-        const col = el('div', { className: 'demo-col', 'data-stage': stageKey }, [
-          el('div', { className: 'demo-col-head' }, [
-            el('span', { textContent: UI.board.stages[stageKey] }),
-            el('span', { className: 'demo-col-count', textContent: String(items.length) }),
-          ]),
-        ]);
-
-        for (const task of items) {
-          const stageIdx = STAGES.indexOf(task.stage);
-          const card = el('article', { className: 'demo-card', 'data-task-id': task.id }, [
-            el('span', { className: 'demo-card-id', textContent: `#${task.id}` }),
-            el('div', { className: 'demo-card-title', textContent: task.title }),
-            el('div', {
-              className: 'demo-card-meta',
-              textContent: `${displayOwner(task.owner)} · ${displayAgent(task.agent)} · ${displayPriority(task.priority)}`,
-            }),
-            task.nextStep
-              ? el('div', { className: 'demo-card-meta', textContent: task.nextStep })
-              : null,
-            task.feedback
-              ? el('div', {
-                  className: 'demo-card-feedback',
-                  textContent: `${UI.board.feedbackPrefix} ${task.feedback}`,
-                })
-              : null,
-            el('div', { className: 'demo-card-actions' }, [
-              el('button', {
-                type: 'button',
-                className: 'demo-mini-btn',
-                disabled: stageIdx === 0,
-                'aria-label': `${UI.board.moveLeft}: ${task.title}`,
-                textContent: '←',
-                onClick: () => moveTask(task.id, -1),
-              }),
-              el('button', {
-                type: 'button',
-                className: 'demo-mini-btn',
-                disabled: stageIdx === STAGES.length - 1,
-                'aria-label': `${UI.board.moveRight}: ${task.title}`,
-                textContent: '→',
-                onClick: () => moveTask(task.id, 1),
-              }),
-              el('button', {
-                type: 'button',
-                className: 'demo-mini-btn',
-                textContent: UI.board.editBtn,
-                onClick: () => {
-                  state.editingTaskId = state.editingTaskId === task.id ? null : task.id;
-                  render();
-                },
-              }),
-            ]),
-          ]);
-
-          if (state.editingTaskId === task.id) {
-            const editTitle = el('input', { type: 'text', value: task.title, 'aria-label': UI.board.titleLabel });
-            const editStep = el('input', { type: 'text', value: task.nextStep || '', 'aria-label': UI.board.nextStepLabel });
-            const editAgent = el('select', { 'aria-label': UI.board.agentLabel }, [
-              'Codex CLI', 'Claude Code', 'No AI (manual)',
-            ].map((opt) => el('option', { value: opt, selected: task.agent === opt, textContent: displayAgent(opt) })));
-            card.appendChild(
-              el('div', { className: 'demo-edit-box' }, [
-                editTitle,
-                editStep,
-                editAgent,
-                el('div', { className: 'demo-card-actions' }, [
-                  el('button', {
-                    type: 'button',
-                    className: 'demo-mini-btn',
-                    textContent: UI.board.saveBtn,
-                    onClick: () => {
-                      const trimmed = editTitle.value.trim();
-                      if (trimmed) task.title = trimmed;
-                      task.nextStep = editStep.value.trim();
-                      task.agent = editAgent.value;
-                      state.editingTaskId = null;
-                      state.checklist.taskCreatedOrMoved = true;
-                      state.statusMessage = `${UI.board.saveBtn}: ${task.title}`;
-                      render();
-                    },
-                  }),
-                  el('button', {
-                    type: 'button',
-                    className: 'demo-mini-btn',
-                    textContent: UI.board.cancelBtn,
-                    onClick: () => {
-                      state.editingTaskId = null;
-                      render();
-                    },
-                  }),
-                ]),
-              ]),
-            );
-          }
-
-          col.appendChild(card);
-        }
-        kanban.appendChild(col);
+  function expand() {
+    expanded = !expanded;
+    root.classList.toggle('is-expanded', expanded);
+    document.body.classList.toggle('demo-expanded', expanded);
+    for (let node = root; node !== document.body; node = node.parentElement) {
+      for (const other of node.parentElement.children) {
+        if (other !== node && other.matches('header, footer, section, div, p, a')) other.inert = expanded;
       }
-      panel.appendChild(kanban);
-    } else {
-      const tbody = el('tbody');
-      for (const task of state.tasks) {
-        const stageSelect = el(
-          'select',
-          {
-            'aria-label': `${UI.board.stageLabel}: ${task.title}`,
-            onChange: (e) => setTaskStage(task.id, e.target.value),
-          },
-          STAGES.map((st) =>
-            el('option', {
-              value: st,
-              selected: task.stage === st,
-              textContent: UI.board.stages[st],
-            }),
-          ),
-        );
-        tbody.appendChild(
-          el('tr', { 'data-table-task-id': task.id }, [
-            el('th', { scope: 'row' }, [
-              el('div', { textContent: task.title }),
-              el('span', { className: 'demo-card-id', textContent: `#${task.id}` }),
-            ]),
-            el('td', {}, [stageSelect]),
-            el('td', { textContent: displayOwner(task.owner) }),
-            el('td', { textContent: displayAgent(task.agent) }),
-            el('td', { textContent: displayPriority(task.priority) }),
-            el('td', {}, [
-              el('button', {
-                type: 'button',
-                className: 'demo-mini-btn',
-                disabled: STAGES.indexOf(task.stage) === STAGES.length - 1,
-                textContent: UI.board.moveRight,
-                onClick: () => moveTask(task.id, 1),
-              }),
-            ]),
-          ]),
-        );
-      }
-
-      const tableWrap = el('div', { className: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': UI.board.tableBtn, 'data-demo-table': 'true' }, [
-        el('table', { className: 'data-table' }, [
-          el('thead', {}, [
-            el('tr', {}, [
-              el('th', { scope: 'col', textContent: UI.board.tableHeaders.task }),
-              el('th', { scope: 'col', textContent: UI.board.tableHeaders.stage }),
-              el('th', { scope: 'col', textContent: UI.board.tableHeaders.owner }),
-              el('th', { scope: 'col', textContent: UI.board.tableHeaders.agent }),
-              el('th', { scope: 'col', textContent: UI.board.tableHeaders.priority }),
-              el('th', { scope: 'col', textContent: UI.board.tableHeaders.actions }),
-            ]),
-          ]),
-          tbody,
-        ]),
-      ]);
-      panel.appendChild(tableWrap);
     }
+    const button = root.querySelector('[data-expand]');
+    button.setAttribute('aria-label', button.title = labels[expanded ? 5 : 4]);
+    button.replaceChildren(icon(expanded ? 'collapse' : 'expand'));
+    button.focus({ preventScroll: true });
+  }
+  document.addEventListener('keydown', e => {
+    if (expanded && e.key === 'Escape' && !e.defaultPrevented &&
+        !document.querySelector('dialog[open],.card-quick-popover,.card-move-popover')) expand();
+  });
 
-    return panel;
+  function placeNote(note, col, row) {
+    const other = state.notes.find(n => n !== note && n.col === col && n.row === row);
+    if (other) Object.assign(other, { col: note.col, row: note.row });
+    Object.assign(note, { col, row });
+    state.selectedNoteId = note.id;
+    state.statusMessage = note.title + ' · ' + formatGridPos(col + 1, row + 1);
+    render();
+    root.querySelector('[data-note-id="' + note.id + '"]').focus({ preventScroll: true });
+  }
+
+  function connectNotes() {
+    const grid = root.querySelector('[data-demo-wb-grid]');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    grid.prepend(svg);
+    const observer = new ResizeObserver(() => {
+      svg.replaceChildren();
+      for (const edge of state.edges) {
+        const [from, to] = [edge.from, edge.to].map(id => grid.querySelector('[data-note-id="' + id + '"]'));
+        if (!from || !to) continue;
+        const path = document.createElementNS(svg.namespaceURI, 'path');
+        const x = from.offsetLeft + from.offsetWidth / 2;
+        const y = from.offsetTop + from.offsetHeight / 2;
+        const u = to.offsetLeft + to.offsetWidth / 2;
+        const v = to.offsetTop + to.offsetHeight / 2;
+        const mid = (x + u) / 2;
+        path.setAttribute('d', 'M' + x + ',' + y + ' C' + mid + ',' + y + ' ' + mid + ',' + v + ' ' + u + ',' + v);
+        svg.append(path);
+      }
+    });
+    observer.observe(grid);
+    unmount = () => observer.disconnect();
   }
 
   function renderWhiteboardPanel() {
@@ -570,13 +390,14 @@
             const t = noteTitle.value.trim();
             if (!t) return;
             const id = `note-${state.nextNoteNum++}`;
-            const idx = state.notes.length;
+            let idx = 0;
+            while (state.notes.some(n => n.col === idx % 3 && n.row === Math.floor(idx / 3))) idx++;
             state.notes.push({
               id,
               title: t,
               detail: noteDetail.value.trim(),
               col: idx % 3,
-              row: Math.floor(idx / 3) % 2,
+              row: Math.floor(idx / 3),
               promotedTaskId: '',
             });
             state.selectedNoteId = id;
@@ -612,14 +433,12 @@
           tabindex: '0',
           'data-note-id': note.id,
           onClick: () => {
-            state.selectedNoteId = note.id;
-            render();
+            placeNote(note, note.col, note.row);
           },
           onKeydown: (e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              state.selectedNoteId = note.id;
-              render();
+              placeNote(note, note.col, note.row);
             }
           },
         },
@@ -635,6 +454,32 @@
           el('span', { className: 'demo-card-id', textContent: formatGridPos(note.col + 1, note.row + 1) }),
         ],
       );
+      card.style.gridArea = (note.row + 1) + ' / ' + (note.col + 1);
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-pressed', String(selected));
+      card.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        card.setPointerCapture(event.pointerId);
+        const delta = e => [e.clientX - event.clientX, e.clientY - event.clientY];
+        card.onpointermove = e => {
+          const [x,y] = delta(e);
+          card.style.translate = x + 'px ' + y + 'px';
+          card.classList.add('is-moving');
+        };
+        card.onpointerup = card.onpointercancel = e => {
+          card.onpointermove = card.onpointerup = card.onpointercancel = null;
+          card.style.translate = '';
+          card.classList.remove('is-moving');
+          if (e.type === 'pointercancel') return;
+          const [x,y] = delta(e);
+          if (Math.hypot(x,y) > 5) {
+            const css = getComputedStyle(grid);
+            const col = note.col + Math.round(x / (card.offsetWidth + parseFloat(css.columnGap)));
+            const row = note.row + Math.round(y / (card.offsetHeight + parseFloat(css.rowGap)));
+            placeNote(note, Math.max(0, Math.min(2, col)), Math.max(0, Math.min(state.notes.length, row)));
+          }
+        };
+      });
       grid.appendChild(card);
     }
 
@@ -661,10 +506,8 @@
     const selectedNote = state.notes.find((n) => n.id === state.selectedNoteId);
     const nudgeNote = (dc, dr) => {
       if (!selectedNote) return;
-      selectedNote.col = Math.max(0, Math.min(2, selectedNote.col + dc));
-      selectedNote.row = Math.max(0, Math.min(1, selectedNote.row + dr));
-      state.statusMessage = `${selectedNote.title} -> ${formatGridPos(selectedNote.col + 1, selectedNote.row + 1)}`;
-      render();
+      placeNote(selectedNote, Math.max(0, Math.min(2, selectedNote.col + dc)),
+        Math.max(0, Math.min(state.notes.length, selectedNote.row + dr)));
     };
 
     const fromSel = el(
@@ -743,7 +586,7 @@
           type: 'button',
           className: 'btn btn--primary',
           'data-demo-start-runs': 'true',
-          disabled: phase === 'running',
+          disabled: phase === 'running' || phase === 'paused',
           textContent:
             phase === 'running'
               ? UI.runs.runningBtn
@@ -756,11 +599,12 @@
     );
 
     const makeRunCard = (slotKey, task, progress, branchName, touchedFiles, statusText) => {
+      const selectedAgent = task.agent === 'No AI (manual)' ? (slotKey === 'a' ? 'Codex CLI' : 'Claude Code') : task.agent;
       const taskSelect = el(
         'select',
         {
           id: `demo-run-task-${slotKey}`,
-          disabled: phase === 'running',
+          disabled: phase === 'running' || phase === 'paused',
           'aria-label': `${UI.board.tableHeaders.task} (${slotKey})`,
           onChange: (e) => {
             if (slotKey === 'a') state.runState.alexTaskId = e.target.value;
@@ -768,8 +612,8 @@
             render();
           },
         },
-        state.tasks.map((t) =>
-          el('option', { value: t.id, selected: t.id === task.id, textContent: `#${t.id} — ${t.title}` }),
+        state.tasks.filter(t => t.id !== (slotKey === 'a' ? state.runState.miraTaskId : state.runState.alexTaskId)).map((t) =>
+          el('option', { value: t.id, selected: t.id === task.id, textContent: `#${t.id.replace('atlas-', 'BL-')} · ${t.title}` }),
         ),
       );
 
@@ -777,7 +621,7 @@
         'select',
         {
           id: `demo-run-cli-${slotKey}`,
-          disabled: phase === 'running',
+          disabled: phase === 'running' || phase === 'paused',
           'aria-label': `${UI.board.agentLabel} (${slotKey})`,
           onChange: (e) => {
             task.agent = e.target.value;
@@ -785,12 +629,12 @@
           },
         },
         ['Codex CLI', 'Claude Code', 'Gemini CLI', 'Antigravity CLI'].map((cli) =>
-          el('option', { value: cli, selected: task.agent === cli, textContent: cli }),
+          el('option', { value: cli, selected: selectedAgent === cli, textContent: cli }),
         ),
       );
 
       return el('article', { className: 'demo-run-card', 'data-run-slot': slotKey }, [
-        el('strong', { textContent: `${displayOwner(task.owner)} · ${displayAgent(task.agent)}` }),
+        el('strong', { textContent: `${displayOwner(task.owner)} · ${selectedAgent}` }),
         el('div', { className: 'demo-field' }, [
           el('label', { for: `demo-run-task-${slotKey}`, textContent: UI.board.tableHeaders.task }),
           taskSelect,
@@ -807,7 +651,7 @@
           max: '100',
           'aria-label': RT.progressAria
             .replace('{owner}', displayOwner(task.owner))
-            .replace('{agent}', displayAgent(task.agent)),
+            .replace('{agent}', selectedAgent),
         }),
         el('div', { className: 'demo-card-meta', textContent: `${RT.touchedFilesPrefix} ${touchedFiles}` }),
       ]);
@@ -916,6 +760,8 @@
     panel.appendChild(el('p', { textContent: UI.review.intro }));
 
     const reviewTasks = state.tasks.filter((t) => t.stage === 'review');
+    const pair = [state.runState.alexTaskId, state.runState.miraTaskId];
+    reviewTasks.sort((a, b) => Number(pair.includes(b.id)) - Number(pair.includes(a.id)));
     if (reviewTasks.length === 0) {
       panel.appendChild(el('p', { className: 'demo-card-meta', textContent: UI.review.noCardsInReview }));
     } else {
@@ -936,7 +782,7 @@
           el('option', {
             value: t.id,
             selected: t.id === current.id,
-            textContent: `#${t.id} — ${t.title} (${displayOwner(t.owner)} · ${displayAgent(t.agent)})`,
+            textContent: `#${t.id.replace('atlas-', 'BL-')} · ${t.title} (${displayOwner(t.owner)} · ${displayAgent(t.agent)})`,
           }),
         ),
       );
@@ -1022,29 +868,14 @@
   }
 
   function render() {
-    root.textContent = '';
-
+    unmount?.();
+    unmount = null;
+    root.replaceChildren();
     const shell = el('div', { className: 'demo-shell' });
-
-    // Top bar with project info + always-visible Reset button
-    shell.appendChild(
-      el('div', { className: 'demo-topbar' }, [
-        el('div', { className: 'demo-project-meta' }, [
-          el('span', { className: 'demo-project-name', textContent: UI.projectTitle }),
-          el('span', { className: 'demo-project-sub', textContent: UI.projectMilestone }),
-        ]),
-        el('button', {
-          type: 'button',
-          className: 'btn btn--secondary btn--compact',
-          'data-demo-reset': 'true',
-          textContent: UI.resetBtn,
-          onClick: resetSimulation,
-        }),
-      ]),
-    );
-
-    // Accessible tablist with arrow-key support
-    const tabKeys = ['board', 'whiteboard', 'runs', 'review'];
+    const bar = el('div', { className: 'demo-topbar' });
+    bar.append(el('div', { className: 'demo-project-meta' }, [
+      icon('project'), el('strong', { textContent: UI.projectTitle }),
+    ]));
     const tablist = el('div', { className: 'demo-tablist', role: 'tablist', 'aria-label': UI.projectTitle });
     tabKeys.forEach((key, idx) => {
       tablist.appendChild(
@@ -1057,40 +888,44 @@
           'aria-selected': state.activeTab === key ? 'true' : 'false',
           'aria-controls': `demo-panel-${key}`,
           tabindex: state.activeTab === key ? '0' : '-1',
-          textContent: UI.tabs[key],
-          onClick: () => {
-            state.activeTab = key;
-            render();
-          },
+          title: UI.tabs[key],
+          onClick: () => changeTab(key),
           onKeydown: (e) => {
             if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
               e.preventDefault();
               const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : -1) + tabKeys.length) % tabKeys.length;
-              state.activeTab = tabKeys[nextIdx];
-              render();
-              const nextBtn = root.querySelector(`#demo-tab-${tabKeys[nextIdx]}`);
-              if (nextBtn) nextBtn.focus();
+              changeTab(tabKeys[nextIdx]);
             }
           },
-        }),
+        }, [icon(key), labels[idx]]),
       );
     });
-    shell.appendChild(tablist);
+    bar.append(tablist,
+      el('button', { type: 'button', 'data-demo-reset': 'true', title: UI.resetBtn, 'aria-label': UI.resetBtn,
+        onClick: () => { resetSimulation(); root.querySelector('[data-demo-reset]').focus({ preventScroll: true }); },
+      }, [icon('reset'), el('span', { textContent: UI.resetBtn })]),
+      el('button', { type: 'button', 'data-expand': 'true', title: labels[expanded ? 5 : 4],
+        'aria-label': labels[expanded ? 5 : 4], onClick: expand }, [icon(expanded ? 'collapse' : 'expand')]));
+    shell.append(bar);
 
     // Walkthrough progress checklist
     const checkItems = Object.entries(UI.checklist).map(([key, label]) => {
       const done = Boolean(state.checklist[key]);
       return el('li', { className: `demo-check-item${done ? ' is-done' : ''}`, 'data-check-key': key }, [
         el('span', { 'aria-hidden': 'true', textContent: done ? '✓' : '○' }),
-        el('span', { textContent: label }),
+        el('button', { type: 'button', textContent: label, onClick: () => changeTab({
+          taskCreatedOrMoved: 'board', viewSwitched: 'board', whiteboardPromoted: 'whiteboard',
+          parallelStarted: 'runs', conflictResolved: 'runs', reviewCompleted: 'review',
+        }[key]) }),
       ]);
     });
-    shell.appendChild(
-      el('div', { className: 'demo-progress-bar' }, [
-        el('div', { className: 'demo-progress-title', textContent: UI.checklistTitle }),
-        el('ul', { className: 'demo-checklist' }, checkItems),
+    const guide = el('details', { className: 'demo-guide' }, [
+      el('summary', { title: UI.checklistTitle }, [
+        icon('guide'), el('strong'), el('span'), icon('chevron'),
       ]),
-    );
+      el('ul', { className: 'demo-checklist' }, checkItems),
+    ]);
+    shell.append(guide);
 
     // Live polite status bar
     shell.appendChild(
@@ -1112,12 +947,26 @@
         hidden: true,
       });
 
-    shell.appendChild(state.activeTab === 'board' ? renderBoardPanel() : makeHiddenStub('board'));
+    const board = makeHiddenStub('board');
+    board.hidden = state.activeTab !== 'board';
+    board.classList.add('bl-app');
+    shell.append(board);
     shell.appendChild(state.activeTab === 'whiteboard' ? renderWhiteboardPanel() : makeHiddenStub('whiteboard'));
     shell.appendChild(state.activeTab === 'runs' ? renderRunsPanel() : makeHiddenStub('runs'));
     shell.appendChild(state.activeTab === 'review' ? renderReviewPanel() : makeHiddenStub('review'));
 
     root.appendChild(shell);
+    updateGuide();
+    if (state.activeTab === 'whiteboard') connectNotes();
+    if (state.activeTab === 'board') {
+      unmount = mountBoard(board, {
+        state, ui: UI, runtime: RT, onLayout: updateGuide,
+        onChange(item) {
+          updateGuide();
+          setStatus(item.title + ' · ' + UI.board.stages[item.stage]);
+        },
+      });
+    }
   }
 
   render();

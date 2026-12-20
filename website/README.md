@@ -1,6 +1,6 @@
 # Branchloom Marketing Website
 
-Standalone static site for Branchloom (`website/`), completely independent from the Electron desktop app build and dependencies.
+Build the static site from a full Branchloom checkout with Node 24 and the lockfile in `website/`. The demo shares renderer source with the desktop app. The build needs neither Electron nor a desktop dependency install.
 
 ## Features & Architecture
 
@@ -8,7 +8,7 @@ Standalone static site for Branchloom (`website/`), completely independent from 
   - English at root URLs (`/`, `/demo/`, `/multi-agent-orchestration/`, `/team-collaboration/`, `/integrations/codex/`, `/integrations/claude-code/`, `/download/`, `/docs/`, `/compare/`, `/changelog/`).
   - Localized routes under `/de/`, `/fr/`, `/zh-cn/`, `/es/`, `/ja/`, `/pt-br/`, `/ru/` with per-language `<html lang>`, canonical URLs, reciprocal `hreflang` alternates + `x-default`, static no-JS `<details>` language switcher, and per-language docs search indexes.
   - Shared dynamic route registry (`src/content/routes-registry.mjs`) drives the build, `sitemap.xml`, `hreflang`, and checks with no hardcoded route limit.
-- **Interactive Browser Demo (`/demo/`):** Standalone in-memory simulation of the fictional Atlas Trail Guide project (`demo.css` and `demo.js` load only on `/demo/` routes), plus a complete `<noscript>` static walkthrough.
+- **Interactive Browser Demo (`/demo/`):** The desktop BoardView and PlannerTableView run in the browser with the fictional Atlas Trail Guide project (`demo.css` and `demo.js` load only on `/demo/` routes), plus a complete `<noscript>` static walkthrough.
 - **Searchable Documentation Hub (`/docs/`) & Localized Offline Exports:** Fast local full-text search per language (`docs.css` and `docs-search.js` load only on `/docs/` routes), verified troubleshooting entries, and standalone offline HTML snapshots for all 8 languages (`/docs/branchloom-docs-offline.html` plus `/<lang>/docs/branchloom-docs-offline.html`, all `noindex` and excluded from `sitemap.xml`) usable directly via `file://`.
 - **Multilingual Release Changelog (`/changelog/`):** Verified snapshot of published Windows releases (`releases-snapshot.json`) paired with fingerprint-verified short summaries in all 8 languages (`changelog-translations.mjs`) and collapsible verbatim GitHub notes marked with their original HTML `lang`. Unmatched future releases automatically fall back to marked original notes without reusing outdated translations.
 - **Deterministic SHA-256 Asset Hashing:** `build.mjs` emits content-hashed CSS, JS, self-hosted `.woff2` fonts (rewritten in CSS before hashing), and per-language search indexes (`*.<8-hex>.*`) suitable for `Cache-Control: public, max-age=31536000, immutable`.
@@ -37,6 +37,18 @@ npm run dev
 ```
 
 This builds `dist-preview/` in preview mode (`<meta name="robots" content="noindex, nofollow">` and `robots.txt` set to `Disallow: /`) and starts a localhost-only preview server at `http://127.0.0.1:4173/`.
+
+### Interactive sample
+
+The site bundles the desktop board, filters, keyboard commands, drag handlers and planner through `scripts/browser-board.mjs`. Its restricted adapter keeps edits and board preferences in memory. Reset or reload to start over. The card editor, whiteboard, parallel runs and review use sample data. They have no access to the Electron bridge, Git, an agent CLI or a team server. Some desktop labels fall back to English where the site covers additional languages.
+
+The bundle includes license notices for React, React DOM, Scheduler, Lucide and Octicons. Run `npm run check:browser` after changing desktop board components as well as after website changes.
+
+### Optional automatic release notes
+
+After validating a production build, run `node scripts/prepare-release-pages.mjs <new-private-directory>` outside the public document tree. On Linux, run the prepared `scripts/refresh-release-pages.mjs <absolute-state-directory>` with Node 24 from a single scheduled service. Only expose the eight generated HTML pages at their respective changelog URLs. Keep the tools, state, templates and previous generations private. Prepare a new set of templates on every site deployment.
+
+The updater requests the public release list with a conditional GET. It accepts published stable version tags, escapes notes and uses a translation only while the notes fingerprint matches. It keeps the last good pages on errors. The badge stays with the verified installer. Continue reviewing the download, checksum, signing state and feature claims separately.
 
 ### Updating release metadata (`release.json`) & changelog (`releases-snapshot.json`)
 
