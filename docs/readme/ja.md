@@ -5,6 +5,8 @@
 <p align="center"><strong>Windows 向けの AI コーディングエージェント連携と共同プロジェクト計画ワークスペース。</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Windows 版をダウンロード</strong></a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/ja/">公式サイト</a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/ja/demo/">対話型デモ</a> &nbsp;·&nbsp;
   <a href="#start">クイックスタート</a> &nbsp;·&nbsp;
   <a href="#features">機能一覧</a> &nbsp;·&nbsp;
   <a href="#source">ソースからビルド</a>
@@ -15,9 +17,12 @@
 
 一緒に計画し、使い慣れたコーディングエージェント（Codex CLI、Claude Code、Gemini CLI、Antigravity CLI、または独自のコマンド）で開発できます。タスクごとに、計画、ホワイトボード、エージェントとのセッション、分離された Git worktree、レビューをまとめて確認できます。ローカルフォルダーで一人で作業することも、同じボードにチームメンバーを招待することもできます。計画を立てるだけなら、AI サービスのアカウントは不要です。
 
-![登山ルートに関するタスクを Planning 列に移動し、表形式に切り替えて同じタスクを名前で検索する様子](../assets/atlas-tasks.gif)
+[![登山ルートに関するタスクを Planning 列に移動し、表形式に切り替えて同じタスクを名前で検索する様子](../assets/atlas-tasks.gif)](https://gitbranchloom.com/ja/demo/)
 
 *Atlas は登山ルートガイドのサンプルプロジェクトです。各動画は、架空のタスクとエージェントプロファイルを使ってデスクトップアプリの操作を録画したものです。[ボードを見る](../assets/atlas-board.png) · [表を見る](../assets/atlas-table.png)*
+
+[ブラウザで Atlas を試す](https://gitbranchloom.com/ja/demo/) · [ドキュメントを検索](https://gitbranchloom.com/ja/docs/)<br>
+サンプルデータを使ったシミュレーションです。エージェントは実行されません。
 
 <a id="start"></a>
 ## 最初のタスクを作成する

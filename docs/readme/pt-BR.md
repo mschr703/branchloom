@@ -5,6 +5,8 @@
 <p align="center"><strong>Orquestração de agentes de programação com IA e planejamento colaborativo de projetos para Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Baixar para Windows</strong></a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/pt-br/">Site</a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/pt-br/demo/">Demonstração interativa</a> &nbsp;·&nbsp;
   <a href="#sua-primeira-tarefa">Início rápido</a> &nbsp;·&nbsp;
   <a href="#outros-recursos">Recursos</a> &nbsp;·&nbsp;
   <a href="#executar-a-partir-do-código-fonte">Compilar a partir do código-fonte</a>
@@ -15,9 +17,12 @@
 
 Planeje em conjunto e desenvolva com seus próprios agentes — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI ou comandos personalizados. Cada tarefa reúne o plano, o quadro branco visual, a sessão do agente, uma árvore de trabalho Git isolada e a revisão. Trabalhe por conta própria em uma pasta local ou convide alguém da equipe para o mesmo quadro. Você pode planejar o trabalho sem ter uma conta em um serviço de IA.
 
-![Uma tarefa sobre trilhas é movida para a coluna de planejamento e localizada pelo nome na visualização em tabela](../assets/atlas-tasks.gif)
+[![Uma tarefa sobre trilhas é movida para a coluna de planejamento e localizada pelo nome na visualização em tabela](../assets/atlas-tasks.gif)](https://gitbranchloom.com/pt-br/demo/)
 
 *Atlas é um guia de trilhas criado para este exemplo. As gravações mostram o aplicativo para computador com tarefas e perfis de agentes fictícios. [Ver o quadro](../assets/atlas-board.png) · [Ver a tabela](../assets/atlas-table.png)*
+
+[Testar o Atlas no navegador](https://gitbranchloom.com/pt-br/demo/) · [Pesquisar na documentação](https://gitbranchloom.com/pt-br/docs/)<br>
+A simulação usa dados de exemplo e não executa agentes.
 
 ## Sua primeira tarefa
 

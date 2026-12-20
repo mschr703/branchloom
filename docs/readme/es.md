@@ -5,6 +5,8 @@
 <p align="center"><strong>Orquestación de agentes de programación con IA y planificación colaborativa de proyectos para Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Descargar para Windows</strong></a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/es/">Sitio web</a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/es/demo/">Demo interactiva</a> &nbsp;·&nbsp;
   <a href="#tu-primera-tarea">Inicio rápido</a> &nbsp;·&nbsp;
   <a href="#otras-funciones">Funciones</a> &nbsp;·&nbsp;
   <a href="#ejecutar-desde-el-código-fuente">Compilar desde el código fuente</a>
@@ -15,9 +17,12 @@
 
 Planifica en equipo y construye con tus propios agentes — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI o comandos personalizados. Cada tarea reúne su plan, su pizarra visual, la sesión del agente, un árbol de trabajo de Git aislado y la revisión. Trabaja por tu cuenta en una carpeta local o invita a alguien de tu equipo al mismo tablero. Puedes planificar sin tener una cuenta de IA.
 
-![Una tarea sobre rutas de senderismo pasa a la columna de planificación y luego se busca por nombre en la vista de tabla](../assets/atlas-tasks.gif)
+[![Una tarea sobre rutas de senderismo pasa a la columna de planificación y luego se busca por nombre en la vista de tabla](../assets/atlas-tasks.gif)](https://gitbranchloom.com/es/demo/)
 
 *Atlas es una guía de senderismo de ejemplo. Las grabaciones muestran la aplicación de escritorio con tareas y perfiles de agentes ficticios. [Ver el tablero](../assets/atlas-board.png) · [Ver la tabla](../assets/atlas-table.png)*
+
+[Probar Atlas en el navegador](https://gitbranchloom.com/es/demo/) · [Buscar en la documentación](https://gitbranchloom.com/es/docs/)<br>
+La simulación usa datos de ejemplo y no ejecuta agentes.
 
 ## Tu primera tarea
 

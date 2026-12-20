@@ -5,6 +5,8 @@
 <p align="center"><strong>面向 Windows 的 AI 编程智能体编排与协作项目规划工作区。</strong></p>
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>下载 Windows 版</strong></a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/zh-cn/">网站</a> &nbsp;·&nbsp;
+  <a href="https://gitbranchloom.com/zh-cn/demo/">交互式演示</a> &nbsp;·&nbsp;
   <a href="#start">快速上手</a> &nbsp;·&nbsp;
   <a href="#features">功能一览</a> &nbsp;·&nbsp;
   <a href="#source">从源码构建</a>
@@ -15,9 +17,12 @@
 
 协作规划并用你自己的编程智能体构建软件——支持 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI 或自定义命令。每个任务都有一张卡片，集中管理计划、可视化白板、智能体会话、隔离的 Git 工作树和审查记录。你可以独自在本地文件夹中工作，也可以邀请队友使用同一个看板。即使没有 AI 账号，也能规划任务。
 
-![将一项步道任务移至“规划”列，切换到表格视图，再按名称找到同一项任务](../assets/atlas-tasks.gif)
+[![将一项步道任务移至“规划”列，切换到表格视图，再按名称找到同一项任务](../assets/atlas-tasks.gif)](https://gitbranchloom.com/zh-cn/demo/)
 
 *Atlas 是一个徒步路线指南示例项目。录屏展示的是桌面应用，其中的任务和智能体配置均为虚构示例。[查看看板](../assets/atlas-board.png) · [查看表格](../assets/atlas-table.png)*
+
+[在浏览器中体验 Atlas](https://gitbranchloom.com/zh-cn/demo/) · [搜索文档](https://gitbranchloom.com/zh-cn/docs/)<br>
+此模拟使用示例数据，不会运行真实的智能体。
 
 <a id="start"></a>
 ## 创建第一个任务
