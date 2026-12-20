@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -50,7 +50,7 @@ function fixture(withGit = true) {
 }
 
 describe('per-card Git worktrees', () => {
-  it('runs two cards in distinct worktrees, enforces capacity and releases a slot on stop', () => {
+  it('runs two cards in distinct worktrees, enforces capacity and releases a stopped slot only after exit', async () => {
     const { store, project, card } = fixture();
     const second = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Second card' });
     const third = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Third card' });
@@ -67,7 +67,11 @@ describe('per-card Git worktrees', () => {
       expect(store.latestSession(third.id)).toBeNull();
       expect(() => runner.start({ cardId: card.id, agentId: agent.id, useWorktree: true })).toThrow('already running');
       runner.stop(first.id);
-      expect(cardRunGate(store, third.id).canStart).toBe(true);
+      if (runner.hasLiveProcess(first.id)) {
+        expect(cardRunGate(store, third.id)).toMatchObject({ runningCount: 2, canStart: false });
+      }
+      await vi.waitFor(() => expect(runner.hasLiveProcess(first.id)).toBe(false), { timeout: 5_000, interval: 25 });
+      expect(cardRunGate(store, third.id)).toMatchObject({ runningCount: 1, canStart: true });
       const last = runner.start({ cardId: third.id, agentId: agent.id, useWorktree: true });
       expect(store.session(last.id).state).toBe('running');
       runner.stop(last.id); runner.stop(next.id);

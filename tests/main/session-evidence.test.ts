@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sessionFinalization } from '../../src/main/session-finalization';
 import { SessionRunner } from '../../src/main/cli';
 import { captureRunGit, linkSessionQa, recordSessionLaunch, recordSessionVersion, sessionRunEvidence, unlinkSessionQa } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -126,15 +127,14 @@ describe('per-session launch and QA evidence', () => {
       runner.stop(run.id);
       store.saveAgent({ ...agent, model: 'changed-later' });
       expect(sessionRunEvidence(store, { projectId: project.id, sessionId: run.id }).launch?.configuredModel).toBe('configured-fixture');
-      let emptyRun: ReturnType<SessionRunner['start']> | null = null;
-      for (let attempt = 0; attempt < 100 && !emptyRun; attempt += 1) {
-        try { emptyRun = runner.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'interactive' }); }
-        catch (reason) {
-          if (!String(reason).includes('Git-Ergebnisaufnahme')) throw reason;
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-      }
-      if (!emptyRun) throw new Error('Checkout capture did not release a stopped run.');
+      // A stop request reserves the checkout until both ConPTY and the Git capture finish.
+      await vi.waitFor(() => {
+        expect(sessionFinalization(store, run.id)).toMatchObject({
+          processExitedAt: expect.any(String), gitCaptureFinishedAt: expect.any(String),
+        });
+        expect(runner.hasLiveProcess(run.id)).toBe(false);
+      }, { timeout: 5_000, interval: 25 });
+      const emptyRun = runner.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'interactive' });
       expect(sessionRunEvidence(store, { projectId: project.id, sessionId: emptyRun.id }).launch).toMatchObject({ sources: [], promptDelivery: 'none', configuredModel: 'changed-later' });
       runner.stop(emptyRun.id);
       runner.dispose(); store.close();

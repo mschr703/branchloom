@@ -53,7 +53,9 @@ describe('direct session finalization and manual Review routing', () => {
       recordStopRequested(f.store, session.id);
       f.store.finishSession(session.id, 'stopped', null);
       expect(cardSessionOccupied(reader, f.card.id)).toBe(true);
-      expect(cardRunGate(f.store, f.card.id).canStart).toBe(false);
+      const gate = cardRunGate(f.store, f.card.id);
+      expect(gate.canStart).toBe(false);
+      expect(gate.blockers[0]).toContain('Stopp angefordert');
       expect(() => f.store.setCardArchived({ id: f.card.id, archived: true })).toThrow();
       expect(() => new CommandTerminalRunner(f.store, () => {}, () => { throw Error('unexpected spawn'); })
         .start({ projectId, shell: 'cmd' })).toThrow(/Prozessende/);

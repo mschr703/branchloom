@@ -212,11 +212,11 @@ export function validateCardRunDependencyAddition(store: StudioStore, childCardI
 
 export function cardRunGate(store: StudioStore, cardId: string, proposedWorktreePath?: string | null): CardRunGate {
   const card = store.card(cardId);
-  const running = store.db.prepare(`SELECT session.id AS session_id, session.card_id, card.title, session.worktree_path
+  const running = store.db.prepare(`SELECT session.id AS session_id, session.card_id, card.title, session.worktree_path, session.state
     FROM ${occupiedSessions} session JOIN cards card ON card.id = session.card_id
     WHERE session.project_id = @projectId ORDER BY session.started_at, session.id`)
     .all({ projectId: card.projectId, ...pendingExits(store.db) }) as Array<{
-    session_id: string; card_id: string; title: string; worktree_path: string | null;
+    session_id: string; card_id: string; title: string; worktree_path: string | null; state: string;
   }>;
   const capacity = projectRunCapacity(store, card.projectId);
   const { items: depends, coordination } = cardRunDependencies(store, cardId);
@@ -224,8 +224,11 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   for (const task of pendingWorkflowTasks(store.db, cardId)) blockers.push('Workflow wartet auf ' + task + '.');
   if (projectPauseRequested(store, card.projectId)) blockers.push('Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.');
   if (card.archivedAt) blockers.push('Archivierte Karte zuerst wiederherstellen.');
-  if (running.some((row) => row.card_id === cardId)) blockers.push('Auf dieser Karte läuft bereits ein Agent.');
-  if (running.length >= capacity) blockers.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Agenten laufen.`);
+  const occupied = running.find((row) => row.card_id === cardId);
+  if (occupied) blockers.push(occupied.state === 'stopped'
+    ? 'Stopp angefordert. Warte, bis der Agent beendet ist.'
+    : 'Auf dieser Karte läuft bereits ein Agent.');
+  if (running.length >= capacity) blockers.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Plätzen belegt.`);
   if (proposedWorktreePath !== undefined && (running.some((row) => !row.worktree_path) || (running.length > 0 && !proposedWorktreePath))) blockers.push('Parallele Kartenläufe brauchen für jede laufende Karte einen eigenen Git-Worktree.');
   if (proposedWorktreePath && running.some((row) => row.worktree_path?.toLocaleLowerCase() === proposedWorktreePath.toLocaleLowerCase())) blockers.push('Ein anderer Agent benutzt denselben Worktree.');
   for (const item of depends) if (item.status === 'blocked') {

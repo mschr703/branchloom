@@ -41,7 +41,7 @@ export function pendingExits(db: Database.Database) {
 }
 
 // Bind the IDs as data. This works with read-only connections and legacy databases too.
-export const occupiedSessions = `(SELECT id, project_id, card_id, started_at, worktree_path FROM sessions
+export const occupiedSessions = `(SELECT id, project_id, card_id, started_at, worktree_path, state FROM sessions
   WHERE state='running' OR id IN (SELECT value FROM json_each(@pendingExits)))`;
 
 export function cardSessionOccupied(db: Database.Database, cardId: string): boolean {
