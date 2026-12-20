@@ -21,9 +21,13 @@ Alle importierten Objekte erhalten neue IDs. Archivierte Karten bleiben archivie
 
 ## Vom lokalen Projekt ins Team
 
-Mit **In Cloud-Projekt umwandeln** überträgst du die noch benötigten Vorgänger als Startbedingungen zwischen Karten. Die Vorschau zeigt dir die Reihenfolge. Im Team braucht die Folgekarte einen neuen Nachweis. Schrittaufträge, Rollen, Vorlagen und frühere Freigaben bleiben auf deinem Gerät. Beende eine laufende Arbeitsrunde, bevor du das Projekt überträgst.
+Mit **In Cloud-Projekt umwandeln** überträgst du die noch benötigten Vorgänger als Startbedingungen zwischen Karten. Die Vorschau zeigt dir die Reihenfolge. Im Team braucht die Folgekarte einen neuen Nachweis. Beende eine laufende Arbeitsrunde vor der Übernahme.
 
-Wurde die Übernahme bereits bestätigt, sendet das erneute Öffnen keine Änderungen nach. Prüfe bei abweichender Reihenfolge die Verbindungen im Team vor dem ersten Start.
+**Gespeicherte Vorlagen bleiben standardmäßig privat.** Wenn der Server die Übernahme unterstützt, kannst du einzelne Vorlagen vor dem Teilen öffnen. Prüfe den Namen, die Aufgaben mit Beschreibungen und Abhängigkeiten sowie jeden Schritt mit Spalte, Rolle und vollständiger Anweisung. Wähle **Vorlage mitnehmen** oder **Privat behalten**. Bis zur endgültigen Bestätigung kannst du die Auswahl ändern. Prüfe die Texte auch selbst auf vertrauliche Angaben. Die automatische Prüfung erkennt nur bekannte Muster.
+
+Ausgewählte Vorlagen werden im selben Auftrag als Team-Entwürfe gespeichert. Rollen erfordern eine neue Freigabe. Profile, Arbeitskopien, Kartenbindungen, Ausführungsrechte und alte Ergebnisse bleiben lokal. Die Übernahme startet keinen Agenten. Eine fehlende Spalte oder ein Agentenschritt ohne übertragbare Rolle erfordert zuerst eine Korrektur der lokalen Vorlage. Für die Teamübernahme gelten höchstens 100 Vorlagen, 192 KiB pro Vorlage und 2 MiB für den gesamten Auftrag.
+
+Bei Verbindungsfehlern prüft Branchloom die Bestätigung einschließlich der Vorlagenanzahl. Eine bestätigte Übernahme wird nicht erneut gesendet. Prüfe bei abweichender Reihenfolge die Verbindungen im Team vor dem ersten Start. Wenn ein unbestätigter Auftrag inzwischen von deiner lokalen Auswahl abweicht oder der Server Vorlagen nicht mehr unterstützt, stoppe zuerst die offene Übernahme.
 
 ## Grenzen
 

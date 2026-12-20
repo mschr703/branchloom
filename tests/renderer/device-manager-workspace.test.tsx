@@ -274,3 +274,106 @@ it('guards the paid private specialist answer before opening a run or leaving Te
   expect(host.textContent).not.toContain('Private observation');
   expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
 });
+
+const chatButton = 'button[aria-label="Projektgespräch als Seitenleiste"]';
+async function chooseManagerDestination(host: HTMLElement, value: string) {
+  const routes = host.querySelector<HTMLSelectElement>('.project-chat-layer .manager-navigation')!;
+  expect(routes).toBeTruthy();
+  expect([...routes.options].map(item => item.value)).toContain(value);
+  await act(async () => {
+    routes.value = value;
+    routes.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.dynamicImportSettled();
+  });
+}
+
+it('opens verified handoffs from project chat and ends an armed window before showing another manager', async () => {
+  const { host, service, click, confirm } = await load('owner', true);
+  const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) => {
+    const data = { ...cmd, managerId: 'planner', managerRevision: 1, limit: 5, attempts: 0, automaticAttempts: 0,
+      profiles: [{ role: 'design', name: 'Louise', criteria: [] }], offers: [], opinions: [] };
+    if (cmd.action === 'inspect') return { ...data, approval: 'activation' };
+    if (cmd.action === 'arm') return { ...data, window: { role: 'design', remaining: 1, permit: 'permit', expiresAt: Date.now() + 900_000 } };
+    return null;
+  });
+  Object.assign(service, { deviceManagerFollowup: followup });
+  await click(chatButton);
+  await act(async () => vi.dynamicImportSettled());
+  await click('.team-discussion-manager button');
+  await chooseManagerDestination(host, 'handoffs');
+  expect(host.querySelector('[data-area=manager]')?.getAttribute('aria-current')).toBe('page');
+  expect(host.querySelector('.manager-in-chat')).toBeNull();
+  expect(host.querySelectorAll('.device-manager')).toHaveLength(1);
+  expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect']);
+  const toggle = host.querySelector('.manager-followups button');
+  expect(document.activeElement).toBe(toggle);
+  const [role, count] = host.querySelectorAll<HTMLSelectElement>('.manager-followups select');
+  for (const [select, value] of [[role, 'design'], [count, '1']] as const) await act(async () => {
+    select!.value = value;
+    select!.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const enable = [...host.querySelectorAll<HTMLButtonElement>('.manager-followups button')].find(item => item.textContent === 'Für 15 Minuten aktivieren');
+  await act(async () => enable!.click());
+  await click(chatButton);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect', 'arm']);
+  confirm.mockReturnValue(true);
+  await click(chatButton);
+  expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect', 'arm', 'stop']);
+  expect(host.querySelector('.manager-followups')).toBeNull();
+  await click('.team-discussion-manager button');
+  expect(host.querySelectorAll('.device-manager')).toHaveLength(1);
+  await click('.project-chat-close');
+  expect(host.querySelector('.manager-in-chat')).toBeNull();
+  expect(host.querySelector('.manager-followups button')?.getAttribute('aria-expanded')).toBe('false');
+  expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect', 'arm', 'stop']);
+  expect(service.previewDeviceManager).not.toHaveBeenCalled();
+  expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
+it('guards the private question on Escape, backdrop, close, manage and a same-project shortcut', async () => {
+  const { host, service, click, confirm } = await load('owner', true);
+  await click(chatButton);
+  await act(async () => vi.dynamicImportSettled());
+  await click('.team-discussion-manager button');
+  const field = host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Privater Entwurf');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })); });
+  await click('.project-chat-backdrop');
+  await click('.project-chat-close');
+  await click('.manager-in-chat nav button:last-child');
+  await chooseManagerDestination(host, 'calendar');
+  expect(confirm).toHaveBeenCalledTimes(5);
+  expect(host.querySelector('.manager-in-chat textarea')).toBe(field);
+  expect(field.value).toBe('Privater Entwurf');
+  confirm.mockReturnValue(true);
+  await chooseManagerDestination(host, 'board');
+  expect(host.querySelector('.manager-in-chat')).toBeNull();
+  expect(service.previewDeviceManager).not.toHaveBeenCalled();
+  expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
+it('guards an in-flight default manager question and requests a stop only on confirmed exit', async () => {
+  const { host, service, click, confirm, leave } = await load('owner');
+  const stop = vi.fn(async () => undefined);
+  const start = vi.fn(() => new Promise<unknown>(() => undefined));
+  Object.assign(service, { startDeviceManager: start, stopDeviceManager: stop });
+  service.previewDeviceManager.mockResolvedValueOnce({ ...await service.deviceManagerSettings(), approval: 'reviewed',
+    question: 'Welche Karten hängen zusammen und was fehlt noch?', cards: [] });
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('.device-manager button')]
+    .find(item => item.textContent?.trim() === text)!;
+  await act(async () => button('Vorschau ansehen').click());
+  await act(async () => button('An Codex senden').click());
+  expect(start).toHaveBeenCalledOnce();
+  expect(leave()).toBe(false);
+  await click('[data-area=members]');
+  expect(stop).not.toHaveBeenCalled();
+  expect(host.querySelector('.device-manager')).toBeTruthy();
+  confirm.mockReturnValue(true);
+  await click('[data-area=members]');
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws', projectId: 'game', memberId: 'owner' });
+  expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
+});

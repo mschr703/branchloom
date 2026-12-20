@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ImportTeamPlan, TransferCancellation, TransferConfirmation, TransferredProject, TransferPreview, TransferReceipt,
-  TransferSource, TeamPlan } from '../shared/team-plan-transfer';
+  TransferSource, TeamPlan, TransferTemplateRef, TransferTemplates } from '../shared/team-plan-transfer';
 import type { CloudAccountClient } from './cloud-account-client';
 import type { TeamMemberDevice } from './team-member-device';
 import type { StudioStore } from './store';
-import { snapshotTeamPlan } from './team-plan-snapshot';
+import { snapshotTeamPlan, type TeamPlanSnapshot } from './team-plan-snapshot';
+import { checkedTemplateRefs, projectTemplates } from './team-transfer-templates';
 import { checkedTransferIds, type DraftSelection } from './team-plan-selection';
 import { transferGitStatus } from './team-agent-checkout';
 
@@ -13,14 +14,42 @@ const validId = (v: unknown) => typeof v === 'string' &&
 const fingerprint = (plan: TeamPlan) => createHash('sha256').update(JSON.stringify(plan)).digest('hex');
 const stale = (): never => { throw new Error('PLAN_CHANGED'); };
 type Pending = { requestId: string; workspaceId: string; memberId: string; digest: string; remoteId: string | null; selectionJson: string | null };
+type Selection = DraftSelection & { templates: TransferTemplateRef[] };
+type Snapshot = TeamPlanSnapshot & { templatePreview?: TransferTemplates; changed?: boolean };
 type Proposal = { scope: TransferSource; digest: string; prior?: TransferReceipt; expires: number;
-  git: string; pendingId?: string; canConfirm: boolean; selection: DraftSelection };
+  git: string; pendingId?: string; canConfirm: boolean; selection: Selection };
 type Remote = Pick<CloudAccountClient, 'teamProjectDirectory' | 'importPlan' | 'cancelImport'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout'>;
 
 function source(input: TransferSource): TransferSource {
   if (!input || ![input.projectId, input.workspaceId, input.expectedMemberId].every(validId)) throw Error('PLAN_INVALID');
   return { projectId: input.projectId, workspaceId: input.workspaceId, expectedMemberId: input.expectedMemberId };
+}
+
+function selectionFor(input: TransferSource, previous?: Pending): Selection {
+  if (previous && (input.includeIds !== undefined || input.includeWorkflowTemplates !== undefined ||
+    input.inspectWorkflowTemplate !== undefined)) return stale();
+  try {
+    const saved = previous ? JSON.parse(previous.selectionJson ?? '[]') : undefined;
+    if (previous && !Array.isArray(saved)) {
+      if (saved?.v !== 2 || !saved.workflows?.length) throw Error();
+      return { includeIds: checkedTransferIds(saved.includeIds), templates: checkedTemplateRefs(saved.workflows), recovering: true };
+    }
+    const ids = previous ? saved : input.includeIds === undefined ? [] : input.includeIds;
+    return { includeIds: checkedTransferIds(ids), recovering: !!previous,
+      templates: checkedTemplateRefs(input.includeWorkflowTemplates === undefined ? [] : input.includeWorkflowTemplates) };
+  } catch { throw Error('PLAN_INVALID'); }
+}
+
+function journal(selection: Selection) {
+  // Keep the original format byte for byte when no workflow was chosen.
+  return JSON.stringify(selection.templates.length
+    ? { v: 2, includeIds: selection.includeIds, workflows: selection.templates } : selection.includeIds);
+}
+
+function checkReceipt(receipt: TransferReceipt, digest: string, count: number) {
+  if (!validId(receipt?.id) || receipt.digest !== digest || (receipt.workflowTemplateCount ?? 0) !== count)
+    throw Error('CLOUD_UNAVAILABLE');
 }
 
 function summarize(plan: TeamPlan) {
@@ -102,9 +131,20 @@ export class TeamPlanTransfer {
     return result;
   }
 
-  private async recover(scope: TransferSource, previous: Pending) {
-    try { return await this.cloud.importPlan(scope, { digest: previous.digest, requestId: previous.requestId }); }
-    catch (e) {
+  private snapshot(projectId: string, selection: Selection, preview?: { inspect?: TransferTemplateRef }): Snapshot {
+    return this.store.db.transaction(() => {
+      const base = snapshotTeamPlan(this.store, projectId, selection);
+      if (base.blocked || (!selection.templates.length && (!preview || !base.workflow?.templates))) return base;
+      return { ...base, ...projectTemplates(this.store.db, projectId, base.plan, selection.templates, !!selection.recovering, preview) };
+    }).deferred();
+  }
+
+  private async recover(scope: TransferSource, previous: Pending, count: number) {
+    try {
+      const receipt = await this.cloud.importPlan(scope, { digest: previous.digest, requestId: previous.requestId });
+      checkReceipt(receipt, previous.digest, count);
+      return receipt;
+    } catch (e) {
       // Only a missing receipt on a server that explicitly supports imports permits retry.
       if ((e as Error).message !== 'CLOUD_UPDATE') throw e;
       return undefined;
@@ -116,20 +156,17 @@ export class TeamPlanTransfer {
     const { projectId } = scope;
     if (this.sending.has(projectId)) return stale();
     const previous = this.existing(scope);
-    // The existing request owns its choices, even across a restart. Old journals have no choice row.
-    // Reconstruct those with the private default. A mismatched digest requires cancellation or a verified receipt.
-    if (previous && input.includeIds !== undefined) return stale();
-    let includeIds: string[];
-    try {
-      includeIds = checkedTransferIds(previous ? JSON.parse(previous.selectionJson ?? '[]')
-        : input.includeIds === undefined ? [] : input.includeIds);
-    } catch { throw Error('PLAN_INVALID'); }
-    const selection = { includeIds, recovering: Boolean(previous) };
+    const selection = selectionFor(input, previous);
+    const inspect = input.inspectWorkflowTemplate === undefined ? undefined : checkedTemplateRefs([input.inspectWorkflowTemplate])[0];
+    const count = selection.templates.length;
+    if (inspect && selection.templates.some(item => item.id === inspect.id)) return stale();
     const project = this.store.project(projectId);
     const [directory, git] = await Promise.all([this.directory(scope), this.observeGit(project.path)]);
-    const prior = previous ? await this.recover(scope, previous) : undefined;
+    const supported = directory.workflowImportVersion === 1;
+    if (!previous && !supported && (count || inspect)) throw Error('PLAN_TEMPLATES');
+    const prior = previous ? await this.recover(scope, previous, count) : undefined;
     if (this.sending.has(projectId) || this.existing(scope)?.requestId !== previous?.requestId) return stale();
-    const snapshot = snapshotTeamPlan(this.store, projectId, selection);
+    const snapshot = this.snapshot(projectId, selection, supported && !prior ? { inspect } : undefined);
     const digest = fingerprint(snapshot.plan);
     const used = directory.projects.filter(p => !p.archived).length;
     if (prior && !directory.projects.some(p => p.id === prior.id && !p.archived)) throw Error('PLAN_PENDING');
@@ -139,7 +176,7 @@ export class TeamPlanTransfer {
     }
     const canCancel = !!previous && !prior;
     // Do not change the digest under an outstanding id. The original POST may still be in flight.
-    const pendingChanges = canCancel && previous?.digest !== digest;
+    const pendingChanges = canCancel && (previous?.digest !== digest || !!snapshot.changed || (!!count && !supported));
     const canConfirm = !snapshot.blocked && !pendingChanges && (!!prior || used < directory.limit);
     if (canConfirm || canCancel) {
       this.proposals.set(previewId, { scope, digest, prior, expires: Date.now() + 300000, git: JSON.stringify(git),
@@ -147,7 +184,10 @@ export class TeamPlanTransfer {
     }
     return { ...scope, previewId, name: prior?.name ?? snapshot.plan.name, used, limit: directory.limit, git,
       ...(canCancel ? { canCancel, pendingChanges } : {}),
-      previouslyImported: !!prior, localChanged: !!prior && prior.digest !== digest,
+      previouslyImported: !!prior, localChanged: !!prior && (prior.digest !== digest || !!snapshot.changed),
+      ...(count && { workflowTemplateCount: count }),
+      ...(!prior && !supported && (count || snapshot.workflow?.templates) ? { templateSupportMissing: true as const } : {}),
+      ...(snapshot.templatePreview && { templatePreview: snapshot.templatePreview }),
       ...summarize(snapshot.plan), ...(!prior && snapshot.choices?.length ? { choices: snapshot.choices } : {}),
       ...(snapshot.workflow && { workflow: snapshot.workflow }),
       ...(snapshot.blocked ? { review: [] } : {}), excluded: snapshot.excluded, blocked: snapshot.blocked,
@@ -179,7 +219,8 @@ export class TeamPlanTransfer {
     const scope = source(input);
     const { projectId, workspaceId, expectedMemberId } = scope;
     const proposal = this.proposals.get(input.previewId);
-    if (!proposal?.canConfirm || input.includeIds !== undefined || input.confirmed !== true || proposal.expires <= Date.now() ||
+    if (!proposal?.canConfirm || input.includeIds !== undefined || input.includeWorkflowTemplates !== undefined ||
+        input.inspectWorkflowTemplate !== undefined || input.confirmed !== true || proposal.expires <= Date.now() ||
         this.sending.has(projectId) || JSON.stringify(scope) !== JSON.stringify(proposal.scope)) return stale();
     this.proposals.delete(input.previewId);
     this.sending.add(projectId);
@@ -189,14 +230,17 @@ export class TeamPlanTransfer {
       const project = this.store.project(projectId);
       const [directory, git] = await Promise.all([this.directory(scope), this.observeGit(project.path)]);
       if (proposal.git !== JSON.stringify(git)) return stale();
-      const prior = previous ? await this.recover(scope, previous) : undefined;
+      const count = proposal.selection.templates.length;
+      const prior = previous ? await this.recover(scope, previous, count) : undefined;
+      if (!prior && count && directory.workflowImportVersion !== 1) throw Error('PLAN_TEMPLATES');
+      if (!prior && previous && previous.digest !== proposal.digest) return stale();
       if (prior?.id !== proposal.prior?.id || prior?.digest !== proposal.prior?.digest) return stale();
       if (prior && prior.digest !== proposal.digest && input.retainLocalChanges !== true) return stale();
       if (!prior && directory.projects.filter(p => !p.archived).length >= directory.limit) throw Error('CLOUD_FULL');
       const body = this.store.db.transaction((): ImportTeamPlan => {
         if (this.existing(scope)?.requestId !== previous?.requestId || proposal.expires <= Date.now()) return stale();
-        const { plan, blocked } = snapshotTeamPlan(this.store, projectId, proposal.selection);
-        if (blocked || fingerprint(plan) !== proposal.digest) return stale();
+        const { plan, blocked, changed } = this.snapshot(projectId, proposal.selection);
+        if (blocked || fingerprint(plan) !== proposal.digest || (changed && (!prior || input.retainLocalChanges !== true))) return stale();
         const requestId = previous?.requestId ?? randomUUID();
         const digest = prior?.digest ?? proposal.digest;
         const payload = { requestId, digest, plan };
@@ -205,7 +249,7 @@ export class TeamPlanTransfer {
           VALUES(?,?,?,?,?) ON CONFLICT(project_id) DO NOTHING`)
           .run(projectId, workspaceId, expectedMemberId, requestId, digest);
         if (!previous) this.store.db.prepare('INSERT INTO project_team_transfer_choices(request_id,selection_json) VALUES(?,?)')
-          .run(requestId, JSON.stringify(proposal.selection.includeIds));
+          .run(requestId, journal(proposal.selection));
         return payload;
       }).immediate();
       let receipt: TransferReceipt;
@@ -216,13 +260,15 @@ export class TeamPlanTransfer {
           this.store.db.prepare('DELETE FROM project_team_transfers WHERE request_id=? AND remote_id IS NULL').run(body.requestId);
         throw e;
       }
-      if (!validId(receipt.id) || receipt.digest !== body.digest || (!prior && receipt.name !== body.plan.name)) return stale();
+      checkReceipt(receipt, body.digest, count);
+      if (!prior && receipt.name !== body.plan.name) return stale();
       const verified = await this.directory(scope);
       const created = verified.projects.find(p => p.id === receipt.id && !p.archived && !p.primary);
       if (!created || created.name !== receipt.name) return stale();
       this.store.db.transaction(() => {
-        const { plan, blocked } = snapshotTeamPlan(this.store, projectId, proposal.selection);
-        if (blocked || fingerprint(plan) !== proposal.digest || this.existing(scope)?.requestId !== body.requestId) return stale();
+        const { plan, blocked, changed: edited } = this.snapshot(projectId, proposal.selection);
+        if (blocked || fingerprint(plan) !== proposal.digest || this.existing(scope)?.requestId !== body.requestId ||
+          (edited && (!prior || input.retainLocalChanges !== true))) return stale();
         const changed = this.store.db.prepare(`UPDATE project_team_transfers SET remote_id=?, transferred_at=?
           WHERE request_id=? AND digest=? AND remote_id IS NULL`).run(receipt.id, new Date().toISOString(), body.requestId, body.digest);
         if (changed.changes !== 1) return stale();

@@ -19,12 +19,13 @@ type Props = {
   members?: TeamProjectMember[];
   onOpenCard?: (cardId: string) => void;
   onPrivateAnswers?: (held: boolean) => void;
+  onFocusHandoffs?: () => void;
   onOpenRun: (cardId: string, runId: string) => void;
   onBudget: (attempts: number) => void;
   onBusy: (busy: boolean) => void;
 };
 
-export function ManagerFollowups({ settings, board, members = [], onOpenRun, onOpenCard, onBudget, onBusy, onPrivateAnswers }: Props) {
+export function ManagerFollowups({ settings, board, members = [], onOpenRun, onOpenCard, onBudget, onBusy, onPrivateAnswers, onFocusHandoffs }: Props) {
   const language = useUiLanguage();
   const t = followupLabels(language);
   const task = taskLabels(language);
@@ -33,6 +34,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
   const { workspaceId, memberId, projectId } = settings;
   const scope = { workspaceId, memberId, projectId, viewId };
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<FollowupView>();
   const [busy, setBusy] = useState<FollowupAction['action']>();
   const [ended, setEnded] = useState(false);
@@ -111,6 +113,13 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
     if (!active || pending.current || Date.now() - last.current < 10_000) return;
     void send({ action: 'poll', permit: active.permit });
   }, [board.observedAt, active?.permit]);
+  // A chat shortcut can open the same inspection as the disclosure button, never arm a window.
+  useEffect(() => {
+    if (!onFocusHandoffs || document.hidden) return;
+    toggle.current?.focus();
+    onFocusHandoffs();
+    if (!open && !pending.current) { setOpen(true); void send({ action: 'inspect' }); }
+  }, [onFocusHandoffs, open]);
   useEffect(() => {
     if (!view) return;
     const remaining = active ? active.expiresAt - Date.now() : 60_000;
@@ -135,7 +144,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
     </>;
   }
   return <section className="manager-followups" aria-label={t('title')}>
-    <button className="text-button" type="button" aria-expanded={open} onClick={() => {
+    <button ref={toggle} className="text-button" type="button" aria-expanded={open} onClick={() => {
       if (open && held) setClosing(value => !value);
       else if (open) stop(true);
       else { setOpen(true); void send({ action: 'inspect' }); }

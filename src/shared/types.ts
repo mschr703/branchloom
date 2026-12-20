@@ -633,7 +633,8 @@ export interface StudioAPI {
   previewCardContextReference(input: { cardId: string; referenceId: string }): Promise<CardContextPreview>;
   removeCardContextReference(input: { cardId: string; referenceId: string }): Promise<CardContextReference[]>;
   agents(): Promise<AgentPreset[]>;
-  detectAgents(): Promise<AgentDetection[]>;
+  locateAgents(input?: import('./agent-program').AgentLookupRequest): Promise<AgentDetection[]>;
+  detectAgents(input?: { profileIds: string[] }): Promise<AgentDetection[]>;
   agentProgramAction(input: import('./agent-program').AgentProgramRequest): Promise<import('./agent-program').ProgramOutcome>;
   chooseAgentProgram(): Promise<string | null>;
   agentCapabilityEvidence(): Promise<AgentCapabilityEvidence[]>;

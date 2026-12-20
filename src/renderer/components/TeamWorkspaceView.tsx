@@ -25,6 +25,8 @@ import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
 import { TeamPlanBundleInbox } from './TeamPlanBundleInbox';
 import { TeamChatChannel } from './TeamChatChannel';
+import { managerEntry, type ManagerNavigate } from './ManagerNavigation';
+import type { DeviceManagerScope } from '../../shared/device-manager';
 import { DeviceTeamManager } from './DeviceTeamManager';
 import { taskLabels } from './review-task-language';
 import { TeamManagerDeputyPanel, useTeamManagerDeputy } from './TeamManagerDeputy';
@@ -375,6 +377,8 @@ interface Props {
   focusCalendar?: { workspaceId: string; projectId: string; eventId?: string; startsAt?: string; token: number } | null;
   focusWhiteboard?: { workspaceId: string; projectId: string; nodeId: string; token: number } | null;
   focusManager?: number;
+  handoffFocus?: DeviceManagerScope;
+  onManagerNavigate?: ManagerNavigate;
   chatOverlayProjectId?: string | null;
 }
 
@@ -392,17 +396,21 @@ export function TeamWorkspaceView(props: Props) {
 
 function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localOwner, area = 'team', onConnected, onSignedOut,
   onOpenCard, onOpenWhiteboard, onOpenCalendar, registerLeaveGuard, focusPlanRequest, focusDiscussion,
-  focusCalendar, focusWhiteboard, focusManager, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
+  focusCalendar, focusWhiteboard, focusManager, handoffFocus, onManagerNavigate, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
   const t = teamProjectText[useUiLanguage()];
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
   const [workArea, setWorkArea] = useState<TeamArea>('members');
   const [managerDraft, setManagerEditing] = useState(false);
   const [privateAnswers, setPrivateAnswers] = useState(false);
+  const [privateWork, setPrivateWork] = useState(false);
+  const [openHandoffs, setOpenHandoffs] = useState(false);
+  const entry = managerEntry[useUiLanguage()];
   const managerEditing = managerDraft || privateAnswers;
   const leaveMessage = taskLabels(useUiLanguage())('leave');
-  const allowLeave = () => !managerEditing || window.confirm(privateAnswers ? leaveMessage : t.discardDraft);
-  useLayoutEffect(() => area === 'team' && managerEditing ? registerLeaveGuard?.(allowLeave) : undefined,
-    [area, registerLeaveGuard, managerEditing, privateAnswers, leaveMessage, t.discardDraft]);
+  const allowLeave = () => (!managerEditing && !privateWork) ||
+    window.confirm(privateAnswers ? leaveMessage : privateWork ? entry.leave : t.discardDraft);
+  useLayoutEffect(() => area === 'team' && (managerEditing || privateWork) ? registerLeaveGuard?.(allowLeave) : undefined,
+    [area, registerLeaveGuard, managerEditing, privateAnswers, privateWork, entry.leave, leaveMessage, t.discardDraft]);
   const [cloud, setCloud] = useState<{ memberId: string; displayName: string; onDevice?: boolean } | null>(null);
   useEffect(() => {
     if (localOwner || area !== 'team' || !onSignedOut || !window.studio.cloudAccountOrigin) return;
@@ -479,8 +487,14 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     target?.workspaceId === workspaceId && target.projectId === projectId;
 
   useEffect(() => {
-    if (focusManager && area === 'team' && allowLeave()) setWorkArea('manager');
+    if (focusManager && area === 'team' && allowLeave()) {
+      setOpenHandoffs(Boolean(handoffFocus && isHere(handoffFocus)));
+      setWorkArea('manager');
+    }
   }, [focusManager]);
+  useLayoutEffect(() => {
+    if (workArea !== 'manager' || projectId === chatOverlayProjectId) setOpenHandoffs(false);
+  }, [workArea, projectId, chatOverlayProjectId]);
 
   useEffect(() => {
     if (isHere(focusDiscussion) && allowLeave()) { setManagerRunFocus(null); setWorkArea('discussion'); }
@@ -647,18 +661,22 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           onRoleChanged={archived ? undefined : refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}
           canAssignColors={owner && !archived} agentAccess={agentAccess} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
           observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} />}
-        {workArea === 'manager' && <>
-          {board && memberId && !managerOffline && !archived && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
-            board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
-          {!archived && !managerOffline && <TeamManagerDeputyPanel key={'deputy:' + memberId} state={deputy} owner={owner} members={members ?? []} />}
+        {/* Unmount the covered manager too. A modal on the same window doesn't trigger blur or visibilitychange. */}
+        {workArea === 'manager' && projectId !== chatOverlayProjectId && <>
           {archived ? <p className="team-workspace-muted">{t.openActive}</p> : deviceManager ? board && (!managerOffline || managerEditing)
             ? <DeviceTeamManager key={JSON.stringify([memberId, currentMember?.roleRevision, deputy.acting?.id])}
               {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard} onOpenRun={openManagerRun}
               members={members ?? []} onPrivateAnswers={setPrivateAnswers}
+              onPrivateWork={setPrivateWork} onManagerNavigate={onManagerNavigate}
+              onFocusHandoffs={openHandoffs && handoffFocus?.memberId === memberId ? () => setOpenHandoffs(false) : undefined}
               profileAssignment={deputy.acting && deputy.current ? { id: deputy.acting.id, revision: deputy.current.revision } : undefined}
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">{t.needAccess}</p>
-            : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)} />}
+            : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)}
+              onQuestion={!managerOffline && !owner && selectedProject.canEditDraft ? () => setWorkArea('discussion') : undefined} />}
+          {!archived && !managerOffline && <TeamManagerDeputyPanel key={'deputy:' + memberId} state={deputy} owner={owner} members={members ?? []} />}
+          {board && memberId && !managerOffline && !archived && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
+            board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
           {board && !archived && <ManagerRunOrder key={selectedProject.id} cards={board.cards} offline={managerOffline}
             onOpenCard={!managerEditing && !managerOffline ? onOpenCard : undefined} />}
           {owner && memberId && !localOwner && !archived && typeof window.studio.teamMemberReviewRoute === 'function' &&
@@ -672,11 +690,14 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             onOpenCalendar={() => onOpenCalendar?.()} onOpenCalendarEvent={(event) => onOpenCalendar?.(event)} />
         </>}
         {memberId && <div hidden={workArea !== 'discussion'}>
-          <TeamChatChannel {...scoped} memberId={memberId} canPost={selectedProject.canEditDraft}
-            canPropose={selectedProject.canProposePlan} canAskManager={owner && !archived} localOwner={Boolean(localOwner)}
+          <TeamChatChannel {...scoped} memberId={memberId} canPost={!archived && selectedProject.canEditDraft}
+            canPropose={!archived && selectedProject.canProposePlan} canAskManager={owner && !archived} localOwner={Boolean(localOwner)}
+            handoffs={deviceManager && board?.projectPauseState === 'active' && !!board.cards.length && board.queueState !== 'running'}
             deviceMode={deviceManager && !managerOffline ? 'inline' : undefined} deviceDeputy={deputy.acting}
             deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
-            onDeviceManager={() => setWorkArea('manager')} onOpenCard={onOpenCard} onRecheck={refreshMembers}
+            onDeviceManager={() => { if (allowLeave()) setWorkArea('manager'); }} onOpenCard={onOpenCard} onRecheck={refreshMembers}
+            onPrivateWork={setPrivateWork} canDecide={admin && selectedProject.canAcceptPlan}
+            onManagerNavigate={!archived && !managerOffline ? onManagerNavigate : undefined}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}
             focusTopic={managerRunFocus ?? (focusDiscussion && isHere(focusDiscussion) ?
               { cardId: focusDiscussion.topicCardId, runId: focusDiscussion.runId, token: focusDiscussion.token } : null)}

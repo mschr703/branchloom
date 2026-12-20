@@ -71,7 +71,8 @@ it('keeps the existing profile editor and saves or clears a role without changin
   vi.stubGlobal('studio', {
     teamManagerSettings,
     saveAgent, agentCardMetadataEnabled: async () => false, agentCardMetadataAvailable: async () => true,
-    agentCardMetadataAudit: async () => [], agentCapabilityEvidence: async () => [], detectAgents: async () => [],
+    agentCardMetadataAudit: async () => [], agentCapabilityEvidence: async () => [],
+    locateAgents: vi.fn().mockResolvedValue([]), detectAgents: vi.fn().mockResolvedValue([]),
     apiContractOverview: async () => ({ versions: [] }),
   });
   const snapshot: ProjectSnapshot = {
@@ -85,6 +86,8 @@ it('keeps the existing profile editor and saves or clears a role without changin
   const root = createRoot(mount);
   try {
     await act(async () => { root.render(<AgentView snapshot={snapshot} mutate={(action) => action()} />); });
+    expect(window.studio.locateAgents).toHaveBeenCalledExactlyOnceWith({ refresh: false });
+    expect(window.studio.detectAgents).not.toHaveBeenCalled();
     expect(mount.querySelector('.team-manager-settings')).toBeNull();
     expect(teamManagerSettings).not.toHaveBeenCalled();
     await act(async () => { root.render(<AgentView snapshot={{ ...snapshot, team: { workspaceId: 'ws', revisions: {} } }}

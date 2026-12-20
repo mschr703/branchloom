@@ -132,6 +132,92 @@ it.each(LANGUAGE_OPTIONS)('reviews the local plan, omissions and Git status befo
   expect(busy).not.toHaveBeenCalled();
 });
 
+const templateRef = { id: 'template', revision: 3 };
+const menu = { name: 'Menu', tasks: [{ id: 'step-a', title: 'Build menu', description: 'Menus for mobile', after: [],
+  steps: [{ columnId: 'active', role: 'coding' as const, requireApproval: true, instruction: 'Show all options' }] },
+  { id: 'step-b', title: 'Test menu', description: '', after: ['step-a'],
+    steps: [{ columnId: 'active', role: null, requireApproval: false, instruction: 'Check the title' }] }] };
+const templates = { choices: [{ ...templateRef, name: menu.name }], selected: [], columns: [{ id: 'active', name: 'Building' }] };
+const readTemplate = { ...templates, inspecting: { ...templateRef, plan: menu } };
+const included = { ...templates, selected: [{ ...templateRef, plan: menu }] };
+const transfer = { ...preview, workflow: { templates: 1, order: [] }, templatePreview: templates };
+const inspect = (host: HTMLElement) => act(async () => {
+  const box = host.querySelector<HTMLSelectElement>('.transfer-templates select')!;
+  box.value = templateRef.id;
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+});
+
+it.each(LANGUAGE_OPTIONS)('reviews the complete template before opt-in and does not send its texts as user input in $value', async ({ value }) => {
+  const t = accountText(value);
+  const { host, api, render, click, button } = setup(transfer);
+  await render(source, value);
+  expect(host.textContent).toContain(t('templateHint'));
+  expect(host.textContent).not.toContain('Check the title');
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, previewId: 'read', templatePreview: readTemplate });
+  await inspect(host);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: [], inspectWorkflowTemplate: templateRef });
+  for (const text of ['Menu', 'Build menu', 'Menus for mobile', 'Show all options', 'Building', 'Test menu', 'Check the title'])
+    expect(host.querySelector('.transfer-template-text')?.textContent).toContain(text);
+  expect(button().disabled).toBe(true);
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  const add = host.querySelector<HTMLButtonElement>('.transfer-templates .secondary-button')!;
+  expect(add.textContent).toBe(t('includeTemplate'));
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, previewId: 'selected', templatePreview: included, workflowTemplateCount: 1 });
+  await click(add);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: [], includeWorkflowTemplates: [templateRef] });
+  expect(host.textContent).toContain(t('templateIncluded'));
+  expect(host.textContent).toContain('Show all options');
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  await click(button());
+  expect(api.confirmTeamTransfer).toHaveBeenCalledExactlyOnceWith({ ...source, previewId: 'selected', confirmed: true, retainLocalChanges: false });
+});
+
+it('preserves selected templates across sketch review and permits removing each before submission', async () => {
+  const { host, api, render, click } = setup({ ...transfer, choices });
+  await render();
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, previewId: 'read', choices, templatePreview: readTemplate });
+  await inspect(host);
+  const selected = { ...transfer, previewId: 'chosen', choices, templatePreview: included, workflowTemplateCount: 1 };
+  api.previewTeamTransfer.mockResolvedValueOnce(selected);
+  await click(host.querySelector('.transfer-templates .secondary-button')!);
+  await click((await expandChoices(host))[0]!);
+  const revised = choices.map(item => ({ ...item, selected: item.id === 'idea' }));
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...selected, previewId: 'drawing', choices: revised });
+  await click(host.querySelector('.transfer-choices .secondary-button')!);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: ['idea'], includeWorkflowTemplates: [templateRef] });
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, previewId: 'only-idea', choices: revised });
+  await click(host.querySelector('.transfer-templates .text-button')!);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: ['idea'] });
+  expect(host.textContent).not.toContain('Show all options');
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+});
+
+it('does not expose blocked templates or allow opting into a changed review', async () => {
+  const { host, api, render, button, click } = setup(transfer);
+  await render();
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, templatePreview: { ...templates,
+    inspecting: { ...templateRef, issue: 'unavailable' } } });
+  await inspect(host);
+  expect(host.textContent).toContain(de('templateUnavailable'));
+  expect(host.querySelector('.transfer-templates .secondary-button')).toBeNull();
+  expect(button().disabled).toBe(true);
+  await click(host.querySelector('.transfer-templates .text-button')!);
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, templatePreview: { ...readTemplate,
+    inspecting: { ...readTemplate.inspecting, revision: 4 } } });
+  await inspect(host);
+  expect(host.textContent).toContain(de('updated'));
+  expect(host.textContent).not.toContain('Show all options');
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+});
+
+it('leaves old servers usable and templates private', async () => {
+  const { host, render, button } = setup({ templateSupportMissing: true, workflow: { templates: 2, order: [] } });
+  await render();
+  expect(host.textContent).toContain(de('templateUnsupported'));
+  expect(host.querySelector('.transfer-templates')).toBeNull();
+  expect(button().disabled).toBe(false);
+});
+
 const workflow = { templates: 3, order: [{ first: 'Milestone · #a1a1a1', next: 'Review · #b2b2b2' }] };
 
 it.each(LANGUAGE_OPTIONS)('shows local workflow order and private templates without sending preview fields in $value', async ({ value }) => {

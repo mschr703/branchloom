@@ -211,7 +211,7 @@ const labels = {
   saving: { de: 'Speichert…', en: 'Saving…', fr: 'Enregistrement…', 'zh-CN': '正在保存…', ru: 'Сохранение…' },
   agentStart: { de: 'Agentenstart', en: 'Start agents', fr: 'Lancer des agents', 'zh-CN': '启动智能体', ru: 'Запуск агентов' },
   manager: { de: 'Team-Manager', en: 'Team manager', fr: 'Gestionnaire d’équipe', 'zh-CN': '团队管理器', ru: 'Менеджер команды' },
-  private: { de: 'Privaten Manager wählen', en: 'Choose private manager', fr: 'Choisir un gestionnaire privé', 'zh-CN': '选择私人管理器', ru: 'Выбрать личного менеджера' },
+  private: { de: 'Privaten Manager einrichten', en: 'Set up private manager', fr: 'Configurer le gestionnaire privé', 'zh-CN': '设置私人管理器', ru: 'Настроить личного менеджера' },
   noChoice: { de: 'Auswahl nicht erreichbar', en: 'Selection unavailable', fr: 'Sélection indisponible', 'zh-CN': '选择不可用', ru: 'Выбор недоступен' },
   loading: { de: 'Wird geladen…', en: 'Loading…', fr: 'Chargement…', 'zh-CN': '正在加载…', ru: 'Загрузка…' },
   flagHint: {
@@ -222,7 +222,7 @@ const labels = {
     ru: 'Отметьте публичный вопрос для владельца. Он решает, обращаться ли к менеджеру.',
   },
   unflag: { de: 'Markierung entfernen', en: 'Remove flag', fr: 'Retirer le signalement', 'zh-CN': '取消标记', ru: 'Снять отметку' },
-  flag: { de: 'Frage für den Owner markieren', en: 'Flag question for owner', fr: 'Signaler au propriétaire', 'zh-CN': '为所有者标记问题', ru: 'Отметить для владельца' },
+  flag: { de: 'Öffentliche Frage für den Owner vorbereiten', en: 'Prepare a public question for the owner', fr: 'Préparer une question publique pour le propriétaire', 'zh-CN': '准备向所有者公开提问', ru: 'Подготовить открытый вопрос владельцу' },
   readOnly: {
     de: 'Dieses Gespräch ist schreibgeschützt.',
     en: 'This conversation is read-only.',

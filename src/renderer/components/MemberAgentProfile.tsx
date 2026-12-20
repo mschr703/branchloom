@@ -3,7 +3,7 @@ import { chatAgentText } from './chat-agent-language';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus } from 'lucide-react';
 import type { AgentPreset } from '../../shared/types';
-import { AgentProfileFields, agentProfileInput, emptyAgentDraft, memberPrograms } from './AgentProfileFields';
+import { AgentProfileFields, agentProfileInput, emptyAgentDraft, memberPrograms, type AgentProfileDraft } from './AgentProfileFields';
 import './member-agent-profile.css';
 
 interface Props {
@@ -45,7 +45,7 @@ function NewProfileDialog({ disabled, onSaved, close, forManager }: Props & { cl
   const t = chatAgentText[useUiLanguage()];
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [draft, setDraft] = useState({ ...emptyAgentDraft, command: memberPrograms.codex });
+  const [draft, setDraft] = useState<AgentProfileDraft>({ ...emptyAgentDraft, command: memberPrograms.codex });
   const [problem, setProblem] = useState('');
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);

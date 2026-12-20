@@ -51,7 +51,7 @@ export function DesignSkillHint({ projectId, team }: ReviewScope) {
   </details>;
 }
 
-type ScopeProps = ReviewScope & { managerRole?: 'owner' | 'deputy' | 'design-only' };
+type ScopeProps = ReviewScope & { managerRole?: 'owner' | 'deputy' | 'design-only'; onDesignChange?: () => void };
 
 function Specialist({ profile, role, chosen, disabled, save }: {
   profile: DeviceManagerSettings; role: 'design' | 'disclosure'; chosen?: string | null;
@@ -83,7 +83,7 @@ function Specialist({ profile, role, chosen, disabled, save }: {
   </div>;
 }
 
-function Skills({ managerRole, ...props }: ScopeProps) {
+function Skills({ managerRole, onDesignChange, ...props }: ScopeProps) {
   const language = useUiLanguage();
   const t = skillLabels(language);
   const [open, setOpen] = useState(false);
@@ -128,6 +128,7 @@ function Skills({ managerRole, ...props }: ScopeProps) {
       const response = await window.studio.reviewSkills(request);
       if (attempt !== current.current) return;
       setState(response);
+      if (role === 'design' && (request.action === 'activate' || request.action === 'remove')) onDesignChange?.();
       setSelected(response.draft?.source === 'built-in' ? response.draft.criteria.map((_, i) => i) : []);
       if (response.draft) requestAnimationFrame(() => panel.current?.focus());
     } catch (reason) { if (attempt === current.current) setError(skillIssue(reason)); }
@@ -244,8 +245,9 @@ function Skills({ managerRole, ...props }: ScopeProps) {
   </section>;
 }
 
-export function ReviewSkills({ projectId, team, managerRole, assignmentId, assignmentRevision }: ScopeProps) {
+export function ReviewSkills({ projectId, team, managerRole, assignmentId, assignmentRevision, onDesignChange }: ScopeProps) {
   if (typeof window !== 'undefined' && !window.studio?.reviewSkills) return null;
   return <Skills key={JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId, managerRole, assignmentId, assignmentRevision])}
-    projectId={projectId} team={team} managerRole={managerRole} assignmentId={assignmentId} assignmentRevision={assignmentRevision} />;
+    projectId={projectId} team={team} managerRole={managerRole} assignmentId={assignmentId} assignmentRevision={assignmentRevision}
+    onDesignChange={onDesignChange} />;
 }

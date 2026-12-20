@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import { useUiLanguage } from '../ui-language';
+import { availabilityText } from './agent-availability-language';
+import { agentPrograms } from '../../shared/agent-program';
 import { agentLabels } from './agent-language';
 import { AGENT_ROLES, type AgentPreset } from '../../shared/types';
 import { AGENT_KIND_NAMES, agentKindName, AgentProviderMark, AgentRoleMark, agentRoleName } from './AgentIdentity';
@@ -6,12 +9,13 @@ import { AgentProgramPathButton } from './AgentProgramHelp';
 
 export type AgentProfileDraft = Omit<AgentPreset, 'id' | 'args'> & { id?: string; argumentsText: string };
 export const emptyAgentDraft: AgentProfileDraft = {
-  name: '', kind: 'codex', role: null, command: '', argumentsText: '', model: null, enabled: true,
+  name: '', kind: 'codex', role: null, command: agentPrograms.codex.command, argumentsText: '', model: null, enabled: true,
 };
 
 // Member profiles start from local defaults. Never seed a command or arguments
 // from a card, its host or another profile.
-export const memberPrograms = { codex: 'codex', claude: 'claude', gemini: 'gemini', antigravity: 'agy', custom: '' };
+export const memberPrograms = { codex: agentPrograms.codex.command, claude: agentPrograms.claude.command,
+  gemini: agentPrograms.gemini.command, antigravity: agentPrograms.antigravity.command, custom: '' };
 
 export function agentProfileInput({ argumentsText, ...draft }: AgentProfileDraft) {
   return { ...draft, name: draft.name.trim(), command: draft.command.trim(),
@@ -23,16 +27,28 @@ export function AgentProfileFields({ draft, onChange, member = false }: {
 }) {
   const language = useUiLanguage();
   const t = agentLabels(language);
+  const path = availabilityText(language);
+  const [pending, setPending] = useState<AgentPreset['kind']>();
   const patch = (change: Partial<AgentProfileDraft>) => onChange({ ...draft, ...change });
-  const custom = member && draft.kind === 'custom';
+  const custom = draft.kind === 'custom';
+  const ownCommand = !!draft.command.trim() && draft.command.trim() !== memberPrograms[draft.kind];
+  const hasValues = ownCommand || !!draft.argumentsText.trim() || !!draft.model?.trim();
+  function changeKind(kind: AgentPreset['kind'], keep: boolean) {
+    setPending(undefined);
+    if (kind === draft.kind) return;
+    patch({ kind, command: keep && ownCommand ? draft.command : memberPrograms[kind],
+      name: draft.name === AGENT_KIND_NAMES[draft.kind] ? agentKindName(kind, language) : draft.name,
+      argumentsText: keep ? draft.argumentsText : '', model: keep && kind !== 'custom' ? draft.model : null });
+  }
   return <>
     <label>{t('name')}<input name="name" autoFocus required maxLength={80} value={draft.name}
       onChange={event => patch({ name: event.target.value })} placeholder={agentKindName(draft.kind, language)} /></label>
     <div className="agent-profile-fields">
       <label><span><AgentProviderMark kind={draft.kind} />{t('type')}</span>
-        <select name="kind" value={draft.kind} onChange={event => {
+        <select name="kind" value={pending ?? draft.kind} ref={node => node?.setCustomValidity(pending ? path('switch') : '')} onChange={event => {
           const kind = event.target.value as AgentPreset['kind'];
-          patch(member ? { kind, command: memberPrograms[kind], argumentsText: '', model: null } : { kind });
+          if (kind !== draft.kind && hasValues) setPending(kind);
+          else changeKind(kind, false);
         }}>
           {Object.entries(AGENT_KIND_NAMES).map(([kind, label]) => member && kind === 'custom'
             ? <optgroup key={kind} label={t('advanced')}><option value={kind}>{t('customCLI')}</option></optgroup>
@@ -47,6 +63,13 @@ export function AgentProfileFields({ draft, onChange, member = false }: {
         </select>
       </label>
     </div>
+    {pending && <div className="agent-kind-change" role="group" aria-label={path('custom')}>
+      <p role="status">{path('switch')}</p>
+      <button type="button" className="secondary-button small" onClick={() => changeKind(pending, false)}>{path('defaults')}</button>{' '}
+      {!member && !(pending === 'custom' && draft.model) && <button type="button" className="text-button"
+        onClick={() => changeKind(pending, true)}>{path('keep')}</button>}{' '}
+      <button type="button" className="text-button" onClick={() => setPending(undefined)}>{t('cancel')}</button>
+    </div>}
     {custom && <p>{t('trustLocal')} <code>{'{prompt}'}</code> {t('passTask')}</p>}
     {(!member || custom) && <>
       <label>{t('program')}<input name="command" required value={draft.command}

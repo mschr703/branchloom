@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { conversationAgent } from '../../src/main/conversation-agent';
 import { afterEach, expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { ReviewSkillsService, extractReviewCriteria, fetchSkillSource, reviewSkillContext, reviewSkills } from '../../src/main/review-skills';
@@ -15,8 +19,41 @@ const url = 'https://github.com/example/layout/blob/main/skills/controls/SKILL.m
 let store: StudioStore;
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (store?.db.open) store.close();
   vi.useRealTimers();
+});
+
+it('matches design choices to the isolated launcher and effective model without changing prior assignments or other conversations', async () => {
+  const { scope, service, remote } = fixture();
+  const design = { ...scope, role: 'design' as const };
+  const profile = store.agents().find(item => item.kind === 'codex')!;
+  const other = store.saveAgent({ ...profile, id: undefined, name: 'Different options', args: ['--extra'] });
+  const folder = mkdtempSync(join(tmpdir(), 'branchloom-design-cli-'));
+  try {
+    vi.stubEnv('PATH', folder);
+    vi.stubEnv('LOCALAPPDATA', folder);
+    const file = join(folder, process.platform === 'win32' ? 'codex.exe' : 'codex');
+    writeFileSync(file, 'fixture only');
+    const access = remote as unknown as TeamRemoteClient;
+    store.saveWorkflowAgentSettings({ agentId: profile.id, model: 'not a supported review model', effort: null });
+    await conversationAgent(store, access, design, other.id);
+    const { draft, revision } = await service.handle({ ...scope, action: 'preview', role: 'design',
+      from: { source: 'built-in', language: 'de' } });
+    const active = await service.handle({ ...scope, action: 'activate', ticket: draft!.ticket, revision, selected: [0], confirmed: true });
+    const current = await conversationAgent(store, access, design);
+    expect(current.designSkill).toEqual({ eligible: [profile.id], launcher: true, inherited: null });
+    expect(current.overrideId).toBe(other.id);
+    await expect(conversationAgent(store, access, design, null)).rejects.toThrow('Design-Skill');
+    await expect(conversationAgent(store, access, design, other.id)).rejects.toThrow('Design-Skill');
+    expect((await conversationAgent(store, access, design, profile.id)).overrideId).toBe(profile.id);
+    expect((await conversationAgent(store, access, { ...scope, role: 'ideas' }, other.id)).designSkill).toBeUndefined();
+    rmSync(file);
+    expect((await conversationAgent(store, access, design)).designSkill?.launcher).toBe(false);
+    await expect(conversationAgent(store, access, design, profile.id)).rejects.toThrow('Design-Skill');
+    await service.handle({ ...scope, action: 'remove', role: 'design', revision: active.revision });
+    expect((await conversationAgent(store, access, design, other.id)).overrideId).toBe(other.id);
+  } finally { rmSync(folder, { force: true, recursive: true }); }
 });
 
 function fixture() {

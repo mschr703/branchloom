@@ -2,7 +2,8 @@ import type { LanguagePreference } from '../language';
 import { boardLabels, boardCount } from '../board-language';
 import { requireProjectMember } from '../project-member';
 import { teamCardNumbers } from '../team-card-numbers';
-import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { AgentIdentity } from './AgentIdentity';
+import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { MemberAgentProfile } from './MemberAgentProfile';
@@ -422,9 +423,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           const saved = readMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, ownMemberId);
           setPreferredAgentId((current) => {
             const requested = current ?? saved;
-            // Only a first visit has no preference. A missing choice requires explicit reselection.
-            if (requested === null) return enabled[0]?.id ?? null;
-            return enabled.some((agent) => agent.id === requested) ? requested : '';
+            // Keep a saved reference even when its profile disappears. Never
+            // substitute another provider or fill an empty choice by list order.
+            return requested;
           });
         }
         setMemberRun(run);
@@ -592,6 +593,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const effectiveAssigneeFilter = effectiveTeamBoardAssigneeFilter(assigneeFilter, ownMemberId,
     members?.map((member) => member.id) ?? null);
   const offline = Boolean(error && isTransportOutage(error));
+  const lookup = useAgentAvailability(selected && ownMemberId && rights?.canStartAgent && !offline ? agents : [],
+    JSON.stringify([workspaceId, projectId, ownMemberId, selected?.id]), true);
+  const programBlocked = lookup.blocked(profile);
   const create = useRef<TeamCardCreateHandle>(null);
   const [createReady, setCreateReady] = useState(false);
   const editable = Boolean(board && ownMemberId && rights && !rights.archived && !error);
@@ -891,9 +895,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           if (agents.some((agent) => agent.id === agentId)) chooseAgent(agentId);
         }}>
           {!profile && <option value="" disabled>{t('pickAgent')}</option>}
-          {agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, agent.role, language)}</option>)}</select>
-          {profile ? <AgentIdentity agent={profile} /> :
+          {agents.map((agent) => <option key={agent.id} value={agent.id}>{lookup.label(agent)}</option>)}</select>
+          {profile ? <AgentIdentity agent={profile} /> : preferredAgentId &&
             <small role="status">{t('missingProfile')}</small>}</label>}
+        {!offline && <AgentAvailability key={profile?.id} agent={profile} lookup={lookup} team disabled={workerBusy} />}
         {ownMemberId && Array.isArray(agentList) && <MemberAgentProfile key={ownMemberId + '/' + selected.id}
           disabled={workerBusy || offline} onSaved={saved => {
             setAgentList(current => Array.isArray(current) ? [...current, saved] : current);
@@ -914,13 +919,13 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           </label>}
         {ownMemberId && !selected.workflowStep && selected.coordination && selected.runGate?.dependencies.length === 1 && <TeamFollowStart
           key={ownMemberId + selected.id} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
-          card={selected} cards={board.cards} profile={profile} offline={offline} hasCheckout={Boolean(checkoutPath)}
+          card={selected} cards={board.cards} profile={programBlocked ? undefined : profile} offline={offline} hasCheckout={Boolean(checkoutPath)}
           paused={board.projectPauseState !== 'active'} modelOverride={modelOverride.trim()} />}
         <TeamStepStart workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id}
           revision={selected.revision} language={language} step={selected.workflowStep} profileId={selectedAgentId ?? ''}
           model={modelOverride} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
-        {workflowStep => <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
-          if (!ownMemberId || workflowStep === null) return;
+        {workflowStep => <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
+          if (!ownMemberId || !selectedAgentId || programBlocked || workflowStep === null) return;
           const actorIdAtStart = ownMemberId;
           const allowSupplements = supplementOptIn.current?.checked;
           if (supplementOptIn.current) supplementOptIn.current.checked = false;

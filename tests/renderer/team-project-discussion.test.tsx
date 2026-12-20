@@ -1262,3 +1262,46 @@ it('allows reading other topics and explicitly clearing a sealed draft after los
     expect(postTeamProjectMessage).not.toHaveBeenCalled();
   } finally { await view.unmount(); }
 });
+
+it('indexes only real marked messages of the current topic and focuses the selected source without posting', async () => {
+  const sources = [sample({ id: 'm1', body: '@Manager Engine bereit?' }),
+    sample({ id: 'm2', body: '@Manager Läuft es mobil?', authorName: 'Jo' }),
+    sample({ id: 'empty', body: '@Manager ' }), sample({ id: 'own', authorId: memberId, body: '@Manager Selbst' }),
+    sample({ id: 'card', topicCardId: 'other', body: '@Manager Andere Karte' }),
+    sample({ id: 'other', projectId: 'other', body: '@Manager Fremdes Projekt' }),
+    sample({ id: 'inline', body: 'Hallo @Manager' })];
+  const listTeamProjectMessages = vi.fn().mockResolvedValue(sources);
+  const postTeamProjectMessage = vi.fn();
+  const requestTeamManagerReply = vi.fn();
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage, requestTeamManagerReply,
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId, repliesSupported: false }) }, true, [], true);
+  try {
+    await act(async () => view.root.render(view.view()));
+    const menu = () => view.host.querySelector<HTMLSelectElement>('.manager-marked-questions');
+    expect([...menu()!.options].map(option => option.value)).toEqual(['', 'm2', 'm1']);
+    expect(menu()!.options[1]!.textContent).toContain('Jo');
+    expect(menu()!.options[1]!.textContent).toContain('Läuft es mobil?');
+    await act(async () => {
+      menu()!.value = 'm1';
+      menu()!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(document.activeElement).toBe(view.host.querySelector('#team-message-m1'));
+    const click = async (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+    await click('.team-discussion-mute');
+    expect(menu()).toBeNull();
+    await click('.team-discussion-mute');
+    expect(menu()).toBeTruthy();
+    listTeamProjectMessages.mockResolvedValue([]);
+    await click('.team-discussion-refresh');
+    expect(menu()).toBeNull();
+    listTeamProjectMessages.mockResolvedValue(sources);
+    await click('.team-discussion-refresh');
+    expect(menu()).toBeTruthy();
+    listTeamProjectMessages.mockRejectedValue(new Error('Team access was revoked'));
+    await click('.team-discussion-refresh');
+    expect(menu()).toBeNull();
+    expect(view.host.textContent).not.toContain('Läuft es mobil?');
+    expect(requestTeamManagerReply).not.toHaveBeenCalled();
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});

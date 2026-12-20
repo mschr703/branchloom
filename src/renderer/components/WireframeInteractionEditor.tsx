@@ -21,6 +21,7 @@ export function WireframeInteractionEditor({ elements, interactions, disabled, o
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const suppressFocusOpen = useRef(false);
+  const restoreTrigger = useRef(false);
   const interaction = interactions[selected] ?? null;
   const selectedButton = buttons.find((item) => item.id === interaction?.triggerElementId);
   const selectedPanel = panels.find((item) => item.id === interaction?.panelElementId);
@@ -29,8 +30,34 @@ export function WireframeInteractionEditor({ elements, interactions, disabled, o
   const nextPair = (['click', 'hover', 'focus'] as const).flatMap((trigger) => buttons.map((button) => ({ button, trigger })))
     .find(({ button, trigger }) => !interactions.some((item) => item.triggerElementId === button.id && item.trigger === trigger));
 
-  useLayoutEffect(() => { suppressFocusOpen.current = false; setOpen(false); }, [selected, interaction?.triggerElementId, interaction?.panelElementId, interaction?.trigger]);
-  useEffect(() => { if (open) panelRef.current?.focus(); }, [open]);
+  useLayoutEffect(() => {
+    restoreTrigger.current = false;
+    suppressFocusOpen.current = false;
+    setOpen(false);
+  }, [selected, interaction?.triggerElementId, interaction?.panelElementId, interaction?.trigger]);
+  useLayoutEffect(() => {
+    if (!open) {
+      if (restoreTrigger.current) {
+        restoreTrigger.current = false;
+        suppressFocusOpen.current = true;
+        triggerRef.current?.focus();
+        if (document.activeElement !== triggerRef.current) suppressFocusOpen.current = false;
+      }
+      return;
+    }
+    const panel = panelRef.current;
+    if (!panel) return;
+    const previous = document.activeElement;
+    panel.focus();
+    if (document.activeElement === panel) return;
+    // Chromium can still be revealing the editor on its first layout. Retry
+    // once after layout, unless another control has received focus meanwhile.
+    const retry = () => {
+      if (document.activeElement === previous && panel.isConnected && panelRef.current === panel) panel.focus();
+    };
+    const timer = window.setTimeout(retry, 64);
+    return () => window.clearTimeout(timer);
+  }, [open]);
   useEffect(() => { if (selected >= interactions.length) setSelected(Math.max(0, interactions.length - 1)); }, [interactions.length, selected]);
   function replace(next: WireframeInteraction) {
     const updated = [...interactions]; updated[selected] = next; onChange(updated);
@@ -41,14 +68,13 @@ export function WireframeInteractionEditor({ elements, interactions, disabled, o
     setSelected(interactions.length);
   }
   function close(returnFocus = true) {
+    restoreTrigger.current = returnFocus;
     setOpen(false);
-    if (returnFocus) {
-      suppressFocusOpen.current = interaction?.trigger === 'focus' || interaction?.trigger === 'hover';
-      requestAnimationFrame(() => triggerRef.current?.focus());
-    }
   }
   function focusTrigger() {
-    if (suppressFocusOpen.current) { suppressFocusOpen.current = false; return; }
+    // A native web view can deliver focusin after React restored the trigger.
+    // Keep this return suppressed only until focus actually leaves it.
+    if (suppressFocusOpen.current) return;
     if (interaction?.trigger === 'focus' || interaction?.trigger === 'hover') setOpen(true);
   }
   const duration = reduced ? 0 : interaction?.durationMs ?? 0;
@@ -95,7 +121,7 @@ export function WireframeInteractionEditor({ elements, interactions, disabled, o
         const preview = event.currentTarget;
         requestAnimationFrame(() => { if (preview.isConnected && !preview.contains(document.activeElement)) setOpen(false); });
       }}>
-        <button ref={triggerRef} type="button" className="secondary-button small" aria-controls={panelId} aria-expanded={open} onFocus={focusTrigger} onPointerEnter={() => { if (interaction.trigger === 'hover') setOpen(true); }} onClick={() => { if (interaction.trigger === 'click') open ? close() : setOpen(true); }}>{selectedButton?.text || 'Fläche umschalten'}</button>
+        <button ref={triggerRef} type="button" className="secondary-button small" aria-controls={panelId} aria-expanded={open} onFocus={focusTrigger} onBlur={() => { suppressFocusOpen.current = false; }} onPointerEnter={() => { if (interaction.trigger === 'hover') setOpen(true); }} onClick={() => { if (interaction.trigger === 'click') open ? close() : setOpen(true); }}>{selectedButton?.text || 'Fläche umschalten'}</button>
         <div className={`wireframe-interaction-backdrop${open ? ' is-open' : ''}`} aria-hidden="true" />
         <div ref={panelRef} id={panelId} className={`wireframe-interaction-panel${open ? ' is-open' : ''}${midpoint ? ` has-midpoint at-${midpoint.atPercent}` : ''}`} tabIndex={open ? -1 : undefined} role="region" aria-label={selectedPanel?.text || 'Geöffnete Fläche'} aria-hidden={!open} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); close(); } }}>
           <strong>{selectedPanel?.text || 'Fläche'}</strong><button type="button" className="secondary-button small" tabIndex={open ? 0 : -1} onClick={() => close()}>Schließen</button>

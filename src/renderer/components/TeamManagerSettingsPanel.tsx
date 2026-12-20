@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
+import { managerEntry } from './ManagerNavigation';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, ChevronDown, X } from 'lucide-react';
@@ -17,10 +18,11 @@ interface SettingsProps {
   suggestedAgent?: AgentPreset;
   onSaved?: () => void;
   onBusyChange?: (busy: boolean) => void;
+  onQuestion?: () => void;
 }
 
 export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwner, localOwner = isOwner, profiles, suggestedAgent,
-  onSaved, onBusyChange }: SettingsProps) {
+  onSaved, onBusyChange, onQuestion }: SettingsProps) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
   const initiativeLabels: Record<TeamManagerInitiative, string> = {
@@ -95,8 +97,13 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   };
 
   const unavailable = currentSaved?.repliesSupported === false;
+  const memberEntry = unavailable && !isOwner && !localOwner;
+  const entry = managerEntry[language];
   const content = <div className="team-manager-settings-body">
-      {unavailable ? <p>{t.noReplies}</p>
+      {memberEntry ? <>
+        <p>{entry.explain}</p>
+        {onQuestion && <button type="button" className="text-button" onClick={onQuestion}>{entry.chat}</button>}
+      </> : unavailable ? <p>{t.noReplies}</p>
         : isOwner && !localOwner ? <p>{t.host}</p>
         : <p>{t.scope}</p>}
       {!currentSaved && !error ? <p>{t.loadingSettings}</p> : null}
@@ -135,7 +142,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
       <small>{currentSaved?.agentName ? <><AgentIdentity name={savedProfile?.name ?? currentSaved.agentName}
         kind={savedProfile?.kind ?? currentSaved.agentKind ?? agents.find((item) => item.id === currentSaved.agentId)?.kind} role="management" />
         {(savedProfile?.enabled ?? currentSaved.agentEnabled) === false && ' ' + t.disabled}</>
-        : error ? t.noChoice : !currentSaved ? t.loading : t.notSelected}</small>
+        : error ? t.noChoice : !currentSaved ? t.loading : memberEntry ? entry.member : t.notSelected}</small>
       <span className="team-manager-edit">{canEdit ? currentSaved?.agentId ? t.changeProfile : t.choose : t.details}<ChevronDown size={15} aria-hidden="true" /></span>
     </summary>
     {content}

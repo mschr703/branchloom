@@ -582,6 +582,24 @@ it('rechecks access before exposing earlier advice and forgets it on denial with
   expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
+it('retains the private answer until the user deliberately changes their profile', async () => {
+  const { api, click, host } = await setup();
+  const discard = vi.fn(() => false);
+  vi.stubGlobal('confirm', discard);
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  await click('Profil ändern');
+  expect(discard).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Profilwechsel'));
+  expect(host.querySelector('.device-manager-answer')?.textContent).toContain(answer.answer);
+  discard.mockReturnValue(true);
+  await click('Profil ändern');
+  expect(host.querySelector('.device-manager-answer')).toBeNull();
+  expect(host.querySelector('.device-manager-profile select')).toBeTruthy();
+  expect(api.startDeviceManager).toHaveBeenCalledOnce();
+  expect(api.saveDeviceManager).not.toHaveBeenCalled();
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
 it('keeps selection, preview, model use, and publishing a team agreement separate', async () => {
   const { api, click, change, host } = await setup();
   expect(api.deviceManagerSettings).toHaveBeenCalledWith(scope);

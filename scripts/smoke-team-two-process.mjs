@@ -940,12 +940,16 @@ try {
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-member-worker-agent option')]
     .find((option) => option.value === ${JSON.stringify(fakeAgent.id)})) &&
     document.querySelector('.remote-member-worker .team-agent-setup')?.textContent.includes('member-code') &&
-    !document.querySelector('.remote-member-worker-actions .primary-button')?.disabled`),
+    document.querySelector('.remote-member-worker-agent select')?.value === '' &&
+    document.querySelector('.remote-member-worker-actions .primary-button')?.disabled`),
   'member-owned CLI and checkout after authorization', 20_000);
   await member.page.evaluate(`(() => { const select = document.querySelector('.remote-member-worker-agent select');
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(select, ${JSON.stringify(fakeAgent.id)}); select.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('.remote-member-worker-actions .primary-button').click(); })()`);
+    setter.call(select, ${JSON.stringify(fakeAgent.id)}); select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-agent select')?.value ===
+    ${JSON.stringify(fakeAgent.id)} && Boolean(document.querySelector('.remote-member-worker-actions .primary-button:not(:disabled)'))`),
+  'selected local CLI ready for a member start', 20_000);
+  await member.page.evaluate(`document.querySelector('.remote-member-worker-actions .primary-button').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-output')
     ?.textContent.includes('read synthetic project')`), 'member CLI output in the card', 20_000);
   await member.page.evaluate(`document.querySelector('.remote-team-card-detail button[aria-label="Karte schließen"]').click()`);

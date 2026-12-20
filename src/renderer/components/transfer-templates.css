@@ -1,0 +1,11 @@
+.transfer-plan .transfer-templates { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.transfer-templates > h3 { margin-bottom: 0; }
+.transfer-templates > label { display: grid; gap: 4px; min-width: 0; }
+.transfer-templates select { width: 100%; min-width: 0; }
+.transfer-templates summary { overflow-wrap: anywhere; }
+.transfer-templates .account-line { flex-wrap: wrap; }
+.transfer-template-text { min-width: 0; max-height: min(36vh, 360px); overflow: auto; overflow-wrap: anywhere;
+  margin-block: 8px; padding-inline: 12px; border-left: 2px solid var(--border); line-height: 1.5; }
+.transfer-template-text p { white-space: pre-wrap; }
+.transfer-template-text ol { margin: 8px 0; padding-inline-start: 20px; }
+.transfer-template-text li + li { margin-top: 8px; }

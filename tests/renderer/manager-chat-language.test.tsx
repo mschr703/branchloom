@@ -9,6 +9,7 @@ import { DeviceTeamManager } from '../../src/renderer/components/DeviceTeamManag
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
 import { TeamManagerSettingsPanel } from '../../src/renderer/components/TeamManagerSettingsPanel';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import { ManagerNavigation } from '../../src/renderer/components/ManagerNavigation';
 
 const choices = [
   ['de', 'Deine Frage', 'Team-Manager', 'Vorschau ansehen', 'An Codex senden'],
@@ -17,6 +18,27 @@ const choices = [
   ['zh-CN', '你的问题', '团队管理器', '查看预览', '发送给 Codex'],
   ['ru', 'Ваш вопрос', 'Менеджер команды', 'Открыть предпросмотр', 'Отправить в Codex'],
 ] as const;
+
+it.each([
+  ['de', 'Im Projekt öffnen', 'Übergaben und Fachfragen', 'Freigaben'],
+  ['en', 'Open in project', 'Handoffs and specialist questions', 'Approvals'],
+  ['fr', 'Ouvrir dans le projet', 'Relais et avis spécialisés', 'Approbations'],
+  ['zh-CN', '在项目中打开', '交接和专家咨询', '审批'],
+  ['ru', 'Открыть в проекте', 'Передача работы и вопросы специалистам', 'Согласования'],
+] as const)('uses the %s labels for private navigation without reading or starting the specialist', (language, name, handoff, decisions) => {
+  const deviceManagerFollowup = vi.fn();
+  vi.stubGlobal('studio', { deviceManagerFollowup });
+  try {
+    const markup = renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
+      <ManagerNavigation scope={{ workspaceId: 'ws', projectId: 'p', memberId: 'm' }}
+        navigate={vi.fn()} manager handoffs decisions />
+    </UiLanguageContext.Provider>);
+    expect(markup).toContain(name);
+    expect(markup).toContain(handoff);
+    expect(markup).toContain(decisions);
+    expect(deviceManagerFollowup).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it.each(choices)('renders %s and keeps the private question unchanged without approving it',
   async (language, label, manager, preview, confirm) => {

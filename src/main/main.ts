@@ -85,6 +85,7 @@ import { createOutputErrorCard, previewOutputErrors } from './output-errors';
 import { BrowserSessionPersistence } from './browser-persistence';
 import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
+import { passiveAgentLookup } from './agent-availability';
 import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './task-revisions';
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
@@ -1341,7 +1342,12 @@ function installIpc(): void {
   bind('bulkUpdateCards', (input: Parameters<StudioAPI['bulkUpdateCards']>[0]) => db.bulkUpdateCards(input));
   bind('reorderCard', (input: Parameters<StudioAPI['reorderCard']>[0]) => db.reorderCard(input));
   bind('agents', () => db.agents());
-  bind('detectAgents', () => detectAgents(db.agents()));
+  const locateAgents = passiveAgentLookup(() => db.agents());
+  bind('locateAgents', locateAgents);
+  bind('detectAgents', (input: Parameters<StudioAPI['detectAgents']>[0]) => {
+    locateAgents.clear();
+    return detectAgents(db.agents(), process.env, input);
+  });
   bind('agentProgramAction', agentProgramActions({
     profile: id => db.agent(id),
     guide: url => shell.openExternal(url),
@@ -5239,9 +5245,14 @@ function createWindow(): void {
               const trigger = preview?.querySelector('button');
               const panel = preview?.querySelector('.wireframe-interaction-panel');
               if (!(trigger instanceof HTMLButtonElement) || !(panel instanceof HTMLElement)) throw new Error('Interaktionsvorschau fehlt.');
+              if (!trigger.checkVisibility({ visibilityProperty: true })) throw new Error('Interaktionsknopf ist nicht sichtbar.');
+              trigger.focus();
+              if (document.activeElement !== trigger) throw new Error('Interaktionsknopf ist nicht fokussierbar.');
               trigger.click();
               for (let attempt = 0; attempt < 100 && (!panel.classList.contains('is-open') || document.activeElement !== panel); attempt++) await new Promise((resolve) => setTimeout(resolve, 30));
-              if (!panel.classList.contains('is-open') || document.activeElement !== panel) throw new Error('Klick öffnete die Vorschau nicht mit Fokus auf der Fläche.');
+              if (!panel.isConnected) throw new Error('Interaktionsvorschau wurde beim Öffnen ersetzt.');
+              if (!panel.classList.contains('is-open')) throw new Error('Klick öffnete die Vorschau nicht.');
+              if (document.activeElement !== panel) throw new Error('Geöffnete Vorschau hat den Tastaturfokus verloren.');
               panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
               for (let attempt = 0; attempt < 100 && (panel.classList.contains('is-open') || document.activeElement !== trigger); attempt++) await new Promise((resolve) => setTimeout(resolve, 30));
               if (panel.classList.contains('is-open') || document.activeElement !== trigger) throw new Error('Escape schloss die Fläche nicht mit Fokusrückgabe.');

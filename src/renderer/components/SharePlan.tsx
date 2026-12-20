@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, GitBranch } from 'lucide-react';
-import type { TransferGit, TransferPreview } from '../../shared/team-plan-transfer';
+import type { TransferGit, TransferPreview, TransferTemplateRef } from '../../shared/team-plan-transfer';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { teamAccessText } from './team-access-language';
 import type { AccountTeam } from './AccountDirectory';
 import { TransferChoices } from './TransferChoices';
+import { TransferTemplates } from './TransferTemplates';
 
 function LocalGit({ git }: { git: TransferGit }) {
   const t = accountText(useUiLanguage());
@@ -45,6 +46,7 @@ function Summary({ data }: { data: TransferPreview }) {
   const labels = { project: t('plan'), card: t('cards'), criterion: t('cards'), column: t('columns'), idea: t('ideas'),
     section: 'Whiteboard', edge: t('graph'), node: t('elements'), line: 'Whiteboard' };
   const at = data.blockedAt;
+  const localTemplates = (data.workflow?.templates ?? 0) - (data.templatePreview?.selected.length ?? 0);
   return <>
     <section>
       <h3>{t('plan')}</h3>
@@ -65,7 +67,7 @@ function Summary({ data }: { data: TransferPreview }) {
     </section>
     <section>
       <h3>{t('localOnly')}</h3>
-      {!!data.workflow?.templates && <div className="transfer-stat">{t('localTemplates')}<b>{data.workflow.templates}</b></div>}
+      {localTemplates > 0 && <div className="transfer-stat">{t('localTemplates')}<b>{localTemplates}</b></div>}
       {Object.entries(data.excluded).map(([field, count]) => count > 0 &&
         <div className="transfer-stat" key={field}>{t(field === 'references' ? 'refs' : field as 'images' | 'notes' | 'attachments' | 'automation')}<b>{count}</b></div>)}
       <small>{t('privateMore')}</small>
@@ -86,7 +88,8 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
   const [attempt, setAttempt] = useState(0);
   const [retain, setRetain] = useState(false);
   const pending = useRef(false);
-  const review = useRef<{ scope: string; includeIds: string[] } | null>(null);
+  const review = useRef<{ scope: string; includeIds: string[]; templates: TransferTemplateRef[];
+    inspect?: TransferTemplateRef } | null>(null);
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [confirming, setConfirming] = useState(false);
   const { workspaceId, memberId: expectedMemberId } = team;
@@ -95,17 +98,33 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
   const reviewed = new Set(data?.choices?.filter(item => item.selected).map(item => item.id));
   const selected = picked ?? reviewed;
   const dirty = selected.size !== reviewed.size || [...selected].some(id => !reviewed.has(id));
+  const choosing = !!data?.templatePreview?.inspecting;
+  const chosenTemplates = data?.templatePreview?.selected.map(({ id, revision }) => ({ id, revision })) ?? [];
+  function refresh(templates: TransferTemplateRef[], inspect?: TransferTemplateRef) {
+    if (pending.current || data?.canCancel || data?.previouslyImported) return;
+    review.current = { scope, includeIds: [...selected], templates, inspect };
+    setData(null);
+    setAttempt(n => n + 1);
+  }
   const fail = (reason: unknown) => setError(String(reason).match(/\b(?:PLAN|CLOUD)_[A-Z]+\b/)?.[0] ?? 'FAILED');
   useEffect(() => {
     let live = true;
     setError(''); setData(null); setRetain(false); setPicked(null);
-    const chosen = review.current?.scope === scope ? review.current.includeIds : null;
+    const chosen = review.current?.scope === scope ? review.current : null;
     review.current = null;
     void window.studio.previewTeamTransfer({ projectId, workspaceId, expectedMemberId,
-      ...(chosen ? { includeIds: chosen } : {}) }).then(result => {
+      ...(chosen ? { includeIds: chosen.includeIds } : {}),
+      ...(chosen?.templates.length ? { includeWorkflowTemplates: chosen.templates } : {}),
+      ...(chosen?.inspect && { inspectWorkflowTemplate: chosen.inspect }) }).then(result => {
       if (!live) return;
       if (result.projectId !== projectId || result.workspaceId !== workspaceId || result.expectedMemberId !== expectedMemberId)
         setError('CLOUD_CONFLICT');
+      else if (!result.blocked && !result.previouslyImported && !result.canCancel &&
+        ((result.templatePreview?.selected.length ?? 0) !== (chosen?.templates.length ?? 0) ||
+          result.templatePreview?.selected.some(item => !chosen?.templates.some(ref =>
+            item.id === ref.id && item.revision === ref.revision)) ||
+          chosen?.inspect?.id !== result.templatePreview?.inspecting?.id ||
+          chosen?.inspect?.revision !== result.templatePreview?.inspecting?.revision)) setError('PLAN_CHANGED');
       else setData(result);
     }).catch(e => { if (live) fail(e); });
     return () => { live = false; };
@@ -122,7 +141,7 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     finally { pending.current = false; busy(false); }
   }
   async function confirm() {
-    if (!data || dirty || pending.current || data.pendingChanges || data.blocked || (data.localChanged && !retain)) return;
+    if (!data || choosing || dirty || pending.current || data.pendingChanges || data.blocked || (data.localChanged && !retain)) return;
     pending.current = true;
     setConfirming(true);
     busy(true);
@@ -134,6 +153,7 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     finally { pending.current = false; busy(false); setConfirming(false); }
   }
   const problem: Record<string, string> = { PLAN_PENDING: t('pending'), PLAN_ACTIVE: t('busy'), PLAN_INVALID: t('bad'),
+    PLAN_TEMPLATES: t('templateUnsupported'), PLAN_LIMIT: t('templateLimit'),
     PLAN_LINKED: a.alreadyHosted, PLAN_CHANGED: t('updated'), CLOUD_LOCKED: a.ownerOnly, CLOUD_LIMIT: a.limited,
     CLOUD_UPDATE: t('unsupported'), CLOUD_INVALID: t('bad'), CLOUD_FULL: t('full'), CLOUD_EXPIRED: t('changed') };
   if (error) return <div className="account-form"><p role="alert">{problem[error] || t('retry')}</p>
@@ -152,25 +172,24 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     {full && <p role="alert">{t('full')}</p>}
     {data.previouslyImported ? <>
       <p>{t('receipt')}</p>
+      {!!data.workflowTemplateCount && <p>{t('localTemplates')} · {data.workflowTemplateCount}</p>}
       {data.localChanged && <WorkflowOrder data={data} />}
       {data.blocked && <p role="alert">{t('secret')}</p>}
       {data.localChanged && <label className="account-checkbox"><input type="checkbox" checked={retain}
         onChange={event => setRetain(event.currentTarget.checked)} />{t('differs')}</label>}
     </> : <>
       <p>{t('access')}</p>
-      {!!data.choices?.length && <TransferChoices key={data.previewId} choices={data.choices} selected={selected}
-        locked={!!data.canCancel || confirming} dirty={dirty} onChange={setPicked} onReview={() => {
-          if (pending.current || data.canCancel || !dirty) return;
-          review.current = { scope, includeIds: [...selected] };
-          setData(null);
-          setAttempt(n => n + 1);
-        }} />}
-      {!dirty && <>
+      {!choosing && !!data.choices?.length && <TransferChoices key={data.previewId} choices={data.choices} selected={selected}
+        locked={!!data.canCancel || confirming} dirty={dirty} onChange={setPicked} onReview={() => refresh(chosenTemplates)} />}
+      {data.templateSupportMissing && <p role="status">{t('templateUnsupported')}</p>}
+      {!dirty && !data.blocked && data.templatePreview && <TransferTemplates data={data.templatePreview}
+        locked={!!data.canCancel || confirming} onReview={refresh} />}
+      {!dirty && !choosing && <>
         <div className="transfer-blocks"><Summary data={data} /></div>
         <p>{t('afterTransfer')}</p>
       </>}
     </>}
-    <button type="button" className="primary-button" disabled={dirty || confirming || data.blocked || data.pendingChanges || full || (data.localChanged && !retain)}
+    <button type="button" className="primary-button" disabled={choosing || dirty || confirming || data.blocked || data.pendingChanges || full || (data.localChanged && !retain)}
       onClick={() => void confirm()}>{data.previouslyImported ? t('open') : t('confirmTransfer')}</button>
   </div>;
 }

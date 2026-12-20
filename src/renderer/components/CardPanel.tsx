@@ -1,4 +1,5 @@
 import { AgentIdentity } from './AgentIdentity';
+import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -262,6 +263,8 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   const defaultAgentId = columnAgent?.id ?? '';
   const chosenAgentId = agentId || defaultAgentId;
   const chosenAgent = enabledAgents.find((item) => item.id === chosenAgentId);
+  const lookup = useAgentAvailability(!card.archivedAt && !hasRunningSession ? enabledAgents : [],
+    JSON.stringify(['local', card.projectId, card.id]));
   const unsavedCard = title.trim() !== card.title || description !== card.description || priority !== card.priority
     || Boolean(labelDraft.trim()) || labels.join('\n') !== card.labels.join('\n');
   const memoryAvailable = chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
@@ -286,7 +289,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }, [memoryChoice, memory]);
   useEffect(() => { setMemoryNotice(''); }, [card.id]);
   async function startAgent() {
-    if (starting || previewChoice.blocked) return;
+    if (starting || previewChoice.blocked || lookup.blocked(chosenAgent)) return;
     setStarting(true);
     setMemoryNotice('');
     setMemoryChoice(null);
@@ -314,7 +317,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const parallelWarning = parallelStartWarning(runGate, useWorktree);
-  const startBlocked = !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning);
+  const startBlocked = !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning) || lookup.blocked(chosenAgent);
 
 
   async function saveCard(event: React.FormEvent<HTMLFormElement>) {
@@ -569,10 +572,11 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         </div></details>
         <div className="section-heading"><Bot size={19} /><h3>{board('agent')}</h3></div>
         <p className="section-copy">{card.archivedAt ? t.archivedAgent : columnAgent ? <>{t.columnPrefix.replace('{column}', () => cardColumn?.name ?? '')}<AgentIdentity agent={columnAgent} />{t.columnSuffix}</> : cardColumn?.agentId ? t.columnUnavailable : t.noAgent}</p>
-        {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{cardAgentLabel(language, item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{cardAgentLabel(language, item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label>}
+        {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label>}
         <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
         {chosenAgent?.kind === 'codex' ? <><label className="field-label">{t.codexMode}<select aria-label={t.codexMode} value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">{t.oneShot}</option><option value="interactive">{t.interactive}</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? t.oneShotHint : t.interactiveHint}</p></> : null}
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> {t.useWorktree}</span></label>
+        {!card.archivedAt && !hasRunningSession && <AgentAvailability key={chosenAgent?.id} agent={chosenAgent} lookup={lookup} disabled={starting} />}
         {previewChoice.option}
         <ParallelRunPanel key={card.id} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}

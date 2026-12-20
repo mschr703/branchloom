@@ -14,7 +14,7 @@ interface Props {
 }
 
 /** The team view has no local profile list. Offer the same device-only CLI help here.
- * Version checks run only on request or after an explicit installation. */
+ * Version checks run only on request and only for the profiles shown here. */
 export function ConversationPrograms({ agents, checks, onChecked, disabled }: Props) {
   const t = agentLabels(useUiLanguage());
   const [detecting, setDetecting] = useState(false);
@@ -22,10 +22,12 @@ export function ConversationPrograms({ agents, checks, onChecked, disabled }: Pr
   const enabled = agents.filter(agent => agent.enabled && agent.kind === 'codex');
   const programs = [...new Map(enabled.map(agent => [agent.command, agent])).values()];
 
-  async function check() {
+  async function check(version = false) {
     if (detecting) return;
     setDetecting(true); setFailure(false);
-    try { onChecked(await window.studio.detectAgents()); }
+    const profileIds = enabled.map(agent => agent.id);
+    try { onChecked(version ? await window.studio.detectAgents({ profileIds })
+      : await window.studio.locateAgents({ profileIds, refresh: true })); }
     catch { onChecked([]); setFailure(true); }
     finally { setDetecting(false); }
   }
@@ -33,7 +35,7 @@ export function ConversationPrograms({ agents, checks, onChecked, disabled }: Pr
   return <section className="conversation-programs" aria-label={t('programs')}>
     <div className="agent-profiles-head">
       <strong>{t('programs')}</strong>
-      <button className="text-button" type="button" disabled={disabled || detecting} onClick={() => void check()}>
+      <button className="text-button" type="button" disabled={disabled || detecting || !programs.length} onClick={() => void check(true)}>
         <RefreshCw size={15} aria-hidden className={detecting ? 'spin' : ''} />{t(detecting ? 'checking' : 'check')}
       </button>
     </div>

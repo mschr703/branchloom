@@ -2,6 +2,8 @@ import type { ConversationProfile, ConversationScope } from '../shared/conversat
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { resolveAgentLauncher } from './agent-launcher';
+import { reviewSkills } from './review-skills';
+import { isolatedReviewerLauncher, isVisualReviewer } from './visual-review-cli';
 
 const invalid = 'Dieses Gespräch gehört zu einem anderen Projekt oder Teamkonto.';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -47,6 +49,19 @@ export async function conversationAgent(store: StudioStore, remote: TeamRemoteCl
     }
     await remote.checkoutSession(team.workspaceId, session);
   }
+  let designSkill: ConversationProfile['designSkill'];
+  if (role === 'design' && reviewSkills(store, { projectId, team }).active.some(item => item.role === 'design')) {
+    const agents = store.agents();
+    const workflow = store.workflowAgentSettings();
+    const fallback = agents.find(agent => agent.id === workflow.agentId);
+    const eligible = agents.filter(isVisualReviewer).map(agent => agent.id);
+    const inherited = fallback && isVisualReviewer({ ...fallback, model: workflow.model ?? fallback.model }) ? fallback.id : null;
+    let launcher = false;
+    try { launcher = Boolean(isolatedReviewerLauncher()); } catch { /* No usable local launcher. */ }
+    designSkill = { eligible, inherited, launcher };
+    if (choice !== undefined && (!launcher || !(choice === null ? inherited : eligible.includes(choice))))
+      throw new Error('Für den Design-Skill ist ein verfügbares Codex-Standardprofil erforderlich.');
+  }
   if (choice === null) store.db.prepare('DELETE FROM settings WHERE key = ?').run(id);
   else if (choice !== undefined) {
     const agent = typeof choice === 'string' && store.agent(choice);
@@ -54,5 +69,5 @@ export async function conversationAgent(store: StudioStore, remote: TeamRemoteCl
     store.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json')
       .run(id, JSON.stringify(agent.id));
   }
-  return { ...conversationProfile(store, scope), codexStatus: standardCodexStatus() };
+  return { ...conversationProfile(store, scope), codexStatus: standardCodexStatus(), ...(designSkill && { designSkill }) };
 }

@@ -20,6 +20,7 @@ import { DirectRunSupplement } from './DirectRunSupplement';
 import { TeamRunSupplement } from './TeamRunSupplement';
 import { ManagerMoments } from './ManagerMoments';
 import { ManagerFollowups } from './ManagerFollowups';
+import { managerEntry, ManagerNavigation, type ManagerNavigate } from './ManagerNavigation';
 import { momentCopy } from './manager-moment-language';
 import type { ManagerFocus } from '../../shared/device-manager';
 import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
@@ -29,6 +30,9 @@ interface Props extends DeviceManagerScope {
   board: CollaborativeTeamBoard;
   members?: TeamProjectMember[];
   onPrivateAnswers?: (held: boolean) => void;
+  onPrivateWork?: (held: boolean) => void;
+  onFocusHandoffs?: () => void;
+  onManagerNavigate?: ManagerNavigate;
   profileOnly?: boolean;
   profileAssignment?: { id: string; revision: number };
   initialQuestion?: string;
@@ -127,8 +131,9 @@ export function DeviceTeamManager(props: Props) {
 }
 
 function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAnswers, profileOnly, profileAssignment, initialQuestion, topicCardId,
-  onPrepareReply, onOpenCard, onOpenRun, onEditing, offline = false }: Props) {
+  onPrepareReply, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, offline = false }: Props) {
   const language = useUiLanguage();
+  const entry = managerEntry[language];
   const t = teamManagerText[language];
   const { label } = momentCopy(language);
   const messages: Record<typeof codes[keyof typeof codes], string> = {
@@ -193,6 +198,13 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     if (!busy && focusProfile.current) { focusProfile.current = false; profileChoice.current?.focus(); }
   }, [busy, agentId]);
   const dirty = Boolean(settings && agentId !== (settings.agentId ?? ''));
+  const privateWork = Boolean(settings && (dirty || planning || editing || following || busy === 'run' || busy === 'stop' ||
+    projection || answer || history.length ||
+    (question.trim() && question !== defaultQuestion)));
+  useLayoutEffect(() => {
+    onPrivateWork?.(privateWork);
+    return () => onPrivateWork?.(false);
+  }, [privateWork, onPrivateWork]);
   const selected = settings?.profiles.find(p => p.id === agentId);
   const available = selected && !choosing && !dirty && settings;
   const blocked = Boolean(busy || editing || planning || offline || following);
@@ -366,6 +378,10 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
       <header>
         <h3>{profileOnly ? t.privateTeam : t.device}</h3>
         <span><LockKeyhole size={13} aria-hidden="true" /> {t.onlyYou}</span>
+        {onManagerNavigate && settings && !offline &&
+          <ManagerNavigation scope={scope} navigate={onManagerNavigate} manager decisions
+            topic={topic?.id} openCard={onOpenCard}
+            handoffs={!onOpenRun && !!available && !!board.cards.length && board.queueState !== 'running'} />}
       </header>
       {settings?.deputy && <p><DeputyIdentity assignment={settings.deputy} /> · {deputyLabels(language)('personal')}</p>}
       {settings ? <>
@@ -375,7 +391,10 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             {selected.role && selected.role !== 'management' && <span>{agentRoleName(selected.role, language)}</span>}
             {selected.model && <span>{selected.model}</span>}
             {!projection && <button type="button" className="text-button" disabled={blocked}
-              onClick={() => { clear(); setHistory([]); setChoosing(true); }}>{t.changeProfile}</button>}
+              onClick={() => {
+                if ((answer || history.length) && !window.confirm(entry.change)) return;
+                clear(); setHistory([]); setChoosing(true);
+              }}>{t.changeProfile}</button>}
           </> : <>
           <label>{t.fixedProfile}
             <select ref={profileChoice} value={agentId} disabled={blocked || Boolean(projection)} onChange={event => {
@@ -405,12 +424,20 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             }} />}
         </div> : !available && !settings.deputy && <p>{t.privacy}</p>}
         {profileOnly && available && <p>{t.openChat}{t.privateAction.replace('{name}', () => selected.name)}{t.privateSuffix}</p>}
-        {!board.cards.length && available && <p>{t.firstSteps}</p>}
+        {!board.cards.length && available && !profileOnly && !topicCardId && <>
+          <p>{t.firstSteps}</p>
+          <div className="device-manager-actions">
+            {!question.trim() && !projection && !answer && <button type="button" className="text-button" disabled={blocked}
+              onClick={() => { setQuestion(entry.question); questionBox.current?.focus(); }}>{entry.start}</button>}
+            {onManagerNavigate && <button type="button" className="text-button" disabled={blocked}
+              onClick={() => onManagerNavigate('board', scope)}>{entry.board}<ArrowUpRight size={14} aria-hidden /></button>}
+          </div>
+        </>}
         {!profileOnly && available && <>
           {onOpenRun && report && !offline && !editing && !planning && !busy && !projection && !answer && !selectedTopic &&
             board.queueState !== 'running' && typeof window.studio.deviceManagerFollowup === 'function' &&
             <ManagerFollowups key={settings.revision} settings={settings} board={board} onOpenRun={onOpenRun} onBusy={setFollowing}
-              members={members} onOpenCard={onOpenCard} onPrivateAnswers={onPrivateAnswers}
+              members={members} onOpenCard={onOpenCard} onPrivateAnswers={onPrivateAnswers} onFocusHandoffs={onFocusHandoffs}
               onBudget={attempts => setSettings(current => current && current.attempts !== attempts ? { ...current, attempts } : current)} />}
           {report && !blocked && !projection && !answer && !initialQuestion && !guided && question === defaultQuestion &&
             <ManagerMoments key={settings.deputy?.id ?? memberId} scope={scope} settings={settings} report={report}

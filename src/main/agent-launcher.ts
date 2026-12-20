@@ -7,7 +7,7 @@ export function resolveExecutable(command: string, env: NodeJS.ProcessEnv = proc
   if (isAbsolute(command)) return existsSync(command) && statSync(command).isFile() ? command : null;
   if (/[\\/]/.test(command) || !/^[\w.-]+$/.test(command)) return null;
   const suffixes = process.platform === 'win32' && !extname(command) ? ['.exe', '.com', '.cmd', '.bat', ''] : [''];
-  for (const directory of (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)) {
+  for (const directory of (env.PATH ?? env.Path ?? '').split(delimiter).filter(isAbsolute)) {
     for (const suffix of suffixes) {
       const candidate = join(directory, `${command}${suffix}`);
       if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
@@ -20,6 +20,12 @@ export function resolveExecutable(command: string, env: NodeJS.ProcessEnv = proc
     const binary = command.replace(/\.exe$/i, '') + '.exe';
     const linked = join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', binary);
     if (existsSync(linked) && statSync(linked).isFile()) return linked;
+    if (/^codex$/i.test(command)) {
+      // Some WinGet packages install only this shim. Never return the wrapper
+      // itself as a fallback executable, even when the current PATH is stale.
+      const wrapper = join(env.LOCALAPPDATA, 'CodexCLI', 'bin', 'codex.cmd');
+      if (existsSync(wrapper)) return codexWinGetTarget(wrapper, env.LOCALAPPDATA);
+    }
   }
   // The official Windows installer puts agy here. Electron may retain an old PATH.
   if (process.platform === 'win32' && /^agy(?:\.exe)?$/i.test(command) && env.LOCALAPPDATA) {
@@ -34,6 +40,25 @@ export function resolveExecutable(command: string, env: NodeJS.ProcessEnv = proc
 }
 
 export interface AgentLauncher { executable: string; prefixArgs: string[] }
+
+function readShim(path: string) {
+  try {
+    const stat = statSync(path);
+    if (!stat.isFile() || stat.size > 32_000) return null;
+    const source = readFileSync(path, 'utf8');
+    return source.length > 32_000 || /\0/.test(source) ? null : source;
+  } catch { return null; }
+}
+
+function codexWinGetTarget(executable: string, local: string) {
+  const wrapper = readShim(executable)?.replace(/^\uFEFF/, '').trimEnd().match(/^@echo off\r?\n"([^"\r\n]+)" %\*$/i);
+  if (!wrapper || !isAbsolute(wrapper[1]!)) return null;
+  const target = resolve(wrapper[1]!);
+  const packageRoot = resolve(local, 'Microsoft', 'WinGet', 'Packages');
+  const packagePath = relativePath(packageRoot, target);
+  return /^OpenAI\.Codex_Microsoft\.WinGet\.Source_[^\\/]+[\\/]codex-[a-z0-9_-]+\.exe$/i.test(packagePath)
+    && existsSync(target) && statSync(target).isFile() ? target : null;
+}
 
 export function codexPackagedArgs(launcher: AgentLauncher, agent: Pick<AgentPreset, 'kind'>, platform: NodeJS.Platform = process.platform): string[] {
   // The Windows app-bundled Codex binary needs its standalone transport when
@@ -53,22 +78,15 @@ export function resolveAgentLauncher(command: string, env: NodeJS.ProcessEnv = p
   if (!executable) return null;
   if (/\.bat$/i.test(executable)) return null;
   if (!/\.cmd$/i.test(executable)) return { executable, prefixArgs: [] };
-  let source: string;
-  try { source = readFileSync(executable, 'utf8'); } catch { return null; }
-  if (source.length > 32_000 || /\0/.test(source)) return null;
   // The official Codex WinGet installation adds a two-line codex.cmd pointing
   // at its native binary. Accept only that exact wrapper and package layout.
   if (process.platform === 'win32' && env.LOCALAPPDATA && basename(executable).toLowerCase() === 'codex.cmd'
     && resolve(dirname(executable)).toLowerCase() === resolve(env.LOCALAPPDATA, 'CodexCLI', 'bin').toLowerCase()) {
-    const wrapper = source.replace(/^\uFEFF/, '').trimEnd().match(/^@echo off\r?\n"([^"\r\n]+)" %\*$/i);
-    if (wrapper && isAbsolute(wrapper[1]!)) {
-      const target = resolve(wrapper[1]!);
-      const packageRoot = resolve(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages');
-      const packagePath = relativePath(packageRoot, target);
-      if (/^OpenAI\.Codex_Microsoft\.WinGet\.Source_[^\\/]+[\\/]codex-[a-z0-9_-]+\.exe$/i.test(packagePath)
-        && existsSync(target) && statSync(target).isFile()) return { executable: target, prefixArgs: [] };
-    }
+    const target = codexWinGetTarget(executable, env.LOCALAPPDATA);
+    return target ? { executable: target, prefixArgs: [] } : null;
   }
+  const source = readShim(executable);
+  if (!source) return null;
   const last = source.trimEnd().split(/\r?\n/).at(-1) ?? '';
   // Both npm's %~dp0 and pnpm/Yarn's %dp0% forms are common. The prefix of
   // the last line may contain cmd's endLocal boilerplate; it is never run.

@@ -42,14 +42,20 @@ export function isVisualReviewer(agent: AgentPreset): boolean {
   } catch { return false; }
 }
 
+/** The design picker and the actual isolated process require the same launcher. */
+export function isolatedReviewerLauncher(env = environment()) {
+  const launcher = resolveAgentLauncher('codex', env);
+  if (!launcher || launcher.prefixArgs.length > 1 ||
+    (launcher.prefixArgs.length && !/[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js$/i.test(launcher.prefixArgs[0]!))) return null;
+  return launcher;
+}
+
 /** Both local reviewers use the same fixed capabilities. Never forward profile arguments. */
 export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, prompt: string, mode: 'image' | 'text',
   effort?: import('../shared/types').WorkflowAgentSettings['effort']): CodexPipeProcess {
   const env = environment();
-  const launcher = resolveAgentLauncher('codex', env);
-  if (!isVisualReviewer(agent) || !launcher || launcher.prefixArgs.length > 1 ||
-    (launcher.prefixArgs.length && !/[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js$/i.test(launcher.prefixArgs[0]!)))
-    throw new Error('Codex CLI nicht verfügbar.');
+  const launcher = isolatedReviewerLauncher(env);
+  if (!isVisualReviewer(agent) || !launcher) throw new Error('Codex CLI nicht verfügbar.');
   const args = [...launcher.prefixArgs, '--no-daemon', '-a', 'never', 'exec', '--ignore-user-config', '--ignore-rules',
     '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '--json',
     ...disabled.flatMap((name) => ['--disable', name]), '--enable', 'skip_host_skill_discovery',

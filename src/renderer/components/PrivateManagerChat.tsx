@@ -1,9 +1,10 @@
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Settings2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { DeviceTeamManager } from './DeviceTeamManager';
+import { managerEntry, type ManagerNavigate } from './ManagerNavigation';
 
 type Props = {
   workspaceId: string; projectId: string; memberId: string;
@@ -15,11 +16,19 @@ type Props = {
   deputyRevision?: number;
   onPrepareReply?: (answer: string) => void;
   onOpenCard?: (id: string) => void;
+  onPrivateWork?: (held: boolean) => void;
+  onManagerNavigate?: ManagerNavigate;
 };
 
 /** A private question is never submitted through the team composer or copied from its draft. */
-export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, topicCardId, onPrepareReply, deputy, deputyRevision }: Props) {
-  const t = teamManagerText[useUiLanguage()];
+export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, topicCardId, onPrepareReply, deputy, deputyRevision, onPrivateWork, onManagerNavigate }: Props) {
+  const language = useUiLanguage();
+  const t = teamManagerText[language];
+  const [held, setHeld] = useState(false);
+  useLayoutEffect(() => {
+    onPrivateWork?.(held);
+    return () => onPrivateWork?.(false);
+  }, [held, onPrivateWork]);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [failed, setFailed] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
@@ -56,7 +65,8 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
 
   return <section className="manager-in-chat" aria-label={t.privateChat}>
     <nav>
-      <button ref={back} className="text-button" type="button" onClick={onBack}>
+      <button ref={back} className="text-button" type="button"
+        onClick={() => { if (!held || window.confirm(managerEntry[language].leave)) onBack(); }}>
         <ArrowLeft size={16} aria-hidden />{t.backChat}</button>
       {onManage && <button className="text-button" type="button" onClick={onManage}>
         <Settings2 size={15} aria-hidden />{t.manage}</button>}
@@ -64,7 +74,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
     {initialQuestion && <p className="manager-source-line">{t.fromTeam}</p>}
     {board ? <DeviceTeamManager initialQuestion={initialQuestion} topicCardId={topicCardId} onPrepareReply={onPrepareReply} board={board} workspaceId={workspaceId} projectId={projectId}
       profileAssignment={deputy && deputyRevision ? { id: deputy.id, revision: deputyRevision } : undefined}
-      memberId={memberId} onOpenCard={onOpenCard} />
+      memberId={memberId} onOpenCard={onOpenCard} onPrivateWork={setHeld} onManagerNavigate={onManagerNavigate} />
       : failed ? <p role="alert">{t.accessError}</p>
         : <p role="status">{t.checkingAccess}</p>}
   </section>;

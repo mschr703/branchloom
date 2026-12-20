@@ -7,6 +7,7 @@ type Props = ComponentProps<typeof TeamProjectDiscussion> & {
   deviceMode?: 'inline' | 'manage';
   deviceDeputyRevision?: number;
   onPrivateChange?: (active: boolean) => void;
+  onPrivateWork?: (held: boolean) => void;
   onRecheck?: () => void;
   onOpenCard?: (id: string) => void;
 };
@@ -16,7 +17,7 @@ export function TeamChatChannel(props: Props) {
   return <MemberChannel key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
 }
 
-function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onDeviceManager, onRecheck, onOpenCard, ...channel }: Props) {
+function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPrivateWork, onDeviceManager, onRecheck, onOpenCard, ...channel }: Props) {
   const { active, workspaceId, projectId, memberId, canAskManager, canPost, focusTopic, deviceDeputy } = channel;
   const [device, setDevice] = useState<{ name?: string; version: number }>();
   const [question, setQuestion] = useState<{ source?: TeamProjectMessage; topicCardId?: string }>();
@@ -58,13 +59,14 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onDe
   return <>
     {inPrivate && <PrivateManagerChat workspaceId={workspaceId} projectId={projectId} memberId={memberId}
       onManage={onDeviceManager} onOpenCard={onOpenCard} onBack={back} deputy={deviceDeputy}
+      onPrivateWork={onPrivateWork} onManagerNavigate={channel.onManagerNavigate}
       deputyRevision={deviceDeputyRevision}
       topicCardId={source?.topicCardId ?? question?.topicCardId} initialQuestion={source?.body.replace(/\s+/gu, ' ').trim()}
       onPrepareReply={source && canPost ? answer => {
         setDraft({ source, memberId, workspaceId, answer });
         back();
       } : undefined} />}
-    <TeamProjectDiscussion {...channel} active={active && !inPrivate}
+    <TeamProjectDiscussion {...channel} active={active && !inPrivate} onOpenCard={onOpenCard}
       onDeviceManager={available && device ? (deviceMode === 'inline' ? () => setQuestion({}) : onDeviceManager) : undefined}
       onDiscussCard={available && device && deviceMode === 'inline' ? topicCardId => setQuestion({ topicCardId }) : undefined}
       onDiscussMessage={available && device?.name && deviceMode === 'inline' ? message => setQuestion({ source: message }) : undefined}

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { codexPackagedArgs, resolveAgentLauncher, type AgentLauncher } from './agent-launcher';
+import { localPrograms } from './agent-availability';
 import { spawn as spawnPty } from 'node-pty';
 import type { AgentCapability, AgentDetection, AgentPreset, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
@@ -89,10 +90,23 @@ async function inspectAgent(kind: AgentPreset['kind'], command: string, env: Nod
   return { kind, command, profileId, available: result.status === 'ready', ...result };
 }
 
-export async function detectAgents(profiles: AgentPreset[] = [], env: NodeJS.ProcessEnv = process.env): Promise<AgentDetection[]> {
-  const standard = (['codex', 'claude', 'gemini', 'antigravity'] as const).map((kind) => inspectAgent(kind, kind === 'antigravity' ? 'agy' : kind, env));
-  const saved = profiles.map((profile) => inspectAgent(profile.kind, profile.command, env, profile.id));
-  return Promise.all([...standard, ...saved]);
+export async function detectAgents(profiles: AgentPreset[] = [], env: NodeJS.ProcessEnv = process.env,
+  input?: { profileIds: string[] }): Promise<AgentDetection[]> {
+  // Only an explicit version check reaches this path. Preserve the separate
+  // rows for standard and saved profiles, but do not probe the same CLI twice.
+  const checks = new Map<string, Promise<AgentDetection>>();
+  if (input !== undefined && !Array.isArray(input?.profileIds)) throw new Error('Invalid agent selection.');
+  return Promise.all(localPrograms(profiles, input).map(async item => {
+    const key = JSON.stringify([item.kind, item.command]);
+    let check = checks.get(key);
+    if (!check) {
+      check = inspectAgent(item.kind, item.command, env).catch(() => ({
+        ...item, available: false, status: 'error' as const, version: null,
+      }));
+      checks.set(key, check);
+    }
+    return { ...await check, ...item };
+  }));
 }
 
 function codexWorkflowProfileArgs(profileArgs: string[]): string[] {

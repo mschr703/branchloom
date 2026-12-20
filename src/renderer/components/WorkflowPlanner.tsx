@@ -71,7 +71,9 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
   useEffect(() => {
     let active = true;
     setLoaded(false);
-    Promise.all([window.studio.workflowAgentSettings(), window.studio.detectAgents().catch(() => [])])
+    Promise.all([window.studio.workflowAgentSettings(), window.studio.locateAgents?.({
+      profileIds: snapshot.agents.filter(agent => agent.enabled && agent.kind === 'codex').map(agent => agent.id),
+    }).catch(() => []) ?? []])
       .then(([saved, available]) => { if (active) { setSettings(saved); setDetections(available); setLoaded(true); } })
       .catch((reason: unknown) => { if (active) { setError(errorMessage(reason)); setLoaded(true); } });
     return () => { active = false; };

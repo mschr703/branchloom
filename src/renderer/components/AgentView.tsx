@@ -81,6 +81,7 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
   const proposedManager = snapshot.agents.find(item => item.id === managerChoice && item.kind === 'codex' && item.enabled);
   const [detections, setDetections] = useState<AgentDetection[]>([]);
   const [detecting, setDetecting] = useState(false);
+  const [profileRevision, setProfileRevision] = useState(0);
   const [detectError, setDetectError] = useState('');
   const detectionRequest = useRef(0);
   const [evidence, setEvidence] = useState<AgentCapabilityEvidence[]>([]);
@@ -126,18 +127,21 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
     catch (reason) { setEvidenceError(reason instanceof Error ? reason.message : String(reason)); }
   }
 
-  async function detect() {
+  async function detect(version = false, refresh = true) {
     const request = ++detectionRequest.current;
     setDetecting(true); setDetectError('');
     void refreshEvidence();
     try {
-      const next = await window.studio.detectAgents();
-      if (request === detectionRequest.current) setDetections(next);
+      const next = version ? await window.studio.detectAgents() : await window.studio.locateAgents({ refresh });
+      if (request === detectionRequest.current) {
+        setDetections(next);
+        if (refresh) setProfileRevision(value => value + 1);
+      }
     } catch {
       if (request === detectionRequest.current) { setDetections([]); setDetectError(t('failure')); }
     } finally { if (request === detectionRequest.current) setDetecting(false); }
   }
-  useEffect(() => { void detect(); }, []);
+  useEffect(() => { void detect(false, false); }, []);
   useEffect(() => { if (!snapshot.agents.some((agent) => agent.id === selectedAgentId)) setSelectedAgentId(snapshot.agents[0]?.id ?? ''); }, [snapshot.agents, selectedAgentId]);
 
   function edit(agent: AgentPreset) { setDraft({ ...agent, argumentsText: agent.args.join('\n') }); }
@@ -160,12 +164,13 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
     </header>
     {snapshot.team && <TeamManagerSettingsPanel key={snapshot.team.workspaceId}
       workspaceId={snapshot.team.workspaceId} isOwner profiles={snapshot.agents} />}
-    <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} detections={detections} onOpen={onOpenConversation} />
-    <ReviewSkills projectId={snapshot.project.id} />
+    <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} detections={detections}
+      profileRevision={profileRevision} onOpen={onOpenConversation} />
+    <ReviewSkills projectId={snapshot.project.id} onDesignChange={() => setProfileRevision(value => value + 1)} />
     <section className="agent-project-profiles" aria-label={t('profiles')}>
       <div className="agent-profiles-head"><h3>{t('saved')}</h3>
         <button className="text-button" type="button" aria-label={t('detect')}
-          disabled={detecting} onClick={() => void detect()}>
+          disabled={detecting} onClick={() => void detect(true)}>
           <RefreshCw size={15} aria-hidden="true" className={detecting ? 'spin' : ''} />
           {detecting ? t('checking') : t('check')}
         </button>

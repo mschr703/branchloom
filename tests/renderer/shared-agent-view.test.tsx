@@ -28,7 +28,8 @@ function appointment(): DeviceDeputy {
 }
 const refreshAccess = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
 
-async function setup(role: 'viewer' | 'owner' | 'editor' | 'admin', canStart = false, grant?: DeviceDeputy) {
+async function setup(role: 'viewer' | 'owner' | 'editor' | 'admin', canStart = false, grant?: DeviceDeputy,
+  installed = true) {
   const member = { role, id: 'member', roleRevision: 1, projectAccess: role === 'viewer' ? 'read' : 'edit',
     canManageTask: role === 'owner' || Boolean(grant), canStartAgent: canStart };
   const project = { id: scope.projectId, canManageTask: true, canStartAgent: canStart, canAcceptPlan: true };
@@ -50,7 +51,11 @@ async function setup(role: 'viewer' | 'owner' | 'editor' | 'admin', canStart = f
     ...(grant && { conversationAgent: vi.fn().mockRejectedValue(new Error('No conversation profile')) }),
     deviceManagerSettings: vi.fn().mockResolvedValue(settings),
     saveDeviceManager: vi.fn().mockResolvedValue({ ...settings, revision: 4, agentId: 'second' }),
-    agents: vi.fn().mockResolvedValue(profiles),
+    agents: vi.fn().mockResolvedValue(profiles.map(item => ({ ...item, command: 'codex', args: [] }))),
+    locateAgents: vi.fn().mockResolvedValue(profiles.map(item => ({
+      profileId: item.id, kind: item.kind, command: 'codex', status: installed ? 'found' : 'missing', available: installed, version: null,
+    }))),
+    detectAgents: vi.fn(), agentProgramAction: vi.fn(),
     saveTeamManagerSettings: vi.fn(), snapshot: vi.fn(), startSession: vi.fn(), teamManagerCoordination: vi.fn(),
   };
   vi.stubGlobal('studio', service);
@@ -78,6 +83,7 @@ it('keeps the manager read-only and never reads device profiles or a local proje
   expect(service.teamProjectMembers).toHaveBeenCalledWith({ ...scope, expectedMemberId: 'member' });
   expect(service.snapshot).not.toHaveBeenCalled();
   expect(service.agents).not.toHaveBeenCalled();
+  expect(service.locateAgents).not.toHaveBeenCalled();
   expect(service.teamAgentSetup).not.toHaveBeenCalled();
   expect(service.deviceManagerSettings).not.toHaveBeenCalled();
   expect(host.querySelector('select, .member-profile-add')).toBeNull();
@@ -90,6 +96,7 @@ it('routes a member without a start grant to the team owner without inspecting a
   expect(host.textContent).toContain('Agentenstart');
   expect(host.querySelector('.team-agent-setup, .shared-agent-choice')).toBeNull();
   expect(service.agents).not.toHaveBeenCalled();
+  expect(service.locateAgents).not.toHaveBeenCalled();
   expect(service.teamAgentSetup).not.toHaveBeenCalled();
   await click('Team öffnen');
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith('team');
@@ -109,12 +116,39 @@ it('connects a matching local checkout and opens the board without starting an a
   expect(service.chooseTeamAgentFolder).toHaveBeenCalledExactlyOnceWith(actor);
   expect(host.textContent).toContain('Arbeitskopie bereit in work');
   expect(host.textContent).not.toContain('Repository-Adresse');
+  const choice = host.querySelector<HTMLSelectElement>('.shared-agent-choice select')!;
+  expect(choice.value).toBe('');
+  expect(service.locateAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: ['first', 'second'], refresh: false });
+  expect(host.textContent).not.toContain('Zum Board');
+  await act(async () => { choice.value = 'first'; choice.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(host.textContent).toContain('Auf meinem Gerät ausführen');
+  expect(host.querySelector('.agent-availability')?.textContent).toContain('Anmeldung und Modellzugriff ungeprüft');
+  expect(service.detectAgents).not.toHaveBeenCalled();
+  expect(service.agentProgramAction).not.toHaveBeenCalled();
   await click('Zum Board');
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith('board');
   expect(service.publishTeamAgentBase).not.toHaveBeenCalled();
   expect(service.setTeamAgentStart).not.toHaveBeenCalled();
   expect(service.startTeamMemberAgent).not.toHaveBeenCalled();
+});
+
+it('explains unavailable programs before a first team selection and never recommends starting with a missing CLI', async () => {
+  const { host, service, click } = await setup('editor', true, undefined, false);
+  service.chooseTeamAgentFolder.mockResolvedValueOnce({ ...base, checkoutPath: '/synthetic/work', localCommit: base.commit, ready: true });
+  await click('Ordner wählen');
+  const choice = host.querySelector<HTMLSelectElement>('.shared-agent-choice select')!;
+  expect(choice.value).toBe('');
+  expect(host.querySelector('.agent-availability')?.textContent).toContain('Kein Programmpfad bestätigt');
+  await act(async () => { choice.value = 'first'; choice.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(host.textContent).not.toContain('Zum Board');
+  expect(host.querySelector('.agent-availability')?.textContent).toContain('OpenAI');
+  service.locateAgents.mockResolvedValue([{ profileId: 'first', kind: 'codex', command: 'codex', available: true, status: 'found', version: null }]);
+  await click('Pfad erneut prüfen');
+  expect(choice.value).toBe('first');
+  expect(host.textContent).toContain('Zum Board');
+  expect(service.startTeamMemberAgent).not.toHaveBeenCalled();
+  expect(service.agentProgramAction).not.toHaveBeenCalled();
+  expect(service.detectAgents).not.toHaveBeenCalled();
 });
 
 it('removes checkout controls on grant withdrawal even when a folder selection finishes late', async () => {
@@ -147,7 +181,7 @@ it('shows the owner route for an unset base without letting an admin publish one
 it('limits a card profile to the current workspace, member and project and clears it on denial', async () => {
   const { host, service } = await setup('editor', true);
   const selector = host.querySelector<HTMLSelectElement>('.shared-agent-choice select')!;
-  expect(selector.value).toBe('first');
+  expect(selector.value).toBe('');
   await act(async () => {
     selector.value = 'second'; selector.dispatchEvent(new Event('change', { bubbles: true }));
   });
@@ -215,8 +249,8 @@ it('limits the acting deputy to their private manager and skills, keeping conver
   expect(service.saveDeviceManager).toHaveBeenCalledExactlyOnceWith({
     ...scope, memberId: 'member', agentId: 'second', expectedRevision: 3, assignmentId: 'temporary', assignmentRevision: 3 });
   expect(service.saveTeamManagerSettings).not.toHaveBeenCalled();
-  expect(host.querySelector<HTMLSelectElement>('.shared-agent-choice select')?.value).toBe('first');
-  await click('Vertretung verwalten');
+  expect(host.querySelector<HTMLSelectElement>('.shared-agent-choice select')?.value).toBe('');
+  await click('Zum Team-Manager');
   expect(onOpenManager).toHaveBeenCalledOnce();
   service.teamManagerDeputy.mockResolvedValue({ ...grant, assignment: null, revision: 4, acceptedHere: false });
   await refreshAccess();

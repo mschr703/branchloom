@@ -84,7 +84,16 @@ function setup(canManageTask: boolean, canStartAgent = false, canShareResult = f
     pendingTeamMemberResultShare, prepareTeamMemberResultShare, sendTeamMemberResultShare,
     pendingCardPlanningDecisions, teamCardPlanningRequests,
     checkTeamMemberResultShareReceipt, cancelTeamMemberResultShare,
-    async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
+    async cleanup() { await act(async () => { root.unmount(); }); host.remove();
+      window.localStorage.removeItem(memberAgentPreferenceKey(workspaceId, projectId, uuid('000000000097'))); } };
+}
+
+async function selectLocalProfile(host: HTMLElement) {
+  const select = host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
+  await act(async () => {
+    select.value = uuid('000000000098');
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
 }
 
 it.each(['owner', 'admin without acceptance', 'expired', 'viewer', 'paused', 'queue', 'unavailable', 'missing profile'])(
@@ -706,6 +715,7 @@ it('keeps the failed team context check visible when a worker never started', as
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await selectLocalProfile(view.host);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
     expect(view.host.textContent).toContain(startError);
     expect(view.host.textContent).not.toContain('Ergebnis im Worktree prüfen');
@@ -718,6 +728,7 @@ it('lets a member select a Codex model for a single card without changing the sa
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await selectLocalProfile(view.host);
     const field = view.host.querySelector<HTMLInputElement>('.remote-worker-model input')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'test-model');
@@ -739,6 +750,7 @@ it('adds the limited request channel only to the explicitly selected manual run 
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    await selectLocalProfile(view.host);
     const option = () => view.host.querySelector<HTMLInputElement>('.run-supplement-choice input')!;
     expect(option().checked).toBe(false);
     await act(async () => option().click());
@@ -777,12 +789,45 @@ it('requires a separate decision on the worker card and distinguishes that decis
   } finally { await view.cleanup(); }
 });
 
+it('retains the chosen device profile when its CLI is missing and rechecks only local IDs before allowing a start', async () => {
+  const view = setup(false, true);
+  const id = uuid('000000000098');
+  const key = memberAgentPreferenceKey(workspaceId, projectId, uuid('000000000097'));
+  window.localStorage.setItem(key, id);
+  const row = { profileId: id, command: 'codex', kind: 'codex', version: null };
+  const locateAgents = vi.fn().mockResolvedValueOnce([{ ...row, available: false, status: 'missing' }])
+    .mockResolvedValue([{ ...row, available: true, status: 'found' }]);
+  const detectAgents = vi.fn();
+  const agentProgramAction = vi.fn();
+  Object.assign(window.studio, { locateAgents, detectAgents, agentProgramAction });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    expect(locateAgents).not.toHaveBeenCalled();
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(locateAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: [id], refresh: false });
+    const start = view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!;
+    expect(start.disabled).toBe(true);
+    expect(view.host.querySelector('.agent-availability')?.textContent).toContain('Programm fehlt');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.agent-availability button:last-of-type')!.click(); });
+    expect(locateAgents).toHaveBeenLastCalledWith({ profileIds: [id], refresh: true });
+    expect(start.disabled).toBe(false);
+    expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(id);
+    expect(window.localStorage.getItem(key)).toBe(id);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+    expect(detectAgents).not.toHaveBeenCalled();
+    expect(agentProgramAction).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it('offers the member-owned agent only with the project capability and uses the local profile', async () => {
   const view = setup(false, true);
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     expect(view.host.textContent).toContain('Auf meinem Gerät ausführen');
+    expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.disabled).toBe(true);
+    await selectLocalProfile(view.host);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
     expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'),
       expectedRevision: 0, agentId: uuid('000000000098') });
@@ -795,6 +840,7 @@ it('shows the owner pause on the shared board and disables member starts until r
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await selectLocalProfile(view.host);
     const start = view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!;
     expect(view.host.querySelector('.remote-team-board-pause')?.textContent).toContain('Projektpause angefordert');
     expect(start.disabled).toBe(true);
@@ -828,7 +874,8 @@ it('remembers the chosen local CLI and requires a new selection if it is disable
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     const select = view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
-    expect(select.value).toBe(firstId);
+    expect(select.value).toBe('');
+    expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.disabled).toBe(true);
     await act(async () => { select.value = secondId; select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(window.localStorage.getItem(storageKey)).toBe(secondId);
     await act(async () => { view.root.render(<></>); });
@@ -919,6 +966,9 @@ it('shows a real setup path instead of an empty agent picker and does not confus
     expect(view.host.querySelector('.member-profile-add')?.textContent).toBe('Agent anlegen');
     expect(start().disabled).toBe(true);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click(); });
+    expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe('');
+    expect(start().disabled).toBe(true);
+    await selectLocalProfile(view.host);
     expect(view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(uuid('000000000098'));
     expect(start().disabled).toBe(false);
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
@@ -1035,6 +1085,9 @@ it('requires explicit local custom settings, keeps the prior selection on failur
     expect(v.selected()).toBe(previous);
     expect(window.localStorage.getItem(profileKey)).toBeNull();
     await v.fill('kind', 'gemini');
+    expect(v.field('command')?.value).toBe('my-test-cli');
+    expect(v.field('kind')?.checkValidity()).toBe(false);
+    await v.click('.agent-kind-change .secondary-button');
     await v.click(submitProfile);
     expect(v.saveAgent).toHaveBeenLastCalledWith({ name: 'New tool', role: null, kind: 'gemini',
       command: 'gemini', args: [], model: null, enabled: true });
@@ -1163,6 +1216,7 @@ it('keeps worker controls and pending reports scoped to each card while two loca
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Karte „Build sign-in“ in „To Do“ öffnen"]')!.click(); });
+    await selectLocalProfile(view.host);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); });
     expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(true);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Karte „Build profile“ in „To Do“ öffnen"]')!.click(); });
@@ -1845,6 +1899,7 @@ it('retains the last authenticated draft during a transport outage but blocks ne
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await selectLocalProfile(view.host);
     view.teamBoard.mockRejectedValueOnce(new Error("Error invoking remote method 'studio:teamBoard': Error: Coordinator is unavailable."));
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-filters > .text-button')!.click(); });
     expect(view.host.textContent).toContain('Build sign-in');
@@ -2627,6 +2682,7 @@ it('uses a scoped member opt-in and reports a shared area before start without b
     expect(view.host.querySelector('.team-area-notice')?.textContent).toContain('Datenschema');
     expect(view.host.querySelector('.team-area-notice')?.textContent).toContain('sperrt weder Dateien noch Starts');
     expect(view.host.querySelector('.manager-signal-summary')?.textContent).toContain('Datenschema');
+    await selectLocalProfile(view.host);
     expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions button')?.disabled).toBe(false);
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
   } finally { await view.cleanup(); vi.useRealTimers(); }

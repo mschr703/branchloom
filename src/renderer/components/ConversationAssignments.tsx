@@ -16,6 +16,7 @@ type Props = {
   agents?: AgentPreset[];
   detections?: AgentDetection[];
   showPrograms?: boolean;
+  profileRevision?: number;
   team?: { workspaceId: string; memberId: string; owner: boolean };
   onOpen?: OpenConversation;
 };
@@ -28,7 +29,7 @@ export function ConversationAssignments(props: Props) {
 }
 
 /** Device choices only. Never list another member's local profiles. */
-function Assignments({ projectId, agents, team, onOpen, detections, showPrograms }: Props) {
+function Assignments({ projectId, agents, team, onOpen, detections, showPrograms, profileRevision }: Props) {
   const language = useUiLanguage();
   const t = agentLabels(language);
   const rows = {
@@ -44,6 +45,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
   const pending = useRef(false);
   const context = team && { workspaceId: team.workspaceId, expectedMemberId: team.memberId };
   const supplied = Boolean(agents);
+  const identity = JSON.stringify(agents?.map(agent => [agent.id, agent.kind, agent.command, agent.enabled, agent.args, agent.model]));
   useEffect(() => {
     if (!window.studio.conversationAgent) return;
     let active = true;
@@ -62,7 +64,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
     };
     void read();
     return () => { active = false; };
-  }, [retry, supplied]);
+  }, [retry, supplied, identity, profileRevision, manualChecks]);
 
   if (!results) return null;
   const profiles = agents ?? results.agents;
@@ -81,7 +83,9 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
         setResults(previous => previous && ({ ...previous, items: previous.items.map(item => {
           if (!item.profile) return item;
           const { overrideId } = item.profile;
-          return { ...item, profile: { ...item.profile, workflowId: settings.agentId, settings: overrideId ? item.profile.settings : settings } };
+          const skill = item.profile.designSkill;
+          return { ...item, profile: { ...item.profile, workflowId: settings.agentId, settings: overrideId ? item.profile.settings : settings,
+            ...(skill && { designSkill: { ...skill, inherited: skill.eligible.includes(choice) ? choice : null } }) } };
         }) }));
       } else {
         const scope = { projectId, role, ...(context && { team: context }) };
@@ -103,12 +107,13 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
       const workflow = role === 'workflows';
       const id = profile?.settings.agentId;
       const agent = profiles.find(row => row.id === id);
-      const problem = agent && choiceProblem(agent, checks);
+      const skill = profile?.designSkill;
+      const problem = agent && choiceProblem(agent, checks, skill, !profile?.overrideId);
       const stored = (workflow ? id : profile?.overrideId) ?? '';
       const editing = editor?.role === role;
       const choice = editing ? editor.choice : stored;
       const target = profiles.find(item => item.id === (choice || profile?.workflowId));
-      const valid = target && !choiceProblem(target, checks);
+      const valid = target && !choiceProblem(target, checks, skill, !choice);
       const source = workflow ? t('device') : profile?.overrideId ? t('project') : t('defaultWorkflow');
       return <div key={role} className="conversation-assignment" data-task={role}>
         <button className="assignment-target" type="button" disabled={!onOpen || saving}
@@ -132,7 +137,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
               <select value={choice} disabled={saving} onChange={event => {
                 setEditor({ role, choice: event.currentTarget.value }); setStatus(undefined);
               }}>
-                <ConversationAgentOptions agents={profiles} detections={checks} workflow={workflow}
+                <ConversationAgentOptions agents={profiles} detections={checks} workflow={workflow} skill={skill}
                   fallbackId={profile.workflowId} selected={choice} />
               </select>
             </label>

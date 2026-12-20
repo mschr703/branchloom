@@ -11,3 +11,4 @@ export { TeamCoordinatorHttp } from './team-coordinator-http';
 export { bootstrapHostedWorkspace, claimHostedTeamInvite } from './team-hosted-accounts';
 export { addTeamProject, claimTeamMemberInvite, setTeamProjectAccess, teamMemberHasProjectCapability } from './team-workspace';
 export { assertHostedOwnerSecret } from './team-hosted-owner-secret';
+export { checkedSharedPlan, libraryLimit as teamTemplateLimit } from '../shared/team-workflow-plan';
