@@ -3,8 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SessionRunner } from '../../src/main/cli';
+import { DONE_MARKER, SessionRunner } from '../../src/main/cli';
 import { StudioStore } from '../../src/main/store';
+import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { globalInboxItems } from '../../src/main/global-inbox';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -53,6 +54,55 @@ async function waitFor(check: () => boolean): Promise<void> {
 }
 
 describe('optional card worktree in workflow steps', () => {
+  it.each([true, false])('checks a root task before switching checkouts, then accepts the explicitly integrated result (isolated first=%s)', fromTree => {
+    const { store, repository, project, card, column, agent } = fixture();
+    try {
+      const projectId = project.id;
+      const profile = store.saveAgent({ ...agent, role: 'coding', args: ['{prompt}'] });
+      const step = (columnId: string, useWorktree: boolean) => ({ columnId, useWorktree, agentId: profile.id,
+        role: 'coding' as const, requireApproval: false, instruction: 'Inspect the prior result' });
+      const task = { id: 'one', title: 'Independent', description: '', after: [],
+        steps: [step(column.id, fromTree), step(card.columnId, !fromTree)] };
+      const saved = saveWorkflowPlan(store, { projectId, plan: { name: 'Change checkout', tasks: [task] }, previous: null });
+      applyWorkflowPlan(store, { ...saved, requestId: 'mixed', bindings: [{ taskId: task.id, card }] });
+      const id = store.snapshot(projectId).workflows[0]!.id;
+      const launches: string[] = [];
+      const engine = new WorkflowEngine(store, { start(input: { cardId: string; agentId: string; useWorktree: boolean }) {
+        const path = input.useWorktree ? ensureCardWorktree(store, card.id).path : undefined;
+        const session = reserveCardSession(store, { cardId: input.cardId, agentId: input.agentId, worktreePath: path });
+        launches.push(path ?? repository);
+        return session;
+      } } as unknown as SessionRunner);
+      const run = () => engine.setState({ id, state: 'running' });
+      const finish = () => {
+        const session = store.latestSession(card.id)!;
+        store.appendOutput(session.id, DONE_MARKER);
+        engine.onSessionFinished(store.finishSession(session.id, 'exited', 0));
+      };
+      expect(run().state).toBe('running');
+      const initial = launches[0]!;
+      writeFileSync(join(initial, 'tracked.txt'), 'verified change');
+      finish();
+      expect(store.workflow(id)).toMatchObject({ state: 'paused', currentStep: 1 });
+      expect(store.card(card.id).columnId).toBe(column.id);
+      expect(launches).toHaveLength(1);
+      expect(() => run()).toThrow('Worktree');
+      git(initial, ['-c', 'user.name=Studio Test', '-c', 'user.email=synthetic@example.invalid',
+        '-c', 'commit.gpgSign=false', 'commit', '-qam', 'Verified change']);
+      if (fromTree) {
+        expect(() => run()).toThrow('Worktree');
+        expect(readFileSync(join(repository, 'tracked.txt'), 'utf8')).toBe('original\n');
+        git(repository, ['merge', '--ff-only', store.cardWorktree(card.id)!.branch]);
+      }
+      expect(run().state).toBe('running');
+      expect(launches).toHaveLength(2);
+      expect(launches[1]).not.toBe(initial);
+      expect(readFileSync(join(launches[1]!, 'tracked.txt'), 'utf8')).toBe('verified change');
+      finish();
+      expect(store.workflow(id).state).toBe('done');
+    } finally { store.close(); }
+  }, 35_000);
+
   it('runs independent cards concurrently in separate worktrees when the step opts in', async () => {
     const { root, repository, dbPath, store, project, column, card, agent } = fixture();
     const second = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Second task' });

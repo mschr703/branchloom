@@ -22,6 +22,7 @@ function setup(api: object = {}) {
   document.body.append(host);
   const studio = {
     agents: vi.fn().mockResolvedValue([preset]), conversationAgent: vi.fn().mockResolvedValue(profile),
+    locateAgents: vi.fn().mockResolvedValue([{ ...ready, version: null, status: 'found' }]),
     detectAgents: vi.fn().mockResolvedValue([ready]), agentProgramAction: vi.fn().mockResolvedValue('installed'),
     discussDesign: vi.fn(), saveConversationAgent: vi.fn(), saveWorkflowAgentSettings: vi.fn(),
     designGuide: vi.fn().mockResolvedValue(initial), ...api,
@@ -119,10 +120,13 @@ it('provides interactive setup to a remote owner and does not run CLI probes on 
   expect(studio.agentProgramAction).not.toHaveBeenCalled();
   await click('.conversation-programs [aria-haspopup=dialog]');
   expect(studio.agentProgramAction).toHaveBeenCalledExactlyOnceWith({ action: 'install', kind: 'codex', language: 'de' });
-  expect(studio.detectAgents).toHaveBeenCalledOnce();
+  expect(studio.detectAgents).not.toHaveBeenCalled();
+  expect(studio.locateAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: [preset.id], refresh: true });
   expect(disabled()).toBe(false);
   expect(host.querySelector('.conversation-programs code')?.textContent).toBe('codex login');
   expect(host.querySelector<HTMLDetailsElement>('.conversation-programs details')?.open).toBe(true);
+  await click('.conversation-programs .agent-profiles-head button');
+  expect(studio.detectAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: [preset.id] });
   await click('[data-task=design] .assignment-target');
   expect(open).toHaveBeenCalledExactlyOnceWith('design');
   expect(studio.detectAgents).toHaveBeenCalledOnce();

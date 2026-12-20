@@ -19,14 +19,14 @@ jobs:
         shell: pwsh
         run: |
           for ($attempt = 1; $attempt -le 3; $attempt++) {
-            npm ci
+            npm ci --no-audit
             $result = $LASTEXITCODE
             if ($result -eq 0) { exit 0 }
             if ($attempt -eq 3) { exit $result }
             Start-Sleep -Seconds (5 * $attempt)
           }
       - name: Install iPhone client dependencies for mobile tests
-        run: npm ci --prefix mobile
+        run: npm ci --prefix mobile --no-audit
       - name: Run complete test suite (shard ${{ matrix.shard }}/3)
         run: npm test -- --shard=${{ matrix.shard }}/3
 
@@ -50,7 +50,7 @@ jobs:
           }
       - name: Install iPhone client dependencies
         run: npm ci --prefix mobile
-      - run: npm audit --audit-level=critical
+      - run: npm audit --audit-level=high
       - run: npm audit --prefix mobile --audit-level=critical
       - run: npm run doctor
       - run: npm run typecheck
@@ -59,11 +59,12 @@ jobs:
       - run: npm run build
       - run: node scripts/smoke-board-actual.mjs
       - run: npm run bundle:ios --prefix mobile
-      - run: npm run smoke:f17
-      - run: npm run smoke:team-review
-      - run: npm run smoke:team-workspace
-      - run: npm run smoke:team-secret-migration
-      - run: npm run smoke:team-two-process
+      - run: node node_modules/electron/cli.js scripts/smoke-bug-replay.cjs
+      - run: node node_modules/electron/cli.js scripts/smoke-agent-preview.cjs
+      - run: node scripts/run-team-review-smoke.cjs
+      - run: node scripts/smoke-electron.mjs --team-workspace --timeout-ms 300000
+      - run: node scripts/smoke-team-secret-migration.cjs
+      - run: node scripts/smoke-team-two-process.mjs
       - run: node scripts/smoke-team-chat-planning-source.mjs
       - run: node scripts/smoke-team-two-process.mjs --crash-owner
       - run: node scripts/smoke-team-two-process.mjs --crash-owner --restart-member-before-reconnect
@@ -97,14 +98,16 @@ jobs:
         shell: pwsh
         run: |
           for ($attempt = 1; $attempt -le 3; $attempt++) {
-            npm ci
+            npm ci --no-audit
             $result = $LASTEXITCODE
             if ($result -eq 0) { exit 0 }
             if ($attempt -eq 3) { exit $result }
             Start-Sleep -Seconds (5 * $attempt)
           }
       - run: npm run make:win
-      - run: npm run smoke:package
+      # Exercise the same keyboard and layout assertions without transitions.
+      # The installer job uses the runner's default motion preference.
+      - run: npm run smoke:package -- --reduced-motion
       - run: node scripts/check-package.mjs
       - uses: actions/upload-artifact@v4
         with:
@@ -127,7 +130,7 @@ jobs:
         shell: pwsh
         run: |
           for ($attempt = 1; $attempt -le 3; $attempt++) {
-            npm ci
+            npm ci --no-audit
             $result = $LASTEXITCODE
             if ($result -eq 0) { exit 0 }
             if ($attempt -eq 3) { exit $result }

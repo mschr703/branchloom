@@ -804,9 +804,9 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     return true;
   })()`);
   await window.webContents.executeJavaScript(`(() => {
-    window.__teamCardEventSeen = false;
+    window.__teamCardRevisions = new Set();
     window.__stopTeamCardEventCheck = window.studio.onTeamDraftEvent((event) => {
-      if ('event' in event && event.event.type === 'card') window.__teamCardEventSeen = true;
+      if ('event' in event && event.event.type === 'card') window.__teamCardRevisions.add(event.event.revision);
     });
     return true;
   })()`);
@@ -814,20 +814,29 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
   const beforeGuestMove = (await guest.board({ workspaceId: result.workspaceId, projectId: project.id }))
     .cards.find((item) => item.id === card.id);
   if (!beforeGuestMove) throw new Error('Guest cannot see the team card before moving it.');
-  await guest.moveCard({ workspaceId: result.workspaceId, projectId: project.id, cardId: card.id,
+  const guestMove = await guest.moveCard({ workspaceId: result.workspaceId, projectId: project.id, cardId: card.id,
     columnId: returnColumn, expectedRevision: beforeGuestMove.revision, mutationId: randomUUID() });
   await window.webContents.executeJavaScript(`(async () => {
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      const selected = document.getElementById(${JSON.stringify(`board-card-${card.id}`)});
-      if (window.__teamCardEventSeen && selected?.closest('.board-column')?.dataset.columnId === ${JSON.stringify(returnColumn)} &&
-        document.querySelector('.card-drawer .drawer-header small')?.textContent.includes(${JSON.stringify(store.snapshot(project.id).columns[0]!.name)})) {
-        window.__stopTeamCardEventCheck();
-        return true;
+    // A card event can arrive before the POST resolves. The board and the
+    // drawer load their own snapshots after that event.
+    const expected = ${guestMove.revision};
+    try {
+      for (let attempt = 0; attempt < 120 && !window.__teamCardRevisions.has(expected); attempt += 1)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!window.__teamCardRevisions.has(expected)) throw new Error('Guest card move event revision was not received.');
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const selected = document.getElementById(${JSON.stringify(`board-card-${card.id}`)});
+        if (selected?.closest('.board-column')?.dataset.columnId === ${JSON.stringify(returnColumn)} &&
+          document.querySelector('.card-drawer .card-metadata-group')?.dataset.teamRevision === String(expected) &&
+          document.querySelector('.card-drawer .drawer-header small')?.textContent.includes(${JSON.stringify(store.snapshot(project.id).columns[0]!.name)})) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      throw new Error('Guest card move did not reach the visible owner board and drawer.');
+    } finally {
+      window.__stopTeamCardEventCheck();
+      delete window.__teamCardRevisions;
+      delete window.__stopTeamCardEventCheck;
     }
-    window.__stopTeamCardEventCheck();
-    throw new Error('Guest card move did not reach the visible owner board through the event stream.');
   })()`);
   guestDocument.destroy();
   guestWatch.abort();
@@ -971,10 +980,17 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       };
       ${selectTeamArea('whiteboard')}
       await wait(() => document.querySelector('.team-wb-status')?.textContent?.includes('Live verbunden'), 'live canvas');
-      const add = document.querySelector('.team-wb-tool-add');
+      // The stream and the initial canvas snapshot complete independently.
+      const add = await wait(() => {
+        const button = document.querySelector('.team-wb-tool-add:enabled');
+        return button?.checkVisibility() && button;
+      }, 'enabled Whiteboard add tool');
       if (!(add instanceof HTMLButtonElement)) throw new Error('Whiteboard add tool is missing.');
       add.click();
-      const area = await wait(() => document.querySelector('.team-wb-tool-palette button[data-shape="card"]'), 'area in element palette');
+      const area = await wait(() => {
+        const button = document.querySelector('.team-wb-tool-palette button[data-shape="card"]:enabled');
+        return button?.checkVisibility() && button;
+      }, 'area in element palette');
       if (!(area instanceof HTMLButtonElement)) throw new Error('New area tool is missing.');
       area.click();
       const title = await wait(() => document.querySelector('.team-wb-inspector input'), 'new area title');

@@ -76,7 +76,7 @@ Local project metadata lives in SQLite. An agent uses the CLI permissions and pr
 
 ## Run from source
 
-Use Windows 11, Node.js 24 and Git. Native dependencies may need Visual Studio C++ Build Tools if a matching prebuilt binary is unavailable.
+Use Windows 11, Node.js 24.15+ and Git. Native dependencies may need Visual Studio C++ Build Tools if a matching prebuilt binary is unavailable.
 
 ```powershell
 git clone https://github.com/mschr703/branchloom.git

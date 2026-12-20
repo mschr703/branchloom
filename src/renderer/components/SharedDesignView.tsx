@@ -1,16 +1,47 @@
 import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
 import { guideLabels } from './design-guide-language';
-import { useState } from 'react';
-import { Images, ListChecks, MessageCircle, RefreshCw } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { ArrowLeft, Images, ListChecks, MessageCircle, RefreshCw } from 'lucide-react';
+import { teamCardNumbers } from '../team-card-numbers';
+import { useTeamProjectRead } from './useTeamProjectRead';
+import type { ProofScope } from '../../shared/team-design-proofs';
 import type { DesignGuide } from '../../shared/design-guide';
 import { useTeamConversationAccess, type ConversationAccessProps } from './useTeamConversationAccess';
 import { DesignGuidePanel } from './DesignGuidePanel';
 import { TeamDesignProofs } from './TeamDesignProofs';
 import './design-inspection.css';
 
+/** A direct route must resolve the original card before mounting either capture list. */
+function CardCaptures({ scope, cardId, onOpenCard, clear, children }: {
+  scope: ProofScope; cardId: string; onOpenCard?: (id: string) => void; clear: () => void; children: ReactNode;
+}) {
+  const t = previewLabels(useUiLanguage());
+  const { data: card, error, refresh } = useTeamProjectRead(scope, async (target, { project }) => {
+    if (project.archived) throw Error();
+    const board = await window.studio.teamBoard({ ...target, focusCardId: cardId });
+    const item = board.cards.find(row => row.id === cardId);
+    return item ? { title: item.title, label: teamCardNumbers(board.cards).get(item.id) } : null;
+  });
+  if (error) return <p role="alert" className="inline-error">{t('proofAccess')}{' '}
+    <button className="text-button" type="button" onClick={refresh}>{t('refresh')}</button></p>;
+  if (card === undefined) return <p role="status">{t('loadingCaptures')}</p>;
+  return <>
+    <div className="design-proof-filter">
+      {card ? <>
+        {onOpenCard && <button className="text-button" type="button" onClick={() => onOpenCard(cardId)}>
+          <ArrowLeft size={15} aria-hidden />{t('backToCard')}</button>}
+        <strong><bdi>{card.label}</bdi> · <bdi>{card.title}</bdi></strong>
+      </> : <span role="status">{t('absentCard')}</span>}
+      <button className="text-button" type="button" onClick={clear}>{t('allProofs')}</button>
+    </div>
+    {card && children}
+  </>;
+}
+
 export function SharedDesignView(props: ConversationAccessProps & {
   onOpenAgents?: () => void; onOpenCard?: (cardId: string) => void;
+  initialProofCardId?: string;
 }) {
   const language = useUiLanguage();
   const t = previewLabels(language);
@@ -23,6 +54,7 @@ export function SharedDesignView(props: ConversationAccessProps & {
   const [decision, setDecision] = useState<{ identity: string; revision: number; approved: DesignGuide['approved'] }>();
   const [selection, setSelection] = useState<{ identity: string; view: 'chat' | 'rules' | 'proofs' }>();
   const [proofRefresh, setProofRefresh] = useState(0);
+  const [allCards, setAllCards] = useState(false);
   if (!snapshot || snapshot.workspaceId !== workspaceId || snapshot.projectId !== projectId) {
     return <section className="shared-design" aria-label={t('team')}>{error
       ? <div role="alert" className="inline-error">{guideLabels(language)('access')}
@@ -32,12 +64,17 @@ export function SharedDesignView(props: ConversationAccessProps & {
   const scope = { workspaceId, projectId, expectedMemberId: snapshot.memberId };
   const identity = JSON.stringify([workspaceId, projectId, snapshot.memberId]);
   const open = (view: 'chat' | 'rules' | 'proofs') => setSelection({ identity, view });
-  const requested = selection?.identity === identity ? selection.view : 'chat';
+  const cardId = allCards ? undefined : props.initialProofCardId;
+  const requested = selection?.identity === identity ? selection.view : cardId ? 'proofs' : 'chat';
   const view = requested === 'chat' && !snapshot.ownerGuide ? 'rules' : requested;
   const showProofs = view === 'proofs';
   // Use the acknowledged decision until the next access refresh has caught up.
   const approved = snapshot.ownerGuide && decision?.identity === identity && decision.revision > snapshot.ownerGuide.revision
     ? decision.approved : snapshot.approved;
+  const proofs = showProofs && <TeamDesignProofs scope={scope} projectName={snapshot.projectName} cardId={cardId}
+    teamRuleRevision={approved?.revision ?? null} ownerView={Boolean(snapshot.ownerGuide)}
+    reviewAllowed={Boolean(approved?.requestScreenshot && approved.allowOwnerReview && approved.workspaceId === workspaceId)}
+    onOpenCard={onOpenCard} refresh={proofRefresh} />;
   return <section className="shared-design" aria-label={t('team')} data-mode={view}>
     <nav className="design-workspace-modes" aria-label={t('choose')}>
       {snapshot.ownerGuide && <button type="button" data-design-view="chat" title={t('talk')} aria-pressed={view === 'chat'} onClick={() => open('chat')}>
@@ -76,9 +113,9 @@ export function SharedDesignView(props: ConversationAccessProps & {
           <button type="button" className="secondary-button" onClick={recheck}><RefreshCw size={15} aria-hidden /> {t('refresh')}</button>
         </div>}
     </div>
-    {showProofs && <TeamDesignProofs scope={scope} projectName={snapshot.projectName}
-      teamRuleRevision={approved?.revision ?? null} ownerView={Boolean(snapshot.ownerGuide)}
-      reviewAllowed={Boolean(approved?.requestScreenshot && approved.allowOwnerReview && approved.workspaceId === workspaceId)}
-      onOpenCard={onOpenCard} refresh={proofRefresh} />}
+    {showProofs && cardId ? <CardCaptures key={JSON.stringify([identity, cardId, proofRefresh])} scope={scope}
+      cardId={cardId} onOpenCard={onOpenCard} clear={() => { open('proofs'); setAllCards(true); }}>
+      {proofs}
+    </CardCaptures> : proofs}
   </section>;
 }

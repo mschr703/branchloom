@@ -8,8 +8,8 @@ const choices: Array<{ value: CardPriority; label: string }> = [
 ];
 
 /** Authoritative metadata stays separate from the shared text document. */
-export function TeamCardPriorityControl({ workspaceId, projectId, card, onReload, onSaved }: {
-  workspaceId: string; projectId: string;
+export function TeamCardPriorityControl({ workspaceId, projectId, expectedMemberId, card, onReload, onSaved }: {
+  workspaceId: string; projectId: string; expectedMemberId?: string;
   card: { id: string; priority: CardPriority; revision: number };
   onReload: () => Promise<void>;
   onSaved?: () => void;
@@ -35,7 +35,7 @@ export function TeamCardPriorityControl({ workspaceId, projectId, card, onReload
     pendingChange.current = pending;
     try {
       await window.studio.setTeamCardPriority({ workspaceId, projectId, cardId: card.id,
-        ...pending });
+        ...(expectedMemberId && { expectedMemberId }), ...pending });
       await onReload();
       pendingChange.current = null;
       setUncertain(false);

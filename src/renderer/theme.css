@@ -265,7 +265,15 @@
 :root[data-theme='light'] .theme-toggle { min-width: 36px; min-height: 36px; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+  /* Even a fractional transition duration animates the default 'all', including
+     visibility and layout values which must be final during focus transfer. */
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
   .task-card:hover { transform: none; }
 }
 

@@ -14,6 +14,7 @@ import { HostedDraftPreview } from './HostedDraftPreview';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
 import './project-chat.css';
+import { ProjectChatContext } from './ProjectChatContext';
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -416,6 +417,9 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
         </div> : null}
         <div className="project-chat-sources">
           <div className="project-chat-evidence-head"><h3>{t.lastSources}{reply ? ` · ${reply.sources.length}` : ''}</h3><small>{reply?.index.indexedAt ? `${t.index} ${new Date(reply.index.indexedAt).toLocaleString(locale)}` : t.noIndex}</small></div>
+          {reply?.supplied && reply.index.projectId === projectId && <ProjectChatContext
+            key={projectId + ':' + turns.length} language={language} supplied={reply.supplied}
+            cited={reply.sources} kinds={kindName} />}
           {reply?.index.warning ? <p className="project-chat-warning">{reply.index.warning}</p> : null}
           {reply?.sources.length ? <ol>{reply.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}><span>{kindName[hit.kind]} · {new Date(hit.updatedAt).toLocaleDateString(locale)}{hit.gitRef ? ` · ${hit.gitRef.slice(0, 8)}` : ''}</span><code className="project-chat-source-id">{hit.kind}:{hit.sourceId}</code><strong>{hit.title}</strong><p>{hit.snippet}</p>{(hit.kind === 'task' && onOpenCard || hit.kind === 'conversation' && onOpenSession) ? <button type="button" className="text-button" onClick={() => openSource(hit)}>{t.openSource} <ArrowUpRight size={14} aria-hidden="true" /></button> : null}</li>)}</ol> : <p className="project-chat-muted">{t.emptySources}</p>}
         </div>

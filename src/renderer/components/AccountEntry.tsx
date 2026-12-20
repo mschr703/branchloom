@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ArrowRight, CircleUserRound, FolderOpen, KeyRound, Laptop, LogIn, UsersRound } from 'lucide-react';
 import type { SharedProjectTarget } from '../use-team-projects';
+import { sharedProjectChoices } from '../project-choice';
 import type { PersonalAccount } from '../../shared/personal-account';
 import { languageText } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -99,18 +100,13 @@ export function SharedLanding({ title, projects, choose, local }: {
   const language = useUiLanguage();
   const t = accountText(language);
   const hub = useContext(AccountActions)!;
-  const groups = new Map<string, SharedProjectTarget[]>();
-  for (const project of projects) {
-    const list = groups.get(project.workspaceId) ?? [];
-    list.push(project);
-    groups.set(project.workspaceId, list);
-  }
+  const { groups, teams, names } = sharedProjectChoices(projects, languageText(language, 'openTeam'));
   return <section className="empty-intro shared-landing">
     <h2>{title}</h2>
     {[...groups].map(([key, items]) => <section key={key}>
-      <h3>{items[0]?.workspaceName || languageText(language, 'openTeam')}</h3>
+      <h3>{teams.get(key)}</h3>
       {items.map(item => <button key={item.projectId} type="button" className="shared-choice"
-        onClick={() => choose(item)}><FolderOpen size={17} /><bdi>{item.projectName}</bdi>
+        onClick={() => choose(item)}><FolderOpen size={17} /><bdi>{names.get(item)}</bdi>
         {item.archived && <small>{t('archived')}</small>}<ArrowRight size={16} aria-hidden="true" /></button>)}
     </section>)}
     <div><button type="button" className="text-button" onClick={() => hub.open({ page: 'teams' })}>{t('profileTeams')}</button>

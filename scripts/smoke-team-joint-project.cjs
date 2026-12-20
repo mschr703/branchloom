@@ -26,6 +26,7 @@ if (!process.versions.electron) {
   const { app, BrowserWindow, nativeImage } = require('electron');
   const { createServer } = require('node:http');
   const { captureJointPage } = require('../dist-main/main/team-joint-project-capture.js');
+  const { inspectJointCheck } = require('../dist-main/main/team-joint-checks.js');
   const root = process.env.JOINT_WEB_TEST_ROOT;
   assert.ok(root && dirname(root) === fs.realpathSync.native(tmpdir()) && /^branchloom-joint-web-[a-zA-Z0-9]{6}$/.test(basename(root)));
   app.setPath('userData', root);
@@ -103,8 +104,17 @@ if (!process.versions.electron) {
     assert.equal(ambiguous.incomplete, true);
     assert.equal(ambiguous.linkCheck, undefined);
     assert.deepEqual(ambiguous.links, []);
+    // A real, isolated Chromium layout catches the navigation regression on the smaller viewport.
+    const pages = ['login.html', 'menu.html'];
+    const site = new Map([
+      [pages[0], html('<!doctype html><style>@media(max-width:500px){a{display:none}}</style><a href="menu.html">Menu</a>')],
+      [pages[1], html('<!doctype html><h1>Menu</h1>')],
+    ]);
+    const result = await inspectJointCheck({ action: 'route', pages, confirmed: true }, pages,
+      (path, viewport) => captureJointPage(site, path, viewport, false));
+    assert.deepEqual(result, { source: 'route', pages, desktop: ['visible', 'visible'], mobile: ['missing-link', 'skipped'] });
     assert.equal(BrowserWindow.getAllWindows().length, 0);
-    assert.equal(sessions.size, 8);
+    assert.equal(sessions.size, 11);
     assert.equal(requests, 0);
     console.log('TEAM_JOINT_PROJECT_OK');
     sentinel.close();

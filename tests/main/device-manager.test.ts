@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DeviceManagerService } from '../../src/main/device-manager';
 import type { runDeviceManager } from '../../src/main/device-manager-cli';
+import type { runTeamSpecialist } from '../../src/main/team-manager-specialist-cli';
 import { StudioStore } from '../../src/main/store';
 import { TeamConnectionStore, type TeamConnectionSecret } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
@@ -12,6 +13,7 @@ import { checkedManagerProposals } from '../../src/main/team-manager-response';
 import type { TeamManagerSettings } from '../../src/main/team-manager-settings';
 import { TeamRemoteClient, type CollaborativeTeamBoard, type TeamProjectMember } from '../../src/main/team-remote-client';
 import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
+import { checkedReviewCommand } from '../../src/shared/manager-review-task';
 import type { DeviceManagerScope, StartDeviceManager } from '../../src/shared/device-manager';
 import type { DeviceManagerResult } from '../../src/shared/device-manager-cli';
 import type { TeamManagerCoordinationOverview } from '../../src/shared/team-manager-coordination';
@@ -71,15 +73,310 @@ function fixture(scope = identity(), file = ':memory:') {
     teamManagerCoordination: vi.fn(async () => structuredClone(overview)),
   };
   const run = vi.fn<typeof runDeviceManager>().mockResolvedValue(result);
-  service = new DeviceManagerService(store, connections, remote, origin, run, 'win32');
+  const review = vi.fn<typeof runTeamSpecialist>().mockImplementation(async (_agent, _signal, task) => ({
+    role: task.role, observation: 'Die Abnahmekriterien sind noch offen.',
+    question: task.role === 'design' ? 'Sind die Bedienelemente per Tastatur erreichbar?' : 'Welche Daten sind für die Anmeldung erforderlich?',
+  }));
+  service = new DeviceManagerService(store, connections, remote, origin, run, 'win32', review);
   const agent = store.agents().find(a => a.kind === 'codex')!;
   const enable = () => service.save({ ...scope, expectedRevision: 0, agentId: agent.id });
   const preview = (text = question) => service.preview({ ...scope, question: text });
   const approval = async (): Promise<StartDeviceManager> =>
     ({ ...scope, question, confirmed: true, approval: (await preview()).approval });
-  return { scope, connections, connection, workspace, roster, manager, board, overview, remote, run, agent, enable, preview, approval };
+  return { scope, connections, connection, workspace, roster, manager, board, overview, remote, run, agent, review, enable, preview, approval };
 }
 type Fixture = ReturnType<typeof fixture>;
+
+it('shows the due date and last reported failure for a focused source before consent, then invalidates changes', async () => {
+  const f = fixture();
+  await f.enable();
+  const target = f.board.cards[1]!;
+  target.plannedDueDate = '2026-03-16';
+  f.board.recentMemberRuns = [{ cardId: target.id, actorId: f.scope.memberId, actorName: 'Owner Example',
+    updatedAt: f.board.observedAt, state: 'failed', runId: randomUUID() }];
+  const request = { ...f.scope, question: 'Welcher Beleg fehlt vor einem neuen Versuch?',
+    focus: { cardId: target.id, revision: target.revision } };
+  const preview = await service.preview(request);
+  expect(preview.cards[0]?.activity).toContain('Termin 2026-03-16');
+  expect(preview.cards[0]?.activity).toContain('Fehler gemeldet');
+  expect(JSON.stringify(preview.cards)).not.toContain(f.board.recentMemberRuns[0]!.runId);
+  target.plannedDueDate = '2026-03-18';
+  await expect(service.start({ ...request, approval: preview.approval, confirmed: true })).rejects.toThrow(errors.changed);
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+it('resolves an editable suggestion to the confirmed source revision without sharing planning text or accepting identity leakage', async () => {
+  const f = fixture();
+  await f.enable();
+  const text = 'Vor der Zeitmessung eine Prüfung der Uhrzeit einplanen';
+  const suggestion = { kind: 'before' as const, target: 2, text: 'Uhrzeit abgleichen' };
+  f.run.mockResolvedValueOnce({ ...result, references: [2], proposals: [], draft: suggestion });
+  const preview = await f.preview(text);
+  const response = await service.start({ ...f.scope, question: text, approval: preview.approval, confirmed: true });
+  expect(response.draft).toEqual({ kind: 'before', cardId: f.board.cards[1]!.id,
+    revision: f.board.cards[1]!.revision, text: suggestion.text });
+  expect(response.targetChoices).toBeUndefined();
+  expect(f.run).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(f.run.mock.calls[0]![0].cards)).not.toContain('Private draft');
+  f.run.mockResolvedValueOnce({ ...result, draft: { ...suggestion, text: 'Stand von Alice Example' } });
+  await expect(service.start(await f.approval())).rejects.toThrow(errors.invalidAnswer);
+});
+
+it('keeps a private draft unbound when the manager cites several cards, in board order rather than model order', async () => {
+  const f = fixture();
+  await f.enable();
+  const draft = { kind: 'before' as const, text: 'Restenergie berechnen' };
+  f.run.mockResolvedValueOnce({ ...result, draft: { ...draft, target: 2 } });
+  const response = await service.start(await f.approval());
+  expect(response.references).toEqual([f.board.cards[1]!.id, f.board.cards[0]!.id]);
+  expect(response.draft).toStrictEqual(draft);
+  expect(response.targetChoices).toEqual(f.board.cards.map(({ id, revision }) => ({ cardId: id, revision })));
+});
+
+it.each([
+  ['masked', 'HUD Alice Example', 'HUD Owner Example'],
+  ['normalized', 'ＨＵＤ  Energie', 'hud energie'],
+])('requires a choice for %s duplicates even if only one card was cited, without adding citations', async (_, first, second) => {
+  const f = fixture();
+  await f.enable();
+  f.board.cards[0]!.title = first;
+  f.board.cards[1]!.title = second;
+  const draft = { kind: 'supplement' as const, text: 'Gamepad beachten' };
+  f.run.mockResolvedValueOnce({ answer, references: [2], proposals: [], draft: { ...draft, target: 2 } });
+  const response = await service.start(await f.approval());
+  expect(response.references).toEqual([f.board.cards[1]!.id]);
+  expect(response.draft).toStrictEqual(draft);
+  expect(response.targetChoices).toEqual(f.board.cards.map(({ id, revision }) => ({ cardId: id, revision })));
+  expect(JSON.stringify(response)).not.toContain('Example');
+  expect(JSON.stringify(f.run.mock.calls[0]![0].cards)).not.toContain('Example');
+});
+
+it('requires a choice on an incomplete board unless the user already selected a specific card revision', async () => {
+  const f = fixture();
+  await f.enable();
+  f.board.truncated = true;
+  const focus = { cardId: f.board.cards[1]!.id, revision: f.board.cards[1]!.revision };
+  const draft = { kind: 'before' as const, text: 'Uhr prüfen' };
+  f.run.mockResolvedValueOnce({ answer, references: [2], proposals: [], draft: { ...draft, target: 2 } });
+  const partial = await service.start(await f.approval());
+  expect(partial.draft).toStrictEqual(draft);
+  expect(partial.targetChoices).toEqual([focus]);
+  const request = { ...f.scope, question, focus };
+  const preview = await service.preview(request);
+  expect(preview.truncated).toBe(true);
+  f.run.mockResolvedValueOnce({ answer, references: [1], proposals: [], draft: { ...draft, target: 1 } });
+  const explicit = await service.start({ ...request, confirmed: true, approval: preview.approval });
+  expect(explicit.draft).toStrictEqual({ ...draft, ...focus });
+  expect(explicit.targetChoices).toBeUndefined();
+});
+
+it('uses only the explicitly selected one-card specialists, binds the blocker and returns attributed source links', async () => {
+  const { enable, scope, board, agent, run, review, preview } = fixture();
+  await enable();
+  const design = store.saveAgent({ ...agent, id: undefined, role: 'design', name: 'Design review' });
+  const security = store.saveAgent({ ...agent, id: undefined, role: 'review', name: 'Security review' });
+  const [a, b] = board.cards;
+  a!.title = 'Anmeldung für Alice Example';
+  b!.labels = ['Design', 'Private label'];
+  b!.runGate = { cardId: b!.id, canStart: false, dependencies: [{
+    prerequisiteCardId: a!.id, status: 'blocked', source: 'manual', runId: null, detail: 'Private detail',
+  }] };
+  const offer = await preview();
+  expect(offer.specialists).toMatchObject([
+    { cardId: b!.id, number: 2, reviewer: { name: design.name, managerProfile: false }, assignee: 'Alice Example',
+      task: { role: 'design', trigger: 'label', blocker: 'prerequisite' }, prerequisiteId: a!.id },
+    { cardId: a!.id, number: 1, reviewer: { name: security.name, managerProfile: false },
+      task: { role: 'disclosure', trigger: 'title', blocker: 'planning' } },
+  ]);
+  expect(review).not.toHaveBeenCalled();
+  const input = { ...scope, question, confirmed: true as const, approval: offer.approval,
+    specialistApprovals: offer.specialists!.map(item => item.approval) };
+  const response = await service.start(input);
+  expect(review).toHaveBeenCalledTimes(2);
+  expect(review.mock.calls.map(([agent, , task]) => [agent.id, task])).toEqual([
+    [design.id, { role: 'design', title: 'Sitzungsdauer', activity: 'Kein aktiver Lauf gemeldet', trigger: 'label', blocker: 'prerequisite' }],
+    [security.id, { role: 'disclosure', title: 'Anmeldung für […]', activity: 'Kein aktiver Lauf gemeldet', trigger: 'title', blocker: 'planning' }],
+  ]);
+  expect(review.mock.invocationCallOrder[1]).toBeLessThan(run.mock.invocationCallOrder[0]!);
+  const notes = run.mock.calls[0]![0].advice;
+  expect(notes).toMatchObject([{ number: 2, role: 'design', blocker: 'prerequisite' }, { number: 1, role: 'disclosure' }]);
+  for (const hidden of [a!.id, b!.id, 'Private', 'review', 'Alice Example']) expect(JSON.stringify(notes)).not.toContain(hidden);
+  expect(response).toMatchObject({ attempts: 3, specialists: [
+    { cardId: b!.id, question: notes![0]!.question }, { cardId: a!.id, question: notes![1]!.question },
+  ] });
+  expect(JSON.stringify(response)).not.toContain(input.specialistApprovals[0]);
+  await expect(service.start(input)).rejects.toThrow(errors.changed);
+});
+
+it('binds distinct usage to the private replies only, keeping missing reports unknown and proposals clean', async () => {
+  const f = fixture();
+  f.board.cards[1]!.title = 'Design der Anzeige';
+  await f.enable();
+  const preview = await f.preview();
+  const design = { inputTokens: 730, cachedInputTokens: 60, outputTokens: 27 };
+  const manager = { inputTokens: 841, cachedInputTokens: null, outputTokens: 33 };
+  f.review.mockImplementation(async (_agent, _signal, task, onUsage) => {
+    if (task.role === 'design') onUsage?.(design);
+    return { role: task.role, observation: 'Die Ansicht ist offen.', question: 'Welche Daten sind sichtbar?' };
+  });
+  f.run.mockImplementation(async (_input, onUsage) => {
+    onUsage?.(manager);
+    return result;
+  });
+  const response = await service.start({ ...f.scope, question, confirmed: true, approval: preview.approval,
+    specialistApprovals: preview.specialists!.map(offer => offer.approval) });
+  expect(response.managerTokens).toEqual(manager);
+  expect(response.specialists?.map(item => [item.task.role, item.tokens])).toEqual([['design', design], ['disclosure', undefined]]);
+  expect(response.attempts).toBe(3);
+  expect(response.proposals).toHaveLength(1);
+  expect(JSON.stringify([f.run.mock.calls[0]![0], response.proposals, await service.settings(f.scope)]))
+    .not.toMatch(/inputTokens|outputTokens|managerTokens/);
+});
+
+it('delegates for this question only, rejects mixed grants and requires manager input to cite the reviewed card', async () => {
+  const f = fixture();
+  await f.enable();
+  const designer = store.saveAgent({ ...f.agent, id: undefined, role: 'design', name: 'Design' });
+  store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Security' });
+  f.board.cards[0]!.title = 'Anmeldung';
+  f.board.cards[1]!.title = 'Shop';
+  const ask = 'Wie lässt sich die Tastaturbedienung im Shop prüfen?';
+  const offer = await f.preview(ask);
+  expect(offer.specialistDecision).toBeTruthy();
+  expect(offer.specialists).toMatchObject([
+    { automaticReason: 'named', number: 2, task: { trigger: 'question', focus: 'keyboard' } },
+    { number: 1, task: { role: 'disclosure' } },
+  ]);
+  expect(offer.specialists![1]!.automaticReason).toBeUndefined();
+  const input = { ...f.scope, question: ask, confirmed: true as const, approval: offer.approval,
+    specialistDecision: offer.specialistDecision };
+  await expect(service.start({ ...input, specialistDecision: 'forged' })).rejects.toThrow(errors.input);
+  await expect(service.start({ ...input, specialistApprovals: [offer.specialists![1]!.approval] })).rejects.toThrow(errors.input);
+  expect(f.review).not.toHaveBeenCalled();
+  await expect(service.start(input)).resolves.toMatchObject({ attempts: 2,
+    specialists: [{ cardId: f.board.cards[1]!.id, reviewer: { name: designer.name } }] });
+  expect(f.review).toHaveBeenCalledTimes(1);
+  expect(f.review.mock.calls[0]![0].id).toBe(designer.id);
+  expect(f.run.mock.calls[0]![0].advice).toMatchObject([{ role: 'design', number: 2 }]);
+  const next = await f.preview(ask);
+  await expect(service.start({ ...input, approval: next.approval })).rejects.toThrow(errors.input);
+  f.run.mockResolvedValueOnce({ ...result, references: [1] });
+  await expect(service.start({ ...input, approval: next.approval,
+    specialistDecision: next.specialistDecision })).rejects.toThrow(errors.invalidAnswer);
+});
+
+it('limits automatic routing to an unambiguous active source, explicit subject and distinct local profile', async () => {
+  const f = fixture();
+  await f.enable();
+  const ask = 'Wer braucht Zugriff?';
+  expect((await f.preview(ask)).specialistDecision).toBeUndefined();
+  store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Security' });
+  expect((await f.preview('Wann ist die Anmeldung fertig?')).specialistDecision).toBeUndefined();
+  expect((await f.preview('Wie weit ist der Datenschutz bei der Anmeldung?')).specialistDecision).toBeUndefined();
+  expect((await f.preview('Welche Risiken sind offen?')).specialistDecision).toBeUndefined();
+  expect((await f.preview(ask)).specialists).toMatchObject([{ automaticReason: 'unique', task: { focus: 'access' } }]);
+  f.board.cards[0]!.coordination = { id: randomUUID(), openQuestions: 1 };
+  expect((await f.preview('Welche Risiken sind offen?')).specialists).toMatchObject([{ automaticReason: 'blocked' }]);
+  f.board.cards[1]!.labels = ['Security'];
+  expect((await f.preview(ask)).specialistDecision).toBeUndefined();
+  f.board.cards[1]!.completedAt = stamp;
+  expect((await f.preview(ask)).specialistDecision).toBeTruthy();
+  f.board.truncated = true;
+  expect((await f.preview(ask)).specialistDecision).toBeUndefined();
+  expect(f.run).not.toHaveBeenCalled();
+  expect(f.review).not.toHaveBeenCalled();
+});
+
+it('narrows a topic to the current card and its recorded dependencies, with no arbitrary chat or agent text', async () => {
+  const f = fixture();
+  await f.enable();
+  const [first, second] = f.board.cards;
+  const reviewer = store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Review' });
+  second!.title = 'Shop';
+  const focus = { cardId: second!.id, revision: second!.revision };
+  const question = 'Wer braucht Zugriff?';
+  const input = { ...f.scope, question, focus };
+  const alone = await service.preview(input);
+  expect(alone.cards.map(card => card.title)).toEqual(['Shop']);
+  expect(alone.specialists).toMatchObject([{ automaticReason: 'topic', reviewer: { name: reviewer.name, profileRole: 'review' } }]);
+  await expect(service.start({ ...f.scope, question, confirmed: true, approval: alone.approval })).rejects.toThrow(errors.changed);
+  await expect(service.preview({ ...input, focus: { ...focus, revision: focus.revision + 1 } })).rejects.toThrow(errors.changed);
+  const unrelated = { ...first!, title: 'Unrelated', id: randomUUID() };
+  f.board.cards.push(unrelated);
+  second!.runGate = { cardId: second!.id, canStart: false, dependencies: [
+    { prerequisiteCardId: first!.id, status: 'blocked', source: 'manual', runId: null, detail: 'Private text' },
+  ] };
+  const scoped = await service.preview(input);
+  expect(scoped.cards.map(card => card.title)).toEqual(['Shop', 'Anmeldung']);
+  expect(scoped.focusSources).toEqual([focus, { cardId: first!.id, revision: first!.revision }]);
+  unrelated.revision++;
+  expect(scoped.cards[0]!.activity).toContain('Vorgänger nicht bereit');
+  const response = await service.start({ ...input, confirmed: true, approval: scoped.approval, specialistDecision: scoped.specialistDecision });
+  expect(f.run.mock.calls[0]![0].focused).toBe(true);
+  expect(JSON.stringify(f.run.mock.calls[0]![0])).not.toMatch(/Private text|Unrelated|Private draft/);
+  expect(response.specialists![0]).toMatchObject({ cardId: second!.id, cardRevision: focus.revision,
+    prerequisiteId: first!.id, requestId: expect.any(String), finishedAt: expect.any(String) });
+  expect(response.references).toEqual([first!.id, second!.id]);
+  expect(f.remote.board).toHaveBeenLastCalledWith({ workspaceId: f.scope.workspaceId, projectId: f.scope.projectId,
+    expectedMemberId: f.scope.memberId, focusCardId: focus.cardId });
+});
+
+it('does not call an offered role by default or on missing, stale or duplicated approval', async () => {
+  const { enable, scope, preview, run, review, board, agent } = fixture();
+  await enable();
+  store.saveAgent({ ...agent, id: undefined, role: 'review', name: 'Unsafe', args: ['--extra'] });
+  const offer = await preview();
+  expect(offer.specialists).toMatchObject([{ reviewer: { managerProfile: true } }]);
+  const prior = offer.specialists![0]!.approval;
+  const fresh = await preview();
+  const base = { ...scope, question, confirmed: true as const, approval: fresh.approval };
+  for (const tokens of [[prior], [prior, prior], ['forged']]) {
+    await expect(service.start({ ...base, specialistApprovals: tokens })).rejects.toThrow(errors.input);
+  }
+  await service.start(base);
+  expect(review).not.toHaveBeenCalled();
+  expect(run.mock.calls[0]![0]).not.toHaveProperty('advice');
+  board.cards[0]!.completedAt = stamp;
+  expect((await preview()).specialists).toBeUndefined();
+});
+
+it('checks remaining budget before each specialist and only counts actual attempts', async () => {
+  const f = fixture();
+  await f.enable();
+  for (let i = 0; i < 4; i++) await service.start(await f.approval());
+  const offer = await f.preview();
+  await expect(service.start({ ...f.scope, question, approval: offer.approval, confirmed: true,
+    specialistApprovals: [offer.specialists![0]!.approval] })).rejects.toThrow(errors.limit);
+  expect(f.review).not.toHaveBeenCalled();
+  expect(f.run).toHaveBeenCalledTimes(4);
+  expect(await service.settings(f.scope)).toMatchObject({ attempts: 4 });
+});
+
+it.each(['stop', 'pause', 'change', 'profile', 'unsafe', 'role', 'revoked'] as const)(
+  'discards a specialist answer after %s and prevents further calls', async mode => {
+    const f = fixture();
+    await f.enable();
+    const profile = store.saveAgent({ ...f.agent, id: undefined, role: 'design', name: 'Design' });
+    f.board.cards[1]!.title = 'Layout';
+    const offer = await f.preview();
+    f.review.mockImplementationOnce(async (_agent, _signal, task) => {
+      if (mode === 'stop') service.stop(f.scope);
+      if (mode === 'pause') f.board.projectPauseState = 'paused';
+      if (mode === 'change') f.board.cards[1]!.labels = ['Design'];
+      if (mode === 'profile') service.cancelReviewer(profile.id);
+      if (mode === 'revoked') f.workspace.projects[0]!.canStartAgent = false;
+      return { role: mode === 'role' ? 'disclosure' : task.role,
+        observation: mode === 'unsafe' ? 'Die Person ist Alice Example.' : 'Die Zuordnung ist offen.',
+        question: 'Welche Sicht ist die richtige?' };
+    });
+    const error = mode === 'stop' ? errors.cancelled : mode === 'pause' || mode === 'revoked' ? errors.denied
+      : mode === 'profile' || mode === 'change' ? errors.changed : errors.invalidAnswer;
+    await expect(service.start({ ...f.scope, question, approval: offer.approval, confirmed: true,
+      specialistApprovals: offer.specialists!.map(item => item.approval) })).rejects.toThrow(error);
+    expect(f.review).toHaveBeenCalledTimes(1);
+    expect(f.run).not.toHaveBeenCalled();
+    expect(store.db.prepare('SELECT count(*) FROM device_manager_attempts').pluck().get()).toBe(1);
+  });
 
 it('offers only a safe Codex profile on a fresh device without projects and requires an explicit revision-bound selection', async () => {
   const { scope, agent, enable, preview, run } = fixture();
@@ -125,7 +422,8 @@ it('sends only the confirmed preview, maps references and returns fixed revision
   expect(run).not.toHaveBeenCalled();
   const inputResult = await service.start(input);
   const [a, b] = board.cards.map(c => c.id);
-  expect(inputResult).toEqual({ ...scope, answer, attempts: 1, limit: 5, references: [b, a], proposals: [{
+  expect(inputResult).toEqual({ ...scope, answer, attempts: 1, limit: 5, references: [b, a],
+    targetChoices: [{ cardId: a, revision: 4 }, { cardId: b, revision: 5 }], proposals: [{
     cardIds: [a, b], expectedCards: { [a!]: 4, [b!]: 5 }, source: 'manager',
     reason: 'Die Karten könnten dieselbe Schnittstelle verwenden.', agreement: expect.stringContaining('Stimmt die Eingaben'),
   }] });
@@ -640,3 +938,558 @@ it('resolves a suggested order from the exact numbered preview without changing 
   expect(review.proposals[0]).not.toHaveProperty('confirmed');
   expect(board).toEqual(before);
 });
+
+it('requires a new manager approval after a local skill change and sends only the selected role its criteria', async () => {
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  const f = fixture();
+  f.board.cards[1]!.title = 'Design der Anzeige';
+  await f.enable();
+  const prior = await f.preview();
+  const { memberId, projectId, workspaceId } = f.scope;
+  const scope = { projectId, team: { workspaceId, expectedMemberId: memberId } };
+  const skills = new ReviewSkillsService(store, { workspace: async () => f.workspace,
+    checkoutSession: async () => ({ memberId }) } as unknown as TeamRemoteClient, () => undefined);
+  const { draft } = await skills.handle({ ...scope, action: 'preview', role: 'design', from: { source: 'built-in', language: 'en' } });
+  await skills.handle({ ...scope, action: 'activate', ticket: draft!.ticket, selected: [1], confirmed: true, revision: 0 });
+  await expect(service.start({ ...f.scope, question, confirmed: true, approval: prior.approval,
+    specialistApprovals: prior.specialists!.map(item => item.approval) })).rejects.toThrow();
+  expect(f.review).not.toHaveBeenCalled();
+  const next = await f.preview();
+  expect(next.specialists!.find(item => item.task.role === 'design')!.task.criteria).toEqual([draft!.criteria[1]]);
+  await service.start({ ...f.scope, question, confirmed: true, approval: next.approval,
+    specialistApprovals: next.specialists!.map(item => item.approval) });
+  expect(f.review.mock.calls.map(([, , task]) => task.criteria)).toEqual([[draft!.criteria[1]], undefined]);
+  expect(JSON.stringify(f.run.mock.calls)).not.toContain(draft!.criteria[1]);
+});
+
+it('does not silently choose another specialist when several match or a saved reviewer becomes unavailable', async () => {
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  const f = fixture();
+  f.board.cards[1]!.title = 'Design der Anzeige';
+  const first = store.saveAgent({ ...f.agent, id: undefined, name: 'Layout one', role: 'design' });
+  const second = store.saveAgent({ ...f.agent, id: undefined, name: 'Layout two', role: 'design' });
+  await f.enable();
+  const ask = () => f.preview('Welche Bedienelemente fehlen beim Design der Anzeige?')
+    .then(value => value.specialists!.find(p => p.task.role === 'design')!);
+  const automatic = await ask();
+  expect(automatic.reviewer.managerProfile).toBe(true);
+  expect(automatic.automaticReason).toBeUndefined();
+  const { projectId, workspaceId, memberId } = f.scope;
+  const skills = new ReviewSkillsService(store, { workspace: async () => f.workspace, checkoutSession: async () => ({ memberId }) } as unknown as TeamRemoteClient, () => service.cancelProject(projectId), fetch, scope => service.settings(scope));
+  const options = await service.settings(f.scope);
+  const request = { action: 'reviewer' as const, managerId: options.agentId!, managerRevision: options.revision,
+    role: 'design' as const, projectId, team: { workspaceId, expectedMemberId: memberId } };
+  await skills.handle({ ...request, revision: 0, agentId: second.id });
+  expect((await ask()).reviewer.name).toBe('Layout two');
+  store.saveAgent({ ...second, enabled: false });
+  const unavailable = await ask();
+  expect(unavailable.reviewer.managerProfile).toBe(true);
+  expect(unavailable.automaticReason).toBeUndefined();
+  await skills.handle({ ...request, revision: 1, agentId: first.id });
+  expect((await ask()).reviewer.name).toBe('Layout one');
+  await skills.handle({ ...request, revision: 2, agentId: null });
+  expect((await ask()).reviewer.managerProfile).toBe(true);
+  expect(f.review).not.toHaveBeenCalled();
+});
+
+async function followupFixture(role: 'design' | 'disclosure' = 'design', pin = true) {
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  vi.useFakeTimers();
+  const f = fixture();
+  const { projectId, workspaceId, memberId } = f.scope;
+  const viewer = { ...f.scope, viewId: randomUUID() };
+  const events: import('../../src/main/team-workspace').TeamMemberRunEvent[] = [];
+  const muted: Array<string | null> = [];
+  const read = vi.fn(async () => ({ events: structuredClone(events), hasMore: false }));
+  Object.assign(f.remote, { memberRunEvents: read, listTeamTopicMutes: vi.fn(async () => [...muted]) });
+  f.remote.board.mockImplementation(async () => ({ ...structuredClone(f.board), observedAt: new Date().toISOString() }));
+  f.board.columns[0]!.name = 'Review';
+  f.roster[1] = { ...f.roster[1]!, role: 'admin', canStartAgent: true, canManageTask: true, projectAccess: 'edit' };
+  const agent = store.saveAgent({ ...f.agent, id: undefined, name: 'Specialist', role: role === 'design' ? 'design' : 'review' });
+  await f.enable();
+  const skills = new ReviewSkillsService(store, { workspace: async () => f.workspace, checkoutSession: async () => ({ memberId }) } as
+    unknown as TeamRemoteClient, () => service.cancelProject(projectId), fetch, scope => service.settings(scope));
+  const team = { workspaceId, expectedMemberId: memberId };
+  if (pin) await skills.handle({ projectId, team, managerId: f.agent.id, managerRevision: 1,
+    action: 'reviewer', revision: 0, agentId: agent.id, role });
+  let visible = true;
+  const send = async (action: import('../../src/shared/manager-followup').FollowupAction) =>
+    (await service.followup({ ...viewer, ...action }, () => visible))!;
+  const finish = (index = 0) => {
+    vi.setSystemTime(Date.now() + 1000);
+    const card = f.board.cards[index]!;
+    const runId = randomUUID();
+    card.title = role === 'design' ? 'Tastatur im internen Shop' : 'Datenschutz im internen Shop';
+    const occurredAt = new Date().toISOString();
+    for (const kind of ['reserved', 'dispatching', 'running', 'succeeded'] as const) {
+      events.push({ projectId, cardId: card.id, kind, occurredAt, runId, cardTitle: card.title, actorId: f.roster[1]!.id,
+        actorName: f.roster[1]!.displayName, sequence: events.length + 1,
+        ...(kind === 'succeeded' && { reviewMove: { movedAt: occurredAt, committedRevision: card.revision, afterGroupCheck: false } }) });
+    }
+    return runId;
+  };
+  const inspect = () => send({ action: 'inspect' });
+  const arm = async (attempts: 1 | 2 = 1) => {
+    const offer = await inspect();
+    const started = await send({ action: 'arm', minutes: 15, attempts, role, confirmed: true, approval: offer.approval! });
+    return started.window!.permit;
+  };
+  const poll = (permit: string) => send({ action: 'poll', permit });
+  return { ...f, agent, send, viewer, inspect, arm, poll, finish, muted, events, read, hide: () => { visible = false; } };
+}
+
+it.each(['design', 'disclosure'] as const)('uses exactly one explicitly chosen %s specialist for a recent handoff', async role => {
+  const f = await followupFixture(role);
+  const runId = f.finish();
+  const offer = await f.inspect();
+  expect(f.review).not.toHaveBeenCalled();
+  expect(offer.offers).toMatchObject([{ role, runId, revision: 4, sequence: 4, title: f.board.cards[0]!.title }]);
+  const command = { action: 'ask' as const, confirmed: true as const, approval: offer.offers[0]!.approval };
+  const answer = await f.send(command);
+  expect(f.run).not.toHaveBeenCalled();
+  expect(f.review).toHaveBeenCalledOnce();
+  const [agent, , task] = f.review.mock.calls[0]!;
+  expect(agent.id).toBe(f.agent.id);
+  expect(task.focus).toBe(role === 'design' ? 'keyboard' : 'data');
+  expect(JSON.stringify(task)).not.toMatch(/Shop|Alice|Private draft|Not for the model/);
+  expect(JSON.stringify(task)).not.toContain(runId);
+  expect(answer).toMatchObject({ attempts: 1, automaticAttempts: 0, offers: [], opinions: [{ role, runId, automatic: false }] });
+  expect(answer.opinions[0]!.tokens).toBeUndefined();
+  await expect(f.send(command)).rejects.toThrow(errors.changed);
+  expect((await f.inspect()).offers).toEqual([]);
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('does not interpret the only matching profile as permission or accept a crafted activation', async () => {
+  const f = await followupFixture('design', false);
+  f.finish();
+  expect(await f.inspect()).toMatchObject({ profiles: [], offers: [] });
+  await expect(f.arm()).rejects.toThrow(errors.changed);
+  const approval = (await f.inspect()).approval!;
+  const activation = { action: 'arm' as const, role: 'design' as const, confirmed: true as const, approval,
+    minutes: 15 as const, attempts: 1 as const };
+  for (const forged of [{ minutes: 16 }, { attempts: 3 }, { prompt: 'Other topic' }, { confirmed: false }]) {
+    await expect(f.send({ ...activation, ...forged } as typeof activation)).rejects.toThrow(errors.input);
+  }
+  expect(f.review).not.toHaveBeenCalled();
+});
+
+it.each(['incomplete', 'missing review', 'other actor', 'newer', 'stale', 'revision', 'group mismatch',
+  'topic muted', 'unrelated', 'active', 'stopped', 'supplement', 'conflicting board'])(
+  'skips a handoff without fresh linked evidence (%s)', async mode => {
+    const f = await followupFixture();
+    f.finish();
+    const card = f.board.cards[0]!;
+    const latest = f.events.at(-1)!;
+    if (mode === 'incomplete') f.events.splice(2, 1);
+    if (mode === 'missing review') delete latest.reviewMove;
+    if (mode === 'other actor') f.events[0]!.actorId = f.scope.memberId;
+    if (mode === 'newer') f.events.push({ ...latest, runId: randomUUID(), sequence: 5, kind: 'reserved', reviewMove: undefined });
+    if (mode === 'stale') vi.setSystemTime(Date.now() + 901_000);
+    if (mode === 'revision') card.revision++;
+    if (mode === 'group mismatch') latest.reviewMove!.afterGroupCheck = true;
+    if (mode === 'topic muted') f.muted.push(card.id);
+    if (mode === 'unrelated') { card.title = 'Inventory'; f.events.forEach(e => { e.cardTitle = card.title; }); }
+    if (mode === 'active') card.runningSince = latest.occurredAt;
+    if (mode === 'stopped') f.events[2]!.kind = 'stop_requested';
+    if (mode === 'supplement') card.supplement = { runId: latest.runId, state: 'review' };
+    if (mode === 'conflicting board') f.board.recentMemberRuns = [{ runId: randomUUID(), cardId: card.id, actorId: latest.actorId,
+      actorName: latest.actorName, state: 'failed', updatedAt: latest.occurredAt, exitCode: 1 }];
+    expect((await f.inspect()).offers).toEqual([]);
+    expect(f.review).not.toHaveBeenCalled();
+  });
+
+it('sets a fresh cursor at confirmation, consumes at most two attempts and preserves the daily ledger across restart', async () => {
+  const f = await followupFixture();
+  const offer = await f.inspect();
+  const older = f.finish();
+  const armed = await f.send({ action: 'arm', minutes: 15, attempts: 2, role: 'design', confirmed: true, approval: offer.approval! });
+  const permit = armed.window!.permit;
+  expect((await f.poll(permit)).opinions).toEqual([]);
+  const first = f.finish(1);
+  const one = await f.poll(permit);
+  expect(one.window?.remaining).toBe(1);
+  expect(one.opinions[0]).toMatchObject({ automatic: true, runId: first });
+  expect((await f.poll(permit)).window?.remaining).toBe(1);
+  const second = f.finish();
+  const two = await f.poll(permit);
+  expect(two.window).toBeUndefined();
+  expect(two.automaticAttempts).toBe(2);
+  expect(two.opinions.map(row => row.runId)).toEqual([second, first]);
+  expect(two.opinions.map(row => row.runId)).not.toContain(older);
+  service.dispose();
+  service = new DeviceManagerService(store, f.connections, f.remote, origin, f.run, 'win32', f.review);
+  await expect(f.poll(permit)).rejects.toThrow(errors.changed);
+  await expect(f.arm()).rejects.toThrow(errors.changed);
+  expect((await f.inspect()).automaticAttempts).toBe(2);
+  expect(f.review).toHaveBeenCalledTimes(2);
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+it.each(['connection', 'hidden', 'stop', 'grant', 'new account', 'mute', 'pause', 'profile', 'timeout', 'cursor gap'])(
+  'revokes the active window without retries or additional manager calls (%s)', async mode => {
+    const f = await followupFixture();
+    const permit = await f.arm();
+    f.finish();
+    if (mode === 'connection') f.read.mockRejectedValueOnce(Error('connection'));
+    if (mode === 'hidden') f.hide();
+    if (mode === 'stop') await f.send({ action: 'stop' });
+    if (mode === 'grant') f.roster[0]!.canManageTask = false;
+    if (mode === 'new account') f.connection.credential = 'z'.repeat(43);
+    if (mode === 'mute') f.muted.push(f.board.cards[0]!.id);
+    if (mode === 'pause') f.board.projectPauseState = 'paused';
+    if (mode === 'profile') store.saveAgent({ ...f.agent, model: 'new-model' });
+    if (mode === 'timeout') await vi.advanceTimersByTimeAsync(900_000);
+    if (mode === 'cursor gap') f.read.mockResolvedValueOnce({ events: f.events, hasMore: true });
+    await expect(f.poll(permit)).rejects.toThrow();
+    await expect(f.poll(permit)).rejects.toThrow();
+    expect(f.run).not.toHaveBeenCalled();
+    expect(f.review).not.toHaveBeenCalled();
+  });
+
+it('preserves a verified opinion and its token receipt only for the current view and run', async () => {
+  const f = await followupFixture();
+  f.finish();
+  const receipt = { inputTokens: 1200, cachedInputTokens: 1010, outputTokens: 25 };
+  f.review.mockImplementationOnce(async (_agent, _signal, task, onUsage) => {
+    onUsage?.(receipt);
+    return { role: task.role, observation: 'Die Abnahmekriterien sind noch offen.', question: 'Ist die Ansicht lesbar?' };
+  });
+  const offer = (await f.inspect()).offers[0]!;
+  await f.send({ action: 'ask', confirmed: true, approval: offer.approval });
+  expect((await f.inspect()).opinions).toMatchObject([{ tokens: receipt, runId: offer.runId }]);
+  f.board.cards[0]!.revision++;
+  expect((await f.inspect()).opinions).toEqual([]);
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('shares the device manager quota, counts failures and never exceeds the remaining consultation attempts', async () => {
+  const f = await followupFixture();
+  for (let n = 0; n < 4; n++) await service.start(await f.approval());
+  await expect(f.arm(2)).rejects.toThrow(errors.changed);
+  const permit = await f.arm();
+  f.finish();
+  expect(await f.poll(permit)).toMatchObject({ automaticAttempts: 1, attempts: 5 });
+  f.finish(1);
+  const next = await f.inspect();
+  await expect(f.send({ action: 'ask', confirmed: true, approval: next.offers[0]!.approval })).rejects.toThrow(errors.limit);
+  expect(f.run).toHaveBeenCalledTimes(4);
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('checks the live source while the specialist is active and blocks concurrent starts', async () => {
+  const f = await followupFixture();
+  const permit = await f.arm(2);
+  f.finish();
+  const started = Promise.withResolvers<AbortSignal>();
+  f.review.mockImplementationOnce((_agent, signal) => new Promise((_resolve, reject) => {
+    started.resolve(signal);
+    signal.addEventListener('abort', () => reject(Error('cancelled')));
+  }));
+  const pending = expect(f.poll(permit)).rejects.toThrow();
+  const signal = await started.promise;
+  await expect(f.poll(permit)).rejects.toThrow(errors.busy);
+  await expect(f.preview()).rejects.toThrow(errors.busy);
+  f.events.pop();
+  await vi.advanceTimersByTimeAsync(6100);
+  await pending;
+  expect(signal.aborted).toBe(true);
+  expect(f.review).toHaveBeenCalledOnce();
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+it.each(['cancelled', 'failed', 'revoked', 'evidence changed'])(
+  'counts unsuccessful calls and withholds output after %s', async mode => {
+    const f = await followupFixture();
+    const permit = await f.arm(2);
+    f.finish();
+    f.review.mockImplementationOnce(async (_agent, signal, task) => {
+      if (mode === 'cancelled') { await f.send({ action: 'stop' }); expect(signal.aborted).toBe(true); }
+      if (mode === 'failed') throw Error('private');
+      if (mode === 'revoked') f.roster[0]!.roleRevision++;
+      if (mode === 'evidence changed') f.board.cards[0]!.revision++;
+      return { role: task.role, observation: 'Die Abnahmekriterien sind noch offen.', question: 'Ist die Ansicht lesbar?' };
+    });
+    await expect(f.poll(permit)).rejects.toThrow();
+    await expect(f.poll(permit)).rejects.toThrow();
+    expect(await f.inspect()).toMatchObject({ automaticAttempts: 1, attempts: 1, opinions: [] });
+    expect(f.review).toHaveBeenCalledOnce();
+    expect(f.run).not.toHaveBeenCalled();
+  });
+
+async function preparedReviewTask() {
+  const f = await followupFixture();
+  const submit = vi.fn();
+  const target = { id: randomUUID(), name: 'To Do', startsAgent: false };
+  f.board.columns.unshift(target);
+  f.board.supportsReviewTasks = true;
+  Object.assign(f.remote, { managerReviewTask: submit, checkoutSession: vi.fn(async () => ({
+    memberId: f.scope.memberId, fingerprint: 'synthetic' })) });
+  const runId = f.finish();
+  const recipient = f.roster[1]!;
+  const fields = { title: 'Tastatur prüfen', nextStep: 'Tab-Reihenfolge dokumentieren', priority: 'medium' as const,
+    plannedDueDate: null, columnId: target.id, columnName: target.name, assigneeMemberId: recipient.id,
+    assigneeName: recipient.displayName, roleRevision: recipient.roleRevision, profileRevision: recipient.profileRevision ?? 0 };
+  const draft = { ...f.viewer, action: 'prepare' as const, runId, fields };
+  const offer = (await f.inspect()).offers[0]!;
+  await expect(service.reviewTask(draft)).rejects.toThrow();
+  await f.send({ action: 'ask', confirmed: true, approval: offer.approval });
+  const preview = await service.reviewTask(draft);
+  if (preview?.action !== 'preview') throw Error('Expected review preview');
+  const create = { ...f.viewer, action: 'create' as const, confirmed: true as const, approval: preview.approval };
+  return { ...f, target, submit, draft, create, preview, recipient };
+}
+
+it.each(['source', 'profile', 'assignee', 'role', 'revoked', 'credentials', 'hidden', 'stopped', 'changed target', 'auto',
+  'expiry', 'queue', 'mute', 'legacy', 'unconfirmed', 'another preview', 'view', 'unsupported'])(
+  'rejects a confirmed review task after %s without another specialist call or sending a command', async mode => {
+    const f = await preparedReviewTask();
+    if (mode === 'source') f.board.cards[0]!.revision++;
+    if (mode === 'profile') f.recipient.profileRevision = 4;
+    if (mode === 'assignee') f.recipient.displayName = 'Updated name';
+    if (mode === 'role') f.recipient.roleRevision++;
+    if (mode === 'revoked') f.workspace.projects[0]!.canAcceptPlan = false;
+    if (mode === 'credentials') f.connection.credential = 'y'.repeat(43);
+    if (mode === 'hidden') f.hide();
+    if (mode === 'stopped') service.leaveFollowup();
+    if (mode === 'changed target') f.target.name = 'Different';
+    if (mode === 'auto') f.target.startsAgent = true;
+    if (mode === 'expiry') vi.setSystemTime(Date.now() + 120_001);
+    if (mode === 'queue') f.board.queueState = 'running';
+    if (mode === 'mute') f.muted.push(f.draft.runId, f.board.cards[0]!.id);
+    if (mode === 'legacy') delete f.board.supportsReviewTasks;
+    if (mode === 'unconfirmed') Object.assign(f.create, { confirmed: false });
+    if (mode === 'another preview') await service.reviewTask(f.draft);
+    if (mode === 'view') f.create.viewId = randomUUID();
+    if (mode === 'unsupported') Object.assign(f.remote, { managerReviewTask: undefined });
+    await expect(service.reviewTask(f.create)).rejects.toThrow();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.review).toHaveBeenCalledOnce();
+    expect(f.run).not.toHaveBeenCalled();
+  });
+
+it('rejects private or unsupported task fields and malformed replies without exposing them or retrying', async () => {
+  const f = await preparedReviewTask();
+  for (const change of [{ title: ' ' }, { title: 'a'.repeat(161) }, { nextStep: 'first\nsecond' },
+    { nextStep: 'Read C:\\Users\\Synthetic\\secrets.txt' }, { nextStep: 'x'.repeat(241) },
+    { plannedDueDate: '2031-02-29' }, { priority: 'now' }, { question: 'Not public' }])
+    await expect(service.reviewTask({ ...f.draft, fields: { ...f.draft.fields, ...change } })).rejects.toThrow();
+  expect(f.submit).not.toHaveBeenCalled();
+  const fresh = await service.reviewTask(f.draft);
+  if (fresh?.action !== 'preview') throw Error('Expected review preview');
+  f.submit.mockResolvedValue({ action: 'created', mutationId: fresh.mutationId, source: fresh.source, digest: 'c'.repeat(64) });
+  await expect(service.reviewTask({ ...f.create, approval: fresh.approval })).rejects.toThrow();
+  await expect(service.reviewTask({ ...f.viewer, action: 'status', mutationId: fresh.mutationId })).rejects.toThrow();
+  expect(f.submit.mock.calls.map(([cmd]) => cmd.action)).toEqual(['create', 'status']);
+});
+
+it('can stop a two-question window and keep one private answer while invalidating its automatic permit', async () => {
+  const f = await followupFixture();
+  const permit = await f.arm(2);
+  const runId = f.finish();
+  const poll = await f.poll(permit);
+  expect(poll.window?.remaining).toBe(1);
+  const stopped = await f.inspect();
+  expect(stopped.window).toBeUndefined();
+  expect(stopped.opinions).toMatchObject([{ runId, automatic: true }]);
+  f.finish(1);
+  await expect(f.poll(permit)).rejects.toThrow();
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it.each(['same', 'credential', 'source', 'revoked', 'mute', 'closed'] as const)(
+  'rechecks a suspended handoff and requires a fresh approval after focus loss (%s)', async mode => {
+    const f = await preparedReviewTask();
+    service.leaveFollowup();
+    await service.followup({ ...f.viewer, action: 'suspend' }, () => false);
+    await expect(service.reviewTask(f.create)).rejects.toThrow();
+    await expect(service.reviewTask(f.draft)).rejects.toThrow();
+    if (mode === 'credential') f.connection.credential = 'z'.repeat(43);
+    if (mode === 'source') f.board.cards[0]!.revision++;
+    if (mode === 'revoked') f.workspace.projects[0]!.canAcceptPlan = false;
+    if (mode === 'mute') f.muted.push(f.board.cards[0]!.id);
+    if (mode === 'closed') await f.send({ action: 'stop' });
+    if (mode === 'same') {
+      expect((await f.inspect()).opinions).toMatchObject([{ runId: f.draft.runId }]);
+      await expect(service.reviewTask(f.create)).rejects.toThrow();
+      const fresh = await service.reviewTask(f.draft);
+      expect(fresh?.action === 'preview' && fresh.approval).not.toBe(f.create.approval);
+      expect(fresh?.action).toBe('preview');
+    } else if (mode === 'source' || mode === 'closed') expect((await f.inspect()).opinions).toEqual([]);
+    else await expect(f.inspect()).rejects.toThrow();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.review).toHaveBeenCalledOnce();
+  });
+
+it('retains the matching receipt lookup across a blur during creation without keeping any write approval', async () => {
+  const f = await preparedReviewTask();
+  f.submit.mockImplementationOnce(async () => { service.leaveFollowup(); throw Error('Unconfirmed'); });
+  await expect(service.reviewTask(f.create)).rejects.toThrow();
+  const status = { ...f.viewer, action: 'status' as const, mutationId: f.preview.mutationId };
+  await expect(service.reviewTask(status)).rejects.toThrow();
+  await f.inspect();
+  await expect(service.reviewTask(f.create)).rejects.toThrow();
+  await expect(service.reviewTask({ ...status, mutationId: randomUUID() })).rejects.toThrow();
+  const receipt = { action: 'created', cardId: randomUUID(), source: f.preview.source, mutationId: status.mutationId,
+    digest: createHash('sha256').update(JSON.stringify(checkedReviewCommand(f.submit.mock.calls[0]![0]))).digest('hex') };
+  f.submit.mockResolvedValueOnce(receipt);
+  expect(await service.reviewTask(status)).toEqual(receipt);
+  expect(f.submit.mock.calls.map(([cmd]) => cmd.action)).toEqual(['create', 'status']);
+  expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('retains the first paid answer when more than three still-current handoffs are reviewed', async () => {
+  const f = await followupFixture();
+  f.finish();
+  for (let index = 1; index < 5; index++) {
+    if (!f.board.cards[index]) f.board.cards.push({ ...f.board.cards[0]!, id: randomUUID() });
+    f.finish(index);
+  }
+  let panel = await f.inspect();
+  expect(panel.offers).toHaveLength(3);
+  const first = panel.offers[0]!.runId;
+  for (let i = 0; i < 5; i++)
+    panel = await f.send({ action: 'ask', confirmed: true, approval: panel.offers[0]!.approval });
+  expect(panel.opinions).toHaveLength(5);
+  expect(panel.opinions.at(-1)?.runId).toBe(first);
+  expect(panel.offers).toEqual([]);
+  expect(f.review).toHaveBeenCalledTimes(5);
+});
+
+function openAgentQuestion() {
+  const f = fixture();
+  const groupId = randomUUID();
+  const runId = randomUUID();
+  const subject = f.board.cards[1]!;
+  for (const card of f.board.cards) card.coordination = { id: groupId, openQuestions: 1 };
+  subject.memberRun = { runId, actorId: f.scope.memberId, actorName: f.connection.displayName,
+    state: 'running', stopRequestedAt: null, updatedAt: stamp };
+  subject.assigneeMemberId = f.scope.memberId;
+  const message: import('../../src/shared/team-coordination').TeamCoordinationMessage = {
+    id: randomUUID(), runId, cardId: subject.id, createdAt: stamp, kind: 'question', replyTo: null,
+    text: 'Welche Mindestbreite gilt für die Anzeige?' };
+  const group: import('../../src/shared/team-coordination').TeamCoordinationGroup = {
+    id: groupId, revision: 3, stale: false, agreement: 'Private agreement', updatedAt: stamp,
+    cards: f.board.cards.map(({ id, title, revision }) => ({ id, title, revision, active: true, changed: false })),
+    messages: [{ ...message, kind: 'note', id: randomUUID(), text: 'Unrelated private handoff' }, message],
+  };
+  const report: TeamManagerCoordinationOverview['groups'][number] = {
+    groupId, revision: 3, expectedCards: Object.fromEntries(group.cards.map(row => [row.id, row.revision!])),
+    expectedMessages: 2, state: 'blocked', detail: 'Open question', locked: true, stale: false, agreement: group.agreement,
+    cardIds: group.cards.map(row => row.id), runs: [{ cardId: subject.id, runId, state: 'running', at: stamp }],
+  };
+  f.overview.groups = [report];
+  const snapshot = { workspaceId: f.scope.workspaceId, projectId: f.scope.projectId, cardId: subject.id, canManage: true, group };
+  const read = vi.fn(async () => structuredClone(snapshot));
+  const mutes = vi.fn(async (): Promise<Array<string | null>> => []);
+  const workerRead = vi.fn();
+  const workerPost = vi.fn();
+  Object.assign(f.remote, { teamCoordination: read, listTeamTopicMutes: mutes, readTeamRunCoordination: workerRead, postTeamCoordination: workerPost });
+  const request = { ...f.scope, focus: { cardId: subject.id, revision: subject.revision },
+    question: 'Welche Information fehlt für eine Entscheidung?',
+    agentQuestion: { topic: 'design' as const, includeText: false,
+      ref: { groupId, revision: 3, questionId: message.id, runId, cardId: subject.id, cardRevision: subject.revision, createdAt: stamp } } };
+  f.run.mockResolvedValue({ answer, references: [1], proposals: [] });
+  return { ...f, group, subject, report, read, mutes, message, snapshot, workerRead, workerPost, request };
+}
+
+it.each(['design', 'disclosure'] as const)('uses only the selected real source and an independent %s specialist after manual consent', async topic => {
+  const f = openAgentQuestion();
+  const specialist = store.saveAgent({ ...f.agent, id: undefined, role: topic === 'design' ? 'design' : 'review', name: 'Fachprofil' });
+  await f.enable();
+  const request = { ...f.request, agentQuestion: { ...f.request.agentQuestion, topic, includeText: true } };
+  const preview = await service.preview(request);
+  expect(preview.agentQuestionText).toBe(f.message.text);
+  expect(preview.cards[0]!.title).toBe(f.subject.title);
+  expect(preview.specialistDecision).toBeUndefined();
+  expect(preview.specialists).toHaveLength(1);
+  expect(preview.specialists![0]).toMatchObject({ number: 1, cardId: f.subject.id, sourceRunId: f.message.runId,
+    task: { role: topic, blocker: 'question' }, reviewer: { managerProfile: false } });
+  expect(f.run).not.toHaveBeenCalled();
+  expect(f.review).not.toHaveBeenCalled();
+  f.board.observedAt = f.subject.memberRun!.updatedAt = f.report.runs[0]!.at = '2026-01-01T10:00:15.000Z';
+  await service.start({ ...request, confirmed: true, approval: preview.approval, specialistApprovals: [preview.specialists![0]!.approval] });
+  expect(f.review).toHaveBeenCalledOnce();
+  expect(f.review.mock.calls[0]![0].id).toBe(specialist.id);
+  const specialistInput = JSON.stringify(f.review.mock.calls[0]![2]);
+  const managerInput = JSON.stringify(f.run.mock.calls[0]![0]);
+  expect(specialistInput).not.toContain(f.message.text);
+  expect(f.run.mock.calls[0]![0].blocker).toEqual({ topic, text: f.message.text });
+  for (const value of [f.message.runId, f.message.id, f.subject.id, f.group.id, f.group.agreement, f.group.messages[0]!.text,
+    f.connection.displayName, f.subject.nextStep!]) expect(specialistInput + managerInput).not.toContain(value);
+  expect(f.read).toHaveBeenCalledTimes(4);
+  expect(f.read).toHaveBeenCalledWith({ workspaceId: f.scope.workspaceId, projectId: f.scope.projectId,
+    cardId: f.message.cardId, expectedMemberId: f.scope.memberId });
+  expect(f.workerRead).not.toHaveBeenCalled();
+  expect(f.workerPost).not.toHaveBeenCalled();
+});
+
+it('does not send an unselected quote or charge for a missing separate profile', async () => {
+  const f = openAgentQuestion();
+  await f.enable();
+  const preview = await service.preview(f.request);
+  expect(preview.agentQuestionText).toBeUndefined();
+  expect(preview.specialists).toBeUndefined();
+  const response = await service.start({ ...f.request, approval: preview.approval, confirmed: true });
+  expect(JSON.stringify(f.run.mock.calls[0]![0])).not.toContain(f.message.text);
+  expect(response.attempts).toBe(1);
+  expect(f.review).not.toHaveBeenCalled();
+});
+
+it.each(['muted', 'answer', 'end', 'role', 'snapshot', 'version', 'run', 'stop', 'stale', 'assignee', 'wording', 'quote', 'topic'] as const)(
+  'invalidates the question preview on %s before the first billable attempt', async mode => {
+    const f = openAgentQuestion();
+    await f.enable();
+    const preview = await service.preview(f.request);
+    const command: StartDeviceManager = { ...f.request, approval: preview.approval, confirmed: true };
+    if (mode === 'muted') f.mutes.mockResolvedValue([f.subject.id]);
+    if (mode === 'answer') f.group.messages[0] = { ...f.message, id: randomUUID(), cardId: f.board.cards[0]!.id,
+      kind: 'answer', replyTo: f.message.id, text: 'Breite 400', fetchedAt: null };
+    if (mode === 'end') f.message.askingRunEnded = true;
+    if (mode === 'role') f.roster[0]!.canStartAgent = false;
+    if (mode === 'snapshot') f.snapshot.canManage = false;
+    if (mode === 'version') f.group.revision++;
+    if (mode === 'run') f.subject.memberRun!.runId = randomUUID();
+    if (mode === 'stop') f.subject.memberRun!.stopRequestedAt = stamp;
+    if (mode === 'stale') f.board.observedAt = '2026-01-01T11:00:00.000Z';
+    if (mode === 'assignee') f.subject.assigneeMemberId = f.roster[1]!.id;
+    if (mode === 'wording') f.message.text = 'Neue Frage?';
+    if (mode === 'quote') command.agentQuestion!.includeText = true;
+    if (mode === 'topic') command.agentQuestion!.topic = 'disclosure';
+    await expect(service.start(command)).rejects.toThrow();
+    expect(f.run).not.toHaveBeenCalled();
+    expect(f.review).not.toHaveBeenCalled();
+    expect(f.workerRead).not.toHaveBeenCalled();
+    expect(store.db.prepare('SELECT COUNT(*) FROM device_manager_attempts').pluck().get()).toBe(0);
+  });
+
+it('withholds the final manager request if the peer answered during a specialist call', async () => {
+  const f = openAgentQuestion();
+  store.saveAgent({ ...f.agent, id: undefined, role: 'design', name: 'Design' });
+  await f.enable();
+  const preview = await service.preview(f.request);
+  f.review.mockImplementationOnce(async () => {
+    f.group.messages.push({ ...f.message, kind: 'answer', text: '640', id: randomUUID(),
+      replyTo: f.message.id, cardId: f.board.cards[0]!.id, fetchedAt: null });
+    f.report.expectedMessages++;
+    return { role: 'design', observation: 'Die Abnahmekriterien sind noch offen.',
+      question: 'Sind die Bedienelemente per Tastatur erreichbar?' };
+  });
+  await expect(service.start({ ...f.request, approval: preview.approval, confirmed: true,
+    specialistApprovals: [preview.specialists![0]!.approval] })).rejects.toThrow(errors.changed);
+  expect(f.review).toHaveBeenCalledOnce();
+  expect(f.run).not.toHaveBeenCalled();
+  expect(f.workerRead).not.toHaveBeenCalled();
+  expect(f.workerPost).not.toHaveBeenCalled();
+});
+
+it.each(['Alice Example', 'https://example.test', 'C:\\private\\document', 'a'.repeat(481)])(
+  'refuses a selected quote containing identifying or private content', async unsafe => {
+    const f = openAgentQuestion();
+    await f.enable();
+    f.message.text = unsafe;
+    f.request.agentQuestion.includeText = true;
+    await expect(service.preview(f.request)).rejects.toThrow(errors.input);
+    expect(f.run).not.toHaveBeenCalled();
+    expect(f.review).not.toHaveBeenCalled();
+  });

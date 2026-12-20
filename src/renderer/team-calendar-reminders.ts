@@ -10,6 +10,7 @@ const CATCH_UP_MS = 24 * 60 * 60 * 1000;
 
 export type TeamReminderLeadMinutes = typeof LEAD_MINUTES[number];
 export interface TeamReminderScope { workspaceId: string; projectId: string; memberId: string }
+export type TeamReminderAccount = Pick<TeamReminderScope, 'workspaceId' | 'memberId'>;
 export interface TeamReminderPreferences {
   enabled: boolean;
   leadMinutes: TeamReminderLeadMinutes;
@@ -107,21 +108,31 @@ export function clearTeamReminderState(storage: Pick<Storage, 'removeItem'> | nu
   try { storage?.removeItem(storageKey(scope)); } catch { /* Access clearing must not crash the view. */ }
 }
 
-function clockMinutes(value: string): number {
-  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+function minutes(value: string): number { return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5)); }
+
+export function inTeamReminderQuietHours(now: Date, quietStart: string, quietEnd: string): boolean {
+  if (!CLOCK.test(quietStart) || !CLOCK.test(quietEnd)) return false;
+  const start = minutes(quietStart), end = minutes(quietEnd);
+  const current = now.getHours() * 60 + now.getMinutes();
+  return start !== end && (start > end ? current >= start || current < end : current >= start && current < end);
 }
 
 function quietUntil(due: Date, preferences: TeamReminderPreferences): Date {
-  const start = clockMinutes(preferences.quietStart);
-  const end = clockMinutes(preferences.quietEnd);
-  if (start === end) return due;
+  const { quietStart, quietEnd } = preferences;
+  if (!inTeamReminderQuietHours(due, quietStart, quietEnd)) return due;
+  const start = minutes(quietStart), end = minutes(quietEnd);
   const current = due.getHours() * 60 + due.getMinutes();
-  const overnight = start > end;
-  const quiet = overnight ? current >= start || current < end : current >= start && current < end;
-  if (!quiet) return due;
   const next = new Date(due);
-  if (overnight && current >= start) next.setDate(next.getDate() + 1);
+  if (start > end && current >= start) next.setDate(next.getDate() + 1);
   next.setHours(Math.floor(end / 60), end % 60, 0, 0);
+  // On the second occurrence of a repeated hour, setHours chooses the earlier instant.
+  if (next <= due) return new Date((Math.floor(due.getTime() / 60_000) + (end - current + 1440) % 1440) * 60_000);
+  // A missing quiet-end minute in spring advances to the first real minute outside the interval.
+  if (next.getHours() * 60 + next.getMinutes() !== end) {
+    while (next.getTime() - 60_000 > due.getTime() &&
+      !inTeamReminderQuietHours(new Date(next.getTime() - 60_000), quietStart, quietEnd))
+      next.setTime(next.getTime() - 60_000);
+  }
   return next;
 }
 
@@ -134,7 +145,7 @@ export function dueTeamReminders(events: TeamCalendarEvent[], scope: TeamReminde
   const currentMs = now.getTime();
   // A reminder may have become due before quiet hours while this app was closed.
   // Recheck the actual delivery time as well as the scheduled reminder time.
-  if (currentMs < quietUntil(now, selected).getTime()) return [];
+  if (inTeamReminderQuietHours(now, selected.quietStart, selected.quietEnd)) return [];
   const baselineMs = new Date(state.activatedAt).getTime();
   const dismissed = new Set(state.dismissed);
   const due: DueTeamReminder[] = [];

@@ -45,6 +45,23 @@
 .device-manager p, .device-manager-preview li span { color: var(--muted); font-weight: 400; }
 .device-manager p[role="alert"] { color: var(--text); }
 .device-manager .device-manager-profile { align-items: center; }
+.manager-in-chat .manager-agent-question {
+  margin-bottom: 16px;
+  border-left: 2px solid var(--focus);
+  padding-left: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.manager-agent-question p { margin: 4px 0; white-space: pre-wrap; }
+.manager-agent-question time { color: var(--muted); margin-left: 6px; font-size: 12px; }
+.manager-agent-question button { min-height: 34px; margin-right: 12px; white-space: normal; text-align: left; }
+.device-manager .agent-question-controls label:has(input) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+}
 .device-manager .device-manager-profile:has(select) { align-items: flex-end; }
 .device-manager-profile .agent-identity { font-size: 14px; }
 .device-manager-profile > span { color: var(--muted); }
@@ -78,6 +95,60 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
+.device-manager .manager-review-choices {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 4px 0 0;
+  border: none;
+  gap: 8px;
+}
+.manager-review-choices legend { padding: 0; font-size: 14px; font-weight: 600; }
+.device-manager .manager-review-choices label {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.manager-review-choices label:has(input:disabled) { color: var(--muted); cursor: default; }
+.manager-review-choices input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--text); }
+.manager-review-choices input:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.manager-review-choices label:hover:has(input:enabled) .manager-review-identity strong { text-decoration: underline; }
+.manager-review-choices label:active input:enabled { transform: scale(.97); }
+.manager-review-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-width: 74ch; font-weight: 400; }
+.manager-review-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.manager-review-body strong { font-size: 14px; font-weight: 600; }
+.manager-review-identity > span, .manager-review-source, .manager-review-choices .manager-review-body > span:last-child {
+  color: var(--muted);
+}
+.manager-review-results > div { border-top: 1px solid var(--border); padding-block: 12px; }
+.manager-review-results .device-manager-sources:empty { display: none; }
+.manager-review-results button svg { flex-shrink: 0; }
+@media (max-width: 520px), (pointer: coarse) {
+  .manager-review-results button, .manager-review-choices label { min-height: 44px; }
+}
+.manager-consultations {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  max-height: min(45vh, 480px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.manager-consultations details { padding-block: 4px; }
+:is(.manager-consultations, .manager-usage) summary { cursor: pointer; padding: 8px 0; font-size: 14px; }
+:is(.manager-consultations, .manager-usage) summary:hover { text-decoration: underline; }
+:is(.manager-consultations, .manager-usage) summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.manager-consultations time, .manager-usage { font-variant-numeric: tabular-nums; }
+.manager-usage dl { margin: 0 0 10px; }
+.manager-usage dl > div { padding: 8px 0; border-top: 1px solid var(--border); }
+.manager-usage dt { font-weight: 600; }
+.manager-usage dd { margin: 2px 0 0; }
+@media (max-width: 520px), (pointer: coarse) {
+  :is(.manager-consultations, .manager-usage) summary, .manager-consultations button { min-height: 44px; }
+}
 .device-manager-preview ol {
   padding: 0;
   max-height: min(30vh, 240px);
@@ -100,6 +171,44 @@
   color: var(--text);
   font-size: 14px;
 }
+.manager-plan-action {
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+  padding-block: 10px;
+  border-block: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.manager-plan-action input {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+.manager-plan-action strong { color: var(--text); }
+.manager-plan-action input:disabled, .manager-plan-action select:disabled { opacity: 1; }
+.manager-plan-action .device-manager-actions button { white-space: normal; }
+.manager-moments { font-size: 13px; min-width: 0; line-height: 1.45; }
+.manager-moments > small { margin-inline-start: 10px; color: var(--muted); }
+.manager-moments > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.manager-moments > div > div:first-child { flex: 1 1 280px; min-width: 0; }
+.manager-moments .device-manager-actions { gap: 4px 10px; }
+.manager-moments button { white-space: normal; }
+.manager-moments .manager-moment-source { display: inline; padding: 0; min-height: 0; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.manager-skill-criteria { display: grid; gap: 4px; padding-left: 9px; border-left: 2px solid var(--border); }
 @media (max-width: 760px) {
   .device-manager-preview li { grid-template-columns: 3em 1fr; }
   .device-manager-preview li span:last-child { grid-column: 2; }

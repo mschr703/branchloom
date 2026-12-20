@@ -102,8 +102,11 @@ it('returns a current title to two board readers and exposes revision conflicts 
     } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore,
     ((target: string | URL | Request, init?: RequestInit) =>
       fetch(String(target).replace('https://team.example.test', base), init)) as typeof fetch);
-    expect(await remote.setCardTitle({ workspaceId: f.owner.workspaceId, projectId: f.project.id,
-      cardId: f.card.id, title: 'Remote title', expectedRevision: 1, mutationId: randomUUID() }))
+    const draft = { workspaceId: f.owner.workspaceId, projectId: f.project.id,
+      cardId: f.card.id, title: 'Remote title', expectedRevision: 1, mutationId: randomUUID() };
+    await expect(remote.setCardTitle({ ...draft, expectedMemberId: f.owner.owner.id })).rejects.toMatchObject({ status: 403 });
+    expect(f.store.card(f.card.id).title).toBe('New title');
+    expect(await remote.setCardTitle({ ...draft, expectedMemberId: f.admin.member.id }))
       .toMatchObject({ title: 'Remote title', revision: 2, repeated: false });
     expect(checkedBoard(await (await board(f.admin.credential)).json()).cards[0])
       .toMatchObject({ id: f.card.id, title: 'Remote title', revision: 2 });

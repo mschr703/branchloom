@@ -6,6 +6,8 @@ import type { TeamRunHandoff } from '../shared/team-run-handoff';
 import { runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { planHash } from './team-coordination';
+import { unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
+import { confirmedManualMoves } from './team-workflow-moves';
 
 export function installTeamRunHandoff(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS team_member_prerequisites (
@@ -22,6 +24,11 @@ export function installTeamRunHandoff(db: Database.Database) {
 
 /** Bind the exact shared receipts before handing out a launch. No peer prompts or repository paths. */
 export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamRunGate, group: TeamCoordinationGroup | null) {
+  for (const edge of workflowPrerequisites(store.db, [gate.cardId])) {
+    if (!edge.confirmation) throw new Error('Der vorherige Team-Ablauf ist noch nicht bestätigt.');
+    store.db.prepare(`INSERT INTO team_workflow_handoffs (run_id,card_id,plan_id,confirmation,manual)
+      VALUES (?,?,?,?,?)`).run(runId, edge.parent, edge.planId, edge.confirmation, edge.manual);
+  }
   const insert = store.db.prepare(`INSERT INTO team_member_prerequisites
     (run_id, card_id, predecessor_id, local_id, last_member_id, revision, planned_due_date)
     SELECT ?, id, ?, (SELECT id FROM sessions WHERE card_id = c.id ORDER BY started_at DESC, rowid DESC LIMIT 1),
@@ -68,6 +75,8 @@ function latestLocalSources(store: StudioStore, gate: TeamRunGate) {
 
 type InputRow = {
   runId: string; predecessorId: string | null; groupId: string | null; stale: number;
+  cardId: string; manualPlan: string | null; confirmation: string | null;
+  child: string; planId: string | null; pathCount: number | null;
   plan: string | null; planningArea: string | null; nextStep: string | null; plannedDueDate: string | null;
 };
 type Peer = {
@@ -110,6 +119,8 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
         WHERE predecessor_id IS NOT NULL LIMIT @limit
     )
     SELECT p.run_id AS runId, p.predecessor_id AS predecessorId, g.id AS groupId,
+      p.card_id AS cardId,child.card_id AS child,step.confirmation,step.plan_id AS planId,json_array_length(source.changed_paths_json) AS pathCount,
+      CASE WHEN moved.run_id IS NULL AND p.revision<>source.card_revision THEN step.plan_id END AS manualPlan,
       source.card_plan_context AS plan, c.planning_area AS planningArea, c.next_step AS nextStep,
       c.planned_due_date AS plannedDueDate,
       (SELECT count(*) FROM inputs) >= @limit
@@ -118,10 +129,13 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
       OR p.local_id IS NOT (SELECT id FROM sessions WHERE card_id = p.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
       OR p.last_member_id IS NOT (SELECT id FROM team_member_runs WHERE card_id = p.card_id ORDER BY rowid DESC LIMIT 1)
       OR link.group_id IS NOT g.id
-      OR (p.predecessor_id IS NULL AND (p.local_id IS NULL OR c.planned_due_date IS NOT p.planned_due_date
+      OR (step.run_id IS NOT NULL AND (progress.state IS NOT 'confirmed'
+        OR progress.confirmation IS NOT step.confirmation OR progress.step IS NOT progress.total))
+      OR (p.predecessor_id IS NULL AND ((p.local_id IS NULL AND step.manual IS NOT 1) OR c.planned_due_date IS NOT p.planned_due_date
         OR local.group_id IS NOT g.id OR local.revision IS NOT g.revision))
       OR (p.predecessor_id IS NOT NULL AND (
         source.id IS NULL OR source.state <> 'succeeded' OR source.exit_code IS NOT 0
+        OR (source.card_revision <> p.revision AND moved.run_id IS NULL AND step.plan_id IS NULL)
         OR NOT EXISTS (SELECT 1 FROM team_member_run_events started
           JOIN team_member_run_events ended ON ended.run_id = started.run_id AND ended.kind = 'succeeded'
           JOIN team_member_run_events claimed ON claimed.run_id = child.id AND claimed.kind = 'dispatching'
@@ -145,6 +159,8 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
       )) AS stale
     FROM inputs i JOIN team_member_prerequisites p USING(run_id)
     JOIN team_member_runs child ON child.id = p.run_id
+    LEFT JOIN team_workflow_handoffs step ON step.run_id=p.run_id AND step.card_id=p.card_id
+    LEFT JOIN team_workflow_confirmations progress ON progress.card_id=step.card_id AND progress.plan_id=step.plan_id
     LEFT JOIN cards c ON c.id = p.card_id AND c.project_id = child.project_id
     LEFT JOIN team_coordination_cards link ON link.card_id = c.id
     LEFT JOIN team_coordination_groups g ON g.id = link.group_id AND g.project_id = child.project_id
@@ -167,10 +183,19 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
     .all({ roots: JSON.stringify(roots), limit: maxRuns + 1 }) as InputRow[];
   const groups = staleGroups(db, new Set(rows.flatMap(row => row.groupId ? [row.groupId] : [])), liveRun);
   const consumers = new Map<string, string[]>();
+  const verifiedMoves = new Map<string, boolean>();
   for (const row of rows) {
     if (row.stale || (row.groupId && groups.has(row.groupId))
       || (row.predecessorId && row.plan !== savedCardPlanningContext(row))) stale.add(row.runId);
     if (!row.predecessorId) continue;
+    if (!row.pathCount && !unchangedStepAllowed(db, row.cardId, row.predecessorId,
+      row.planId ? { child: row.child, planId: row.planId, confirmation: row.confirmation } : undefined)) stale.add(row.runId);
+    if (row.manualPlan) {
+      const key = JSON.stringify([row.manualPlan, row.cardId, row.confirmation, row.predecessorId]);
+      if (!verifiedMoves.has(key)) verifiedMoves.set(key, !!row.confirmation &&
+        confirmedManualMoves(db, row.manualPlan, row.cardId, row.confirmation, row.predecessorId));
+      if (!verifiedMoves.get(key)) stale.add(row.runId);
+    }
     const children = consumers.get(row.predecessorId) ?? [];
     children.push(row.runId);
     consumers.set(row.predecessorId, children);

@@ -4,6 +4,7 @@ import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapaci
   TeamProjectAccessLevel, TeamProjectDirectory } from '../shared/cloud-account';
 import type { ImportTeamPlan, TransferReceipt } from '../shared/team-plan-transfer';
 import { MAX_TEAM_DIRECTORY_PROJECTS } from '../shared/cloud-account';
+import { libraryLimit } from '../shared/team-workflow-plan';
 import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore } from './team-connection-store';
 import { cloudAccountOrigin } from './cloud-account-origin';
@@ -77,7 +78,8 @@ function projectDirectory(value: unknown, owner: TeamConnectionSecret): TeamProj
       projects.filter(project => !project.archived).length > value.limit) throw new Error('CLOUD_UNAVAILABLE');
   return { workspaceId: owner.workspaceId, memberId: owner.memberId, limit: value.limit, projects, members,
     ...(value.archiving ? { archiving: true } : {}),
-    ...(value.importVersion === 1 ? { importVersion: 1 } : {}) };
+    ...(value.importVersion === 1 ? { importVersion: 1 } : {}),
+    ...(value.importVersion === 1 && value.workflowImportVersion === 1 ? { workflowImportVersion: 1 } : {}) };
 }
 
 export class CloudAccountClient {
@@ -242,7 +244,10 @@ export class CloudAccountClient {
     return this.projectRequest(scope, 'projects/import', data, value => {
       if (!isRecord(value) || !isId(value.id) || !isName(value.name) || value.digest !== data.digest ||
           ('plan' in data && value.name !== data.plan.name)) throw new Error('CLOUD_UNAVAILABLE');
-      return { id: value.id, name: value.name, digest: data.digest };
+      const count = value.workflowTemplateCount;
+      if ((count !== undefined && (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count > libraryLimit)) ||
+          ('plan' in data && (count ?? 0) !== (data.plan.workflowTemplates?.length ?? 0))) throw new Error('CLOUD_UNAVAILABLE');
+      return { id: value.id, name: value.name, digest: data.digest, ...(count !== undefined && { workflowTemplateCount: count }) };
     });
   }
 

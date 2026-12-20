@@ -12,9 +12,11 @@ export function standardCodexChecks(agents: AgentPreset[], status?: Conversation
   }));
 }
 
-export function choiceProblem(agent: AgentPreset, detections?: AgentDetection[]) {
+export function choiceProblem(agent: AgentPreset, detections?: AgentDetection[], skill?: ConversationProfile['designSkill'], inherited = false) {
   if (!agent.enabled) return 'disabled' as const;
   if (agent.kind !== 'codex') return 'unsupportedAgent' as const;
+  if (skill && !skill.launcher) return 'designLauncher' as const;
+  if (skill && (inherited ? agent.id !== skill.inherited : !skill.eligible.includes(agent.id))) return 'designProfile' as const;
   const check = detections?.find(item => item.profileId === agent.id && item.command === agent.command && item.kind === agent.kind);
   // A slow / unsupported --version is not evidence that a command cannot run.
   if (check?.status === 'missing' && !check.available) return 'missing' as const;
@@ -27,13 +29,14 @@ type Props = {
   fallbackId?: string | null;
   selected: string;
   workflow?: boolean;
+  skill?: ConversationProfile['designSkill'];
 };
 
-export function ConversationAgentOptions({ agents, detections, fallbackId, selected, workflow }: Props) {
+export function ConversationAgentOptions({ agents, detections, fallbackId, selected, workflow, skill }: Props) {
   const language = useUiLanguage();
   const t = agentLabels(language);
   const fallback = agents.find(agent => agent.id === fallbackId);
-  const reason = fallback && choiceProblem(fallback, detections);
+  const reason = fallback && choiceProblem(fallback, detections, skill, true);
   return <>
     {workflow
       ? <option value="" disabled>{t('choose')}</option>
@@ -42,7 +45,7 @@ export function ConversationAgentOptions({ agents, detections, fallbackId, selec
       </option>}
     {selected && !agents.some(agent => agent.id === selected) && <option value={selected} disabled>{t('unavailable')}</option>}
     {agents.map(agent => {
-      const problem = choiceProblem(agent, detections);
+      const problem = choiceProblem(agent, detections, skill);
       return <option key={agent.id} value={agent.id} disabled={!!problem}>
         {[agentOptionLabel(agent, agent.role, language), agent.model, problem && t(problem)].filter(Boolean).join(' · ')}
       </option>;

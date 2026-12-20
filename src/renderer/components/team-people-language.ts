@@ -211,7 +211,7 @@ const labels = {
   saving: { de: 'Speichert…', en: 'Saving…', fr: 'Enregistrement…', 'zh-CN': '正在保存…', ru: 'Сохранение…' },
   agentStart: { de: 'Agentenstart', en: 'Start agents', fr: 'Lancer des agents', 'zh-CN': '启动智能体', ru: 'Запуск агентов' },
   manager: { de: 'Team-Manager', en: 'Team manager', fr: 'Gestionnaire d’équipe', 'zh-CN': '团队管理器', ru: 'Менеджер команды' },
-  private: { de: 'Privaten Manager wählen', en: 'Choose private manager', fr: 'Choisir un gestionnaire privé', 'zh-CN': '选择私人管理器', ru: 'Выбрать личного менеджера' },
+  private: { de: 'Privaten Manager einrichten', en: 'Set up private manager', fr: 'Configurer le gestionnaire privé', 'zh-CN': '设置私人管理器', ru: 'Настроить личного менеджера' },
   noChoice: { de: 'Auswahl nicht erreichbar', en: 'Selection unavailable', fr: 'Sélection indisponible', 'zh-CN': '选择不可用', ru: 'Выбор недоступен' },
   loading: { de: 'Wird geladen…', en: 'Loading…', fr: 'Chargement…', 'zh-CN': '正在加载…', ru: 'Загрузка…' },
   flagHint: {
@@ -222,7 +222,7 @@ const labels = {
     ru: 'Отметьте публичный вопрос для владельца. Он решает, обращаться ли к менеджеру.',
   },
   unflag: { de: 'Markierung entfernen', en: 'Remove flag', fr: 'Retirer le signalement', 'zh-CN': '取消标记', ru: 'Снять отметку' },
-  flag: { de: 'Frage für den Owner markieren', en: 'Flag question for owner', fr: 'Signaler au propriétaire', 'zh-CN': '为所有者标记问题', ru: 'Отметить для владельца' },
+  flag: { de: 'Öffentliche Frage für den Owner vorbereiten', en: 'Prepare a public question for the owner', fr: 'Préparer une question publique pour le propriétaire', 'zh-CN': '准备向所有者公开提问', ru: 'Подготовить открытый вопрос владельцу' },
   readOnly: {
     de: 'Dieses Gespräch ist schreibgeschützt.',
     en: 'This conversation is read-only.',
@@ -272,6 +272,13 @@ const labels = {
     fr: 'Le message reste ici. Vérifiez l’historique ou renvoyez-le avec le même identifiant.',
     'zh-CN': '消息已保留。请检查记录或使用相同 ID 重新发送。',
     ru: 'Сообщение сохранено здесь. Проверьте историю или отправьте его снова с тем же ID.',
+  },
+  draftRetry: {
+    de: 'Die Antwort bleibt privat. Du kannst den Entwurf erneut vorbereiten, ohne den Manager noch einmal zu fragen.',
+    en: 'The answer stays private. You can prepare the draft again without asking the manager again.',
+    fr: 'La réponse reste privée. Vous pouvez préparer à nouveau le brouillon sans solliciter le gestionnaire.',
+    'zh-CN': '回复仍为私密内容。可以重新准备草稿，无需再次询问管理器。',
+    ru: 'Ответ остаётся личным. Можно снова подготовить черновик без нового запроса менеджеру.',
   },
   draftChanged: {
     de: 'Der Kanal oder dein Entwurf hat sich geändert. Es wurde nichts eingefügt.',

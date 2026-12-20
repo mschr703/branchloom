@@ -12,6 +12,7 @@ export interface ProjectMemoryIndexStatus {
 }
 
 export interface ProjectMemoryHit {
+  archived?: true;
   kind: ProjectMemorySourceKind;
   sourceId: string;
   title: string;

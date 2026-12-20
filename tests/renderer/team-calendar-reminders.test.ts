@@ -123,6 +123,32 @@ describe('team calendar reminder state', () => {
       dismissed, at('2026-12-05T10:50:00.000Z'))).toHaveLength(1);
   });
 
+  it('observes both occurrences of a repeated local quiet hour without delivering a later reminder early', () => {
+    const previous = process.env.TZ;
+    try {
+      process.env.TZ = 'Europe/Berlin';
+      const state = loadTeamReminderState(null, scope, at('2026-10-24T05:30:00Z'));
+      const preferences = { ...DEFAULT_TEAM_REMINDER_PREFERENCES, quietEnd: '02:30' };
+      const lastNight = meeting({ startsAt: '2026-10-24T19:40:00.000Z', endsAt: '2026-10-24T20:30:00.000Z' });
+      const later = meeting({ startsAt: '2026-10-25T01:30:00.000Z', endsAt: '2026-10-25T02:30:00.000Z' });
+      const due = (item: TeamCalendarEvent, hhmm: string) => dueTeamReminders([item], scope, preferences,
+        state, at('2026-10-25T' + hhmm + ':00Z'));
+      expect(due(lastNight, '00:15')).toEqual([]); // 02:15 CEST
+      expect(due(lastNight, '01:15')).toEqual([]); // 02:15 CET
+      expect(due(lastNight, '01:30')).toHaveLength(1);
+      expect(due(later, '00:45')).toEqual([]); // The earlier 02:30 is before the scheduled reminder.
+      expect(due(later, '01:29')).toEqual([]);
+      expect(due(later, '01:30')[0]?.dueAt).toBe('2026-10-25T01:30:00.000Z');
+      const spring = meeting({ startsAt: '2026-03-29T00:55:00.000Z', endsAt: '2026-03-29T02:30:00.000Z' });
+      const morning = dueTeamReminders([spring], scope, preferences, loadTeamReminderState(null, scope,
+        at('2026-03-28T15:00:00Z')), at('2026-03-29T01:00:00Z'));
+      expect(morning[0]?.dueAt).toBe('2026-03-29T01:00:00.000Z'); // 02:30 did not exist.
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
   it('keeps quiet-end wall time stable across a spring calendar boundary', () => {
     const quietStart = new Date(2026, 2, 29, 1, 45);
     const start = new Date(2026, 2, 30, 0, 0);

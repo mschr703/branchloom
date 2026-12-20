@@ -52,5 +52,6 @@ export async function discussTeamDesign(store: StudioStore, remote: TeamRemoteCl
     expectedMemberId: current.memberId, expectedRevision: current.ownerGuide.revision, action: 'exchange',
     question: result.question, reply: result.reply, draft: input.previewChanges ? current.ownerGuide.draft : result.draft }, session);
   if (!updated.ownerGuide) throw new Error(invalid);
-  return input.previewChanges ? { ...updated.ownerGuide, suggestedText: result.draft.text } : updated.ownerGuide;
+  return { ...updated.ownerGuide, ...(result.usage && { usage: result.usage }),
+    ...(input.previewChanges && { suggestedText: result.draft.text }) };
 }

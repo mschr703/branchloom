@@ -38,6 +38,8 @@ export interface TeamManagerRunStatus {
   digest?: string;
 }
 export interface TeamManagerGroupStatus {
+  /** Current explicitly shared counts only. No effect on run state, repairs or approval. */
+  sharedChecks?: import('./team-manager-joint-checks').ManagerJointChecks;
   combinedTest?: { state: 'passed' | 'failed'; head: string; at: string; detail: string };
   locked: boolean;
   stale: boolean;
@@ -53,6 +55,7 @@ export interface TeamManagerGroupStatus {
   detail: string;
 }
 export interface TeamManagerCoordinationOverview extends TeamManagerScope {
+  workAreas?: import('./team-work-areas').TeamWorkAreas;
   canManage: boolean;
   canAnalyze: boolean;
   truncated: boolean;

@@ -210,6 +210,35 @@ it('renders Codex JSONL for the local dock while retaining raw events only on th
   expect(raw).toContain('item.started');
 });
 
+it('keeps private request receipts and tool diagnostics out of both local logs while preserving measured usage', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-projection-')); roots.push(root);
+  const script = join(root, 'synthetic-events.cjs');
+  const receipt = randomUUID();
+  writeFileSync(script, `
+    const receipt = '${receipt}';
+    const unsafe = 'http://127.0.0.1:1234/v1/coordination/mcp ' + receipt;
+    process.stderr.write('diagnostics ' + unsafe);
+    process.stdout.write('plaintext ' + unsafe + '\\n');
+    const send = payload => process.stdout.write(JSON.stringify(payload) + '\\n');
+    send({type:'turn.started'});
+    send({type:'item.completed', item:{type:'mcp_tool_call', server:'branchloom_team', tool:'team_change_read', result:{receipt}}});
+    send({type:'item.completed', item:{type:'command_execution', command:'echo', aggregated_output:unsafe}});
+    send({type:'item.completed', item:{type:'agent_message',text:'Echo ' + receipt}});
+    send({type:'item.completed', item:{type:'agent_message',text:'Validated required fields.'}});
+    process.stdout.write(JSON.stringify({type:'turn.completed', usage:{input_tokens:100,cached_input_tokens:25,output_tokens:4}}));
+  `);
+  const events: Array<{ type: string; data: string }> = [];
+  const usage = vi.fn();
+  const code = await runLocalMemberProcess({ executable: process.execPath, args: [script], cwd: root,
+    codexJson: true, protectSupplement: true, onUsage: usage, onEvent: event => events.push(event) });
+  expect(code).toBe(0);
+  expect(events.some(event => event.type === 'raw')).toBe(false);
+  expect(JSON.stringify(events)).not.toContain(receipt);
+  expect(JSON.stringify(events)).not.toMatch(/127\.0\.0\.1|https?:|mcp|tool_call|branchloom_team|team_change|diagnostics|plaintext/i);
+  expect(JSON.stringify(events)).toContain('Validated required fields.');
+  expect(usage).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 100, cachedInputTokens: 25, outputTokens: 4 }));
+});
+
 it('runs a local CLI in its own verified worktree and sends only bounded relative paths to the host', async () => {
   const f = fixture();
   const output: string[] = [];
@@ -531,3 +560,15 @@ it.each(['profile changed', 'offline', 'stop requested'] as const)(
     expect(existsSync(join(result.worktreePath, 'running.txt'))).toBe(true);
     expect(existsSync(join(result.worktreePath, 'finished.txt'))).toBe(false);
   }, 35_000);
+
+it.each([true, false])('keeps a failed file change with a successful turn and exit 0, private channel %s', async protectSupplement => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-protection-')); roots.push(root);
+  const event = JSON.stringify({ type: 'item.completed', item: { type: 'file_change', status: 'failed' } }) +
+    '\n' + JSON.stringify({ type: 'turn.completed' });
+  const blocked = vi.fn();
+  const code = await runLocalMemberProcess({ executable: process.execPath, cwd: root,
+    args: ['-e', 'process.stdout.write(' + JSON.stringify(event) + ')'], codexJson: true,
+    protectSupplement, onIncompleteFileChange: blocked });
+  expect(code).toBe(0);
+  expect(blocked).toHaveBeenCalledOnce();
+});

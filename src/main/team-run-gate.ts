@@ -1,14 +1,18 @@
 import type Database from 'better-sqlite3';
 import { supersededInputs } from './team-run-handoff';
+import { needsSupplementReview } from './team-run-supplement-store';
 import { currentRunBase } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
-import { cardRunDependencies, runDependencyRows } from './parallel-runs';
+import { cardRunDependencies, pendingWorkflowEdges, runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
+import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { coordinationForCard } from './team-coordination';
 import { teamMemberHasProjectCapability } from './team-workspace';
+import { unchangedStepAllowed, workflowPrerequisites } from './team-workflow-progress';
+import { confirmedManualMoves } from './team-workflow-moves';
 
 export { TEAM_RUN_BLOCKED };
 
@@ -36,7 +40,7 @@ type MemberReceipt = {
   base_commit: string; base_revision: number; card_plan_context: string;
   attributed: number; current_role: number; current_revision: number; stopped: number; confirmed: number;
   latest_session_id: string | null; group_id: string | null; group_revision: number | null;
-  bound: number; proof_json: string | null;
+  bound: number; proof_json: string | null; path_count: number;
 };
 
 function latestMembers(store: StudioStore, projectId: string, cardIds: string[]) {
@@ -48,6 +52,7 @@ function latestMembers(store: StudioStore, projectId: string, cardIds: string[])
         AND c.title = r.card_title AND c.description = r.card_brief AS current_revision,
       r.stop_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM team_member_run_resolutions WHERE run_id = r.id) AS stopped,
       b.run_id IS NOT NULL AS bound, b.proof_json,
+      json_array_length(r.changed_paths_json) AS path_count,
       EXISTS (SELECT 1 FROM team_member_run_events started JOIN team_member_run_events ended
           ON ended.run_id = started.run_id AND ended.sequence > started.sequence
         WHERE started.run_id = r.id AND started.kind = 'running' AND ended.kind = 'succeeded'
@@ -92,7 +97,8 @@ type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
 
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
-  base: () => ReturnType<typeof resolveTeamAgentBase>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string): Evidence | null {
+  base: () => ReturnType<typeof resolveTeamAgentBase>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
+  plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
   const card = store.card(id);
@@ -109,25 +115,31 @@ function producerEvidence(store: StudioStore, projectId: string, id: string,
     (local.started_at > run.created_at || run.attributed && local.started_at === run.created_at);
   if (!run || newerLocal) return local ? null : block('missing');
   if (run.stopped || run.state !== 'succeeded' || run.exit_code !== 0) return block('failed');
+  if (needsSupplementReview(store.db, run.id)) return block('supplement');
   if (!run.attributed || !run.confirmed || (local?.id ?? null) !== run.latest_session_id) return block('unverified');
   if (!run.current_role || !teamMemberHasProjectCapability(store.db, run.actor_id, projectId, 'start_agent')) return block('access');
-  if (!run.current_revision || run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
+  if (run.card_plan_context !== savedCardPlanningContext(card)) return block('changed');
+  if (!run.current_revision && !(plan?.confirmation && confirmedManualMoves(store.db, plan.planId, id, plan.confirmation, run.id)))
+    return block('changed');
   if (!currentRunBase(store.db, projectId, base(), run)) return block('base');
   const reason = memberCoordination(store, id, run, liveGroup);
   if (reason) return block(reason);
   if (stale.has(run.id)) return block('changed');
+  if (!run.path_count && confirmingUnchanged !== run.id && !unchangedStepAllowed(store.db, id, run.id, plan))
+    return block('unverified');
   return { status: 'member', detail: TEAM_RUN_READY.member, runId: run.id };
 }
 
 /** Require the exact current producer receipts before making a reviewed stand the next starting point. */
 export function currentMemberEvidence(store: StudioStore, projectId: string,
-  runs: readonly { id: string; cardId: string }[], hosted: boolean): boolean {
+  runs: readonly { id: string; cardId: string }[], hosted: boolean, confirmingUnchanged?: string): boolean {
   if (!runs.length || new Set(runs.map(r => r.cardId)).size !== runs.length) return false;
   const latest = latestMembers(store, projectId, runs.map(r => r.cardId));
   const stale = supersededInputs(store.db, runs.map(r => r.id));
   const base = resolveTeamAgentBase(store, projectId, hosted);
   return runs.every(r => {
-    const proof = producerEvidence(store, projectId, r.cardId, () => base, latest.get(r.cardId), stale);
+    const proof = producerEvidence(store, projectId, r.cardId, () => base, latest.get(r.cardId), stale,
+      undefined, undefined, confirmingUnchanged);
     return proof?.runId === r.id && proof.status === 'member';
   });
 }
@@ -155,21 +167,46 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       .all(projectId, JSON.stringify(cardIds)) as { id: string }[];
     for (const { id } of rows) gates.set(id, { cardId: id, canStart: true, dependencies: [] });
     const producers = new Map<string, Evidence | null>();
+    // A project may also be hosted from a local desktop. An unfinished local route
+    // must block the same card on a member device, including a reservation retry.
+    for (const edge of pendingWorkflowEdges(store.db, [...gates.keys()])) {
+      const gate = gates.get(edge.child)!;
+      if (!edge.prerequisite) throw new Error(TEAM_RUN_BLOCKED);
+      gate.dependencies.push({ prerequisiteCardId: edge.prerequisite, source: 'plan',
+        status: 'blocked', detail: TEAM_RUN_WAITING.plan, runId: null });
+      gate.canStart = false;
+    }
+    const required = workflowPrerequisites(store.db, [...gates.keys()]);
     const edges = runDependencyRows(store, [...gates.keys()]);
+    const protectedPairs = new Map(required.map(edge => [edge.child + '/' + edge.parent, edge]));
+    for (const { child, parent, confirmation } of required) {
+      if (confirmation && edges.some(item => item.child_card_id === child && item.prerequisite_id === parent)) continue;
+      const gate = gates.get(child)!;
+      if (gate.dependencies.some(value => value.prerequisiteCardId === parent)) continue;
+      gate.canStart = false;
+      gate.dependencies.push({ prerequisiteCardId: parent, source: 'plan', status: 'blocked', detail: TEAM_RUN_WAITING.plan, runId: null });
+    }
     if (!edges.length) return gates;
     const receipts = latestMembers(store, projectId, [...new Set(edges.map(edge => edge.prerequisite_id))]);
     const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
     for (const edge of edges) {
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
-      if (!producers.has(id)) producers.set(id, producerEvidence(store, projectId, id, base, receipts.get(id), stale));
-      let evidence = producers.get(id);
+      if (gate.dependencies.some(value => value.prerequisiteCardId === id)) continue;
+      // Never use a plan-specific human sign-off to release an unrelated dependency on the same card.
+      const plan = protectedPairs.get(child + '/' + id);
+      const key = plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id;
+      if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, base, receipts.get(id), stale, undefined, plan));
+      let evidence = producers.get(key);
+      if (plan?.manual && source === 'manual' && evidence?.detail === TEAM_RUN_WAITING.missing)
+        evidence = { status: 'workflow', detail: TEAM_RUN_READY.workflow, runId: null };
       if (!evidence) {
         // QA clearance belongs to a specific child. Never share one child's approval with its siblings.
         const { status } = cardRunDependencies(store, child, [edge]).items[0]!;
         evidence = { status, detail: status === 'blocked' ? TEAM_RUN_WAITING.local : TEAM_RUN_READY[status], runId: null };
       }
-      gate.dependencies.push({ prerequisiteCardId: id, source, ...evidence });
+      gate.dependencies.push({ prerequisiteCardId: id,
+        source: protectedPairs.has(child + '/' + id) ? 'plan' : source, ...evidence });
       if (evidence.status === 'blocked') gate.canStart = false;
     }
     return gates;
@@ -179,6 +216,11 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
 export function teamRunGate(store: StudioStore, projectId: string, cardId: string, hosted = false): TeamRunGate {
   const gate = teamRunGates(store, projectId, [cardId], hosted).get(cardId);
   if (!gate) throw new Error(TEAM_RUN_BLOCKED);
+  // A desktop host can also have a local plan. Recheck claims without exposing private Git paths.
+  if (gate.canStart) {
+    try { checkPlanCardInputs(store, cardId, !hosted); }
+    catch { throw new Error(TEAM_RUN_BLOCKED); }
+  }
   return gate;
 }
 

@@ -1,6 +1,7 @@
 import type { AgentPreset } from './types';
 
 export type AgentProgram = Exclude<AgentPreset['kind'], 'custom'>;
+export interface AgentLookupRequest { profileIds?: string[]; refresh?: boolean }
 export type ProgramLanguage = 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
 
 export const agentPrograms = {

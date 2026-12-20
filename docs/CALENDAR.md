@@ -28,6 +28,12 @@ A catch-up reminder that became due before quiet hours also stays hidden if Bran
 
 This delivery is in-app and per device; it is not an operating-system push or a server-side scheduler. It cannot notify while Branchloom is closed. Separate devices signed in as the same member do not share dismissal state. Events without an explicit participant do not trigger personal reminders, since an empty participant list can also result from revoked members being filtered on read. Project-wide reminder audiences, AI-extracted commitments, preparation summaries and an actual two-device test are still open.
 
+## After a card review
+
+Once the scheduled end passes, an outstanding review reminder can point to the linked card discussion. Branchloom checks the invitation, current card, topic mutes and project access. The bell and the device manager share the same reminder. Snoozing or dismissing it on this device affects both views. The manager shows at most one such prompt at a time and skips it in quiet mode. No extra timer or model call runs. An elapsed time slot does not establish attendance or a decision.
+
+To record a next step, open the card discussion and choose a saved team message. A single line of up to 240 characters can fill the editable proposal. Check the previous step and submit the proposal for review. The message remains linked as the source. Only an owner or project admin can accept the change. Branchloom does not post a message, alter the event or start an agent automatically.
+
 ## Assigned card due notices
 
 **Mitteilungen anpassen → Meine fälligen Teamaufgaben** is a separate, initially off option on this device. When enabled, the bell reads the current member's authorized team board while Branchloom is visible and shows up to five assigned, incomplete cards due today or in the previous 14 days. The calendar reminder quiet hours also silence these card notices. A click rechecks the member's project access, current assignment, due date and completion before opening the exact card. Dismissing or opening stores only scoped IDs and the planned date locally; a rescheduled card can appear again. Source card text is never saved in reminder preferences. A failed authorization or offline read removes stale card text from the bell. The coordinator board is limited to 200 current cards, so the bell marks incomplete results rather than implying all due tasks were checked.

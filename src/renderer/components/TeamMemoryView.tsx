@@ -2,7 +2,14 @@ import { requireProjectMember } from '../project-member';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { TeamCoordinationGroup } from '../../shared/team-coordination';
+import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
+import { memoryMatches, type MemoryFilter } from '../team-memory-search';
+import { teamKnowledgeText } from './team-knowledge-language';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
+import { TeamRunSupplement } from './TeamRunSupplement';
+import { supplementLabels } from './team-run-supplement-language';
+import { useUiLanguage } from '../ui-language';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
 import './team-memory.css';
 
@@ -32,13 +39,20 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
   const [reader, setReader] = useState<{ memberId: string; canManage: boolean } | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<MemoryFilter>('all');
+  const [overview, setOverview] = useState<TeamManagerCoordinationOverview | null>(null);
+  const [group, setGroup] = useState<TeamCoordinationGroup | null>(null);
   const [chosen, setChosen] = useState('');
   const [cardEditing, setCardEditing] = useState(false);
+  const [reviewEditing, setReviewEditing] = useState(false);
   const [managerEditing, setManagerEditing] = useState(false);
-  const editing = cardEditing || managerEditing;
+  const editing = cardEditing || managerEditing || reviewEditing;
   const pinned = useRef<Item | undefined>(undefined);
   const [refresh, setRefresh] = useState(0);
   const [offline, setOffline] = useState(false);
+  const language = useUiLanguage();
+  const supplement = supplementLabels(language);
+  const t = teamKnowledgeText(language);
   const [failed, setFailed] = useState(false);
   // Only reconcile detail updates received while this particular index request was in flight.
   const pendingIndex = useRef<Map<string, number> | null>(null);
@@ -50,11 +64,11 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
   const clearDenied = useCallback(() => {
     pendingIndex.current = null;
     pinned.current = undefined;
-    setQuery(''); setChosen('');
+    setQuery(''); setChosen(''); setGroup(null); setOverview(null); setFilter('all');
     setReader(null); setBoard(null); setOffline(false); setFailed(true);
   }, []);
-  useEffect(() => registerLeaveGuard?.(() => !editing || window.confirm('Ungespeicherte Team-Absprache verwerfen?')),
-    [registerLeaveGuard, editing]);
+  useEffect(() => registerLeaveGuard?.(() => !editing || window.confirm(t('leave'))),
+    [registerLeaveGuard, editing, language]);
 
   useEffect(() => {
     onEditing?.(editing);
@@ -105,17 +119,20 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
   const cards = board?.cards ?? [];
   const sorted = [...cards].sort((a, b) => (b.coordination?.openQuestions ?? -1) - (a.coordination?.openQuestions ?? -1));
   const selected = sorted.find((card) => card.id === chosen);
-  const active = selected ?? (cardEditing && board?.truncated ? pinned.current : undefined) ?? sorted[0];
+  const active = selected ?? ((cardEditing || reviewEditing) && board?.truncated ? pinned.current : undefined) ?? sorted[0];
   useEffect(() => { pinned.current = active; }, [active]);
   useEffect(() => {
     if (active && active.id !== chosen) setChosen(active.id);
   }, [active?.id, chosen]);
-  const needle = query.trim().toLowerCase();
-  const match = (card: Item) => (card.title + ' #' + card.id).toLowerCase().includes(needle);
-  const connected = sorted.filter((card) => card.coordination && match(card));
-  const available = sorted.filter((card) => !card.coordination && match(card));
+  const matches = board ? memoryMatches(board,
+    !offline && overview?.workspaceId === workspaceId && overview.projectId === projectId ? overview : null,
+    !offline && active?.coordination?.id === group?.id ? group : null, query, filter) : new Map<string, never>();
+  const connected = sorted.filter((card) => card.coordination && matches.has(card.id));
+  const available = sorted.filter((card) => !card.coordination && matches.has(card.id));
+  const showDetail = editing || !!active && matches.has(active.id);
+  const reset = () => { setQuery(''); setFilter('all'); };
   const selectFromManager = (id: string) => {
-    setQuery(''); setChosen(id);
+    reset(); setChosen(id);
     pinned.current = cards.find((card) => card.id === id);
   };
   function list(title: string, items: Item[]) {
@@ -123,54 +140,64 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
       <h3>{title}</h3>
       {items.map((card) => {
         const count = card.coordination?.openQuestions ?? 0;
+        const hit = matches.get(card.id);
         return <button type="button" key={card.id} aria-current={active?.id === card.id ? 'true' : undefined}
           disabled={editing && active?.id !== card.id} onClick={() => setChosen(card.id)}>
           <span>{card.title}</span>
-          <small>#{card.id.slice(0, 6)}{count ? ` · ${count} ${count === 1 ? 'offene Frage' : 'offene Fragen'}` :
-            card.runningSince || card.memberRun ? ' · Lauf gemeldet' : ''}</small>
+          {hit && <small><strong>{t(hit.source)}</strong> · <bdi>{hit.snippet}</bdi></small>}
+          {card.supplement && card.supplement.state !== 'available' && <small>{supplement(card.supplement.state)}</small>}
+          <small>#{card.id.slice(0, 6)}{count ? ` · ${count} ${t(count === 1 ? 'oneQuestion' : 'manyQuestions')}` :
+            card.runningSince || card.memberRun ? ' · ' + t('run') : ''}</small>
         </button>;
       })}
     </section>;
   }
-  return <section className="team-memory" aria-label="Gemeinsame Absprachen">
+  return <section className="team-memory" aria-label={t('memory')}>
     <div className="team-memory-intro">
       <p>{cards.length === 1 && !board?.truncated && !active?.coordination
-        ? 'Lege im Board eine zweite Karte an, um beide über eine Absprache zu verbinden.'
-        : 'Wähle eine Teamkarte für gemeinsame Absprachen und Rückfragen.'} Persönliche Notizen bleiben lokal.</p>
-      <button type="button" className="icon-button" aria-label="Team-Memory aktualisieren" onClick={reload}>
+        ? t('another') : t('intro')} {t('private')}</p>
+      <button type="button" className="icon-button" aria-label={t('reload')} onClick={reload}>
         <RefreshCw size={15} aria-hidden="true" />
       </button>
     </div>
-    {offline && <p role="status">Offline. Der aktuelle Teamstand kann nicht geladen werden.</p>}
+    {offline && <p role="status">{t('offline')}</p>}
     {board && reader && !failed && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId}
       memberId={reader.memberId} canManage={reader.canManage}
-      board={board} offline={offline} refresh={refresh} cardEditing={cardEditing}
+      board={board} offline={offline} refresh={refresh} cardEditing={cardEditing || reviewEditing} onOverview={setOverview}
       onOpenCard={onOpenCard} onEditing={setManagerEditing} onAccessDenied={clearDenied}
       onSelect={selectFromManager} onSaved={(id) => { selectFromManager(id); reload(); }} />}
-    {failed ? <p role="alert">Team-Memory ist gerade nicht verfügbar. Prüfe deinen Projektzugang.</p> :
-      !board || !reader ? !offline && <p role="status">Teamkarten werden geladen…</p> :
+    {failed ? <p role="alert">{t('denied')}</p> :
+      !board || !reader ? !offline && <p role="status">{t('loading')}</p> :
       managerEditing ? null :
-      !active ? <p>Lege im Board zunächst zwei Karten an, die zusammengehören.</p> :
+      !active ? <p>{t('first')}</p> :
       <div className="team-memory-layout">
         <aside>
-          <label><Search size={16} aria-hidden="true" /><input type="search" value={query} aria-label="Teamkarten durchsuchen"
-            placeholder="Karte suchen" onChange={(event) => setQuery(event.currentTarget.value)} /></label>
-          {board.truncated && <p>Das Board zeigt einen Ausschnitt. Weitere Karten findest du im Projekt.</p>}
+          <label><Search size={16} aria-hidden="true" /><input type="search" value={query} aria-label={t('teamSearch')}
+            placeholder={t('hint')} onChange={(event) => setQuery(event.currentTarget.value)} /></label>
+          <select aria-label={t('filter')} value={filter} onChange={event => setFilter(event.target.value as MemoryFilter)}>
+            <option value="all">{t('all')}</option>
+            <option value="questions">{t('questions')}</option>
+            <option value="supplement">{t('supplement')}</option>
+          </select>
+          <p className="team-memory-scope">{t('scope')} {(board.truncated || overview?.truncated) && t('partial')}</p>
           <div className="team-memory-list">
-            {list('Verbundene Karten', connected)}
-            {list('Weitere Karten', available)}
-            {!connected.length && !available.length && <p>Keine passende Karte.</p>}
+            {list(t('connected'), connected)}
+            {list(t('others'), available)}
           </div>
+          {!matches.size && <p role="status">{t('noCard')} <button type="button" className="text-button" onClick={reset}>{t('reset')}</button></p>}
         </aside>
-        <div className="team-memory-reading">
+        {!showDetail && matches.size > 0 && <p role="status">{t('choose')}</p>}
+        <div className="team-memory-reading" hidden={!showDetail}>
           <header><h3>{active.title}</h3>
             {onOpenCard && <button className="text-button" type="button" disabled={editing}
-              onClick={() => onOpenCard(active.id)}>Zur Karte <ArrowUpRight size={14} aria-hidden="true" /></button>}
+              onClick={() => onOpenCard(active.id)}>{t('card')} <ArrowUpRight size={14} aria-hidden="true" /></button>}
           </header>
+          <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={reader.memberId}
+            cardId={active.id} link={active.supplement} offline={offline} onChanged={reload} onEditing={setReviewEditing} />
           <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId} cardId={active.id} cards={cards}
             expectedMemberId={reader.memberId} canManage={reader.canManage} previewGate={active.runGate}
             offline={offline} initiallyOpen onEditing={setCardEditing} onSaved={reload} onOpenCard={onOpenCard}
-            onQuestions={syncQuestions} onAccessDenied={clearDenied} />
+            onQuestions={syncQuestions} onGroup={setGroup} onAccessDenied={clearDenied} />
         </div>
       </div>}
   </section>;

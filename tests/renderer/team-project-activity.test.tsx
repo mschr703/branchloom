@@ -6,6 +6,8 @@ import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { TeamActiveMemberRunPage, TeamMemberRunEvent } from '../../src/main/team-workspace';
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus } from '../../src/shared/team-manager-coordination';
 import type { JointOverview } from '../../src/shared/team-joint-result';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { LanguagePreference } from '../../src/renderer/language';
 import { TeamProjectActivity } from '../../src/renderer/components/TeamProjectActivity';
 import { activityLanes, activityWindow, combinedTests, currentRead, projectHistory,
   reportTargets, sharedGitReport, visibleCoordination } from '../../src/renderer/team-project-activity';
@@ -134,7 +136,7 @@ function pending<T>() {
   const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
   return { promise, resolve, reject };
 }
-async function mount(api = studio(), options: Partial<Props> = {}) {
+async function mount(api = studio(), options: Partial<Props> = {}, language: LanguagePreference = 'de') {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2029-01-01T10:00:00Z'));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -144,8 +146,10 @@ async function mount(api = studio(), options: Partial<Props> = {}) {
   const root = createRoot(el);
   const onOpenCard = vi.fn(), onReload = vi.fn();
   const render = (next: Partial<Props> = {}) => act(async () => {
-    root.render(<TeamProjectActivity {...scope} memberId={memberId} board={board} onOpenCard={onOpenCard}
-      canStartAgent={true} onReload={onReload} {...options} {...next} />);
+    root.render(<UiLanguageContext.Provider value={language}>
+      <TeamProjectActivity {...scope} memberId={memberId} board={board} onOpenCard={onOpenCard}
+        canStartAgent={true} onReload={onReload} {...options} {...next} />
+    </UiLanguageContext.Provider>);
   });
   onTestFinished(async () => {
     await act(async () => { root.unmount(); });
@@ -352,6 +356,307 @@ const sourceCards = adoption.sources.map(({ cardId }, index) => card(cardId, 'Pr
 const historyBoard = { ...board, cards: [...board.cards, ...sourceCards] };
 const historyLinked = { ...linked, cards: [...linked.cards, ...sourceCards] };
 const basePage = { projectId: scope.projectId, entries: [adoption], truncated: false };
+
+const searchActivity = (query: string) => act(async () => {
+  const input = find('.tpa-search input')!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const chooseStatus = (value: string) => act(async () => {
+  const select = find('.tpa-status') as HTMLSelectElement;
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+});
+function counts(count: number) {
+  expect(document.querySelectorAll('.tpa-event')).toHaveLength(count);
+  expect(document.querySelectorAll('.tpa-tick')).toHaveLength(count);
+}
+
+const mobileFailure = { revision: 1, sharedAt: at(0), summary: {
+  route: { checkedAt: at(-3), desktop: { passed: 2, failed: 0, open: 0 }, mobile: { passed: 1, failed: 1, open: 0 } },
+  manual: { checkedAt: at(-10), counts: { passed: 1, failed: 0, open: 1 } },
+} };
+
+it.each([['de', 'Abweichung · Mobil'], ['en', 'Mismatch · Mobile'], ['fr', 'Écart · Mobile'],
+  ['zh-CN', '有差异 · 移动端'], ['ru', 'Расхождение · Телефон']] as const)(
+  'keeps a failed mobile check searchable beside a passed JSON test until withdrawal (%s)', async (language, failure) => {
+    const api = studio();
+    api.teamManagerCoordination.mockResolvedValue({ ...overview, groups: [group] });
+    api.teamJointOverview.mockResolvedValue({ ...ownerReport, checkStatus: mobileFailure });
+    const view = await mount(api, { board: linked, canStartAgent: false }, language);
+    await chooseStatus('failed');
+    await searchActivity(failure);
+    counts(1);
+    await click(find('.tpa-event-summary'));
+    expect(find('.joint-check-summary dd[data-failed="true"] span')?.textContent).toContain('1');
+    expect(find('.joint-check-summary code')?.title).toBe(ownerReport.report!.commit);
+    expect(find('.joint-check-summary button')).toBeNull();
+    expect(text()).toContain('JSON');
+    await click(find('.tpa-cards button:nth-child(2)'));
+    expect(view.onOpenCard).toHaveBeenCalledExactlyOnceWith('items');
+    api.teamJointOverview.mockResolvedValue({ ...ownerReport, checkStatus: { revision: 2, summary: null, sharedAt: null } });
+    await tick(30_000);
+    counts(0);
+    expect(text()).not.toContain(failure);
+    expect(find('.joint-check-summary')).toBeNull();
+    await searchActivity('');
+    await chooseStatus('checks');
+    counts(1);
+    expect(text()).toContain('JSON');
+    expect(api.localTeamUsage).not.toHaveBeenCalled();
+  });
+
+it('never promotes malformed or future counts to a shared check and keeps each selection distinct', () => {
+  const data = { ...overview, groups: [group] };
+  const target = reportTargets(data, linked)[0]!;
+  const previous = sharedGitReport(ownerReport, data, memberId, target)!;
+  for (const status of [{ ...mobileFailure, sharedAt: at(1) }, { ...mobileFailure, sharedAt: at(-2) },
+    { ...mobileFailure, summary: { ...mobileFailure.summary, observation: 'Private text' } }]) {
+    const item = sharedGitReport({ ...ownerReport, checkStatus: status }, data, memberId, target)!;
+    expect(item.checks).toBeUndefined();
+    expect(item.tone).toBe('git');
+    expect(JSON.stringify(item)).not.toContain('Private text');
+  }
+  expect(sharedGitReport({ ...ownerReport, fingerprint: 'c'.repeat(64) }, data, memberId, target)?.id).not.toBe(previous.id);
+});
+
+it('filters the timeline and rows together by visible title, person, full run ID, source, card number, hash and status', async () => {
+  const api = { ...studio(), reviewBaseHistory: vi.fn().mockResolvedValue(basePage) };
+  const id = 'just-one-long-run-id';
+  api.teamMemberRunEvents.mockResolvedValue(page([...series,
+    event(4, 'failed', -15, { actorId: 'bea', actorName: 'Bea', cardId: 'items', runId: id }),
+    event(5, 'failed', -10, { cardId: 'hidden', runId: 'secret-run' })]));
+  await mount(api, { board: historyBoard });
+  counts(5);
+  await searchActivity('bEa   inventar');
+  counts(1);
+  expect(find('.tpa-person')?.textContent).toBe('Bea');
+  await click(find('.tpa-point'));
+  expect(find('.tpa-selection')?.textContent).toContain('Bea · Fehler gemeldet');
+  expect(find('.tpa-details')?.textContent).toContain(id);
+  await chooseStatus('success');
+  counts(0);
+  expect(text()).toContain('Keine passenden Meldungen');
+  await click(find('.tpa-empty button'));
+  counts(5);
+  expect(document.activeElement).toBe(find('.tpa-search input'));
+  expect(find('.tpa-selection')).toBeNull();
+  for (const query of [id, '#ca1200', adoption.commit.toUpperCase(), 'Basisrevision 6']) {
+    await searchActivity(query);
+    counts(1);
+  }
+  await chooseStatus('base');
+  counts(1);
+  await click(find('.tpa-git-filter'));
+  counts(1);
+  await click(find('.tpa-results .tpa-reset'));
+  counts(5);
+  expect(find('.tpa-git-filter')?.getAttribute('aria-pressed')).toBe('false');
+  for (const query of ['Früherer Titel', 'secret-run', adoption.sources[0]!.runId, 'code']) {
+    await searchActivity(query);
+    counts(0);
+  }
+  await searchActivity('Ada');
+  counts(3);
+  await chooseStatus('success');
+  counts(1);
+  expect(api.teamMemberRunEvents).toHaveBeenCalledOnce();
+  expect(api.localTeamUsage).not.toHaveBeenCalled();
+});
+
+it('limits agent matches to valid local receipts for visible worker rows and drops late replies', async () => {
+  const api = studio();
+  const valid = { runId: 'run-shop', cardId: 'shop', tokens: { inputTokens: 10, cachedInputTokens: 5, outputTokens: 7 } };
+  api.teamMemberRunEvents.mockResolvedValue(page([...series,
+    event(13, 'failed', -12, { actorId: 'other', cardId: 'items', runId: 'foreign' }),
+    event(14, 'failed', -6, { cardId: 'hidden', runId: 'hidden' }),
+    event(15, 'stop_requested', -4, { runId: 'not-my-worker' })]));
+  const { render } = await mount(api);
+  expect(api.localTeamUsage).not.toHaveBeenCalled();
+  await searchActivity('coDEx');
+  expect(api.localTeamUsage).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: memberId, visibleRuns: ['run-shop'] });
+  counts(3);
+  expect(document.querySelectorAll('.tpa-provider')).toHaveLength(3);
+  expect(text()).not.toContain('154 Token');
+  for (const sample of [{ runs: [valid], truncated: true }, { runs: [valid, valid] },
+    { runs: [{ ...valid, tokens: null }] }, { runs: [{ ...valid, runId: 'foreign' }] },
+    { runs: [{ ...valid, tokens: { ...valid.tokens, cachedInputTokens: 20 } }] },
+    { runs: [{ ...valid, cardId: 'items' }] }]) {
+    api.localTeamUsage.mockResolvedValueOnce({ truncated: false, ...sample });
+    await tick(30_000);
+    counts(0);
+  }
+  const delayed = pending<{ runs: typeof valid[]; truncated: boolean }>();
+  api.localTeamUsage.mockReturnValueOnce(delayed.promise);
+  await tick(30_000);
+  await render({ canStartAgent: false });
+  await act(async () => delayed.resolve({ runs: [valid], truncated: false }));
+  expect(find('.tpa-provider')).toBeNull();
+  const calls = api.localTeamUsage.mock.calls.length;
+  await searchActivity('codex');
+  counts(0);
+  expect(api.localTeamUsage).toHaveBeenCalledTimes(calls);
+});
+
+const previewData = { runId: 'run-shop', cardId: 'shop', branch: 'branchloom/member-run-shop',
+  baseCommit: '3'.repeat(40), headCommit: '4'.repeat(40), commitCount: 1, commitsTruncated: false,
+  commits: [{ hash: '4'.repeat(40), subject: 'Local subject' }], eligibleForContentReview: true, blockers: [],
+  pathsTruncated: false, changedPaths: ['src/local.ts'] };
+const access = { member: { id: memberId, workspaceId: scope.workspaceId, revokedAt: null },
+  projects: [{ id: scope.projectId, canStartAgent: true }] };
+function resultStudio() {
+  const restorers = (['showModal', 'close'] as const).map(method => {
+    const proto = HTMLDialogElement.prototype;
+    const original = Object.getOwnPropertyDescriptor(proto, method);
+    Object.defineProperty(proto, method, { configurable: true, value: () => {} });
+    return () => original ? Object.defineProperty(proto, method, original) : Reflect.deleteProperty(proto, method);
+  });
+  onTestFinished(() => restorers.forEach(restore => restore()));
+  return { ...studio(), previewTeamMemberResult: vi.fn().mockResolvedValue(previewData),
+    teamWorkspace: vi.fn().mockResolvedValue(access), prepareTeamMemberResultShare: vi.fn(),
+    openTeamMemberWorktree: vi.fn(), sendTeamMemberResultShare: vi.fn() };
+}
+
+it('previews the latest own success for a card outside the last five project results without any transfer', async () => {
+  const api = resultStudio();
+  const recent = Array.from({ length: 5 }, (_, i) => ({ ...running, runId: 'another-' + i, cardId: 'items',
+    state: 'succeeded' as const, exitCode: 0, updatedAt: at(-i) }));
+  api.teamMemberRunEvents.mockResolvedValue(page([event(1, 'succeeded', -50), event(2, 'succeeded', -30,
+    { actorId: 'other', cardId: 'items', runId: 'other' })]));
+  const { onOpenCard } = await mount(api, { board: { ...board, recentMemberRuns: recent } });
+  expect(document.querySelectorAll('.tpa-inspect')).toHaveLength(1);
+  expect(api.previewTeamMemberResult).not.toHaveBeenCalled();
+  await click(find('.tpa-inspect'));
+  expect(api.previewTeamMemberResult).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: memberId,
+    cardId: 'shop', runId: 'run-shop' });
+  expect(find('dialog')?.textContent).toContain('Local subject');
+  expect(find('dialog')?.textContent).toContain('src/local.ts');
+  expect(document.activeElement).toBe(find('dialog h3'));
+  expect(api.localTeamUsage).not.toHaveBeenCalled();
+  await click(find('dialog .cl-link'));
+  expect(find('dialog')).toBeNull();
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('shop');
+  for (const call of [api.openTeamMemberWorktree, api.prepareTeamMemberResultShare, api.sendTeamMemberResultShare])
+    expect(call).not.toHaveBeenCalled();
+});
+
+it('withdraws the preview on an active run, newer event, ambiguous actor, mismatched result or permission loss', async () => {
+  const api = resultStudio();
+  const { render } = await mount(api);
+  await click(find('.tpa-inspect'));
+  expect(text()).toContain('Local subject');
+  await render({ board: { ...board, cards: [{ ...board.cards[0]!, memberRun: running }, board.cards[1]!] } });
+  expect(find('dialog')).toBeNull();
+  expect(find('.tpa-inspect')).toBeNull();
+  for (const row of [{ ...running, actorId: 'other' }, { ...running, runId: 'newer' }, { ...running, exitCode: 1 }]) {
+    await render({ board: { ...board, recentMemberRuns: [{ exitCode: 0, ...row, state: 'succeeded', updatedAt: at(0) }] } });
+    expect(find('.tpa-inspect')).toBeNull();
+  }
+  await render();
+  for (const other of [event(4, 'reserved', 0, { runId: 'newer' }), event(2, 'running', -2, { actorId: 'other' })]) {
+    api.teamMemberRunEvents.mockResolvedValueOnce(page([series[2]!, other]));
+    await tick();
+    expect(find('.tpa-inspect')).toBeNull();
+  }
+  api.teamActiveMemberRuns.mockResolvedValueOnce({ ...active, runs: [{ ...running, runId: 'newer' }] });
+  await tick();
+  expect(find('.tpa-inspect')).toBeNull();
+  await tick();
+  await click(find('.tpa-inspect'));
+  await render({ canStartAgent: false });
+  expect(text()).not.toContain('Local subject');
+  expect(find('.tpa-inspect')).toBeNull();
+});
+
+it('rejects unmatched, inaccessible and unsafe replies without printing paths or private failures', async () => {
+  const api = resultStudio();
+  await mount(api);
+  for (const wrong of [{ branch: 'other' }, { cardId: 'items' }, { runId: 'superseded' }, { headCommit: '0'.repeat(40) },
+    { changedPaths: ['../foreign.txt'] }, { changedPaths: ['C:/private/file'] }, null]) {
+    if (wrong) api.previewTeamMemberResult.mockResolvedValueOnce({ ...previewData, ...wrong });
+    else api.previewTeamMemberResult.mockRejectedValueOnce(Error('wrong device private path'));
+    await click(find('.tpa-inspect'));
+    expect(find('dialog [role=alert]')).toBeTruthy();
+    expect(text()).not.toMatch(/Local subject|src\/local|foreign|private/);
+    await click(find('dialog header button'));
+  }
+  api.teamWorkspace.mockResolvedValueOnce({ ...access, member: { ...access.member, id: 'other' } });
+  await click(find('.tpa-inspect'));
+  expect(text()).toContain('Projektzugriff nicht bestätigt');
+  expect(text()).not.toMatch(/Local subject|src\/local|Ada/);
+});
+
+it('clears activity on explicit preview denial even if the previous workspace read still granted access', async () => {
+  const api = resultStudio();
+  api.previewTeamMemberResult.mockRejectedValueOnce(Error('Team access was revoked or is unavailable. private path'));
+  await mount(api);
+  await click(find('.tpa-inspect'));
+  expect(text()).toContain('Projektzugriff nicht bestätigt');
+  expect(text()).not.toMatch(/Ada|private path|Shop/);
+  expect(find('dialog')).toBeNull();
+  expect(api.teamWorkspace).not.toHaveBeenCalled();
+});
+
+it('does not re-open old results or invalidate another project after a pending inspection', async () => {
+  const api = resultStudio();
+  const delayed = pending<typeof previewData>();
+  api.previewTeamMemberResult.mockReturnValueOnce(delayed.promise);
+  const { render } = await mount(api);
+  await click(find('.tpa-inspect'));
+  api.teamMemberRunEvents.mockResolvedValue(page([event(50, 'succeeded', -1, { projectId: 'other', runId: 'other-run' })]));
+  await render({ projectId: 'other' });
+  await act(async () => delayed.reject(Error('Team account changed')));
+  expect(find('dialog')).toBeNull();
+  expect(find('.tpa-inspect')).toBeTruthy();
+  expect(text()).not.toMatch(/Local subject|src\/local|Projektzugriff nicht bestätigt/);
+});
+
+it('forgets pending and displayed local results across close, account changes, card revisions and expiry', async () => {
+  const api = resultStudio();
+  const delayed = pending<typeof previewData>();
+  api.previewTeamMemberResult.mockReturnValueOnce(delayed.promise);
+  const { render } = await mount(api);
+  await click(find('.tpa-inspect'));
+  expect(find('dialog [role=status]')).toBeTruthy();
+  await click(find('dialog header button'));
+  await click(find('.tpa-inspect'));
+  await act(async () => delayed.resolve({ ...previewData, commits: [{ hash: previewData.headCommit, subject: 'late data' }] }));
+  expect(text()).toContain('Local subject');
+  expect(text()).not.toContain('late data');
+  expect(api.teamWorkspace).toHaveBeenCalledOnce();
+  await render({ board: { ...board, cards: board.cards.map(row => ({ ...row, revision: 2 })) } });
+  expect(find('dialog')).toBeNull();
+  await click(find('.tpa-inspect'));
+  await tick(45_001);
+  expect(text()).not.toContain('Local subject');
+  expect(find('dialog [role=alert]')?.textContent).toContain('abgelaufen');
+  await click(find('dialog header button'));
+  const check = pending<typeof access>();
+  api.teamWorkspace.mockReturnValueOnce(check.promise);
+  await click(find('.tpa-inspect'));
+  await render({ memberId: 'someone' });
+  await act(async () => check.resolve(access));
+  expect(text()).not.toContain('Local subject');
+  expect(find('.tpa-inspect')).toBeNull();
+  expect(find('dialog')).toBeNull();
+});
+
+it.each([
+  ['de', 'Erfolg gemeldet', 'Lokales Ergebnis ansehen', 'Filter zurücksetzen', 'Auf diesem Gerät'],
+  ['en', 'Success reported', 'View local result', 'Reset filters', 'On this device'],
+  ['fr', 'Réussite signalée', 'Voir le résultat local', 'Réinitialiser les filtres', 'Sur cet appareil'],
+  ['zh-CN', '已报告成功', '查看本地结果', '重置筛选', '在此设备上'],
+  ['ru', 'Сообщено об успехе', 'Посмотреть локальный результат', 'Сбросить фильтры', 'На этом устройстве'],
+] as const)('uses %s for the search, timeline, row and local inspection', async (language, success, result, reset, local) => {
+  await mount(resultStudio(), {}, language);
+  await chooseStatus('success');
+  expect(find('.tpa-point')?.getAttribute('title')).toContain(success);
+  expect(find('.tpa-event-summary')?.textContent).toContain(success);
+  expect(find('.tpa-results .tpa-reset')?.textContent).toBe(reset);
+  expect(find('.tpa-inspect')?.textContent).toBe(result);
+  await click(find('.tpa-inspect'));
+  expect(find('dialog header')?.textContent).toContain(local);
+});
 
 it('plots only confirmed adoptions on their own lane, preserving links when older file shares expire', async () => {
   const api = { ...studio(), reviewBaseHistory: vi.fn().mockResolvedValue(basePage) };

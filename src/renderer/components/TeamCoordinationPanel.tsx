@@ -1,4 +1,7 @@
 import { TeamHandoffPreview } from './TeamHandoffPreview';
+import { selectAgentQuestion, type AgentQuestionSelection } from '../../shared/manager-agent-question';
+import { agentQuestionLabel } from './agent-question-language';
+import { useUiLanguage } from '../ui-language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, MessagesSquare } from 'lucide-react';
 import {
@@ -22,6 +25,8 @@ interface BoardCard {
 }
 
 interface Props extends TeamCoordinationTarget {
+  discussion?: { onAsk?: (id: string) => void; onClarify?: (selection: AgentQuestionSelection) => void;
+    muted?: Array<string | null>; reveal?: AgentQuestionSelection['ref']; onRevealed?: () => void };
   previewGate?: import('../../shared/team-run-gate').TeamRunGate;
   cards: readonly BoardCard[];
   canManage?: boolean;
@@ -30,6 +35,7 @@ interface Props extends TeamCoordinationTarget {
   onOpenCard?: (cardId: string) => void;
   onSaved?: () => void;
   onQuestions?: (groupId: string, count: number) => void;
+  onGroup?: (group: TeamCoordinationGroup | null) => void;
   onAccessDenied?: () => void;
   onEditing?: (editing: boolean) => void;
   onSaving?: (saving: boolean) => void;
@@ -39,7 +45,6 @@ type Draft = Omit<TeamCoordinationSave, keyof TeamCoordinationTarget> & {
   original: { agreement: string; cardIds: string[] };
 };
 type ReadState = 'loading' | 'ready' | 'offline' | 'unavailable';
-const labels = { question: 'Frage', answer: 'Antwort', note: 'Hinweis' } as const;
 const clock = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const displayTime = (stamp: string) => Number.isFinite(Date.parse(stamp)) ? clock.format(new Date(stamp)) : 'Zeit unbekannt';
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -72,41 +77,67 @@ function replyHint(group: TeamCoordinationGroup, board: Map<string, BoardCard>, 
     : `Der Agent auf „${peer.title}“ erhält ${subject} beim nächsten Start und kann dann antworten.`;
 }
 
-function CoordinationHistory({ group, board, pending, ready }: {
+function CoordinationHistory({ group, board, pending, ready, discussion }: {
   group: TeamCoordinationGroup; board: Map<string, BoardCard>; pending: Set<string>; ready: boolean;
+  discussion?: Props['discussion'];
 }) {
+  const language = useUiLanguage();
+  const label = agentQuestionLabel(language);
   const [all, setAll] = useState(false);
+  const target = useRef<HTMLLIElement>(null);
+  const ref = discussion?.reveal;
+  const reveal = ref && !group.stale && ref.groupId === group.id && ref.revision === group.revision &&
+    !discussion?.muted?.includes(ref.cardId) && group.messages.find(item => item.kind === 'question' &&
+      item.id === ref.questionId && item.runId === ref.runId && item.cardId === ref.cardId && item.createdAt === ref.createdAt);
+  useLayoutEffect(() => {
+    if (!ref) return;
+    if (reveal && !target.current && !all) { setAll(true); return; }
+    if (target.current) {
+      const details = target.current.closest('details');
+      if (details) details.open = true;
+      target.current.focus({ preventScroll: true });
+      target.current.scrollIntoView?.({ block: 'center' });
+    }
+    discussion?.onRevealed?.();
+  }, [ref, all, reveal]);
   const entries = [...group.messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   // Keep the reply and its quoted question visible until the asking run has fetched it.
   const recent = entries.filter((entry, index) => index >= entries.length - 6 || pending.has(entry.id)
     || (entry.kind === 'answer' && entry.fetchedAt === null));
   const shown = all ? entries : recent;
-  return <section className="team-coordination-history" aria-label="Agentenabstimmung">
+  return <section className="team-coordination-history" aria-label={label('heading')}>
     <div className="team-coordination-line">
-      <strong>Agentenabstimmung</strong>
+      <strong>{label('heading')}</strong>
       {entries.length > recent.length && <button type="button" className="text-button" aria-expanded={all} onClick={() => setAll(!all)}>
-        {all ? 'Weniger anzeigen' : `Alle ${entries.length} anzeigen`}
+        {all ? label('less') : language === 'de' ? `Alle ${entries.length} anzeigen` : label('more') + ' · ' + entries.length}
       </button>}
     </div>
     {pending.size > 0 && ready && !group.stale && <p>{replyHint(group, board, pending)}</p>}
-    {!shown.length ? <p>Noch keine Meldungen aus Agentenläufen.</p> : <ol>
+    {!shown.length ? <p>{label('empty')}</p> : <ol>
       {shown.map((entry, index) => {
         const source = group.cards.find((card) => card.id === entry.cardId);
         const run = board.get(entry.cardId)?.memberRun;
         const question = entry.replyTo ? entries.find((item) => item.id === entry.replyTo && item.kind === 'question') : null;
         const open = pending.has(entry.id);
-        return <li key={entry.id} data-kind={entry.kind} data-open={open || undefined}>
+        const selected = open && discussion?.onClarify && !discussion.muted?.includes(entry.cardId)
+          ? selectAgentQuestion(group, entry) : undefined;
+        return <li key={entry.id} data-kind={entry.kind} data-open={open || undefined}
+          ref={reveal === entry ? target : undefined} tabIndex={entry.kind === 'question' ? -1 : undefined}>
           <div className="team-coordination-line">
-            <strong>{open ? 'Offene Frage' : labels[entry.kind]} · {source?.title ?? `Karte #${entry.cardId.slice(0, 6)}`}</strong>
+            <strong>{label(open ? 'unresolved' : entry.kind)} · {source?.title ?? `#${entry.cardId.slice(0, 6)}`}</strong>
             <time dateTime={entry.createdAt}>{displayTime(entry.createdAt)}</time>
           </div>
-          <small>{run?.runId === entry.runId ? `${run.actorName} · ` : ''}Lauf #{entry.runId.slice(0, 8)}</small>
+          <small>{run?.runId === entry.runId ? `${run.actorName} · ` : ''}{label('activity')} #{entry.runId.slice(0, 8)}</small>
           {entry.replyTo && shown[index - 1]?.id !== entry.replyTo && <blockquote>
-            {question ? question.text : `Frage #${entry.replyTo.slice(0, 8)}`}
+            {question ? question.text : label('question') + ' #' + entry.replyTo.slice(0, 8)}
           </blockquote>}
           <p>{entry.text}</p>
+          {selected && <button type="button" className="text-button agent-question-clarify"
+            onClick={() => discussion?.onClarify?.(selected)}>{label('ask')}</button>}
           {entry.kind === 'answer' && entry.fetchedAt !== undefined && <small>
-            {entry.fetchedAt ? <>Vom fragenden Lauf abgerufen · <time dateTime={entry.fetchedAt}>{displayTime(entry.fetchedAt)}</time></> : question?.askingRunEnded
+            {language !== 'de' ? <>{label(entry.fetchedAt ? 'fetched' : question?.askingRunEnded ? 'missed' : 'waiting')}
+              {entry.fetchedAt && <time dateTime={entry.fetchedAt}> · {displayTime(entry.fetchedAt)}</time>}</> :
+              entry.fetchedAt ? <>Vom fragenden Lauf abgerufen · <time dateTime={entry.fetchedAt}>{displayTime(entry.fetchedAt)}</time></> : question?.askingRunEnded
               ? 'Der fragende Lauf ist beendet. Ein Abruf der Antwort ist nicht belegt. Prüfe das Ergebnis vor der Freigabe.'
               : 'Noch kein Abruf durch den fragenden Lauf belegt'}
           </small>}
@@ -187,8 +218,8 @@ export function TeamCoordinationPanel(props: Props) {
   return <CardCoordination key={[props.workspaceId, props.projectId, props.cardId, props.expectedMemberId, props.canManage].join('/')} {...props} />;
 }
 
-function CardCoordination({ previewGate, workspaceId, projectId, cardId, expectedMemberId, canManage: workspaceAllows, cards, offline = false, initiallyOpen = false,
-  onOpenCard, onSaved, onEditing, onQuestions, onAccessDenied, onSaving }: Props) {
+function CardCoordination({ discussion, previewGate, workspaceId, projectId, cardId, expectedMemberId, canManage: workspaceAllows, cards, offline = false, initiallyOpen = false,
+  onOpenCard, onSaved, onEditing, onQuestions, onGroup, onAccessDenied, onSaving }: Props) {
   const [open, setOpen] = useState(initiallyOpen);
   const [snapshot, setSnapshot] = useState<TeamCoordinationSnapshot | null>(null);
   const [state, setState] = useState<ReadState>('loading');
@@ -199,6 +230,8 @@ function CardCoordination({ previewGate, workspaceId, projectId, cardId, expecte
   const writing = useRef(false);
   const generation = useRef(0);
   const target = { workspaceId, projectId, cardId, ...(expectedMemberId ? { expectedMemberId } : {}) };
+  const language = useUiLanguage();
+  const agent = agentQuestionLabel(language);
   useLayoutEffect(() => () => { generation.current++; }, []);
   useLayoutEffect(() => {
     onSaving?.(busy);
@@ -251,6 +284,10 @@ function CardCoordination({ previewGate, workspaceId, projectId, cardId, expecte
   }
   const canManage = workspaceAllows !== false && snapshot?.canManage === true && typeof window.studio.saveTeamCoordination === 'function';
   const ready = state === 'ready' && !offline;
+  useLayoutEffect(() => {
+    onGroup?.(ready ? group : null);
+    return () => onGroup?.(null);
+  }, [ready, group, onGroup]);
   const running = Boolean(snapshot?.locked || hasRun(board.get(cardId)) || group?.cards.some((card) => hasRun(board.get(card.id))));
   const pending = unanswered(group?.messages ?? []);
   const questions = pending.size;
@@ -325,6 +362,24 @@ function CardCoordination({ previewGate, workspaceId, projectId, cardId, expecte
         : /Agent arbeitet noch|locked by an active run/.test(detail) ? 'Warte auf das Ende der beteiligten Agentenläufe.'
         : 'Änderung nicht bestätigt. Prüfe den Teamstand und ob eine Karte schon zu einer anderen Absprache gehört.');
     } finally { writing.current = false; setBusy(false); }
+  }
+
+  if (discussion) {
+    if (!ready || !group) return null;
+    return <details className="team-coordination team-discussion-coordination">
+      <summary><ChevronRight size={14} aria-hidden="true" /><MessagesSquare size={16} aria-hidden="true" />
+        {agent('heading')} <span>{language === 'de' ? summary : group.stale ? agent('stale') : agent('unresolved') + ' · ' + questions}</span>
+      </summary>
+      <div className="team-coordination-content">
+        <p>{agent(group.stale ? 'stale' : 'readOnly')}</p>
+        <CoordinationHistory group={group} board={board} pending={pending} ready={false}
+          discussion={snapshot?.canManage ? discussion : undefined} />
+        {questions > 0 && !group.stale && <p>{agent('receipt')}</p>}
+        {questions > 0 && !group.stale && discussion.onAsk &&
+          <button type="button" className="text-button" onClick={() => discussion.onAsk?.(cardId)}>
+            {agent('generalHelp')}</button>}
+      </div>
+    </details>;
   }
 
   return <details className="team-coordination" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>

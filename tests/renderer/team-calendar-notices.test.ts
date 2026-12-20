@@ -59,6 +59,20 @@ describe('authorized team calendar notices', () => {
     expect(window.localStorage.length).toBe(0);
   });
 
+  it('reads only the selected account even if another connection reports the same project ID', async () => {
+    const api = installStudio();
+    const account = { workspaceId, memberId };
+    api.teamConnections.mockResolvedValue([{ workspaceId: '66666666-6666-4666-8666-666666666666', memberId }]);
+    const read = () => loadTeamCalendarNotices(projectId, noQuiet, window.localStorage, now, account);
+    expect((await read()).items.map(item => item.scope)).toEqual([{ ...account, projectId }]);
+    expect(api.teamConnections).not.toHaveBeenCalled();
+    api.teamWorkspace.mockResolvedValueOnce({ member: { id: memberId }, projects: [{ id: projectId, archived: true }] });
+    expect((await read()).items).toEqual([]);
+    api.teamWorkspace.mockResolvedValueOnce({ member: { id: event.id }, projects: [{ id: projectId }] });
+    expect((await read()).items).toEqual([]);
+    expect(api.teamCalendarEvents).toHaveBeenCalledOnce();
+  });
+
   it('does not notify other members or revive cancelled event text', async () => {
     installStudio([{ ...event, participantIds: ['55555555-5555-4555-8555-555555555555'] },
       { ...event, id: '66666666-6666-4666-8666-666666666666', cancelledAt: now.toISOString() }]);

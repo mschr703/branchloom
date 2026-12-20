@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryI
 const roots: string[] = [];
 const stores: StudioStore[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const store of stores.splice(0)) { try { store.close(); } catch { /* Already closed by the test. */ } }
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
@@ -193,4 +194,59 @@ describe('automatic project memory index', () => {
     expect((await queuedManual).counts.code).toBe(1);
     store.close();
   });
+});
+
+it('ignores a foreign Git environment and scopes special directory names literally for code and history', async () => {
+  const { projectPath, store } = fixture();
+  const foreign = fixture();
+  const literal = join(projectPath, 'bundle[ab]');
+  mkdirSync(literal);
+  writeFileSync(join(literal, 'focus.ts'), 'const correctScope = true;');
+  commit(projectPath, 'Keep literal path');
+  mkdirSync(join(projectPath, 'bundlea'));
+  writeFileSync(join(projectPath, 'bundlea', 'other.ts'), 'const wrongScope = true;');
+  commit(projectPath, 'SiblingOnly');
+  const current = store.createProject({ name: 'Literal', path: literal });
+  const expected = git(projectPath, 'rev-parse', 'HEAD').trim();
+  vi.stubEnv('GIT_DIR', join(foreign.projectPath, '.git'));
+  vi.stubEnv('GIT_WORK_TREE', foreign.projectPath);
+  vi.stubEnv('GIT_GLOB_PATHSPECS', '1');
+  const state = await refreshProjectMemoryIndex(store, current.id);
+  expect(state).toMatchObject({ state: 'ready', gitRef: expected, counts: { code: 1, commit: 1 } });
+  const titles = searchProjectMemoryIndex(store, { projectId: current.id, query: '' }).hits.map(h => h.title);
+  expect(titles).toContain('Keep literal path');
+  expect(titles.join(' ')).not.toContain('SiblingOnly');
+  expect(projectMemoryMapSources(store, current.id).codeFiles.map(f => f.path)).toEqual(['focus.ts']);
+}, 30_000);
+
+it('discards an old project prefix at the same commit, including cached metadata and direct reads', async () => {
+  const { projectPath, store } = fixture();
+  for (const dir of ['app-a', 'app-b']) {
+    mkdirSync(join(projectPath, dir));
+    writeFileSync(join(projectPath, dir, 'index.ts'), 'export const value = "' + dir + '";');
+    commit(projectPath, 'Create ' + dir);
+  }
+  const { id } = store.createProject({ name: 'Selected', path: join(projectPath, 'app-a') });
+  const first = await refreshProjectMemoryIndex(store, id);
+  const old = projectMemoryMapSources(store, id).codeFiles[0]!;
+  expect(old.sourceId).toContain('app-a/');
+  store.db.prepare('UPDATE projects SET path=? WHERE id=?').run(join(projectPath, 'app-b'), id);
+  expect(projectMemoryMapSources(store, id).codeFiles).toEqual([]);
+  expect(searchProjectMemoryIndex(store, { projectId: id, query: 'value' }).hits).toEqual([]);
+  expect(readProjectMemorySource(store, { projectId: id, kind: 'code', sourceId: old.sourceId })).toBeNull();
+  const changed = await refreshProjectMemoryIndex(store, id);
+  expect(changed.gitRef).toBe(first.gitRef);
+  expect(projectMemoryMapSources(store, id).codeFiles[0]!.sourceId).toContain('app-b/');
+  store.db.prepare('UPDATE project_memory_index_state SET scope_verified=0 WHERE project_id=?').run(id);
+  expect(searchProjectMemoryIndex(store, { projectId: id, query: '' }).hits).toEqual([]);
+  expect((await refreshProjectMemoryIndex(store, id)).counts.code).toBe(1);
+}, 30_000);
+
+it('marks a newly archived card and its previous sessions even before a reindex', async () => {
+  const { project, store, card } = fixture(false);
+  await refreshProjectMemoryIndex(store, project.id);
+  store.db.prepare('UPDATE cards SET archived_at=? WHERE id=?').run(new Date().toISOString(), card.id);
+  const hits = searchProjectMemoryIndex(store, { projectId: project.id, query: '' }).hits;
+  expect(hits.map(item => item.kind).sort()).toEqual(['conversation', 'task']);
+  expect(hits.every(hit => hit.archived === true)).toBe(true);
 });

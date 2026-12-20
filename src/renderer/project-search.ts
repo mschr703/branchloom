@@ -1,3 +1,7 @@
+import type { PlanSummary } from '../shared/team-workflow-plan';
+import { languageLocale, type LanguagePreference } from './language';
+import { searchText } from './search-language';
+import { workflowLabels } from './components/workflow-language';
 import { agentCaption, type AgentCaption } from './agent-caption';
 import type { ProjectSnapshot, SessionSearchHit } from '../shared/types';
 import type { CollaborativeTeamBoard } from '../main/team-remote-client';
@@ -21,12 +25,13 @@ export interface ProjectSearchResult extends SearchEntry {
 }
 export type TeamSearchResult = SearchEntry & (
   | { kind: 'card' }
+  | { kind: 'workflow' }
   | { kind: 'whiteboard' }
   | { kind: 'event'; startsAt: string }
 );
 
-export function sessionSearchResult(hit: SessionSearchHit): ProjectSearchResult {
-  const caption = agentCaption({ name: hit.agentName, sessionId: hit.sessionId }, 'Agentenverlauf · ', ' · ' + new Date(hit.startedAt).toLocaleDateString('de-DE'));
+export function sessionSearchResult(hit: SessionSearchHit, language: LanguagePreference = 'de'): ProjectSearchResult {
+  const caption = agentCaption({ name: hit.agentName, sessionId: hit.sessionId }, searchText(language)('session') + ' · ', ' · ' + new Date(hit.startedAt).toLocaleDateString(languageLocale(language)));
   return {
     kind: 'session', id: hit.sessionId, title: hit.cardTitle,
     context: caption.text, agentCaption: caption,
@@ -71,14 +76,16 @@ function searchIndex<T extends SearchEntry>(items: Array<T & { searchable?: stri
   };
 }
 
-export function projectSearchIndex(snapshot: ProjectSnapshot) {
+export function projectSearchIndex(snapshot: ProjectSnapshot, language: LanguagePreference = 'de') {
+  const t = searchText(language);
   const columns = new Map(snapshot.columns.map(column => [column.id, column.name]));
   const titles = new Map(snapshot.cards.map(card => [card.id, card.title]));
   return searchIndex<ProjectSearchResult>([
     ...snapshot.cards.map((card) => ({
       kind: 'card' as const, id: card.id, title: card.title,
-      context: `Karte #${card.id.slice(0, 6)} · ${columns.get(card.columnId) ?? 'Unbekannte Spalte'}${card.archivedAt ? ' · Archiviert' : ''}`,
-      snippet: card.description, updatedAt: card.updatedAt,
+      context: `${t('card')} #${card.id.slice(0, 6)} · ${columns.get(card.columnId) ?? t('column')}${card.archivedAt ? ' · ' + t('archived') : ''}`,
+      searchable: `#${card.id} ${card.description} ${(card.labels ?? []).join(' ')}`,
+      snippet: [card.description, ...(card.labels ?? [])].filter(Boolean).join(' · '), updatedAt: card.updatedAt,
     })),
     ...snapshot.notes.map((note) => ({
       kind: 'note' as const, id: note.id, title: note.title,
@@ -87,8 +94,8 @@ export function projectSearchIndex(snapshot: ProjectSnapshot) {
     })),
     ...snapshot.workflows.map((workflow) => ({
       kind: 'workflow' as const, id: workflow.id, title: workflow.name,
-      context: `Workflow · ${workflow.state === 'running' ? 'Läuft' : workflow.state === 'paused' ? 'Pausiert' : workflow.state === 'done' ? 'Fertig' : 'Entwurf'}`,
-      snippet: `${workflow.cardIds.length} Karten · ${workflow.steps.length} Schritte`,
+      context: `Workflow · ${workflowLabels(language)(workflow.state)}`,
+      snippet: `${t('cards')} ${workflow.cardIds.length} · ${t('steps')} ${workflow.steps.length}`,
       searchable: `${workflow.cardIds.map(id => titles.get(id)).join(' ')} ${workflow.steps.map(step => columns.get(step.columnId)).join(' ')}`,
       updatedAt: workflow.updatedAt,
     })),
@@ -99,26 +106,32 @@ export function projectSearchResults(snapshot: ProjectSnapshot, query: string, l
   return projectSearchIndex(snapshot)(query, limit);
 }
 
-export function teamSearchIndex(projectId: string, board: CollaborativeTeamBoard, whiteboard: TeamWhiteboardSnapshot,
-  calendar?: TeamCalendarSnapshot) {
-  if (whiteboard.projectId !== projectId || whiteboard.nodes.some(node => node.projectId !== projectId) ||
+export function teamSearchIndex(projectId: string, board: CollaborativeTeamBoard, whiteboard?: TeamWhiteboardSnapshot,
+  calendar?: TeamCalendarSnapshot, plans: PlanSummary[] = [], language: LanguagePreference = 'de') {
+  const t = searchText(language);
+  if ((whiteboard && (whiteboard.projectId !== projectId || whiteboard.nodes.some(node => node.projectId !== projectId))) ||
     calendar && (calendar.projectId !== projectId || calendar.events.some(event => event.projectId !== projectId))) throw new Error();
   const columns = new Map(board.columns.map(column => [column.id, column.name]));
-  const date = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+  const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
   return searchIndex<TeamSearchResult>([
     ...board.cards.map(card => {
-      const detail = [card.planningArea, card.nextStep, card.plannedDueDate].filter(Boolean).join(' · ');
+      const detail = [card.planningArea, card.nextStep, card.plannedDueDate, ...(card.labels ?? [])].filter(Boolean).join(' · ');
       return { kind: 'card' as const, id: card.id, title: card.title,
-        context: `Karte #${card.id.slice(0, 6)} · ${columns.get(card.columnId) ?? 'Board'}`,
+        context: `${t('card')} #${card.id.slice(0, 6)} · ${columns.get(card.columnId) ?? 'Board'}`,
         snippet: detail, searchable: `#${card.id} ${detail}` };
     }),
-    ...whiteboard.nodes.map(node => ({
+    ...plans.map(plan => ({
+      kind: 'workflow' as const, id: plan.id, title: plan.name,
+      context: plan.active ? t('applied') : t('plan'),
+      snippet: t('tasks') + ' ' + plan.size, searchable: 'workflow #' + plan.id,
+    })),
+    ...(whiteboard?.nodes ?? []).map(node => ({
       kind: 'whiteboard' as const, id: node.id, title: node.title,
-      context: `Whiteboard · ${node.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}`, snippet: node.description,
+      context: `Whiteboard · ${node.planState === 'draft' ? t('draft') : t('accepted')}`, snippet: node.description,
     })),
     ...(calendar?.events ?? []).filter(event => !event.cancelledAt).map(event => ({
       kind: 'event' as const, id: event.id, title: event.title, startsAt: event.startsAt,
-      context: `Termin · ${event.kind === 'review' ? 'Review' : 'Besprechung'} · ${date.format(new Date(event.startsAt))}`,
+      context: `${t('event')} · ${event.kind === 'review' ? t('review') : t('meeting')} · ${date.format(new Date(event.startsAt))}`,
       snippet: event.agenda,
     })),
   ]);

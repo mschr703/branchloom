@@ -292,6 +292,32 @@ it('advertises project management only for an owner with explicit support and re
   expect(request.mock.lastCall?.[1]).not.toHaveProperty('body');
 });
 
+it('requires explicit v1 template support and the exact template receipt count on uploads', async () => {
+  const { client, request, scope, directory } = await projectOwner();
+  for (const version of [undefined, true, '1', 2, 1]) {
+    request.mockResolvedValueOnce(Response.json({ ...directory, importVersion: 1, workflowImportVersion: version }));
+    expect((await client.teamProjectDirectory(scope)).workflowImportVersion).toBe(version === 1 ? 1 : undefined);
+  }
+  request.mockResolvedValueOnce(Response.json({ ...directory, workflowImportVersion: 1 }));
+  expect((await client.teamProjectDirectory(scope)).workflowImportVersion).toBeUndefined();
+  const data = { requestId: randomUUID(), digest: 'c'.repeat(64) };
+  const id = randomUUID();
+  const plan = { version: 1 as const, name: 'Project', columns: [{ id, name: 'Test', position: 0, tint: 'default' as const }],
+    cards: [], lines: [], sections: [], nodes: [], dependencies: [], ideas: [], edges: [],
+    workflowTemplates: [{ name: 'Only task', tasks: [{ id: randomUUID(), title: 'Review', description: '',
+      after: [], steps: [{ role: null, columnId: id, instruction: 'Check the title', requireApproval: false }] }] }] };
+  const receipt = { id: randomUUID(), name: plan.name, digest: data.digest };
+  for (const workflowTemplateCount of [undefined, 0, 2, true, '1', null, 0.5, 101]) {
+    request.mockResolvedValueOnce(Response.json({ ...receipt, workflowTemplateCount }));
+    await expect(client.importPlan(scope, { ...data, plan })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  }
+  const exact = { ...receipt, workflowTemplateCount: 1 };
+  request.mockResolvedValueOnce(Response.json(exact)).mockResolvedValueOnce(Response.json(exact));
+  expect(await client.importPlan(scope, { ...data, plan })).toEqual(exact);
+  expect(await client.importPlan(scope, data)).toEqual(exact);
+  expect(JSON.parse(String(request.mock.lastCall?.[1].body))).toEqual(data);
+});
+
 it('rejects mismatched project directories and incomplete or ambiguous access lists', async () => {
   const { client, request, scope, directory, editor, first, second, issued } = await projectOwner();
   for (const patch of [

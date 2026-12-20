@@ -17,7 +17,7 @@ import { authenticateTeamMember, changeTeamMemberRole, claimTeamMemberRun, creat
   reportTeamMemberRun, reserveTeamMemberRun, setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import type { TeamManagerProof } from '../../src/shared/team-manager-coordination';
 
-async function fixture() {
+async function fixture(secondTitle = 'Second') {
   const dataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-review-route-'));
   const dbPath = join(dataDirectory, 'team.sqlite');
   let store = new StudioStore(dbPath);
@@ -44,9 +44,9 @@ async function fixture() {
   const scope = { workspaceId, projectId };
   const ownerId = authenticateTeamMember(store.db, credential).id;
   const settings = { ...scope, memberId: ownerId };
-  const client = (memberId: string, token: string) => new TeamRemoteClient({
+  const client = (memberId: string, token: string, request?: typeof fetch) => new TeamRemoteClient({
     get: async () => ({ workspaceId, memberId, credential: token, coordinatorUrl }),
-  } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+  } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, request);
   function member(role: 'developer' | 'admin') {
     const token = randomBytes(32).toString('base64url');
     const inviteSecret = createTeamMemberInvite(store.db, credential, workspaceId, role).secret;
@@ -66,7 +66,7 @@ async function fixture() {
     ...settings, expectedRevision, enabled, columns: enabled ? columns : null });
   const card = (title: string, columnId = columns.sourceColumnId) =>
     store.createCard({ projectId, columnId, title, description: 'Private synthetic prompt' }).id;
-  const a = card('First'), b = card('Second');
+  const a = card('First'), b = card(secondTitle);
   const prepare = async (cardId: string, worker = owner, running = true) => {
     const target = { ...scope, deviceId: randomUUID() };
     const reserve = { ...target, cardId, mutationId: randomUUID(), coordinationVersion: 1, expectedRevision: 0 };
@@ -101,8 +101,92 @@ async function fixture() {
       expect(store.db.prepare(`SELECT 1 FROM ${table}`).get()).toBeUndefined();
   };
   return { scope, credential, settings, owner, developer, admin, change, grant, columns, card, a, b, prepare, approve, pair,
-    stage, executing, review, restart, assertNoLaunch, get store() { return store; } };
+    stage, executing, review, restart, assertNoLaunch, client, get store() { return store; } };
 }
+
+it.each(['single', 'pair'] as const)('binds a private specialist question to the actual hosted %s review receipt', async mode => {
+  const { DeviceManagerService } = await import('../../src/main/device-manager');
+  const { ReviewSkillsService } = await import('../../src/main/review-skills');
+  const f = await fixture('Tastatur im Shop');
+  const origin = 'https://synthetic.example';
+  const { projectId, workspaceId, memberId } = f.settings;
+  const local = new StudioStore(':memory:');
+  const profile = local.agents().find(agent => agent.kind === 'codex')!;
+  const specialist = local.saveAgent({ ...profile, id: undefined, role: 'design', name: 'Design' });
+  const connection = { get: async () => ({ workspaceId, memberId, credential: f.credential,
+    role: 'owner' as const, displayName: 'Owner', coordinatorUrl: origin + '/cloud' }) };
+  const manager = vi.fn();
+  const review = vi.fn<typeof import('../../src/main/team-manager-specialist-cli').runTeamSpecialist>()
+    .mockResolvedValue({ role: 'design', observation: 'Die Abnahmekriterien sind noch offen.', question: 'Ist der Fokus sichtbar?' });
+  const service = new DeviceManagerService(local, connection, f.owner, origin, manager, 'win32', review);
+  onTestFinished(() => { service.dispose(); local.close(); });
+  await service.save({ ...f.settings, expectedRevision: 0, agentId: profile.id });
+  const skills = new ReviewSkillsService(local, f.owner, () => service.cancelProject(projectId), fetch, scope => service.settings(scope));
+  await skills.handle({ action: 'reviewer', role: 'design', projectId, team: { workspaceId, expectedMemberId: memberId },
+    revision: 0, managerId: profile.id, managerRevision: 1, agentId: specialist.id });
+  const scope = { ...f.settings, viewId: randomUUID() };
+  const panel = await service.followup({ ...scope, action: 'inspect' }, () => true);
+  const armed = await service.followup({ ...scope, action: 'arm', minutes: 15, role: 'design', attempts: 1,
+    approval: panel!.approval!, confirmed: true }, () => true);
+  let cardId: string;
+  if (mode === 'single') {
+    await f.change();
+    cardId = f.card('Tastatur im Shop');
+    await (await f.prepare(cardId)).report();
+  } else {
+    cardId = f.b;
+    const { first, second } = await f.pair();
+    await f.developer.client.reportMemberRun(first);
+    await f.owner.reportMemberRun(second);
+  }
+  const proof = await f.owner.memberRunForCard({ ...f.scope, cardId });
+  expect(proof?.reviewMove?.committedRevision).toBe(1);
+  const response = await service.followup({ ...scope, action: 'poll', permit: armed!.window!.permit }, () => true);
+  expect(response?.opinions).toMatchObject([{ cardId, runId: proof!.id, revision: 1, grouped: mode === 'pair', automatic: true }]);
+  expect(review).toHaveBeenCalledOnce();
+  expect(JSON.stringify(review.mock.calls[0]![2])).not.toMatch(/Shop|src\/change|Owner|developer|records\.json/);
+  const before = await f.owner.board(f.scope);
+  expect(before.supportsReviewTasks).toBe(true);
+  const column = before.columns.find(c => !c.startsAgent)!;
+  const recipient = (await f.owner.projectMembers(f.scope)).find(m => m.id === f.developer.memberId)!;
+  const fields = { title: 'Tastatur im Warenkorb prüfen', nextStep: 'Mit Tab bis zum Schließen gehen.',
+    columnId: column.id, columnName: column.name, priority: 'high' as const, plannedDueDate: '2031-02-22',
+    assigneeMemberId: recipient.id, assigneeName: recipient.displayName, roleRevision: recipient.roleRevision,
+    profileRevision: recipient.profileRevision ?? 0 };
+  const submit = vi.spyOn(f.owner, 'managerReviewTask');
+  const prepare = { ...scope, action: 'prepare' as const, runId: proof!.id, fields };
+  for (const invalid of [{ ...prepare, runId: randomUUID() }, { ...prepare, viewId: randomUUID() },
+    { ...prepare, fields: { ...fields, observation: 'privat' } }, { ...prepare, fields: { ...fields, roleRevision: 11 } }])
+    await expect(service.reviewTask(invalid)).rejects.toThrow();
+  const preview = await service.reviewTask(prepare);
+  if (preview?.action !== 'preview') throw Error('Expected review preview');
+  const create = { ...scope, action: 'create' as const, confirmed: true as const, approval: preview.approval };
+  await expect(service.reviewTask({ ...create, fields } as typeof create)).rejects.toThrow();
+  expect(submit).not.toHaveBeenCalled();
+  expect((await f.owner.board(f.scope)).cards).toHaveLength(before.cards.length);
+  const result = await service.reviewTask(create);
+  if (result?.action !== 'created') throw Error('Expected receipt');
+  expect(result).toMatchObject({ repeated: false, mutationId: preview.mutationId, source: preview.source });
+  await expect(service.reviewTask(create)).rejects.toThrow();
+  expect(submit).toHaveBeenCalledTimes(1);
+  const command = submit.mock.calls[0]![0];
+  expect(JSON.stringify(command)).not.toMatch(/Abnahmekriterien|Fokus sichtbar|Codex|automatic|profileId|viewId|approval|observation|question/);
+  const created = (await f.developer.client.board(f.scope)).cards.find(c => c.id === result.cardId);
+  expect(created).toMatchObject({ title: fields.title, nextStep: fields.nextStep, priority: fields.priority, plannedDueDate: fields.plannedDueDate,
+    assigneeMemberId: recipient.id, memberRun: null, reviewSource: preview.source, revision: result.revision, completedAt: null });
+  expect(f.stage(cardId)).toEqual(f.review);
+  if (mode === 'pair') expect(f.stage(f.a)).toEqual(f.review);
+  const lookup = { ...scope, action: 'status' as const, mutationId: preview.mutationId };
+  await expect(service.reviewTask(lookup)).resolves.toEqual({ ...result, repeated: true });
+  await expect(service.reviewTask({ ...lookup, mutationId: randomUUID() })).rejects.toThrow();
+  await f.restart();
+  await expect(f.owner.managerReviewTask(command)).resolves.toEqual({ ...result, repeated: true });
+  await expect(f.owner.managerReviewTask({ ...command, mutationId: randomUUID() })).rejects.toThrow();
+  expect((await f.owner.board(f.scope)).cards).toHaveLength(before.cards.length + 1);
+  expect(review).toHaveBeenCalledOnce();
+  expect(manager).not.toHaveBeenCalled();
+  f.assertNoLaunch();
+});
 
 it('keeps the project rule owner-only, off by default and bound to the exact board columns and revision', async () => {
   const f = await fixture();
@@ -347,6 +431,104 @@ it('rejects fabricated move receipts on unfinished events, invalid dates and add
     expect(() => check('succeeded', { ...move, ...invalid })).toThrow();
 });
 
+async function heldSupplement(f: Awaited<ReturnType<typeof fixture>>, pair: boolean) {
+  const { newSupplementProof, RunSupplementChannels } = await import('../../src/main/team-run-supplement-channel');
+  const deviceId = randomUUID(), requestId = randomUUID(), cardId = f.a;
+  const proof = newSupplementProof();
+  const worker = pair ? f.developer.client : f.owner;
+  const { run, coordination } = await worker.reserveMemberRun({ ...f.scope, cardId, deviceId,
+    expectedRevision: 0, mutationId: randomUUID(), coordinationVersion: 1 });
+  const report = { ...f.scope, deviceId, runId: run.id };
+  const target = { ...f.scope, cardId, runId: run.id, expectedMemberId: run.actorId };
+  const manager = { ...target, expectedMemberId: f.settings.memberId };
+  const channels = new RunSupplementChannels();
+  await worker.claimMemberRun({ ...report, coordination, supplementDigest: proof.digest });
+  const exchange = await channels.register(target, deviceId, proof.proof,
+    command => worker.teamRunSupplementWorker(command), async () => {});
+  await worker.reportMemberRun({ ...report, state: 'running' });
+  await f.owner.teamRunSupplement({ ...manager, action: 'offer', requestId, revision: 0, actorId: run.actorId,
+    text: 'Also check empty fields.', confirmed: true });
+  await channels.member(worker, { ...target, action: 'release', requestId, confirmed: true });
+  const response = await exchange();
+  if (!('request' in response) || !response.request) throw Error('Missing request');
+  await exchange({ requestId, receipt: response.request.receipt, outcome: 'considered', text: 'Checked empty fields.' });
+  const finish = async () => {
+    const result = await worker.reportMemberRun({ ...report, state: 'succeeded', exitCode: 0, changedPaths: ['mapping.json'],
+      ...(pair && { managerProof: { role: 'mapping' as const, keys: ['a'.repeat(64)], issue: null, digest: 'c'.repeat(64) } }) });
+    channels.close(run.id);
+    const status = await f.owner.teamRunSupplement({ ...manager, action: 'status' });
+    expect(status.state).toBe('review');
+    expect(status.evidence).toBeTruthy();
+    return { result, review: (accepted = true) => f.owner.teamRunSupplement({ ...manager, action: 'review', requestId,
+      confirmed: true, accepted, evidence: status.evidence!, note: 'Checked manually against the task.' }) };
+  };
+  return { finish };
+}
+
+it.each(['single', 'review-first', 'review-last'])('checks the frozen review rule after the first accepted supplement (%s)', async mode => {
+  const f = await fixture();
+  await f.change();
+  const pair = mode !== 'single';
+  if (pair) await f.approve();
+  const waiting = await heldSupplement(f, pair);
+  const peer = pair ? await f.prepare(f.b) : null;
+  const reportPeer = () => f.owner.reportMemberRun({ ...peer!.success, changedPaths: ['records.json'],
+    managerProof: { role: 'records', keys: ['a'.repeat(64)], digest: 'c'.repeat(64), issue: null } });
+  const { review, result } = await waiting.finish();
+  if (mode === 'review-last') await reportPeer();
+  expect(f.stage(f.a)).toEqual(f.executing);
+  expect(f.stage(f.b)).toEqual(f.executing);
+  await f.restart();
+  expect((await review()).state).toBe('approved');
+  if (mode === 'review-first') {
+    expect(f.stage(f.a)).toEqual(f.executing);
+    await reportPeer();
+  }
+  expect(f.stage(f.a)).toEqual(f.review);
+  expect(f.stage(f.b)).toEqual(pair ? f.review : f.executing);
+  const current = (await f.owner.board(f.scope)).cards.find(item => item.id === f.a);
+  expect(current?.supplement).toEqual({ runId: result.id, state: 'approved' });
+  const events = (await f.owner.memberRunEvents(f.scope)).events.filter(row => row.kind === 'succeeded');
+  expect(events).toHaveLength(pair ? 2 : 1);
+  expect(events.find(row => row.runId === result.id)?.occurredAt).toBe(result.updatedAt);
+  expect(events.every(row => row.reviewMove?.afterGroupCheck === pair)).toBe(true);
+  await review();
+  expect(f.store.db.prepare('SELECT COUNT(*) AS n FROM card_column_events').get()).toEqual({ n: pair ? 2 : 1 });
+  f.assertNoLaunch();
+});
+
+it.each(['decline', 'no-rule', 'replaced-rule', 'missing-event', 'newer-run', 'failed-pair', 'peer-busy'])(
+  'keeps cards in place on a supplement decision without matching review evidence (%s)', async reason => {
+    const f = await fixture();
+    const pair = reason === 'failed-pair' || reason === 'peer-busy';
+    if (reason !== 'no-rule') await f.change();
+    if (pair) await f.approve();
+    const waiting = await heldSupplement(f, pair);
+    const { review, result } = await waiting.finish();
+    if (pair) {
+      const peer = await f.prepare(f.b);
+      await f.owner.reportMemberRun({ ...peer.success, changedPaths: ['records.json'],
+        managerProof: { role: 'records', keys: [(reason === 'failed-pair' ? 'b' : 'a').repeat(64)], digest: 'c'.repeat(64), issue: null } });
+      if (reason === 'peer-busy') await f.prepare(f.b);
+    }
+    if (reason === 'no-rule') await f.change();
+    if (reason === 'replaced-rule') { await f.change(false, 1); await f.change(true, 2); }
+    if (reason === 'missing-event') f.store.db.prepare("DELETE FROM team_member_run_events WHERE run_id=? AND kind='running'").run(result.id);
+    if (reason === 'newer-run') {
+      const next = await f.prepare(f.a);
+      await expect(review()).rejects.toThrow();
+      expect(await f.owner.memberRunForCard({ ...f.scope, cardId: f.a })).toMatchObject({ id: next.input.runId, state: 'running' });
+    } else {
+      const approved = reason !== 'decline';
+      expect((await review(approved)).state).toBe(approved ? 'approved' : 'rework');
+      await review(approved);
+    }
+    expect(f.stage(f.a)).toEqual(f.executing);
+    expect(f.stage(f.b)).toEqual(f.executing);
+    expect(f.store.db.prepare('SELECT COUNT(*) AS n FROM card_column_events').get()).toEqual({ n: 0 });
+    f.assertNoLaunch();
+  });
+
 it('supports a local team owner and rechecks the exact host HEAD before routing', () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-local-review-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
@@ -376,4 +558,140 @@ it('supports a local team owner and rechecks the exact host HEAD before routing'
   prepare()();
   expect(store.card(card.id).columnId).toBe(columns.targetColumnId);
   expect(readBase).toHaveBeenLastCalledWith(store, projectId, false);
+});
+
+async function reviewTaskFixture(grouped = false) {
+  const f = await fixture('Tastatur im Shop');
+  if (grouped) {
+    const { first, second } = await f.pair();
+    await f.developer.client.reportMemberRun(first);
+    await f.owner.reportMemberRun(second);
+  } else {
+    await f.change();
+    await (await f.prepare(f.b)).report();
+  }
+  const event = (await f.owner.memberRunEvents(f.scope)).events.at(-1)!;
+  const { cardId, sequence, runId, occurredAt } = event;
+  const board = await f.owner.board(f.scope);
+  const column = board.columns.find(c => !c.startsAgent)!;
+  const target = (await f.owner.projectMembers(f.scope)).find(m => m.id === f.developer.memberId)!;
+  const command: import('../../src/shared/manager-review-task').ReviewTaskCreate = {
+    ...f.scope, action: 'create', expectedMemberId: f.settings.memberId, mutationId: randomUUID(), confirmed: true,
+    assignmentId: null, assignmentRevision: null, source: { cardId, runId, sequence, occurredAt, grouped, revision: 1 },
+    fields: { title: 'Tastatur prüfen', nextStep: 'Tab-Reihenfolge dokumentieren', priority: 'medium', plannedDueDate: null,
+      columnId: column.id, columnName: column.name, assigneeMemberId: target.id, assigneeName: target.displayName,
+      roleRevision: target.roleRevision, profileRevision: target.profileRevision ?? 0 },
+  };
+  return { ...f, command, board };
+}
+
+it.each(['source', 'event', 'run', 'renamed', 'autostart', 'team access', 'assignee', 'profile', 'peer', 'archived',
+  'missing event', 'pause', 'base', 'expired', 'account', 'duplicate', 'rollback'])(
+  'refuses a stale or unsafe review task without a partial creation (%s)', async mode => {
+    const { createReviewTask } = await import('../../src/main/team-review-task');
+    const f = await reviewTaskFixture(mode === 'peer');
+    const { db } = f.store;
+    const { command, scope } = f;
+    const { projectId } = scope;
+    if (mode === 'source') command.source.revision++;
+    if (mode === 'event') command.source.sequence++;
+    if (mode === 'run') command.source.runId = randomUUID();
+    if (mode === 'renamed') command.fields.columnName = 'Veraltet';
+    if (mode === 'autostart') db.prepare('UPDATE columns SET auto_start=1 WHERE id=?').run(command.fields.columnId);
+    if (mode === 'team access') setTeamProjectAccess(db, f.credential, projectId, f.developer.memberId, 'read');
+    if (mode === 'assignee') changeTeamMemberRole(db, { credential: f.credential, memberId: f.developer.memberId,
+      role: 'admin', expectedRevision: 0, mutationId: randomUUID() });
+    if (mode === 'profile') command.fields.profileRevision++;
+    if (mode === 'peer') f.store.updateCard({ id: f.a, title: 'Revised' });
+    if (mode === 'archived') db.prepare('UPDATE cards SET archived_at=? WHERE id=?').run(new Date().toISOString(), f.b);
+    if (mode === 'missing event') db.prepare("DELETE FROM team_member_run_events WHERE kind='dispatching'").run();
+    if (mode === 'pause') setProjectRunPause(f.store, { projectId, paused: true });
+    if (mode === 'base') db.prepare('UPDATE team_project_agent_bases SET revision=revision+1').run();
+    if (mode === 'account') command.expectedMemberId = f.admin.memberId;
+    if (mode === 'duplicate') await f.owner.createCard({ ...f.scope, title: command.fields.title,
+      columnId: command.fields.columnId, mutationId: command.mutationId });
+    if (mode === 'rollback') db.exec(`CREATE TRIGGER fail_review_test BEFORE INSERT ON team_card_commands
+      WHEN NEW.command = 'manager_review_task' BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+    const count = () => db.prepare('SELECT (SELECT count(*) FROM cards) AS cards, (SELECT count(*) FROM team_card_creations) AS creations, ' +
+      '(SELECT count(*) FROM team_card_commands) AS commands, (SELECT count(*) FROM card_schedule_events) AS dates').get();
+    const before = count();
+    if (mode === 'expired') expect(() => createReviewTask(f.store, f.credential, command, true, Date.now() + 901_000)).toThrow();
+    else await expect(f.owner.managerReviewTask(command)).rejects.toThrow();
+    expect(count()).toEqual(before);
+    f.assertNoLaunch();
+  });
+
+it('limits creation and receipt lookups to an accepted, current manager appointment and the exact actor', async () => {
+  const f = await reviewTaskFixture();
+  const deputy = { ...f.scope, memberId: f.admin.memberId };
+  const draft = { ...f.command, expectedMemberId: deputy.memberId };
+  const client = f.admin.client;
+  await expect(client.managerReviewTask(draft)).rejects.toMatchObject({ status: 403 });
+  const grant = await f.owner.teamManagerDeputy(f.settings, { ...f.settings, expectedRevision: 0, action: 'offer',
+    expectedRoleRevision: 0, deputyId: deputy.memberId, hours: 24 });
+  const assignmentId = grant.assignment!.id;
+  await expect(client.managerReviewTask({ ...draft, assignmentId, assignmentRevision: grant.revision })).rejects.toMatchObject({ status: 403 });
+  const accepted = await client.teamManagerDeputy(deputy, { ...deputy, action: 'accept', assignmentId, expectedRevision: grant.revision });
+  const command = { ...draft, assignmentId, assignmentRevision: accepted.revision };
+  await expect(client.managerReviewTask({ ...command, assignmentRevision: grant.revision })).rejects.toMatchObject({ status: 403 });
+  await expect(f.developer.client.managerReviewTask({ ...command, expectedMemberId: f.developer.memberId })).rejects.toMatchObject({ status: 403 });
+  const receipt = await client.managerReviewTask(command);
+  expect(receipt?.action).toBe('created');
+  const status = { ...f.scope, expectedMemberId: deputy.memberId, mutationId: draft.mutationId,
+    action: 'status' as const, assignmentId, assignmentRevision: accepted.revision };
+  await expect(client.managerReviewTask(status)).resolves.toEqual({ ...receipt, repeated: true });
+  await expect(f.owner.managerReviewTask({ ...status, expectedMemberId: f.settings.memberId, assignmentId: null, assignmentRevision: null }))
+    .rejects.toThrow();
+  await f.owner.teamManagerDeputy(f.settings, { ...f.settings, expectedRevision: accepted.revision, assignmentId, action: 'end' });
+  await expect(client.managerReviewTask(command)).rejects.toMatchObject({ status: 403 });
+  await expect(client.managerReviewTask(status)).rejects.toMatchObject({ status: 403 });
+  f.assertNoLaunch();
+});
+
+it('does not silently resend a team review task when a reply is lost, and keeps private fields out of its ledger', async () => {
+  const f = await reviewTaskFixture();
+  const { command } = f;
+  const requests: string[] = [];
+  const remote = f.client(f.settings.memberId, f.credential, async (url, init) => {
+    const response = await fetch(url, init);
+    if (String(url).endsWith('/manager/review-task')) {
+      const current = JSON.parse(String(init?.body));
+      requests.push(current.action);
+      if (current.action === 'create' && requests.length === 1) {
+        await response.body?.cancel();
+        throw Error('Lost response');
+      }
+    }
+    return response;
+  });
+  const status = { ...f.scope, expectedMemberId: f.settings.memberId, mutationId: command.mutationId,
+    action: 'status' as const, assignmentId: null, assignmentRevision: null };
+  await expect(f.owner.managerReviewTask(status)).resolves.toBeNull();
+  await expect(remote.managerReviewTask(command)).rejects.toThrow();
+  const receipt = await remote.managerReviewTask(status);
+  expect(receipt).toMatchObject({ repeated: true, source: command.source, mutationId: command.mutationId });
+  expect(requests).toEqual(['create', 'status']);
+  const payload = f.store.db.prepare("SELECT payload_json FROM team_card_commands WHERE command='manager_review_task'").pluck().get();
+  expect(JSON.parse(String(payload))).toEqual({ source: command.source, digest: receipt!.digest });
+  await expect(remote.managerReviewTask({ ...command, fields: { ...command.fields, nextStep: 'Etwas anderes' } })).rejects.toThrow();
+  expect((await f.owner.board(f.scope)).cards).toHaveLength(f.board.cards.length + 1);
+  f.assertNoLaunch();
+});
+
+it('does not expose manager review task writes on a non-device coordinator or downgrade to ordinary cards on older services', async () => {
+  const f = await reviewTaskFixture();
+  const server = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined, null, false);
+  const coordinatorUrl = await server.start();
+  onTestFinished(async () => { await server.close(); });
+  const remote = new TeamRemoteClient({ get: async () => ({ workspaceId: f.scope.workspaceId, memberId: f.settings.memberId,
+    credential: f.credential, coordinatorUrl }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+  expect((await remote.board(f.scope)).supportsReviewTasks).toBeUndefined();
+  await expect(remote.managerReviewTask(f.command)).rejects.toMatchObject({ status: 403 });
+  const old = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
+  const legacy = f.client(f.settings.memberId, f.credential, old);
+  await expect(legacy.managerReviewTask(f.command)).rejects.toThrow();
+  expect(old).toHaveBeenCalledOnce();
+  expect(String(old.mock.calls[0]![0])).toContain('/manager/review-task');
+  expect((await f.owner.board(f.scope)).cards).toHaveLength(f.board.cards.length);
+  f.assertNoLaunch();
 });

@@ -8,7 +8,7 @@ type Placement = { kind: string; detail: string };
 /** Saved column configuration, workflow steps and recorded sessions have different meanings. */
 export function projectAgentAssignments(snapshot: ProjectSnapshot, language: LanguagePreference = 'de'): Map<string, Placement[]> {
   const t = agentLabels(language);
-  const workflowState = { draft: t('draft'), running: t('running'), paused: t('paused'), done: t('finished') };
+  const workflowState = { draft: t('draft'), running: t('running'), paused: t('paused'), done: t('finished'), cancelled: t('stoppedState') };
   const sessionState = { running: t('running'), exited: t('finished'), stopped: t('stoppedState'), failed: t('failedState') };
   const result = new Map<string, Placement[]>();
   const add = (agentId: string, kind: string, detail: string) => {

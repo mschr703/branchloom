@@ -1,5 +1,57 @@
 # Team synchronization design
 
+## Working with a manager on your device
+
+In a card topic, open the private manager to discuss a blocker. Review the selected card, its dependencies and the scope shown before sending. Private advice stays in the current view. An earlier consultation is visible only after a new access check. Sending a team message requires an explicit action.
+
+For a single request you can select a design or review consultation, or let the manager decide which of those roles can help. The preview shows the reason and maximum number of calls. Each specialist receives the relevant question and a bounded card context. Specialist answers are advice. A chat answer cannot certify a build, security review or successful integration. A separate agent requires a suitable local profile.
+
+Where the device manager supports delegation, the owner can offer a qualified project admin a limited period of cover. The admin accepts on their own device and chooses a local profile. No owner credentials are shared. Revocation, expiry and changes to account or project rights end access. The team conversation identifies who is providing cover.
+
+After restoring a backup, the owner must offer cover again. The admin accepts the new offer on their own device.
+
+The [workflow editor](WORKFLOW_PLANNING.md) shares its graph and example plans between local and team projects. Applying a team plan connects real cards and checks their revisions. Moving to a step never starts a member's CLI.
+
+## Coordinate changes across cards
+
+On a shared board card, open **Coordinate changes**. Choose project dependencies, data schema or project navigation, select the planned change, then **Request a change** and **Confirm**. Members with planning proposal rights can withdraw their own requests. Requests expire after 24 hours. Older coordinators omit these controls.
+
+If two cards request the same area, the manager points to the cards. An owner or project admin with task and plan approval rights can select **Assign coordination** on one request and confirm 1, 4 or 24 hours. Use the card discussion to divide the work. Set a start order separately if needed. The agreement leaves files and agent starts unlocked and shares no local paths or Git data.
+
+Choose **Release** when the work is done. Ended or expired assignments remain visible for cleanup. A new assignment needs a fresh confirmation.
+
+## Decisions in a private manager conversation
+
+In a project with an eligible device manager, **Jetzt klären** shows up to three current issues with links to their source cards. A muted topic stays out of these suggestions. Opening a question prepares a preview. The model runs after confirmation. The time shown for a checkpoint comes from a device report. A missing report does not imply progress.
+
+To add a prerequisite, ask the manager which task should come before the target. Check the proposed title, column and direction. If more than one target is possible, pick the card by column and ID. Confirming creates the task and its blocking relationship together on a compatible coordinator. A changed target requires a new review. A request to change a task already in progress can become a planning proposal. Its author still needs a decision. A planning proposal is not evidence that a running agent has received or carried out the change.
+
+If the member opted in before starting the run, the owner or accepted deputy with a configured device manager can choose **Write a run request** on the shared card or in its private manager conversation. Type the addition, choose **Review change**, check the member and run, then confirm **Send request to member**. This path makes no manager model call and starts with an empty field. The member and project managers can read the request. The member decides whether to release it to the active agent. Check the run details for a recorded fetch or reply and review the result separately.
+
+### Specialist questions
+
+Open **Agents → Review skills**. For a separate opinion, select an enabled standard Codex profile with the Design or Review role, distinct from the manager. When multiple profiles match, make an explicit choice. With no separate profile selected, only a manually requested opinion from the manager is available. The manager preview lists each recipient, the selected questions and the source card. Each invocation can incur costs. A response cannot approve a plan or certify that a test passed.
+
+Select up to three criteria per role on this device. Built-in templates work offline. For another source, open **Choose from SKILL.md**, select a local file or paste a public GitHub file link and click **Load from GitHub**. Check the source, its license, and the selected text. Fetching uses a public request without account credentials and pins the resolved revision. Branchloom only uses approved text excerpts with isolated advisory calls. It does not install scripts, external tools or global skills. You can disable the selection at any time.
+
+An accepted substitute uses their own agent and settings for the current term. Returning to the original owner or accepting another term does not reuse the previous substitute's choices.
+
+### Private questions after handoff
+
+The owner enables the **Executing → Review** rule before the member starts the run. In **Agents → Review skills**, explicitly select a separate Design profile for usability or a Review profile for access and privacy. If only one matches, choose **Select this profile explicitly**. In **Team → Manager → Follow-up after handoff**, check the topic, profile, criteria and run. A matching title or label can suggest one private question for a successful handoff from the last 15 minutes. **Ask** calls just that specialist. **Open run** shows the recorded transitions. The model receives a fixed topic, handoff status and your selected criteria. It receives no card text, code, images or chat. Its question helps you decide what to check yourself.
+
+For new handoffs, choose one profile and one or two attempts, then **Enable for 15 minutes**. Keep the manager view active. Leaving, losing focus or a failed access check stops automatic questions. Nothing resumes on its own. In each rolling 24-hour period, at most two automatic attempts count toward the five consultations for this team on this device. A failed or interrupted call can still use an attempt and incur costs. These limits count calls. Token use and charges can vary. Results stay in the current private view and never approve work or post a message.
+
+### Turn a private question into a team task
+
+The owner or an acting deputy who accepted the appointment on this device can choose **Prepare review task** while the handoff is current. If automatic questions are still active, choose **Stop automatic questions and keep answers** first. Enter a check in your own words or select **Use specialist question** and edit it. Choose a member with edit access, a column before Review without automatic starts, a priority and optionally a due date.
+
+If you switch windows while drafting, choose **Check access and reopen specialist answers** when you return to the same view. If your access and the handoff are still current, you can continue the draft and preview it again or check an outstanding receipt. Automatic questions stay off.
+
+**Preview for team** shows the text, assignee, destination and source that everyone with project access will see. Only **Create team review task** creates the card. The private observation and consultation history stay on this device for the current view. Creating the task leaves the original cards, review decisions and workflow order unchanged and starts no agent.
+
+Use **Check receipt** if the connection drops during confirmation. This only looks up the previous request. A run can have one linked review task. Open it on the board to see the original handoff revision, event and run. The source link shows when the original card has changed. If the team service lacks this feature, update it before creating a linked task.
+
 ## Current Team conversation and Manager context
 
 The Team conversation now has a channel header, a desktop list for General and card conversations, a compact topic selector in narrow windows, grouped human messages, day markers, and a composer action **Manager fragen**. That action first posts the question as a visible human Team message and then explicitly asks the Manager about it; a failed Manager call leaves the human question visible. Authorized readers see Manager replies separately, with cited message links and expandable saved card citations.
@@ -8,7 +60,7 @@ For a broad planning question, the host reads the current catalog of all project
 
 This is the implementation direction for the first real team release. It describes intended behavior, not a shipped service. The [current guest board](TEAM_BOARD.md) remains a short-lived view hosted by one running desktop app.
 
-VPS-hosted coordination remains future work. The current local-network setup and its limits are described in [TEAM_LOCAL_PREVIEW.md](TEAM_LOCAL_PREVIEW.md).
+For a local coordinator, see [local network setup and limitations](TEAM_LOCAL_PREVIEW.md). Availability on a hosted coordinator depends on its version and the signed-in member’s project access.
 
 The [local two-client preview](TEAM_LOCAL_PREVIEW.md) has concrete startup steps and limits. Its S03e foundation, live presence, and revisioned card controls are in `main`.
 
@@ -50,7 +102,17 @@ The newer **Teamgespräch → Manager zu dieser Nachricht fragen** action is exp
 
 A member with current `propose_plan` rights can select a human Team message or a saved, source-cited Manager reply and open an **editable** proposal for an existing canonical card. Card-topic messages can only propose changes to that card; a General message can target any currently visible project card. The form reads the current card planning and revision. A short single-line Manager answer can be copied into the next-step field only after an explicit click, then edited; longer answers require the member to formulate the step instead of being silently truncated. The member supplies the reason and explicitly submits. If the card changed while the chat draft was open, the form shows the new fields and keeps the reason; the member must explicitly load the current card as the new draft baseline before submitting. The coordinator checks the message, optional Manager reply, topic, workspace, project, card revision, and current rights in one transaction. It rejects Whiteboard AI-prefixed drafts as human sources and records both source IDs when the suggestion came from a Manager reply. An exact mutation retry returns the saved proposal; changed source IDs cannot reuse the same mutation ID. Proposals and their source IDs appear in the card review history. An authorized reviewer can load the exact saved message and optional Manager reply through the specific proposal, even when the message has fallen outside the latest-100 chat window. The source endpoint checks current project read access and the exact project, card, and request. The UI requires this inspection before enabling acceptance; the host checks source availability again within the acceptance transaction. If a source disappeared, it is clearly marked unavailable and the proposal can still be rejected with a reason. Only an owner or project admin can accept at the exact card revision; this action does not start an agent. The selected source must still be present when submitting, and an unavailable or revoked Team conversation clears the local selection. This is a bounded source link, not automatic extraction of tasks from conversation or proof that the AI answer is correct.
 
-The joined Team Board's **Table** can open that canonical proposal form from a task row. A member may propose planning area, next step, and a valid calendar day, including clearing a previously planned day, with a reason. The table itself does not directly edit the saved card. An authorized admin sees pending request counts in the Table and can jump to the exact request in the existing card review; project-wide decisions remain in the Team overview. Older stored proposals without an explicit date change preserve the card's current planned day when accepted. A changed card revision invalidates acceptance, and the coordinator rechecks the submitting member's proposal right and any linked chat source. A source-free table proposal is visibly a member's reasoned suggestion, not an AI or chat-derived decision.
+Open **Table** on the Team Board. On a coordinator advertising `supportsTableEdits`, the owner and project admins with task management access can edit the planning area, next step and calendar date together. Clear the date to remove it. Members with `manage_task` can change priority directly. These controls keep the same card and never start an agent. Older coordinators keep the previous card and proposal controls.
+
+The server checks the current member, project rights, card revision and previous date before saving a plan. If someone changed the card, compare the current values, keep your edits and save again. A connection loss locks the draft until the board reconnects. An unconfirmed save can be checked again with the same mutation ID. Changing accounts or losing edit rights clears the draft.
+
+Members with proposal rights can open the proposal form from a row and suggest a planning area, next step or date change with a reason. Reviewers can open a pending request directly. Project-wide decisions remain in the Team overview. Older proposals without an explicit date change preserve the current date. A changed card revision invalidates acceptance. The coordinator rechecks the author's proposal rights and any linked chat source.
+
+On coordinators advertising `supportsCardArchive` with `cardArchiveVersion` 2, the owner and project admins with both `manage_task` and `accept_plan` can confirm **Archive card** in the Team Board drawer. Open **Archive** to review suggestions or restore a card to its column. The archive returns up to 40 entries per page with the title, column, planned day, completion and archive dates, ID, revision and an opaque version identifier. It omits descriptions, sessions and files. Older coordinators keep the previous board controls.
+
+Other members with `propose_plan` can suggest archiving an active card with a reason of up to 300 characters. Only the reviewers can open the archive. They see the author's name and the reason until the request is resolved or invalidated. Each member can have one request per card and up to ten per project. A project can hold 40 open requests. The reviewer confirms each decision. Declining leaves the card unchanged. A change to the card revision or date, removal of proposal access or a role change invalidates pending requests. Restoring access or retrying the original command cannot recreate them.
+
+Local and connected archive changes on a shared project preserve the card and its history, advance its revision and invalidate pending automatic follow-ups. They do not start an agent. Pause the queue and finish active work on the card, its direct dependencies and linked coordination cards first. Release a shared workflow binding by archiving its active plan before archiving the card. The coordinator checks the expected member, card revision and the version shown in the preview on each new command, plus the exact archive time for a restore. Local changes to the planned day, completion, position or column invalidate the preview and open suggestions even if someone undoes the change. An exact retry returns the prior receipt after a fresh access check.
 
 Run `npm run smoke:team-chat-plan-source` from a built source checkout to check this path with two separate Electron processes and isolated disposable local app profiles on one machine. It creates a synthetic Git project, joins an independent editor, posts a card-topic human message through the member UI, runs a disposable synthetic Manager CLI, and has the member consciously place the cited answer into an editable card proposal. The owner inspects both saved sources before accepting. It also checks a separate date-bearing Table proposal and the owner's acceptance, then grants and revokes member Manager questions while verifying the shared cited answer and denial after revocation. No real model provider is contacted by this smoke. The source CI verify job and tagged Windows release job run it after building, without requiring the packaged installer. It confirms the canonical card stayed unchanged while pending, the accepted plan reached the member, and no member agent run started. It does not test a real model in the visible UI, a source older than 100 messages there, physical devices, or prolonged network loss; exact older-source and missing-source cases have targeted backend and renderer tests. The review component performs one authorized initial read even if the owner window is backgrounded; only periodic refresh pauses while hidden.
 

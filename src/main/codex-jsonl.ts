@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import type { CodexEventBatch, CodexMachineEvent } from './codex-observed-events';
 import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PENDING = 64 * 1024;
+export const CODEX_PATCH_INCOMPLETE = 'Codex konnte eine Dateiänderung nicht abschließen. Prüfe die Ausgabe und die Änderungen vor einem neuen Start.';
 const OVERSIZE_MESSAGE = '[Codex-Ausgabezeile wurde wegen ihrer Länge verworfen.]\r\n';
 const MALFORMED_EVENT_MESSAGE = '[Codex meldete ein unlesbares JSONL-Ereignis.]\r\n';
 
@@ -63,7 +65,7 @@ function observedEvent(record: Record<string, unknown>): CodexMachineEvent | nul
       change && typeof change === 'object' && 'path' in change && typeof change.path === 'string'
         ? [change.path] : []) : null;
     const fileCount = paths && paths.length <= 999 ? new Set(paths).size : null;
-    const result = record.type === 'item.failed' || item.status === 'failed' ? 'failed'
+    const result = record.type === 'item.failed' || ['failed', 'declined', 'rejected'].includes(String(item.status)) ? 'failed'
       : item.status === 'completed' ? 'completed' : 'unknown';
     return { kind: 'file-change', result, fileCount };
   }
@@ -78,9 +80,38 @@ export class CodexJsonlOutput {
   private threadId: string | null = null;
   private observed: CodexEventBatch = [];
   private trimmedReceipt = false;
+  private readonly failedFiles = new Set<string>();
+  private unscopedFailure = false;
+
+  /** A turn can finish normally even when a write was rejected. An unrelated
+   * successful write must not erase the failure. No paths leave the decoder. */
+  incompleteFileChange(): boolean {
+    return this.unscopedFailure || this.failedFiles.size > 0;
+  }
+
+  private trackChange(record: Record<string, unknown>, failed: boolean) {
+    if (this.unscopedFailure || (!failed && !this.failedFiles.size)) return;
+    const changes = (record.item as Record<string, unknown>).changes;
+    if (!Array.isArray(changes) || !changes.length || changes.length > 100) {
+      if (failed) this.unscopedFailure = true;
+      return;
+    }
+    for (const change of changes) {
+      const path = change?.path;
+      if (typeof path !== 'string' || !path.trim() || path.length > 4096) {
+        if (failed) this.unscopedFailure = true;
+        continue;
+      }
+      const digest = createHash('sha256').update(path).digest('hex');
+      if (!failed) this.failedFiles.delete(digest);
+      else if (this.failedFiles.size < 100) this.failedFiles.add(digest);
+      else this.unscopedFailure = true;
+    }
+  }
   private usage: CodexTokenUsage | null | undefined;
 
-  constructor(private readonly ephemeral = false) {}
+  constructor(private readonly ephemeral = false,
+    private readonly displayEvent?: (event: Record<string, unknown>) => string) {}
 
   /** One-shot worker receipt, independent of how often the bounded event history was drained. */
   tokenUsage(): CodexTokenUsage | null {
@@ -148,12 +179,14 @@ export class CodexJsonlOutput {
     const bracketedDiagnostic = /^\[[A-Z][A-Z0-9 _-]{1,20}\](?:\s|$)/.test(normalized);
     const looksStructured = normalized.startsWith('{') || normalized.startsWith('[') && !bracketedDiagnostic;
     try { event = JSON.parse(normalized); }
-    catch { return { display: looksStructured ? MALFORMED_EVENT_MESSAGE : `${line}\r\n`, threadId: null }; }
+    catch { return { display: this.displayEvent ? '' : looksStructured ? MALFORMED_EVENT_MESSAGE : `${line}\r\n`, threadId: null }; }
     if (!event || typeof event !== 'object' || !('type' in event))
       return { display: MALFORMED_EVENT_MESSAGE, threadId: null };
     const record = event as Record<string, unknown>;
     const observed = observedEvent(record);
     if (observed) {
+      if (observed.kind === 'file-change' && (observed.result === 'failed' || observed.result === 'completed'))
+        this.trackChange(record, observed.result === 'failed');
       if (observed.tokens) {
         const next = observed.tokens;
         if (this.usage === undefined) this.usage = { ...next };
@@ -164,6 +197,7 @@ export class CodexJsonlOutput {
       if (this.observed.length >= 100 && this.observed.shift()?.tokens) this.trimmedReceipt = true;
       this.observed.push(observed);
     }
+    if (this.displayEvent) return { display: this.displayEvent(record), threadId: null };
     if (record.type === 'thread.started' && typeof record.thread_id === 'string' && UUID.test(record.thread_id)) {
       if (this.threadId && this.threadId !== record.thread_id) return { display: '[Codex meldete eine weitere Gesprächs-ID; Zuordnung bleibt unverändert.]\r\n', threadId: null };
       if (this.threadId) return { display: '', threadId: null };

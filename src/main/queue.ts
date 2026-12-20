@@ -1,9 +1,11 @@
+import { basisWorkflowBlocker } from './worktree-basis-receipts';
 import type { ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
 import type { IntegrationTestEvidence } from '../shared/integration-evidence';
 import { StudioStore } from './store';
 import { WorkflowEngine } from './workflows';
 import { detectQueueFailureLoop } from './loop-guard';
 import { AgentSpawnError } from './cli';
+import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { teamCoordinationBlocker } from './team-coordination';
 import { cardRunGate } from './parallel-runs';
@@ -86,6 +88,7 @@ export class ProjectQueueEngine {
     const current = this.store.projectQueue(input.projectId);
     const templateWorkflowId = input.templateWorkflowId ?? current.templateWorkflowId;
     if (input.state === 'running') {
+      assertNoWorkflowRound(this.store.db, input.projectId);
       const runUntil = input.runUntil === undefined ? current.runUntil ?? null : input.runUntil;
       if (current.autoResumeAfterRestart && runUntil === null)
         throw new Error('Für die Wiederaufnahme nach App-Neustart ist eine Queue-Endzeit nötig.');
@@ -106,6 +109,7 @@ export class ProjectQueueEngine {
       if (!templateWorkflowId) throw new Error('Zuerst eine Workflow-Route als Vorlage wählen.');
       this.store.queueCandidates(input.projectId, 1); // Validate To Do before persisting a running queue.
       const template = this.store.workflow(templateWorkflowId);
+      if (template.plan) throw new Error('Choose a standalone route for the queue.');
       if (template.projectId !== input.projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
       if (current.activeWorkflowId) {
         const active = this.store.workflow(current.activeWorkflowId);
@@ -400,7 +404,8 @@ export class ProjectQueueEngine {
           const last = this.store.db.prepare(`SELECT card_id, session_id FROM workflow_progress WHERE workflow_id = ?
             AND state = 'complete' AND session_id IS NOT NULL ORDER BY step_index DESC LIMIT 1`).get(active.id) as
               { card_id: string; session_id: string } | undefined;
-          const reason = last && teamCoordinationBlocker(this.store, last.card_id, last.session_id);
+          const reason = basisWorkflowBlocker(this.store, active.id) ??
+            (last && teamCoordinationBlocker(this.store, last.card_id, last.session_id));
           if (reason) { this.pause(projectId, reason, active.id); return; }
           if (queue.autoTest) {
             const approved = this.store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')

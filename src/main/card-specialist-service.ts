@@ -5,6 +5,7 @@ import type { AgentPreset } from '../shared/types';
 import { deviceManagerErrors as cli } from '../shared/device-manager';
 import type { StudioStore } from './store';
 import type { CardDisclosureCheckService } from './card-disclosure-check';
+import { reviewSkills } from './review-skills';
 import { specialistEvidence, type VisualSources } from './card-specialist-evidence';
 import { checkedSpecialistOpinion, runCardSpecialists } from './card-specialist-cli';
 import { isVisualReviewer } from './visual-review-cli';
@@ -97,10 +98,13 @@ export class CardSpecialistService {
       if (hash(scope) !== hash(this.scope(cardId))) stale();
       const { projectId, roles, revision, paused } = scope;
       const evidence = paused ? [] : specialistEvidence(this.store, this.visual, cardId, projectId, roles, monitor);
-      // Re-selecting the same roles can restore the last paid opinion, never a previous approval.
-      const fingerprint = hash([projectId, cardId, scope.contentRevision, roles, evidence]);
       const findings = evidence.map(({ key, ...finding }) => finding);
       const facts = specialistFacts(findings);
+      const skills = reviewSkills(this.store, { projectId });
+      const criteria = skills.active.filter(skill => facts.some(finding => finding.role === skill.role))
+        .map(({ role, criteria }) => ({ role, criteria }));
+      // Preserve older opinions if the review has no extra criteria. Changing skills invalidates pending approvals.
+      const fingerprint = hash([projectId, cardId, scope.contentRevision, roles, evidence, ...(criteria.length ? [criteria] : [])]);
       const attempts = this.attempts(projectId);
       const prior = facts.length ? this.store.db.prepare(`SELECT opinion, reviewer_name reviewerName, model, finished_at finishedAt
         FROM specialist_opinions WHERE card_id = ? AND project_id = ? AND fingerprint = ?`)
@@ -110,7 +114,8 @@ export class CardSpecialistService {
         reviewerName: prior.reviewerName, model: prior.model, finishedAt: prior.finishedAt } : null;
       const reviewers = facts.length && attempts < limit && !opinion ? this.store.agents().filter(isVisualReviewer)
         .map(agent => ({ id: agent.id, name: agent.name, model: agent.model, approval: this.approval(projectId, fingerprint, revision, agent) })) : [];
-      return visit({ projectId, cardId, roles, revision, paused, findings, fingerprint, attempts, limit, reviewers, opinion });
+      return visit({ projectId, cardId, roles, revision, paused, findings, fingerprint, attempts, limit, reviewers, opinion,
+        ...(criteria.length ? { criteria } : {}) });
     });
     return write ? snapshot.immediate() : snapshot();
   }
@@ -137,7 +142,8 @@ export class CardSpecialistService {
       const { agent, preview } = await this.reserve(request);
       if (controller.signal.aborted) throw new Error(errors.cancelled);
       const facts = specialistFacts(preview.findings);
-      const answer = await this.run(agent, controller.signal, facts);
+      const answer = preview.criteria ? await this.run(agent, controller.signal, facts, preview.criteria)
+        : await this.run(agent, controller.signal, facts);
       if (controller.signal.aborted) throw new Error(errors.cancelled);
       return await this.inspect(cardId, fresh => {
         if (controller.signal.aborted || fresh.paused || fresh.opinion || fresh.revision !== preview.revision ||

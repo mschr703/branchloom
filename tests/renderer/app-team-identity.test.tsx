@@ -25,7 +25,8 @@ afterEach(async () => {
 });
 
 async function setup(connections: Connection[] = [own], local = false, distribution: string | null = origin,
-  initialAccount: PersonalAccount | null = null) {
+  initialAccount: PersonalAccount | null = null,
+  initialProjects: { id: string; name: string; archived?: boolean }[] = [{ id: 'project', name: 'Plan' }]) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -45,7 +46,7 @@ async function setup(connections: Connection[] = [own], local = false, distribut
     ownedTeamWorkspaces: async () => [],
     teamWorkspace: vi.fn(async (workspaceId: string) => ({
       member: { workspaceId, id: 'me', revokedAt: null },
-      projects: [{ id: 'project', name: 'Plan' }],
+      projects: initialProjects,
     })),
     teamMemberProfile: vi.fn(async () => profile),
     teamProjectPresence: async () => [],
@@ -165,10 +166,37 @@ it('keeps the standard welcome screen local when the app can accept cloud invita
   expect(host.querySelector('.brand-cloud, .topbar-profile')).toBeNull();
 });
 
-it('asks for a project after sign-in, opens the second project and clears a revoked selection without jumping to the first', async () => {
+it('keeps an only readable archive available for explicit selection after restart', async () => {
+  const { host, api } = await setup([own], false, null, null, [{ id: 'old', name: 'Plan', archived: true }]);
+  expect(host.querySelector('[data-board]')).toBeNull();
+  const archive = host.querySelector<HTMLButtonElement>('.shared-choice')!;
+  expect(archive.textContent).toContain('Archiv');
+  expect(api.teamMemberProfile).not.toHaveBeenCalled();
+  await act(async () => archive.click());
+  expect(host.querySelector('[data-board=old]')).not.toBeNull();
+});
+
+it('uses the same distinct names in the landing page and switcher without redirecting the chosen project on reordering', async () => {
+  const projects = [{ id: '12345678-first', name: 'Plan' }, { id: '12345678-second', name: 'Plan' }];
+  const { host } = await setup([own], false, null, null, projects);
+  expect(host.querySelector('[data-board]')).toBeNull();
+  const choices = [...host.querySelectorAll<HTMLButtonElement>('.shared-choice')];
+  const labels = choices.map(item => item.querySelector('bdi')!.textContent);
+  expect(new Set(labels).size).toBe(2);
+  await act(async () => choices[1]!.click());
+  expect(host.querySelector('.project-switcher-trigger')!.textContent).toContain(labels[1]);
+  const draft = host.querySelector('[data-board="12345678-second"]');
+  expect(draft).toBeTruthy();
+  projects.reverse();
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(host.querySelector('[data-board]')).toBe(draft);
+});
+
+it.each(['multiple projects', 'one archive'])('requires an explicit choice after sign-in with %s and never silently replaces a revoked choice', async scenario => {
   const connections: typeof own[] = [];
   const { host, api } = await setup(connections, false, null);
-  const projects = [{ id: 'alpha', name: 'Atlas' }, { id: 'beta', name: 'Birke' }];
+  const projects = scenario === 'one archive' ? [{ id: 'alpha', name: 'Atlas', archived: true }]
+    : [{ id: 'alpha', name: 'Atlas' }, { id: 'beta', name: 'Birke' }];
   api.connectCloudAccount.mockImplementation(async () => { connections.push(own); return own; });
   api.teamWorkspace.mockImplementation(async workspaceId => ({
     member: { workspaceId, id: 'me', revokedAt: null }, projects: [...projects],
@@ -193,6 +221,11 @@ it('asks for a project after sign-in, opens the second project and clears a revo
   expect(api.teamWorkspace).toHaveBeenCalledTimes(1);
   expect(host.querySelector('.empty-intro h2')?.textContent).toBe('Freigegebene Projekte');
   expect(host.querySelector('[data-board], .topbar-profile')).toBeNull();
+  if (scenario === 'one archive') {
+    expect(host.querySelector('.shared-choice')?.textContent).toContain('Archiv');
+    expect(api.teamMemberProfile).not.toHaveBeenCalled();
+    return;
+  }
   await click('.project-switcher-trigger');
   await click('.project-switcher-project[data-project-id="beta"] button');
   const draft = host.querySelector<HTMLInputElement>('[data-board="beta"]')!;

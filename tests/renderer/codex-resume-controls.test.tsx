@@ -28,6 +28,23 @@ describe('Codex resume controls', () => {
     expect(rendered).toContain('Der alte Auftrag wird nicht erneut gesendet');
   });
 
+  it.each(['advanced', 'inspect'] as const)('explains %s worktree changes in place of stale resume controls', reason => {
+    const rendered = html({ ...snapshot, basisRestrictions: { session: reason },
+      sessions: [{ ...snapshot.sessions[0]!, worktreePath: 'worktree', codexThreadId: 'old' }] });
+    expect(rendered).not.toContain('Dieses Gespräch fortsetzen');
+    expect(rendered).not.toContain('Anderes Gespräch auswählen');
+    expect(rendered).toContain(reason === 'inspect' ? 'Ergebnis unklar' : 'Worktree aktualisiert');
+  });
+
+  it('leaves a fresh linked conversation usable without reopening the old checkout picker', () => {
+    const render = (id: string | null) => html({ ...snapshot, basisRestrictions: { session: 'picker' },
+      sessions: [{ ...snapshot.sessions[0]!, worktreePath: 'worktree', codexThreadId: id }] });
+    expect(render('new')).toContain('Dieses Gespräch fortsetzen');
+    expect(render('new')).not.toContain('Anderes Gespräch auswählen');
+    expect(render(null)).not.toContain('Codex-Gespräch auswählen');
+    expect(render(null)).toContain('freie Gesprächsauswahl');
+  });
+
   it('uses the picker and explains missing identity for an older session', () => {
     const rendered = html(snapshot);
     expect(rendered).toContain('keine Codex-Gesprächs-ID zuverlässig erfasst');

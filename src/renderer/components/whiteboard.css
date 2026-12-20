@@ -231,16 +231,6 @@
 .wb-view .react-flow__edge.selected .react-flow__edge-path { stroke: var(--accent); stroke-width: 2.5; }
 .wb-view .react-flow__edge-text { fill: var(--text); font-size: 11px; font-weight: 580; }
 .wb-view .react-flow__edge-textbg { fill: var(--surface); stroke: var(--border); stroke-width: .7px; }
-.wb-edge-style-controls { display: grid; gap: 10px; }
-.wb-edge-style-controls > div { display: grid; gap: 5px; }
-.wb-edge-style-controls > div > span { color: var(--muted); font-size: 12px; font-weight: 600; }
-.wb-edge-style-controls > div > div { display: flex; flex-wrap: wrap; gap: 6px; }
-.wb-edge-style-controls button { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
-.wb-edge-style-controls button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 58%, var(--border)); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
-.wb-edge-style-controls button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.wb-edge-style-controls button:disabled { opacity: .55; cursor: default; }
-.wb-line-sample { display: block; width: 17px; border-top: 2px solid currentColor; }
-.wb-line-sample.is-dashed { border-top-style: dashed; }
 .wb-edge-style-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .wb-view .react-flow__handle { width: 10px; height: 10px; border: 2px solid var(--surface); background: var(--wb-node-tone, var(--accent)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-node-tone, var(--accent)) 55%, var(--border)); }
 .wb-view .react-flow__controls { border-radius: 8px; box-shadow: 0 4px 14px rgb(20 20 22 / 8%); }
@@ -463,3 +453,6 @@
   .wb-welcome { top: 42%; }
 }
 @media (prefers-reduced-motion: reduce) { .wb-view .react-flow__node-default.wb-unsaved-node .wb-node-content { animation: none; } }
+
+.wb-inspector .wb-draft-status { min-height: 1.5em; font-size: 13px; }
+.wb-node-content .wb-checklist-unsaved { min-height: 1.4em; font-size: 12px; }

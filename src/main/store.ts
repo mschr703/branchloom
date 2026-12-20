@@ -1,3 +1,4 @@
+import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
@@ -12,11 +13,15 @@ import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedu
 import { columnSettings } from '../shared/column-settings';
 import { normalizedWorkflowStep, workflowStepSettings } from '../shared/workflow-step-settings';
 import { validateWorkflowProposal } from './workflow-proposal';
+import { installTeamWorkflowPlans } from './team-workflow-plan';
+import { installWorkflowPlans, workflowPlanMember } from './workflow-plan';
+import { installWorkflowRounds, latestWorkflowRound } from './workflow-round-ledger';
 import { parseTrelloBoard } from './trello-import';
 import { installSessionSearch, searchSessionTranscripts } from './session-search';
 import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installSessionRecovery } from './session-recovery';
+import { installLaunchObservations } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
 import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
@@ -35,7 +40,9 @@ import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabi
 import { installSessionEvidence } from './session-evidence';
 import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
+import { installBasisReceipts } from './worktree-basis-receipts';
 import { parseProjectPackage, type ProjectPackage } from './project-package';
+import { exportProjectWorkflows, importProjectWorkflows } from './project-workflows';
 import { installAgentHandoffs } from './agent-handoff';
 import { installAgentCardMetadata } from './agent-card-metadata';
 import { installAgentBrowserPolicy } from './agent-browser-policy';
@@ -49,12 +56,14 @@ import { installTeamWhiteboard } from './team-whiteboard';
 import { installTeamRunHandoff } from './team-run-handoff';
 import { installTeamFollowStarts } from './team-follow-start';
 import { installTeamRunGate } from './team-run-gate';
+import { installRunSupplements } from './team-run-supplement-store';
 import { installTeamRepairs } from './team-repair';
 import { installTeamCoordination } from './team-coordination';
 import { installTeamReviewBase } from './team-review-base';
 import { installTeamProjectDiscussion } from './team-project-discussion';
 import { installTeamManagerReplies } from './team-manager-replies';
 import { installTeamManagerSettings } from './team-manager-settings';
+import { installTeamManagerDeputies } from './team-manager-deputy';
 import { installTeamTopicMutes } from './team-topic-mutes';
 import { installWhiteboardFreeLines } from './whiteboard-lines';
 import { installReviewComments } from './diff-review';
@@ -76,6 +85,9 @@ import { installAgentQuestions } from './agent-questions';
 import { installCardQa } from './card-qa';
 import { installTeamReview } from './team-review';
 import { installTeamBoard } from './team-board';
+import { guardSharedArchive } from './team-card-archive';
+import { installTeamArchiveRequests } from './team-archive-requests';
+import { installTeamWorkAreas } from './team-work-area-store';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
 import { installHostedAccounts } from './team-hosted-accounts';
 import { installBugReplay, installDesignInspection } from './browser-schema';
@@ -296,6 +308,9 @@ export class StudioStore {
     installTeamReviewBase(this.db);
     installHostedAccounts(this.db);
     installTeamManagerSettings(this.db);
+    installTeamManagerDeputies(this.db);
+    installTeamArchiveRequests(this.db);
+    installTeamWorkAreas(this.db);
     installTeamWhiteboard(this.db);
     installTeamProjectDiscussion(this.db);
     installTeamManagerReplies(this.db);
@@ -318,9 +333,11 @@ export class StudioStore {
     installProjectChatHistory(this.db);
     installSessionRecovery(this.db);
     installSessionFinalization(this.db);
+    installLaunchObservations(this.db);
     installDirectAutoReview(this.db);
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);
+    installBasisReceipts(this.db);
     installCodexObservedEvents(this.db);
     installQueueAgentReview(this.db);
     installAgentHandoffs(this.db);
@@ -330,7 +347,11 @@ export class StudioStore {
     installDevEnvironments(this);
     installDevAccounts(this.db);
     installParallelRuns(this.db);
+    installWorkflowPlans(this.db);
+    installWorkflowRounds(this.db);
+    installTeamWorkflowPlans(this.db);
     installTeamRunGate(this.db);
+    installRunSupplements(this.db);
     installTeamRunHandoff(this.db);
     installProjectRunPause(this.db);
     installTeamRepairs(this.db);
@@ -458,6 +479,11 @@ export class StudioStore {
   }
 
   exportProjectPackage(projectId: string): ProjectPackage {
+    // Capture cards, templates and dependency edges at a single point in time.
+    return this.db.transaction(() => this.projectPackageContents(projectId))();
+  }
+
+  private projectPackageContents(projectId: string): ProjectPackage {
     const snapshot = this.snapshot(projectId);
     const criterionRows = this.db.prepare(`SELECT a.card_id, a.text FROM card_acceptance_criteria a
       JOIN cards c ON c.id = a.card_id WHERE c.project_id = ? ORDER BY a.position, a.created_at, a.id`).all(projectId) as Array<{ card_id: string; text: string }>;
@@ -467,13 +493,13 @@ export class StudioStore {
       list.push(row.text);
       criteriaByCard.set(row.card_id, list);
     }
-    return {
-      format: 'jarvis-studio-project', version: 2, name: snapshot.project.name,
+    return parseProjectPackage(JSON.stringify({
+      format: 'jarvis-studio-project', version: 3, name: snapshot.project.name,
       columns: snapshot.columns.map((item) => ({ id: item.id, name: item.name, position: item.position, tint: item.tint ?? 'default' })),
       cards: snapshot.cards.map((item) => ({ id: item.id, columnId: item.columnId, title: item.title, description: item.description, priority: item.priority, labels: item.labels, position: item.position, archived: item.archivedAt !== null, criteria: criteriaByCard.get(item.id) ?? [] })),
       notes: snapshot.notes.map((item) => ({ title: item.title, body: item.body, tags: item.tags, links: item.links })),
-      workflows: snapshot.workflows.map((item) => ({ name: item.name, cardIds: item.cardIds, steps: item.steps.map((step) => ({ columnId: step.columnId, requireApproval: step.requireApproval })) })),
-    };
+      ...exportProjectWorkflows(this, snapshot),
+    }));
   }
 
   importProjectPackage(input: { name: string; path: string; json: string }): Project {
@@ -501,6 +527,7 @@ export class StudioStore {
         insertCriterion.run(randomUUID(), cardIds.get(item.id)!, text, position + 1, stamp, stamp);
       }
       for (const item of data.notes) this.saveNote({ projectId: created.id, title: item.title, body: item.body, tags: item.tags, links: item.links });
+      importProjectWorkflows(this, created.id, data, columnIds, cardIds, stamp);
       const insertWorkflow = this.db.prepare('INSERT INTO workflows (id, project_id, name, card_ids_json, steps_json, state, current_step, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)');
       for (const item of data.workflows) {
         const steps: WorkflowStep[] = item.steps.map((step) => ({ id: randomUUID(), columnId: columnIds.get(step.columnId)!, agentId: null, requireApproval: true }));
@@ -533,6 +560,7 @@ export class StudioStore {
       workflows: (this.db.prepare('SELECT * FROM workflows WHERE project_id = ? ORDER BY created_at DESC').all(projectId) as WorkflowRow[]).map((row) => this.hydrateWorkflow(row)),
       notes: (this.db.prepare(`${noteSelect} WHERE n.project_id = ? ORDER BY n.updated_at DESC`).all(projectId) as NoteRow[]).map(note),
       queue: this.projectQueue(projectId),
+      workflowRound: latestWorkflowRound(this.db, projectId),
       runPause: projectRunPause(this, projectId),
     };
   }
@@ -695,7 +723,10 @@ export class StudioStore {
     const snapshot = this.snapshot(projectId);
     const todo = snapshot.columns.find((item) => item.name.trim().toLowerCase() === 'to do');
     if (!todo) throw new Error('Für die Warteschlange fehlt eine To-Do-Spalte.');
-    const linked = new Set(snapshot.workflows.flatMap((item) => item.cardIds));
+    const linked = new Set(snapshot.workflows.filter(item => item.state !== 'cancelled').flatMap((item) => item.cardIds));
+    const shared = this.db.prepare(`SELECT b.card_id FROM team_workflow_bindings b
+      JOIN team_workflow_plans p ON p.id = b.plan_id WHERE p.project_id = ?`).all(projectId) as { card_id: string }[];
+    for (const item of shared) linked.add(item.card_id);
     const claimed = new Set((this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ?').all(projectId) as Array<{ card_id: string }>).map((item) => item.card_id));
     return snapshot.cards.filter((item) => item.columnId === todo.id && !item.archivedAt && !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
@@ -718,6 +749,7 @@ export class StudioStore {
       const gitBlockers = queueUnintegratedDependencies(this, cardId);
       if (gitBlockers.length) throw new Error(gitBlockers.join(' '));
       const template = this.workflow(templateWorkflowId);
+      if (template.plan) throw new Error('Choose a standalone route for the queue.');
       if (template.projectId !== projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
       const card = this.card(cardId);
       const flow = this.createWorkflow({ projectId, name: `${template.name}: ${card.title}`.slice(0, 200), cardIds: [cardId], steps: template.steps.map((step) => ({ ...step, id: randomUUID() })) });
@@ -939,14 +971,14 @@ export class StudioStore {
         }
       }
       const selected = new Set(input.cardIds);
-      const runningSessions = this.db.prepare("SELECT card_id FROM sessions WHERE project_id = ? AND state = 'running'").all(input.projectId) as Array<{ card_id: string }>;
+      const runningSessions = this.db.prepare(`SELECT card_id FROM ${occupiedSessions} WHERE project_id=@projectId`)
+        .all({ projectId: input.projectId, ...pendingExits(this.db) }) as Array<{ card_id: string }>;
       if (runningSessions.some((row) => selected.has(row.card_id))) throw new Error('Laufende Agentensitzung zuerst stoppen.');
       const workflows = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state IN ('running', 'paused')").all(input.projectId) as Array<{ card_ids_json: string }>;
       if (workflows.some((row) => parseArray<string>(row.card_ids_json).some((id) => selected.has(id)))) throw new Error('Aktiven Workflow mit ausgewählter Karte zuerst beenden.');
       const stamp = now();
       if (input.action === 'archive') {
-        const update = this.db.prepare('UPDATE cards SET archived_at = ?, updated_at = ? WHERE id = ?');
-        for (const item of cards) update.run(stamp, stamp, item.id);
+        for (const item of cards) this.writeArchiveState(item, true, stamp, shared);
       } else if (priority !== null) {
         const update = this.db.prepare('UPDATE cards SET priority = ?, updated_at = ? WHERE id = ?');
         for (const item of cards) if (item.priority !== priority) update.run(priority, stamp, item.id);
@@ -985,19 +1017,26 @@ export class StudioStore {
       return this.card(current.id);
     })();
   }
+  private writeArchiveState(card: Card, archive: boolean, stamp: string, shared: boolean) {
+    if (shared) guardSharedArchive(this.db, card.projectId, card.id, archive);
+    this.db.prepare('UPDATE cards SET archived_at=?, updated_at=?, content_revision=content_revision+? WHERE id=?')
+      .run(archive ? stamp : null, stamp, Number(shared), card.id);
+  }
   setCardArchived(input: { id: string; archived: boolean }): Card {
     if (typeof input.archived !== 'boolean') throw new Error('Archivstatus muss wahr oder falsch sein.');
-    const old = this.card(input.id);
-    if (Boolean(old.archivedAt) === input.archived) return old;
-    if (input.archived) {
-      assertNoTeamMemberRun(this.db, old.id);
-      if (this.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(old.id)) throw new Error('Laufende Agentensitzung zuerst stoppen.');
-      const running = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state = 'running'").all(old.projectId) as Array<{ card_ids_json: string }>;
-      if (running.some((row) => parseArray<string>(row.card_ids_json).includes(old.id))) throw new Error('Laufenden Workflow mit dieser Karte zuerst pausieren.');
-    }
-    const stamp = now();
-    this.db.prepare('UPDATE cards SET archived_at = ?, updated_at = ? WHERE id = ?').run(input.archived ? stamp : null, stamp, old.id);
-    return this.card(old.id);
+    return this.db.transaction(() => {
+      const old = this.card(input.id);
+      if (Boolean(old.archivedAt) === input.archived) return old;
+      if (input.archived) assertNoTeamMemberRun(this.db, old.id);
+      const shared = Boolean(this.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(old.projectId));
+      if (input.archived && !shared) {
+        if (cardSessionOccupied(this.db, old.id)) throw new Error('Laufende Agentensitzung zuerst stoppen.');
+        const running = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state = 'running'").all(old.projectId) as Array<{ card_ids_json: string }>;
+        if (running.some((row) => parseArray<string>(row.card_ids_json).includes(old.id))) throw new Error('Laufenden Workflow mit dieser Karte zuerst pausieren.');
+      }
+      this.writeArchiveState(old, input.archived, now(), shared);
+      return this.card(old.id);
+    }).immediate();
   }
 
   previewCardDeletion(id: string): { canDelete: boolean; reason: string | null } {
@@ -1312,8 +1351,10 @@ export class StudioStore {
   workflow(id: string): Workflow { return this.hydrateWorkflow(required(this.db.prepare('SELECT * FROM workflows WHERE id = ?').get(id) as WorkflowRow | undefined, 'Workflow not found')); }
   private hydrateWorkflow(row: WorkflowRow): Workflow {
     const value = workflow(row);
+    const plan = workflowPlanMember(this.db, row.id);
+    if (plan) value.plan = plan;
     const haltpoint = this.db.prepare("SELECT id, after_step_index, step_id, state, requested_at, reached_at FROM workflow_step_haltpoints WHERE workflow_id = ? AND state IN ('requested', 'reached')").get(value.id) as { id: string; after_step_index: number; step_id: string; state: 'requested' | 'reached'; requested_at: string; reached_at: string | null } | undefined;
-    if (haltpoint) value.haltpoint = { id: haltpoint.id, afterStepIndex: haltpoint.after_step_index, stepId: haltpoint.step_id, state: haltpoint.state, requestedAt: haltpoint.requested_at, reachedAt: haltpoint.reached_at };
+    if (haltpoint && value.state !== 'cancelled') value.haltpoint = { id: haltpoint.id, afterStepIndex: haltpoint.after_step_index, stepId: haltpoint.step_id, state: haltpoint.state, requestedAt: haltpoint.requested_at, reachedAt: haltpoint.reached_at };
     const startError = this.db.prepare('SELECT message, failed_at FROM workflow_start_errors WHERE workflow_id = ?').get(value.id) as { message: string; failed_at: string } | undefined;
     if (startError) value.startError = { message: startError.message, at: startError.failed_at };
     const skip = this.db.prepare('SELECT reason, skipped_at FROM queue_run_skips WHERE workflow_id = ?').get(value.id) as { reason: string; skipped_at: string } | undefined;
@@ -1360,10 +1401,19 @@ export class StudioStore {
       return { ...step, ...workflowStepSettings(agent?.kind ?? null, step.model, step.effort), useWorktree: step.useWorktree === true, parallel: step.parallel === true, qualityReview: step.qualityReview === true };
     });
   }
+  assertLocalWorkflowCards(cardIds: readonly string[]): void {
+    if (this.db.prepare('SELECT 1 FROM team_workflow_bindings WHERE card_id IN (SELECT value FROM json_each(?)) LIMIT 1')
+      .get(JSON.stringify(cardIds))) throw new Error('Diese Karte gehört zu einem gemeinsamen Ablauf. Entferne zuerst den Ablauf im Team oder wähle eine andere Karte.');
+  }
   createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Workflow {
+    // Serialize the binding check and insert with a concurrent team workflow application.
+    return this.db.transaction(() => this.insertWorkflow(input)).immediate();
+  }
+  private insertWorkflow(input: Parameters<StudioStore['createWorkflow']>[0]): Workflow {
     this.project(input.projectId);
     if (!Array.isArray(input.cardIds) || !Array.isArray(input.steps) || input.cardIds.length === 0 || input.steps.length === 0 || input.steps.length > 30) throw new Error('Workflow needs cards and 1-30 steps');
     if (new Set(input.cardIds).size !== input.cardIds.length) throw new Error('Workflow has duplicate cards');
+    this.assertLocalWorkflowCards(input.cardIds);
     for (const cardId of input.cardIds) {
       const item = this.card(cardId);
       if (item.projectId !== input.projectId) throw new Error('Workflow card belongs to another project');
@@ -1378,6 +1428,7 @@ export class StudioStore {
   updateDraftWorkflow(input: { id: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Workflow {
     return this.db.transaction(() => {
       const old = this.workflow(input.id);
+      if (old.plan) throw new Error('Applied workflows keep their approved route. Edit the template for future runs.');
       if (old.state !== 'draft' || old.currentStep !== 0) throw new Error('Nur ungestartete Workflow-Entwürfe können bearbeitet werden.');
       if (this.db.prepare('SELECT 1 FROM workflow_progress WHERE workflow_id = ? LIMIT 1').get(old.id) || this.db.prepare('SELECT 1 FROM workflow_step_approvals WHERE workflow_id = ? LIMIT 1').get(old.id)) throw new Error('Workflow hat bereits Fortschritt und bleibt unverändert.');
       if (this.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ? LIMIT 1').get(old.id)) throw new Error('Beanspruchte Queue-Workflows bleiben unverändert.');
@@ -1385,6 +1436,7 @@ export class StudioStore {
       if (queue.activeWorkflowId === old.id || (queue.templateWorkflowId === old.id && queue.state !== 'off')) throw new Error('Workflow wird von der Warteschlange verwendet. Zuerst die Queue ausschalten.');
       if (!Array.isArray(input.cardIds) || !Array.isArray(input.steps) || input.cardIds.length === 0 || input.steps.length === 0 || input.steps.length > 30) throw new Error('Workflow braucht Karten und 1 bis 30 Schritte.');
       if (new Set(input.cardIds).size !== input.cardIds.length) throw new Error('Workflow enthält doppelte Karten.');
+      this.assertLocalWorkflowCards(input.cardIds);
       for (const cardId of input.cardIds) {
         const card = this.card(cardId);
         if (card.projectId !== old.projectId) throw new Error('Workflow-Karte gehört zu einem anderen Projekt.');
@@ -1396,11 +1448,12 @@ export class StudioStore {
       this.db.prepare("UPDATE workflow_step_haltpoints SET state = 'cancelled', closed_at = ? WHERE workflow_id = ? AND state = 'requested'").run(now(), old.id);
       this.db.prepare('UPDATE workflows SET name = ?, card_ids_json = ?, steps_json = ?, updated_at = ? WHERE id = ?').run(trimmed(input.name, 'Workflow name'), json(input.cardIds), json(steps), now(), old.id);
       return this.workflow(old.id);
-    })();
+    }).immediate();
   }
   deleteDraftWorkflow(id: string): string {
     return this.db.transaction(() => {
       const workflow = this.workflow(id);
+      if (workflow.plan) throw new Error('Remove the entire unstarted plan to preserve task dependencies.');
       if (workflow.state !== 'draft' || workflow.currentStep !== 0) throw new Error('Nur ungestartete Workflow-Entwürfe können gelöscht werden.');
       if (this.db.prepare('SELECT 1 FROM workflow_progress WHERE workflow_id = ? LIMIT 1').get(id) || this.db.prepare('SELECT 1 FROM workflow_step_approvals WHERE workflow_id = ? LIMIT 1').get(id)) throw new Error('Workflow hat bereits Fortschritt und bleibt im Verlauf erhalten.');
       if (this.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ? LIMIT 1').get(id)) throw new Error('Beanspruchte Queue-Workflows bleiben im Verlauf erhalten.');
@@ -1421,7 +1474,7 @@ export class StudioStore {
   setWorkflowStepHaltpoint(input: { id: string; afterStepIndex: number | null }): Workflow {
     return this.db.transaction(() => {
       const flow = this.workflow(input.id);
-      if (flow.state === 'done' || flow.queueSkip) throw new Error('Completed or skipped workflows cannot set a haltpoint.');
+      if (flow.state === 'done' || flow.state === 'cancelled' || flow.queueSkip) throw new Error('Completed or skipped workflows cannot set a haltpoint.');
       const boundary = input.afterStepIndex;
       if (boundary !== null && (!Number.isInteger(boundary) || boundary < flow.currentStep || boundary >= flow.steps.length - 1)) {
         throw new Error('Choose an upcoming boundary before the final workflow step.');

@@ -12,11 +12,17 @@ export interface DeviceManagerCard {
 export interface DeviceManagerInput {
   agent: AgentPreset;
   signal: AbortSignal;
+  focused?: true;
+  /** Only the selected discipline and an explicitly previewed, optional public question. */
+  blocker?: { topic: 'coordination' | 'design' | 'disclosure'; text?: string };
+  advice?: import('./team-manager-specialists').TeamSpecialistNote[];
   question: string;
   cards: DeviceManagerCard[];
 }
 
 export interface DeviceManagerResult {
+  /** One private, editable suggestion. The model never chooses a project, column or mutation. */
+  draft?: { kind: 'before' | 'supplement'; target: number; text: string };
   answer: string;
   references: number[];
   proposals: Array<{

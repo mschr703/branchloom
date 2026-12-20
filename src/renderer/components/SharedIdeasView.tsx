@@ -7,17 +7,19 @@ import type { AgentPreset } from '../../shared/types';
 import { BrainstormConversation, BrainstormDisclosure, useBrainstorm } from './BrainstormConversation';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { HostedDraftPreview } from './HostedDraftPreview';
+import { SharedIdeaList } from './SharedIdeaList';
 import { useTeamConversationAccess, type ConversationAccessProps } from './useTeamConversationAccess';
 import './ideas.css';
 
 interface Props extends ConversationAccessProps {
   onOpenAgents?: () => void;
   onOpenWhiteboard?: (nodeId: string) => void;
+  onOpenCard?: (cardId: string) => void;
 }
 interface Access { memberId: string; writable: boolean }
 const questions = new Map<string, string>();
 
-function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, access, registerLeaveGuard }: Props & { access: Access }) {
+function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, access, registerLeaveGuard }: Props & { access: Access }) {
   const t = ideasCopy[useUiLanguage()];
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
   const [message, setMessage] = useState(questions.get(key) ?? '');
@@ -26,6 +28,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, acc
   const [busy, setBusy] = useState(false);
   const [writing, setWriting] = useState(false);
   const [shared, setShared] = useState<{ id: string; title: string }>();
+  const [published, setPublished] = useState('');
   // A slow profile lookup must not block writing or delay a change in project access.
   useEffect(() => {
     let active = true;
@@ -47,8 +50,11 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, acc
     window.confirm(t.leave))),
   [registerLeaveGuard, busy, writing, message, t]);
   const team = { workspaceId, expectedMemberId: access.memberId };
-  const chat = useBrainstorm({ projectId, team }, setBusy, feature =>
-    window.studio.shareBrainstormFeature({ ...team, projectId, title: feature.title.trim(), body: feature.body.trim(), mutationId: feature.id }));
+  const chat = useBrainstorm({ projectId, team }, setBusy, async feature => {
+    const id = await window.studio.shareBrainstormFeature({ ...team, projectId, title: feature.title.trim(), body: feature.body.trim(), mutationId: feature.id });
+    setPublished(id);
+    return id;
+  });
   function remember(text: string) {
     setMessage(text);
     questions.delete(key);
@@ -69,8 +75,11 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, acc
           onClick={() => onOpenWhiteboard(shared.id)}>{t.openDraft}<ArrowUpRight size={14} aria-hidden /></button>}
       </div> : <span>{t.noAgent}</span>}
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
-        onDismiss={() => setWriting(false)} onShared={(id, title) => { setShared({ id, title }); setWriting(false); }} />}
+        onDismiss={() => setWriting(false)} onShared={(id, title) => { setShared({ id, title }); setPublished(id); setWriting(false); }} />}
     </div>}
+    {onOpenWhiteboard && typeof window.studio.teamWhiteboard === 'function' &&
+      <SharedIdeaList key={published} {...team} projectId={projectId} disabled={busy || writing}
+        onOpenWhiteboard={onOpenWhiteboard} onOpenCard={onOpenCard} />}
     <h2>{t.private}</h2>
     <p>{access.writable ? t.privacy :
       t.readOnly}</p>

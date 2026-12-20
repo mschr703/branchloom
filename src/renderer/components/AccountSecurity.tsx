@@ -5,6 +5,9 @@ import { validAccountPassword } from '../../shared/account-security';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { teamAccountText } from './team-account-language';
+import { AccountMfa, FactorField } from './AccountMfa';
+import { factorText } from './factor-language';
+import { validTotp } from '../../shared/account-security';
 import './account-security.css';
 
 type Props = { accountId: string; busy: (pending: boolean) => void };
@@ -36,6 +39,9 @@ function SecurityPanel({ accountId, busy }: Props) {
   const [reading, setReading] = useState(true);
   const [writing, setWriting] = useState(false);
   const [password, setPassword] = useState(false);
+  const [protectedLogin, setProtectedLogin] = useState(false);
+  const [factorOpen, setFactorOpen] = useState(false);
+  const [factorProblem, setFactorProblem] = useState(false);
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<Feedback>();
   const [notice, setNotice] = useState<Feedback>();
@@ -46,7 +52,7 @@ function SecurityPanel({ accountId, busy }: Props) {
   const refresh = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<'password' | 'sessions' | undefined>(undefined);
   const returnSession = useRef<string>('');
-  const pending = reading || writing;
+  const pending = reading || writing || factorOpen;
 
   async function load() {
     const request = ++epoch.current;
@@ -90,6 +96,9 @@ function SecurityPanel({ accountId, busy }: Props) {
       void load();
     } catch (reason) {
       if (request !== epoch.current) return;
+      if (/\bCLOUD_(?:MFA|FACTOR)\b/.test(String(reason))) {
+        setProtectedLogin(true); setFactorProblem(true); return;
+      }
       const feedback = problem(reason);
       setError(feedback); setConfirm('');
       if (feedback !== 'currentIncorrect' && feedback !== 'securityLimit') {
@@ -117,8 +126,14 @@ function SecurityPanel({ accountId, busy }: Props) {
     if (repeat.current?.value !== newPassword) {
       setError('mismatch'); repeat.current?.focus(); return;
     }
+    const code = event.currentTarget.querySelector<HTMLInputElement>('[name="totp"]');
+    const totp = code?.value;
+    if (protectedLogin && !validTotp(totp)) { setFactorProblem(true); code?.focus(); return; }
+    setFactorProblem(false);
     event.currentTarget.reset();
-    void update(() => window.studio.changePersonalPassword({ accountId, currentPassword, newPassword }), 'personalChanged');
+    void update(() => window.studio.changePersonalPassword({
+      accountId, currentPassword, newPassword, ...(totp ? { totp } : {}),
+    }), 'personalChanged');
   }
 
   function revoke(sessionId: string) {
@@ -140,6 +155,8 @@ function SecurityPanel({ accountId, busy }: Props) {
         <small id="personal-password-length">{t.passwordLength}</small></label>
       <label>{t.repeatNew}<input name="repeatPassword" ref={repeat} type="password" autoComplete="new-password"
         required disabled={pending} maxLength={256} /></label>
+      {protectedLogin && <FactorField disabled={pending} />}
+      {factorProblem && <p role="alert">{factorText(language)('fresh')}</p>}
       <p id="personal-password-warning">{t.personalWarning}</p>
       <div className="account-actions">
         <button type="submit" className="primary-button" disabled={pending} aria-describedby="personal-password-warning">
@@ -149,8 +166,10 @@ function SecurityPanel({ accountId, busy }: Props) {
         }}>{t.cancel}</button>
       </div>
     </form> : <>
+      <AccountMfa accountId={accountId} disabled={reading || writing || !sessions.length} busy={busy}
+        onExpanded={setFactorOpen} onEnabled={setProtectedLogin} onChange={() => { setNotice(undefined); void load(); }} />
       {sessions.length > 0 && <button className="account-project" type="button" ref={change} disabled={pending}
-        onClick={() => { setError(undefined); setNotice(undefined); setConfirm(''); setPassword(true); }}>
+        onClick={() => { setError(undefined); setNotice(undefined); setConfirm(''); setFactorProblem(false); setPassword(true); }}>
         <KeyRound size={16} aria-hidden />{t.changePassword}<ChevronRight size={16} aria-hidden />
       </button>}
       <div className="account-line">

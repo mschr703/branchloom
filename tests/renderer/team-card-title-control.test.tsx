@@ -62,7 +62,7 @@ it('locks an uncertain title offline and retries with the original mutation ID a
   Object.defineProperty(window, 'studio', { configurable: true, value: { setTeamCardTitle: update } });
   const onEditing = vi.fn();
   const render = (offline: boolean) => act(async () => {
-    root.render(<TeamCardTitleControl workspaceId="workspace" projectId="project" offline={offline} onEditing={onEditing}
+    root.render(<TeamCardTitleControl workspaceId="workspace" projectId="project" expectedMemberId="owner" offline={offline} onEditing={onEditing}
       card={{ id: 'card', title: 'Initial title', revision: 2 }} onReload={reload} />);
   });
   try {
@@ -98,7 +98,7 @@ it('locks an uncertain title offline and retries with the original mutation ID a
     expect(onEditing).toHaveBeenLastCalledWith(false);
     expect(update).toHaveBeenCalledTimes(2);
     expect(update.mock.calls[0]?.[0]).toEqual(update.mock.calls[1]?.[0]);
-    expect(update.mock.calls[0]?.[0]).toMatchObject({ title: 'My title', expectedRevision: 2 });
+    expect(update.mock.calls[0]?.[0]).toMatchObject({ expectedMemberId: 'owner', title: 'My title', expectedRevision: 2 });
     expect(reload).toHaveBeenCalledTimes(2);
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Unfinished title');

@@ -3,10 +3,15 @@ import { projectChatText } from './project-chat-language';
 import { requireProjectMember } from '../project-member';
 import { useLayoutEffect, useState } from 'react';
 import { TeamChatChannel } from './TeamChatChannel';
+import type { ManagerNavigate } from './ManagerNavigation';
+import { useTeamManagerDeputy } from './TeamManagerDeputy';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-type Access = { workspaceId: string; memberId: string; canPost: boolean; canPropose: boolean; canAskManager: boolean;
-  topicCards: Array<{ id: string; title: string }> };
+type Access = { workspaceId: string; projectId: string; memberId: string; deputyEligible: boolean; canPost: boolean; canPropose: boolean; canAskManager: boolean;
+  deviceEligible: boolean; canDecide: boolean; archived: boolean; handoffs: boolean; topicCards: Array<{ id: string; title: string }> };
+function deviceEligible(project: { archived?: boolean; canAcceptPlan: boolean; canManageTask: boolean; canStartAgent: boolean }) {
+  return !project.archived && project.canAcceptPlan && project.canManageTask && project.canStartAgent;
+}
 interface Props {
   projectId: string;
   remoteWorkspaceId?: string;
@@ -15,11 +20,14 @@ interface Props {
   focusTopic?: { cardId: string; token: number } | null;
   onDeviceManager?: () => void;
   onPrivateChange?: (active: boolean) => void;
+  onPrivateWork?: (held: boolean) => void;
+  onQuestionWork?: (held: boolean) => void;
+  onManagerNavigate?: ManagerNavigate;
   onOpenCard?: (id: string) => void;
 }
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
-export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard }: Props) {
+export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onQuestionWork }: Props) {
   const t = projectChatText[useUiLanguage()];
   const [access, setAccess] = useState<Access | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,7 +53,10 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
           ...(focusTopic ? { focusCardId: focusTopic.cardId } : {}) });
         if (!current) return;
         const owner = workspace.member.role === 'owner' && !project.archived;
-        setAccess({ workspaceId, memberId, canPost: project.canEditDraft, canPropose: project.canProposePlan,
+        setAccess({ workspaceId, projectId, memberId, canPost: project.canEditDraft, canPropose: project.canProposePlan,
+          archived: !!project.archived, canDecide: (owner || workspace.member.role === 'admin') && project.canAcceptPlan,
+          handoffs: board.projectPauseState === 'active' && !!board.cards.length && board.queueState !== 'running',
+          deputyEligible: workspace.member.role === 'admin' && deviceEligible(project), deviceEligible: deviceEligible(project),
           canAskManager: owner, topicCards: board.cards.map(({ id, title }) => ({ id, title })) });
         setLoading(false);
       } catch (reason) { if (current) { setAccess(null); setError(messageOf(reason)); setLoading(false); } }
@@ -68,15 +79,22 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
         const workspace = await window.studio.teamWorkspace(workspaceId);
         if (!current) return;
         const project = workspace.projects.find(item => item.id === projectId);
-        if (!project || workspace.member.revokedAt || workspace.member.id !== memberId) {
+        if (!project || workspace.member.revokedAt || workspace.member.id !== memberId ||
+          (workspace.member.workspaceId && workspace.member.workspaceId !== workspaceId)) {
           setAccess(null);
           setError(t.accessChanged);
           return;
         }
         const owner = workspace.member.role === 'owner' && !project.archived;
+        const eligible = deviceEligible(project);
+        const deputyEligible = workspace.member.role === 'admin' && eligible;
+        const canDecide = (owner || workspace.member.role === 'admin') && project.canAcceptPlan;
         setAccess(previous => previous?.workspaceId === workspaceId && previous.memberId === memberId &&
-          (previous.canPost !== project.canEditDraft || previous.canPropose !== project.canProposePlan || previous.canAskManager !== owner)
-          ? { ...previous, canPost: project.canEditDraft, canPropose: project.canProposePlan, canAskManager: owner } : previous);
+          (previous.canPost !== project.canEditDraft || previous.canPropose !== project.canProposePlan ||
+            previous.archived !== !!project.archived || previous.canDecide !== canDecide ||
+            previous.canAskManager !== owner || previous.deputyEligible !== deputyEligible || previous.deviceEligible !== eligible)
+          ? { ...previous, canPost: project.canEditDraft, canPropose: project.canProposePlan, canAskManager: owner,
+            deputyEligible, deviceEligible: eligible, canDecide, archived: !!project.archived } : previous);
       } catch {
         // The conversation independently blocks all actions after a failed authenticated read.
       } finally { pending = false; }
@@ -86,6 +104,9 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
     return () => { current = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [active, loading, workspaceId, projectId, memberId]);
 
+  const deputy = useTeamManagerDeputy({ workspaceId: workspaceId ?? '', projectId, memberId: memberId ?? '' },
+    Boolean(remoteWorkspaceId && remoteWorkspaceId === workspaceId && projectId === access?.projectId &&
+      (!expectedMemberId || expectedMemberId === memberId) && active && !error && access.deputyEligible && window.studio.supportsDeviceManager?.()));
   return <section className="project-chat-team-pane" aria-label={t.teamProjectChat}>
     {loading && active ? <p role="status">{t.checkAccess}</p> : null}
     {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button"
@@ -93,9 +114,12 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
     {!loading && !error && !access ? <p>{t.localHint}</p> : null}
     {access && <div hidden={!active || loading} className="project-chat-authorized">
       <TeamChatChannel workspaceId={access.workspaceId} projectId={projectId} memberId={access.memberId}
-        canPost={access.canPost} canPropose={access.canPropose} canAskManager={access.canAskManager}
+        canPost={!access.archived && access.canPost} canPropose={!access.archived && access.canPropose} canAskManager={access.canAskManager}
+        onPrivateWork={onPrivateWork} onQuestionWork={onQuestionWork} canDecide={access.canDecide} handoffs={access.handoffs}
+        onManagerNavigate={remoteWorkspaceId && !access.archived ? onManagerNavigate : undefined}
         localOwner={!remoteWorkspaceId && access.canAskManager} focusTopic={focusTopic}
-        deviceMode={remoteWorkspaceId ? (onPrivateChange ? 'inline' : 'manage') : undefined}
+        deviceDeputy={deputy.acting} deviceMode={remoteWorkspaceId && access.deviceEligible ? (onPrivateChange ? 'inline' : 'manage') : undefined}
+        deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
         onDeviceManager={onDeviceManager} onPrivateChange={onPrivateChange}
         onRecheck={() => setRetry(value => value + 1)} onOpenCard={onOpenCard}
         topicCards={access.topicCards} active={active && !loading} />

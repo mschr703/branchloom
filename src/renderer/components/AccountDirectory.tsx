@@ -2,12 +2,14 @@ import { ArrowUpRight, ChevronRight, Cloud, Folder, KeyRound, Laptop, LogOut, Pe
 import type { SavedTeamConnection } from '../../main/team-connection-store';
 import type { Membership, PersonalAccount } from '../../shared/personal-account';
 import type { StudioAPI } from '../../shared/types';
-import type { SharedProjectTarget } from '../use-team-projects';
+import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
+import { choiceLabels } from '../project-choice';
 import { useUiLanguage } from '../ui-language';
 import { teamAccessText } from './team-access-language';
 import { teamAccountText } from './team-account-language';
 import { accountText } from './account-language';
 import { LocalPlanBackups } from './LocalPlanBackups';
+import { OpenPlanCopy } from './TeamPlanFile';
 import { ProfileFace } from './AccountProfile';
 import { ProfileButton } from './TeamProfile';
 import { TeamAccountButton } from './TeamAccountDialog';
@@ -16,10 +18,18 @@ export type AccountTeam = Membership & { source: 'local' | 'personal' | 'cloud' 
 
 export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirectory']>>,
   personal: PersonalAccount | null, connections: SavedTeamConnection[], shared: SharedProjectTarget[],
-  origin: string | null | undefined): AccountTeam[] {
+  origin: string | null | undefined, checked?: TeamProjects['checked']): AccountTeam[] {
   const owned = local.map((team): AccountTeam => ({ source: 'local', workspaceId: team.workspaceId, workspaceName: team.name,
-    memberId: '', displayName: '', role: 'owner', projects: team.projects }));
-  const linked = (personal?.teams ?? []).map((team): AccountTeam => ({ ...team, source: 'personal' }));
+    memberId: connections.find(row => row.workspaceId === team.workspaceId && row.role === 'owner' && !row.personal)?.memberId ?? '',
+    displayName: '', role: 'owner', projects: team.projects }));
+  const linked = (personal?.teams ?? []).map((team): AccountTeam => {
+    const confirmed = checked?.get(team.workspaceId);
+    if (confirmed?.memberId !== team.memberId || !connections.some(row => row.personal &&
+      row.workspaceId === team.workspaceId && row.memberId === team.memberId)) return { ...team, source: 'personal' };
+    const projects = shared.filter(p => p.workspaceId === team.workspaceId && p.expectedMemberId === team.memberId && !p.archived)
+      .map(p => ({ id: p.projectId, name: p.projectName }));
+    return { ...team, source: 'personal', projects, role: confirmed.role ?? team.role };
+  });
   const ids = new Set(owned.map(team => team.workspaceId));
   const other = connections.flatMap((c): AccountTeam[] => {
     if (ids.has(c.workspaceId) || c.personal) return [];
@@ -77,6 +87,7 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
           const local = team.source === 'local';
           const Icon = local ? Laptop : team.source === 'remote' ? UsersRound : Cloud;
           const first = projects[0];
+          const names = choiceLabels(projects);
           return <div key={team.source + workspaceId} className="account-team">
             <div className="account-line">
               <Icon size={20} aria-hidden="true" />
@@ -88,7 +99,7 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
                 <Settings2 size={15} />{t('manage')}</button>}
             </div>
             {projects.map(p => <button key={p.id} type="button" className="account-project" onClick={() => open(team, p.id)}>
-              <Folder size={16} aria-hidden="true" /><bdi>{p.name}</bdi><ChevronRight size={16} aria-hidden="true" />
+              <Folder size={16} aria-hidden="true" /><bdi>{names.get(p.id)}</bdi><ChevronRight size={16} aria-hidden="true" />
             </button>)}
             {!first && <p>{t('noAccess')}</p>}
             <div className="account-line account-team-tools">
@@ -106,6 +117,7 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
       </section>;
     })}
     <LocalPlanBackups />
+    <OpenPlanCopy />
     {person && <div className="account-line">
       <button type="button" className="text-button" onClick={() => go('logout')}><LogOut size={15} />{t('logout')}</button>
     </div>}

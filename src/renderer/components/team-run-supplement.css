@@ -1,0 +1,37 @@
+.team-run-write {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  justify-self: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.team-run-supplement {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  margin-block: 12px;
+  padding-block: 10px;
+  border-block: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.team-run-supplement header, .team-run-supplement > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.team-run-supplement header { justify-content: space-between; }
+.team-run-supplement p { margin: 0; line-height: 1.45; }
+.team-run-supplement small { color: var(--muted); line-height: 1.4; }
+.team-run-supplement label { display: grid; min-width: 0; gap: 6px; }
+.team-run-supplement label input { min-width: 0; }
+.manager-plan-action label.run-supplement-choice, .remote-member-worker label.run-supplement-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+label.run-supplement-choice input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0; flex: none; }

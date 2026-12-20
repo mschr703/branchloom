@@ -212,7 +212,7 @@ it('blocks sensitive or control-bearing full sources even when the offending tex
   expect(find('', 'private')).toEqual({ items: [], limited: false, blocked: 6 });
 });
 
-it('clips around search hits, binds the entire saved note and warns about historical Git citations without reading Git', () => {
+it('clips around search hits, binds the entire saved note and identifies Git citations without reading Git', () => {
   const { note, find, projectId } = fixture();
   const source = note('A'.repeat(140), 'before '.repeat(140) + 'Needle ' + 'after '.repeat(200));
   const lookup = () => find('', 'needle').items[0]!;
@@ -229,7 +229,7 @@ it('clips around search hits, binds the entire saved note and warns about histor
     .run(source.id, projectId, 'synthetic-repository', 'a'.repeat(40), 'Synthetic subject', stamp, stamp);
   const linked = lookup();
   expect(linked.revision).not.toBe(edited.revision);
-  expect(linked.warning).toContain('Historischer Git-Stand aaaaaaaaaa');
+  expect(linked.gitCommit).toBe('a'.repeat(40));
   expect(JSON.stringify(linked)).not.toContain('synthetic-repository');
   store.db.prepare('UPDATE memory_git_sources SET subject = ? WHERE note_id = ?').run('password=example', source.id);
   expect(find('', 'needle')).toEqual({ items: [], limited: false, blocked: 1 });

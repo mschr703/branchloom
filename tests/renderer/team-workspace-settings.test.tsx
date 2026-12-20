@@ -181,7 +181,7 @@ it('shows a local invite code once, copies it and requires confirmation before w
   await click('Code zurückziehen');
   expect(revokeTeamInvitation).not.toHaveBeenCalled();
   await click('Zurückziehen bestätigen');
-  expect(revokeTeamInvitation).toHaveBeenCalledWith({ workspaceId: workspace.workspaceId, inviteId: id });
+  expect(revokeTeamInvitation).toHaveBeenCalledWith({ workspaceId: workspace.workspaceId, inviteId: id, expectedMemberId: owner.id });
   expect(host.querySelector('.team-workspace-active-invites')).toBeNull();
 });
 
@@ -361,7 +361,7 @@ it('shows actual seats for cloud invitations, disables a full project and refres
   const endsAt = new Date(Date.now() + 20 * 60 * 1000).toISOString();
   const capacity = vi.fn().mockResolvedValueOnce({ used: 2, seats: 2, endsAt })
     .mockResolvedValue({ used: 1, seats: 2, endsAt });
-  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: { ...owner, workspaceId: 'remote' }, projects: [remoteProject] }),
     inviteHostedMember: invite, teamInvitations, cloudTeamCapacity: capacity });
   await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
   expect(host.textContent).toContain('2 von 2 Plätzen');
@@ -416,15 +416,16 @@ it('hands a connected owner to the parent, then manages remote invitations and r
   expect(host.querySelectorAll('select')).toHaveLength(1);
   expect(host.querySelector('.team-invite-network, .team-workspace-owner-connect')).toBeNull();
   await click('Einladung erstellen');
-  expect(invite).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, projectId: remoteProject.id, role: 'editor' });
+  expect(invite).toHaveBeenCalledWith({ ...scope, expectedMemberId: connection.memberId, role: 'editor' });
+  expect(teamInvitations).toHaveBeenLastCalledWith({ workspaceId: connection.workspaceId, expectedMemberId: connection.memberId });
   expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toBe(code);
   await click('Code zurückziehen');
   expect(revokeTeamInvitation).not.toHaveBeenCalled();
   await click('Zurückziehen bestätigen');
-  expect(revokeTeamInvitation).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, inviteId: id });
+  expect(revokeTeamInvitation).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, expectedMemberId: connection.memberId, inviteId: id });
   expect(host.querySelector('.team-workspace-invitation')).toBeNull();
   await render({ mode: 'rights', ...scope });
-  expect(members).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(members).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: connection.memberId });
   const panel = host.querySelector<HTMLElement>('.team-workspace-remote-owner')!;
   expect(panel.querySelector('select')).toBeNull();
   expect(panel.textContent).toContain('Bea');
@@ -432,9 +433,76 @@ it('hands a connected owner to the parent, then manages remote invitations and r
   await click('Aus Team entfernen');
   expect(revoke).not.toHaveBeenCalled();
   await click('Entfernen aus dem ganzen Team bestätigen');
-  expect(revoke).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, memberId: 'editor' });
+  expect(revoke).toHaveBeenCalledWith({ workspaceId: connection.workspaceId, memberId: 'editor', expectedMemberId: connection.memberId });
   expect(members).toHaveBeenCalledTimes(2);
+  expect(members).toHaveBeenLastCalledWith({ ...scope, expectedMemberId: connection.memberId });
   expect(panel.textContent).not.toContain('Bea');
+});
+
+it.each(['issue', 'refresh', 'revoke', 'reopen'] as const)(
+  'hides stale codes, invite rows and confirmations when the saved owner changes during %s', async step => {
+    const { invite, teamInvitations, id, code } = invitations('https://team.example.org/cloud');
+    const scope = { workspaceId: owner.workspaceId, expectedMemberId: owner.id };
+    const changed = new Error('Team action is not permitted for this project.');
+    const revokeTeamInvitation = vi.fn().mockRejectedValue(changed);
+    studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+      inviteHostedMember: invite, teamInvitations, revokeTeamInvitation });
+    const props = { ...scope, projectId: remoteProject.id, mode: 'invite' as const };
+    await render(props);
+    expect(teamInvitations).toHaveBeenCalledExactlyOnceWith(scope);
+    if (step === 'issue') teamInvitations.mockRejectedValueOnce(changed);
+    await click('Einladung erstellen');
+    if (step !== 'issue') {
+      expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toBe(code);
+      await click('Code zurückziehen');
+      if (step === 'revoke') {
+        await click('Zurückziehen bestätigen');
+        expect(revokeTeamInvitation).toHaveBeenCalledExactlyOnceWith({ ...scope, inviteId: id });
+      } else if (step === 'reopen') {
+        await render({ ...props, expectedMemberId: 'other-owner' });
+      } else {
+        teamInvitations.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+        await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+        expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toBe(code);
+        teamInvitations.mockRejectedValueOnce(changed);
+        await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      }
+    }
+    expect(teamInvitations).toHaveBeenLastCalledWith(scope);
+    expect(host.querySelector('.team-workspace-invitation, .team-workspace-active-invites, .team-workspace-invite')).toBeNull();
+    expect(host.innerHTML).not.toContain(code);
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('Zugriff oder Profil hat sich geändert');
+    expect(invite).toHaveBeenCalledOnce();
+    if (step !== 'revoke') expect(revokeTeamInvitation).not.toHaveBeenCalled();
+  });
+
+it('rechecks outstanding invitation metadata when returning to the dialog without a fresh code', async () => {
+  const scope = { workspaceId: owner.workspaceId, expectedMemberId: owner.id };
+  const teamInvitations = vi.fn().mockResolvedValueOnce([{ id: 'existing', role: 'editor', projectId: remoteProject.id,
+    expiresAt: new Date(Date.now() + 60_000).toISOString() }]).mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }), teamInvitations });
+  await render({ ...scope, projectId: remoteProject.id, mode: 'invite' });
+  expect(host.querySelector('.team-workspace-active-invites')).not.toBeNull();
+  await click('Code zurückziehen');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(teamInvitations.mock.calls).toEqual([[scope], [scope]]);
+  expect(host.querySelector('.team-workspace-active-invites')).toBeNull();
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Zugriff oder Profil hat sich geändert');
+});
+
+it('clears the old roster when the saved account changes before removing a member', async () => {
+  const scope = { workspaceId: owner.workspaceId, expectedMemberId: owner.id };
+  const teamProjectMembers = vi.fn().mockResolvedValue([owner, colleague]);
+  const revokeHostedMember = vi.fn().mockRejectedValue(new Error('Team account changed before the request was sent.'));
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }), teamProjectMembers, revokeHostedMember });
+  await render({ ...scope, projectId: remoteProject.id, mode: 'rights' });
+  await click('Aus Team entfernen');
+  await click('Entfernen aus dem ganzen Team bestätigen');
+  expect(revokeHostedMember).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: colleague.id });
+  expect(teamProjectMembers).toHaveBeenCalledExactlyOnceWith({ ...scope, projectId: remoteProject.id });
+  expect(host.querySelector('.team-workspace-members')).toBeNull();
+  expect(host.textContent).not.toContain(colleague.displayName);
+  expect(host.querySelector('[role=alert]')).not.toBeNull();
 });
 
 it('adds a second project only after an explicit confirmation and shows its private default in the rights dialog', async () => {
@@ -515,7 +583,7 @@ it('isolates visible codes, pending confirmation and late invitation results acr
   const dismiss = vi.fn();
   studio({
     teamWorkspace: vi.fn(async (workspaceId: string) => ({ member: { ...owner, workspaceId }, projects: [remoteProject] })),
-    teamInvitations: vi.fn(async (workspaceId: string) => workspaceId === 'first' ? [{ id: first.inviteId, role: 'editor',
+    teamInvitations: vi.fn(async ({ workspaceId }: { workspaceId: string }) => workspaceId === 'first' ? [{ id: first.inviteId, role: 'editor',
       createdAt: '2027-01-12T12:00:00.000Z', expiresAt: first.expiresAt }] : []),
     inviteHostedMember: invite,
   });
@@ -531,7 +599,7 @@ it('isolates visible codes, pending confirmation and late invitation results acr
   expect(host.querySelector('header')?.textContent).toContain(`first · ${remoteProject.name}`);
   await select(host.querySelector('select')!, 'viewer');
   await click('Einladung erstellen');
-  expect(invite).toHaveBeenCalledWith({ workspaceId: 'first', projectId: remoteProject.id, role: 'viewer' });
+  expect(invite).toHaveBeenCalledWith({ workspaceId: 'first', projectId: remoteProject.id, role: 'viewer', expectedMemberId: owner.id });
   expect(code()).toBe(makeTeamInviteCode(first.coordinatorUrl, first.inviteSecret));
   await click('Code zurückziehen');
   await open('second');
@@ -549,7 +617,7 @@ it('isolates visible codes, pending confirmation and late invitation results acr
   await open('second');
   expect(closeButton().disabled).toBe(false);
   await click('Einladung erstellen');
-  expect(invite).toHaveBeenLastCalledWith({ workspaceId: 'second', projectId: remoteProject.id, role: 'editor' });
+  expect(invite).toHaveBeenLastCalledWith({ workspaceId: 'second', projectId: remoteProject.id, role: 'editor', expectedMemberId: owner.id });
   await act(async () => { finish(late); });
   expect(code()).toBe(makeTeamInviteCode(second.coordinatorUrl, second.inviteSecret));
   expect(host.innerHTML).not.toContain(late.inviteSecret);
@@ -562,7 +630,7 @@ it('does not re-enable invitations when an update fails after the last seat was 
   const { invite, teamInvitations } = invitations('https://team.example.org/cloud');
   const endsAt = new Date(Date.now() + 1800_000).toISOString();
   const capacity = vi.fn().mockResolvedValueOnce({ used: 2, seats: 2, endsAt }).mockRejectedValue(new Error('Unavailable'));
-  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: { ...owner, workspaceId: 'remote' }, projects: [remoteProject] }),
     inviteHostedMember: invite, teamInvitations, cloudTeamCapacity: capacity });
   await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
@@ -582,7 +650,7 @@ it.each([{}, { shortCode: 'GHJK-MNPQ-RSTV-WXYZ' }])('copies a verified destinati
   const teamInvitations = vi.fn().mockResolvedValue([]);
   const capacity = vi.fn().mockResolvedValue({ used: 1, seats: 2, joinUrl: url + '/join',
     endsAt: new Date(Date.now() + 100_000).toISOString() });
-  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: { ...owner, workspaceId: 'remote' }, projects: [remoteProject] }),
     inviteHostedMember: invite, teamInvitations, cloudTeamCapacity: capacity });
   await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
   await click('Einladung erstellen');
@@ -599,7 +667,7 @@ it.each([{}, { shortCode: 'GHJK-MNPQ-RSTV-WXYZ' }])('copies a verified destinati
 it.each(['', null, 'ghjk-mnpq-rstv-wxyz', 'GHJKMNPQRSTVWXYZ', 'BLC1.' + freshSecret(), 'GHJK-MNPQ-RSTV-WXYU'])(
   'never falls back to a long code when the server returns a malformed short code (%#)', async shortCode => {
     const created = { ...freshInvite('https://team.example.org/cloud'), shortCode };
-    studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: { ...owner, workspaceId: 'remote' }, projects: [remoteProject] }),
       inviteHostedMember: vi.fn().mockResolvedValue(created) });
     await render({ mode: 'invite', workspaceId: 'remote', projectId: remoteProject.id });
     await click('Einladung erstellen');

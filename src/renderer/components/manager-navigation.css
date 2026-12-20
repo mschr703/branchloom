@@ -1,0 +1,25 @@
+.manager-navigation,
+.manager-marked-questions {
+  width: auto;
+  max-width: min(100%, 24ch);
+  min-height: 34px;
+  min-width: 0;
+  padding: 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--surface);
+  text-overflow: ellipsis;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.manager-marked-questions { max-width: min(100%, 38ch); }
+:is(.manager-navigation, .manager-marked-questions):hover { border-color: var(--border); }
+:is(.manager-navigation, .manager-marked-questions):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .manager-navigation, .manager-marked-questions { min-height: 44px; }
+}

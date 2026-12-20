@@ -1,6 +1,6 @@
 # Eingebetteter Browser
 
-Die Navigation nennt diesen vom Nutzer bedienten Bereich jetzt **Webvorschau**. Die getrennte, ausdrücklich freizugebende [lesende Agentenprüfung lokaler Dev-Seiten](AGENT_BROWSER.md) hat keinen Zugriff auf dessen Tabs oder Profil.
+Die Navigation nennt diesen vom Nutzer bedienten Bereich jetzt **Webvorschau**. Die getrennte, ausdrücklich freizugebende [Agentenprüfung lokaler Dev-Seiten mit optionaler Offline-Kopie](AGENT_BROWSER.md) hat keinen Zugriff auf dessen Tabs oder Profil.
 
 Der Bereich **Webvorschau** öffnet HTTP- und HTTPS-Seiten direkt im Studio-Fenster. Die Adressleiste akzeptiert vollständige URLs oder ergänzt bei einem Hostnamen automatisch `https://`. Über **Neuer Tab** lassen sich weitere Seiten öffnen; ein Klick wechselt den Tab, **×** schließt ihn. Ein Rechtsklick auf einen Weblink in der aktuellen Seite zeigt **Link in neuem Tab öffnen**. Der Link wird erst nach Auswahl dieses Menüpunktes geladen. Jeder Tab hat eine eigene Seitenansicht und einen unabhängigen Zurück-/Vorwärts-Verlauf. Der Browser ist auch ohne angelegtes Projekt erreichbar.
 

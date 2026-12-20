@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sessionFinalization } from '../../src/main/session-finalization';
 import { SessionRunner } from '../../src/main/cli';
 import { captureRunGit, linkSessionQa, recordSessionLaunch, recordSessionVersion, sessionRunEvidence, unlinkSessionQa } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -43,21 +44,23 @@ function insertQa(store: StudioStore, projectId: string, cardId: string, started
 }
 
 describe('per-session launch and QA evidence', () => {
-  it('keeps only ordered project knowledge metadata across restart even with all six input sources', () => {
+  it('keeps only ordered project knowledge metadata across restart even with every compatible input source', () => {
     const { store, dbPath, project, card, otherCard, agent } = fixture();
     try {
       const note = store.saveNote({ projectId: project.id, title: 'Private title', body: 'Private body', tags: [], links: [] });
       const run = store.createSession({ cardId: card.id, agentId: agent.id });
       const memory = [
         { id: otherCard.id, kind: 'dependency' as const, fingerprint: 'b'.repeat(64), characters: 550 },
-        { id: note.id, kind: 'note' as const, fingerprint: 'a'.repeat(64), characters: 1 },
+        { id: note.id, kind: 'note' as const, fingerprint: 'a'.repeat(64), characters: 1,
+          git: { commit: 'a'.repeat(40), state: 'changed' as const } },
       ];
       const supplied = memory.map((item) => ({ ...item, title: note.title, excerpt: note.body }));
       const launch: Parameters<typeof recordSessionLaunch>[1] = {
         sessionId: run.id, agentName: agent.name, agentKind: agent.kind, mode: 'interactive',
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, promptDelivery: 'pty-delayed',
-        sources: ['card-text', 'saved-card-plan', 'approved-wireframe', 'api-contract', 'component-reference', 'card-memory'],
-        memory: supplied, git: { scope: 'project', head: null, dirty: null, checkedAt: run.startedAt },
+        sources: ['card-text', 'saved-card-plan', 'task-revision', 'approved-wireframe', 'linked-whiteboard',
+          'approved-design', 'api-contract', 'component-reference', 'card-memory', 'team-coordination'],
+        memory: supplied, git: { scope: 'project', head: 'b'.repeat(40), dirty: false, checkedAt: run.startedAt },
       };
       recordSessionLaunch(store, launch);
       expect(JSON.stringify(store.db.prepare('SELECT * FROM session_run_memory').all())).not.toContain('Private');
@@ -73,6 +76,24 @@ describe('per-session launch and QA evidence', () => {
         reopened.db.prepare('DELETE FROM sessions WHERE id = ?').run(run.id);
         expect(reopened.db.prepare('SELECT * FROM session_run_memory').all()).toEqual([]);
       } finally { reopened.close(); }
+    } finally { if (store.db.open) store.close(); }
+  });
+
+  it('upgrades the old memory table without inventing a Git citation for a previous launch', () => {
+    const { store, dbPath, project, card, agent } = fixture();
+    try {
+      const session = store.createSession({ cardId: card.id, agentId: agent.id });
+      recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'interactive',
+        configuredModel: null, configuredEffort: null, profileArgumentCount: 0, promptDelivery: 'argv',
+        sources: ['card-text', 'card-memory'], git: { scope: 'project', head: null, dirty: null, checkedAt: session.startedAt },
+        memory: [{ id: randomUUID(), kind: 'note', fingerprint: 'b'.repeat(64), characters: 24 }] });
+      const input = { projectId: project.id, sessionId: session.id };
+      const before = sessionRunEvidence(store, input);
+      store.db.exec('ALTER TABLE session_run_memory DROP COLUMN git_commit; ALTER TABLE session_run_memory DROP COLUMN git_state');
+      store.close();
+      const reopened = new StudioStore(dbPath);
+      try { expect(sessionRunEvidence(reopened, input)).toEqual(before); }
+      finally { reopened.close(); }
     } finally { if (store.db.open) store.close(); }
   });
 
@@ -93,6 +114,9 @@ describe('per-session launch and QA evidence', () => {
       }
       expect(() => recordSessionLaunch(store, { ...base, sources: ['card-text'], memory: [item] })).toThrow('Ungültiger Laufbeleg');
       expect(() => recordSessionLaunch(store, { ...base, sources: Array(7).fill('card-text') })).toThrow('Ungültiger Laufbeleg');
+      expect(() => recordSessionLaunch(store, { ...base, memory: [item], sources: [...base.sources, 'invented' as never] })).toThrow('Ungültiger Laufbeleg');
+      expect(() => recordSessionLaunch(store, { ...base, memory: [{ ...item, git: { commit: 'HEAD', state: 'changed' } }] })).toThrow('Ungültiger Laufbeleg');
+      expect(() => recordSessionLaunch(store, { ...base, memory: [{ ...item, git: { commit: 'a'.repeat(40), state: 'forged' as never } }] })).toThrow('Ungültiger Laufbeleg');
       const query = { projectId: project.id, sessionId: run.id };
       expect(sessionRunEvidence(store, query).launch).toBeNull();
       store.db.exec('DROP TABLE session_run_memory');
@@ -126,15 +150,14 @@ describe('per-session launch and QA evidence', () => {
       runner.stop(run.id);
       store.saveAgent({ ...agent, model: 'changed-later' });
       expect(sessionRunEvidence(store, { projectId: project.id, sessionId: run.id }).launch?.configuredModel).toBe('configured-fixture');
-      let emptyRun: ReturnType<SessionRunner['start']> | null = null;
-      for (let attempt = 0; attempt < 100 && !emptyRun; attempt += 1) {
-        try { emptyRun = runner.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'interactive' }); }
-        catch (reason) {
-          if (!String(reason).includes('Git-Ergebnisaufnahme')) throw reason;
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-      }
-      if (!emptyRun) throw new Error('Checkout capture did not release a stopped run.');
+      // A stop request reserves the checkout until both ConPTY and the Git capture finish.
+      await vi.waitFor(() => {
+        expect(sessionFinalization(store, run.id)).toMatchObject({
+          processExitedAt: expect.any(String), gitCaptureFinishedAt: expect.any(String),
+        });
+        expect(runner.hasLiveProcess(run.id)).toBe(false);
+      }, { timeout: 5_000, interval: 25 });
+      const emptyRun = runner.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'interactive' });
       expect(sessionRunEvidence(store, { projectId: project.id, sessionId: emptyRun.id }).launch).toMatchObject({ sources: [], promptDelivery: 'none', configuredModel: 'changed-later' });
       runner.stop(emptyRun.id);
       runner.dispose(); store.close();

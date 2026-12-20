@@ -1,5 +1,7 @@
 import type { StudioStore } from './store';
-import type { TeamPlan } from '../shared/team-plan-transfer';
+import type { TeamPlan, TransferChoice, TransferPreview } from '../shared/team-plan-transfer';
+import { checkDependencyGraph, openWorkflowDependencies } from './workflow-plan-dependencies';
+import { chooseTeamPlan, type DraftSelection } from './team-plan-selection';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate } from '../shared/card-schedule';
 import { WHITEBOARD_MAX_POSITION, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT } from '../shared/whiteboard-geometry';
@@ -10,6 +12,8 @@ import { scanModelContext } from './sensitive-content';
 type Part = 'project' | 'column' | 'card' | 'criterion' | 'idea' | 'section' | 'node' | 'edge' | 'line';
 export interface TeamPlanSnapshot {
   plan: TeamPlan;
+  choices?: TransferChoice[];
+  workflow?: TransferPreview['workflow'];
   excluded: { notes: number; attachments: number; images: number; references: number; automation: number };
   blocked: boolean;
   /** One-based in snapshot order. A criterion points to its parent card. Never expose a match. */
@@ -30,9 +34,10 @@ const planState = (state: string) => state === 'accepted' || state === 'draft';
 function hasPendingWork({ db }: StudioStore, projectId: string): boolean {
   return Boolean(db.prepare(`SELECT 1 FROM sessions WHERE project_id = @projectId AND state NOT IN ('exited', 'failed', 'stopped')
     UNION ALL SELECT 1 FROM command_terminals WHERE project_id = @projectId AND state NOT IN ('exited', 'failed', 'stopped')
-    UNION ALL SELECT 1 FROM workflows WHERE project_id = @projectId AND state NOT IN ('done', 'draft')
+    UNION ALL SELECT 1 FROM workflows WHERE project_id = @projectId AND state NOT IN ('done', 'draft', 'cancelled')
+    UNION ALL SELECT 1 FROM workflow_rounds WHERE project_id = @projectId AND ended_at IS NULL
     UNION ALL SELECT 1 FROM workflow_progress p JOIN workflows w ON w.id = p.workflow_id
-      WHERE w.project_id = @projectId AND p.state IN ('running','pending')
+      WHERE w.project_id = @projectId AND w.state <> 'cancelled' AND p.state IN ('running','pending')
     UNION ALL SELECT 1 FROM project_queues WHERE project_id = @projectId
       AND (state NOT IN ('off','paused') OR active_workflow_id IS NOT NULL OR (state = 'paused' AND (auto_resume_idle OR auto_resume_after_restart)))
     UNION ALL SELECT 1 FROM queue_activations WHERE project_id = @projectId AND ended_at IS NULL
@@ -109,16 +114,7 @@ export function suspiciousTeamPlanText(text: string): boolean {
 function checkLinks(plan: TeamPlan, cards: Map<string, TeamPlan['cards'][number]>) {
   const nodes = new Map(plan.nodes.map(node => [node.id, node]));
   const pairs = new Set<string>(), linked = new Set<string>();
-  const prerequisites = new Map<string, Set<string>>(), dependents = new Map<string, string[]>();
-  function dependency({ childCardId: child, prerequisiteCardId: previous }: TeamPlan['dependencies'][number]) {
-    const required = prerequisites.get(child) ?? new Set<string>();
-    valid(cards.has(child) && cards.has(previous) && child !== previous && required.size < 8 && !required.has(previous));
-    prerequisites.set(child, required.add(previous));
-    const next = dependents.get(previous) ?? [];
-    next.push(child);
-    dependents.set(previous, next);
-  }
-  for (const dep of plan.dependencies) dependency(dep);
+  const dependencies = [...plan.dependencies];
   for (const edge of plan.edges) {
     const source = nodes.get(edge.sourceId), target = nodes.get(edge.targetId);
     const pair = edge.sourceId + '/' + edge.targetId;
@@ -134,34 +130,30 @@ function checkLinks(plan: TeamPlan, cards: Map<string, TeamPlan['cards'][number]
       const { childCardId, prerequisiteCardId } = edge.runDependency;
       valid(source.cardId === childCardId && target.cardId === prerequisiteCardId ||
         target.cardId === childCardId && source.cardId === prerequisiteCardId);
-      dependency(edge.runDependency);
+      dependencies.push(edge.runDependency);
     }
   }
-  // Iterative so even a long chain cannot exhaust the stack.
-  const available = [...cards.keys()].filter(id => !prerequisites.has(id));
-  for (const id of available) for (const child of dependents.get(id) ?? []) {
-    const remaining = prerequisites.get(child)!;
-    remaining.delete(id);
-    if (remaining.size === 0) available.push(child);
-  }
-  valid(available.length === cards.size);
+  checkDependencyGraph(cards, dependencies);
 }
 
 type PlanCard = TeamPlan['cards'][number];
 type CardRow = Omit<PlanCard, 'criteria' | 'labels' | 'wireframeRequired'> & { labelsJson: string; wireframeRequired: number };
 type NodeRow = Omit<TeamPlan['nodes'][number], 'contentKind' | 'checklistItems'> & {
-  contentKind: 'plain' | 'checklist' | 'image'; checklistJson: string; referenceKind: string | null;
+  contentKind: 'plain' | 'checklist' | 'image'; checklistJson: string; referenceKind: string | null; attachment: number;
 };
 type EdgeRow = Omit<TeamPlan['edges'][number], 'runDependency'> & {
   childCardId: string | null; prerequisiteCardId: string | null;
 };
 
-function readPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
+function readPlan(store: StudioStore, projectId: string, selection?: DraftSelection): TeamPlanSnapshot {
   const { db } = store;
   valid(typeof projectId === 'string' && uuid.test(projectId));
   if (hasPendingWork(store, projectId)) throw new Error('PLAN_ACTIVE');
   const ids = new Set<string>();
   let blockedAt: TeamPlanSnapshot['blockedAt'];
+  const selected = selection && new Set(selection.includeIds);
+  const unsafe = new Set<string>();
+  const attachments = new Set<string>();
   let readBytes = 0;
   // Bound memory before materializing large tables. The wire size is checked separately after projection.
   function rows<T>(sql: string, limit: number): T[] {
@@ -177,10 +169,15 @@ function readPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
     valid(typeof value === 'string' && uuid.test(value) && !ids.has(value));
     ids.add(value);
   }
-  function text(value: string, max: number, area: Part, index: number, optional = false) {
+  function text(value: string, max: number, area: Part, index: number, optional = false, choiceId?: string) {
     valid(typeof value === 'string' && value.length <= max && (optional || value.trim()) &&
       !/[\0\p{Cs}]/u.test(value));
-    if (!blockedAt && suspiciousTeamPlanText(value)) blockedAt = { area, index: index + 1 };
+    if (!suspiciousTeamPlanText(value)) return;
+    if (choiceId && selected) {
+      unsafe.add(choiceId);
+      if (!selected.has(choiceId)) return;
+    }
+    blockedAt ??= { area, index: index + 1 };
   }
   const name = db.prepare('SELECT name FROM projects WHERE id = ?').pluck().get(projectId) as string;
   text(name, 80, 'project', 0);
@@ -257,27 +254,35 @@ function readPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
   ideas.forEach((idea, index) => {
     id(idea.id);
     ideaIds.add(idea.id);
-    text(idea.title, 160, 'idea', index);
-    text(idea.body, 8_000, 'idea', index, true);
+    text(idea.title, 160, 'idea', index, false, idea.id);
+    text(idea.body, 8_000, 'idea', index, true, idea.id);
     valid(['idea','backlog','roadmap'].includes(idea.category) && (idea.cardId === null || cardMap.has(idea.cardId)));
   });
 
   const sections = rows<TeamPlan['sections'][number]>(`SELECT id, title, x, y, width, height FROM whiteboard_sections
     WHERE project_id = @projectId ORDER BY created_at, id`, 100);
+  const fixedSections = new Set(rows<{ id: string }>(`SELECT DISTINCT section_id id FROM whiteboard_nodes
+    WHERE project_id = @projectId AND plan_state='accepted' AND section_id IS NOT NULL`, 100).map(row => row.id));
   const sectionIds = new Set<string>();
   sections.forEach((section, index) => {
     id(section.id);
     sectionIds.add(section.id);
-    text(section.title, 120, 'section', index);
+    text(section.title, 120, 'section', index, false, fixedSections.has(section.id) ? undefined : section.id);
     valid(coordinate(section.x) && coordinate(section.y) && integer(section.width, 260, 1400) && integer(section.height, 180, 1800));
   });
   const placed = new Set<string>();
-  const nodes = rows<NodeRow>(`SELECT id, CASE WHEN content_kind = 'image' THEN '[Image stored locally]' ELSE title END AS title,
-    CASE WHEN content_kind = 'image' THEN '' ELSE description END AS description, x, y, width, height,
+  // A local URL may have supplied the title and a filename may appear in its caption.
+  // Never read that text, the original address or the bitmap when projecting local attachments.
+  const local = "(content_kind = 'image' OR reference_kind IN ('file','folder') OR material_url IS NOT NULL)";
+  const nodes = rows<NodeRow>(`SELECT id, CASE WHEN ${local} THEN 1 ELSE 0 END AS attachment,
+    CASE WHEN ${local} THEN '[Local attachment]' ELSE title END AS title,
+    CASE WHEN ${local} THEN '' ELSE description END AS description, x, y, width, height,
     COALESCE(visual_kind, shape) AS shape, content_kind AS contentKind, checklist_json AS checklistJson, plan_state AS planState,
     reference_kind AS referenceKind, section_id AS sectionId, card_id AS cardId, idea_id AS ideaId
     FROM whiteboard_nodes WHERE project_id = @projectId ORDER BY created_at, id`, 500)
-    .map(({ contentKind, checklistJson, referenceKind, ...node }, index): TeamPlan['nodes'][number] => {
+    .map(({ contentKind, checklistJson, referenceKind, attachment, ...node }, index): TeamPlan['nodes'][number] => {
+      if (attachment) attachments.add(node.id);
+      const choiceId = node.planState === 'draft' ? node.id : undefined;
       id(node.id);
       valid(planState(node.planState) && coordinate(node.x) && coordinate(node.y) &&
         (node.width === null || integer(node.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH)) &&
@@ -295,8 +300,8 @@ function readPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
         valid((referenceKind === 'idea' || referenceKind === 'card') && ideaIds.has(node.ideaId) && !placed.has(node.ideaId));
         placed.add(node.ideaId);
       } else valid(referenceKind !== 'idea');
-      text(node.title, node.cardId ? 200 : 120, 'node', index);
-      text(node.description, 2_000, 'node', index, true);
+      text(node.title, node.cardId ? 200 : 120, 'node', index, false, choiceId);
+      text(node.description, 2_000, 'node', index, true, choiceId);
       valid(['checklist','plain','image'].includes(contentKind) && typeof checklistJson === 'string');
       const items: unknown = JSON.parse(checklistJson);
       valid(Array.isArray(items) && items.length <= 50);
@@ -306,17 +311,20 @@ function readPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
         valid(item && typeof item.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(item.id) && !itemIds.has(item.id)
           && typeof item.done === 'boolean');
         itemIds.add(item.id);
-        text(item.id, 64, 'node', index);
-        text(item.text, 160, 'node', index);
+        if (!attachment || !selection) {
+          text(item.id, 64, 'node', index, false, choiceId);
+          text(item.text, 160, 'node', index, false, choiceId);
+        }
         return { id: item.id, text: item.text, done: item.done };
       });
+      if (attachment && selection) return { ...node, contentKind: 'plain', checklistItems: [] };
       return { ...node, contentKind: contentKind === 'image' ? 'plain' : contentKind, checklistItems };
     });
 
-  function stroke(row: Pick<EdgeRow, 'id' | 'lineStyle' | 'endMarker' | 'label'>, area: 'edge' | 'line', index: number) {
+  function stroke(row: Pick<EdgeRow, 'id' | 'lineStyle' | 'endMarker' | 'label'>, area: 'edge' | 'line', index: number, optional: boolean) {
     id(row.id);
     valid(['solid','dashed'].includes(row.lineStyle) && ['none','arrow'].includes(row.endMarker));
-    text(row.label, 120, area, index, true);
+    text(row.label, 120, area, index, true, optional ? row.id : undefined);
   }
   const edges = rows<EdgeRow>(`SELECT e.id, e.source_id AS sourceId, e.target_id AS targetId, e.label, e.line_style AS lineStyle,
     e.end_marker AS endMarker, e.plan_state AS planState, link.card_id AS cardId,
@@ -325,23 +333,44 @@ function readPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
     LEFT JOIN whiteboard_edge_dependencies dep ON dep.edge_id = e.id
     WHERE e.project_id = @projectId ORDER BY e.created_at, e.id`, 1_000)
     .map(({ childCardId, prerequisiteCardId, ...edge }, index) => {
-      stroke(edge, 'edge', index);
+      stroke(edge, 'edge', index, edge.planState === 'draft');
       valid((childCardId === null) === (prerequisiteCardId === null));
       return { ...edge, runDependency: childCardId === null ? null : { childCardId, prerequisiteCardId: prerequisiteCardId! } };
     });
   const lines = rows<TeamPlan['lines'][number]>(`SELECT id, x1, y1, x2, y2, line_style AS lineStyle, end_marker AS endMarker, label
     FROM whiteboard_free_lines WHERE project_id = @projectId ORDER BY created_at, id`, 500);
   lines.forEach((line, index) => {
-    stroke(line, 'line', index);
+    stroke(line, 'line', index, true);
     const length = Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
     valid([line.x1, line.y1, line.x2, line.y2].every(coordinate) && length >= 8 && length <= MAX_WHITEBOARD_FREE_LINE_LENGTH);
   });
 
-  const plan: TeamPlan = { version: 1, name, columns, cards, dependencies, ideas, sections, nodes, edges, lines };
-  checkLinks(plan, cardMap);
+  // Include open workflow prerequisites without replacing an existing QA, split or board condition.
+  // Stable order also keeps the original v1 digest byte-identical if no new pair was introduced.
+  const order = openWorkflowDependencies(db, projectId, cardMap);
+  if (order.length) {
+    const key = (item: TeamPlan['dependencies'][number]) => item.childCardId + '/' + item.prerequisiteCardId;
+    const existing = new Set(dependencies.map(key));
+    for (const edge of edges) if (edge.runDependency) existing.add(key(edge.runDependency));
+    for (const pair of order) if (!existing.has(key(pair))) dependencies.push(pair);
+    dependencies.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+  }
+  const full: TeamPlan = { version: 1, name, columns, cards, dependencies, ideas, sections, nodes, edges, lines };
+  checkLinks(full, cardMap);
+  const { plan, choices } = selection ? chooseTeamPlan(full, selection, unsafe, attachments, fixedSections)
+    : { plan: full, choices: undefined };
+  if (selection) checkLinks(plan, cardMap);
   valid(Buffer.byteLength(JSON.stringify(plan)) + envelopeBytes <= maxBytes);
   const excluded = countExcluded(store, projectId);
-  if (!blockedAt) return { plan, excluded, blocked: false };
+  if (!blockedAt) {
+    // Only the local preview gets these labels. A template's name or instructions can be private.
+    const templates = db.prepare('SELECT count(*) FROM workflow_plans WHERE project_id=?').pluck().get(projectId) as number;
+    const label = (id: string) => cardMap.get(id)!.title + ' · #' + id.slice(0, 6);
+    const workflow = templates || order.length ? { templates, order: order.map(edge => ({
+      first: label(edge.prerequisiteCardId), next: label(edge.childCardId),
+    })) } : undefined;
+    return { plan, excluded, blocked: false, ...(choices ? { choices } : {}), ...(workflow && { workflow }) };
+  }
 
   // A blocked preview supports counting only. Discard all free text, including secondary matches.
   plan.name = '';
@@ -354,18 +383,20 @@ function readPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
   }
   for (const idea of ideas) idea.title = idea.body = '';
   for (const section of sections) section.title = '';
-  for (const node of nodes) {
+  for (const node of plan.nodes) {
     node.title = node.description = '';
     node.checklistItems = [];
   }
   for (const item of [...edges, ...lines]) item.label = '';
-  return { plan, excluded, blocked: true, blockedAt };
+  return { plan, excluded, blocked: true, blockedAt, ...(choices ? {
+    choices: choices.map(({ id, kind, selected, withheld, requires }) => ({ id, kind, selected, withheld, requires, title: '' })),
+  } : {}) };
 }
 
 /** One read transaction pins both the activity check and every projected relation to the same revision. */
-export function snapshotTeamPlan(store: StudioStore, projectId: string): TeamPlanSnapshot {
+export function snapshotTeamPlan(store: StudioStore, projectId: string, selection?: DraftSelection): TeamPlanSnapshot {
   try {
-    return store.db.transaction(() => readPlan(store, projectId)).deferred();
+    return store.db.transaction(() => readPlan(store, projectId, selection)).deferred();
   } catch (reason) {
     // Parsing and storage errors can quote local data. Only stable, public error codes cross this boundary.
     throw new Error(reason instanceof Error && reason.message === 'PLAN_ACTIVE' ? 'PLAN_ACTIVE' : 'PLAN_INVALID');

@@ -20,7 +20,9 @@ describe('workflow planner', () => {
       snapshot: { ...snapshot, queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } },
       mutate: async <T,>(action: () => Promise<T>) => action(),
     }));
-    expect(html).toContain('Ein Workflow ist die Route einer Karte');
+    expect(html).toContain('Verbinde Karten oder plane die Schritte für jede Aufgabe.');
+    expect(html).toContain('Vorhandene Karten verbinden');
+    expect(html).toContain('Spaltenfolge anlegen');
     expect(html).toContain('Neuer Workflow');
     expect(html).toContain('Route mit einem Agenten entwerfen');
     expect(html).toContain('Automatische Warteschlange');

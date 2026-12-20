@@ -1,0 +1,15 @@
+.wf-round-results {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.wf-round-results > button { justify-self: start; }
+.wf-plan-view .wf-round-results label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.wf-round-results input[type="checkbox"] { width: 16px; height: 16px; min-height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
+.wf-round-results ol { margin: 0; padding: 0; max-height: 45vh; overflow-y: auto; }
+.wf-round-results li { list-style: none; padding: 10px 4px; display: grid; gap: 4px; border-top: 1px solid var(--border); }
+.wf-round-results li strong { color: var(--text); }
+.wf-round-results .text-button { white-space: normal; text-align: start; }

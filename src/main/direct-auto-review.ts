@@ -1,3 +1,4 @@
+import { basisSessionBlocker } from './worktree-basis-receipts';
 import type Database from 'better-sqlite3';
 import type { Card } from '../shared/types';
 import type { DirectAutoReviewOutcome, DirectReviewRoute } from '../shared/direct-auto-review';
@@ -112,6 +113,7 @@ export function settleDirectAutoReview(store: StudioStore, sessionId: string): C
         .get(sessionId) as CandidateRow | undefined;
       if (!row || row.state !== 'pending') return null;
       const session = store.sessionForProject(row.project_id, row.session_id);
+      if (basisSessionBlocker(store, sessionId)) return skip('git');
       const receipt = sessionFinalization(store, sessionId);
       if (session.state !== 'exited' || session.exitCode !== 0 || !receipt?.processExitedAt || receipt.processExitCode !== 0 || receipt.stopRequestedAt)
         return skip('process');

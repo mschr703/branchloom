@@ -5,6 +5,7 @@ import type { Project, ProjectOrganization } from '../../shared/types';
 import { russianCountForm, type LanguagePreference } from '../language';
 import { projectSections } from '../project-organization';
 import type { SharedProjectTarget } from '../use-team-projects';
+import { sharedProjectChoices } from '../project-choice';
 import '../project-switcher.css';
 
 interface Props {
@@ -98,7 +99,7 @@ const switcherCopy = {
 };
 
 function sameProject(a: SharedProjectTarget, b: SharedProjectTarget | null) {
-  return a.workspaceId === b?.workspaceId && a.projectId === b.projectId;
+  return a.workspaceId === b?.workspaceId && a.projectId === b.projectId && a.expectedMemberId === b.expectedMemberId;
 }
 
 export function ProjectSwitcher({ projects, projectId, organization, compact = false, language = 'de',
@@ -117,24 +118,21 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const localId = activeShared ? null : projectId;
-  const selectedName = activeShared?.projectName ?? projects.find((project) => project.id === localId)?.name;
   const total = projects.length + sharedProjects.length;
   const ungrouped = sharedProjects.length && !organization.groups.length && !organizing ? copy.local : copy.ungrouped;
   const sharedRows = useMemo(() => {
-    const labels = new Map<string, number>();
-    const key = (item: SharedProjectTarget) => JSON.stringify([item.projectName, item.workspaceName]);
-    for (const item of sharedProjects) labels.set(key(item), (labels.get(key(item)) ?? 0) + 1);
+    const { teams, names } = sharedProjectChoices(sharedProjects, copy.shared);
     return sharedProjects.map((item) => {
-      const team = item.workspaceName || copy.shared;
-      const label = (labels.get(key(item)) ?? 0) > 1 ? `${team} · ${item.workspaceId.slice(0, 6)}` : team;
-      return { item, label: item.archived ? label + ' · ' + copy.archived : label };
+      const label = teams.get(item.workspaceId)!;
+      return { item, name: names.get(item)!, label: item.archived ? label + ' · ' + copy.archived : label };
     });
   }, [sharedProjects, copy]);
-  const activeTeam = activeShared ? sharedRows.find(({ item }) => sameProject(item, activeShared))?.label
-    ?? activeShared.workspaceName ?? copy.shared : null;
+  const activeRow = activeShared && sharedRows.find(({ item }) => sameProject(item, activeShared));
+  const selectedName = activeRow?.name ?? activeShared?.projectName ?? projects.find((project) => project.id === localId)?.name;
+  const activeTeam = activeShared ? activeRow?.label ?? activeShared.workspaceName ?? copy.shared : null;
   const search = query.trim().toLocaleLowerCase();
-  const visibleShared = open ? sharedRows.filter(({ item, label }) =>
-    `${item.projectName} ${label}`.toLocaleLowerCase().includes(search)) : [];
+  const visibleShared = open ? sharedRows.filter(({ name, label }) =>
+    `${name} ${label}`.toLocaleLowerCase().includes(search)) : [];
   const sections = projectSections(projects, organization, query);
   const visibleSections = organizing && !query.trim()
     ? [...organization.groups.map((group) => sections.find((section) => section.group?.id === group.id) ?? { group, projects: [] }), ...sections.filter((section) => section.group === null)]
@@ -236,16 +234,16 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
         </section>)}
         {visibleShared.length > 0 && <section aria-label={copy.projects}>
           <div className="project-switcher-heading"><span>{copy.projects}</span></div>
-          {visibleShared.map(({ item, label }) => {
+          {visibleShared.map(({ item, name, label }) => {
             const current = sameProject(item, activeShared);
-            const title = `${item.projectName} · ${label}`;
+            const title = `${name} · ${label}`;
             return <div className="project-switcher-project" key={`${item.workspaceId}/${item.projectId}`}
               data-project-id={item.projectId} data-workspace-id={item.workspaceId}>
               <button type="button" className={current ? 'is-active' : ''} aria-current={current ? 'true' : undefined}
                 title={title} aria-label={copy.selectProject(title)}
                 disabled={!onSelectShared} onClick={() => { onSelectShared?.(item); close(true); }}>
                 <span className="project-monogram" aria-hidden="true"><UsersRound size={15} /></span>
-                <span>{item.projectName}<small className="project-switcher-team">{label}</small></span>
+                <span>{name}<small className="project-switcher-team">{label}</small></span>
                 {current && <Check size={15} aria-hidden="true" />}
               </button>
             </div>;

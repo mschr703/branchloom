@@ -23,6 +23,7 @@ import { CardDisclosureCheckService } from './card-disclosure-check';
 import { dismissDisclosureNotice } from './disclosure-monitor';
 import { designInvitationsEnabled, dismissDesignInvitation, setDesignInvitationsEnabled } from './design-invitations';
 import { decideDesignGuide, designGuide } from './design-guide';
+import { ReviewSkillsService } from './review-skills';
 import { discussDesign } from './design-discussion';
 import { brainstormIdeas, shareBrainstormFeature } from './brainstorm';
 import { discussTeamDesign } from './team-design-client';
@@ -59,8 +60,10 @@ import { DeviceManagerService } from './device-manager';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamPlanTransfer } from './team-plan-transfer';
 import { TeamMemberDevice } from './team-member-device';
+import { RunSupplementChannels } from './team-run-supplement-channel';
+import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
-import { previewOwnTeamMemberResult } from './team-member-result-preview';
+import { previewConnectedTeamResult } from './team-member-result-preview';
 import { runTeamMemberWorker, type MemberCorrection, type MemberFollow } from './team-member-worker';
 import { TeamFollowPilot } from './team-follow-pilot';
 import { TeamRepairPilot } from './team-repair-pilot';
@@ -82,6 +85,7 @@ import { createOutputErrorCard, previewOutputErrors } from './output-errors';
 import { BrowserSessionPersistence } from './browser-persistence';
 import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
+import { passiveAgentLookup } from './agent-availability';
 import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './task-revisions';
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
@@ -120,6 +124,8 @@ import { globalInboxItems } from './global-inbox';
 import { acceptReviewedPlan, createPlanComment, listPlanComments, listReviewedPlans, reviseReviewedPlan, saveReviewedPlan } from './plan-review';
 import { createReviewRuleFromComment, deleteReviewRule, listReviewRules, updateReviewRule } from './review-rules';
 import { reviewCardWorktreeConflicts, reviewProjectConflicts } from './conflict-radar';
+import { basisResumeRestrictions } from './worktree-basis-receipts';
+import { advanceCardBasis, reviewCardBasis } from './worktree-basis-update';
 import { exportMemoryVaultToDirectory } from './memory-vault';
 import { scanMemoryVault } from './memory-vault-import';
 import { attachMemoryGitSource, memoryGitCandidates, memoryGitSource, removeMemoryGitSource } from './memory-git-source';
@@ -142,19 +148,26 @@ import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
 import { markDirectSessionForReview } from './session-finalization';
 import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
+import { reviewedWorkflows } from './workflow-card-review';
+import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
+import { checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
+import { openPlanFile, savePlanFile } from './team-plan-file';
+import { applyWorkflowPlan, confirmWorkflowPlanProfile, deleteWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan, workflowPlans } from './workflow-plan';
 import { workflowRunEvidence } from './workflow-evidence';
+import { workflowRoundResults } from './workflow-round-results';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
-import { previewCardMemory } from './card-memory';
+import { inspectSelectedCardMemory, previewCardMemoryForCheckout } from './card-memory';
 import { agentCardMetadataAudit, agentCardMetadataEnabled, setAgentCardMetadataEnabled } from './agent-card-metadata';
 import { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-policy';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
+import { installPreviewControls } from './agent-preview-wiring';
 import { TeamAgentBridge } from './team-agent-bridge';
 import { inspectAgentBrowserPage } from './agent-browser-inspector';
 import { DevEnvironmentRunner, devEnvironmentAudit, devEnvironmentProfile, saveDevEnvironmentProfile, startApprovedDevEnvironment } from './dev-environment';
@@ -163,6 +176,10 @@ import { DevAccountBrowser } from './dev-account-browser';
 import { assignDevAccount, createDevAccount, devAccountForProject, devAccountOverview } from './dev-account';
 import { GuidedDevEnvironment, inspectDevEnvironment } from './guided-dev-environment';
 import { proposeWorkflow } from './workflow-planner';
+import { WorkflowPlanSuggestions } from './workflow-plan-suggestion';
+import { checkPlanCardInputs } from './workflow-plan-inputs';
+import { endWorkflowPlanRun } from './workflow-plan-end';
+import { confirmManualPlanResult, workflowManualIssues } from './workflow-manual-review';
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
@@ -171,6 +188,7 @@ import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-match
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
 import { transcribeAudio } from './voice/transcribe';
 import { projectChangelog } from './changelog';
+import { setChangelogReversalIntent } from './changelog-reversals';
 import { scanThemeTokens } from './theme-tokens';
 import { applyThemeTokenEdit, previewThemeTokenEdit } from './theme-token-edit';
 import { TrelloConnection } from './trello-connection';
@@ -322,6 +340,8 @@ function installIpc(): void {
   app.on('browser-window-created', (_event, candidate) => {
     const cancelReview = () => {
       if (candidate === window) {
+        previewControls.revoke();
+        suggestions.stop();
         specialists.cancel(); visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); teamTerminal.cancel();
       }
     };
@@ -353,8 +373,11 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')),
     new TeamCardCreateOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
+  const suggestions = new WorkflowPlanSuggestions(db, teamRemoteClient);
+  app.once('before-quit', () => suggestions.stop());
   const deviceManager = new DeviceManagerService(db, teamConnections, teamRemoteClient, cloudOrigin);
   const teamMemberDevice = new TeamMemberDevice(db.db);
+  const supplements = new RunSupplementChannels();
   const teamProofPreview = new TeamProofPreview(db.db, teamRemoteClient, () => teamMemberDevice.deviceId(), proofRgb);
   const memberReportOutbox = new TeamMemberReportOutboxStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-member-report-outbox'));
@@ -406,8 +429,10 @@ function installIpc(): void {
   }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector);
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
+  app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
   const devRunner = new DevEnvironmentRunner(db);
   devEnvironmentRunner = devRunner;
+  const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId));
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
@@ -437,12 +462,35 @@ function installIpc(): void {
       .get(projectId) as { workspaceId: string } | undefined;
     return row ?? null;
   });
+  bind('teamManagerDeputy', (input: Parameters<StudioAPI['teamManagerDeputy']>[0]) => deviceManager.deputy(input));
+  bind('changeTeamManagerDeputy', (input: Parameters<StudioAPI['changeTeamManagerDeputy']>[0]) => deviceManager.deputy(input, input));
   bind('deviceManagerSettings', (input: Parameters<StudioAPI['deviceManagerSettings']>[0]) => deviceManager.settings(input));
   bind('saveDeviceManager', (input: Parameters<StudioAPI['saveDeviceManager']>[0]) => deviceManager.save(input));
+  bind('teamRunSupplement', async (input: Parameters<StudioAPI['teamRunSupplement']>[0]) => {
+    checkSupplementAction(input);
+    if (input.action === 'offer') {
+      const { workspaceId, projectId, expectedMemberId: memberId } = input;
+      const current = await deviceManager.settings({ workspaceId, projectId, memberId });
+      if (!current.agentId || !current.profiles.some(profile => profile.id === current.agentId) || current.deputy?.id !== input.assignmentId ||
+        current.assignmentRevision !== input.assignmentRevision) throw Error(supplementDenied);
+    }
+    return supplements.member(teamRemoteClient, input);
+  });
   bind('previewDeviceManager', (input: Parameters<StudioAPI['previewDeviceManager']>[0]) => deviceManager.preview(input));
   bind('startDeviceManager', (input: Parameters<StudioAPI['startDeviceManager']>[0]) => deviceManager.start(input));
   bind('stopDeviceManager', (input: Parameters<StudioAPI['stopDeviceManager']>[0]) => deviceManager.stop(input));
+  bind('managerReviewTask', (input: Parameters<StudioAPI['managerReviewTask']>[0]) => deviceManager.reviewTask(input));
+  bind('deviceManagerFollowup', (input: Parameters<StudioAPI['deviceManagerFollowup']>[0]) =>
+    deviceManager.followup(input, () => !!window && !window.isDestroyed() && !window.isMinimized() &&
+      window.isVisible() && window.isFocused() && !window.webContents.isCrashed()));
+  app.on('browser-window-created', (_event, candidate) => {
+    const leave = () => { if (candidate === window) deviceManager.leaveFollowup(); };
+    candidate.on('blur', leave);
+    candidate.on('hide', leave);
+    candidate.on('minimize', leave);
+  });
   bind('teamManagerCoordination', (input: Parameters<StudioAPI['teamManagerCoordination']>[0]) => teamRemoteClient.teamManagerCoordination(input));
+  bind('changeTeamWorkArea', (input: Parameters<StudioAPI['changeTeamWorkArea']>[0]) => teamRemoteClient.changeTeamWorkArea(input));
   bind('analyzeTeamCoordination', (input: Parameters<StudioAPI['analyzeTeamCoordination']>[0]) => teamRemoteClient.analyzeTeamCoordination(input));
   bind('teamCoordination', (input: Parameters<StudioAPI['teamCoordination']>[0]) => teamRemoteClient.teamCoordination(input));
   bind('saveTeamCoordination', (input: Parameters<StudioAPI['saveTeamCoordination']>[0]) => teamRemoteClient.saveTeamCoordination(input));
@@ -490,6 +538,7 @@ function installIpc(): void {
   bind('personalAccountSupported', () => identity.supported());
   bind('personalDeviceSessions', (accountId: string) => identity.sessions(accountId));
   bind('revokePersonalSession', (input: Parameters<StudioAPI['revokePersonalSession']>[0]) => identity.revoke(input));
+  bind('personalMfa', (input: Parameters<StudioAPI['personalMfa']>[0]) => identity.mfa(input));
   bind('changePersonalPassword', (input: Parameters<StudioAPI['changePersonalPassword']>[0]) => identity.password(input));
   bind('personalAccount', (input: Parameters<StudioAPI['personalAccount']>[0]) => {
     if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); }
@@ -556,7 +605,7 @@ function installIpc(): void {
     'inviteCode' in input ? { ...readTeamInviteCode(input.inviteCode), displayName: input.displayName } : input));
   bind('connectHostedOwner', (input: Parameters<StudioAPI['connectHostedOwner']>[0]) => teamRemoteClient.connectHostedOwner(input));
   bind('inviteHostedMember', (input: Parameters<StudioAPI['inviteHostedMember']>[0]) => teamRemoteClient.inviteHostedMember(input));
-  bind('teamInvitations', (workspaceId: string) => teamRemoteClient.teamInvitations(workspaceId));
+  bind('teamInvitations', (input: Parameters<StudioAPI['teamInvitations']>[0]) => teamRemoteClient.teamInvitations(input));
   bind('revokeTeamInvitation', (input: Parameters<StudioAPI['revokeTeamInvitation']>[0]) => teamRemoteClient.revokeTeamInvitation(input));
   bind('revokeHostedMember', (input: Parameters<StudioAPI['revokeHostedMember']>[0]) => teamRemoteClient.revokeHostedMember(input));
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
@@ -580,6 +629,7 @@ function installIpc(): void {
     return board;
   });
   bind('createTeamCard', (input: Parameters<StudioAPI['createTeamCard']>[0]) => teamRemoteClient.createCard(input));
+  bind('insertTeamCardBefore', (input: Parameters<StudioAPI['insertTeamCardBefore']>[0]) => teamRemoteClient.insertCardBefore(input));
   bind('pendingTeamCardCreate', (input: Parameters<StudioAPI['pendingTeamCardCreate']>[0]) => teamRemoteClient.pendingCardCreate(input));
   bind('acknowledgeTeamCardCreate', (input: Parameters<StudioAPI['acknowledgeTeamCardCreate']>[0]) => teamRemoteClient.acknowledgeCardCreate(input));
   bind('teamCalendarEvents', (input: Parameters<StudioAPI['teamCalendarEvents']>[0]) =>
@@ -638,6 +688,8 @@ function installIpc(): void {
   bind('withdrawTeamJointShare', (input: Parameters<StudioAPI['withdrawTeamJointShare']>[0]) => jointResults.withdraw(input));
   bind('prepareTeamJointResult', (input: Parameters<StudioAPI['prepareTeamJointResult']>[0]) => jointResults.build(input));
   bind('publishTeamJointReport', (input: Parameters<StudioAPI['publishTeamJointReport']>[0]) => jointResults.publish(input));
+  bind('setTeamJointCheckStatus', (input: Parameters<StudioAPI['setTeamJointCheckStatus']>[0]) => jointResults.setCheckStatus(input));
+  bind('checkTeamJointResult', (input: Parameters<StudioAPI['checkTeamJointResult']>[0]) => jointResults.check(input));
   bind('previewTeamJointProject', (input: Parameters<StudioAPI['previewTeamJointProject']>[0]) => jointResults.projectPreview(input));
   bind('cardSpecialists', (cardId: string) => specialists.preview(cardId));
   bind('setCardSpecialists', (input: Parameters<StudioAPI['setCardSpecialists']>[0]) => specialists.setRoles(input));
@@ -651,6 +703,7 @@ function installIpc(): void {
   bind('setJointBranchConsent', (input: Parameters<StudioAPI['setJointBranchConsent']>[0]) => jointResults.branchConsent(input));
   bind('prepareJointBranch', (input: Parameters<StudioAPI['prepareJointBranch']>[0]) => jointResults.prepareBranch(input));
   bind('createJointBranch', (input: Parameters<StudioAPI['createJointBranch']>[0]) => jointResults.createBranch(input));
+  bind('teamWorkflowPlans', (input: Parameters<StudioAPI['teamWorkflowPlans']>[0]) => teamRemoteClient.teamWorkflowPlans(input));
   bind('changeTeamRunOrder', (input: Parameters<StudioAPI['changeTeamRunOrder']>[0]) => teamRemoteClient.changeTeamRunOrder(input));
   bind('teamFollowView', (input: Parameters<StudioAPI['teamFollowView']>[0]) => followPilot.read(input));
   bind('teamFollowActivity', (input: Parameters<StudioAPI['teamFollowActivity']>[0]) => followPilot.activity(input));
@@ -680,14 +733,8 @@ function installIpc(): void {
     teamRemoteClient.memberRunForCard(input));
   bind('requestTeamMemberRunStop', (input: Parameters<StudioAPI['requestTeamMemberRunStop']>[0]) =>
     teamRemoteClient.requestMemberRunStop(input));
-  bind('previewTeamMemberResult', async (input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) => {
-    if (!input || typeof input !== 'object') throw new Error('Invalid member result preview target.');
-    const connection = await teamConnections.get(input.workspaceId);
-    if (!connection) throw new Error('This team connection is unavailable.');
-    return previewOwnTeamMemberResult({ ...input, memberId: connection.memberId,
-      deviceId: teamMemberDevice.deviceId(), worktreeBase: db.worktreeBase,
-      readRun: (target) => teamRemoteClient.memberRunForCard(target) });
-  });
+  bind('previewTeamMemberResult', (input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) =>
+    previewConnectedTeamResult(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
   bind('prepareTeamMemberResultShare', (input: Parameters<StudioAPI['prepareTeamMemberResultShare']>[0]) =>
     memberResultSharing.prepare(input));
   bind('pendingTeamMemberResultShare', (input: Parameters<StudioAPI['pendingTeamMemberResultShare']>[0]) =>
@@ -733,6 +780,8 @@ function installIpc(): void {
       if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
       const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow,
+        ...(input.allowSupplements === true && { allowSupplements: true, supplements }),
+        workflowStep: input.workflowStep,
         designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
@@ -779,6 +828,9 @@ function installIpc(): void {
   bind('decideTeamCardPlanning', (input: Parameters<StudioAPI['decideTeamCardPlanning']>[0]) => teamRemoteClient.decideCardPlanning(input));
   bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
+  bind('teamCardArchive', (input: Parameters<StudioAPI['teamCardArchive']>[0]) => teamRemoteClient.cardArchive(input));
+  bind('changeTeamCardArchive', (input: Parameters<StudioAPI['changeTeamCardArchive']>[0]) => teamRemoteClient.changeCardArchive(input));
+  bind('reviewTeamCardArchive', (input: Parameters<StudioAPI['reviewTeamCardArchive']>[0]) => teamRemoteClient.reviewCardArchive(input));
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
@@ -799,6 +851,11 @@ function installIpc(): void {
   bind('decideTeamPlanBundle', (input: Parameters<StudioAPI['decideTeamPlanBundle']>[0]) =>
     teamRemoteClient.decideTeamPlanBundle(input));
   bind('listTeamProjectMessages', (input: Parameters<StudioAPI['listTeamProjectMessages']>[0]) => teamRemoteClient.listProjectMessages(input));
+  bind('teamDiscussionPage', (input: Parameters<StudioAPI['teamDiscussionPage']>[0]) => teamRemoteClient.discussionPage(input));
+  bind('listTeamManagerQuestions', (input: Parameters<StudioAPI['listTeamManagerQuestions']>[0]) =>
+    teamRemoteClient.listManagerQuestions(input, deviceManager));
+  bind('answerTeamManagerQuestion', (input: Parameters<StudioAPI['answerTeamManagerQuestion']>[0]) =>
+    teamRemoteClient.answerManagerQuestion(input, deviceManager));
   bind('listTeamTopicMutes', (input: Parameters<StudioAPI['listTeamTopicMutes']>[0]) => teamRemoteClient.listTeamTopicMutes(input));
   bind('setTeamTopicMute', (input: Parameters<StudioAPI['setTeamTopicMute']>[0]) => teamRemoteClient.setTeamTopicMute(input));
   bind('postTeamProjectMessage', (input: Parameters<StudioAPI['postTeamProjectMessage']>[0]) => teamRemoteClient.postProjectMessage(input));
@@ -936,6 +993,33 @@ function installIpc(): void {
     const choice = await dialog.showOpenDialog(window, { title: 'Vorhandenen Codeordner auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
   });
+  const copyFilters = [{ name: 'Branchloom · JSON', extensions: ['json'] }];
+  bind('saveTeamPlanCopy', async (input: Parameters<StudioAPI['saveTeamPlanCopy']>[0]) => {
+    const parent = window;
+    if (!parent || parent.isDestroyed()) throw new Error('PLAN_COPY_FILE');
+    const target = checkedSnapshotTarget(input);
+    const session = await teamRemoteClient.checkoutSession(target.workspaceId).catch(() => { throw new Error('PLAN_COPY_ACCESS'); });
+    if (session.memberId !== target.expectedMemberId || parent.isDestroyed()) throw new Error('PLAN_COPY_ACCESS');
+    const choice = await dialog.showSaveDialog(parent, {
+      filters: copyFilters, defaultPath: 'branchloom-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json',
+    });
+    if (choice.canceled || !choice.filePath || parent.isDestroyed()) return null;
+    const plan = await teamRemoteClient.teamPlanSnapshot(target, session).catch(error => {
+      throw new Error(error instanceof Error && error.message === SNAPSHOT_TOO_LARGE ? 'PLAN_COPY_LIMIT' : 'PLAN_COPY_ACCESS');
+    });
+    if (parent.isDestroyed()) return null;
+    try { return savePlanFile(choice.filePath, plan); }
+    catch (error) {
+      throw new Error((error as NodeJS.ErrnoException).code === 'EEXIST' ? 'PLAN_COPY_EXISTS' : 'PLAN_COPY_FILE');
+    }
+  });
+  bind('openTeamPlanCopy', async () => {
+    const parent = window;
+    if (!parent || parent.isDestroyed()) throw new Error('PLAN_COPY_FILE');
+    const choice = await dialog.showOpenDialog(parent, { properties: ['openFile'], filters: copyFilters });
+    if (choice.canceled || !choice.filePaths[0] || parent.isDestroyed()) return null;
+    try { return openPlanFile(choice.filePaths[0]); } catch { throw new Error('PLAN_COPY_FILE'); }
+  });
   bind('exportProjectPackage', async (projectId: string) => {
     if (!window || window.isDestroyed()) throw new Error('Das Exportfenster ist nicht verfügbar.');
     const data = db.exportProjectPackage(projectId);
@@ -959,7 +1043,8 @@ function installIpc(): void {
     const { json, fingerprint } = packageContent(file);
     const data = parseProjectPackage(json);
     previewedPackage = { file, fingerprint };
-    return { fingerprint, name: data.name, columns: data.columns.length, cards: data.cards.length, notes: data.notes.length, workflows: data.workflows.length };
+    return { fingerprint, name: data.name, columns: data.columns.length, cards: data.cards.length, notes: data.notes.length,
+      workflows: data.workflows.length, version: data.version, templates: data.templates.length, links: data.links.length };
   });
   bind('importProjectPackage', (input: { fingerprint: string; name: string; path: string }) => {
     if (!previewedPackage || input.fingerprint !== previewedPackage.fingerprint) throw new Error('Projektpaket erneut auswählen.');
@@ -969,7 +1054,12 @@ function installIpc(): void {
     previewedPackage = null;
     return created;
   });
-  bind('snapshot', (projectId: string) => db.snapshot(projectId));
+  bind('snapshot', (projectId: string) => db.db.transaction(() => {
+    const snapshot = db.snapshot(projectId);
+    return { ...snapshot, workflows: reviewedWorkflows(db, projectId, snapshot.workflows),
+      directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
+      basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
+  })());
   bind('apiContractOverview', (projectId: string) => apiContractOverview(db, projectId));
   bind('previewApiContract', (input: Parameters<StudioAPI['previewApiContract']>[0]) => previewApiContract(db, input));
   bind('saveApiContract', async (input: Parameters<StudioAPI['saveApiContract']>[0]) => {
@@ -990,6 +1080,7 @@ function installIpc(): void {
   bind('removeRequirementClaim', (input: Parameters<StudioAPI['removeRequirementClaim']>[0]) => removeRequirementClaim(db, input));
   bind('resolveRequirementConflict', (input: Parameters<StudioAPI['resolveRequirementConflict']>[0]) => resolveRequirementConflict(db, input));
   bind('projectChangelog', (input: Parameters<StudioAPI['projectChangelog']>[0]) => projectChangelog(db, input.projectId, input.period, new Date(), input.scope ?? 'head'));
+  bind('setChangelogReversalIntent', (input: Parameters<StudioAPI['setChangelogReversalIntent']>[0]) => setChangelogReversalIntent(db, input));
   bind('listMilestones', (projectId: string) => listMilestones(db, projectId));
   bind('createMilestone', (input: Parameters<StudioAPI['createMilestone']>[0]) => createMilestone(db, input));
   bind('createMilestoneWithPreview', (input: Parameters<StudioAPI['createMilestoneWithPreview']>[0]) => createMilestoneWithPreview(db, input));
@@ -1139,6 +1230,11 @@ function installIpc(): void {
   bind('projectCodexWorkflowAccess', (projectId: string) => projectCodexWorkflowAccess(db, projectId));
   bind('setProjectCodexWorkflowAccess', (input: Parameters<StudioAPI['setProjectCodexWorkflowAccess']>[0]) => setProjectCodexWorkflowAccess(db, input));
   bind('agentBrowserAvailable', () => agentBrowserBridge?.available === true);
+  bind('agentPreviewLaunch', ({ cardId, agentId }: Parameters<StudioAPI['agentPreviewLaunch']>[0]) =>
+    agentBrowserBridge?.reviewPreview(cardId, agentId) ?? null);
+  bind('agentPreviewCommand', (input: Parameters<StudioAPI['agentPreviewCommand']>[0]) => previewControls.user(input));
+  bind('agentPreviewImage', async (input: Parameters<StudioAPI['agentPreviewImage']>[0]) =>
+    'data:image/png;base64,' + (await previewControls.image(input)).toString('base64'));
   bind('setAgentBrowserPolicy', (input: Parameters<StudioAPI['setAgentBrowserPolicy']>[0]) => {
     const policy = setAgentBrowserPolicy(db, input);
     agentBrowserBridge?.revokeProject(input.projectId);
@@ -1160,7 +1256,10 @@ function installIpc(): void {
   });
   bind('stopCardDevEnvironment', (runId: string) => {
     const run = devEnvironmentRunner?.stop(runId);
-    if (run) devAccountBrowser?.closeCard(run.cardId);
+    if (run) {
+      previewControls.stopPreview(run.id);
+      devAccountBrowser?.closeCard(run.cardId);
+    }
     return run;
   });
   bind('devAccountOverview', (input: Parameters<StudioAPI['devAccountOverview']>[0]) => devAccountOverview(db, input));
@@ -1233,10 +1332,12 @@ function installIpc(): void {
   bind('removeCardContextReference', (input: Parameters<StudioAPI['removeCardContextReference']>[0]) => removeCardContextReference(db, input));
   bind('moveCard', (input: { id: string; columnId: string }) => {
     const before = db.card(input.id);
-    const moved = db.moveCard(input);
     const column = db.column(input.columnId);
-    if (before.columnId !== column.id && column.autoStart && column.agentId) {
-      try { runner?.start({ cardId: moved.id, agentId: column.agentId }); }
+    const autoAgentId = before.columnId !== column.id && column.autoStart ? column.agentId : null;
+    if (autoAgentId) checkPlanCardInputs(db, before.id, false);
+    const moved = db.moveCard(input);
+    if (autoAgentId) {
+      try { runner?.start({ cardId: moved.id, agentId: autoAgentId }); }
       catch (error) {
         // A failed launch must not make the board look as though an agent ran.
         db.moveCard({ id: moved.id, columnId: before.columnId });
@@ -1249,7 +1350,12 @@ function installIpc(): void {
   bind('bulkUpdateCards', (input: Parameters<StudioAPI['bulkUpdateCards']>[0]) => db.bulkUpdateCards(input));
   bind('reorderCard', (input: Parameters<StudioAPI['reorderCard']>[0]) => db.reorderCard(input));
   bind('agents', () => db.agents());
-  bind('detectAgents', () => detectAgents(db.agents()));
+  const locateAgents = passiveAgentLookup(() => db.agents());
+  bind('locateAgents', locateAgents);
+  bind('detectAgents', (input: Parameters<StudioAPI['detectAgents']>[0]) => {
+    locateAgents.clear();
+    return detectAgents(db.agents(), process.env, input);
+  });
   bind('agentProgramAction', agentProgramActions({
     profile: id => db.agent(id),
     guide: url => shell.openExternal(url),
@@ -1277,6 +1383,7 @@ function installIpc(): void {
   bind('markDirectSessionForReview', (input: Parameters<StudioAPI['markDirectSessionForReview']>[0]) => markDirectSessionForReview(db, input));
   bind('cardRunGate', (cardId: string) => cardRunGate(db, cardId));
   bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => setProjectRunCapacity(db, input));
+  bind('linkWorkflowCards', (input: Parameters<StudioAPI['linkWorkflowCards']>[0]) => linkWorkflowCards(db, input));
   bind('setCardRunDependencies', (input: Parameters<StudioAPI['setCardRunDependencies']>[0]) => {
     const gate = setCardRunDependencies(db, input);
     queueEngine.onBoardChanged(gate.projectId);
@@ -1292,9 +1399,11 @@ function installIpc(): void {
     if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
     return saved;
   });
-  bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemory(db, input));
-  bind('startSession', ({ cardId, agentId, prompt, mode, useWorktree, memory }: Parameters<StudioAPI['startSession']>[0]) =>
-    runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, directCardStart: true }));
+  bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
+  bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval }: Parameters<StudioAPI['startSession']>[0]) => {
+    const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
+    return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, directCardStart: true });
+  });
   bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner?.resumeCodex(input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
@@ -1325,6 +1434,16 @@ function installIpc(): void {
   bind('previewAgentHandoff', (input: Parameters<StudioAPI['previewAgentHandoff']>[0]) => previewAgentHandoff(db, input));
   bind('startAgentHandoff', (input: Parameters<StudioAPI['startAgentHandoff']>[0]) => { if (!runner) throw new Error('Agentenlauf ist nicht verfügbar.'); return startAgentHandoff(db, runner, input); });
   bind('agentHandoffReceipt', (input: Parameters<StudioAPI['agentHandoffReceipt']>[0]) => agentHandoffReceipt(db, input));
+  bind('workflowPlans', (projectId: string) => workflowPlans(db, projectId));
+  bind('workflowRoundResults', (input: Parameters<StudioAPI['workflowRoundResults']>[0]) => workflowRoundResults(db, input));
+  bind('workflowRound', (input: Parameters<StudioAPI['workflowRound']>[0]) => workflowEngine.rounds.request(input));
+  bind('saveWorkflowPlan', (input: Parameters<StudioAPI['saveWorkflowPlan']>[0]) => saveWorkflowPlan(db, input));
+  bind('deleteWorkflowPlan', (input: Parameters<StudioAPI['deleteWorkflowPlan']>[0]) => deleteWorkflowPlan(db, input));
+  bind('applyWorkflowPlan', (input: Parameters<StudioAPI['applyWorkflowPlan']>[0]) => applyWorkflowPlan(db, input));
+  bind('confirmWorkflowPlanProfile', (input: Parameters<StudioAPI['confirmWorkflowPlanProfile']>[0]) => confirmWorkflowPlanProfile(db, input));
+  bind('confirmManualPlanResult', (input: Parameters<StudioAPI['confirmManualPlanResult']>[0]) => confirmManualPlanResult(db, input));
+  bind('endWorkflowPlanRun', (input: Parameters<StudioAPI['endWorkflowPlanRun']>[0]) => endWorkflowPlanRun(db, input));
+  bind('discardWorkflowPlanRun', (input: Parameters<StudioAPI['discardWorkflowPlanRun']>[0]) => discardWorkflowPlanRun(db, input));
   bind('createWorkflow', (input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }) => db.createWorkflow(input));
   bind('updateDraftWorkflow', (input: Parameters<StudioAPI['updateDraftWorkflow']>[0]) => {
     const result = db.updateDraftWorkflow(input);
@@ -1345,7 +1464,7 @@ function installIpc(): void {
         return db.workflow(before.id);
       }
     }
-    const workflow = workflowEngine.setState(input);
+    const workflow = workflowEngine.setStateFromView(input);
     queueEngine.onBoardChanged(workflow.projectId);
     return workflow;
   });
@@ -1367,6 +1486,7 @@ function installIpc(): void {
       visualChecks.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
       deviceManager.cancelProject(input.projectId);
+      suggestions.stop(input.projectId);
       queueEngine.cancelProjectRetry(input.projectId);
     }
     return state;
@@ -1377,10 +1497,17 @@ function installIpc(): void {
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
   bind('workflowAgentSettings', (check?: 'codex') => check === 'codex'
     ? { ...db.workflowAgentSettings(), codexStatus: standardCodexStatus() } : db.workflowAgentSettings());
+  const skills = new ReviewSkillsService(db, teamRemoteClient, scope => {
+    if (scope.team) deviceManager.cancelProject(scope.projectId);
+    else specialists.cancelProject(scope.projectId);
+  }, fetch, scope => deviceManager.settings(scope));
+  bind('reviewSkills', (request: Parameters<StudioAPI['reviewSkills']>[0]) => skills.handle(request));
   bind('conversationAgent', (scope: Parameters<StudioAPI['conversationAgent']>[0]) => conversationAgent(db, teamRemoteClient, scope));
   bind('saveConversationAgent', (input: Parameters<StudioAPI['saveConversationAgent']>[0]) =>
     conversationAgent(db, teamRemoteClient, input.scope, input.agentId));
   bind('saveWorkflowAgentSettings', (input: WorkflowAgentSettings) => db.saveWorkflowAgentSettings(input));
+  bind('suggestWorkflowPlan', (input: Parameters<StudioAPI['suggestWorkflowPlan']>[0]) => suggestions.suggest(input));
+  bind('cancelWorkflowPlanSuggestion', (requestId: string) => suggestions.cancel(requestId));
   bind('proposeWorkflow', (input: { projectId: string; request: string }) => proposeWorkflow(db, input));
   bind('proposeReviewedWorkflow', async (input: { projectId: string; request: string }) => saveReviewedPlan(db, { ...input, proposal: await proposeWorkflow(db, input) }));
   bind('reviseReviewedPlan', (input: Parameters<StudioAPI['reviseReviewedPlan']>[0]) => reviseReviewedPlan(db, input));
@@ -1424,6 +1551,8 @@ function installIpc(): void {
   bind('compareTrelloBoardIdea', async (input: Parameters<StudioAPI['compareTrelloBoardIdea']>[0]) => compareTrelloIdea(db, { projectId: input.projectId, sourceId: input.sourceId, json: await trello.boardJson(input.boardId) }));
   bind('applyTrelloBoardIdeaSource', async (input: Parameters<StudioAPI['applyTrelloBoardIdeaSource']>[0]) => applyTrelloIdeaSource(db, { projectId: input.projectId, sourceId: input.sourceId, fingerprint: input.fingerprint, localSignature: input.localSignature, copyTitle: input.copyTitle, copyBody: input.copyBody, json: await trello.boardJson(input.boardId) }));
   bind('reviewCardWorktree', (cardId: string) => reviewCardWorktree(db, cardId));
+  bind('reviewCardBasis', (input: Parameters<StudioAPI['reviewCardBasis']>[0]) => reviewCardBasis(db, input));
+  bind('advanceCardBasis', (input: Parameters<StudioAPI['advanceCardBasis']>[0]) => advanceCardBasis(db, input));
   bind('openCardWorktree', async (input: { projectId: string; cardId: string }) => {
     const path = verifiedCardWorktreePath(db, input);
     if (!path) throw new Error('Für diese Karte gibt es keinen gespeicherten Git-Worktree.');
@@ -2557,7 +2686,12 @@ function createWindow(): void {
       void runTeamWorkspaceVisibleSmoke(window!, mustStore(), smokeDataDirectory!, teamLocalService!).then(() => {
         process.stdout.write('STUDIO_SMOKE_TEAM_WORKSPACE_OK\n');
         app.quit();
-      }).catch((error: unknown) => { console.error('STUDIO_SMOKE_TEAM_WORKSPACE_FAILED', error); app.exit(1); });
+      }).catch((error: unknown) => {
+        // Do not lose the diagnostic to app.exit while stderr is a pipe on Windows.
+        const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+        try { writeFileSync(2, 'STUDIO_SMOKE_TEAM_WORKSPACE_FAILED ' + detail.slice(0, 2500) + '\n'); }
+        finally { app.exit(1); }
+      });
     });
   } else if (brainstormSmoke) {
     window.webContents.once('did-finish-load', () => {
@@ -2693,8 +2827,9 @@ function createWindow(): void {
   } else if (smoke) {
     writeFileSync(join(smokeDataDirectory!, 'context.md'), '# BRANCHLOOM_CONTEXT_SMOKE\n');
     writeFileSync(join(smokeDataDirectory!, 'drop.md'), '# BRANCHLOOM_DROP_SMOKE\n');
+    let smokePhase = 'STARTUP';
     const failSmoke = (error: unknown) => {
-      console.error('STUDIO_SMOKE_FAILED: renderer/IPC/SQLite/Board', error);
+      console.error('STUDIO_SMOKE_FAILED: renderer/IPC/SQLite/Board [' + smokePhase + ']', error);
       app.exit(1);
     };
     let stateRouteHits = 0;
@@ -2888,6 +3023,7 @@ function createWindow(): void {
         createPlanComment(smokeStore, { planId: smokePlan.id, fingerprint: smokePlan.fingerprint, line: 1, body: 'BRANCHLOOM_PLAN_REVIEW_SMOKE' });
         smokeStore.db.prepare(`INSERT INTO review_comments (id,card_id,fingerprint,file_path,side,line,body,created_at)
           VALUES (?,?,?,?,?,?,?,?)`).run(randomUUID(), smokeCard.id, 'f'.repeat(64), 'src/synthetic.ts', 'new', 14, 'BRANCHLOOM_DIFF_REVIEW_SMOKE', new Date().toISOString());
+        smokePhase = 'BOARD';
         const secondProjectPath = join(smokeProject.path, 'second-project');
         mkdirSync(secondProjectPath, { recursive: true });
         const smokeWindow = window!;
@@ -4312,6 +4448,7 @@ function createWindow(): void {
               || readFileSync(join(smokeDataDirectory!, 'f07-launches.txt'), 'utf8').trim().split(/\r?\n/).length !== beforeLateCount)
               throw new Error('F07: Late completion launched the next step without explicit resume.');
             }
+            smokePhase = 'CARD_QA';
             const qaSmokeResult = await smokeWindow.webContents.executeJavaScript(`(async () => {
               const projectId = ${JSON.stringify(smokeProject.id)};
               const cardId = ${JSON.stringify(smokeCard.id)};
@@ -4399,6 +4536,7 @@ function createWindow(): void {
             execFileSync('git', ['init', '-q', smokeDataDirectory!], { windowsHide: true });
             execFileSync('git', ['-C', smokeDataDirectory!, 'add', '--', 'src/theme.css'], { windowsHide: true });
             execFileSync('git', ['-C', smokeDataDirectory!, '-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic smoke theme'], { windowsHide: true });
+            smokePhase = 'CHANGELOG';
             const changelogSmokeResult = await smokeWindow.webContents.executeJavaScript(`(async () => {
               const project = (await window.studio.projects())[0];
               const report = await window.studio.projectChangelog({ projectId: project.id, period: 'week', scope: 'saved-worktrees' });
@@ -4428,6 +4566,7 @@ function createWindow(): void {
               return true;
             })().catch((error) => ({ smokeError: error instanceof Error ? error.message : String(error) }))`);
             if (changelogSmokeResult !== true) throw new Error(`Changelog smoke: ${changelogSmokeResult?.smokeError ?? 'unknown failure'}`);
+            smokePhase = 'DESIGN';
             const designSmokeScript = `(async () => {
               const nav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.trim() === 'Design');
               if (!nav) throw new Error('Design-Navigation fehlt.');
@@ -5120,9 +5259,14 @@ function createWindow(): void {
               const trigger = preview?.querySelector('button');
               const panel = preview?.querySelector('.wireframe-interaction-panel');
               if (!(trigger instanceof HTMLButtonElement) || !(panel instanceof HTMLElement)) throw new Error('Interaktionsvorschau fehlt.');
+              if (!trigger.checkVisibility({ visibilityProperty: true })) throw new Error('Interaktionsknopf ist nicht sichtbar.');
+              trigger.focus();
+              if (document.activeElement !== trigger) throw new Error('Interaktionsknopf ist nicht fokussierbar.');
               trigger.click();
               for (let attempt = 0; attempt < 100 && (!panel.classList.contains('is-open') || document.activeElement !== panel); attempt++) await new Promise((resolve) => setTimeout(resolve, 30));
-              if (!panel.classList.contains('is-open') || document.activeElement !== panel) throw new Error('Klick öffnete die Vorschau nicht mit Fokus auf der Fläche.');
+              if (!panel.isConnected) throw new Error('Interaktionsvorschau wurde beim Öffnen ersetzt.');
+              if (!panel.classList.contains('is-open')) throw new Error('Klick öffnete die Vorschau nicht.');
+              if (document.activeElement !== panel) throw new Error('Geöffnete Vorschau hat den Tastaturfokus verloren.');
               panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
               for (let attempt = 0; attempt < 100 && (panel.classList.contains('is-open') || document.activeElement !== trigger); attempt++) await new Promise((resolve) => setTimeout(resolve, 30));
               if (panel.classList.contains('is-open') || document.activeElement !== trigger) throw new Error('Escape schloss die Fläche nicht mit Fokusrückgabe.');
@@ -5234,6 +5378,7 @@ function createWindow(): void {
               await new Promise((resolve) => setTimeout(resolve, 50));
             }
             if (!saved) throw new Error('Design-Klick speicherte Selektor, berechneten Stil oder CSS-Variable nicht.');
+            smokePhase = 'PREVIEW';
             const visible = await smokeWindow.webContents.executeJavaScript(`(async () => {
               for (let attempt = 0; attempt < 100 && !document.querySelector('.design-inspection-evidence')?.textContent?.includes('#design-smoke-target'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               return document.querySelector('.design-inspection-evidence')?.textContent?.includes('#design-smoke-target') && document.querySelector('.design-inspection-evidence')?.textContent?.includes('rgb(');
@@ -5417,6 +5562,7 @@ function createWindow(): void {
             await smokeWindow.webContents.executeJavaScript(`[...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.trim() === 'Board')?.click()`);
             for (let attempt = 0; attempt < 100 && designInspector?.state().ready; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
             if (designInspector?.state().ready) throw new Error('Design-Vorschau blieb nach Ansichtswechsel offen.');
+            smokePhase = 'MEMORY';
             const previousContentSize = smokeWindow.getContentSize();
             smokeWindow.setMinimumSize(390, 650);
             smokeWindow.setContentSize(390, 800);
@@ -5627,6 +5773,7 @@ function createWindow(): void {
                 || !record.includes('Der Notizinhalt wurde nicht geprüft')) throw new Error('Git-Quelle wurde nach Reload nicht erneut geprüft: ' + JSON.stringify({ selected: document.querySelector('.memory-item.selected')?.textContent?.slice(0, 100), preview: document.querySelector('.memory-preview h2')?.textContent, source: document.querySelector('.memory-git-source')?.textContent?.slice(0, 220), page: Boolean(document.querySelector('.memory-page')) }));
               return true;
             })()`);
+            smokePhase = 'WORKTREE';
             const cleanupCard = smokeStore.createCard({ projectId: milestoneProjectId, columnId: smokeStore.snapshot(milestoneProjectId).columns[0]!.id, title: 'Worktree-Aufräumprüfung Smoke' });
             const cleanupWorktree = ensureCardWorktree(smokeStore, cleanupCard.id);
             await smokeWindow.webContents.executeJavaScript(`(async () => {
@@ -5838,6 +5985,7 @@ http.createServer((request, response) => {
             execFileSync('git', ['init', '-q', f08ProjectRoot], { windowsHide: true });
             execFileSync('git', ['-C', f08ProjectRoot, 'add', '--', 'README.md'], { windowsHide: true });
             execFileSync('git', ['-C', f08ProjectRoot, '-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic account preview'], { windowsHide: true });
+            smokePhase = 'LOCAL_ACCOUNTS';
             const f08Project = smokeStore.createProject({ name: 'Smoke accounts', path: f08ProjectRoot });
             const f08Card = smokeStore.createCard({ projectId: f08Project.id, columnId: smokeStore.snapshot(f08Project.id).columns[0]!.id, title: 'Synthetic account card' });
             const f08Other = smokeStore.createCard({ projectId: f08Project.id, columnId: smokeStore.snapshot(f08Project.id).columns[0]!.id, title: 'Synthetic second account card' });
@@ -6223,6 +6371,7 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
             execFileSync('git', ['init', '-q', f05Root], { windowsHide: true });
             execFileSync('git', ['-C', f05Root, 'add', 'README.md', 'question-agent.cjs'], { windowsHide: true });
             execFileSync('git', ['-C', f05Root, '-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic F05 project'], { windowsHide: true });
+            smokePhase = 'QUESTIONS';
             const f05Project = smokeStore.createProject({ name: 'F05 Fragenprojekt', path: f05Root });
             setProjectRunCapacity(smokeStore, { projectId: f05Project.id, capacity: 3 });
             const f05Agent = smokeStore.saveAgent({ name: 'F05 synthetic question agent', kind: 'custom', command: 'node', args: [f05AgentPath], model: null, enabled: true });

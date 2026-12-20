@@ -10,11 +10,11 @@ export interface SharedProjectTarget {
   expectedMemberId?: string;
 }
 
-interface TeamProjects {
+export interface TeamProjects {
   projects: SharedProjectTarget[];
   connections: SavedTeamConnection[];
   // A null entry is an explicit denial. A missing entry can still be in flight or offline.
-  checked: Map<string, { memberId: string; workspaceName?: string } | null>;
+  checked: Map<string, { memberId: string; workspaceName?: string; role: SavedTeamConnection['role'] } | null>;
   loading: boolean;
   unavailable: number;
 }
@@ -55,7 +55,11 @@ export function useTeamProjects(epoch: number) {
           (a.workspaceName ?? '').localeCompare(b.workspaceName ?? '') || a.workspaceId.localeCompare(b.workspaceId) ||
           a.projectId.localeCompare(b.projectId));
         previous = projects;
-        setResult({ epoch, data: { projects, connections, checked: new Map(checked), loading: remaining > 0, unavailable } });
+        const currentConnections = connections.map(row => {
+          const member = checked.get(row.workspaceId);
+          return member?.memberId === row.memberId && member.role ? { ...row, role: member.role } : row;
+        });
+        setResult({ epoch, data: { projects, connections: currentConnections, checked: new Map(checked), loading: remaining > 0, unavailable } });
       };
       if (!remaining) { publish(); return; }
       // A slow coordinator should not hold back the other teams or the local switcher.
@@ -69,7 +73,7 @@ export function useTeamProjects(epoch: number) {
               checked.set(workspaceId, null);
               unavailable++;
             } else {
-              checked.set(workspaceId, { memberId, workspaceName });
+              checked.set(workspaceId, { memberId, workspaceName, role: member.role });
               for (const project of projects) {
                 targets.set(`${workspaceId}/${project.id}`, { workspaceId, projectId: project.id,
                   projectName: project.name, expectedMemberId: memberId, ...(project.archived ? { archived: true } : {}),

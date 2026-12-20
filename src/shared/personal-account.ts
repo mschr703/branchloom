@@ -21,7 +21,7 @@ export interface PersonalAccount {
 export type AccountAction =
   | { action: 'current' }
   | { action: 'register'; username: string; password: string; displayName: string }
-  | { action: 'login'; username: string; password: string }
+  | { action: 'login'; username: string; password: string; totp?: string }
   | { action: 'logout'; accountId: string }
   | { action: 'profile'; accountId: string; expectedRevision: number; displayName: string; picture: string | null }
   | { action: 'share'; accountId: string; expectedRevision: number; workspaceId: string }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency } from '../../src/shared/team-run-gate';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import { ManagerRunOrder, TeamRunDependencies } from '../../src/renderer/components/TeamRunDependencies';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
 
@@ -47,6 +48,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   localStorage.removeItem('branchloom:board-layout:v1:' + encodeURIComponent(`team:${scope.workspaceId}:${scope.projectId}:${memberId}`));
+  localStorage.removeItem(memberAgentPreferenceKey(scope.workspaceId, scope.projectId, memberId));
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -75,6 +77,8 @@ function install(cards: Card[], canManageAgreement = false) {
       localCommit: 'a'.repeat(40), canManage: false, checkoutPath: 'synthetic', ready: true }),
     agents: vi.fn().mockResolvedValue([{ id: agentId, name: 'Local', kind: 'codex', command: 'codex', args: [],
       model: null, enabled: true }]),
+    locateAgents: vi.fn().mockResolvedValue([{ profileId: agentId, kind: 'codex', command: 'codex',
+      available: true, status: 'found', version: null }]),
     startTeamMemberAgent: vi.fn().mockResolvedValue({ runId: id(8), state: 'succeeded', exitCode: 0, reportConfirmed: true }),
   };
   vi.stubGlobal('studio', api);
@@ -86,6 +90,17 @@ const button = (selector: string) => host.querySelector<HTMLButtonElement>(selec
 const start = () => button('.remote-member-worker-actions button.primary-button');
 const pollBoard = () => act(async () => { await vi.advanceTimersByTimeAsync(3000); });
 
+async function chooseAgent() {
+  const select = host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
+  expect(select.value).toBe('');
+  expect(start().disabled).toBe(true);
+  await act(async () => {
+    select.value = agentId;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(select.value).toBe(agentId);
+}
+
 it.each(['Kanban', 'Tabelle'])('prevents a worker start in %s until the current prerequisite is released and rechecks on refresh', async layout => {
   const { board, api } = install([parent, child]);
   await act(async () => root.render(<RemoteTeamBoardView {...scope} projectName={board.projectName} onTeam={vi.fn()} />));
@@ -96,7 +111,8 @@ it.each(['Kanban', 'Tabelle'])('prevents a worker start in %s until the current 
     await click([...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find(item => item.textContent === layout)!);
     await click(button(`tr[data-card-id="${child.id}"] .team-planner-table-task button`));
   } else await click(tile);
-  expect(host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')?.value).toBe(agentId);
+  await chooseAgent();
+  expect(api.locateAgents).toHaveBeenCalledWith({ profileIds: [agentId], refresh: false });
   expect(host.querySelector('.team-run-links')?.textContent).toContain(TEAM_RUN_WAITING.question);
   expect(start().disabled).toBe(true);
   await click(start());
@@ -147,6 +163,7 @@ it.each(['Kanban', 'Tabelle'])('links a filtered-out prerequisite in %s, preserv
   expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Karte ' + parent.title);
   expect(api.teamMemberRunForCard).toHaveBeenLastCalledWith({ ...scope, cardId: parent.id });
   expect(host.querySelector('.team-run-links')).toBeNull();
+  await chooseAgent();
   expect(start().disabled).toBe(false);
   expect(api.startTeamMemberAgent).not.toHaveBeenCalled();
 });
@@ -186,6 +203,7 @@ it('removes links and start permission from a cached board until the current tea
   const { board, api } = install([parent, released]);
   await act(async () => root.render(<RemoteTeamBoardView {...scope} projectName={board.projectName}
     focusCardId={child.id} onTeam={vi.fn()} />));
+  await chooseAgent();
   expect(start().disabled).toBe(false);
   expect(button('.team-run-links button').textContent).toBe(parent.title);
   api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));

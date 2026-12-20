@@ -266,6 +266,7 @@ it('makes a sourced, editable proposal for a current card and leaves acceptance 
       item.textContent === 'Planung aus Nachricht vorschlagen')!;
     await act(async () => { human.click(); });
     expect(view.host.textContent).toContain('Entwurf aus Teamnachricht');
+    expect(view.host.textContent).not.toContain('Nachricht als nächsten Schritt übernehmen');
     expect(view.host.querySelector<HTMLInputElement>('[aria-label="Planungsbereich aus Gespräch"]')?.value).toBe('Current area');
     await typeInto(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')!,
       'The team agreed to review ownership.');
@@ -295,6 +296,59 @@ it('makes a sourced, editable proposal for a current card and leaves acceptance 
       sourceMessageId: source.id, sourceManagerReplyId: reply.id,
       nextStep: 'Review the handoff with the owner.' }));
     expect(view.host.textContent).toContain('bis zur Prüfung durch Owner oder Projekt-Admin unverändert');
+  } finally { await view.unmount(); }
+});
+
+it('copies a confirmed card-topic message into an editable step and still requires explicit submission', async () => {
+  const topicCardId = 'card-1';
+  const source = sample({ topicCardId, body: 'Check the mobile navigation with a screen reader.' });
+  const board = { cards: [{ id: topicCardId, title: 'Review setup', planningArea: 'Current area',
+    nextStep: 'Existing task', revision: 3 }] };
+  const proposeTeamCardPlanning = vi.fn(async (input: Record<string, unknown>) => ({
+    request: { id: 'request-1', cardId: input.cardId, sourceMessageId: input.sourceMessageId,
+      sourceManagerReplyId: input.sourceManagerReplyId }, repeated: false }));
+  const messages = vi.fn().mockResolvedValue([source]);
+  const teamBoard = vi.fn().mockResolvedValue(board);
+  const view = mount({ listTeamProjectMessages: messages, teamBoard,
+    proposeTeamCardPlanning }, true, board.cards, false, true);
+  try {
+    await act(async () => { view.root.render(view.view(true, memberId, { cardId: topicCardId, token: 1 })); });
+    const button = (text: string) => [...view.host.querySelectorAll('button')].find(item => item.textContent === text)!;
+    await act(async () => { button('Planung aus Nachricht vorschlagen').click(); });
+    const field = view.host.querySelector<HTMLInputElement>('[aria-label="Nächster Schritt aus Gespräch"]')!;
+    expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: topicCardId, expectedMemberId: memberId });
+    expect(field.value).toBe('Existing task');
+    expect(view.host.querySelector<HTMLSelectElement>('[aria-label="Karte für Planungsvorschlag"]')?.disabled).toBe(true);
+    await act(async () => { button('Nachricht als nächsten Schritt übernehmen').click(); });
+    expect(field.value).toBe(source.body);
+    expect(view.host.textContent).toContain('Bisheriger Schritt');
+    expect(proposeTeamCardPlanning).not.toHaveBeenCalled();
+    messages.mockResolvedValueOnce([{ ...source, topicCardId: 'other' }]);
+    await act(async () => { button('Zur Prüfung einreichen').click(); });
+    expect(proposeTeamCardPlanning).not.toHaveBeenCalled();
+    expect(field.value).toBe(source.body);
+    await act(async () => { button('Zur Prüfung einreichen').click(); });
+    expect(messages).toHaveBeenLastCalledWith({ workspaceId, projectId, topicCardId, expectedMemberId: memberId });
+    expect(proposeTeamCardPlanning).toHaveBeenCalledTimes(1);
+    expect(proposeTeamCardPlanning).toHaveBeenCalledWith(expect.objectContaining({ cardId: topicCardId, baseRevision: 3,
+      sourceMessageId: source.id, sourceManagerReplyId: null, nextStep: source.body, planningArea: 'Current area',
+      rationale: 'Bitte den Vorschlag aus dem Kartengespräch prüfen.' }));
+    expect(view.host.textContent).toContain('bis zur Prüfung durch Owner oder Projekt-Admin unverändert');
+  } finally { await view.unmount(); }
+});
+
+it.each(['A'.repeat(241), 'One\nTwo', '[Sensitive planning text hidden]'])('keeps an unsuitable card message out of automatic prefill', async body => {
+  const topicCardId = 'card-1';
+  const source = sample({ topicCardId, body });
+  const card = { id: topicCardId, title: 'Review', nextStep: 'Original step', revision: 1 };
+  const view = mount({ listTeamProjectMessages: async () => [source], teamBoard: async () => ({ cards: [card] }) },
+    true, [card], false, true);
+  try {
+    await act(async () => { view.root.render(view.view(true, memberId, { cardId: topicCardId, token: 1 })); });
+    await act(async () => { [...view.host.querySelectorAll('button')].find(item =>
+      item.textContent === 'Planung aus Nachricht vorschlagen')!.click(); });
+    expect(view.host.textContent).not.toContain('Nachricht als nächsten Schritt übernehmen');
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Nächster Schritt aus Gespräch"]')?.value).toBe('Original step');
   } finally { await view.unmount(); }
 });
 
@@ -1205,6 +1259,49 @@ it('allows reading other topics and explicitly clearing a sealed draft after los
     expect(discardTeamProjectMessage).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId,
       expectedMemberId: memberId, mutationId: pending.mutationId });
     expect(view.host.querySelector('.team-discussion-pending')).toBeNull();
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); }
+});
+
+it('indexes only real marked messages of the current topic and focuses the selected source without posting', async () => {
+  const sources = [sample({ id: 'm1', body: '@Manager Engine bereit?' }),
+    sample({ id: 'm2', body: '@Manager Läuft es mobil?', authorName: 'Jo' }),
+    sample({ id: 'empty', body: '@Manager ' }), sample({ id: 'own', authorId: memberId, body: '@Manager Selbst' }),
+    sample({ id: 'card', topicCardId: 'other', body: '@Manager Andere Karte' }),
+    sample({ id: 'other', projectId: 'other', body: '@Manager Fremdes Projekt' }),
+    sample({ id: 'inline', body: 'Hallo @Manager' })];
+  const listTeamProjectMessages = vi.fn().mockResolvedValue(sources);
+  const postTeamProjectMessage = vi.fn();
+  const requestTeamManagerReply = vi.fn();
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage, requestTeamManagerReply,
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId, repliesSupported: false }) }, true, [], true);
+  try {
+    await act(async () => view.root.render(view.view()));
+    const menu = () => view.host.querySelector<HTMLSelectElement>('.manager-marked-questions');
+    expect([...menu()!.options].map(option => option.value)).toEqual(['', 'm2', 'm1']);
+    expect(menu()!.options[1]!.textContent).toContain('Jo');
+    expect(menu()!.options[1]!.textContent).toContain('Läuft es mobil?');
+    await act(async () => {
+      menu()!.value = 'm1';
+      menu()!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(document.activeElement).toBe(view.host.querySelector('#team-message-m1'));
+    const click = async (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+    await click('.team-discussion-mute');
+    expect(menu()).toBeNull();
+    await click('.team-discussion-mute');
+    expect(menu()).toBeTruthy();
+    listTeamProjectMessages.mockResolvedValue([]);
+    await click('.team-discussion-refresh');
+    expect(menu()).toBeNull();
+    listTeamProjectMessages.mockResolvedValue(sources);
+    await click('.team-discussion-refresh');
+    expect(menu()).toBeTruthy();
+    listTeamProjectMessages.mockRejectedValue(new Error('Team access was revoked'));
+    await click('.team-discussion-refresh');
+    expect(menu()).toBeNull();
+    expect(view.host.textContent).not.toContain('Läuft es mobil?');
+    expect(requestTeamManagerReply).not.toHaveBeenCalled();
     expect(postTeamProjectMessage).not.toHaveBeenCalled();
   } finally { await view.unmount(); }
 });

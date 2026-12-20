@@ -4,6 +4,7 @@ import type { AgentDetection } from '../../shared/types';
 import { agentPrograms, confirmationLabels, type AgentProgramRequest, type ProgramOutcome } from '../../shared/agent-program';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
+import { availabilityText } from './agent-availability-language';
 import { programLabels } from './agent-program-language';
 import './agent-program.css';
 
@@ -79,7 +80,9 @@ export function AgentProgramHelp({ item, detecting, onRecheck, onPath }: Props) 
   </button>;
   return <div className="agent-program-help">
     <small role="status">{!item.available ? t('unavailable') :
-      action === 'loginStatus' ? t('checking') : t(loginState)}</small>
+      action === 'loginStatus' ? t('checking') : item.status === 'found' &&
+      (kind === 'codex' || kind === 'claude') && /(?:^|[\\/])(codex|claude)(?:\.exe|\.cmd)?$/i.test(item.command)
+        ? availabilityText(language)('version') : t(loginState)}</small>
     {!item.available && <>
       {missing && program && !program.winget && <small>{kind === 'gemini' && t('gemini') + ' '}{t('manual')}</small>}
       <div className="program-actions">

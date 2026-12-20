@@ -113,18 +113,36 @@ it('exposes the same assignee through the authenticated shared board and rejects
 
 it('adds the nullable assignee field when opening a pre-assignment database', () => {
   const f = fixture();
+  // A pre-assignment database could not contain any of today's triggers
+  // referencing the missing field. Require every removed definition back.
+  const assignmentRules = (store: StudioStore) => store.db.prepare(`SELECT name,sql FROM sqlite_schema
+    WHERE type='trigger' AND tbl_name='cards' AND instr(lower(sql),'assignee_member_id') > 0
+    ORDER BY name`).all() as Array<{ name: string; sql: string }>;
+  const expected = assignmentRules(f.store);
   try {
-    // The old schema predates both the field and the trigger which revokes a follow-up on reassignment.
-    f.store.db.exec('DROP TRIGGER follow_on_assignment; ALTER TABLE cards DROP COLUMN assignee_member_id');
+    expect(expected.map(rule => rule.name)).toEqual(expect.arrayContaining([
+      'follow_on_assignment', 'archive_state_changed', 'work_area_card',
+    ]));
+    for (const { name } of expected) {
+      expect(name).toMatch(/^[a-zA-Z0-9_]+$/);
+      f.store.db.exec('DROP TRIGGER "' + name + '"');
+    }
+    f.store.db.exec('ALTER TABLE cards DROP COLUMN assignee_member_id');
+    expect(assignmentRules(f.store)).toEqual([]);
   } finally { f.store.close(); }
   const reopened = new StudioStore(f.file);
   try {
     expect(reopened.card(f.card.id).assigneeMemberId).toBeNull();
     expect((reopened.db.pragma('table_info(cards)') as Array<{ name: string }>).some((row) => row.name === 'assignee_member_id')).toBe(true);
-    expect(reopened.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'follow_on_assignment'").get())
-      .toBeDefined();
+    expect(assignmentRules(reopened)).toEqual(expected);
+    const stamp = () => reopened.db.prepare('SELECT stamp FROM team_card_archive_states WHERE card_id = ?')
+      .pluck().get(f.card.id);
+    const before = stamp();
+    expect(before).toMatch(/^[a-f0-9]{32}$/);
     expect(assignTeamCard(reopened, { credential: f.owner.credential, projectId: f.project.id, cardId: f.card.id,
       expectedRevision: 0, mutationId: randomUUID(), assigneeMemberId: f.member.member.id }).assigneeMemberId).toBe(f.member.member.id);
+    expect(stamp()).toMatch(/^[a-f0-9]{32}$/);
+    expect(stamp()).not.toBe(before);
   } finally { reopened.close(); }
 });
 

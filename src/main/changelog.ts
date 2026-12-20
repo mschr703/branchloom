@@ -5,6 +5,7 @@ import type { ChangelogAgentRun, ChangelogCardEvent, ChangelogCodexEvent, Change
 import { worktreeRepositoryKey } from './git-worktree';
 import { attachPushContext } from './changelog-push';
 import { changelogGitDetails } from './changelog-git';
+import { changelogReversals } from './changelog-reversals';
 import type { CardWorktree } from './store';
 import type { StudioStore } from './store';
 
@@ -291,7 +292,9 @@ export async function projectChangelog(store: StudioStore, projectId: string, pe
   const ready = async (commits: ChangelogCommit[], moreAvailable: boolean): Promise<ProjectChangelog> => {
     const detail = await changelogGitDetails(project.path, commits, since, checkedAt, git);
     await attachPushContext(store, projectId, project.path, detail, since, checkedAt, git);
-    return { ...base, state: 'ready', head: hash, moreAvailable, issues, checkedWorktrees, ...detail };
+    const reversals = await changelogReversals(store, projectId, hash, since, checkedAt);
+    return { ...base, state: 'ready', head: hash, moreAvailable, issues, checkedWorktrees, ...detail,
+      ...(reversals.length ? { reversals } : {}) };
   };
   if (scope === 'head') return ready(withHeadSource, headHistory.moreAvailable);
 

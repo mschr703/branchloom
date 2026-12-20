@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { TransferPreview, TransferSource } from '../../src/shared/team-plan-transfer';
 import { SharePlan } from '../../src/renderer/components/SharePlan';
+import { transferChoiceText } from '../../src/renderer/components/transfer-choice-language';
 import { accountText } from '../../src/renderer/components/account-language';
 import { teamAccessText } from '../../src/renderer/components/team-access-language';
 import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
@@ -46,6 +47,70 @@ function setup(changes: Partial<TransferPreview> = {}) {
   return { api, host, render, busy, onOpen, onStopped, button, click, alert };
 }
 
+const choices: NonNullable<TransferPreview['choices']> = [
+  { id: 'idea', kind: 'idea', title: 'Reviewed idea', selected: false },
+  { id: 'draft', kind: 'node', title: 'Optional box', selected: false },
+  { id: 'edge', kind: 'edge', title: 'Visible edge', selected: false, requires: ['draft'], endpoints: ['Optional box','Accepted'] },
+  { id: 'private', kind: 'node', title: '', selected: false, withheld: true },
+  { id: 'placeholder', kind: 'node', title: '', selected: false, attachment: true },
+];
+
+async function expandChoices(host: HTMLElement) {
+  const panel = host.querySelector<HTMLDetailsElement>('.transfer-choices details')!;
+  await act(async () => { panel.open = true; panel.dispatchEvent(new Event('toggle')); });
+  return [...host.querySelectorAll<HTMLInputElement>('.transfer-choice-list input')];
+}
+
+it.each(LANGUAGE_OPTIONS)('requires a new review after selecting a private sketch in $value', async ({ value }) => {
+  const { host, api, render, click, button } = setup({ choices });
+  const t = transferChoiceText(value);
+  await render(source, value);
+  expect(host.textContent).toContain(t('title'));
+  expect(host.textContent).not.toContain('Optional box');
+  const fields = await expandChoices(host);
+  expect(fields).toHaveLength(5);
+  expect(fields.every(item => !item.checked)).toBe(true);
+  expect(fields[2]!.disabled).toBe(true);
+  expect(fields[3]!.disabled).toBe(true);
+  expect(host.textContent).toContain(t('placeholder'));
+  await click(fields[1]!);
+  expect(fields[2]!.disabled).toBe(false);
+  await click(fields[2]!);
+  expect(button().disabled).toBe(true);
+  expect(host.textContent).not.toContain('Find the open requests');
+  expect(api.previewTeamTransfer).toHaveBeenCalledTimes(1);
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  await click(fields[1]!);
+  expect(fields[2]!.checked).toBe(false);
+  expect(fields[2]!.disabled).toBe(true);
+  expect(button().disabled).toBe(false);
+  await click(fields[0]!);
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...preview, previewId: 'updated',
+    choices: choices.map(item => ({ ...item, selected: item.id === 'idea' })),
+    review: [{ title: 'Reviewed idea', detail: 'The exact selected text' }] });
+  await click([...host.querySelectorAll('button')].find(item => item.textContent === t('check'))!);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: ['idea'] });
+  expect(host.textContent).toContain('The exact selected text');
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  await click(button());
+  expect(api.confirmTeamTransfer).toHaveBeenCalledExactlyOnceWith({
+    ...source, previewId: 'updated', confirmed: true, retainLocalChanges: false,
+  });
+});
+
+it('does not let a pending request pick other entries or carry its choices to another team', async () => {
+  const { api, host, render } = setup({ choices: choices.map(item => ({ ...item, selected: item.id === 'idea' })), canCancel: true });
+  await render();
+  const inputs = await expandChoices(host);
+  expect(inputs[0]!.checked).toBe(true);
+  expect(inputs.every(field => field.disabled)).toBe(true);
+  const target = { ...source, workspaceId: 'next', expectedMemberId: 'other' };
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...preview, ...target, previewId: 'different', choices });
+  await render(target);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith(target);
+  expect((await expandChoices(host)).every(field => !field.checked)).toBe(true);
+});
+
 it.each(LANGUAGE_OPTIONS)('reviews the local plan, omissions and Git status before sharing in $value', async ({ value }) => {
   const { host, api, render, button, onOpen, busy } = setup();
   const t = accountText(value);
@@ -65,6 +130,124 @@ it.each(LANGUAGE_OPTIONS)('reviews the local plan, omissions and Git status befo
   expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
   expect(onOpen).not.toHaveBeenCalled();
   expect(busy).not.toHaveBeenCalled();
+});
+
+const templateRef = { id: 'template', revision: 3 };
+const menu = { name: 'Menu', tasks: [{ id: 'step-a', title: 'Build menu', description: 'Menus for mobile', after: [],
+  steps: [{ columnId: 'active', role: 'coding' as const, requireApproval: true, instruction: 'Show all options' }] },
+  { id: 'step-b', title: 'Test menu', description: '', after: ['step-a'],
+    steps: [{ columnId: 'active', role: null, requireApproval: false, instruction: 'Check the title' }] }] };
+const templates = { choices: [{ ...templateRef, name: menu.name }], selected: [], columns: [{ id: 'active', name: 'Building' }] };
+const readTemplate = { ...templates, inspecting: { ...templateRef, plan: menu } };
+const included = { ...templates, selected: [{ ...templateRef, plan: menu }] };
+const transfer = { ...preview, workflow: { templates: 1, order: [] }, templatePreview: templates };
+const inspect = (host: HTMLElement) => act(async () => {
+  const box = host.querySelector<HTMLSelectElement>('.transfer-templates select')!;
+  box.value = templateRef.id;
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+});
+
+it.each(LANGUAGE_OPTIONS)('reviews the complete template before opt-in and does not send its texts as user input in $value', async ({ value }) => {
+  const t = accountText(value);
+  const { host, api, render, click, button } = setup(transfer);
+  await render(source, value);
+  expect(host.textContent).toContain(t('templateHint'));
+  expect(host.textContent).not.toContain('Check the title');
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, previewId: 'read', templatePreview: readTemplate });
+  await inspect(host);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: [], inspectWorkflowTemplate: templateRef });
+  for (const text of ['Menu', 'Build menu', 'Menus for mobile', 'Show all options', 'Building', 'Test menu', 'Check the title'])
+    expect(host.querySelector('.transfer-template-text')?.textContent).toContain(text);
+  expect(button().disabled).toBe(true);
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  const add = host.querySelector<HTMLButtonElement>('.transfer-templates .secondary-button')!;
+  expect(add.textContent).toBe(t('includeTemplate'));
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, previewId: 'selected', templatePreview: included, workflowTemplateCount: 1 });
+  await click(add);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: [], includeWorkflowTemplates: [templateRef] });
+  expect(host.textContent).toContain(t('templateIncluded'));
+  expect(host.textContent).toContain('Show all options');
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+  await click(button());
+  expect(api.confirmTeamTransfer).toHaveBeenCalledExactlyOnceWith({ ...source, previewId: 'selected', confirmed: true, retainLocalChanges: false });
+});
+
+it('preserves selected templates across sketch review and permits removing each before submission', async () => {
+  const { host, api, render, click } = setup({ ...transfer, choices });
+  await render();
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, previewId: 'read', choices, templatePreview: readTemplate });
+  await inspect(host);
+  const selected = { ...transfer, previewId: 'chosen', choices, templatePreview: included, workflowTemplateCount: 1 };
+  api.previewTeamTransfer.mockResolvedValueOnce(selected);
+  await click(host.querySelector('.transfer-templates .secondary-button')!);
+  await click((await expandChoices(host))[0]!);
+  const revised = choices.map(item => ({ ...item, selected: item.id === 'idea' }));
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...selected, previewId: 'drawing', choices: revised });
+  await click(host.querySelector('.transfer-choices .secondary-button')!);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: ['idea'], includeWorkflowTemplates: [templateRef] });
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, previewId: 'only-idea', choices: revised });
+  await click(host.querySelector('.transfer-templates .text-button')!);
+  expect(api.previewTeamTransfer).toHaveBeenLastCalledWith({ ...source, includeIds: ['idea'] });
+  expect(host.textContent).not.toContain('Show all options');
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+});
+
+it('does not expose blocked templates or allow opting into a changed review', async () => {
+  const { host, api, render, button, click } = setup(transfer);
+  await render();
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, templatePreview: { ...templates,
+    inspecting: { ...templateRef, issue: 'unavailable' } } });
+  await inspect(host);
+  expect(host.textContent).toContain(de('templateUnavailable'));
+  expect(host.querySelector('.transfer-templates .secondary-button')).toBeNull();
+  expect(button().disabled).toBe(true);
+  await click(host.querySelector('.transfer-templates .text-button')!);
+  api.previewTeamTransfer.mockResolvedValueOnce({ ...transfer, templatePreview: { ...readTemplate,
+    inspecting: { ...readTemplate.inspecting, revision: 4 } } });
+  await inspect(host);
+  expect(host.textContent).toContain(de('updated'));
+  expect(host.textContent).not.toContain('Show all options');
+  expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
+});
+
+it('leaves old servers usable and templates private', async () => {
+  const { host, render, button } = setup({ templateSupportMissing: true, workflow: { templates: 2, order: [] } });
+  await render();
+  expect(host.textContent).toContain(de('templateUnsupported'));
+  expect(host.querySelector('.transfer-templates')).toBeNull();
+  expect(button().disabled).toBe(false);
+});
+
+const workflow = { templates: 3, order: [{ first: 'Milestone · #a1a1a1', next: 'Review · #b2b2b2' }] };
+
+it.each(LANGUAGE_OPTIONS)('shows local workflow order and private templates without sending preview fields in $value', async ({ value }) => {
+  const { host, api, render, click, button } = setup({ workflow });
+  const t = accountText(value);
+  await render(source, value);
+  expect(host.textContent).toContain(t('workflowOrder'));
+  expect(host.textContent).toContain('Milestone · #a1a1a1 → Review · #b2b2b2');
+  expect(host.textContent).toContain(t('workflowGates'));
+  expect(host.textContent).toContain(t('localTemplates') + '3');
+  expect(host.textContent).not.toContain(t('checkOrder'));
+  await click(button());
+  expect(api.confirmTeamTransfer).toHaveBeenCalledExactlyOnceWith({
+    ...source, previewId: preview.previewId, confirmed: true, retainLocalChanges: false,
+  });
+});
+
+it('warns before recovering an earlier plan with different dependencies', async () => {
+  const visible = setup({ workflow, previouslyImported: true, localChanged: true });
+  await visible.render();
+  expect(visible.host.textContent).toContain(de('checkOrder'));
+  expect(visible.host.textContent).not.toContain(de('workflowGates'));
+  expect(visible.button().disabled).toBe(true);
+});
+
+it('never reveals blocked order labels', async () => {
+  const blocked = setup({ workflow, blocked: true });
+  await blocked.render();
+  expect(blocked.host.textContent).not.toContain('Milestone');
+  expect(blocked.host.textContent).not.toContain(de('workflowOrder'));
 });
 
 it('confirms only the reviewed identity and preview once, then opens the returned team project', async () => {

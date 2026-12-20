@@ -312,11 +312,11 @@ it('keeps a manual stop immediate and emits no late evidence after runner dispos
     runner.stop(run.id);
     expect(store.session(run.id).state).toBe('stopped');
     expect(events.some((event) => event.sessionId === run.id && event.type === 'state' && event.state === 'stopped')).toBe(true);
-    expect(() => runner!.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false }))
-      .toThrow('Git-Ergebnisaufnahme');
-    for (let attempt = 0; attempt < 120 && !releaseResult; attempt += 1)
-      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
-    expect(releaseResult).not.toBeNull();
+    const restart = () => runner!.start({ cardId: card.id, agentId: agent.id, prompt: '', mode: 'one-shot', useWorktree: false });
+    expect(restart).toThrow(runner.hasLiveProcess(run.id) ? 'Stopp angefordert' : 'Git-Ergebnisaufnahme');
+    await vi.waitFor(() => expect(releaseResult).not.toBeNull(), { timeout: 5_000, interval: 25 });
+    expect(runner.hasLiveProcess(run.id)).toBe(false);
+    expect(restart).toThrow('Git-Ergebnisaufnahme');
     expect(onFinished).not.toHaveBeenCalled();
     runner.dispose();
     releaseResult!(true);

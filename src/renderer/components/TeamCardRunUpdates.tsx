@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { TeamMemberRunCheckpoint, TeamMemberRunEvent, TeamRunSystemMessage } from '../../main/team-workspace';
 import type { TeamManagerInitiative } from '../../main/team-manager-settings';
 import { teamManagerUpdates } from '../team-manager-updates';
+import { TeamRunSupplement } from './TeamRunSupplement';
 
 const RUN_EVENT_TEXT: Record<TeamMemberRunEvent['kind'], string> = {
   reserved: 'Lauf für diese Karte reserviert.',
@@ -34,6 +35,7 @@ export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, c
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [loadedRunId, setLoadedRunId] = useState<string | null>(null);
+  const [historyRead, setHistoryRead] = useState(0);
   const scopeRef = useRef(0);
   const readEpochRef = useRef(0);
   const pendingRef = useRef(false);
@@ -77,7 +79,11 @@ export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, c
       } finally { if (scope === scopeRef.current && token === requestToken) pendingRef.current = false; }
     };
     void load();
-    const timer = setInterval(() => { void load(); }, 5_000);
+    const timer = setInterval(() => {
+      // Older pages stop polling events, but a visible supplement still needs its separate authorization.
+      if (active && selectedRunId && !document.hidden) setHistoryRead(current => current + 1);
+      void load();
+    }, 5_000);
     const onVisibilityChange = () => {
       if (document.hidden) return;
       // Recheck access before showing a feed fetched while the view was away.
@@ -142,6 +148,9 @@ export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, c
     {observedAt ? <p>Zuletzt abgerufen <time dateTime={observedAt}>{new Date(observedAt).toLocaleString('de-DE',
       { dateStyle: 'short', timeStyle: 'short' })}</time> · kein Live-Prozessbeleg.</p> : null}
     {error ? <p role="status">Laufmeldungen derzeit nicht erreichbar.</p> : null}
+    {active && selectedRunId && !error && loadedRunId === selectedRunId && displayEvents.length > 0 &&
+      <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={expectedMemberId}
+        cardId={cardId} historyRunId={selectedRunId} historyRead={historyRead} />}
     {selectedRunId && !error && loadedRunId === selectedRunId && !displayEvents.length ?
       <p>Für diesen Lauf liegen keine Ereignisse vor.</p> : null}
     {selectedRunId ? <ol aria-label="Quellereignisse dieses Laufs">{displayEvents.slice(-visibleCount).reverse().map((event) => <li

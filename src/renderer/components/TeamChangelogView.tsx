@@ -2,11 +2,15 @@ import { useWorkspaceText } from '../workspace-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
+import { MEMBER_RUN_STALE_AFTER_MS } from '../../shared/member-run-freshness';
 import { fullTime } from '../changelog-layout';
 import { historyAccess, readTeamHistory, type TeamHistory, type TeamHistoryEntry, type TeamHistoryView } from '../team-changelog';
 import { ChangelogDrawer, ChangelogRevision } from './ChangelogInspector';
 import { ChangelogList, type ChangelogRow } from './ChangelogList';
 import { TeamChangelogRuns } from './TeamChangelogRuns';
+import { projectActivityText } from '../team-project-language';
+import { useUiLanguage } from '../ui-language';
+import { ReportedChecks } from './JointCheckSummaryView';
 import './changelog.css';
 import './team-changelog.css';
 
@@ -26,6 +30,7 @@ function Receipt({ entry, onOpenCard, close }: {
       {entry.reportBase && <><dt>Ausgangsstand</dt><dd><ChangelogRevision hash={entry.reportBase} /></dd></>}
       <dt>Commit</dt><dd><ChangelogRevision hash={entry.commit} /></dd>
     </dl>
+    {entry.checks && <ReportedChecks commit={entry.commit} status={entry.checks} />}
     <h4>Beteiligte Karten</h4>
     {entry.links.map(link => <button key={link.cardId} type="button" className="cl-link cl-push-change"
       onClick={() => { close(); onOpenCard(link.cardId); }}>
@@ -95,8 +100,10 @@ export function TeamHistoryPage(props: PageProps) {
 
 function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, children }: PageProps) {
   const tx = useWorkspaceText();
+  const t = projectActivityText[useUiLanguage()];
   const milestones = view === 'milestones';
   const account = useRef(expectedMemberId);
+  const validUntil = useRef<number | undefined>(undefined);
   const [history, setHistory] = useState<TeamHistory | null>();
   const [busy, setBusy] = useState(true);
   const [refresh, setRefresh] = useState(0);
@@ -105,38 +112,66 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, c
   const runs = history?.runs.filter(run => Date.parse(run.at) >= startTime(history.observedAt, hours)) ?? [];
 
   useEffect(() => {
-    let active = true;
+    let generation = 0;
     let pending = false;
+    let deadline: number | undefined;
+    // A stalled poll must not leave a withdrawn summary or a previous reader's detail visible indefinitely.
+    const expire = () => {
+      generation++;
+      pending = false;
+      window.clearTimeout(deadline);
+      deadline = undefined;
+      validUntil.current = undefined;
+      setHistory(null);
+      setBusy(false);
+    };
     async function read() {
       if (pending || document.hidden) return;
       pending = true;
+      const request = ++generation;
+      const started = Date.now();
+      if (!milestones && deadline === undefined) {
+        // A manual refresh cannot extend the previous snapshot's lifetime.
+        const remaining = validUntil.current === undefined ? MEMBER_RUN_STALE_AFTER_MS : validUntil.current - started;
+        if (remaining <= 0) setHistory(undefined);
+        deadline = window.setTimeout(expire, remaining <= 0 ? MEMBER_RUN_STALE_AFTER_MS : remaining);
+      }
       setBusy(true);
       try {
         const access = await historyAccess({ workspaceId, projectId, expectedMemberId: account.current });
-        if (!active) return;
+        if (request !== generation) return;
         account.current = access.scope.expectedMemberId;
         // Remove a private preview or confirmation before awaiting potentially slow board reads.
         if (!access.canStartAgent) setHistory(current => current?.canStartAgent ? undefined : current);
-        const page = await readTeamHistory(access, view);
-        if (active) setHistory(page);
+        const page = await readTeamHistory(access, view, t);
+        if (request !== generation) return;
+        if (!milestones) {
+          const age = Date.now() - started;
+          if (age < 0 || age >= MEMBER_RUN_STALE_AFTER_MS || document.hidden) return expire();
+          window.clearTimeout(deadline);
+          validUntil.current = started + MEMBER_RUN_STALE_AFTER_MS;
+          deadline = window.setTimeout(expire, MEMBER_RUN_STALE_AFTER_MS - age);
+        }
+        setHistory(page);
       } catch {
-        if (active) setHistory(null);
+        if (request === generation) expire();
       } finally {
-        pending = false;
-        if (active) setBusy(false);
+        if (request === generation) { pending = false; setBusy(false); }
       }
     }
+    const visibility = () => { if (document.hidden && !milestones) expire(); else void read(); };
     void read();
     const timer = window.setInterval(read, 30_000);
-    document.addEventListener('visibilitychange', read);
+    document.addEventListener('visibilitychange', visibility);
     window.addEventListener('branchloom:team-base-changed', reload);
     return () => {
-      active = false;
+      generation++;
+      window.clearTimeout(deadline);
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', read);
+      document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('branchloom:team-base-changed', reload);
     };
-  }, [workspaceId, projectId, view, refresh]);
+  }, [workspaceId, projectId, view, refresh, t, milestones]);
 
   return <section className="standard-page changelog-page team-history" data-view={view} aria-label={milestones ? tx('Zeitmaschine') : 'Changelog'}>
     <div className="cl-heading">

@@ -3,7 +3,8 @@ import { recordLocalManagerResult } from './team-manager-results';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type Database from 'better-sqlite3';
-import { assertRunMemory, type RunGitPoint, type RunGitResult, type RunLaunchEvidence, type RunLinkedQa, type SessionRunEvidence, type VersionCheck } from '../shared/session-evidence';
+import { assertRunMemory, runSources, type RunGitPoint, type RunGitResult, type RunLaunchEvidence, type RunLinkedQa, type SessionRunEvidence, type VersionCheck } from '../shared/session-evidence';
+import type { GitMemoryReceipt } from '../shared/card-memory';
 import type { StudioStore } from './store';
 import { codexTokenUsage } from '../shared/usage';
 
@@ -30,7 +31,7 @@ export function installSessionEvidence(db: Database.Database): void {
   CREATE TABLE IF NOT EXISTS session_run_memory (
     session_id TEXT NOT NULL REFERENCES session_run_evidence(session_id) ON DELETE CASCADE,
     position INTEGER NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL,
-    fingerprint TEXT NOT NULL, characters INTEGER NOT NULL, PRIMARY KEY(session_id, position)
+    fingerprint TEXT NOT NULL, characters INTEGER NOT NULL, git_commit TEXT, git_state TEXT, PRIMARY KEY(session_id, position)
   );
   CREATE TABLE IF NOT EXISTS session_run_qa (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -42,6 +43,9 @@ export function installSessionEvidence(db: Database.Database): void {
     git_scope TEXT NOT NULL, git_head TEXT NOT NULL, git_dirty INTEGER NOT NULL, git_checked_at TEXT NOT NULL,
     files_json TEXT NOT NULL, file_count INTEGER NOT NULL, truncated INTEGER NOT NULL, preexisting_changes INTEGER NOT NULL
   );`);
+  const columns = db.pragma('table_info(session_run_memory)') as Array<{ name: string }>;
+  if (!columns.some(column => column.name === 'git_commit')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_commit TEXT');
+  if (!columns.some(column => column.name === 'git_state')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_state TEXT');
 }
 
 function git(cwd: string, args: string[]): string | null {
@@ -143,7 +147,8 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
 
 export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvidence, 'version' | 'versionCheck' | 'versionCheckedAt' | 'recordedAt'>): void {
   store.session(input.sessionId);
-  if (input.agentName.length > 80 || !Array.isArray(input.sources) || input.sources.length > 7
+  if (input.agentName.length > 80 || !Array.isArray(input.sources) || input.sources.length > runSources.length
+    || input.sources.some(source => !runSources.includes(source))
     || new Set(input.sources).size !== input.sources.length
     || input.sources.includes('card-memory') !== (input.memory !== undefined)) throw new Error('Ungültiger Laufbeleg.');
   if (input.memory !== undefined) assertRunMemory(input.memory);
@@ -157,9 +162,9 @@ export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvi
         input.git.scope, input.git.head, input.git.dirty === null ? null : Number(input.git.dirty), input.git.checkedAt, new Date().toISOString());
     if (input.memory) {
       const insert = store.db.prepare(`INSERT INTO session_run_memory
-        (session_id, position, source_id, kind, fingerprint, characters) VALUES (?, ?, ?, ?, ?, ?)`);
-      input.memory.forEach(({ id, kind, fingerprint, characters }, index) =>
-        insert.run(input.sessionId, index, id, kind, fingerprint, characters));
+        (session_id, position, source_id, kind, fingerprint, characters, git_commit, git_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+      input.memory.forEach(({ id, kind, fingerprint, characters, git }, index) =>
+        insert.run(input.sessionId, index, id, kind, fingerprint, characters, git?.commit ?? null, git?.state ?? null));
     }
   })();
 }
@@ -188,8 +193,12 @@ export function sessionRunEvidence(store: StudioStore, input: { projectId: strin
     .get(session.id) as { input_tokens: number | null; cached_input_tokens: number | null; output_tokens: number | null } | undefined;
   const tokens = receipt && codexTokenUsage(receipt.input_tokens, receipt.cached_input_tokens, receipt.output_tokens);
   const sources = row ? JSON.parse(row.sources_json) as RunLaunchEvidence['sources'] : [];
-  const memory = sources.includes('card-memory') ? store.db.prepare(`SELECT source_id AS id, kind, fingerprint, characters
-    FROM session_run_memory WHERE session_id = ? ORDER BY position`).all(session.id) as NonNullable<RunLaunchEvidence['memory']> : [];
+  type StoredSource = NonNullable<RunLaunchEvidence['memory']>[number] &
+    { git_commit: string | null; git_state: GitMemoryReceipt['state'] | null };
+  const memory = sources.includes('card-memory') ? (store.db.prepare(`SELECT source_id AS id, kind, fingerprint, characters,
+    git_commit, git_state FROM session_run_memory WHERE session_id = ? ORDER BY position`).all(session.id) as StoredSource[])
+    .map(({ git_commit, git_state, ...item }) => git_commit && git_state
+      ? { ...item, git: { commit: git_commit, state: git_state } } : item) : [];
   const gitResultRow = store.db.prepare('SELECT * FROM session_run_git_result WHERE session_id = ?').get(session.id) as GitResultRow | undefined;
   const qa = store.db.prepare(`SELECT link.report_id, link.linked_at, report.status, report.started_at, report.ended_at,
     report.requested_url, report.viewport_width, report.viewport_height FROM session_run_qa link

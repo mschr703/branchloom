@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ArrowUpRight, Check, ChevronDown, Circle, CircleAlert, Clock3, GitCommitHorizontal, RefreshCw, SquareCheck, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, Circle, CircleAlert, Clock3, GitCommitHorizontal, RefreshCw, Search, SquareCheck, X } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
-import { activityAccessDenied } from '../team-activity-timeline';
+import { historyAccessDenied } from '../team-changelog';
 import { MEMBER_RUN_STALE_AFTER_MS } from '../../shared/member-run-freshness';
-import { reviewBaseMessages } from '../../shared/team-review-base';
 import { managerReportKey } from '../team-manager-attention';
-import { activityCardNumbers, activityLanes, activityWindow, adoptedBases, combinedTests, currentRead, projectHistory, reportTargets,
-  sharedGitReport, visibleCoordination, type ProjectEvent, type ProjectHistory, type TimeCluster } from '../team-project-activity';
+import { projectActivityText } from '../team-project-language';
+import { useUiLanguage } from '../ui-language';
+import { teamCardNumbers } from '../team-card-numbers';
+import { activityLanes, activityWindow, activityStatuses, adoptedBases, codexReceipts,
+  combinedTests, currentRead, filterActivity, projectHistory, reportTargets, type ActivityStatus,
+  sharedGitReport, visibleCoordination, type ProjectEvent, type ProjectHistory } from '../team-project-activity';
+import { TeamRunInspection } from './TeamChangelogRuns';
+import { ReportedChecks } from './JointCheckSummaryView';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { AgentProviderMark, AGENT_KIND_NAMES } from './AgentIdentity';
 import './team-project-activity.css';
@@ -26,13 +31,10 @@ type Props = {
   onReload: () => void;
 };
 type Current = Props & { board: CollaborativeTeamBoard; onDenied: () => void };
-const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const shortDate = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' });
-const longDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'medium' });
-const stamp = (at: number) => <time dateTime={new Date(at).toISOString()} title={longDate.format(at)}>{time.format(at)}</time>;
-const denied = (reason: unknown) => activityAccessDenied(reason) ||
-  /HTTP 40[13]|access denied|access revoked|Teamkonto hat sich geändert/i.test(String(reason)) ||
-  String(reason).includes(reviewBaseMessages.denied);
+type Text = typeof projectActivityText.de;
+const stamp = (at: number, t: Text) => <time dateTime={new Date(at).toISOString()} title={t.longDate.format(at)}>{t.time.format(at)}</time>;
+const denied = (reason: unknown) => historyAccessDenied(reason) ||
+  /Zugriff auf lokale Teamläufe nicht bestätigt/i.test(String(reason));
 const icons = { start: Clock3, report: Circle, success: Check, attention: CircleAlert, failed: X,
   review: SquareCheck, git: GitCommitHorizontal, base: GitCommitHorizontal };
 const reportLimit = 4;
@@ -75,7 +77,7 @@ function useProjectRead<T>(key: string, interval: number, read: (guard: Guard) =
   return page?.key === key ? page : undefined;
 }
 
-function useActivitySources(props: Current) {
+function useActivitySources(props: Current, t: Text) {
   const { board, memberId, onDenied } = props;
   const now = Date.now();
   const scope = { ...projectScope(props), expectedMemberId: memberId };
@@ -90,10 +92,10 @@ function useActivitySources(props: Current) {
   const history = recent?.value && currentRead(recent.startedAt, now) ? recent.value : null;
   // Confirmed base changes outlive the file shares. Never reconstruct them from a current commit or a test.
   const canReadBases = typeof window.studio.reviewBaseHistory === 'function';
-  const baseKey = history && canReadBases && board.cards.length > 1 ? JSON.stringify(board.cards.map(card => card.id).sort()) : '';
+  const baseKey = history && canReadBases && board.cards.length > 1 ? JSON.stringify([t.locale, board.cards.map(card => card.id).sort()]) : '';
   const baseRead = useProjectRead(baseKey, 20_000, async () => {
     const data = await window.studio.reviewBaseHistory(scope);
-    return { entries: adoptedBases(data, scope.projectId, board), truncated: data.truncated };
+    return { entries: adoptedBases(data, scope.projectId, board, t), truncated: data.truncated };
   }, onDenied);
   const bases = baseRead?.value && currentRead(baseRead.startedAt, now) ? baseRead.value : null;
   // Keep the 4s board refresh independent of manager reads. Invalidate immediately on changed links or permissions.
@@ -106,13 +108,14 @@ function useActivitySources(props: Current) {
   const overview = manager?.value && currentRead(manager.startedAt, now) ? manager.value : null;
   const groups = overview ? reportTargets(overview, board) : [];
   const targets = groups.slice(0, reportLimit);
-  const gitKey = targets.length ? JSON.stringify(targets.map(({ group, sharedAt }) =>
-    [group.groupId, group.revision, sharedAt, group.runs.map(run => [run.cardId, run.runId])])) : '';
+  const gitKey = targets.length ? t.locale + JSON.stringify(targets.map(({ group, sharedAt }) =>
+    [group.groupId, group.revision, sharedAt, group.sharedChecks?.status.revision,
+      group.runs.map(run => [run.cardId, run.runId])])) : '';
   const reports = useProjectRead(gitKey, 30_000, () => Promise.all(targets.map(async target => {
     try {
       const result = await window.studio.teamJointOverview({ ...projectScope(props), memberId,
         groupId: target.group.groupId, revision: target.group.revision });
-      return sharedGitReport(result, overview!, memberId, target);
+      return sharedGitReport(result, overview!, memberId, target, t);
     } catch (reason) {
       if (denied(reason)) throw reason;
       return null;
@@ -121,8 +124,8 @@ function useActivitySources(props: Current) {
   const receipts = reports?.value && currentRead(reports.startedAt, now)
     ? reports.value.filter(row => row !== null) : [];
   const entries = history ? [
-    ...projectHistory(history, board, memberId, Math.max(0, now - recent!.startedAt)),
-    ...(overview ? combinedTests(overview) : []), ...receipts, ...(bases?.entries ?? []),
+    ...projectHistory(history, board, memberId, Math.max(0, now - recent!.startedAt), t),
+    ...(overview ? combinedTests(overview, t) : []), ...receipts, ...(bases?.entries ?? []),
   ] : [];
   return { entries, history, overview, recent, basesMissing: !canReadBases || Boolean(baseRead && !bases),
     incomplete: Boolean(manager && !overview || overview?.truncated || bases?.truncated ||
@@ -134,10 +137,10 @@ function Marker({ event }: { event: ProjectEvent }) {
   return <span className="tpa-mark" data-tone={event.tone} aria-hidden="true"><Icon size={15} strokeWidth={2} /></span>;
 }
 
-function clusterTitle(actor: string, { items }: TimeCluster) {
+function clusterTitle(actor: string, items: ProjectEvent[], t: Text) {
   const first = items[0]!, last = items.at(-1)!;
-  return actor + ' · ' + (items.length === 1 ? first.title + ' · ' + longDate.format(first.at)
-    : items.length + ' Meldungen · ' + longDate.format(first.at) + ' bis ' + longDate.format(last.at));
+  return actor + ' · ' + (items.length === 1 ? first.title + ' · ' + t.longDate.format(first.at)
+    : t.events + ' · ' + items.length + ' · ' + t.longDate.format(first.at) + ' – ' + t.longDate.format(last.at));
 }
 
 function moveBetweenPoints(event: KeyboardEvent<HTMLButtonElement>) {
@@ -155,6 +158,8 @@ function moveBetweenPoints(event: KeyboardEvent<HTMLButtonElement>) {
 function TimePlot({ period, selection, select }: {
   period: ReturnType<typeof activityWindow>; selection: Set<string>; select: (items: ProjectEvent[]) => void;
 }) {
+  const t = projectActivityText[useUiLanguage()];
+  const { shortDate, time } = t;
   const axis = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(500);
   useLayoutEffect(() => {
@@ -167,15 +172,15 @@ function TimePlot({ period, selection, select }: {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const lanes = activityLanes(period, width);
+  const lanes = activityLanes(period, width, t);
   const { from, to } = period;
   const count = width < 360 ? 2 : width < 650 ? 3 : 5;
   const sameDate = new Date(from).toDateString() === new Date(to).toDateString();
   const ticks = Array.from({ length: count }, (_, i) => from + i * (to - from) / (count - 1));
-  return <div className="tpa-plot" role="group" aria-label="Meldungen nach Person und Uhrzeit"
+  return <div className="tpa-plot" role="group" aria-label={t.timeline}
     onKeyDown={event => { if (event.key === 'Escape') select([]); }}>
     <div className="tpa-scale">
-      <span>{sameDate ? shortDate.format(from) : 'Datum'}</span>
+      <span>{sameDate ? shortDate.format(from) : t.date}</span>
       <div className="tpa-track" ref={axis}>{ticks.map((tick, i) =>
         <time key={i} style={{ left: 100 * i / (count - 1) + '%' }} dateTime={new Date(tick).toISOString()}>
           {!sameDate && <span>{shortDate.format(tick)}</span>}{time.format(tick)}
@@ -189,7 +194,7 @@ function TimePlot({ period, selection, select }: {
           {lane.points.map((x, i) => <i className="tpa-tick" key={i} style={{ left: x * 100 + '%' }} />)}
           {lane.clusters.map(cluster => {
             const { items, x } = cluster;
-            const label = clusterTitle(lane.title, cluster);
+            const label = clusterTitle(lane.title, items, t);
             const pressed = items.some(item => selection.has(item.id));
             return <button type="button" className="tpa-point" key={items[0]!.id} style={{ left: x * 100 + '%' }}
               aria-pressed={pressed} aria-label={label} title={label} onKeyDown={moveBetweenPoints}
@@ -202,137 +207,189 @@ function TimePlot({ period, selection, select }: {
   </div>;
 }
 
-function EventRow({ entry, props, numbers, expanded, toggle }: {
+function EventRow({ entry, props, numbers, expanded, toggle, confirmedCodex }: {
+  confirmedCodex: boolean;
   entry: ProjectEvent; props: Current; numbers: ReadonlyMap<string, string>; expanded: boolean; toggle: () => void;
 }) {
+  const t = projectActivityText[useUiLanguage()];
   const panel = useId();
   const [codexRun, setCodexRun] = useState<string | null>(null);
   const { memberId, onOpenCard, board, canStartAgent } = props;
   const cards = entry.cardIds.map(id => board.cards.find(card => card.id === id)).filter(item => item !== undefined);
   if (!cards.length) return null;
-  const own = canStartAgent && entry.ownRun && entry.actor?.id === memberId && cards.length === 1;
+  const own = canStartAgent === true && entry.ownRun && entry.ownRun === entry.runId &&
+    entry.actor?.id === memberId && cards.length === 1 && entry.cardIds.length === 1;
+  const inspect = own && entry.inspectable && typeof window.studio.previewTeamMemberResult === 'function' &&
+    typeof window.studio.teamWorkspace === 'function';
   return <li className="tpa-event" data-current={entry.current}>
     <button className="tpa-event-summary" type="button" aria-expanded={expanded} aria-controls={expanded ? panel : undefined}
       onClick={toggle}>
-      <span className="tpa-date">{shortDate.format(entry.at)} {stamp(entry.at)}</span>
+      <span className="tpa-date">{t.shortDate.format(entry.at)} {stamp(entry.at, t)}</span>
       <Marker event={entry} />
       <span className="tpa-event-text"><strong>{entry.title}</strong>
-        <span>{entry.actor?.name || (entry.commit ? entry.source : 'Koordinator')}
+        <span>{entry.actor?.name || (entry.commit ? entry.source : t.coordinator)}
           {entry.commit && <> · <code title={entry.commit}>{entry.commit.slice(0, 10)}</code></>}
-          {own && expanded && codexRun === entry.ownRun && <> · <span className="tpa-provider"
-            title="Durch lokalen Verbrauchsbeleg bestätigt"><AgentProviderMark kind="codex" />{AGENT_KIND_NAMES.codex}</span></>}
-          {own && <span className="tpa-own"> · Eigener Lauf</span>}</span>
+          {own && (expanded ? codexRun === entry.ownRun : confirmedCodex) && <> · <span className="tpa-provider"
+            title={t.localProof}><AgentProviderMark kind="codex" />{AGENT_KIND_NAMES.codex}</span></>}
+          {own && <span className="tpa-own"> · {t.worker}</span>}</span>
       </span>
       <ChevronDown className="tpa-disclosure" size={16} aria-hidden="true" />
     </button>
     <div className="tpa-cards">{cards.map(card => {
       const number = numbers.get(card.id);
-      return <button key={card.id} type="button" aria-label={'Karte öffnen · ' + card.title + ' · ' + number}
+      return <button key={card.id} type="button" aria-label={t.openCard + ' · ' + card.title + ' · ' + number}
         onClick={() => onOpenCard(card.id)}>
         <bdi className="tpa-card-number">{number}</bdi><bdi>{card.title}</bdi><ArrowUpRight size={15} aria-hidden="true" />
       </button>;
-    })}</div>
+    })}
+      {inspect && <TeamRunInspection key={cards[0]!.revision} scope={{ ...projectScope(props), expectedMemberId: memberId }}
+        onOpenCard={onOpenCard} onDenied={props.onDenied} compact run={{ title: cards[0]!.title, label: numbers.get(cards[0]!.id)!,
+          runId: entry.ownRun!, cardId: cards[0]!.id, at: new Date(entry.at).toISOString() }} />}
+    </div>
     {expanded && <div className="tpa-details" id={panel}>
-      <span>{entry.source} · {longDate.format(entry.at)}{entry.runId && <> · Lauf <code>{entry.runId.slice(0, 8)}</code></>}</span>
-      {entry.commit && <p>Git-Stand <code>{entry.commit}</code> · {entry.tone === 'base'
-        ? 'Der Koordinator hat diesen Stand als Basis für neue Teamläufe bestätigt.'
-        : 'Diese Meldung allein belegt keine Übernahme als Projektbasis.'}</p>}
+      <span>{entry.source} · {t.longDate.format(entry.at)}{entry.runId && <> · {t.run} <code>{entry.runId}</code></>}</span>
+      {entry.commit && <p>{t.git} <code>{entry.commit}</code> · {entry.tone === 'base'
+        ? t.adopted : t.notAdopted}</p>}
+      {entry.commit && entry.checks && <ReportedChecks commit={entry.commit} status={entry.checks} />}
       {own && <LocalTeamUsage {...projectScope(props)} expectedMemberId={memberId} cardId={cards[0]!.id}
         runId={entry.ownRun} onCodexReceipt={setCodexRun} />}
     </div>}
   </li>;
 }
 
-const ranges = [['Ganzer Ausschnitt', 0], ['Letzte Stunde', 1], ['Letzte 24 Stunden', 24], ['Letzte 7 Tage', 168]] as const;
+const ranges = [['entire', 0], ['hour', 1], ['day', 24], ['week', 168]] as const;
+
+/** Only an explicit provider search may request an index of this member's visible local runs.
+ * Never send the search term, fetch a remote profile, or infer a provider from a card assignment. */
+function useProviderSearch(props: Current, entries: ProjectEvent[], query: string) {
+  const wantsProvider = props.canStartAgent === true &&
+    query.toLowerCase().split(/\s+/).includes('codex');
+  const visibleRuns = wantsProvider ? [...new Set(entries.filter(item => item.ownRun &&
+    item.actor?.id === props.memberId && item.runId === item.ownRun).map(item => item.ownRun!))].sort() : [];
+  const key = visibleRuns.length ? JSON.stringify(visibleRuns) : '';
+  const page = useProjectRead(key, 30_000, async () => {
+    const data = await window.studio.localTeamUsage({ ...projectScope(props), expectedMemberId: props.memberId, visibleRuns });
+    return codexReceipts(data, entries);
+  }, props.onDenied);
+  const receipts = page?.value && currentRead(page.startedAt, Date.now()) ? page.value : undefined;
+  return { receipts, loading: Boolean(key && !page), missing: Boolean(key && page && !receipts), wantsProvider };
+}
+
 function ActivityBody(props: Current) {
+  const t = projectActivityText[useUiLanguage()];
   const { board, attention } = props;
-  const { history, entries, recent, overview, incomplete, basesMissing } = useActivitySources(props);
+  const { history, entries, recent, overview, incomplete, basesMissing } = useActivitySources(props, t);
   const [hours, setHours] = useState(0);
   const [gitOnly, setGitOnly] = useState(false);
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState<ActivityStatus>('all');
   const [ids, setIds] = useState<string[]>([]);
   const [expanded, setExpanded] = useState('');
   const [limit, setLimit] = useState(16);
+  const search = useRef<HTMLInputElement>(null);
+  const placeholder = props.canStartAgent ? t.placeholder : t.shared;
+  const provider = useProviderSearch(props, entries, query);
   const select = (items: ProjectEvent[]) => {
     setIds(items.map(item => item.id));
     setExpanded(items.length === 1 ? items[0]!.id : '');
     setLimit(16);
   };
-  if (!recent) return <p className="tpa-state" role="status">Meldungen werden geladen …</p>;
-  if (!history) return <p className="tpa-state" role="status">{recent.value
-    ? 'Die letzte Abfrage ist veraltet. Lade die Meldungen erneut.'
-    : 'Der Verlauf ist gerade nicht erreichbar. Prüfe die Verbindung und lade erneut.'}</p>;
+  const reset = () => {
+    setHours(0); setGitOnly(false); setStatus('all'); setQuery(''); select([]);
+    search.current?.focus();
+  };
+  if (!recent) return <p className="tpa-state" role="status">{t.reading}</p>;
+  if (!history) return <p className="tpa-state" role="status">{recent.value ? t.outdated : t.unavailable}</p>;
   const observed = Math.max(Date.parse(board.observedAt), Date.parse(history.active.observedAt));
-  const gitEntries = entries.filter(entry => entry.commit && entry.at <= observed);
-  const period = activityWindow(gitOnly ? gitEntries : entries, observed, hours);
+  const available = entries.filter(entry => entry.at <= observed);
+  const filtered = Boolean(query.trim() || status !== 'all' || gitOnly || hours);
+  const matches = filterActivity(available, board, query, status, gitOnly, provider.receipts);
+  const period = activityWindow(matches, observed, hours);
   const selected = new Set(period.points.filter(item => ids.includes(item.id)).map(item => item.id));
   const rows = selected.size ? period.points.filter(item => selected.has(item.id)) : period.points;
-  const numbers = activityCardNumbers(board.cards);
-  const current = entries.filter(entry => entry.current);
-  const open = current.filter(entry => entry.current === 'fresh').length;
+  const first = rows[0];
+  const selection = selected.size && first ? clusterTitle(first.actor?.name ??
+    (first.tone === 'base' ? t.base : first.commit ? t.checks : t.coordinator), [...rows].reverse(), t) : '';
+  const numbers = teamCardNumbers(board.cards);
+  const current = period.points.filter(entry => entry.current);
   const stopping = current.filter(entry => entry.current === 'stopping').length;
-  const uncertain = current.length - open - stopping;
+  const uncertain = current.filter(entry => entry.current === 'uncertain').length;
   const truncated = board.truncated || history.active.checkpointsTruncated || history.active.truncated || history.hasMore;
   return <>
     <div className="tpa-context">
       <div>
-        <span>Stand {shortDate.format(observed)} {stamp(observed)}</span>
-        {open > 0 && <span className="tpa-fresh">{open === 1 ? '1 offener Lauf' : open + ' offene Läufe'}</span>}
-        {stopping > 0 && <span className="tpa-warn">{stopping} mit Stoppanforderung</span>}
-        {uncertain > 0 && <span className="tpa-warn">{uncertain} mit ungewissem Zustand</span>}
+        <span>{t.asOf} {t.shortDate.format(observed)} {stamp(observed, t)}</span>
+        {current.length > 0 && <span>{t.open} · {current.length}</span>}
+        {stopping > 0 && <span className="tpa-warn">{t.stop} · {stopping}</span>}
+        {uncertain > 0 && <span className="tpa-warn">{t.uncertain} · {uncertain}</span>}
       </div>
-      {(entries.length > 0 || hours !== 0 || gitOnly) && <div className="tpa-filters">
-        {(gitEntries.length > 0 || gitOnly) && <button type="button" className="tpa-git-filter" aria-pressed={gitOnly}
-          onClick={() => { setGitOnly(value => !value); select([]); }}>
-          {gitOnly ? <Check size={16} aria-hidden="true" /> : <GitCommitHorizontal size={16} aria-hidden="true" />}Nur Git
-        </button>}
-        <label>Zeitraum
+      {(available.length > 0 || filtered || query) && <div className="tpa-filters" role="search" aria-label={t.search}>
+        <label className="tpa-search">
+          <Search size={16} aria-hidden="true" />
+          <input ref={search} type="search" aria-label={t.search} placeholder={placeholder} value={query} maxLength={256}
+            title={props.canStartAgent ? placeholder + ' · ' + t.agentScope : placeholder} autoComplete="off" spellCheck={false}
+            onChange={event => { setQuery(event.target.value); select([]); }} />
+        </label>
+        <label>{t.period}
           <select value={hours} onChange={event => { setHours(Number(event.target.value)); select([]); }}>
-            {ranges.map(([name, value]) => <option key={value} value={value}>{name}</option>)}
+            {ranges.map(([key, value]) => <option key={value} value={value}>{t[key]}</option>)}
           </select>
         </label>
+        <label>{t.status}
+          <select className="tpa-status" value={status} onChange={event => { setStatus(event.target.value as ActivityStatus); select([]); }}>
+            {activityStatuses.map(value => <option key={value} value={value}>{t[value]}</option>)}
+          </select>
+        </label>
+        {(available.some(item => item.commit) || gitOnly) && <button type="button" className="tpa-git-filter" aria-pressed={gitOnly}
+          onClick={() => { setGitOnly(value => !value); select([]); }}>
+          {gitOnly ? <Check size={16} aria-hidden="true" /> : <GitCommitHorizontal size={16} aria-hidden="true" />}{t.gitOnly}
+        </button>}
+      </div>}
+      {(filtered || provider.wantsProvider) && <div className="tpa-results">
+        <span role="status">{provider.loading ? t.agentLoading : t.events + ' · ' + period.points.length + ' / ' + available.length}</span>
+        {provider.wantsProvider && <span>{provider.missing ? t.agentMissing : t.agentScope}</span>}
+        {(period.points.length > 0 || provider.loading) && <button type="button" className="tpa-reset" onClick={reset}>
+          <X size={15} aria-hidden="true" />{t.reset}</button>}
       </div>}
     </div>
     {period.points.length > 0 ? <>
       <TimePlot period={period} selection={selected} select={select} />
-      <p className="tpa-hint">Wähle einen Punkt für die Details. Zahlen stehen für mehrere Meldungen in kurzem Abstand.</p>
-    </> : <div className="tpa-empty" role="status">
-      <h3>{gitOnly ? 'Keine Git-Meldung in diesem Ausschnitt' : hours ? 'Keine Meldung in diesem Zeitraum'
-        : 'Noch keine Meldungen zu sichtbaren Karten'}</h3>
-      {hours || gitOnly ? <button type="button" onClick={() => { setHours(0); setGitOnly(false); select([]); }}>Ganzen Ausschnitt zeigen</button>
-        : <p>Hier erscheinen gemeldete Agentenläufe und gemeinsame Prüfstände. Der Verlauf aktualisiert sich automatisch.</p>}
+      <p className="tpa-hint">{t.hint}</p>
+    </> : !provider.loading && <div className="tpa-empty" role="status">
+      <h3>{query.trim() || status !== 'all' ? t.noResults : gitOnly ? t.noGit : hours ? t.noPeriod : t.empty}</h3>
+      {filtered ? <button type="button" onClick={reset}>{t.showAll}</button> : <p>{t.auto}</p>}
     </div>}
     {attention?.(overview)}
-    {period.points.length > 0 && <section className="tpa-log" aria-label="Gemeldete Ereignisse">
+    {period.points.length > 0 && <section className="tpa-log" aria-label={t.events}>
       <div className="tpa-log-heading">
-        <h3 aria-live="polite">{selected.size ? 'Auswahl' : 'Meldungen'} <span>{rows.length}</span></h3>
-        {selected.size > 0 && <button type="button" className="tpa-reset" onClick={() => select([])}>
-          <X size={15} aria-hidden="true" />Auswahl aufheben</button>}
+        <h3 aria-live="polite">{selection ? t.selection : t.events} <span>{rows.length}</span></h3>
+        {selection && <>
+          <span className="tpa-selection">{selection}</span>
+          <button type="button" className="tpa-reset" onClick={() => select([])}>
+            <X size={15} aria-hidden="true" />{t.clear}</button>
+        </>}
       </div>
       <ol>{rows.slice(0, limit).map(entry => <EventRow key={entry.id} props={props} entry={entry} numbers={numbers}
+        confirmedCodex={Boolean(entry.ownRun && provider.receipts?.get(entry.ownRun) === entry.cardIds[0])}
         expanded={expanded === entry.id} toggle={() => setExpanded(current => current === entry.id ? '' : entry.id)} />)}</ol>
       {rows.length > limit && <button type="button" className="tpa-more" onClick={() => setLimit(limit + 32)}>
-        Weitere Meldungen anzeigen ({rows.length - limit})</button>}
+        {t.more} ({rows.length - limit})</button>}
     </section>}
     <details className="tpa-sources">
-      <summary>Quellen und Umfang{truncated || incomplete ? ' · Ausschnitt begrenzt' : ''}</summary>
-      <p>Der Koordinator liefert die letzten 100 Statuswechsel und bis zu 50 offene Läufe.
-        Gerätemeldungen umfassen höchstens 100 Zeitpunkte aus den letzten 24 Stunden.
-        Meldungen bestätigen weder den laufenden Prozess noch die Qualität des Ergebnisses.</p>
-      <p>Der Verlauf berücksichtigt nur aktuell sichtbare Karten. Nach 45 Sekunden ohne aktuelle Meldung bleibt der
-        Laufzustand ungewiss. Die Zeitachse zeigt einzelne Zeitpunkte. Lücken sagen nichts über die Arbeitsdauer aus.</p>
-      {board.truncated && <p>Das Board enthält nur einen Teil der Projektkarten.</p>}
-      {incomplete && <p>Ein Teil der Absprachen oder Prüfstände ist nicht verfügbar.</p>}
-      <p>Prüfberichte teilt der Owner gesondert. Angezeigt werden höchstens vier aktuelle Berichte.
-        Für einen gemeinsamen npm-Test zählt der Beleg zum jeweiligen Git-Stand.</p>
-      <p>{basesMissing ? 'Bestätigte Übernahmen stehen für diese Verbindung gerade nicht zur Verfügung.'
-        : 'Die Spur „Projektbasis“ zeigt bis zu 20 bestätigte Übernahmen gemeinsamer Prüfstände, auch nach Ablauf der Dateifreigabe.'}</p>
-      {props.canStartAgent && <p>Öffne eine eigene Laufmeldung für den lokalen Tokenverbrauch. Es zählen nur
-        Belege deines Profils auf diesem Gerät. Die Eingabe enthält bereits die Token aus dem Cache.</p>}
+      <summary>{t.sources}{truncated || incomplete ? ' · ' + t.limited : ''}</summary>
+      <p>{t.coverage}</p>
+      <p>{t.freshness}</p>
+      {board.truncated && <p>{t.partialBoard}</p>}
+      {incomplete && <p>{t.partialGroups}</p>}
+      <p>{t.proofs}</p>
+      <p>{basesMissing ? t.noBases : t.bases}</p>
+      {props.canStartAgent && <p>{t.usage} {t.agentScope}</p>}
     </details>
   </>;
 }
 
 function ActivitySession(props: Props) {
+  const t = projectActivityText[useUiLanguage()];
   const { board, offline, boardReadAt } = props;
   const [blocked, setBlocked] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -350,17 +407,17 @@ function ActivitySession(props: Props) {
     props.onReload();
   };
   const problem = blocked || !props.workspaceId || !props.projectId || !props.memberId
-    ? 'Projektzugriff nicht bestätigt. Prüfe deine Berechtigung und lade erneut.'
-    : offline ? 'Verbindung unterbrochen. Der Projektverlauf ist vorübergehend ausgeblendet.'
-    : !board || hidden ? 'Projekt wird geladen …'
+    ? t.denied
+    : offline ? t.offline
+    : !board || hidden ? t.loading
     : !Number.isFinite(Date.parse(board.observedAt)) || boardReadAt !== undefined && !currentRead(boardReadAt, Date.now())
-      ? 'Der Projektstand ist veraltet. Lade das Projekt erneut, um die Meldungen zu prüfen.' : null;
-  return <section className="standard-page team-project-activity" aria-label="Projektverlauf">
+      ? t.stale : null;
+  return <section className="standard-page team-project-activity" aria-label={t.heading}>
     <header className="tpa-header">
-      <h2>Projektverlauf</h2>
+      <h2>{t.heading}</h2>
       {!problem && props.results}
-      <button className="tpa-refresh" type="button" onClick={reload} aria-label="Verlauf neu laden" title="Verlauf neu laden">
-        <RefreshCw size={16} aria-hidden="true" /><span>Neu laden</span>
+      <button className="tpa-refresh" type="button" onClick={reload} aria-label={t.reload} title={t.reload}>
+        <RefreshCw size={16} aria-hidden="true" /><span>{t.refresh}</span>
       </button>
     </header>
     {problem || !board ? <p className="tpa-state" role="status">{problem}</p>

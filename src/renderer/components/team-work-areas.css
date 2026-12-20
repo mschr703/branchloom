@@ -1,0 +1,32 @@
+.team-work-areas, .team-area-notice {
+  min-width: 0;
+  max-width: 100%;
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.team-work-areas summary {
+  cursor: pointer;
+  padding: 5px 0;
+  font-weight: 500;
+}
+.team-work-areas summary svg, .team-area-notice svg { vertical-align: text-bottom; }
+.team-work-areas p { margin: 3px 0; color: var(--muted); }
+.team-area-list { padding: 8px 0; }
+.team-area-list + .team-area-list { border-top: 1px solid var(--border); }
+.team-area-actions, .team-area-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  margin-top: 4px;
+}
+.team-area-row { align-items: center; justify-content: space-between; }
+.team-area-actions label, .team-area-confirm label { display: grid; gap: 3px; min-width: 0; }
+.team-work-areas select { max-width: 100%; min-width: 0; font-size: 13px; }
+.team-work-areas button { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.team-area-actions { align-items: flex-end; }
+.team-area-confirm { padding: 8px 0; }
+.team-area-row > div { min-width: 0; max-width: 100%; }

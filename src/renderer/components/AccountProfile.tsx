@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Camera, Trash2 } from 'lucide-react';
 import type { AccountAction, AccountInvitation, PersonalProfile } from '../../shared/personal-account';
 import { validProfileName } from '../../shared/team-profile';
+import { validBackupCode, validTotp, type PersonalMfaAction } from '../../shared/account-security';
+import { FactorField } from './AccountMfa';
+import { factorText } from './factor-language';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { teamAccessText } from './team-access-language';
@@ -9,14 +12,20 @@ import { readCloudCredentials, TeamCloudAccountFields, useCloudOrigin } from './
 import { InvitationSummary } from './TeamInvitationCheck';
 import { makePortrait, memberMonogram, Portrait } from './TeamProfile';
 
-type Action = { busy: boolean; submit: (action: AccountAction) => Promise<boolean> };
+type Action = { busy: boolean; submit: (action: AccountAction, challenge?: () => void) => Promise<boolean> };
 
-export function PersonalLogin({ register, change, busy, submit }: Action & { register: boolean; change: () => void }) {
+export function PersonalLogin({ register, change, busy, submit, reset, clearError }: Action & {
+  register: boolean; change: () => void; clearError: () => void;
+  reset: (action: Extract<PersonalMfaAction, { action: 'reset' }>) => Promise<boolean>;
+}) {
   const language = useUiLanguage();
   const t = accountText(language);
   const a = teamAccessText[language];
   const origin = useCloudOrigin(true);
   const [problem, setProblem] = useState('');
+  const [stage, setStage] = useState<'login' | 'factor' | 'reset' | 'done'>('login');
+  const f = factorText(language);
+  function restart() { setProblem(''); clearError(); setStage('login'); }
   async function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -25,18 +34,40 @@ export function PersonalLogin({ register, change, busy, submit }: Action & { reg
     if ('error' in values) { setProblem(values.error); return; }
     const displayName = form.querySelector<HTMLInputElement>('[name="displayName"]')?.value.trim();
     if (register && !validProfileName(displayName)) { setProblem(a.yourName); return; }
-    setProblem('');
-    if (!await submit(register ? { action: 'register', ...values, displayName: displayName! } : { action: 'login', ...values })) {
+    setProblem(''); clearError();
+    if (stage === 'reset') {
+      const field = form.querySelector<HTMLInputElement>('[name="backupCode"]')!;
+      const backupCode = field.value.trim();
+      if (!validBackupCode(backupCode)) { setProblem(f('retry')); field.focus(); return; }
+      form.reset();
+      if (await reset({ action: 'reset', ...values, backupCode })) setStage('done');
+      return;
+    }
+    const field = form.querySelector<HTMLInputElement>('[name="totp"]');
+    const totp = field?.value;
+    if (stage === 'factor' && !validTotp(totp)) { setProblem(f('fresh')); field?.focus(); return; }
+    if (field) field.value = '';
+    if (!await submit(register ? { action: 'register', ...values, displayName: displayName! }
+      : { action: 'login', ...values, ...(totp ? { totp } : {}) }, () => setStage('factor'))) {
       form.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach(field => { field.value = ''; });
     }
   }
   return <section className="team-workspace-settings account-form">
-    <form method="post" className="team-workspace-form" noValidate onSubmit={event => void connect(event)}>
+    {stage === 'done' && <p role="status">{f('done')}</p>}
+    <form key={stage === 'reset' ? 'reset' : 'login'} method="post" className="team-workspace-form" noValidate onSubmit={event => void connect(event)}>
       <TeamCloudAccountFields origin={origin} busy={busy} signingIn={!register} rejoin={false}
-        onRejoin={() => undefined} personal={t('register')} problem={null} />
+        onRejoin={() => undefined} personal={t('register')} problem={null} submitLabel={stage === 'reset' ? f('reset') : undefined}>
+        {stage === 'factor' && <FactorField disabled={busy} focus />}
+        {stage === 'reset' && <><label>{f('backup')}<input type="password" autoComplete="off" disabled={busy}
+          spellCheck={false} required name="backupCode" maxLength={48} /></label><small>{f('warn')}</small></>}
+      </TeamCloudAccountFields>
       {problem && <p className="inline-error" role="alert">{problem}</p>}
     </form>
-    <button className="text-button" type="button" onClick={change}>{register ? t('login') : t('register')}</button>
+    {stage === 'factor' && <button className="text-button" type="button" disabled={busy}
+      onClick={() => { setProblem(''); clearError(); setStage('reset'); }}>{f('lost')}</button>}
+    {stage === 'reset' || stage === 'factor'
+      ? <button className="text-button" type="button" disabled={busy} onClick={restart}>{f('back')}</button>
+      : <button className="text-button" type="button" disabled={busy} onClick={change}>{register ? t('login') : t('register')}</button>}
     <p>{t('privacy')}</p>
   </section>;
 }

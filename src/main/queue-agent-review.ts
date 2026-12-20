@@ -1,3 +1,4 @@
+import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import type { Session, Workflow, WorktreeReview } from '../shared/types';
@@ -63,6 +64,7 @@ export function recordQueueAgentReview(store: StudioStore, input: {
   session: Session; workflow: Workflow; stepIndex: number; finalOutput: string;
 }): boolean {
   const { session, workflow, stepIndex, finalOutput } = input;
+  if (basisSessionBlocker(store, session.id) || basisWorkflowBlocker(store, workflow.id)) return false;
   const step = workflow.steps[stepIndex];
   if (!step?.qualityReview || stepIndex !== workflow.steps.length - 1 || !step.agentId || step.agentId !== session.agentId
     || !step.useWorktree || step.parallel || session.state !== 'exited' || session.exitCode !== 0
@@ -104,7 +106,7 @@ export function queueAgentReviewMatches(store: StudioStore, input: {
   const workflow = store.workflow(input.workflowId);
   const stepIndex = workflow.steps.length - 1;
   const step = workflow.steps[stepIndex];
-  if (!step?.qualityReview || !step.agentId) return false;
+  if (!step?.qualityReview || !step.agentId || basisWorkflowBlocker(store, workflow.id)) return false;
   const progress = store.workflowProgress(workflow.id, stepIndex).find((row) => row.cardId === input.cardId);
   if (progress?.state !== 'complete' || !progress.sessionId) return false;
   const receipt = store.db.prepare(`SELECT reviewer_agent_id AS reviewerAgentId, source_head AS sourceHead,

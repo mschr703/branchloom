@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronRight, Cloud, Folder, Laptop, Plus, RefreshCw, X } fr
 import type { SavedTeamConnection } from '../../main/team-connection-store';
 import type { AccountAction, PersonalAccount } from '../../shared/personal-account';
 import type { Project, StudioAPI } from '../../shared/types';
-import type { SharedProjectTarget } from '../use-team-projects';
+import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { teamAccessText } from './team-access-language';
@@ -23,6 +23,8 @@ type Page = AccountPage | 'manage' | 'edit' | 'publish' | 'logout' | 'confirmLoc
 type Props = {
   target: AccountTarget; personal: PersonalAccount | null; replace: (value: PersonalAccount | null) => void;
   reload: () => Promise<PersonalAccount | null>; projects: Project[]; activeId: string | null;
+  activeShared?: (SharedProjectTarget & { personal: boolean }) | null;
+  checked?: TeamProjects['checked'];
   connections: SavedTeamConnection[]; teamProjects: SharedProjectTarget[]; close: () => void; refresh: () => void;
   onTransferred?: (target: SharedProjectTarget) => void;
   beforeTransfer: () => boolean; onSignedOut: (workspaceIds: string[]) => void;
@@ -30,7 +32,7 @@ type Props = {
   onConnected: (workspaceId: string) => void; onOpen: (project: SharedProjectTarget, manage: boolean, manager?: boolean) => void;
 };
 
-export function AccountHub({ target, personal, replace, reload, projects, activeId, connections, teamProjects, close,
+export function AccountHub({ target, personal, replace, reload, projects, activeId, activeShared, checked, connections, teamProjects, close,
   refresh, beforeTransfer, onSignedOut, onTransferred, onCreateLocal, onOpenLocal, onConnected, onOpen }: Props) {
   const language = useUiLanguage();
   const t = accountText(language);
@@ -41,6 +43,9 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const [code, setCode] = useState(target.code ?? '');
   const [connectingDevice, setConnectingDevice] = useState(false);
   const [selected, setSelected] = useState<AccountTeam | null>(null);
+  const [adminStart, setAdminStart] = useState('');
+  const accountGeneration = useRef(0);
+  const directoryGeneration = useRef(0);
   const [host, setHost] = useState('');
   const [local, setLocal] = useState<Awaited<ReturnType<StudioAPI['localTeamDirectory']>>>([]);
   const [loading, setLoading] = useState(true);
@@ -50,7 +55,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const origin = useCloudOrigin(true);
-  const teams = accountTeams(local, personal, connections, teamProjects, origin);
+  const teams = accountTeams(local, personal, connections, teamProjects, origin, checked);
   const owners = teams.filter(team => team.role === 'owner' && team.source !== 'remote' &&
     (!connectingDevice || team.source === 'local'));
   const person = personal?.account;
@@ -72,6 +77,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   };
   const waiting = pending.some(p => p.projectId === projectId);
   const go = useCallback((next: Page) => {
+    directoryGeneration.current++;
     setError(''); setNotice('');
     setPage(next);
     if (next === 'teams') {
@@ -79,11 +85,26 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     }
   }, []);
   useLayoutEffect(() => {
+    accountGeneration.current++;
+    return () => { accountGeneration.current++; };
+  }, [person?.id]);
+  useLayoutEffect(() => () => { directoryGeneration.current++; },
+    [page, person?.id, selected?.source, selected?.workspaceId, selected?.memberId]);
+  useLayoutEffect(() => {
     const previous = previousPerson.current;
     previousPerson.current = person?.id;
     if (previous && previous !== person?.id &&
         (selected?.source === 'personal' || page === 'security' || page === 'logout')) go('teams');
   }, [person?.id, selected, page, go]);
+  useLayoutEffect(() => {
+    if (page !== 'manage' || !selected || selected.source === 'local') return;
+    const current = checked?.get(selected.workspaceId);
+    if ((current !== undefined && (!current || current.memberId !== selected.memberId || current.role !== 'owner')) ||
+        (selected.source === 'personal' && !personal?.teams.some(team => team.workspaceId === selected.workspaceId &&
+          team.memberId === selected.memberId && team.role === 'owner'))) {
+      go('teams'); setError(t('changed'));
+    }
+  }, [checked, selected, page, personal, go, language]);
   const onCode = (value: string) => { setCode(value); go(person ? 'join' : 'login'); };
   const errorMessage = (reason: unknown) => {
     if (String(reason).includes('CLOUD_NAME')) return t('exists');
@@ -137,10 +158,15 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     finally { inFlight.current = false; setBusy(false); }
   }
 
-  function submit(action: AccountAction) {
+  function submit(action: AccountAction, challenge?: () => void) {
     if (action.action === 'logout' && !beforeTransfer()) return Promise.resolve(false);
     return run(async () => {
-      const result = await window.studio.personalAccount(action);
+      let result;
+      try { result = await window.studio.personalAccount(action); }
+      catch (reason) {
+        if (action.action !== 'login' || !challenge || !/\bCLOUD_MFA\b/.test(String(reason))) throw reason;
+        challenge(); return;
+      }
       replace(result);
       if (action.action === 'logout') {
         onSignedOut(connections.filter(c => c.personal).map(c => c.workspaceId));
@@ -171,35 +197,54 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   }
 
   function updateDirectory(team: AccountTeam) {
+    const generation = ++directoryGeneration.current;
+    const current = () => generation === directoryGeneration.current;
     refresh();
     void window.studio.teamWorkspace(team.workspaceId).then(state => {
+      if (!current()) return;
       if (state.member.id !== team.memberId || state.member.workspaceId !== team.workspaceId ||
           state.member.revokedAt || state.member.role !== 'owner') throw Error('CLOUD_CONFLICT');
       setSelected(old => old?.workspaceId === team.workspaceId && old.memberId === team.memberId
         ? { ...old, projects: state.projects.filter(p => !p.archived).map(({ id, name }) => ({ id, name })) } : old);
-    }).catch(() => { setSelected(null); go('teams'); setError(t('changed')); });
-    if (team.source === 'personal') void reload().catch(() => setError(a.offline));
+    }).catch(() => { if (current()) { go('teams'); setError(t('changed')); } });
+    if (team.source === 'personal') void reload().catch(() => { if (current()) setError(a.offline); });
   }
 
   function open(team: AccountTeam, id?: string, area?: 'members' | 'manager') {
+    const generation = accountGeneration.current;
     void run(async () => {
-      const selectedId = id ?? team.projects[0]?.id;
-      if (!selectedId) throw new Error('CLOUD_CONFLICT');
       if (team.source === 'local') {
-        const link = await window.studio.teamProjectLink(selectedId);
+        if (!id) {
+          const current = (await window.studio.localTeamDirectory()).find(row => row.workspaceId === team.workspaceId);
+          if (generation !== accountGeneration.current) return;
+          if (!current?.projects.length) throw new Error('CLOUD_CONFLICT');
+          setAdminStart(current.projects.find(p => p.id === activeId)?.id ??
+            (current.projects.length === 1 ? current.projects[0]!.id : ''));
+          setSelected({ ...team, projects: current.projects }); go('manage'); return;
+        }
+        const link = await window.studio.teamProjectLink(id);
+        if (generation !== accountGeneration.current) return;
         if (link?.workspaceId !== team.workspaceId) throw new Error('CLOUD_CONFLICT');
-        if (!id) { setSelected(team); go('manage'); return; }
-        onOpenLocal(selectedId, team.workspaceId, !area, area === 'manager'); return;
+        onOpenLocal(id, team.workspaceId, !area, area === 'manager'); return;
       }
       await connect(team);
+      if (generation !== accountGeneration.current) return;
       const state = await window.studio.teamWorkspace(team.workspaceId);
-      const active = state.projects.find(p => p.id === selectedId && !p.archived);
-      if (((!id || area) && state.member.role !== 'owner') || state.member.id !== team.memberId || state.member.workspaceId !== team.workspaceId || state.member.revokedAt || !active)
+      if (generation !== accountGeneration.current) return;
+      if (((!id || area) && state.member.role !== 'owner') || state.member.id !== team.memberId || state.member.workspaceId !== team.workspaceId || state.member.revokedAt)
         throw new Error('CLOUD_CONFLICT');
       if (!id) {
-        setSelected({ ...team, projects: state.projects.filter(p => !p.archived).map(({ id, name }) => ({ id, name })) });
+        const projects = state.projects.filter(p => !p.archived).map(({ id, name }) => ({ id, name }));
+        const sameTeam = activeShared?.workspaceId === team.workspaceId;
+        const sameMember = sameTeam && activeShared.expectedMemberId === team.memberId &&
+          activeShared.personal === (team.source === 'personal');
+        setAdminStart(sameTeam ? (sameMember && !activeShared.archived && projects.some(p => p.id === activeShared.projectId)
+          ? activeShared.projectId : '') : state.projects.length === 1 ? projects[0]?.id ?? '' : '');
+        setSelected({ ...team, projects });
         go('manage'); return;
       }
+      const active = state.projects.find(p => p.id === id && !p.archived);
+      if (!active) throw new Error('CLOUD_CONFLICT');
       onOpen({ workspaceId: team.workspaceId, projectId: active.id, expectedMemberId: team.memberId,
         workspaceName: state.workspaceName, projectName: active.name }, !!area, area === 'manager');
     });
@@ -244,11 +289,20 @@ export function AccountHub({ target, personal, replace, reload, projects, active
           onConnectionChange={onConnected} onSignedOut={refresh} />
       </>;
       return <PersonalLogin key={page} busy={busy} submit={submit} register={page === 'register'}
-        change={() => go(page === 'login' ? 'register' : 'login')} />;
+        reset={input => run(async () => {
+          const result = await window.studio.personalMfa(input);
+          if (result.action !== 'reset') throw new Error('CLOUD_INVALID');
+        })} clearError={() => setError('')} change={() => go(page === 'login' ? 'register' : 'login')} />;
     }
-    if (page === 'manage' && selected) return <AccountTeamAdmin team={selected} busy={setBusy}
-      onChanged={() => updateDirectory(selected)} open={(id, area) => open(selected, id, area)}
-      add={() => { setProjectId(''); go('share'); }} />;
+    if (page === 'manage' && selected) {
+      const verified = selected.source !== 'local' && checked?.get(selected.workspaceId)?.memberId === selected.memberId;
+      const team = verified ? { ...selected, projects: teamProjects
+        .filter(p => p.workspaceId === selected.workspaceId && p.expectedMemberId === selected.memberId && !p.archived)
+        .map(p => ({ id: p.projectId, name: p.projectName })) } : selected;
+      return <AccountTeamAdmin team={team} busy={setBusy} initialProjectId={adminStart}
+        onChanged={() => updateDirectory(selected)} open={(id, area) => open(selected, id, area)}
+        add={() => { setProjectId(''); go('share'); }} />;
+    }
     if (page === 'security') return person
       ? <AccountSecurity accountId={person.id} busy={setBusy} />
       : <p role="alert">{teamAccountText[language].sessionExpired}</p>;

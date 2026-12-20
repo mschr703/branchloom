@@ -1,9 +1,14 @@
+import { basisReviewCutoff, basisSessionBlocker } from './worktree-basis-receipts';
+import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
 import type { CardRunGate, ReserveCardSessionInput, RunDependency } from '../shared/parallel-runs';
 import type { Session } from '../shared/types';
 import type { StudioStore } from './store';
 import { projectPauseRequested } from './project-pause';
+import { planInputBlocker } from './workflow-manual-review';
+import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { teamCoordinationBlocker } from './team-coordination';
+import { workflowPrerequisites } from './team-workflow-progress';
 
 const DEFAULT_CAPACITY = 2;
 
@@ -89,7 +94,7 @@ function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, 
     JOIN session_card_revisions revision ON revision.session_id = session.id AND revision.card_id = session.card_id
     WHERE progress.card_id = ? AND progress.session_id = ? AND progress.state = 'complete'
       AND session.state = 'exited' AND session.exit_code = 0
-      AND revision.content_revision = ? AND flow.state IN ('paused', 'running', 'done')
+      AND revision.content_revision = ? AND flow.state IN ('paused', 'running', 'done', 'cancelled')
     LIMIT 1`).get(prerequisiteCardId, latestSessionId, contentRevision));
 }
 
@@ -99,7 +104,7 @@ export interface RunDependencyRow {
 }
 
 /** One canonical direction and precedence for the local runner and a full page of team cards. */
-export function runDependencyRows(store: StudioStore, cardIds: readonly string[]): RunDependencyRow[] {
+export function runDependencyRows(store: StudioStore, cardIds: readonly string[], includePlanLinks = false): RunDependencyRow[] {
   return store.db.prepare(`WITH targets AS (SELECT value FROM json_each(?))
     SELECT split.child_card_id, split.depends_on_card_id AS prerequisite_id, prerequisite.title,
       prerequisite.content_revision, prerequisite.project_id, 'split' AS source, split.created_at
@@ -109,7 +114,9 @@ export function runDependencyRows(store: StudioStore, cardIds: readonly string[]
     SELECT relation.child_card_id, relation.prerequisite_card_id AS prerequisite_id, prerequisite.title,
       prerequisite.content_revision, prerequisite.project_id, 'manual' AS source, relation.created_at
     FROM card_run_dependencies relation JOIN cards prerequisite ON prerequisite.id = relation.prerequisite_card_id
-    WHERE relation.child_card_id IN targets AND NOT EXISTS (
+    WHERE relation.child_card_id IN targets AND (? OR NOT EXISTS (
+      SELECT 1 FROM workflow_active_links active WHERE active.child=relation.child_card_id AND active.parent=relation.prerequisite_card_id))
+    AND NOT EXISTS (
       SELECT 1 FROM card_splits split WHERE split.child_card_id = relation.child_card_id
         AND split.depends_on_card_id = relation.prerequisite_card_id)
     UNION ALL
@@ -121,7 +128,7 @@ export function runDependencyRows(store: StudioStore, cardIds: readonly string[]
         AND split.depends_on_card_id = relation.prerequisite_card_id)
       AND NOT EXISTS (SELECT 1 FROM card_run_dependencies manual WHERE manual.child_card_id = relation.child_card_id
         AND manual.prerequisite_card_id = relation.prerequisite_card_id)
-    ORDER BY source DESC, title, prerequisite_id`).all(JSON.stringify(cardIds)) as RunDependencyRow[];
+    ORDER BY source DESC, title, prerequisite_id`).all(JSON.stringify(cardIds), Number(includePlanLinks)) as RunDependencyRow[];
 }
 
 export function cardRunDependencies(store: StudioStore, cardId: string, rows = runDependencyRows(store, [cardId])) {
@@ -129,16 +136,19 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
   const coordination = new Map<string, string>();
   const items = rows.map((row): RunDependency => {
     if (row.child_card_id !== card.id || row.project_id !== card.projectId) throw new Error('Vorgänger gehört nicht zum Projekt der Karte.');
-    const active = store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(row.prerequisite_id);
+    const active = cardSessionOccupied(store.db, row.prerequisite_id);
     const latest = store.db.prepare(`SELECT id, state, ended_at AS endedAt FROM sessions
       WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(row.prerequisite_id) as
       Pick<Session, 'id' | 'state' | 'endedAt'> | undefined;
     // Both a completed workflow and an older manual QA approval can release a dependent card.
-    const reason = active ? null : teamCoordinationBlocker(store, row.prerequisite_id, latest?.id);
+    // A prior basis invalidates both automatic workflow evidence and manual QA for that session.
+    const reason = active ? null : (latest && basisSessionBlocker(store, latest.id))
+      ?? teamCoordinationBlocker(store, row.prerequisite_id, latest?.id);
     if (reason) coordination.set(row.prerequisite_id, reason);
+    const after = basisReviewCutoff(store, row.prerequisite_id, latest?.endedAt);
     const reports = store.db.prepare(`SELECT id, ended_at FROM card_qa_reports
       WHERE card_id = ? AND status = 'passed' AND content_revision = ? AND started_at > ?
-      ORDER BY ended_at DESC, id DESC LIMIT 10`).all(row.prerequisite_id, row.content_revision, latest?.endedAt ?? '9999') as Array<{ id: string; ended_at: string }>;
+      ORDER BY ended_at DESC, id DESC LIMIT 10`).all(row.prerequisite_id, row.content_revision, after) as Array<{ id: string; ended_at: string }>;
     const eligible = !reason && latest && latest.state !== 'running' && latest.endedAt ? reports : [];
     const approval = (store.db.prepare(`SELECT approval.qa_report_id, approval.note FROM card_dependency_approvals_v2 approval
       WHERE approval.child_card_id = ? AND approval.prerequisite_card_id = ? AND approval.approved_at >= ?`)
@@ -148,7 +158,7 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
       : undefined)) as { qa_report_id: string; note: string } | undefined;
     const approvedReport = approval && latest?.endedAt && store.db.prepare(`SELECT 1 FROM card_qa_reports
       WHERE id = ? AND card_id = ? AND status = 'passed' AND content_revision = ? AND started_at > ?`)
-      .get(approval.qa_report_id, row.prerequisite_id, row.content_revision, latest.endedAt);
+      .get(approval.qa_report_id, row.prerequisite_id, row.content_revision, after);
     const status: RunDependency['status'] = active || reason ? 'blocked' : verifiedWorkflowResult(store, row.prerequisite_id, row.content_revision, latest?.id ?? null)
       ? 'workflow' : approvedReport ? 'approved' : 'blocked';
     return { prerequisiteCardId: row.prerequisite_id, prerequisiteTitle: row.title, source: row.source, status,
@@ -158,25 +168,46 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
   return { items, coordination };
 }
 
+/** A plan edge waits for the entire prerequisite route, including manual steps and reviews.
+ * A previous session on the same board card is not evidence that this particular route is done. */
+export function pendingWorkflowEdges(db: Database.Database, cardIds: readonly string[]) {
+  return db.prepare(`SELECT member.card_id AS child, source.card_id AS prerequisite, parent.name
+    FROM workflow_plan_members member JOIN workflows child ON child.id = member.workflow_id
+    JOIN json_each(member.after_json) link
+    LEFT JOIN workflows parent ON parent.id = link.value AND parent.project_id = child.project_id
+    LEFT JOIN workflow_plan_members source ON source.workflow_id = parent.id AND source.run_id = member.run_id
+    WHERE member.card_id IN (SELECT value FROM json_each(?)) AND child.state NOT IN ('done','cancelled')
+      AND (source.card_id IS NULL OR parent.state <> 'done' OR parent.current_step < json_array_length(parent.steps_json))`)
+    .all(JSON.stringify(cardIds)) as Array<{ child: string; prerequisite: string | null; name: string | null }>;
+}
+
+export function pendingWorkflowTasks(db: Database.Database, cardId: string): string[] {
+  return pendingWorkflowEdges(db, [cardId]).map(row => row.name ?? 'Missing workflow');
+}
+
 function dependencyIds(store: StudioStore, cardId: string): string[] {
   const rows = store.db.prepare(`SELECT depends_on_card_id AS id FROM card_splits WHERE child_card_id = ? AND depends_on_card_id IS NOT NULL
     UNION SELECT prerequisite_card_id AS id FROM card_run_dependencies WHERE child_card_id = ?
-    UNION SELECT prerequisite_card_id AS id FROM whiteboard_edge_dependencies WHERE child_card_id = ?`).all(cardId, cardId, cardId) as Array<{ id: string }>;
+    UNION SELECT prerequisite_card_id AS id FROM whiteboard_edge_dependencies WHERE child_card_id = ?
+    UNION SELECT parent.card_id AS id FROM workflow_plan_members child JOIN json_each(child.after_json) link
+      JOIN workflow_plan_members parent ON parent.workflow_id = link.value
+      JOIN workflows source ON child.workflow_id = source.id AND source.state NOT IN ('done','cancelled')
+      WHERE child.card_id = ?`).all(cardId, cardId, cardId, cardId) as Array<{ id: string }>;
   return rows.map((row) => row.id);
 }
 
 /** Use the same graph and run limits before preview and again inside confirmation. */
-export function validateCardRunDependencyAddition(store: StudioStore, childCardId: string, prerequisiteCardId: string): void {
+export function validateCardRunDependencyAddition(store: StudioStore, childCardId: string, prerequisiteCardId: string, stagedCount = 0): void {
   const child = store.card(childCardId);
   const prerequisite = store.card(prerequisiteCardId);
   if (child.projectId !== prerequisite.projectId || child.archivedAt || prerequisite.archivedAt)
     throw new Error('Both dependency cards must be active in the same project.');
   if (childCardId === prerequisiteCardId) throw new Error('A card cannot depend on itself.');
-  if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(child.id))
+  if (cardSessionOccupied(store.db, child.id))
     throw new Error('Dependencies of a running card cannot change.');
   const existing = dependencyIds(store, childCardId);
   if (existing.includes(prerequisiteCardId)) throw new Error('This prerequisite already exists.');
-  if (existing.length >= 8) throw new Error('A card can have at most eight prerequisites.');
+  if (existing.length + stagedCount >= 8) throw new Error('A card can have at most eight prerequisites.');
   const seen = new Set<string>();
   const stack = [prerequisiteCardId];
   while (stack.length) {
@@ -190,18 +221,39 @@ export function validateCardRunDependencyAddition(store: StudioStore, childCardI
 
 export function cardRunGate(store: StudioStore, cardId: string, proposedWorktreePath?: string | null): CardRunGate {
   const card = store.card(cardId);
-  const running = store.db.prepare(`SELECT session.id AS session_id, session.card_id, card.title, session.worktree_path
-    FROM sessions session JOIN cards card ON card.id = session.card_id
-    WHERE session.project_id = ? AND session.state = 'running' ORDER BY session.started_at, session.id`).all(card.projectId) as Array<{
-    session_id: string; card_id: string; title: string; worktree_path: string | null;
+  const running = store.db.prepare(`SELECT session.id AS session_id, session.card_id, card.title, session.worktree_path, session.state
+    FROM ${occupiedSessions} session JOIN cards card ON card.id = session.card_id
+    WHERE session.project_id = @projectId ORDER BY session.started_at, session.id`)
+    .all({ projectId: card.projectId, ...pendingExits(store.db) }) as Array<{
+    session_id: string; card_id: string; title: string; worktree_path: string | null; state: string;
   }>;
   const capacity = projectRunCapacity(store, card.projectId);
   const { items: depends, coordination } = cardRunDependencies(store, cardId);
   const blockers: string[] = [];
+  for (const edge of workflowPrerequisites(store.db, [cardId])) {
+    const dependency = depends.find(item => item.prerequisiteCardId === edge.parent);
+    if (!edge.confirmation || !dependency) {
+      if (dependency) dependency.status = 'blocked';
+      blockers.push('Der vorherige Team-Ablauf ist noch nicht bestätigt.');
+    } else if (edge.manual && dependency.source === 'manual' && !coordination.has(edge.parent)
+      && !store.db.prepare("SELECT 1 FROM team_agent_launches WHERE card_id=? AND state IN ('pending','dispatching')").get(edge.parent)) {
+      dependency.status = 'workflow';
+    }
+  }
+  for (const task of pendingWorkflowTasks(store.db, cardId)) blockers.push('Workflow wartet auf ' + task + '.');
+  const routes = store.db.prepare(`SELECT w.id FROM workflow_plan_members m JOIN workflows w ON m.workflow_id=w.id
+    WHERE m.card_id=? AND w.state NOT IN ('done','cancelled') AND json_array_length(m.after_json)>0`).pluck().all(cardId) as string[];
+  for (const id of routes) {
+    const reason = planInputBlocker(store, store.workflow(id));
+    if (reason) blockers.push(reason);
+  }
   if (projectPauseRequested(store, card.projectId)) blockers.push('Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.');
   if (card.archivedAt) blockers.push('Archivierte Karte zuerst wiederherstellen.');
-  if (running.some((row) => row.card_id === cardId)) blockers.push('Auf dieser Karte läuft bereits ein Agent.');
-  if (running.length >= capacity) blockers.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Agenten laufen.`);
+  const occupied = running.find((row) => row.card_id === cardId);
+  if (occupied) blockers.push(occupied.state === 'stopped'
+    ? 'Stopp angefordert. Warte, bis der Agent beendet ist.'
+    : 'Auf dieser Karte läuft bereits ein Agent.');
+  if (running.length >= capacity) blockers.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Plätzen belegt.`);
   if (proposedWorktreePath !== undefined && (running.some((row) => !row.worktree_path) || (running.length > 0 && !proposedWorktreePath))) blockers.push('Parallele Kartenläufe brauchen für jede laufende Karte einen eigenen Git-Worktree.');
   if (proposedWorktreePath && running.some((row) => row.worktree_path?.toLocaleLowerCase() === proposedWorktreePath.toLocaleLowerCase())) blockers.push('Ein anderer Agent benutzt denselben Worktree.');
   for (const item of depends) if (item.status === 'blocked') {
@@ -233,7 +285,7 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
   return store.db.transaction(() => {
     const card = store.card(input.cardId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
-    if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(card.id)) {
+    if (cardSessionOccupied(store.db, card.id)) {
       throw new Error('Abhängigkeiten einer laufenden Karte können nicht geändert werden.');
     }
     const split = store.db.prepare('SELECT depends_on_card_id AS id FROM card_splits WHERE child_card_id = ?').get(card.id) as { id: string | null } | undefined;
@@ -243,7 +295,12 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
     if (selected.includes(card.id)) throw new Error('Eine Karte kann nicht von sich selbst abhängen.');
     if (selected.includes(fixedId ?? '')) throw new Error('Der Vorgänger aus der Teilkarte ist bereits fest zugeordnet.');
     if (selected.some((id) => whiteboardIds.includes(id))) throw new Error('Der bestätigte Whiteboard-Vorgänger ist bereits fest zugeordnet.');
-    if (selected.length + Number(Boolean(fixedId)) + whiteboardIds.length > 8) throw new Error('Eine Karte kann höchstens acht Vorgänger haben.');
+    const routes = store.db.prepare(`SELECT parent.card_id FROM workflow_plan_members child JOIN json_each(child.after_json) link
+      JOIN workflow_plan_members parent ON parent.workflow_id = link.value
+      JOIN workflows source ON child.workflow_id = source.id AND source.state NOT IN ('done','cancelled')
+      WHERE child.card_id = ?`).all(card.id) as { card_id: string }[];
+    if (routes.some(row => selected.includes(row.card_id))) throw new Error('Der Vorgänger aus der Workflow-Vorlage ist bereits zugeordnet.');
+    if (selected.length + Number(Boolean(fixedId)) + whiteboardIds.length + routes.length > 8) throw new Error('Eine Karte kann höchstens acht Vorgänger haben.');
     for (const id of selected) {
       const prerequisite = store.card(id);
       if (prerequisite.projectId !== card.projectId || prerequisite.archivedAt) throw new Error('Vorgänger muss eine aktive Karte desselben Projekts sein.');
@@ -263,8 +320,15 @@ export function setCardRunDependencies(store: StudioStore, input: { cardId: stri
         stack.push(...ancestors(current));
       }
     }
-    const existing = store.db.prepare('SELECT prerequisite_card_id AS id FROM card_run_dependencies WHERE child_card_id = ? ORDER BY id').all(card.id) as Array<{ id: string }>;
+    // A card editor only owns the currently visible manual links, never a link held by a plan.
+    const existing = store.db.prepare(`SELECT prerequisite_card_id AS id FROM card_run_dependencies d
+      WHERE child_card_id = ? AND NOT EXISTS (SELECT 1 FROM workflow_active_links a
+        WHERE a.child=d.child_card_id AND a.parent=d.prerequisite_card_id) ORDER BY id`).all(card.id) as Array<{ id: string }>;
     if (existing.map((row) => row.id).join('\0') === [...selected].sort().join('\0')) return cardRunGate(store, card.id);
+    const required = store.db.prepare(`SELECT edge.value AS id FROM team_workflow_bindings b, json_each(b.after_json) edge
+      WHERE b.card_id = ?`).all(card.id) as { id: string }[];
+    if (existing.some(row => !selected.includes(row.id) && required.some(link => link.id === row.id)))
+      throw new Error('Eine gemeinsame Workflow-Vorlage benötigt diese Verbindung.');
     // Keep creation times and valid QA approvals of untouched edges.
     const remove = store.db.prepare('DELETE FROM card_run_dependencies WHERE child_card_id = ? AND prerequisite_card_id = ?');
     for (const { id } of existing) if (!selected.includes(id)) remove.run(card.id, id);
@@ -290,7 +354,7 @@ export function approveCardDependency(store: StudioStore, input: { cardId: strin
     if (reason) throw new Error(reason);
     if (before.status === 'workflow') throw new Error('Der Vorgänger hat bereits ein belegtes Workflow-Ergebnis.');
     if (!before.reports.some((report) => report.id === input.qaReportId)) throw new Error('Nur ein aktueller bestandener QA-Bericht des Vorgängers kann die Freigabe belegen.');
-    if (store.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running' LIMIT 1").get(before.prerequisiteCardId)) throw new Error('Der Vorgänger läuft noch.');
+    if (cardSessionOccupied(store.db, before.prerequisiteCardId)) throw new Error('Der Vorgänger läuft noch.');
     const edge = edges.find(row => row.prerequisite_id === before.prerequisiteCardId)!;
     const approvedAt = new Date(Math.max(Date.now(), Date.parse(edge.created_at))).toISOString();
     store.db.prepare(`INSERT INTO card_dependency_approvals_v2 (child_card_id, prerequisite_card_id, qa_report_id, note, approved_at)
@@ -306,6 +370,8 @@ export function reserveCardSession(store: StudioStore, input: ReserveCardSession
   return store.db.transaction(() => {
     const gate = cardRunGate(store, input.cardId, input.worktreePath ?? null);
     if (!gate.canStart) throw new Error(gate.blockers[0]!);
+    // Both direct card starts and resumes use this final reservation, including after a stopped round.
+    checkPlanCardInputs(store, input.cardId, !!input.worktreePath);
     if (input.worktreePath) {
       const saved = store.cardWorktree(input.cardId);
       if (!saved || saved.path.toLocaleLowerCase() !== input.worktreePath.toLocaleLowerCase()) {

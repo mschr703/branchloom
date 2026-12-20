@@ -3,6 +3,7 @@ import type { ConnectionSignal, SessionConnectionEvent, SessionRecoveryState } f
 import type { StudioStore } from './store';
 import { directSessionReviewGate, sessionFinalization } from './session-finalization';
 import { directAutoReviewOutcome } from './direct-auto-review';
+import { closeWorkflowRound } from './workflow-round-ledger';
 
 export function installSessionRecovery(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS session_connection_events (
@@ -60,6 +61,8 @@ export class SessionRecoveryMonitor {
         for (const row of running) this.store.setWorkflowState(row.id, 'paused');
         const queues = this.store.db.prepare("SELECT project_id FROM project_queues WHERE state = 'running'").all() as Array<{ project_id: string }>;
         for (const row of queues) this.pauseQueue(row.project_id);
+        const rounds = this.store.db.prepare('SELECT id FROM workflow_rounds WHERE ended_at IS NULL').all() as Array<{ id: string }>;
+        for (const row of rounds) closeWorkflowRound(this.store.db, row.id, 'offline');
       }
     })();
     this.lastSignal = signal;

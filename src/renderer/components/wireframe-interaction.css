@@ -11,7 +11,9 @@
 .wireframe-interaction-backdrop { position: absolute; inset: 0; z-index: 1; background: var(--text); opacity: 0; pointer-events: none; transition: opacity var(--interaction-duration) ease; }
 .wireframe-interaction-backdrop.is-open { opacity: .17; }
 .wireframe-interaction-panel { position: absolute; z-index: 2; inset: 8px 8px 8px auto; width: min(55%, 260px); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 7px 22px rgba(0,0,0,.12); padding: 14px; display: flex; flex-direction: column; justify-content: space-between; opacity: var(--interaction-opacity); transform: translateX(var(--interaction-offset)); visibility: hidden; transition: transform var(--interaction-duration) ease, opacity var(--interaction-duration) ease, visibility 0s linear var(--interaction-duration); }
-.wireframe-interaction-panel.is-open { opacity: 1; transform: translateX(0); visibility: visible; transition: transform var(--interaction-duration) ease, opacity var(--interaction-duration) ease, visibility 0s; }
+/* Opening must be focusable on the first layout. A global reduced-motion
+   duration can turn even a zero-length visibility transition into a hidden frame. */
+.wireframe-interaction-panel.is-open { opacity: 1; transform: translateX(0); visibility: visible; transition: transform var(--interaction-duration) ease, opacity var(--interaction-duration) ease; }
 .wireframe-interaction-panel.is-open.has-midpoint { animation-duration: var(--interaction-duration); animation-timing-function: linear; animation-fill-mode: both; }
 .wireframe-interaction-panel.is-open.has-midpoint.at-25 { animation-name: wireframe-enter-quarter; }
 .wireframe-interaction-panel.is-open.has-midpoint.at-50 { animation-name: wireframe-enter-half; }

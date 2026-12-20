@@ -1,0 +1,82 @@
+.review-skills {
+  margin: 0 0 22px;
+  min-width: 0;
+  color: var(--text);
+  border-block: 1px solid var(--border);
+  container: skill-panel / inline-size;
+}
+.review-skills h3 { margin: 0; }
+.review-skills h3 button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) 16px;
+  align-items: center;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  font-size: 15px;
+  font-weight: 580;
+  padding: 14px 0;
+  color: inherit;
+  gap: 12px;
+}
+.review-skills h3 button[aria-expanded=true] svg { transform: rotate(180deg); }
+.review-skills small, .review-skills p, .design-skill-hint { color: var(--muted); line-height: 1.5; font-size: 13px; font-weight: 430; }
+.review-skills p { margin: 0 0 12px; }
+.review-skills button, .review-skills label { min-width: 0; overflow-wrap: anywhere; }
+.review-skills button { white-space: normal; height: auto; }
+.review-skill-editor { display: grid; grid-template-columns: minmax(165px, 30%) minmax(0, 1fr); padding-bottom: 20px; gap: 24px; }
+.review-skill-roles { display: grid; gap: 2px; align-content: start; }
+.review-skill-roles button {
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.review-skill-roles button[aria-pressed=true], .review-skill-roles button:enabled:hover { background: var(--surface-2); }
+.review-skill-roles button[aria-pressed=true] { font-weight: 580; }
+.review-skill-body { max-width: 76ch; min-width: 0; align-self: start; line-height: 1.5; padding-top: 5px; }
+.review-skill-body > small { display: block; margin-block: 4px; }
+.review-skill-body li { margin-bottom: 5px; }
+.review-skill-body ul { padding-inline-start: 18px; margin-block: 10px; }
+.review-skill-body .text-button { padding-inline: 0; }
+.review-skill-origin, .review-skill-lines, .design-skill-hint { overflow-wrap: anywhere; }
+.design-skill-hint { margin-block: 4px; }
+.review-skill-body details { margin-top: 8px; }
+.review-skill-body summary, .design-skill-hint summary { cursor: pointer; font-weight: 530; }
+.review-skill-body details p { margin-top: 8px; }
+.review-skill-body details label { display: grid; gap: 5px; margin-block: 12px; }
+.review-skill-body details input { width: 100%; min-width: 0; padding: 7px 8px; }
+.review-skill-lines { max-height: min(35vh, 360px); overflow-y: auto; margin-block: 12px; }
+.review-skill-lines label { padding: 6px 4px; display: flex; align-items: baseline; gap: 10px; cursor: pointer; }
+.review-skill-lines input[type=checkbox] { margin: 0; height: 15px; width: 15px; flex-shrink: 0; }
+.review-skill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.review-skill-actions > :first-child { margin-right: auto; }
+@container skill-panel (max-width: 560px) {
+  .review-skill-editor { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .review-skills h3 button { grid-template-columns: minmax(0, 1fr) 16px; row-gap: 4px; }
+  .review-skills h3 button small { grid-column: 1; grid-row: 2; }
+  .review-skills h3 button svg { grid-column: 2; grid-row: 1; }
+  .review-skill-roles { grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); }
+}
+
+.review-skill-roles button[aria-pressed=true] {
+  box-shadow: inset 3px 0 var(--focus);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.advisory-receipt { color: var(--muted); line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+.advisory-receipt summary { cursor: pointer; }
+.advisory-receipt .agent-identity { vertical-align: middle; max-width: 100%; color: var(--text); }
+.advisory-receipt p { margin: 4px 0; }
+
+.review-skill-profile { padding-bottom: 14px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.review-skill-profile label { display: grid; gap: 5px; font-size: 13px; font-weight: 530; }
+.review-skill-profile select { width: 100%; max-width: 46ch; min-width: 0; font-size: 14px; text-overflow: ellipsis; }
+.review-skill-profile small { display: block; margin-top: 6px; }

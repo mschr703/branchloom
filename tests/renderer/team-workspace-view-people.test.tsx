@@ -13,7 +13,7 @@ const owner = { id: 'a', displayName: 'Ada', role: 'owner', roleRevision: 0, pro
 const teammate = { ...owner, id: 'b', role: 'developer', displayName: 'Bea', canManageTask: false,
   lastCardChangeAt: observedAt, lastCardChangeCard: { id: 'design', title: 'Review design' } };
 const project = { id: scope.projectId, name: 'Shared work', canStartAgent: true, canEditDraft: true, canManageTask: true };
-const workspace = { workspaceName: 'Sample team', member: owner, projects: [project] };
+const workspace = { workspaceName: 'Sample team', member: { ...owner, workspaceId: scope.workspaceId }, projects: [project] };
 const board = { observedAt, cards: [{ id: 'design', title: 'Review design', assigneeMemberId: owner.id,
   memberRun: { runId: 'run', actorId: teammate.id, actorName: teammate.displayName,
     updatedAt: observedAt, state: 'running', stopRequestedAt: null } }], recentMemberRuns: [] };
@@ -37,6 +37,8 @@ async function setup() {
     ownedTeamWorkspaces: vi.fn().mockResolvedValue([]),
     cloudAccountOrigin: vi.fn().mockResolvedValue('https://service.example.org'),
     teamConnections: vi.fn().mockResolvedValue([]),
+    teamInvitations: vi.fn().mockResolvedValue([]),
+    inviteHostedMember: vi.fn(),
     connectCloudAccount: vi.fn(),
   };
   vi.stubGlobal('studio', api);
@@ -63,6 +65,18 @@ async function setup() {
 }
 
 const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+it('rechecks the selected project and member in the direct team invitation dialog', async () => {
+  const { click, host, api } = await setup();
+  await click('.team-workspace-header-actions .primary-button');
+  const create = 'dialog .team-workspace-invite button.primary-button';
+  expect(host.querySelector<HTMLButtonElement>(create)?.disabled).toBe(false);
+  api.teamWorkspace.mockResolvedValueOnce({ ...workspace, member: { ...workspace.member, id: 'other' } });
+  await click(create);
+  expect(api.inviteHostedMember).not.toHaveBeenCalled();
+  expect(host.querySelector('.team-workspace-invitation')).toBeNull();
+  expect(host.querySelector('dialog [role=alert]')).not.toBeNull();
+});
 
 it('keeps only the independent join form through repeated denied reads and clears it on a membership switch', async () => {
   const { host, api, click } = await setup();

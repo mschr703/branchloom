@@ -1,9 +1,12 @@
+import { recordTerminalObservation, rejectedBeforeLaunch } from './local-launch-observations';
+import { pendingExits } from './local-session-occupancy';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn as ptySpawn, type IPty } from 'node-pty';
 import type { CommandShell, CommandTerminal, CommandTerminalEvent } from '../shared/types';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
+import { assertNoWorkflowRound } from './workflow-round-ledger';
 
 /** Fixed executable and argument lists; the project path is only a cwd. */
 export function commandShellPlan(shell: CommandShell, systemRoot = process.env.SystemRoot ?? 'C:\\Windows', platform = process.platform): { executable: string; args: string[] } {
@@ -29,6 +32,10 @@ export class CommandTerminalRunner {
   start(input: { projectId: string; shell: CommandShell; cardId?: string | null }): CommandTerminal {
     if (this.disposed) throw new Error('Terminal-Laufzeit wurde beendet.');
     const project = this.store.project(input.projectId);
+    assertNoWorkflowRound(this.store.db, project.id);
+    if (this.store.db.prepare(`SELECT 1 FROM sessions WHERE project_id=@projectId AND id IN
+      (SELECT value FROM json_each(@pendingExits)) LIMIT 1`).get({ projectId: project.id, ...pendingExits(this.store.db) }))
+      throw new Error('Das Prozessende ist noch nicht bestätigt.');
     if (this.store.projectQueue(project.id).state === 'running') throw new Error('Projektwarteschlange zuerst pausieren, bevor das Befehlsterminal startet.');
     let cwd = project.path;
     let worktreePath: string | null = null;
@@ -51,7 +58,8 @@ export class CommandTerminalRunner {
         cols: 100, rows: 30, name: 'xterm-256color',
       });
     } catch (error) {
-      this.store.finishCommandTerminal(row.id, 'failed', null);
+      if (rejectedBeforeLaunch(error)) recordTerminalObservation(this.store, row.id, 'unstarted', null);
+      else this.store.finishCommandTerminal(row.id, 'failed', null);
       throw error;
     }
     this.processes.set(row.id, child);
@@ -63,7 +71,13 @@ export class CommandTerminalRunner {
     });
     child.onExit(({ exitCode }) => {
       this.processes.delete(row.id);
-      if (this.disposed || this.store.commandTerminal(row.id).state !== 'running') return;
+      if (!this.store.db.open) return;
+      if (this.disposed || this.store.commandTerminal(row.id).state !== 'running') {
+        // A stop receipt is final only after this PTY's own onExit, including a synchronous kill.
+        try { recordTerminalObservation(this.store, row.id, 'exited', exitCode); }
+        catch { /* Missing evidence leaves automatic worktree updates blocked. */ }
+        return;
+      }
       const state = exitCode === 0 ? 'exited' : 'failed';
       this.store.finishCommandTerminal(row.id, state, exitCode);
       this.emit({ terminalId: row.id, projectId: row.projectId, type: 'state', data: `Terminal beendet (${exitCode}).`, state });

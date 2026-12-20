@@ -1,0 +1,29 @@
+.manager-deputy {
+  max-width: 820px;
+  min-width: 0;
+  padding-block: 12px;
+  border-block-end: 1px solid var(--border);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.manager-deputy p { margin: 4px 0; color: var(--muted); max-width: 72ch; }
+.manager-deputy > div, .manager-deputy details[open] > div {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.manager-deputy label { min-width: 0; display: grid; gap: 4px; }
+.manager-deputy select { max-width: 100%; min-width: 0; min-height: 36px; font: inherit; color: var(--text);
+  background: var(--surface); padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.manager-deputy summary { cursor: pointer; font-weight: 550; }
+.manager-deputy summary:hover { text-decoration: underline; }
+.manager-deputy :is(select, summary, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.manager-deputy button:enabled:active { transform: scale(.97); }
+.manager-deputy-identity { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px), (pointer: coarse) {
+  .manager-deputy :is(button, select, summary) { min-height: 44px; }
+}

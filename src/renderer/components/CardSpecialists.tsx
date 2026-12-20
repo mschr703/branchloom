@@ -193,6 +193,7 @@ export function CardSpecialists({ control, disabled, paused, questionRole, onQue
               <h3>Codex nach der wichtigsten Lücke fragen</h3>
               <details><summary>Diese Kurzbefunde gehen an das Modell</summary>
                 {facts.map(fact => <p key={fact.role}><strong>{specialistLabels[fact.role]}</strong> · {fact.observation}</p>)}
+                {preview.criteria?.map(item => <p key={item.role}><strong>{specialistLabels[item.role]} · Skill</strong> {item.criteria.join(' ')}</p>)}
               </details>
               <label className="card-check-field">Codex-Profil
                 <select data-specialist-reviewer="" value={reviewer?.id ?? ''} disabled={disabled}
@@ -204,7 +205,7 @@ export function CardSpecialists({ control, disabled, paused, questionRole, onQue
               <label className="card-check-option">
                 <input type="checkbox" data-specialist-consent="" checked={!!reviewer && reviewer.approval === consent}
                   disabled={disabled || !reviewer} onChange={event => setConsent(event.target.checked ? reviewer!.approval : '')} />
-                <span>Diese Kurzbefunde einmal an Codex senden
+                <span>{preview.criteria ? 'Kurzbefunde und ausgewählte Prüffragen einmal an Codex senden' : 'Diese Kurzbefunde einmal an Codex senden'}
                   <small>Nur die Rollen und Kurztexte, ohne Karteninhalt, Dateien oder Bilder. Jeder Versuch kann Kosten verursachen. Bisher {attempts} von {limit} in 24 Stunden für dieses Projekt.</small>
                 </span>
               </label>

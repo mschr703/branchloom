@@ -10,6 +10,14 @@ Eine aktive Queue wird sofort pausiert. Ihre bereits beanspruchte Karte und ihre
 
 Die Anforderung wird pro Projekt in der lokalen SQLite-Datenbank gespeichert. Nach einem App-Neustart werden zuvor laufende Agenten wie bisher als unterbrochen und zu prüfen markiert; es gibt keinen Replay. Verwaiste Integrationstests werden als unterbrochen markiert. Eine unklare Integrationsübernahme bleibt gesperrt, bis der echte Git-Zielstand überprüft werden kann. Die Projektsperre bleibt bis zum bewussten Fortsetzen aktiv. Andere Projekte bleiben bedienbar.
 
+## Freigaben und gestoppte Sitzungen
+
+Eine Projektpause macht offene Vorschauen für Arbeitsrunden ungültig. Auch nach sofortigem Fortsetzen brauchst du eine neue Vorschau. Markierst du eine Karte während ihrer Runde als erledigt und öffnest sie wieder, erlischt die bisherige Freigabe für diese Karte.
+
+Nach **Stopp** bleibt das Projekt bei **Anhalten angefordert**, bis der lokale Prozess sein Ende gemeldet hat. In dieser Zeit bleiben neue Arbeitsrunden, ein neues Befehlsterminal sowie Archivierung und Änderungen der gemeinsamen Tabellenplanung für die belegte Karte gesperrt. Bereits bestätigte Änderungen können bei unveränderten Zugriffsrechten mit derselben Anfragekennung erneut quittiert werden.
+
+Die laufende Stoppanforderung ist für Fenster und Datenbankverbindungen desselben App-Hauptprozesses zur selben Datenbank sichtbar. Ein anderer Betriebssystemprozess kennt die lokalen Prozessgriffe nicht. Nach einem Neustart bleibt ein fehlender Exit als unbestätigt vermerkt. Prüfe bei einem Absturz die tatsächlichen Prozesse und Änderungen, bevor du Arbeit wieder aufnimmst.
+
 ## Grenzen
 
 Der Schalter ist ein Start-Gate für Branchloom und nimmt einem bereits laufenden CLI-Prozess keine Rechte weg. Eine Mitglieder-CLI läuft bei Netzverlust weiter; die Host-Pause kann sie nicht aus der Ferne anhalten. Er stoppt keine externen Prozesse, die außerhalb von Branchloom gestartet wurden, und ersetzt keine Prüfung möglicher Datei- oder Netzänderungen. [Einzeln wählbare Workflow-Haltepunkte](WORKFLOW_STEP_HALTPOINTS.md) sind zusätzlich verfügbar; sie betreffen nur den gewählten Workflow. Die projektweite Sperre gilt auch für den heutigen G02-Startpfad.

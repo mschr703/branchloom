@@ -1,3 +1,8 @@
+.design-proof-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; border-bottom: 1px solid var(--border); padding-block: 4px 8px; }
+.design-proof-filter strong { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; font-weight: 580; }
+.design-proof-filter button { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; }
+.design-proof-filter button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 650px) { .design-proof-filter button { min-height: 44px; } }
 .design-proofs { display: grid; min-width: 0; gap: 8px; padding: 8px 0 16px; overflow-wrap: anywhere; container: design-proofs / inline-size; }
 .design-proofs h3 { margin: 0; font-size: 16px; font-weight: 580; }
 .design-proofs p, .design-proofs figcaption span, .design-proof-missing span { margin: 0; max-width: 68ch; color: var(--muted); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }

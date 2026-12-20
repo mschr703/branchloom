@@ -10,6 +10,7 @@ import type { CloudAccountClient } from './cloud-account-client';
 import { cloudAccountOrigin } from './cloud-account-origin';
 import { cloudJson } from './cloud-json';
 import type { CloudSession } from '../shared/cloud-account';
+import { validBackupCode, validTotp, type PersonalMfaAction, type PersonalMfaResult } from '../shared/account-security';
 import { validAccountPassword, type PersonalPasswordChange, type PersonalSessionRevoke } from '../shared/account-security';
 
 type Session = {
@@ -29,6 +30,12 @@ const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 const unavailable = (): never => { throw new Error('CLOUD_UNAVAILABLE'); };
 const invalid = (): never => { throw new Error('CLOUD_INVALID'); };
 const conflict = (): never => { throw new Error('CLOUD_CONFLICT'); };
+
+function factor(totp: unknown) {
+  if (totp === undefined) return {};
+  if (!validTotp(totp)) return invalid();
+  return { totp };
+}
 
 function directory(data: unknown, credential: string, expected?: string): PersonalAccount {
   if (!record(data) || !record(data.account) || !Array.isArray(data.teams) || data.teams.length > 100) return unavailable();
@@ -118,7 +125,7 @@ export class PersonalAccountClient {
   }
 
   private async call(route: 'register' | 'login' | 'me' | 'profile' | 'share' | 'preview' | 'accept' | 'open' | 'logout' |
-    'sessions' | 'sessions/revoke' | 'password',
+    'sessions' | 'sessions/revoke' | 'password' | 'mfa' | 'mfa/setup' | 'mfa/confirm' | 'mfa/disable' | 'mfa/reset',
     body: object | null, credential?: string) {
     if (!this.origin || this.origin !== cloudAccountOrigin(this.origin)) return unavailable();
     let response: Response;
@@ -130,9 +137,16 @@ export class PersonalAccountClient {
       });
     } catch { return unavailable(); }
     if (response.status !== 200 || response.redirected) {
-      await response.body?.cancel().catch(() => undefined);
       const status = response.status;
-      if (route === 'password' && status === 422) throw new Error('CLOUD_PASSWORD');
+      if (!response.redirected && status === 401 && (route === 'login' || route === 'password')) {
+        const challenge = await cloudJson(response, 1024).catch(() => null);
+        if (challenge?.mfaRequired === true) throw new Error('CLOUD_MFA');
+      } else await response.body?.cancel().catch(() => undefined);
+      if (response.redirected) return unavailable();
+      if (status === 401 && (route === 'mfa/confirm' || route === 'mfa/disable' ||
+        (route === 'password' && body && 'totp' in body))) throw new Error('CLOUD_FACTOR');
+      if (route === 'mfa' && status === 404) throw new Error('CLOUD_UPDATE');
+      if ((route === 'password' || route.startsWith('mfa/')) && status === 422) throw new Error('CLOUD_PASSWORD');
       if (route === 'sessions/revoke' && (status === 404 || status === 409)) throw new Error('CLOUD_DEVICE');
       if ((route === 'sessions' || route === 'password') && status === 404) throw new Error('CLOUD_UPDATE');
       throw new Error(status === 401 && credential ? 'CLOUD_EXPIRED' : status === 429 ? 'CLOUD_LIMIT' :
@@ -140,7 +154,7 @@ export class PersonalAccountClient {
         status === 404 && (route === 'register' || route === 'login') ? 'CLOUD_UPDATE' :
         [400, 401, 404].includes(status) ? 'CLOUD_INVALID' : 'CLOUD_UNAVAILABLE');
     }
-    return cloudJson(response, route === 'sessions' || route === 'sessions/revoke' || route === 'password' ? 16_384 : 512 * 1024);
+    return cloudJson(response, route.startsWith('mfa') || route === 'sessions' || route === 'sessions/revoke' || route === 'password' ? 16_384 : 512 * 1024);
   }
 
   private async securitySession(accountId: string) {
@@ -179,13 +193,48 @@ export class PersonalAccountClient {
     });
   }
 
+  mfa(input: PersonalMfaAction): Promise<PersonalMfaResult> {
+    return this.serial<PersonalMfaResult>(async () => {
+      if (input?.action === 'reset') {
+        if (await this.session()) return conflict();
+        const { username: name, password, backupCode } = input;
+        if (!username(name) || !validAccountPassword(password) || !validBackupCode(backupCode)) return invalid();
+        const result = await this.call('mfa/reset', { username: name, password, backupCode });
+        if (result?.ok !== true) return unavailable();
+        return { action: 'reset' };
+      }
+
+      const saved = await this.securitySession(input?.accountId);
+      if (input.action === 'status') {
+        const status = await this.call('mfa', null, saved.credential);
+        if (typeof status?.enabled !== 'boolean' || typeof status.setupAvailable !== 'boolean') return unavailable();
+        return { action: 'status', enabled: status.enabled, setupAvailable: status.setupAvailable };
+      }
+      const { action, currentPassword } = input;
+      if (!validAccountPassword(currentPassword)) return invalid();
+      if (action === 'setup') {
+        const result = await this.call('mfa/setup', { currentPassword }, saved.credential);
+        if (typeof result?.secret !== 'string' || !/^[A-Z2-7]{32}$/.test(result.secret) ||
+          !date(result.expiresAt) || Date.parse(result.expiresAt) <= Date.now()) return unavailable();
+        return { action, secret: result.secret, expiresAt: result.expiresAt };
+      }
+      if ((action !== 'confirm' && action !== 'disable') || !validTotp(input.totp)) return invalid();
+      const result = await this.call(action === 'confirm' ? 'mfa/confirm' : 'mfa/disable',
+        { currentPassword, totp: input.totp }, saved.credential);
+      if (result?.ok !== true) return unavailable();
+      if (action === 'disable') return { action };
+      if (!validBackupCode(result.backupCode)) return unavailable();
+      return { action, backupCode: result.backupCode };
+    });
+  }
+
   password(input: PersonalPasswordChange): Promise<void> {
     return this.serial(async () => {
       const saved = await this.securitySession(input?.accountId);
       const { currentPassword, newPassword } = input;
       if (!validAccountPassword(currentPassword) || !validAccountPassword(newPassword) || currentPassword === newPassword)
         return invalid();
-      const result = await this.call('password', { currentPassword, newPassword }, saved.credential);
+      const result = await this.call('password', { currentPassword, newPassword, ...factor(input.totp) }, saved.credential);
       if (result?.ok !== true) return unavailable();
     });
   }
@@ -219,7 +268,7 @@ export class PersonalAccountClient {
             (data.action === 'register' && !validProfileName(data.displayName))) return invalid();
         if (!await this.storage.isAsyncEncryptionAvailable()) return unavailable();
         const value = await this.call(data.action, { username: data.username, password: data.password,
-          ...(data.action === 'register' ? { displayName: data.displayName } : {}) });
+          ...(data.action === 'register' ? { displayName: data.displayName } : factor(data.totp)) });
         if (!token(value?.credential) || !date(value.expiresAt) || Date.parse(value.expiresAt) <= Date.now()) return unavailable();
         try {
           const result = directory(value, value.credential);

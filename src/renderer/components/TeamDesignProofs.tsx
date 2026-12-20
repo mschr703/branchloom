@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PROOF_DENIED, PROOF_HEIGHT, PROOF_MAX, PROOF_TTL, PROOF_UNAVAILABLE, PROOF_WIDTH, validProofPixels,
   type HostedProofScope, type ProofImage, type ProofList, type ProofPreview, type ProofScope } from '../../shared/team-design-proofs';
 import { DesignProofs, ProofCard } from './DesignProofs';
+import { useUiLanguage } from '../ui-language';
+import { previewLabels } from './design-preview-language';
 
 function ReviewImage({ picture, title, onReady }: { picture: string; title: string; onReady?: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -38,18 +40,19 @@ function reason(error: unknown) {
 type Pending = ProofPreview & { runId: string };
 type Props = { onOpenCard?: (cardId: string) => void | Promise<void>; refresh?: number } & (
   | { hosted?: false; scope: ProofScope; projectName: string; teamRuleRevision?: number | null;
-      reviewAllowed?: boolean; ownerView?: boolean }
+      reviewAllowed?: boolean; ownerView?: boolean; cardId?: string }
   | { hosted: true; scope: HostedProofScope; projectName?: never; teamRuleRevision?: never;
-      reviewAllowed?: never; ownerView?: never }
+      reviewAllowed?: never; ownerView?: never; cardId?: never }
 );
 
 export function TeamDesignProofs(props: Props) {
   const identity = [props.scope.workspaceId, props.scope.projectId, props.hosted ? null : props.scope.expectedMemberId,
-    props.teamRuleRevision, props.reviewAllowed, props.ownerView];
+    props.teamRuleRevision, props.reviewAllowed, props.ownerView, props.cardId];
   return <ProofSession key={JSON.stringify(identity)} {...props} />;
 }
 
-function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView, reviewAllowed, onOpenCard, refresh }: Props) {
+function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView, reviewAllowed, onOpenCard, refresh, cardId }: Props) {
+  const t = previewLabels(useUiLanguage());
   const [list, setList] = useState<ProofList>();
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -72,7 +75,8 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
       (!result.owner && result.items.some(item => item.memberId !== result.expectedMemberId))) throw new Error(PROOF_DENIED);
     if ((teamRuleRevision !== undefined && result.approvedRevision !== null && teamRuleRevision !== result.approvedRevision) ||
       result.items.some(item => item.revision !== result.approvedRevision)) throw new Error(PROOF_UNAVAILABLE);
-    return { ...result, items: result.items.filter(item => item.expiresAt > Date.now()) };
+    return { ...result, items: result.items.filter(item => item.expiresAt > Date.now() &&
+      (cardId === undefined || item.cardId === cardId)) };
   }
 
   useEffect(() => {
@@ -130,7 +134,7 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
   }
 
   const local = !hosted && <DesignProofs projectId={scope.projectId} team={scope} teamRuleRevision={teamRuleRevision}
-    refresh={refresh} onOpenCard={onOpenCard}
+    refresh={refresh} onOpenCard={onOpenCard} cardId={cardId}
     onRemoved={runId => setPending(current => current?.runId === runId ? undefined : current)} renderActions={item => {
       if (!list?.approvedRevision || !list.canShare || item.source !== 'agent' ||
         list.items.some(proof => proof.runId === item.sessionId)) return null;
@@ -162,16 +166,16 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
     }} />;
   return <>
     {!ownerView && local}
-    {(loadError || error) && <p className="inline-error" role="alert">{loadError || error}</p>}
+    {(loadError || error) && <p className="inline-error" role="alert">{cardId && loadError === PROOF_DENIED ? t('proofAccess') : loadError || error}</p>}
     {(reviewAllowed === false || (reviewAllowed && list?.approvedRevision === null)) &&
-      <p className="design-proof-status">Die Projektregeln erlauben derzeit keine Bildfreigabe an den Owner.</p>}
-    {reviewAllowed && !list && !loadError && !error && <p className="design-proof-status" role="status">Bildfreigaben laden…</p>}
+      <p className="design-proof-status">{t('proofRules')}</p>}
+    {reviewAllowed && !list && !loadError && !error && <p className="design-proof-status" role="status">{t('loadingCaptures')}</p>}
     {list?.approvedRevision && <section className="design-proofs" aria-label="Bildfreigaben">
       <h3>{list.owner ? 'Für dich freigegebene Bilder' : 'Deine Bildfreigaben'}</h3>
       <p>Regeln v{list.approvedRevision} · Maximal {PROOF_MAX} Bilder pro Projekt für bis zu sieben Tage ab Laufende.
         Bei einem Regelwechsel werden die Freigaben entfernt.</p>
       {!hosted && !list.canShare && <p>Du kannst derzeit keine eigenen Bilder teilen. Prüfe Ergebnisfreigabe und Projektstatus.</p>}
-      {!list.items.length && <p>Noch keine Bilder freigegeben.</p>}
+      {!list.items.length && <p>{cardId ? t('noSharedProofs') : 'Noch keine Bilder freigegeben.'}</p>}
       {list.items.map(item => <article className="design-proof-entry" key={item.runId}
         aria-label={`Aufnahme „${item.cardTitle}“ · Lauf #${item.runId.slice(0, 6)}`}>
         <div>

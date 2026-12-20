@@ -1,5 +1,6 @@
 /** Only fixed messages may cross from Electron errors into the results dialog. */
 export const jointMessage = {
+  checkInput: 'Prüfe die gewählten Seiten oder die Angaben zur Probe. Entferne vertrauliche Inhalte.',
   server: 'Der Teamserver konnte die gemeinsame Vorschau nicht bestätigen.',
   changed: 'Die Dateien oder die Absprache haben sich geändert. Prüfe den neuen Stand.',
   limits: 'Die Vorschau erlaubt pro Lauf maximal 24 Textdateien mit je 256 KiB und insgesamt 512 KiB. Vertrauliche Inhalte, Binärdateien und Verknüpfungen sind ausgeschlossen.',

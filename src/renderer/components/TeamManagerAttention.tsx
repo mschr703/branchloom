@@ -4,6 +4,11 @@ import { ArrowLeft, ArrowUpRight, ChevronRight, GitPullRequestArrow, X } from 'l
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../../shared/team-manager-coordination';
 import { managerReportKey, managerSignals, type ManagerSignal } from '../team-manager-attention';
+import { useUiLanguage } from '../ui-language';
+import { jointLabels } from '../manager-joint-checks';
+import { areasForMember } from '../team-work-areas';
+import { useAreaExpiry } from './TeamWorkAreas';
+import type { TeamWorkAreas } from '../../shared/team-work-areas';
 import { TeamJointReview } from './TeamJointResults';
 import { TeamManagerCoordination, managerAccessDenied } from './TeamManagerCoordination';
 import './team-manager-attention.css';
@@ -17,13 +22,16 @@ type Props = {
   roleRevision?: number;
   /** A timeline already reads this data. null means no confirmed report yet. */
   overview?: TeamManagerCoordinationOverview | null;
+  onWorkAreas?: (data: TeamWorkAreas | undefined) => void;
+  areaRefresh?: number;
 };
 
 const noop = () => {};
 type Review = { proposal: TeamManagerProposal; current: boolean; cancel: () => void; saving: (pending: boolean) => void };
 
-function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, overview }: Props, refresh: number, close: () => void) {
-  const localRead = overview === undefined && !offline && board.cards.length > 1
+function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, overview, onWorkAreas }: Props, refresh: number, close: () => void) {
+  const areas = !!onWorkAreas && typeof window.studio?.changeTeamWorkArea === 'function';
+  const localRead = overview === undefined && !offline && board.cards.length > (areas ? 0 : 1)
     && typeof window.studio?.teamManagerCoordination === 'function';
   const key = useMemo(() => localRead ? managerReportKey(board) : '', [board, localRead]);
   const [last, setLast] = useState<{ key: string; data: TeamManagerCoordinationOverview } | null>(null);
@@ -36,7 +44,8 @@ function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, 
       if (!active || pending || document.hidden) return;
       pending = true;
       try {
-        const data = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId });
+        const data = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId,
+          ...(areas && { includeWorkAreas: true }) });
         if (!active) return;
         if (data?.workspaceId !== workspaceId || data.projectId !== projectId) { setLast(null); close(); }
         else setLast({ key, data });
@@ -54,7 +63,7 @@ function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, 
       clearTimeout(start); clearInterval(timer);
       document.removeEventListener('visibilitychange', read);
     };
-  }, [localRead, workspaceId, projectId, memberId, key, refresh, close]);
+  }, [localRead, workspaceId, projectId, memberId, key, refresh, close, areas]);
   if (offline) return null;
   if (overview !== undefined)
     return overview?.workspaceId === workspaceId && overview.projectId === projectId ? overview : null;
@@ -66,6 +75,7 @@ function SignalRow({ signal, open, onReview, onResults }: {
   signal: ManagerSignal; open: (id: string) => void; onReview: (proposal: TeamManagerProposal) => void;
 }) {
   const { proposal, group } = signal;
+  const language = useUiLanguage();
   return <li>
     <strong>{signal.title}</strong>
     <p>{signal.reason}</p>
@@ -81,7 +91,7 @@ function SignalRow({ signal, open, onReview, onResults }: {
     {signal.results && group && typeof window.studio.teamJointOverview === 'function' &&
       <button type="button" className="secondary-button small manager-signal-results" aria-haspopup="dialog"
         onClick={() => onResults(group.groupId)}>
-        {signal.results === 'report' ? 'Prüfbericht ansehen' : 'Ergebnisse ansehen'}
+        {signal.results === 'report' ? jointLabels(language).open : 'Ergebnisse ansehen'}
       </button>}
     {proposal && typeof window.studio.saveTeamCoordination === 'function' &&
       <button type="button" className="secondary-button small manager-signal-review" data-signal={signal.id}
@@ -170,10 +180,17 @@ function Attention(props: Props) {
   // result open across that refresh. Account, role and project changes still unmount Attention.
   const [results, setResults] = useState<string | null>(null);
   const close = useCallback(() => { setOpen(false); setResults(null); }, []);
-  const evidence = useManagerEvidence(props, revision, close);
-  const report = useMemo(() => evidence?.canManage && props.canManage === false
-    ? { ...evidence, canManage: false, canAnalyze: false } : evidence, [props.canManage, evidence]);
-  const signals = useMemo(() => managerSignals(props.board, report), [props.board, report]);
+  const evidence = useManagerEvidence(props, revision + (props.areaRefresh ?? 0), close);
+  const data = areasForMember(evidence?.workAreas, props);
+  const expiry = useAreaExpiry(data);
+  useLayoutEffect(() => {
+    props.onWorkAreas?.(data);
+    return () => props.onWorkAreas?.(undefined);
+  }, [props.onWorkAreas, data]);
+  const report = useMemo(() => evidence && { ...evidence, workAreas: data,
+    ...(props.canManage === false && { canManage: false, canAnalyze: false }) }, [props.canManage, evidence, data]);
+  const language = useUiLanguage();
+  const signals = useMemo(() => managerSignals(props.board, report, language), [props.board, report, language, expiry]);
   const top = signals[0];
   const target = top?.cards.find(c => c.id === top.target);
   return <>
@@ -186,7 +203,10 @@ function Attention(props: Props) {
     </button>}
     {open && results && <TeamJointReview workspaceId={props.workspaceId} projectId={props.projectId}
       memberId={props.memberId} members={props.members ?? null} board={props.board} groupId={results}
-      onCard={id => { close(); props.onOpenCard(id); }} close={() => setResults(null)} />}
+      onCard={id => { close(); props.onOpenCard(id); }} close={() => {
+        setResults(null);
+        if (report?.groups.some(group => group.groupId === results && group.sharedChecks)) setRevision(r => r + 1);
+      }} />}
     {open && !results && createPortal(<SignalDialog key={report?.canManage === false ? 'reader' : 'review'} scope={props} signals={signals}
       limited={props.board.truncated || !!report?.truncated || !report} close={close} onResults={setResults}
       refresh={() => setRevision(r => r + 1)} />, document.body)}

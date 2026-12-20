@@ -7,7 +7,7 @@ interface Props { workflow: Workflow; columns: Column[]; mutate: Mutate }
 export function WorkflowStepHaltpointControl({ workflow, columns, mutate }: Props) {
   const [selected, setSelected] = useState(String(workflow.haltpoint?.afterStepIndex ?? workflow.currentStep));
   useEffect(() => { setSelected(String(workflow.haltpoint?.afterStepIndex ?? workflow.currentStep)); }, [workflow.id, workflow.haltpoint?.id, workflow.currentStep]);
-  if (workflow.state === 'done' || workflow.queueSkip || workflow.steps.length < 2) return null;
+  if (workflow.state === 'done' || workflow.state === 'cancelled' || workflow.queueSkip || workflow.steps.length < 2) return null;
   const active = workflow.haltpoint;
   const label = (index: number) => columns.find((column) => column.id === workflow.steps[index]?.columnId)?.name ?? `Schritt ${index + 1}`;
   const available = workflow.steps.slice(workflow.currentStep, -1).map((_, offset) => workflow.currentStep + offset);

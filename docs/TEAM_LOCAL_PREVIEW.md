@@ -10,6 +10,24 @@ This preview runs one authenticated coordinator on the owner's laptop. Its defau
 
 On servers supporting personal accounts, the same person can own a team and join projects elsewhere. Change your name and picture in your profile and choose each team where you want them shown. Team settings let owners manage projects, invitations and access. Older servers use their existing team-specific sign-in.
 
+In **Profile and teams → Manage**, the project selection also applies to invitations, permissions and the reading copy. Check the project name and the short ID shown for duplicate names. If several projects are available and the current project cannot be confirmed for that membership, choose a project first. Choosing a project sends no invitation. Archived projects remain available for explicit viewing where allowed. To invite someone or save a reading copy, choose an active project.
+
+## Protect a personal sign-in
+
+Open your profile and select **Password and sessions**. If the server offers **Two-step sign-in**, enter your current password, add the displayed key to your authenticator and verify a fresh six-digit code. Save the single-use recovery code outside the project. Enabling or removing the factor ends the other sessions.
+
+After a correct password, sign-in requests a new code. A code can only be used once. If you have lost the authenticator, choose **Lost your authenticator?** and enter your account name, password and recovery code. This removes the factor and signs out all devices. Sign in again and set up a new factor. This procedure does not replace a forgotten password.
+
+## Keep a reading copy of a project
+
+While the project is accessible, open your profile, manage a team you own, then expand **Take your plan offline**. Choose a project and save it under a new JSON filename. You need a working connection to a compatible coordinator. A locally hosted team needs its listener running. A different signed-in account or a session change during the file dialog cancels the request.
+
+**Open reading copy** in the profile works without a sign-in. It displays the selected document as searchable text. The copy includes visible card titles, planning fields, labels, shared whiteboard items and current team agreements. It preserves IDs so that the reader can identify related items. It does not import content into a project or run any actions.
+
+The file is unencrypted. Store it privately. Text may contain confidential information even after automated filtering. Local attachments, sensitive passages recognized by the filter and unavailable references can be omitted. The reader lists the types of omissions. Code, local files, private conversations, credentials, full card descriptions, archived cards and run history are outside its scope. Keep a separate backup for project recovery.
+
+Limits are 200 active cards, 50 columns, the shared whiteboard size limit and 4 MiB for the document. An oversized plan is rejected instead of being silently truncated.
+
 ## Move a local plan to a hosted team
 
 On a compatible server, open **Team → Share project with a team**, choose a team you own, then review the destination, available space, text, draft counts and Git status. A new hosted project starts with owner access only. Review all shared text yourself. The built-in check can block common credential formats and local paths, but it cannot recognize every private detail.
@@ -20,7 +38,7 @@ Source files stay in the local working copy. A configured Git remote and the loc
 
 ## Start two separate local clients
 
-Use Windows, Node.js 24, Git, and a clean source checkout. Run `npm ci`, `npm run build`, and `npm run typecheck` once in the Branchloom folder. Then open two PowerShell windows in that folder:
+Use Windows, Node.js 24.15+, Git, and a clean source checkout. Run `npm ci`, `npm run build`, and `npm run typecheck` once in the Branchloom folder. Then open two PowerShell windows in that folder:
 
 ```powershell
 # Window 1: owner profile

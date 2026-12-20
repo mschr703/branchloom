@@ -1,6 +1,8 @@
 import type { SpecialistFinding, SpecialistOpinion } from '../shared/card-specialists';
 import { specialistRoles } from '../shared/card-specialists';
 import type { AgentPreset } from '../shared/types';
+import type { ReviewCriteria } from '../shared/review-skills';
+import { reviewSkillContext } from './review-skills';
 import { checkedDeviceManagerField, checkedReviewProse, runIsolatedTextReview } from './device-manager-cli';
 import { assertSafeModelContext } from './sensitive-content';
 
@@ -33,12 +35,13 @@ const instructions = [
   'Keine Aussage über eigene Prüfungen, Erfolg oder Sicherheit. Vermeide die Wörter Git, Token, du, bitte, soll, muss, getestet, funktioniert und Freigabe.',
 ].join('\n');
 
-export async function runCardSpecialists(agent: AgentPreset, signal: AbortSignal, findings: Facts) {
+export async function runCardSpecialists(agent: AgentPreset, signal: AbortSignal, findings: Facts, criteria?: ReviewCriteria[]) {
   const roles = specialistRoles.filter(role => findings.some(finding => finding.role === role));
   if (!roles.length || roles.length !== findings.length) throw new Error(invalid);
   const facts = Array.from(findings, ({ role, observation }) => ({
     role, observation: checkedDeviceManagerField(observation, 500),
   }));
+  if (criteria?.some(skill => !roles.includes(skill.role))) throw new Error(invalid);
   const payload = JSON.stringify(facts);
   if (Buffer.byteLength(payload) > 3072) throw new Error(invalid);
   assertSafeModelContext([{ field: 'Fachprüfung', text: payload }]);
@@ -50,6 +53,6 @@ export async function runCardSpecialists(agent: AgentPreset, signal: AbortSignal
       question: { type: 'string', maxLength: 240 },
     },
   };
-  return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + payload, value =>
+  return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + reviewSkillContext(criteria) + payload, value =>
     checkedSpecialistOpinion(value, facts));
 }

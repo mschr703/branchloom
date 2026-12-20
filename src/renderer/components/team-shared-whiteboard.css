@@ -234,3 +234,10 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
   .team-wb-canvas .react-flow__controls-button { width: 44px; height: 44px; }
 }
 @media (max-width: 900px) { .team-shared-whiteboard { padding-inline: 16px; } }
+
+.team-wb-inspector .team-wb-save-status { min-height: 1.5em; margin: 8px 0; font-size: 13px; }
+.team-wb-actions { flex-wrap: wrap; gap: 8px; }
+.team-wb-connector .wb-edge-style-controls, .team-wb-inspector .wb-edge-style-controls { margin: 12px 0; }
+.team-wb-unsent { display: grid; gap: 8px; margin: 0 0 16px; max-width: 64ch; color: var(--text); font-size: 13px; }
+.team-wb-unsent p { margin: 0; color: var(--muted); }
+.team-wb-unsent button { justify-self: start; }

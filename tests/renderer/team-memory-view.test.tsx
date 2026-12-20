@@ -81,6 +81,33 @@ function setup(extra: Record<string, unknown> = {}) {
   return { host, render, click, input, button, list, teamWorkspace, teamBoard, teamCoordination, saveTeamCoordination, onOpenCard };
 }
 
+it('opens an unlinked request by its run and records the explicit manual review separately from the answer', async () => {
+  const report = { ...ownerScope, cardId: '000000-docs', runId: 'active-run', requestId: 'case-001',
+    state: 'review', text: 'Markiere leere Felder rot', createdAt: stamp, releasedAt: stamp, fetchedAt: stamp,
+    reply: { at: stamp, outcome: 'considered', text: 'Feldzustand berücksichtigt' }, evidence: 'e'.repeat(64) };
+  const teamRunSupplement = vi.fn().mockResolvedValue(report);
+  const { host, render, click, button, input, teamBoard, list } = setup({ teamRunSupplement });
+  const snapshot = structuredClone(board);
+  snapshot.cards[0]!.supplement = { runId: report.runId, state: 'review' };
+  teamBoard.mockResolvedValue(snapshot);
+  await render();
+  expect(teamRunSupplement).not.toHaveBeenCalled();
+  await click(list().find(item => item.textContent?.includes('Handbuch'))!);
+  expect(teamRunSupplement).toHaveBeenCalledExactlyOnceWith({ ...ownerScope, cardId: report.cardId,
+    runId: report.runId, action: 'status' });
+  const panel = host.querySelector('.team-run-supplement')!;
+  expect(panel.textContent).toContain('Feldzustand berücksichtigt');
+  expect(panel.textContent).toContain('Prüfung offen');
+  expect(button('Prüfung bestätigen').disabled).toBe(true);
+  const note = 'Leeres Feld im Shop geprüft.';
+  await input(panel.querySelector('input')!, note);
+  teamRunSupplement.mockResolvedValueOnce({ ...report, state: 'approved', evidence: undefined, review: { at: stamp, accepted: true, note } });
+  await click(button('Prüfung bestätigen'));
+  expect(teamRunSupplement).toHaveBeenLastCalledWith({ ...ownerScope, action: 'review', evidence: report.evidence,
+    cardId: report.cardId, runId: report.runId, requestId: report.requestId, accepted: true, confirmed: true, note });
+  expect(panel.textContent).toContain('Manuell bestätigt');
+});
+
 it('reads one board index and opens and polls only the selected agreement, prioritising unanswered questions', async () => {
   vi.useFakeTimers();
   const { host, render, list, teamBoard, teamCoordination } = setup();
@@ -344,4 +371,102 @@ it('opens shared Memory from a member-only sidebar and routes the selected card 
   await click(button('Zur Karte'));
   expect(host.querySelector<HTMLElement>('[data-testid="member-board"]')?.dataset)
     .toMatchObject({ project: scope.projectId, card: api.id });
+});
+
+it('finds only visible agreements and opened questions, answers and notes without loading each group', async () => {
+  const members = board.cards.filter(card => card.coordination?.id === quiet.id);
+  const group = { groupId: quiet.id, revision: 1, locked: false, stale: false, state: 'waiting',
+    cardIds: members.map(card => card.id), expectedCards: Object.fromEntries(members.map(card => [card.id, card.revision])),
+    expectedMessages: 0, agreement: otherAgreement, detail: 'Existing agreement',
+    runs: members.map(card => ({ cardId: card.id, runId: null, state: 'waiting', at: null })) };
+  const report = { ...scope, canManage: false, canAnalyze: false, truncated: false, proposals: [], groups: [group] };
+  const manager = vi.fn().mockResolvedValue(report);
+  const f = setup({ teamManagerCoordination: manager });
+  const selected = details({ ...scope, cardId: api.id });
+  selected.group!.messages.push(
+    { id: 'a', cardId: api.id, runId: 'other', kind: 'answer', replyTo: 'q', text: 'Nutze timestamp', createdAt: stamp },
+    { id: 'n', cardId: api.id, runId: 'other', kind: 'note', replyTo: null, text: 'Tagwechsel prüfen', createdAt: stamp });
+  f.teamCoordination.mockResolvedValueOnce(selected);
+  await f.render();
+  const search = f.host.querySelector<HTMLInputElement>('.team-memory-layout input[type=search]')!;
+  const hits = () => [...f.host.querySelectorAll('.team-memory-list section button')];
+  await f.input(search, 'Uhrzeit');
+  expect(hits()).toHaveLength(1);
+  expect(hits()[0]?.textContent).toContain('Frage');
+  expect(hits()[0]?.textContent).toContain('Anzeige bauen');
+  await f.input(search, 'timestamp');
+  expect(hits()[0]?.textContent).toContain('Antwort');
+  await f.input(search, 'Tagwechsel');
+  expect(hits()[0]?.textContent).toContain('Hinweis');
+  await f.input(search, 'UTC');
+  expect(hits()).toHaveLength(2);
+  await f.input(search, '  SvG  ');
+  expect(hits()).toHaveLength(2);
+  expect(hits()[0]?.textContent).toContain('Absprache');
+  expect(f.host.querySelector<HTMLElement>('.team-memory-reading')?.hidden).toBe(true);
+  expect(f.teamBoard).toHaveBeenCalledOnce();
+  expect(f.teamCoordination).toHaveBeenCalledOnce();
+  expect(manager).toHaveBeenCalledOnce();
+  await f.click(hits()[0] as HTMLElement);
+  expect(f.teamCoordination).toHaveBeenLastCalledWith({ ...ownerScope, cardId: icons.id });
+  expect(f.host.querySelector<HTMLElement>('.team-memory-reading')?.hidden).toBe(false);
+  await f.input(search, 'Uhrzeit');
+  expect(hits()).toHaveLength(0);
+  expect(f.host.textContent).toContain('Keine passende Karte');
+  await f.click(f.button('Filter zurücksetzen'));
+  expect(hits()).toHaveLength(board.cards.length);
+});
+
+it('ignores mismatched groups and card revisions and never indexes a suggestion or private editor text', async () => {
+  const cards = board.cards.filter(card => card.coordination?.id === quiet.id);
+  const ids = cards.map(card => card.id);
+  const group = { groupId: quiet.id, revision: 2, locked: false, stale: false, state: 'waiting', cardIds: ids,
+    expectedCards: Object.fromEntries(ids.map(id => [id, 999])), expectedMessages: 0, agreement: 'Superseded review',
+    detail: 'Older result', runs: ids.map(cardId => ({ cardId, runId: null, state: 'waiting', at: null })) };
+  const proposal = { cardIds: ids, expectedCards: { [ids[0]!]: 1, [ids[1]!]: 1 },
+    agreement: 'Only a proposal', reason: 'Potential match', source: 'evidence' };
+  const f = setup({ teamManagerCoordination: vi.fn().mockResolvedValue({ ...scope, canManage: true, canAnalyze: false,
+    truncated: false, proposals: [proposal], groups: [group, { ...group, groupId: 'foreign', agreement: 'Another project' }] }) });
+  await f.render();
+  await f.click(f.button('Absprache bearbeiten'));
+  const editor = f.host.querySelector<HTMLTextAreaElement>('.team-coordination-editor textarea')!;
+  await f.input(editor, 'Unpublished draft');
+  for (const term of ['Unpublished draft', 'Superseded review', 'Another project', 'Only a proposal']) {
+    await f.input(f.host.querySelector('.team-memory-layout input[type=search]')!, term);
+    expect(f.host.querySelectorAll('.team-memory-list section button')).toHaveLength(0);
+    expect(f.host.querySelector<HTMLElement>('.team-memory-reading')?.hidden).toBe(false);
+    expect(editor.value).toBe('Unpublished draft');
+  }
+  expect(f.saveTeamCoordination).not.toHaveBeenCalled();
+  expect(f.teamCoordination).toHaveBeenCalledOnce();
+});
+
+it('filters by open questions and existing follow-ups and preserves an unsaved review while filtering', async () => {
+  const f = setup({ teamRunSupplement: vi.fn().mockResolvedValue({ ...ownerScope, cardId: icons.id, runId: 'run',
+    requestId: 'request', state: 'review', createdAt: stamp, fetchedAt: stamp, text: 'Visible request', evidence: 'a'.repeat(64) }) });
+  const index = structuredClone(board);
+  index.cards[1]!.supplement = { runId: 'run', state: 'review' };
+  index.cards[0]!.supplement = { runId: 'not-written', state: 'available' };
+  f.teamBoard.mockResolvedValue(index);
+  await f.render();
+  const filter = (value: string) => act(async () => {
+    const field = f.host.querySelector<HTMLSelectElement>('[aria-label="Teamkarten filtern"]')!;
+    field.value = value;
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await filter('questions');
+  expect(f.list()).toHaveLength(2);
+  await filter('supplement');
+  expect(f.list()).toHaveLength(1);
+  await f.click(f.list()[0]!);
+  const note = f.host.querySelector<HTMLInputElement>('.team-run-supplement input')!;
+  await f.input(note, 'Local review in progress');
+  await filter('questions');
+  expect(f.list().every(row => row.disabled)).toBe(true);
+  expect(f.host.querySelector<HTMLInputElement>('.team-run-supplement input')?.value).toBe('Local review in progress');
+  expect(f.host.querySelector<HTMLElement>('.team-memory-reading')?.hidden).toBe(false);
+  expect(f.button('Zur Karte').disabled).toBe(true);
+  await f.input(note, '');
+  expect(f.list().every(row => !row.disabled)).toBe(true);
+  expect(f.host.querySelector<HTMLElement>('.team-memory-reading')?.hidden).toBe(true);
 });

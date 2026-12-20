@@ -4,7 +4,9 @@ import { languageLocale } from '../language';
 import { AccountActions } from './AccountEntry';
 import { accountText } from './account-language';
 import { DeviceConnection, deviceText, usableDeviceLink, useDeviceProbe } from './DeviceConnection';
-import { useContext, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { currentOwnerProject } from '../project-choice';
+import { activityAccessDenied } from '../team-activity-timeline';
 import { ArrowRight, KeyRound, UsersRound } from 'lucide-react';
 import type { HostedTeamWorkspace, OwnedTeamWorkspace, TeamTailnetStatus } from '../../main/team-local-service';
 import type { TeamProjectMember } from '../../main/team-remote-client';
@@ -32,11 +34,14 @@ function IssuedCode({ value }: { value: string }) {
 }
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const readInvitations = (workspaceId: string, expectedMemberId: string | null) =>
+  window.studio.teamInvitations(expectedMemberId ? { workspaceId, expectedMemberId } : workspaceId);
 
 interface TeamAccessProps {
   projectId?: string;
   projectName?: string;
   workspaceId?: string;
+  expectedMemberId?: string;
   mode?: 'start' | 'invite' | 'rights';
   joinOnly?: boolean;
   deviceOnly?: boolean;
@@ -49,14 +54,22 @@ interface TeamAccessProps {
   onSignedOut?: (workspaceId: string) => void;
 }
 
-export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mode = 'start', onConnectionChange,
+export function TeamWorkspaceSettings(props: TeamAccessProps) {
+  const key = props.mode === 'invite' || props.mode === 'rights'
+    ? JSON.stringify([props.mode, props.workspaceId, props.projectId, props.expectedMemberId]) : 'start';
+  return <WorkspaceSettings key={key} {...props} />;
+}
+
+function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMemberId, mode = 'start', onConnectionChange,
   onCreateProject, onBusyChange, joinOnly, deviceOnly, createOnly, startLogin, onAccountCode, onSignedOut }: TeamAccessProps) {
   const identity = useContext(AccountActions);
   const language = useUiLanguage();
   const t = teamAccessText[language];
+  const accessChanged = accountText(language)('changed');
   const [entry, setEntry] = useState<'join' | 'create'>(createOnly ? 'create' : 'join');
   const start = mode === 'start';
-  const [remote, setRemote] = useState(false);
+  const [remoteMemberId, setRemoteMemberId] = useState<string | null>(null);
+  const remote = remoteMemberId !== null;
   const [hosted, setHosted] = useState<HostedTeamWorkspace | null>(null);
   const [owned, setOwned] = useState<OwnedTeamWorkspace[]>([]);
   const [workspaceChoice, setWorkspaceChoice] = useState('');
@@ -66,6 +79,11 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   const [ownerName, setOwnerName] = useState('');
   const [role, setRole] = useState<InviteRole>('editor');
   const [invitation, setInvitation] = useState<FreshInvitation | null>(null);
+  const inviteScope = useRef(0);
+  useLayoutEffect(() => () => {
+    inviteScope.current++;
+    if (expectedMemberId) onBusyChange?.(false);
+  }, [workspaceId, expectedMemberId, projectId, mode]);
   const [localInvitations, setLocalInvitations] = useState<ActiveTeamInvitation[]>([]);
   const [tailnet, setTailnet] = useState<TeamTailnetStatus>({ enabled: false, coordinatorUrl: null, reconnecting: false });
   const [transport, setInviteTransport] = useState<'local' | 'tailnet' | 'lan'>('local');
@@ -131,10 +149,16 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [entryError, setEntryError] = useState({ join: '', create: '' });
+  const clearAccess = useCallback(() => {
+    inviteScope.current++;
+    setRemoteMemberId(null); setHosted(null); setRemoteMembers([]); setRemoteRevokeCandidate(null);
+    setInvitation(null); setLocalInvitations([]); setRevokeInviteCandidate(null);
+    setNotice(''); setError(accessChanged); setBusy(false);
+  }, [accessChanged]);
 
   useEffect(() => {
     let active = true;
-    setLoading(true); setError(''); setNotice(''); setInvitation(null); setRemote(false); setHosted(null);
+    setLoading(true); setError(''); setNotice(''); setInvitation(null); setRemoteMemberId(null); setHosted(null);
     const load = async () => {
       if (start) {
         const [pending, teams, local] = await Promise.allSettled([window.studio.pendingTeamJoin(),
@@ -152,6 +176,7 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       if (!workspaceId) throw new Error(t.selectTeam);
       const teams = await window.studio.ownedTeamWorkspaces();
       if (teams.some((item) => item.workspaceId === workspaceId)) {
+        if (expectedMemberId !== undefined) throw new Error(t.wrongTeam);
         const local = projectId ? await window.studio.hostedTeamProject(projectId) : null;
         if (!local || local.projectId !== projectId || local.workspaceId !== workspaceId) throw new Error(t.wrongTeam);
         if (active) setHosted(local);
@@ -163,18 +188,22 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
         if (mode === 'invite' && deviceOnly) throw new Error(t.ownerOnly);
         const workspace = await window.studio.teamWorkspace(workspaceId);
         if (workspace.member.role !== 'owner') throw new Error(t.ownerOnly);
-        if (projectId && !workspace.projects.some((item) => item.id === projectId)) throw new Error(t.noProject);
-        if (mode === 'rights' && projectId) {
-          const members = await window.studio.teamProjectMembers({ workspaceId, projectId });
+        if (projectId && !workspace.projects.some((item) => item.id === projectId && !item.archived)) throw new Error(t.noProject);
+        const actor = expectedMemberId ?? workspace.member.id;
+        if (!actor || !projectId || !currentOwnerProject(workspace, workspaceId, projectId, actor))
+          throw new Error(accessChanged);
+        if (!active) return;
+        if (mode === 'rights') {
+          const members = await window.studio.teamProjectMembers({ workspaceId, projectId, expectedMemberId: actor });
           if (active) setRemoteMembers(members);
         }
-        if (active) setRemote(true);
+        if (active) setRemoteMemberId(actor);
       }
     };
-    void load().catch((reason: unknown) => { if (active) setError(messageOf(reason)); })
+    void load().catch((reason: unknown) => { if (active) setError(!start && activityAccessDenied(reason) ? accessChanged : messageOf(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [projectId, workspaceId, mode, deviceOnly]);
+  }, [projectId, workspaceId, expectedMemberId, mode, deviceOnly]);
 
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
 
@@ -200,25 +229,32 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
     return () => { active = false; clearInterval(timer); };
   }, [hosted?.workspaceId, projectId, mode, busy, inviteTransport, tailnet.coordinatorUrl]);
 
+  const invitationOwner = remoteMemberId ?? hosted?.members?.find(member => member.role === 'owner' && !member.revokedAt)?.id ?? null;
   useEffect(() => {
     let active = true;
     if ((!hosted && !remote) || mode !== 'invite' || !workspaceId) { setLocalInvitations([]); return; }
     setLocalInvitations([]); setRevokeInviteCandidate(null);
-    void window.studio.teamInvitations(workspaceId).then((rows) => {
-      if (active) setLocalInvitations(rows);
-    }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
+    const scope = inviteScope.current;
+    void readInvitations(workspaceId, invitationOwner).then((rows) => {
+      if (active && scope === inviteScope.current) setLocalInvitations(rows);
+    }).catch((reason: unknown) => {
+      if (!active || scope !== inviteScope.current) return;
+      if (activityAccessDenied(reason)) clearAccess();
+      else setError(messageOf(reason));
+    });
     return () => { active = false; };
-  }, [hosted?.workspaceId, remote, workspaceId, mode]);
+  }, [hosted?.workspaceId, remote, workspaceId, mode, invitationOwner, clearAccess]);
 
   // A code is shown only once. Never infer who joined from a change in seat count.
   const endsAt = seats.capacity?.endsAt;
   useEffect(() => {
-    if (!invitation || !workspaceId || mode !== 'invite' || busy) return;
+    if ((!invitation && (!remote || !localInvitations.length)) || !workspaceId || mode !== 'invite' || busy) return;
+    const scope = inviteScope.current;
     let active = true;
     let checking = false;
-    const deadline = Math.min(Date.parse(invitation.expiresAt), endsAt ? Date.parse(endsAt) : Infinity);
+    const deadline = invitation ? Math.min(Date.parse(invitation.expiresAt), endsAt ? Date.parse(endsAt) : Infinity) : Infinity;
     function closeCode(message: string) {
-      if (!active) return;
+      if (!active || !invitation || scope !== inviteScope.current) return;
       active = false;
       setInvitation(null); setRevokeInviteCandidate(null); setNotice(message);
       setLocalInvitations(rows => rows.filter(row => row.id !== invitation!.id));
@@ -230,23 +266,24 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
       if (!active || checking || document.hidden) return;
       checking = true;
       try {
-        const rows = await window.studio.teamInvitations(workspaceId);
-        if (!active) return;
+        const rows = await readInvitations(workspaceId, invitationOwner);
+        if (!active || scope !== inviteScope.current) return;
         setLocalInvitations(rows);
-        if (!rows.some(row => row.id === invitation.id)) closeCode(t.inviteUsed);
-      } catch {
+        if (invitation && !rows.some(row => row.id === invitation.id)) closeCode(t.inviteUsed);
+      } catch (reason) {
+        if (active && scope === inviteScope.current && activityAccessDenied(reason)) clearAccess();
         // A transient failure does not invalidate a code. The local expiry still applies.
       } finally { checking = false; }
     };
     const timeout = deadline - Date.now();
     const expiry = timeout < 2_147_483_647 ? setTimeout(expire, Math.max(0, timeout)) : undefined;
-    const poll = setInterval(check, 5_000);
+    const poll = invitation ? setInterval(check, 5_000) : undefined;
     document.addEventListener('visibilitychange', check);
     return () => {
-      active = false; clearTimeout(expiry); clearInterval(poll);
+      active = false; clearTimeout(expiry); if (poll) clearInterval(poll);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [invitation, workspaceId, mode, busy, endsAt]);
+  }, [invitation, workspaceId, mode, busy, endsAt, remote, invitationOwner, localInvitations.length, clearAccess]);
 
   useEffect(() => {
     let active = true;
@@ -287,15 +324,34 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   async function invite() {
     if (busy || loading || deviceBlocked || invitation || seats.full || seats.failed || seats.checking || !projectId || !workspaceId ||
       mode !== 'invite' || (!remote && (hosted?.workspaceId !== workspaceId || hosted.projectId !== projectId))) return;
+    const scope = ++inviteScope.current;
     setBusy(true); setError(''); setNotice(''); setInvitation(null);
     try {
-      const created = remote ? await window.studio.inviteHostedMember({ workspaceId, projectId, role })
+      if (remoteMemberId) {
+        const state = await window.studio.teamWorkspace(workspaceId);
+        if (scope !== inviteScope.current) return;
+        if (!currentOwnerProject(state, workspaceId, projectId, remoteMemberId)) {
+          clearAccess(); return;
+        }
+      }
+      const created = remoteMemberId ? await window.studio.inviteHostedMember({ workspaceId, projectId, role, expectedMemberId: remoteMemberId })
         : await window.studio.inviteTeamMember({ projectId: hosted!.projectId, role, transport: inviteTransport,
           ...(inviteTransport === 'lan' ? { lanOrigin: lanOrigin.trim() } : {}) });
+      if (scope !== inviteScope.current) return;
+      // Check the saved account again before revealing the one-time code. An interrupted
+      // list refresh alone must not lose a code that was already issued successfully.
+      try {
+        const rows = await readInvitations(workspaceId, invitationOwner);
+        if (scope !== inviteScope.current) return;
+        setLocalInvitations(rows);
+      } catch (reason) {
+        if (scope !== inviteScope.current) return;
+        if (activityAccessDenied(reason)) { clearAccess(); return; }
+        setError(messageOf(reason));
+      }
       if (!remote && inviteTransport === 'tailnet' && (created.coordinatorUrl !== tailnet.coordinatorUrl ||
           !usableDeviceLink(created.coordinatorUrl))) {
         setError(d('testFailed'));
-        setLocalInvitations(await window.studio.teamInvitations(workspaceId));
         return;
       }
       let code: string;
@@ -303,16 +359,16 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
         if (!remote || !created.coordinatorUrl.startsWith('https://') || !created.coordinatorUrl.endsWith('/cloud') ||
           typeof created.shortCode !== 'string' || !cloudShortCodePattern.test(created.shortCode)) {
           setError(t.invalidShort);
-          setLocalInvitations(await window.studio.teamInvitations(workspaceId));
           return;
         }
         code = created.shortCode;
       } else code = makeTeamInviteCode(created.coordinatorUrl, created.inviteSecret);
       setInvitation({ id: created.inviteId, code,
         coordinatorUrl: created.coordinatorUrl, expiresAt: created.expiresAt });
-      setLocalInvitations(await window.studio.teamInvitations(workspaceId));
       setNotice(t.inviteCreated);
     } catch (reason) {
+      if (scope !== inviteScope.current) return;
+      if (activityAccessDenied(reason)) { clearAccess(); return; }
       setError(remote ? t.inviteUnknown : inviteTransport === 'tailnet' ? d('testFailed') : messageOf(reason));
     }
     finally { setBusy(false); }
@@ -483,14 +539,22 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
   }
 
   async function revokeRemote(memberId: string) {
-    if (busy || !workspaceId || !projectId || !remote) return;
+    if (busy || !workspaceId || !projectId || !remoteMemberId) return;
+    const scope = ++inviteScope.current;
     setBusy(true); setError(''); setNotice('');
     try {
-      await window.studio.revokeHostedMember({ workspaceId, memberId });
-      setRemoteMembers(await window.studio.teamProjectMembers({ workspaceId, projectId }));
+      await window.studio.revokeHostedMember({ workspaceId, memberId, expectedMemberId: remoteMemberId });
+      if (scope !== inviteScope.current) return;
+      const members = await window.studio.teamProjectMembers({ workspaceId, projectId, expectedMemberId: remoteMemberId });
+      if (scope !== inviteScope.current) return;
+      setRemoteMembers(members);
       setRemoteRevokeCandidate(null);
       setNotice(t.remoteRevoked);
-    } catch (reason) { setError(messageOf(reason)); }
+    } catch (reason) {
+      if (scope !== inviteScope.current) return;
+      if (activityAccessDenied(reason)) clearAccess();
+      else setError(messageOf(reason));
+    }
     finally { setBusy(false); }
   }
 
@@ -501,14 +565,21 @@ export function TeamWorkspaceSettings({ projectId, projectName, workspaceId, mod
 
   async function revokeInvitation(workspaceId: string, inviteId: string) {
     if (busy) return;
+    const scope = ++inviteScope.current;
     setBusy(true); setError(''); setNotice('');
     try {
-      await window.studio.revokeTeamInvitation({ workspaceId, inviteId });
+      await window.studio.revokeTeamInvitation({ workspaceId, inviteId,
+        ...(invitationOwner && { expectedMemberId: invitationOwner }) });
+      if (scope !== inviteScope.current) return;
       setLocalInvitations((rows) => rows.filter((row) => row.id !== inviteId));
       if (invitation?.id === inviteId) setInvitation(null);
       setRevokeInviteCandidate(null);
       setNotice(t.inviteRevoked);
-    } catch (reason) { setError(messageOf(reason)); }
+    } catch (reason) {
+      if (scope !== inviteScope.current) return;
+      if (activityAccessDenied(reason)) clearAccess();
+      else setError(messageOf(reason));
+    }
     finally { setBusy(false); }
   }
 

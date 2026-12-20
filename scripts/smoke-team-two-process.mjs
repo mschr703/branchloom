@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { teamProjectNavigation } from './team-project-navigation.mjs';
+import { editTeamWhiteboardDraft, waitForDraftEditors } from './team-whiteboard-smoke.mjs';
 
 const executableFlag = process.argv.indexOf('--executable');
 const packagedExecutable = executableFlag < 0 ? null : process.argv[executableFlag + 1];
@@ -567,89 +568,70 @@ try {
       item.closest('[data-id]')?.getAttribute('data-id') === ${JSON.stringify(linkedPlanBox.id)})`),
     'member opens the exact shared plan box from the canonical card', 20_000);
   // Two independent Electron profiles edit different fields of the same draft.
-  // The host may receive the member's X edit while its own text remains unsaved.
+  // Require the member's X edit to arrive while the owner's text is still local.
   await openTeamWhiteboard(owner.page);
   const cardsBeforeDraft = await owner.page.evaluate(`window.studio.teamBoard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
   }).then((shared) => shared.cards.length)`);
   const sharedBoxTitle = 'Synthetic concurrent draft box';
-  const ownerText = 'Owner text stays local while Member moves this draft.';
-  const memberX = 428;
-  await owner.page.evaluate(`(async () => {
-    const add = document.querySelector('.team-wb-toolbar .team-wb-tool-add');
-    if (!(add instanceof HTMLButtonElement) || add.disabled) throw new Error('Add tool is unavailable.');
+  const localText = 'Owner text stays local while Member moves this draft.';
+  const ownerText = localText + ' A text-only edit follows.';
+  await waitFor(() => owner.page.evaluate(`(() => {
+    const add = document.querySelector('.team-wb-toolbar .team-wb-tool-add:not(:disabled)');
+    if (!add?.checkVisibility()) return false;
     add.click();
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return true;
+  })()`), 'enabled Whiteboard add tool');
+  await waitFor(() => owner.page.evaluate(`(() => {
     const tool = [...document.querySelectorAll('.team-wb-tool-palette button')]
       .find((button) => button.textContent.trim() === 'Bereich');
-    if (!(tool instanceof HTMLButtonElement) || tool.disabled) throw new Error('Draft box tool is unavailable.');
+    if (!tool?.checkVisibility() || tool.disabled) return false;
     tool.click();
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return true;
+  })()`), 'enabled draft box tool');
+  // Let the new box autosave. A delayed requestSubmit can hit a reused
+  // form after the editor has already switched from creation to editing.
+  await waitFor(() => owner.page.evaluate(`(() => {
     const form = document.querySelector('.team-wb-inspector form');
     const title = form?.querySelector('input');
-    if (!(title instanceof HTMLInputElement)) throw new Error('Draft box title is unavailable.');
+    if (!document.querySelector('.team-wb-new-draft') || !form?.querySelector('h4')?.textContent.includes('Bereich') ||
+      !(title instanceof HTMLInputElement) || title.disabled || title.value) return false;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(title, ${JSON.stringify(sharedBoxTitle)});
     title.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    form.requestSubmit();
-  })()`);
+    return true;
+  })()`), 'new draft box title input');
   const sharedDraftBox = await waitFor(() => owner.page.evaluate(`window.studio.teamWhiteboard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
   }).then((snapshot) => snapshot.nodes.find((node) => node.title === ${JSON.stringify(sharedBoxTitle)}))`),
   'owner-created shared draft box', 20_000);
   if (sharedDraftBox.planState !== 'draft' || sharedDraftBox.reference !== null)
     throw new Error('The new shared box was implicitly accepted as a task.');
-  // The host can expose the saved node before the owner's automatic save has
-  // cleared its local draft. Selection is blocked until that UI receipt lands.
-  try { await waitFor(() => owner.page.evaluate(`Boolean(
-    !document.querySelector('.team-wb-unsaved') &&
-    !document.querySelector('.team-wb-new-draft') &&
-    document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)})
-  )`), 'owner draft box save receipt', 20_000); }
-  catch (error) { throw new Error(`${error.message}: ${JSON.stringify(await owner.page.evaluate(`({
-    inspector: document.querySelector('.team-wb-inspector')?.textContent.slice(0, 500),
-    unsaved: document.querySelector('.team-wb-unsaved')?.textContent,
-    node: Boolean(document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}))
-  })`))}`); }
-  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}))`),
-    'member sees same draft box without manual reload', 20_000);
-  for (const profile of [owner, member]) {
-    await profile.page.evaluate(`document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}).click()`);
-    await waitFor(() => profile.page.evaluate(`document.querySelector('.team-wb-inspector h4')?.textContent.includes('Box bearbeiten') &&
-      document.querySelector('.team-wb-inspector input')?.value === ${JSON.stringify(sharedBoxTitle)}`),
-    'selected concurrent draft box');
-  }
-  await owner.page.evaluate(`(() => {
-    const field = document.querySelector('.team-wb-inspector textarea');
-    if (!(field instanceof HTMLTextAreaElement) || field.disabled) throw new Error('Owner draft text is unavailable.');
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(ownerText)});
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-wb-inspector textarea')?.value === ${JSON.stringify(ownerText)} &&
-    document.querySelector('.team-wb-save-status')?.textContent.includes('Speichert automatisch')`), 'pending owner autosave');
-  await member.page.evaluate(`(async () => {
-    const form = document.querySelector('.team-wb-inspector form');
-    const x = form?.querySelector('.team-wb-coordinates input[type="number"]');
-    if (!(x instanceof HTMLInputElement) || x.disabled) throw new Error('Member draft X is unavailable.');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(x, ${JSON.stringify(String(memberX))});
-    x.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    form.requestSubmit();
-  })()`);
-  await waitFor(() => member.page.evaluate(`window.studio.teamWhiteboard({
-    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
-  }).then((snapshot) => snapshot.nodes.find((node) => node.id === ${JSON.stringify(sharedDraftBox.id)})?.x === ${memberX})`),
-  'member X edit confirmed by coordinator', 20_000);
-  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-wb-coordinates input[type="number"]')?.value === ${JSON.stringify(String(memberX))} &&
-    document.querySelector('.team-wb-inspector textarea')?.value === ${JSON.stringify(ownerText)}`),
-  'foreign X update beside unsaved local text', 20_000);
-  const mergedDraft = await waitFor(() => owner.page.evaluate(`window.studio.teamWhiteboard({
+  const memberX = sharedDraftBox.x === 428 ? 429 : 428;
+  const pages = { owner: owner.page, member: member.page };
+  await waitForDraftEditors(waitFor, pages, sharedDraftBox);
+  const editDraft = (page, action, value) => page.evaluate(
+    `(${editTeamWhiteboardDraft})(${JSON.stringify({ action, title: sharedBoxTitle, value })})`);
+  const savedBox = (page, description, label) => waitFor(() => page.evaluate(`window.studio.teamWhiteboard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
   }).then((snapshot) => snapshot.nodes.find((node) => node.id === ${JSON.stringify(sharedDraftBox.id)} &&
-    node.x === ${memberX} && node.description === ${JSON.stringify(ownerText)}))`),
-  'both draft fields confirmed after concurrent autosave', 20_000);
-  if (mergedDraft.planState !== 'draft' || mergedDraft.reference !== null)
-    throw new Error('A concurrent draft edit implicitly accepted a card.');
+    node.x === ${memberX} && node.title === ${JSON.stringify(sharedBoxTitle)} &&
+    node.description === ${JSON.stringify(description)} && node.planState === 'draft' && node.reference === null))`),
+  label, 20_000);
+  await editDraft(owner.page, 'hold-text', localText);
+  await editDraft(member.page, 'position', memberX);
+  await savedBox(member.page, sharedDraftBox.description, 'member X confirmed before the owner text');
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-wb-coordinates input[type="number"]')?.value === ${JSON.stringify(String(memberX))} &&
+    document.querySelector('.team-wb-inspector input')?.value === '' &&
+    document.querySelector('.team-wb-inspector textarea')?.value === ${JSON.stringify(localText)}`),
+  'foreign X update beside unsaved local text', 20_000);
+  await editDraft(owner.page, 'restore-title', localText);
+  await savedBox(owner.page, localText, 'both draft fields confirmed after concurrent autosave');
+  // Also exercise a normal text-only autosave, without title input or submit.
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-wb-inspector form .team-wb-save-status')?.textContent
+    .includes('Alle Änderungen gespeichert') && document.querySelector('.team-wb-inspector textarea')?.value === ${JSON.stringify(localText)}`),
+  'owner received the merged draft');
+  await editDraft(owner.page, 'text', ownerText);
+  const finalDraft = await savedBox(owner.page, ownerText, 'text-only autosave retained the member position');
   for (const profile of [owner, member]) {
     await profile.page.reload();
     await selectProject(profile.page, project.id, profile === owner ? null : hosted.workspaceId);
@@ -659,11 +641,8 @@ try {
         node.textContent.includes(${JSON.stringify(sharedBoxTitle)}) &&
         node.textContent.includes(${JSON.stringify(ownerText)})))`),
     'persisted same draft box in independent profile', 20_000);
-    await profile.page.evaluate(`document.querySelector(${JSON.stringify(`.team-wb-node[data-id="${sharedDraftBox.id}"]`)}).click()`);
-    await waitFor(() => profile.page.evaluate(`document.querySelector('.team-wb-coordinates input[type="number"]')?.value
-      === ${JSON.stringify(String(memberX))} && document.querySelector('.team-wb-inspector textarea')?.value
-      === ${JSON.stringify(ownerText)}`), 'persisted text and X in the visible inspector');
   }
+  await waitForDraftEditors(waitFor, pages, finalDraft);
   const cardsAfterDraft = await owner.page.evaluate(`window.studio.teamBoard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
   }).then((shared) => shared.cards.length)`);
@@ -961,12 +940,16 @@ try {
   await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.remote-member-worker-agent option')]
     .find((option) => option.value === ${JSON.stringify(fakeAgent.id)})) &&
     document.querySelector('.remote-member-worker .team-agent-setup')?.textContent.includes('member-code') &&
-    !document.querySelector('.remote-member-worker-actions .primary-button')?.disabled`),
+    document.querySelector('.remote-member-worker-agent select')?.value === '' &&
+    document.querySelector('.remote-member-worker-actions .primary-button')?.disabled`),
   'member-owned CLI and checkout after authorization', 20_000);
   await member.page.evaluate(`(() => { const select = document.querySelector('.remote-member-worker-agent select');
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(select, ${JSON.stringify(fakeAgent.id)}); select.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('.remote-member-worker-actions .primary-button').click(); })()`);
+    setter.call(select, ${JSON.stringify(fakeAgent.id)}); select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-agent select')?.value ===
+    ${JSON.stringify(fakeAgent.id)} && Boolean(document.querySelector('.remote-member-worker-actions .primary-button:not(:disabled)'))`),
+  'selected local CLI ready for a member start', 20_000);
+  await member.page.evaluate(`document.querySelector('.remote-member-worker-actions .primary-button').click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-member-worker-output')
     ?.textContent.includes('read synthetic project')`), 'member CLI output in the card', 20_000);
   await member.page.evaluate(`document.querySelector('.remote-team-card-detail button[aria-label="Karte schließen"]').click()`);
@@ -1133,10 +1116,16 @@ try {
     'member editing the card before revocation', 20_000);
   await owner.page.evaluate(`window.studio.revokeTeamMember({ projectId: ${JSON.stringify(project.id)},
     memberId: ${JSON.stringify(joined.memberId)} })`);
-  await waitFor(() => member.page.evaluate(`Boolean(document.querySelector('.remote-team-board-error')) &&
-    !document.querySelector('.remote-team-board .task-card') &&
-    !document.querySelector('.remote-team-card-detail')`),
-  'revoked member board and card cleared', 20_000);
+  // Either the board poll or the project directory can observe revocation
+  // first. The latter closes the shared project, unmounting its inline error.
+  const cleared = await waitFor(() => member.page.evaluate(`(() => {
+    if (document.querySelector('.remote-team-board .task-card, .remote-team-card-detail, .team-card-draft textarea')) return false;
+    if (document.querySelector('.remote-team-board-error[role=alert]')) return 'board';
+    return !document.querySelector('.remote-team-board') &&
+      document.querySelector('.package-notice[role=status] span')?.textContent === 'Dieses Projekt ist nicht mehr für dich freigegeben.'
+      ? 'directory' : false;
+  })()`), 'revoked member board and card cleared', 20_000);
+  console.log(cleared === 'directory' ? 'MEMBER_ACCESS_CLEARED_DIRECTORY' : 'MEMBER_ACCESS_CLEARED_BOARD');
   const revokedRead = await member.page.evaluate(`window.studio.teamBoard({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}
   }).then(() => null, (reason) => String(reason?.message ?? reason))`);

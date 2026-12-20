@@ -2,6 +2,10 @@
 .personal-security .account-line { justify-content: space-between; }
 .personal-security .account-form input { width: 100%; min-width: 0; }
 .personal-security .account-form small, .personal-security li > svg { color: var(--muted); }
+.personal-factor { min-width: 0; }
+.personal-factor > button { width: 100%; }
+.personal-factor > button small { margin-inline-start: auto; color: var(--muted); }
+.personal-factor .personal-one-time { font: 0.88em ui-monospace, monospace; user-select: all; }
 .personal-security ul { margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
 .personal-security li {
   display: grid;

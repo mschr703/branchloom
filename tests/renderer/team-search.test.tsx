@@ -183,3 +183,66 @@ it('keeps local keyboard navigation and debounced transcript hits separate from 
   expect(onNavigate).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session', id: 'run' }));
   expect(api.teamBoard).not.toHaveBeenCalled();
 });
+
+it('returns a named team plan only with a verified reader, and keeps search open when leaving is cancelled', async () => {
+  const { api, props, render } = setup();
+  const onOpenWorkflow = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  api.teamBoard.mockResolvedValue({ ...board, supportsWorkflowPlans: true, cards: [{ ...card, labels: ['Landingpage'] }] });
+  const result = { ...target, memberId: member.id, entries: [{ id: 'template', active: true, name: 'Kiosk eröffnen', size: 2 }] };
+  const plans = vi.fn().mockResolvedValue(result);
+  Object.assign(api, { teamWorkflowPlans: plans });
+  await render({ onOpenWorkflow });
+  expect(plans).toHaveBeenCalledWith({ ...target, expectedMemberId: member.id, operation: { action: 'read', select: null } });
+  await type('landingpage');
+  expect(options()[0]?.textContent).toContain(card.title);
+  await type('eröffnen');
+  expect(options()).toHaveLength(1);
+  expect(options()[0]?.textContent).toContain('Übernommener Ablauf');
+  await press('Enter');
+  expect(onOpenWorkflow).toHaveBeenCalledWith('template', member.id);
+  expect(props.onClose).not.toHaveBeenCalled();
+  await press('Enter');
+  expect(props.onClose).toHaveBeenCalledOnce();
+  plans.mockResolvedValueOnce({ ...result, memberId: 'other' });
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(options()).toHaveLength(0);
+  expect(host.querySelector('[role=alert]')).toBeTruthy();
+  expect(api.searchSessionTranscripts).not.toHaveBeenCalled();
+});
+
+it('keeps fresh cards during a temporary secondary outage, removes old entries, and can retry without losing the query', async () => {
+  const { api, render } = setup();
+  await render();
+  await type('Freigabe');
+  expect(options()).toHaveLength(1);
+  api.teamCalendarEvents.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  api.teamWhiteboard.mockRejectedValueOnce(new Error("Error invoking remote method 'studio:teamWhiteboard': Error: Coordinator is unavailable."));
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(options()).toHaveLength(0);
+  expect(host.querySelector('.search-warning')?.textContent).toContain('Whiteboard, Kalender');
+  await type('planen');
+  expect(options()[0]?.textContent).toContain(card.title);
+  await type('Freigabe');
+  await act(async () => host.querySelector<HTMLButtonElement>('.search-warning button')!.click());
+  expect(input().value).toBe('Freigabe');
+  expect(options()[0]?.textContent).toContain('Freigabe');
+  expect(document.activeElement).toBe(input());
+  expect(host.querySelector('.search-warning')).toBeNull();
+});
+
+it.each(['account', 'permission', 'unknown', 'board', 'invalid', 'missing'])('drops the entire index on %s failure despite a partial outage', async kind => {
+  const { api, render } = setup();
+  await render();
+  api.teamCalendarEvents.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  if (kind === 'account') api.teamWorkspace.mockResolvedValueOnce(workspace).mockResolvedValueOnce({ ...workspace, member: { ...member, id: 'other' } });
+  if (kind === 'permission') api.teamWhiteboard.mockRejectedValueOnce(new Error('Team action is not permitted.'));
+  if (kind === 'unknown') api.teamWhiteboard.mockRejectedValueOnce(new Error('Permission denied: Coordinator is unavailable.'));
+  if (kind === 'board') api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  if (kind === 'invalid') api.teamWhiteboard.mockResolvedValueOnce({ ...drawing, projectId: 'foreign' });
+  if (kind === 'missing') api.teamWhiteboard.mockResolvedValueOnce(null);
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(options()).toHaveLength(0);
+  expect(host.querySelector('[role=alert]')).toBeTruthy();
+  expect(host.textContent).not.toContain(card.title);
+  expect(api.snapshot).not.toHaveBeenCalled();
+});

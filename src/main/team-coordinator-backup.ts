@@ -69,13 +69,32 @@ export function prepareStagedCoordinatorCopy(db: Database.Database, phase: 'back
   const joint = table('team_joint_contributions');
   const activations = table('team_review_base_activations')
     && !!db.prepare('SELECT 1 FROM team_review_base_activations LIMIT 1').get();
-  if (phase === 'restore' && !joint && !activations) return;
+  const liveSupplements = table('team_run_supplements') &&
+    !!db.prepare('SELECT 1 FROM team_run_supplements WHERE channel_hash IS NOT NULL OR receipt IS NOT NULL LIMIT 1').get();
+  const areas = table('team_work_area_requests') && !!db.prepare('SELECT 1 FROM team_work_area_requests LIMIT 1').get();
+  const deputies = table('team_manager_deputies') &&
+    !!db.prepare("SELECT 1 FROM team_manager_deputies WHERE state IN ('offered','active') LIMIT 1").get();
+  if (phase === 'restore' && !joint && !activations && !liveSupplements && !areas && !deputies) return;
   db.pragma('wal_checkpoint(TRUNCATE)');
   if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete')
     throw new Error('Coordinator snapshot cannot be made self-contained.');
+  if (deputies) {
+    // A snapshot can predate a withdrawal or a move to a different device.
+    // Never rebind an old local profile, even when restoring a legacy backup.
+    db.exec("UPDATE team_manager_deputies SET state='ended',revision=revision+1 WHERE state IN ('offered','active')");
+  }
+  if (areas) {
+    // Trigger increments survive the copy. A restored project requires new opt-ins.
+    db.pragma('secure_delete = ON');
+    db.exec('DELETE FROM team_work_area_requests');
+  }
   if (activations) {
     db.pragma('secure_delete = ON');
     db.exec('DELETE FROM team_review_base_activations');
+  }
+  if (liveSupplements) {
+    db.pragma('secure_delete = ON');
+    db.exec('UPDATE team_run_supplements SET channel_hash=NULL, receipt=NULL WHERE channel_hash IS NOT NULL OR receipt IS NOT NULL');
   }
   if (table('team_follow_starts') && db.prepare('SELECT 1 FROM team_follow_starts WHERE revoked = 0 LIMIT 1').get())
     db.exec('UPDATE team_follow_starts SET revoked = 1 WHERE revoked = 0');

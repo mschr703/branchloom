@@ -225,16 +225,15 @@ describe('confirmed task revisions', () => {
       const current = revised(f).revisions[0]!;
       f.store.saveAgent({ ...f.agent, args: ['-e', 'process.stdin.once("data", data => { console.log("REV_CONTEXT:" + data.toString()); process.exit(0); });'] });
       const session = runner.start({ cardId: f.card.id, agentId: f.agent.id, mode: 'interactive' });
-      for (let attempt = 0; attempt < 50; attempt++) {
-        if (taskRevisionHistory(f.store, { projectId: f.project.id, cardId: f.card.id }).revisions[0]?.delivery === 'included') break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      // A real ConPTY launch and the Git setup can exceed the old total timeout on a busy Windows runner.
+      // Let the process close its handles before disposing the store and deleting the checkout.
+      await vi.waitFor(() => {
+        expect(f.store.session(session.id).state).not.toBe('running');
+      }, { timeout: 20_000, interval: 100 });
       expect(taskRevisionHistory(f.store, { projectId: f.project.id, cardId: f.card.id }).revisions[0])
         .toMatchObject({ id: current.id, delivery: 'included', targetSessionId: session.id });
-      for (let attempt = 0; attempt < 30 && f.store.session(session.id).state === 'running'; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      expect(f.store.session(session.id).exitCode).toBe(0);
       expect(f.store.session(session.id).output).toContain('PDF is no longer in scope.');
     } finally { runner.dispose(); f.store.close(); }
-  }, 10_000);
+  }, 45_000);
 });

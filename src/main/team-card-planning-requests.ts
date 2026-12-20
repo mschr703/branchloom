@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { StudioStore } from './store';
-import { assertNoTeamMemberRun, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
+import { assertCardPlanningIdle, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { scanModelContext } from './sensitive-content';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 import { validCalendarDate } from '../shared/card-schedule';
@@ -238,7 +238,7 @@ export function decideTeamCardPlanning(store: StudioStore, input: { credential: 
         throw new Error('Planning source is unavailable. Review or reject this proposal.');
       if (!teamMemberHasProjectCapability(store.db, row.author_id, input.projectId, 'propose_plan'))
         throw new Error('The proposing member no longer has planning rights.');
-      assertNoTeamMemberRun(store.db, input.cardId);
+      assertCardPlanningIdle(store.db, input.cardId);
       store.updateCard({ id: input.cardId, planningArea: row.planning_area, nextStep: row.next_step,
         ...(row.updates_planned_due_date ? { plannedDueDate: row.planned_due_date } : {}) });
       committedRevision = (store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')

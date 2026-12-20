@@ -16,6 +16,7 @@ export interface PendingTeamCardCreate {
   columnId: string;
   title: string;
   cardId: string | null;
+  before?: { childCardId: string; expectedChildRevision: number };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -32,7 +33,12 @@ function checked(value: unknown): PendingTeamCardCreate {
     item.title.length > 160 || /[\x00-\x1f\x7f]/.test(item.title) ||
     (item.cardId !== null && (typeof item.cardId !== 'string' || !UUID.test(item.cardId))))
     throw new Error('Saved team card creation is invalid.');
+  const target = item.before;
+  if (target !== undefined && (!target || typeof target.childCardId !== 'string' || !UUID.test(target.childCardId)
+    || !Number.isSafeInteger(target.expectedChildRevision) || target.expectedChildRevision < 0))
+    throw new Error('Saved team card predecessor is invalid.');
   return { workspaceId: item.workspaceId!, projectId: item.projectId!, memberId: item.memberId!,
+    ...(target && { before: { childCardId: target.childCardId, expectedChildRevision: target.expectedChildRevision } }),
     mutationId: item.mutationId!, columnId: item.columnId!, title: item.title, cardId: item.cardId };
 }
 
@@ -60,7 +66,8 @@ export class TeamCardCreateOutboxStore {
         saved.projectId === item.projectId && saved.memberId === item.memberId);
       if (previous) {
         if (previous.mutationId !== item.mutationId || previous.columnId !== item.columnId ||
-          previous.title !== item.title)
+          previous.title !== item.title || previous.before?.childCardId !== item.before?.childCardId ||
+          previous.before?.expectedChildRevision !== item.before?.expectedChildRevision)
           throw new Error('Resolve the pending team card before creating another.');
         return;
       }
@@ -132,7 +139,12 @@ export class TeamCardCreateOutboxStore {
         throw new Error('Saved team card creations are too large.');
       const value = JSON.parse(decrypted.result) as unknown;
       if (!Array.isArray(value) || value.length > MAX_ITEMS) throw new Error('Saved team card creations are invalid.');
-      const items = value.map(checked);
+      const items = value.map(row => {
+        if (!row || typeof row !== 'object' || !Object.hasOwn(row, 'predecessor')) return checked(row);
+        const item = checked(row.predecessor);
+        if (!item.before) throw Error('Missing target.');
+        return item;
+      });
       if (new Set(items.map((item) => item.mutationId)).size !== items.length ||
         new Set(items.map((item) => `${item.workspaceId}:${item.projectId}:${item.memberId}`)).size !== items.length)
         throw new Error('Duplicate team card creation.');
@@ -145,7 +157,8 @@ export class TeamCardCreateOutboxStore {
     if (!items.length) { await rm(this.file, { force: true }); return; }
     if (!await this.secure.isAsyncEncryptionAvailable())
       throw new Error('Protected team card creation storage is unavailable.');
-    const serialized = JSON.stringify(items);
+    // Older clients must fail closed instead of retrying an ordered request as a bare creation.
+    const serialized = JSON.stringify(items.map(item => item.before ? { predecessor: item } : item));
     if (Buffer.byteLength(serialized, 'utf8') > MAX_FILE) throw new Error('Team card creation outbox is full.');
     const sealed = await this.secure.encryptStringAsync(serialized);
     const temporary = `${this.file}.${randomUUID()}.tmp`;

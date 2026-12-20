@@ -38,6 +38,7 @@ export interface ProjectConflictIssue {
 }
 
 export interface ProjectConflictRadarResult {
+  basisChanges?: import('./worktree-basis').CardBasis[];
   projectId: string;
   checkedAt: string;
   state: ConflictRadarState;

@@ -52,7 +52,7 @@ Die [installierte Update-Abnahme v0.1.8 → v0.1.10](https://github.com/mschr703
 
 ## Aus Quellcode starten
 
-Windows 11, Node.js 24 und Git installieren. Im Repository:
+Windows 11, Node.js 24.15+ und Git installieren. Im Repository:
 
 ```powershell
 npm ci
@@ -110,6 +110,6 @@ Spracheingabe braucht zusätzlich Python 3.13, die Pakete und ein lokales Modell
 
 ## Vor einer Veröffentlichung
 
-`npm run typecheck`, `npm test`, `npm run build`, `npm audit --audit-level=critical` und `node scripts/check-public.mjs` ausführen. Der Public-Check prüft gestagte Dateien sowie die erreichbare Git-Historie auf typische Schlüssel, private Dateipfade und Datenbanken. Danach den geplanten Diff und den ZIP-Inhalt prüfen. Ein grüner Quellbuild beweist weder eine erfolgreiche native Paketierung noch, dass fremde Dienste einen Login im eingebetteten Browser erlauben.
+`npm run typecheck`, `npm test`, `npm run build`, `npm audit --audit-level=high` und `node scripts/check-public.mjs` ausführen. Der Public-Check prüft gestagte Dateien sowie die erreichbare Git-Historie auf typische Schlüssel, private Dateipfade und Datenbanken. Danach den geplanten Diff und den ZIP-Inhalt prüfen. Ein grüner Quellbuild beweist weder eine erfolgreiche native Paketierung noch, dass fremde Dienste einen Login im eingebetteten Browser erlauben.
 
 Technischer Hintergrund: [Electron-Paketierung](https://www.electronjs.org/docs/latest/tutorial/application-distribution), [native Module](https://www.electronjs.org/docs/latest/tutorial/using-native-node-modules/) und [Forge-Konfiguration](https://www.electronforge.io/config/configuration).

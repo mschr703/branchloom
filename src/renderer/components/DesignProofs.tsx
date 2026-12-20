@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { DesignProof } from '../../shared/design-guide';
 import type { ProofScope } from '../../shared/team-design-proofs';
+import { useUiLanguage } from '../ui-language';
+import { previewLabels } from './design-preview-language';
 import './design-proofs.css';
 
 export function ProofCard({ cardId, title, onOpenCard }: {
@@ -13,13 +15,14 @@ export function ProofCard({ cardId, title, onOpenCard }: {
   </button> : <strong>{title}</strong>;
 }
 
-export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, onQa, refresh = 0, renderActions, onRemoved }: {
-  projectId: string; team?: ProofScope; refresh?: number;
+export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, onQa, refresh = 0, renderActions, onRemoved, cardId }: {
+  projectId: string; team?: ProofScope; refresh?: number; cardId?: string;
   teamRuleRevision?: number | null;
   renderActions?: (item: DesignProof) => ReactNode;
   onRemoved?: (runId: string) => void;
   onOpenCard?: (id: string) => void | Promise<void>; onQa?: (id: string) => void;
 }) {
+  const t = previewLabels(useUiLanguage());
   const [proofs, setProofs] = useState<DesignProof[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -47,7 +50,8 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
       if (!result && team) setError('Kartenaufnahmen konnten nicht geladen werden.');
       void result?.then(items => {
         if (!current || request !== version) return;
-        setProofs(items); setLoaded(true); setError(''); setLocalRuleRevision(undefined);
+        setProofs(cardId === undefined ? items : items.filter(item => item.cardId === cardId));
+        setLoaded(true); setError(''); setLocalRuleRevision(undefined);
         if (!team && items.length) {
           void window.studio.designGuide?.(projectId).then(guide => {
             if (current && request === version && guide.projectId === projectId)
@@ -66,10 +70,11 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
       if (event.type === 'state' && event.state === 'exited') load();
     });
     return () => { current = false; unsubscribe?.(); };
-  }, [projectId, team?.workspaceId, team?.expectedMemberId, refresh, deletions]);
-  if (error) return <p className="inline-error" role="alert">{error}</p>;
+  }, [projectId, team?.workspaceId, team?.expectedMemberId, refresh, deletions, cardId]);
+  if (error) return <p className="inline-error" role="alert">{cardId ? t('proofAccess') : error}</p>;
   if (!proofs.length) return team ? <p className="design-proof-status" role="status">{loaded
-    ? 'Auf diesem Gerät liegen noch keine Aufnahmen aus deinen Kartenläufen vor.' : 'Lokale Aufnahmen laden…'}</p> : null;
+    ? cardId ? t('noLocalProofs') : 'Auf diesem Gerät liegen noch keine Aufnahmen aus deinen Kartenläufen vor.'
+    : t('loadingCaptures')}</p> : null;
   const images = proofs.filter(item => item.image);
   // The store returns newest insertions first, including ties in the capture time. Compare only the same card.
   const latest = new Map<string, DesignProof>();

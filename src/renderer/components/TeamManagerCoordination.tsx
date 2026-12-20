@@ -9,6 +9,12 @@ import type {
   TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal, TeamManagerScope,
 } from '../../shared/team-manager-coordination';
 import { TeamManagerNextStep } from './TeamManagerNextStep';
+import { TeamJointReview } from './TeamJointResults';
+import { useUiLanguage } from '../ui-language';
+import { jointDiscrepancy, jointLabels } from '../manager-joint-checks';
+import { areasForMember } from '../team-work-areas';
+import { TeamAreaPanel, useAreaExpiry } from './TeamWorkAreas';
+import { areaText } from './team-work-area-language';
 import { AgentIdentity } from './AgentIdentity';
 import './team-manager-coordination.css';
 
@@ -18,6 +24,7 @@ interface Props extends TeamManagerScope {
   board: CollaborativeTeamBoard;
   offline: boolean;
   deviceSuggestions?: TeamManagerProposal[];
+  onOverview?: (value: TeamManagerCoordinationOverview | null) => void;
   standalone?: boolean;
   workflow?: boolean;
   canReorder?: boolean;
@@ -100,7 +107,8 @@ function waitingFor(group: TeamManagerGroupStatus, cards: Map<string, Card>) {
   return '';
 }
 
-function GroupEvidence({ group, cards }: { group: TeamManagerGroupStatus; cards: Map<string, Card> }) {
+function GroupEvidence({ group, cards, issue }: { group: TeamManagerGroupStatus; cards: Map<string, Card>;
+  issue?: ReturnType<typeof jointDiscrepancy> }) {
   const waiting = waitingFor(group, cards);
   const check = group.check;
   const blocked = group.runs.find(r => r.state === 'waiting' && cards.get(r.cardId)?.runGate?.canStart === false);
@@ -109,7 +117,7 @@ function GroupEvidence({ group, cards }: { group: TeamManagerGroupStatus; cards:
     ? 'Zuerst „' + label(predecessor.prerequisiteCardId, cards) + '“, danach „' + label(blocked.cardId, cards) + '“.'
     : null;
   return <>
-    <p>{next ?? group.detail}</p>
+    <p>{issue ? issue.reason + ' ' + issue.next : next ?? group.detail}</p>
     {!next && waiting && <p className="manager-wait">{waiting}</p>}
     <details className="manager-evidence">
       <summary>Absprache und Belege · Version {group.revision}</summary>
@@ -220,8 +228,10 @@ export function TeamManagerCoordination(props: Props) {
 }
 
 function ProjectManager({ workspaceId, projectId, memberId, canManage: workspaceAllows, board, offline, refresh, cardEditing, onEditing, onOpenCard,
-  onSelect, onSaved, onAccessDenied, deviceSuggestions, review, standalone = false, workflow = false, canReorder = true, onSaving }: Props) {
+  onSelect, onSaved, onAccessDenied, deviceSuggestions, onOverview, review, standalone = false, workflow = false, canReorder = true, onSaving }: Props) {
   const panelId = useId();
+  const language = useUiLanguage();
+  const [joint, setJoint] = useState<string>();
   const [expanded, setExpanded] = useState(standalone || workflow);
   useEffect(() => { if (deviceSuggestions?.length) setExpanded(true); }, [deviceSuggestions]);
   const [more, setMore] = useState(false);
@@ -240,6 +250,11 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   const writing = useRef(false);
   const scope = { workspaceId, projectId, expectedMemberId: memberId };
   const ready = state === 'ready' && !offline;
+  useEffect(() => { if (!ready) setJoint(undefined); }, [ready]);
+  useLayoutEffect(() => {
+    onOverview?.(ready ? report : null);
+    return () => onOverview?.(null);
+  }, [ready, report, onOverview]);
   const canAnalyze = workspaceAllows !== false && !standalone && report?.canManage && report.canAnalyze && typeof window.studio.analyzeTeamCoordination === 'function'
     && typeof window.studio.teamManagerSettings === 'function';
   const canManage = workspaceAllows !== false && report?.canManage && typeof window.studio.saveTeamCoordination === 'function';
@@ -265,7 +280,8 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
       pending = true;
       const request = ++reads.current;
       try {
-        const next = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId });
+        const next = await window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId,
+          ...(!review && typeof window.studio.changeTeamWorkArea === 'function' && { includeWorkAreas: true }) });
         if (!active || request !== reads.current) return;
         if (next.workspaceId !== workspaceId || next.projectId !== projectId) throw new Error('Invalid project');
         setReport(next); setState('ready');
@@ -286,7 +302,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     const timer = window.setInterval(read, 15_000);
     document.addEventListener('visibilitychange', read);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', read); };
-  }, [workspaceId, projectId, memberId, offline, refresh, retry, onAccessDenied]);
+  }, [workspaceId, projectId, memberId, offline, refresh, retry, onAccessDenied, !!review]);
 
   // A settings read is never a request to run the model.
   useEffect(() => {
@@ -317,6 +333,9 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   const cards = new Map(board.cards.map(card => [card.id, card]));
   const proposals = report ? proposalsFor(report, deviceSuggestions ?? results ?? [], cards, standalone) : [];
   const groups = report?.groups ?? [];
+  const workAreas = areasForMember(ready ? report?.workAreas : undefined, { workspaceId, projectId, memberId });
+  useAreaExpiry(workAreas);
+  const hasAreas = workAreas?.lists.some(list => list.requests.length);
   const entries = [...proposals, ...groups];
   const row = draft?.item;
   const saved = row && 'groupId' in row ? row : null;
@@ -405,6 +424,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
     const group = 'groupId' in item ? item : null;
     const stale = unavailable(item, cards) || group?.stale;
     const busy = running(item, cards);
+    const issue = ready && group && !stale && !busy ? jointDiscrepancy(group, cards, language) : undefined;
     const matching = group?.check && group.cardIds.every(id =>
       group.runs.some(run => run.cardId === id && run.state === 'finished' && run.digest));
     const stateLabel = !ready ? 'Letzter Stand' : stale ? 'Erneut prüfen' :
@@ -424,9 +444,12 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
               aria-label={'Karte „' + label(id, cards) + '“ öffnen · #' + id.slice(0, 6)}>
               <span>{label(id, cards)}</span><ArrowUpRight size={14} aria-hidden="true" />
             </button> : <strong key={id}>{label(id, cards)}</strong>)}</div>
-          <small>{'source' in item ? item.source === 'manager' ? 'KI-Vorschlag' : 'Automatisch erkannt' : stateLabel}</small>
+          <small>{'source' in item ? item.source === 'manager' ? 'KI-Vorschlag' : 'Automatisch erkannt' : issue?.title ?? stateLabel}</small>
         </div>
         <div className="manager-actions">
+          {issue && group && typeof window.studio.teamJointOverview === 'function' &&
+            <button type="button" className="text-button" disabled={cardEditing} aria-haspopup="dialog"
+              onClick={() => setJoint(group.groupId)}>{jointLabels(language).open}</button>}
           {inspect && !standalone && <button className="text-button" type="button" disabled={cardEditing || !ready}
             onClick={() => { onSelect(inspect); setExpanded(false); }}>Verlauf</button>}
           {canManage && (!group || item.cardIds.length === 2) &&
@@ -441,7 +464,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
         {advised && !fixed && !full(advised) && <p>Vorschlag für den Start&ensp;
           <bdi>{cardName(advised.before, advised.after)}</bdi> vor <bdi>{cardName(advised.after, advised.before)}</bdi>
         </p>}
-      </> : <GroupEvidence group={item} cards={cards} />}
+      </> : <GroupEvidence group={item} cards={cards} issue={issue} />}
       {group && ready && <TeamManagerNextStep group={group} cards={board.cards}
         onOpenCard={!cardEditing ? onOpenCard : undefined} />}
       {busy && canManage && <p>Änderungen sind nach dem Lauf möglich.</p>}
@@ -451,10 +474,13 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
   if (review && (!draft || state === 'unsupported')) return <p role="status">Die Absprache ist nicht mehr verfügbar. Prüfe deinen Zugriff und die beteiligten Karten.</p>;
   if (state === 'unsupported') return null;
   const summary = !ready ? state === 'offline' || offline ? 'Offline' : state === 'failed' ? 'Nicht verfügbar' : 'Wird geladen…'
-    : draft ? 'Entwurf' : !entries.length ? 'Keine Beziehungen erkannt'
+    : draft ? 'Entwurf' : !entries.length ? hasAreas ? areaText(language)('title') : 'Keine Beziehungen erkannt'
     : [proposals.length && proposals.length + (proposals.length === 1 ? ' Vorschlag' : ' Vorschläge'),
       groups.length && groups.length + (groups.length === 1 ? ' Absprache' : ' Absprachen')].filter(Boolean).join(' · ');
   return <section className="team-manager-coordination" aria-label={standalone ? 'Kartenabsprachen' : 'Team-Manager'}>
+    {joint && ready && <TeamJointReview workspaceId={workspaceId} projectId={projectId}
+      memberId={memberId} members={null} board={board} groupId={joint} onCard={onOpenCard}
+      close={() => { setJoint(undefined); setRetry(current => current + 1); }} />}
     <button className="manager-toggle" type="button" aria-expanded={expanded} aria-controls={panelId}
       disabled={Boolean(draft)} onClick={() => setExpanded(!expanded)}>
       <ChevronRight size={14} aria-hidden="true" /><Network size={16} aria-hidden="true" />{standalone ? 'Kartenabsprachen' : 'Team-Manager'}
@@ -497,8 +523,12 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
         </div>}
         {results && !analyzing && !proposals.some(item => item.source === 'manager') && <p role="status">Keine zusätzlichen KI-Vorschläge.</p>}
         {cardEditing && !standalone && !workflow && <p>Beende zuerst die Bearbeitung der Karte.</p>}
-        {report && !entries.length && workflow && <p>Keine Absprachen oder Vorschläge für diese Karten.</p>}
-        {report && !entries.length && !workflow && <p>{standalone ? 'In Memory kannst du Karten selbst verbinden.' : 'Du kannst Karten unten selbst über eine Absprache verbinden.'}</p>}
+        {workAreas && hasAreas && <TeamAreaPanel data={workAreas} board={board}
+          manage={workspaceAllows !== false && !!report?.canManage} request={workspaceAllows === false ? false : undefined} language={language}
+          disabled={cardEditing || saving || analyzing || workspaceAllows === false} openCard={onOpenCard}
+          changed={(_next, message) => { setNotice(message); setRetry(current => current + 1); }} />}
+        {report && !hasAreas && !entries.length && workflow && <p>Keine Absprachen oder Vorschläge für diese Karten.</p>}
+        {report && !hasAreas && !entries.length && !workflow && <p>{standalone ? 'In Memory kannst du Karten selbst verbinden.' : 'Du kannst Karten unten selbst über eine Absprache verbinden.'}</p>}
         {report?.truncated && <p>Die Übersicht zeigt einen Ausschnitt des Projekts.</p>}
         {entries.length > 0 && <ul className="manager-items">{(more ? entries : entries.slice(0, 3)).map(showItem)}</ul>}
         {entries.length > 3 && <button className="text-button" type="button" aria-expanded={more}

@@ -7,6 +7,22 @@ export interface RunDependency {
   reports: Array<{ id: string; endedAt: string }>;
 }
 
+export interface WorkflowEdge {
+  firstId: string;
+  nextId: string;
+  revision: number;
+  /** Both cards and the exact edge the user saw. */
+  stamp?: string;
+}
+
+export interface WorkflowCardLink {
+  projectId: string;
+  first: { id: string; updatedAt: string };
+  next: { id: string; updatedAt: string };
+  remove?: { revision: number };
+  confirmed: true;
+}
+
 export interface CardRunGate {
   cardId: string;
   projectId: string;

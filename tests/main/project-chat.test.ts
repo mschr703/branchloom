@@ -142,6 +142,10 @@ describe('project conversation', () => {
         suggestionBody: '', suggestionSteps: [] }));
     });
     expect(result.sources.map((source) => source.sourceId)).toEqual([cards[0]!.id]);
+    expect(result.supplied?.messages).toBe(1);
+    expect(result.supplied?.items).toHaveLength(27);
+    expect(result.supplied?.items[0]).toMatchObject({ sourceId: cards[0]!.id, column: store.snapshot(project.id).columns[0]!.name });
+    expect(result.supplied?.items.filter(item => item.snippet.includes('Plantext im kompakten Überblick ausgelassen'))).toHaveLength(7);
     store.close();
   });
 

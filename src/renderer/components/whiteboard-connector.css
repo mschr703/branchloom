@@ -1,0 +1,74 @@
+.wb-edge-style-controls { display: grid; gap: 10px; }
+.wb-edge-style-controls > div { display: grid; gap: 5px; }
+.wb-edge-style-controls > div > span { color: var(--muted); font-size: 12px; font-weight: 600; }
+.wb-edge-style-controls > div > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.wb-edge-style-controls button { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.wb-edge-style-controls button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 58%, var(--border)); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.wb-edge-style-controls button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wb-edge-style-controls button:disabled { opacity: .55; cursor: default; }
+.wb-line-sample { display: block; width: 17px; border-top: 2px solid currentColor; }
+.wb-line-sample.is-dashed { border-top-style: dashed; }
+
+/* Keep the visible dot small and expand its hit area without changing the route geometry. */
+:is(.wb-view, .team-shared-whiteboard) .react-flow__node .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  background: var(--wb-node-tone, var(--accent));
+}
+:is(.wb-view, .team-shared-whiteboard) .react-flow__handle.connectionindicator::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+}
+:is(.wb-view, .team-shared-whiteboard) .react-flow__handle.connectionindicator:is(:hover, .connectingfrom, .connectingto) {
+  outline: 3px solid color-mix(in srgb, var(--focus, var(--accent)) 35%, transparent);
+}
+:is(.wb-view, .team-shared-whiteboard) .react-flow__handle:not(.connectable) {
+  visibility: hidden;
+  pointer-events: none;
+}
+.wb-connector-picker {
+  position: absolute;
+  z-index: 8;
+  bottom: 12px;
+  right: 12px;
+  width: min(320px, calc(100% - 88px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+.wb-canvas-has-rail .wb-connector-picker { width: min(320px, calc(100% - var(--sketch-rail) - 72px)); }
+.wb-connector-picker label { display: grid; min-width: 0; gap: 4px; flex: 1; }
+.wb-connector-picker label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wb-connector-picker select { min-width: 0; width: 100%; padding: 4px; min-height: 34px; }
+.wb-connector-picker :is(select, button):focus-visible { outline: 2px solid var(--focus, var(--accent)); }
+.wb-connector-picker ~ .react-flow .react-flow__node { cursor: crosshair; }
+.wb-connector-picker ~ .react-flow .react-flow__minimap { visibility: hidden; }
+:is(.wb-view, .team-shared-whiteboard) .wb-unsaved-edge .react-flow__edge-path { stroke: var(--accent); stroke-width: 2px; }
+:is(.wb-view, .team-shared-whiteboard) .wb-unsaved-edge { pointer-events: none; }
+@media (max-width: 600px), (pointer: coarse) {
+  .wb-connector-picker :is(select, button), .wb-edge-style-controls button { min-height: 44px; }
+  .wb-connector-picker button { min-width: 44px; }
+  .wb-connector-picker { padding: 8px; }
+}
+
+.wb-connector-preview { gap: 4px; padding: 4px 8px; }
+.wb-connector-preview > span { display: flex; flex: 1; align-items: center; min-width: 0; }
+.wb-connector-preview .text-button { min-width: 0; padding: 4px; }
+.wb-connector-preview button bdi { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-connector-preview svg { flex: none; }
+@container (max-width: 490px) {
+  .wb-connector-preview { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 0; }
+  .wb-connector-preview > span { grid-column: 1; }
+  .wb-connector-preview > button { grid-column: 2; }
+  .wb-connector-preview > button:nth-last-child(2) { grid-row: 1; }
+  .wb-connector-preview > button:last-child { grid-row: 2; }
+}

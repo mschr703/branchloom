@@ -61,6 +61,7 @@ export interface TeamProjectDirectory {
   memberId: string;
   archiving?: true;
   importVersion?: 1;
+  workflowImportVersion?: 1;
   limit: number;
   projects: Array<{
     id: string;

@@ -9,6 +9,7 @@ import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
 import { coordinationForCard } from './team-coordination';
 import { canDiscussHandoff, teamRunGate } from './team-run-gate';
+import { unchangedStepAllowed } from './team-workflow-progress';
 import { hasSupersededInput } from './team-run-handoff';
 import { recordMemberRunEvent, requireTeamProjectCapability, reserveTeamMemberRun, teamMemberHasProjectCapability } from './team-workspace';
 
@@ -95,6 +96,7 @@ type Binding = Pick<FollowStatus, 'sourceCardId' | 'sourceId' | 'sourceRevision'
 type Target = FollowScope & { deviceId: string };
 type Source = {
   id: string; actor_id: string; device_id: string; state: 'running' | 'succeeded'; card_revision: number;
+  paths: number;
   base_commit: string; base_revision: number; started: string; updated_at: string; source_column: string | null;
 };
 type Snapshot = { discussionPending?: boolean; binding: Binding; source: Source; noteHash: string | null };
@@ -104,7 +106,8 @@ type Snapshot = { discussionPending?: boolean; binding: Binding; source: Source;
 function predecessor(db: Database.Database, target: Target, sourceCard: string, group: { id: string; revision: number },
   plan: string): Source | undefined {
   return db.prepare(`SELECT r.id, r.actor_id, r.device_id, r.state, r.card_revision, r.base_commit, r.base_revision,
-      e.occurred_at AS started, r.updated_at, moved.source_column_id AS source_column
+      e.occurred_at AS started, r.updated_at, moved.source_column_id AS source_column,
+      json_array_length(r.changed_paths_json) AS paths
     FROM team_member_runs r
     JOIN cards c ON c.id = r.card_id AND c.project_id = r.project_id
     JOIN team_members m ON m.id = r.actor_id AND m.workspace_id = r.workspace_id AND m.revoked_at IS NULL
@@ -178,6 +181,8 @@ function snapshot(store: StudioStore, target: Target, hosted: boolean, now: Date
     if (!base.commit || base.commit !== source.base_commit || base.revision !== source.base_revision) return null;
     return { binding: { ...binding, seal }, source, noteHash: null };
   }
+  // Neither an ordinary note nor a one-edge exception may silently trigger work on another device.
+  if (!source.paths && !unchangedStepAllowed(db, sourceCardId, source.id, undefined, true)) return null;
   // The existing gate rechecks the base, role, running/success receipts, unanswered questions and any required proof.
   if (discussionPending && permit?.run_id) {
     if (!canDiscussHandoff(store, projectId, sourceCardId, hosted, source.id, permit.run_id, group.id)) return null;

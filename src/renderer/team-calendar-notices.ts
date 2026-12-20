@@ -1,12 +1,14 @@
 import type { TeamCalendarEvent } from '../shared/team-calendar';
+import { reviewFollowups, type ReviewFollowup } from './team-review-followup';
 import { clearTeamReminderState, dueTeamReminders, loadTeamReminderState,
-  type DueTeamReminder, type TeamReminderPreferences, type TeamReminderScope,
+  type DueTeamReminder, type TeamReminderAccount, type TeamReminderPreferences, type TeamReminderScope,
   } from './team-calendar-reminders';
 
 const MAX_CONNECTIONS = 12;
 
 export interface TeamCalendarNotice extends DueTeamReminder {
   scope: TeamReminderScope;
+  review?: ReviewFollowup;
 }
 
 export interface TeamCalendarNoticePage {
@@ -17,9 +19,9 @@ export interface TeamCalendarNoticePage {
 /** Each poll uses an authorized coordinator read. A failed connection contributes no cached event text. */
 export async function loadTeamCalendarNotices(projectId: string, preferences: TeamReminderPreferences,
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null,
-  now = new Date()): Promise<TeamCalendarNoticePage> {
+  now = new Date(), account?: TeamReminderAccount): Promise<TeamCalendarNoticePage> {
   if (!preferences.enabled) return { items: [], limited: false };
-  const connections = await window.studio.teamConnections();
+  const connections = account ? [account] : await window.studio.teamConnections();
   const selected = connections.slice(0, MAX_CONNECTIONS);
   const settled = await Promise.allSettled(selected.map(async (connection) => {
     const scope: TeamReminderScope = { workspaceId: connection.workspaceId,
@@ -27,7 +29,7 @@ export async function loadTeamCalendarNotices(projectId: string, preferences: Te
     try {
       const workspace = await window.studio.teamWorkspace(connection.workspaceId);
       if (workspace.member.id !== connection.memberId ||
-        !workspace.projects.some((project) => project.id === projectId)) {
+        !workspace.projects.some((project) => project.id === projectId && !project.archived)) {
         clearTeamReminderState(storage, scope);
         return [];
       }
@@ -35,8 +37,10 @@ export async function loadTeamCalendarNotices(projectId: string, preferences: Te
         expectedMemberId: connection.memberId });
       if (snapshot.projectId !== projectId) throw new Error('Calendar project changed.');
       const state = loadTeamReminderState(storage, scope, now);
-      return dueTeamReminders(snapshot.events.filter((event: TeamCalendarEvent) => event.projectId === projectId),
-        scope, preferences, state, now).map((reminder) => ({ ...reminder, scope }));
+      const due = dueTeamReminders(snapshot.events.filter((event: TeamCalendarEvent) => event.projectId === projectId),
+        scope, preferences, state, now);
+      const reviews = await reviewFollowups(due, scope, snapshot, now);
+      return due.map(reminder => ({ ...reminder, scope, review: reviews.get(reminder.key) }));
     } catch (reason) {
       if (/access was revoked|not permitted/i.test(reason instanceof Error ? reason.message : String(reason))) {
         clearTeamReminderState(storage, scope);

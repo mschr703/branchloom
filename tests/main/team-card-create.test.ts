@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
@@ -11,6 +11,40 @@ import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember, setTeamCapabilityGrant } from '../../src/main/team-workspace';
+
+it('binds drafts, retries and receipts to the displayed member, including a session change during a POST', async () => {
+  const workspaceId = randomUUID(), projectId = randomUUID(), memberId = randomUUID(), cardId = randomUUID();
+  const scope = { workspaceId, projectId, expectedMemberId: memberId };
+  const fields = { columnId: randomUUID(), title: 'Private draft', mutationId: randomUUID() };
+  const owner = { workspaceId, memberId, credential: randomUUID(), coordinatorUrl: 'https://team.example.test' };
+  let connection = { ...owner, memberId: randomUUID(), credential: randomUUID() };
+  const journal = { enqueue: vi.fn(), confirm: vi.fn(), acknowledge: vi.fn(), get: vi.fn() };
+  const request = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
+    const repeated = connection.credential !== owner.credential;
+    if (!repeated) connection = { ...owner, credential: randomUUID() };
+    return Response.json({ cardId, repeated });
+  });
+  const client = new TeamRemoteClient({ get: async () => connection } as unknown as TeamConnectionStore,
+    {} as TeamJoinAttemptStore, request as typeof fetch, undefined, undefined, undefined, undefined,
+    journal as unknown as TeamCardCreateOutboxStore);
+  const receipt = { ...scope, mutationId: fields.mutationId, cardId };
+  await expect(client.createCard({ ...scope, ...fields })).rejects.toMatchObject({ status: 403 });
+  await expect(client.pendingCardCreate(scope)).rejects.toMatchObject({ status: 403 });
+  await expect(client.acknowledgeCardCreate(receipt)).rejects.toMatchObject({ status: 403 });
+  expect(request).not.toHaveBeenCalled();
+  expect(journal.get).not.toHaveBeenCalled();
+  expect(journal.enqueue).not.toHaveBeenCalled();
+  expect(journal.acknowledge).not.toHaveBeenCalled();
+  connection = owner;
+  await expect(client.createCard({ ...scope, ...fields })).rejects.toMatchObject({ status: 403 });
+  expect(journal.enqueue).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, memberId, ...fields, cardId: null });
+  expect(journal.confirm).not.toHaveBeenCalled();
+  await expect(client.createCard({ ...scope, ...fields })).resolves.toEqual({ cardId, repeated: true });
+  expect(request.mock.calls.map(([, options]) => JSON.parse(String(options?.body)))).toEqual([fields, fields]);
+  expect(journal.confirm).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, memberId, mutationId: fields.mutationId }, cardId);
+  await client.acknowledgeCardCreate(receipt);
+  expect(journal.acknowledge).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, memberId, mutationId: fields.mutationId, cardId });
+});
 
 it('creates one canonical card for two clients, replays a lost reply after restart, and enforces approval and queue gates', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-create-'));
@@ -92,7 +126,7 @@ it('creates one canonical card for two clients, replays a lost reply after resta
       get: async () => ({ coordinatorUrl: 'https://team.example.test', credential, memberId }),
     } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore,
     unreliableRequest(credential), undefined, undefined, undefined, undefined, pendingStore);
-    const pendingInput = { workspaceId: owner.workspaceId, projectId: project.id,
+    const pendingInput = { workspaceId: owner.workspaceId, projectId: project.id, expectedMemberId: owner.owner.id,
       columnId: column.id, title: 'Lost reply task', mutationId: randomUUID() };
     await expect(journalClient(owner.credential, owner.owner.id).createCard(pendingInput))
       .rejects.toThrow('Coordinator is unavailable');
@@ -111,6 +145,11 @@ it('creates one canonical card for two clients, replays a lost reply after resta
         .rejects.toThrow('account changed');
     }
     const restartedClient = journalClient(owner.credential, owner.owner.id);
+    const wrongAccount = journalClient(admin.credential, admin.member.id);
+    await expect(wrongAccount.createCard(pendingInput)).rejects.toMatchObject({ status: 403 });
+    expect(await pendingStore.get({ workspaceId: owner.workspaceId, projectId: project.id, memberId: admin.member.id })).toBeNull();
+    await expect(restartedClient.pendingCardCreate({ workspaceId: owner.workspaceId, projectId: project.id,
+      expectedMemberId: admin.member.id })).rejects.toMatchObject({ status: 403 });
     const pending = await restartedClient.pendingCardCreate({ workspaceId: owner.workspaceId, projectId: project.id });
     expect(pending).toMatchObject({ title: pendingInput.title, mutationId: pendingInput.mutationId, cardId: null });
     await expect(restartedClient.createCard({ ...pendingInput, mutationId: randomUUID() }))
@@ -128,7 +167,7 @@ it('creates one canonical card for two clients, replays a lost reply after resta
     expect((store.db.prepare('SELECT COUNT(*) AS count FROM cards WHERE project_id = ?')
       .get(project.id) as { count: number }).count).toBe(4);
     loseReply = true;
-    const revokedInput = { ...pendingInput, title: 'Revoked member task', mutationId: randomUUID() };
+    const revokedInput = { ...pendingInput, expectedMemberId: admin.member.id, title: 'Revoked member task', mutationId: randomUUID() };
     await expect(journalClient(admin.credential, admin.member.id).createCard(revokedInput))
       .rejects.toThrow('Coordinator is unavailable');
     revokeTeamMember(store.db, owner.credential, admin.member.id);

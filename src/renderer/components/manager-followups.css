@@ -1,0 +1,30 @@
+.manager-followups, .manager-followups article {
+  display: grid;
+  min-width: 0;
+  justify-items: start;
+  gap: 7px;
+}
+.manager-followups { border-block: 1px solid var(--border); padding-block: 8px; }
+.manager-followups article { border-inline-start: 2px solid var(--border); padding-inline-start: 12px; }
+.manager-followups > div, .manager-followups details > div, .manager-followups > .text-button {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  align-items: center;
+}
+.manager-followups details { min-width: 0; }
+.manager-followups details > div { align-items: flex-end; margin-top: 8px; }
+.manager-followups summary { cursor: pointer; font-weight: 540; margin-block: 5px; }
+.manager-followups small { flex-basis: 100%; color: var(--muted); line-height: 1.45; }
+.manager-followups :is(button, select, label) { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.manager-followups .text-button:enabled:hover { text-decoration: underline; }
+.manager-followups .text-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.manager-followups article { width: 100%; }
+.manager-review-task, .manager-review-task label { display: grid; min-width: 0; gap: 5px; }
+.manager-review-task { width: 100%; gap: 10px; padding-block: 8px; }
+.manager-review-task > button { justify-self: start; }
+.manager-review-task :is(input, select, textarea) { min-width: 0; width: 100%; }
+.review-task-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 10px; }
+.review-task-source { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
+.review-task-source .text-button { white-space: normal; text-align: start; }

@@ -1,3 +1,4 @@
+import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { checkTeamFollowStart } from './team-follow-start';
@@ -79,6 +80,11 @@ export function installTeamCoordination(db: Database.Database): void {
     owner_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
     fingerprint TEXT NOT NULL, result_commit TEXT NOT NULL, checked_at TEXT NOT NULL,
     shared_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('assembled','fields-passed','fields-failed'))
+  );
+  CREATE TABLE IF NOT EXISTS team_joint_check_status (
+    group_id TEXT PRIMARY KEY REFERENCES team_joint_reports(group_id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, result_commit TEXT NOT NULL, revision INTEGER NOT NULL,
+    shared_at TEXT, summary_json TEXT
   );
   CREATE TABLE IF NOT EXISTS team_joint_branch_reports (
     group_id TEXT PRIMARY KEY REFERENCES team_joint_reports(group_id) ON DELETE CASCADE,
@@ -383,12 +389,12 @@ export function teamCoordination(store: StudioStore, input: TeamCoordinationTarg
 }
 
 export function busyCards(db: Database.Database, ids: Set<string>): boolean {
-  const busy = db.prepare(`SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'
-    UNION ALL SELECT 1 FROM team_member_runs WHERE card_id = ? AND
-      (state IN ('running','dispatching') OR (state = 'reserved' AND expires_at > ?))
-    UNION ALL SELECT 1 FROM team_agent_launches WHERE card_id = ? AND state IN ('pending','dispatching') LIMIT 1`);
-  const now = new Date().toISOString();
-  for (const id of ids) if (busy.get(id, id, now, id)) return true;
+  const busy = db.prepare(`SELECT 1 FROM ${occupiedSessions} WHERE card_id = @id
+    UNION ALL SELECT 1 FROM team_member_runs WHERE card_id = @id AND
+      (state IN ('running','dispatching') OR (state = 'reserved' AND expires_at > @now))
+    UNION ALL SELECT 1 FROM team_agent_launches WHERE card_id = @id AND state IN ('pending','dispatching') LIMIT 1`);
+  const scope = { now: new Date().toISOString(), ...pendingExits(db) };
+  for (const id of ids) if (busy.get({ ...scope, id })) return true;
   return false;
 }
 

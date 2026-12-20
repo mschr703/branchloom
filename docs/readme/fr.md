@@ -76,7 +76,7 @@ Branchloom enregistre les métadonnées des projets locaux dans SQLite. L’agen
 
 ## Lancer depuis les sources
 
-Utilisez Windows 11, Node.js 24 et Git. Si aucun binaire précompilé compatible n’est disponible, certaines dépendances natives peuvent nécessiter les outils de compilation Visual Studio C++ Build Tools.
+Utilisez Windows 11, Node.js 24.15+ et Git. Si aucun binaire précompilé compatible n’est disponible, certaines dépendances natives peuvent nécessiter les outils de compilation Visual Studio C++ Build Tools.
 
 ```powershell
 git clone https://github.com/mschr703/branchloom.git

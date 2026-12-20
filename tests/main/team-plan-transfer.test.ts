@@ -6,7 +6,14 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { globalInboxItems } from '../../src/main/global-inbox';
 import { StudioStore } from '../../src/main/store';
+import { saveIdea } from '../../src/main/ideas';
+import { createWhiteboardNode, createWhiteboardSection, createWhiteboardEdge } from '../../src/main/whiteboard';
+import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
 import { TeamPlanTransfer } from '../../src/main/team-plan-transfer';
+import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
+import { checkedSharedPlan } from '../../src/shared/team-workflow-plan';
+import { projectTemplates } from '../../src/main/team-transfer-templates';
+import { snapshotTeamPlan } from '../../src/main/team-plan-snapshot';
 import { transferGitStatus } from '../../src/main/team-agent-checkout';
 import { CloudAccountClient } from '../../src/main/cloud-account-client';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -44,7 +51,8 @@ function fixture() {
         return receipt;
       }
       expect(data.digest).toBe(createHash('sha256').update(JSON.stringify(data.plan)).digest('hex'));
-      const receipt = { id: remoteId, name: data.plan.name, digest: data.digest };
+      const receipt: TransferReceipt = { id: remoteId, name: data.plan.name, digest: data.digest,
+        ...(data.plan.workflowTemplates && { workflowTemplateCount: data.plan.workflowTemplates.length }) };
       replies.push(receipt);
       directory.projects.push({ id: remoteId, name: receipt.name, primary: false, access: [] });
       if (drop) throw Error('CLOUD_UNAVAILABLE');
@@ -57,6 +65,381 @@ function fixture() {
   return { manager, scope, create, primary, store, folder, directory, replies, git, cloud, checkout, remoteId,
     loseReply: () => { drop = true; }, restart: () => { store.close(); store = new StudioStore(file); return transfer(); } };
 }
+
+function templateProject() {
+  const f = fixture();
+  f.directory.workflowImportVersion = 1;
+  const projectId = f.scope.projectId;
+  const [a, b] = f.store.snapshot(projectId).columns;
+  const agent = f.store.saveAgent({ kind: 'custom', name: 'Local coding profile', command: 'local-command',
+    args: ['--local-switch={prompt}'], role: 'coding', enabled: true, model: 'personal-model' });
+  const manual = { role: null, columnId: a!.id, instruction: 'Check the title', requireApproval: false };
+  const automated = { role: 'coding' as const, columnId: b!.id, instruction: 'Implement the menu',
+    agentId: agent.id, useWorktree: true, requireApproval: false };
+  const task = { id: 'local-task', title: 'Build menu', description: 'Navigation for desktop', after: [], steps: [automated, manual] };
+  const plan = { name: 'Menu', tasks: [{ ...task, id: 'follow', title: 'Review menu', after: [task.id], steps: [manual] }, task] };
+  const save = (name: string) => saveWorkflowPlan(f.store, { projectId, plan: { ...plan, name }, previous: null });
+  const saved = save(plan.name);
+  const ref = { id: saved.id, revision: saved.revision };
+  const select = { ...f.scope, includeWorkflowTemplates: [ref] };
+  const confirm = (previewId: string) => f.manager.confirm({ ...f.scope, previewId, confirmed: true });
+  return { ...f, ref, save, agent, saved, plan, select, confirm };
+}
+
+it('keeps inspected template text local until explicit selection and exports only reviewed fields in the current v1 envelope', async () => {
+  const f = templateProject();
+  const extra = f.save('Stay private');
+  const before = await f.manager.preview(f.scope);
+  expect(before.templatePreview?.choices).toHaveLength(2);
+  expect(before.templatePreview?.selected).toEqual([]);
+  expect(JSON.stringify(before)).not.toContain('Implement the menu');
+  const inspect = await f.manager.preview({ ...f.scope, inspectWorkflowTemplate: f.ref });
+  expect(inspect.templatePreview?.inspecting).toMatchObject({ ...f.ref, plan: { name: 'Menu' } });
+  expect(JSON.stringify(inspect.templatePreview?.inspecting)).toContain('Implement the menu');
+  expect(inspect.templatePreview?.selected).toEqual([]);
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  const review = await f.manager.preview(f.select);
+  expect(review.workflowTemplateCount).toBe(1);
+  expect(review.templatePreview?.selected[0]?.plan).toEqual(
+    inspect.templatePreview?.inspecting && 'plan' in inspect.templatePreview.inspecting ? inspect.templatePreview.inspecting.plan : null);
+  await expect(f.confirm(before.previewId)).rejects.toThrow('PLAN_CHANGED');
+  await expect(f.manager.confirm({ ...f.select, previewId: review.previewId, confirmed: true })).rejects.toThrow('PLAN_CHANGED');
+  const receipt = await f.confirm(review.previewId);
+  expect(receipt.workflowTemplateCount).toBe(1);
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(Object.keys(sent.plan).at(-1)).toBe('workflowTemplates');
+  expect(sent.plan.version).toBe(1);
+  expect(sent.plan.workflowTemplates).toHaveLength(1);
+  const transferred = sent.plan.workflowTemplates![0]!;
+  expect(transferred).toEqual(checkedSharedPlan(transferred));
+  expect(transferred).toEqual(review.templatePreview?.selected[0]?.plan);
+  const [last, first] = transferred.tasks;
+  expect(last!.after).toEqual([first!.id]);
+  expect(first!.steps[0]).toEqual({ columnId: f.plan.tasks[1]!.steps[0]!.columnId, role: 'coding',
+    requireApproval: true, instruction: 'Implement the menu' });
+  expect(first!.steps[1]).toEqual(f.plan.tasks[1]!.steps[1]);
+  const json = JSON.stringify(sent);
+  for (const hidden of [extra.name, f.agent.id, f.agent.name, f.agent.command, f.agent.model!, f.saved.id, 'local-task',
+    'local-switch', 'agentId', 'useWorktree', 'revision', 'templatePreview', 'importedCards']) expect(json).not.toContain(hidden);
+  expect(f.store.snapshot(f.scope.projectId)).toMatchObject({ workflows: [], sessions: [] });
+});
+
+it('keeps a plain request identical even on a capable server after inspecting a template', async () => {
+  const f = templateProject();
+  const preview = await f.manager.preview({ ...f.scope, inspectWorkflowTemplate: f.ref });
+  await f.confirm(preview.previewId);
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(sent.plan).not.toHaveProperty('workflowTemplates');
+  expect(JSON.stringify(sent)).not.toMatch(/Implement the menu|Menu|workflowTemplate/);
+});
+
+it('allocates deterministic lowercase task UUIDs across templates, cards, criteria and checklist rows', async () => {
+  const f = templateProject();
+  const second = f.save('Second');
+  const refs = [f.ref, { id: second.id, revision: second.revision }];
+  const a = await f.manager.preview({ ...f.scope, includeWorkflowTemplates: refs });
+  const b = await f.manager.preview({ ...f.scope, includeWorkflowTemplates: [...refs].reverse() });
+  expect(a.templatePreview?.selected).toEqual(b.templatePreview?.selected);
+  await f.confirm(b.previewId);
+  const { workflowTemplates, ...base } = (f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan).plan;
+  const old = workflowTemplates!.flatMap(item => item.tasks.map(task => task.id));
+  expect(new Set(old).size).toBe(4);
+  base.cards[0]!.id = old[0]!;
+  base.cards[0]!.criteria = [{ id: old[1]!, text: 'Ready' }];
+  base.nodes = [{ id: old[2]!, checklistItems: [{ id: old[3]!.toUpperCase(), text: 'Ready', done: true }] } as typeof base.nodes[number]];
+  const rebuilt = projectTemplates(f.store.db, f.scope.projectId, base, refs, false).plan.workflowTemplates!;
+  const ids = rebuilt.flatMap(item => item.tasks.map(task => task.id));
+  expect(new Set([...old, ...ids]).size).toBe(8);
+  for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  for (const item of rebuilt) expect(item.tasks[0]!.after).toEqual([item.tasks[1]!.id]);
+});
+
+it.each(['secret', 'path', 'role', 'column', 'oversize'])('keeps an unavailable template entirely out of the selected plan (%s)', async mode => {
+  const f = templateProject();
+  const step = f.plan.tasks[1]!.steps[0]!;
+  if (mode === 'role') step.role = null;
+  if (mode === 'column') step.columnId = randomUUID();
+  if (mode === 'secret') step.instruction = 'password=never-show';
+  if (mode === 'path') step.instruction = 'C:\\private\\never-show';
+  if (mode === 'oversize') {
+    step.instruction = '界'.repeat(2_000);
+    f.plan.tasks[1]!.steps = Array(30).fill(step);
+    f.plan.tasks[0]!.steps = Array(8).fill(step);
+  }
+  f.store.db.prepare('UPDATE workflow_plans SET plan_json=? WHERE id=?').run(JSON.stringify(f.plan), f.ref.id);
+  const preview = await f.manager.preview({ ...f.scope, inspectWorkflowTemplate: f.ref });
+  expect(preview.templatePreview?.inspecting).toEqual({ ...f.ref, issue: mode === 'oversize' ? 'limit' : 'unavailable' });
+  expect(JSON.stringify(preview)).not.toContain('never-show');
+  await expect(f.manager.preview(f.select)).rejects.toThrow(mode === 'oversize' ? 'PLAN_LIMIT' : 'PLAN_CHANGED');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+});
+
+it('counts templates, Unicode bytes and the request envelope together and keeps a smaller selection usable', async () => {
+  const f = templateProject();
+  for (let i = 0; i < 23; i++) f.store.updateCard({ id: f.create('Item ' + i).id, description: '界'.repeat(30_000) });
+  const base = snapshotTeamPlan(f.store, f.scope.projectId).plan;
+  const { plan } = projectTemplates(f.store.db, f.scope.projectId, base, [f.ref], false);
+  const bytes = Buffer.byteLength(JSON.stringify({ requestId: randomUUID(), digest: 'a'.repeat(64), plan }));
+  const remaining = 2 * 1024 * 1024 - bytes;
+  expect(remaining).toBeGreaterThan(0);
+  f.store.updateCard({ id: f.primary.id, description: 'x'.repeat(remaining) });
+  expect((await f.manager.preview(f.select)).workflowTemplateCount).toBe(1);
+  f.store.updateCard({ id: f.primary.id, description: 'x'.repeat(remaining + 1) });
+  await expect(f.manager.preview(f.select)).rejects.toThrow('PLAN_LIMIT');
+  const smaller = await f.manager.preview({ ...f.scope, inspectWorkflowTemplate: f.ref });
+  expect(smaller.templatePreview?.inspecting).toMatchObject({ issue: 'limit' });
+  expect(smaller.templatePreview?.selected).toEqual([]);
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+});
+
+it('rejects duplicate and foreign selectors, revision ABA and loss of support at confirmation', async () => {
+  const f = templateProject();
+  for (const refs of [[f.ref, f.ref], [{ ...f.ref, plan: f.plan }], [{ ...f.ref, id: randomUUID() }],
+    Array.from({ length: 101 }, () => ({ id: randomUUID(), revision: 1 }))]) {
+    await expect(f.manager.preview({ ...f.scope, includeWorkflowTemplates: refs })).rejects.toThrow();
+  }
+  let preview = await f.manager.preview(f.select);
+  delete f.directory.workflowImportVersion;
+  await expect(f.confirm(preview.previewId)).rejects.toThrow('PLAN_TEMPLATES');
+  await expect(f.manager.preview(f.select)).rejects.toThrow('PLAN_TEMPLATES');
+  const old = await f.manager.preview(f.scope);
+  expect(old.templatePreview).toBeUndefined();
+  expect(old.templateSupportMissing).toBe(true);
+  f.directory.workflowImportVersion = 1;
+  preview = await f.manager.preview(f.select);
+  saveWorkflowPlan(f.store, { projectId: f.scope.projectId, previous: f.saved, plan: f.plan });
+  await expect(f.confirm(preview.previewId)).rejects.toThrow('PLAN_CHANGED');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  expect(f.manager.pending()).toEqual([]);
+});
+
+it.each(['retry','receipt','deleted','downgrade','bad-receipt'])('keeps selected template recovery bound after restart (%s)', async mode => {
+  const f = templateProject();
+  const preview = await f.manager.preview(f.select);
+  const accepted = mode === 'receipt' || mode === 'bad-receipt';
+  if (accepted) f.loseReply();
+  else f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(f.confirm(preview.previewId)).rejects.toThrow('CLOUD_UNAVAILABLE');
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  const journal = f.store.db.prepare('SELECT selection_json FROM project_team_transfer_choices').pluck().get() as string;
+  expect(JSON.parse(journal)).toEqual({ v: 2, includeIds: [], workflows: [f.ref] });
+  if (mode === 'deleted' || mode === 'receipt') f.store.db.prepare('DELETE FROM workflow_plans WHERE id=?').run(f.ref.id);
+  if (mode === 'downgrade' || mode === 'receipt') delete f.directory.workflowImportVersion;
+  if (mode === 'bad-receipt') delete f.replies[0]!.workflowTemplateCount;
+  const manager = f.restart();
+  await expect(manager.preview(f.select)).rejects.toThrow('PLAN_CHANGED');
+  if (mode === 'bad-receipt') {
+    await expect(manager.preview(f.scope)).rejects.toThrow('CLOUD_UNAVAILABLE');
+    expect(manager.pending()).toEqual([f.scope]);
+    return;
+  }
+  const recovered = await manager.preview(f.scope);
+  const request = { ...f.scope, previewId: recovered.previewId, confirmed: true as const };
+  if (mode === 'deleted' || mode === 'downgrade') {
+    expect(recovered.pendingChanges).toBe(true);
+    await expect(manager.confirm(request)).rejects.toThrow('PLAN_CHANGED');
+    await manager.cancel(request);
+    expect(f.cloud.cancelImport).toHaveBeenCalledWith(f.scope, { requestId: sent.requestId, digest: sent.digest });
+  } else {
+    expect(recovered.localChanged).toBe(accepted);
+    await manager.confirm({ ...request, retainLocalChanges: accepted });
+    expect(manager.backups()).toHaveLength(1);
+  }
+  const bodies = f.cloud.importPlan.mock.calls.map(([, body]) => body).filter(row => 'plan' in row);
+  expect(bodies).toHaveLength(mode === 'retry' ? 2 : 1);
+  expect(bodies.every(row => JSON.stringify(row) === JSON.stringify(sent))).toBe(true);
+});
+
+function linkedProject() {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const next = f.create('Review the stage');
+  const step = { role: null, columnId: f.primary.columnId, instruction: 'secret=local-only', requireApproval: false };
+  const task = { id: 'one', title: 'Private task', description: 'Private description', after: [], steps: [step] };
+  const saved = saveWorkflowPlan(f.store, { projectId, previous: null, plan: { name: 'Private template',
+    tasks: [task, { ...task, id: 'two', after: [task.id] }] } });
+  const apply = () => applyWorkflowPlan(f.store, { ...saved, requestId: 'private-run',
+    bindings: [{ taskId: task.id, card: f.primary }, { taskId: 'two', card: next }] });
+  return { ...f, next, saved, apply };
+}
+
+it('requires a new preview for a new plan edge and sends the exact v1 pair once, without private review metadata', async () => {
+  const f = linkedProject();
+  const before = await f.manager.preview(f.scope);
+  expect(before.workflow).toEqual({ templates: 1, order: [] });
+  expect(before.dependencies).toBe(0);
+  f.apply();
+  const confirm = (previewId: string) => f.manager.confirm({ ...f.scope, previewId, confirmed: true });
+  await expect(confirm(before.previewId)).rejects.toThrow('PLAN_CHANGED');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  const fresh = await f.manager.preview(f.scope);
+  expect(fresh.workflow).toEqual({ templates: 1, order: [{
+    first: f.primary.title + ' · #' + f.primary.id.slice(0, 6), next: f.next.title + ' · #' + f.next.id.slice(0, 6),
+  }] });
+  expect(fresh.dependencies).toBe(1);
+  expect(JSON.stringify(fresh)).not.toMatch(/Private|local-only|private-run/);
+  await confirm(fresh.previewId);
+  expect(f.cloud.importPlan).toHaveBeenCalledTimes(1);
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(Object.keys(sent)).toEqual(['requestId', 'digest', 'plan']);
+  expect(Object.keys(sent.plan)).toEqual(['version','name','columns','cards','dependencies','ideas','sections','nodes','edges','lines']);
+  expect(sent.plan.version).toBe(1);
+  expect(sent.plan.dependencies).toEqual([{ childCardId: f.next.id, prerequisiteCardId: f.primary.id }]);
+  expect(JSON.stringify(sent)).not.toMatch(/workflow|templates|order|Private|local-only|private-run/);
+  expect(JSON.stringify(sent)).not.toContain(f.saved.id);
+});
+
+it.each([false, true])('reconciles an older v1 request without a plan edge after restart, prior receipt=%s', async verified => {
+  const f = linkedProject();
+  const before = await f.manager.preview(f.scope);
+  if (verified) f.loseReply();
+  else f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(f.manager.confirm({ ...f.scope, previewId: before.previewId, confirmed: true })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  const old = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(old.plan.dependencies).toEqual([]);
+  f.apply();
+  const manager = f.restart();
+  const fresh = await manager.preview(f.scope);
+  const confirm = { ...f.scope, previewId: fresh.previewId, confirmed: true as const };
+  expect(fresh.workflow?.order).toHaveLength(1);
+  expect(fresh.previouslyImported).toBe(verified);
+  if (verified) {
+    expect(fresh.localChanged).toBe(true);
+    await expect(manager.confirm(confirm)).rejects.toThrow('PLAN_CHANGED');
+    const again = await manager.preview(f.scope);
+    await manager.confirm({ ...confirm, previewId: again.previewId, retainLocalChanges: true });
+    expect(manager.backups()[0]?.remoteId).toBe(f.remoteId);
+  } else {
+    expect(fresh.pendingChanges).toBe(true);
+    await expect(manager.confirm(confirm)).rejects.toThrow('PLAN_CHANGED');
+    await manager.cancel(confirm);
+    expect(f.cloud.cancelImport).toHaveBeenCalledWith(f.scope, { requestId: old.requestId, digest: old.digest });
+  }
+  expect(f.cloud.importPlan.mock.calls.map(([, body]) => body).filter(body => 'plan' in body)).toEqual([old]);
+});
+
+it('rejects a round opened after preview even when no session or active workflow exists yet', async () => {
+  const f = linkedProject();
+  f.apply();
+  const preview = await f.manager.preview(f.scope);
+  f.store.db.prepare("INSERT INTO workflow_rounds(id,project_id,run_id,started_at,limits_json) VALUES (?,?,?,?,'{}')")
+    .run(randomUUID(), f.scope.projectId, 'private-run', new Date().toISOString());
+  await expect(f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true })).rejects.toThrow('PLAN_ACTIVE');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  expect(f.manager.pending()).toEqual([]);
+});
+
+it('keeps new ideas, work-in-progress boxes, lines and unattached areas private by default', async () => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const idea = saveIdea(f.store, { projectId, title: 'Private idea', body: 'Private content', category: 'idea', turns: [] });
+  const box = createWhiteboardNode(f.store, { projectId, title: 'Private box', x: 40, y: 30, planState: 'draft',
+    reference: { kind: 'idea', ideaId: idea.id } });
+  const fixed = createWhiteboardNode(f.store, { projectId, title: 'Accepted', x: 80, y: 30 });
+  createWhiteboardEdge(f.store, { projectId, sourceId: fixed.id, targetId: box.id, planState: 'draft', label: 'Private edge' });
+  createWhiteboardSection(f.store, { projectId, title: 'Private area', x: 20, y: 40 });
+  createWhiteboardFreeLine(f.store, { projectId, x1: 0, y1: 0, x2: 60, y2: 0, label: 'Private line' });
+  const preview = await f.manager.preview(f.scope);
+  expect(preview).toMatchObject({ ideas: 0, nodes: 1, edges: 0, lines: 0, sections: 0 });
+  expect(preview.choices?.map(choice => choice.kind)).toEqual(['idea','section','node','edge','line']);
+  expect(preview.choices?.every(choice => !choice.selected)).toBe(true);
+  expect(JSON.stringify(preview.review)).not.toContain('Private');
+  await f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true });
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(sent.plan.nodes.map(node => node.id)).toEqual([fixed.id]);
+  expect(JSON.stringify(sent)).not.toMatch(/Private|includeIds|choices/);
+  expect(f.store.db.prepare('SELECT body FROM ideas WHERE id=?').pluck().get(idea.id)).toBe('Private content');
+  expect(f.manager.backups()).toHaveLength(1);
+});
+
+it('reviews only explicit choices, drops unselected idea references and never transmits captions or private discussions', async () => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const source = saveIdea(f.store, { projectId, title: 'Unselected source', body: 'Personal notes', category: 'idea', turns: [] });
+  const idea = saveIdea(f.store, { projectId, title: 'Reviewed', body: 'Selected content', category: 'idea', turns: [] });
+  f.store.db.prepare('UPDATE ideas SET turns_json=? WHERE id=?').run('[{"role":"user","text":"Local conversation"}]',idea.id);
+  const a = createWhiteboardNode(f.store, { projectId, title: 'Sketch A', x: 10, y: 10, planState: 'draft',
+    reference: { kind: 'idea', ideaId: source.id } });
+  const b = createWhiteboardNode(f.store, { projectId, title: 'local-host.example', description: 'Private caption',
+    materialUrl: 'https://local-host.example/internal-doc', x: 230, y: 10, planState: 'draft' });
+  const edge = createWhiteboardEdge(f.store, { projectId, sourceId: a.id, targetId: b.id, label: 'Depends on', planState: 'draft' });
+  for (const includeIds of [[a.id,edge.id],[a.id,a.id],[randomUUID()],[f.primary.id]]) {
+    await expect(f.manager.preview({ ...f.scope, includeIds })).rejects.toThrow('PLAN_INVALID');
+  }
+  const includeIds = [a.id,b.id,edge.id,idea.id];
+  const preview = await f.manager.preview({ ...f.scope, includeIds });
+  expect(preview).toMatchObject({ ideas: 1, nodes: 2, edges: 1 });
+  expect(JSON.stringify(preview)).not.toMatch(/local-host|Private caption|Local conversation|Personal notes/);
+  expect(preview.choices?.find(c => c.id === edge.id)?.requires).toEqual([a.id,b.id]);
+  const confirm = { ...f.scope, previewId: preview.previewId, confirmed: true as const };
+  await expect(f.manager.confirm({ ...confirm, includeIds: [source.id] })).rejects.toThrow('PLAN_CHANGED');
+  await f.manager.confirm(confirm);
+  const [scope, payload] = f.cloud.importPlan.mock.calls[0]!;
+  expect(scope).toEqual(f.scope);
+  const sent = (payload as ImportTeamPlan).plan;
+  expect(sent.ideas.map(i => i.id)).toEqual([idea.id]);
+  expect(sent.nodes.find(n => n.id === a.id)?.ideaId).toBeNull();
+  expect(sent.nodes.find(n => n.id === b.id)).toMatchObject({ title: '[Local attachment]', description: '', contentKind: 'plain' });
+  expect(sent.edges[0]).toMatchObject({ id: edge.id, sourceId: a.id, targetId: b.id, planState: 'draft' });
+  expect(JSON.stringify(payload)).not.toMatch(/includeIds|Unselected|Personal notes|conversation|local-host|Private caption|internal-doc/);
+});
+
+it('does not disclose a sensitive private sketch, and refuses stale or unsafe selections', async () => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const secret = 'password=synthetic-fixture';
+  const risky = createWhiteboardNode(f.store, { projectId, title: 'Private title', description: secret, x: 15, y: 20, planState: 'draft' });
+  const chosen = createWhiteboardNode(f.store, { projectId, title: 'Safe', x: 80, y: 20, planState: 'draft' });
+  const initial = await f.manager.preview(f.scope);
+  expect(initial.blocked).toBe(false);
+  expect(initial.choices?.find(c => c.id === risky.id)).toMatchObject({ title: '', withheld: true });
+  const blocked = await f.manager.preview({ ...f.scope, includeIds: [risky.id] });
+  expect(blocked.blocked).toBe(true);
+  expect(JSON.stringify([blocked,initial])).not.toMatch(/synthetic-fixture|Private title/);
+  await expect(f.manager.confirm({ ...f.scope, previewId: blocked.previewId, confirmed: true })).rejects.toThrow();
+  const safe = await f.manager.preview({ ...f.scope, includeIds: [chosen.id] });
+  f.store.db.prepare("UPDATE whiteboard_nodes SET description='Changed' WHERE id=?").run(chosen.id);
+  await expect(f.manager.confirm({ ...f.scope, previewId: safe.previewId, confirmed: true })).rejects.toThrow('PLAN_CHANGED');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+});
+
+it.each(['lost-receipt','retry','deleted','legacy'])('binds a pending selection to its original request across restart (%s)', async mode => {
+  const f = fixture();
+  const projectId = f.scope.projectId;
+  const selected = saveIdea(f.store, { projectId, title: 'Shared', body: 'Reviewed body', category: 'idea', turns: [] });
+  const local = saveIdea(f.store, { projectId, title: 'Stay private', body: 'Only here', category: 'idea', turns: [] });
+  const preview = await f.manager.preview({ ...f.scope, includeIds: [selected.id] });
+  if (mode === 'lost-receipt') f.loseReply();
+  else f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  const sent = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  const ids = f.store.db.prepare('SELECT selection_json FROM project_team_transfer_choices').pluck().get();
+  expect(ids).toBe(JSON.stringify([selected.id]));
+  if (mode === 'deleted') f.store.db.prepare('DELETE FROM ideas WHERE id=?').run(selected.id);
+  if (mode === 'legacy') f.store.db.exec('DROP TABLE project_team_transfer_choices');
+  const manager = f.restart();
+  await expect(manager.preview({ ...f.scope, includeIds: [local.id] })).rejects.toThrow('PLAN_CHANGED');
+  const resumed = await manager.preview(f.scope);
+  const confirm = { ...f.scope, previewId: resumed.previewId, confirmed: true as const };
+  if (mode === 'deleted' || mode === 'legacy') {
+    expect(resumed.pendingChanges).toBe(true);
+    await expect(manager.confirm(confirm)).rejects.toThrow('PLAN_CHANGED');
+    await manager.cancel(confirm);
+    expect(f.cloud.cancelImport).toHaveBeenLastCalledWith(f.scope, { requestId: sent.requestId, digest: sent.digest });
+    expect(manager.pending()).toHaveLength(0);
+  } else {
+    expect(resumed.localChanged).toBe(false);
+    expect(resumed.previouslyImported).toBe(mode === 'lost-receipt');
+    await manager.confirm(confirm);
+    expect(manager.backups()).toHaveLength(1);
+  }
+  const bodies = f.cloud.importPlan.mock.calls.map(([, body]) => body).filter(body => 'plan' in body);
+  expect(bodies).toHaveLength(mode === 'retry' ? 2 : 1);
+  for (const body of bodies) {
+    expect(body).toEqual(sent);
+    expect(JSON.stringify(body)).not.toContain('Stay private');
+  }
+});
 
 it('previews locally and preserves cards, local files and a private backup after a verified receipt', async () => {
   const f = fixture();

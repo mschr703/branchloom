@@ -56,10 +56,11 @@ function setup(target: Props['target'] = { page: 'teams' }, initial: PersonalAcc
   };
   let personal = initial;
   const connections: Props['connections'] = [];
+  const context: Partial<Pick<Props, 'activeShared' | 'checked' | 'teamProjects'>> = {};
   function draw() {
     root.render(<UiLanguageContext.Provider value={language}>
       <AccountHub target={target} personal={personal} {...actions} connections={connections}
-        teamProjects={[]} projects={[local]} activeId={local.id} />
+        teamProjects={[]} projects={[local]} activeId={local.id} {...context} />
     </UiLanguageContext.Provider>);
   }
   const render = (next = personal) => act(async () => { personal = next; draw(); });
@@ -84,8 +85,100 @@ function setup(target: Props['target'] = { page: 'teams' }, initial: PersonalAcc
       else Reflect.deleteProperty(prototype, name);
     }
   });
-  return { api, host, render, click, field, cancel, actions, button, connections };
+  return { api, host, render, click, field, cancel, actions, button, connections, context };
 }
+
+it.each(['switch', 'reopen', 'newer change', 'current'] as const)(
+  'only applies a directory refresh failure to its original management session (%s)', async mode => {
+    const west = { ...other, role: 'owner' as const };
+    const { host, api, click, render, button, actions } = setup({ page: 'teams' }, { ...signedIn, teams: [mine, west] });
+    const teamFor = (id: string) => id === mine.workspaceId ? mine : west;
+    api.teamWorkspace.mockImplementation(async (id: string) => {
+      const team = teamFor(id);
+      return { member: { id: team.memberId, workspaceId: id, role: 'owner', revokedAt: null }, projects: team.projects };
+    });
+    const create = vi.fn(async () => ({ id: 'added' }));
+    Object.assign(api, {
+      cloudTeamCapacity: async () => ({ projectManagement: true, seats: 4, used: 2, endsAt: '2099-01-01T00:00:00Z' }),
+      teamProjectDirectory: async ({ workspaceId }: { workspaceId: string }) => ({
+        workspaceId, memberId: teamFor(workspaceId).memberId, members: [], limit: 3,
+        projects: teamFor(workspaceId).projects.map(p => ({ ...p, primary: true, access: [] })),
+      }),
+      createManagedTeamProject: create, changeManagedProjectAccess: vi.fn(),
+    });
+    const manage = (team: Membership) => click(t('manage'), button(team.projects[0]!.name).closest('.account-team')!);
+    const add = async (name: string) => {
+      await enter(host.querySelector<HTMLInputElement>('.managed-team-projects form input')!, name);
+      await click(host.querySelector<HTMLButtonElement>('.managed-team-projects button[type=submit]')!);
+    };
+    await render();
+    await manage(mine);
+    let fail!: (e: Error) => void, failProfile!: (e: Error) => void;
+    api.teamWorkspace.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    actions.reload.mockReturnValueOnce(new Promise((_, reject) => { failProfile = reject; }));
+    await add('New project');
+    expect(create).toHaveBeenCalledOnce();
+    if (mode === 'switch' || mode === 'reopen') {
+      await click(t('back'));
+      await manage(mode === 'switch' ? west : mine);
+    } else if (mode === 'newer change') {
+      await add('Second project');
+      expect(create).toHaveBeenCalledTimes(2);
+    }
+    await act(async () => { fail(new Error('Delayed response')); });
+    await act(async () => { failProfile(new Error('Delayed profile')); });
+    if (mode === 'current') {
+      expect(host.querySelector('.team-admin')).toBeNull();
+      expect(host.querySelector('[role=alert]')?.textContent).toBe(t('changed'));
+    } else {
+      const selected = mode === 'switch' ? west : mine;
+      expect(host.querySelector('.team-admin .account-primary strong')?.textContent).toBe(selected.workspaceName);
+      expect(host.querySelector('[role=alert]')).toBeNull();
+    }
+  });
+
+it.each(['active', 'other member', 'legacy', 'other team', 'archive'] as const)('uses the exact confirmed project on entering management (%s)', async mode => {
+  const projects = [{ id: 'one', name: 'Atlas' }, { id: 'two', name: 'Atlas' }];
+  const { host, api, click, render, context } = setup({ page: 'teams' }, { ...signedIn, teams: [{ ...mine, projects }] });
+  const member = { id: mine.memberId, workspaceId: mine.workspaceId, role: mine.role, revokedAt: null };
+  api.teamWorkspace.mockResolvedValue({ member, projects: projects.map(p => ({ ...p, archived: mode === 'archive' && p.id === 'two' })) });
+  context.activeShared = { workspaceId: mode === 'other team' ? 'different' : mine.workspaceId, projectId: 'two',
+    projectName: 'Atlas', personal: mode !== 'legacy', expectedMemberId: mode === 'other member' ? 'other' : mine.memberId };
+  await render();
+  await click(t('manage'));
+  const field = host.querySelector<HTMLSelectElement>('.team-copy-export select')!;
+  expect(field.value).toBe(mode === 'active' ? 'two' : '');
+  if (mode === 'archive') expect(field.querySelector('[value=two]')).toBeNull();
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+it('matches a local project only inside its current local owner directory', async () => {
+  const { api, click, render, host } = setup({ page: 'teams' }, null);
+  api.localTeamDirectory.mockResolvedValue([{ workspaceId: 'device', name: 'Local team',
+    projects: [{ id: 'first', name: local.name }, { id: local.id, name: local.name }] }]);
+  await render();
+  await click(t('manage'));
+  const field = host.querySelector<HTMLSelectElement>('.team-copy-export select')!;
+  expect(field.value).toBe(local.id);
+  expect(field.options[0]?.textContent).not.toBe(field.options[1]?.textContent);
+  expect(api.openMembership).not.toHaveBeenCalled();
+  expect(api.localTeamDirectory).toHaveBeenCalledTimes(2);
+});
+
+it('closes the old project settings on a live owner demotion even while the account directory is stale', async () => {
+  const { host, api, click, render, context, connections } = setup();
+  connections.push({ workspaceId: mine.workspaceId, memberId: mine.memberId, displayName: mine.displayName, role: 'owner',
+    coordinatorUrl: 'https://account.example/cloud', personal: true });
+  api.teamWorkspace.mockResolvedValue({ member: { id: mine.memberId, workspaceId: mine.workspaceId, role: 'owner' }, projects: mine.projects });
+  await render();
+  await click(t('manage'));
+  expect(host.querySelector('.team-copy-export')).toBeTruthy();
+  context.checked = new Map([[mine.workspaceId, { memberId: mine.memberId, role: 'viewer' }]]);
+  await render();
+  expect(host.querySelector('.team-admin, .team-copy-export')).toBeNull();
+  expect([...host.querySelectorAll('button')].some(item => item.textContent === t('manage'))).toBe(false);
+  expect(host.querySelector('[role=alert]')?.textContent).toBe(t('changed'));
+});
 
 it('does not present a legacy login for an unknown account service version', async () => {
   const { host, render, api } = setup({ page: 'login' }, null);
@@ -391,4 +484,56 @@ it('never opens team administration on Back after the session check failed', asy
   await click(t('back'));
   expect(host.querySelector('.team-admin')).toBeNull();
   expect(host.querySelector('.account-directory')).toBeTruthy();
+});
+
+it('requests a fresh second factor only after a challenge and keeps the sign-in form intact', async () => {
+  const { host, api, actions, field, render, click } = setup({ page: 'login' }, null);
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_MFA'));
+  await render();
+  expect(field('totp')).toBeNull();
+  field('username').value = 'alex_1';
+  const secret = field('password');
+  secret.value = password;
+  await click(a.login);
+  expect(actions.replace).not.toHaveBeenCalled();
+  expect(secret.value).toBe(password);
+  const code = field('totp');
+  code.value = '00023';
+  await click(a.login);
+  expect(api.personalAccount).toHaveBeenCalledOnce();
+  code.value = '000239';
+  await click(a.login);
+  expect(api.personalAccount).toHaveBeenLastCalledWith({ action: 'login', username: 'alex_1', password, totp: '000239' });
+  expect(code.value).toBe('');
+  expect(secret.value).toBe('');
+  expect(host.textContent).not.toContain(password);
+  expect(actions.replace).toHaveBeenCalledWith(signedIn);
+});
+
+it('resets with explicit credentials and a recovery code without signing in automatically', async () => {
+  const { host, api, actions, field, render, click } = setup({ page: 'login' }, null);
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_MFA'));
+  const personalMfa = vi.fn().mockResolvedValue({ action: 'reset' });
+  Object.assign(api, { personalMfa });
+  await render();
+  field('username').value = 'alex_1';
+  const secret = field('password');
+  secret.value = password;
+  await click(a.login);
+  await click('Authenticator verloren?');
+  expect(secret.value).toBe('');
+  expect(field('password').value).toBe('');
+  field('username').value = 'alex_1';
+  field('password').value = password;
+  const backup = field('backupCode');
+  const backupCode = 'BLM1.' + 'x'.repeat(43);
+  backup.value = backupCode;
+  await click('Mit Ersatzcode zurücksetzen');
+  expect(personalMfa).toHaveBeenCalledWith({ action: 'reset', username: 'alex_1', password, backupCode });
+  expect(api.personalAccount).toHaveBeenCalledOnce();
+  expect(actions.replace).not.toHaveBeenCalled();
+  expect(backup.value).toBe('');
+  expect(host.textContent).not.toContain(backupCode);
+  expect(field('totp')).toBeNull();
+  expect(field('password').value).toBe('');
 });

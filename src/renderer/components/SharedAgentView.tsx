@@ -2,11 +2,17 @@ import { requireProjectMember } from '../project-member';
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Laptop, RefreshCw, Workflow } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { DeviceManagerScope } from '../../shared/device-manager';
 import type { AgentPreset } from '../../shared/types';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
+import { useUiLanguage } from '../ui-language';
+import { ReviewSkills } from './ReviewSkills';
 import { ConversationAssignments, type OpenConversation } from './ConversationAssignments';
-import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { AgentIdentity } from './AgentIdentity';
+import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
+import { availabilityText } from './agent-availability-language';
+import { agentLabels } from './agent-language';
 import { DeviceTeamManager } from './DeviceTeamManager';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
@@ -15,13 +21,48 @@ import './agent-overview.css';
 
 interface Scope { workspaceId: string; projectId: string; expectedMemberId?: string }
 type Navigate = (view: 'team' | 'board') => void;
-interface Access extends Scope {
+interface ManagerAccess {
+  deviceManager: boolean;
+  deputy?: { id: string; revision: number; expiresAt: number; state: 'offer' | 'transfer' | 'active' };
+}
+interface Access extends Scope, ManagerAccess {
   memberId: string;
   roleRevision: number;
   owner: boolean;
   canStart: boolean;
-  deviceManager: boolean;
   board: CollaborativeTeamBoard;
+}
+
+// A team appointment alone never unlocks the profile picker. Main checks the acceptance
+// on this device again when loading or changing the profile.
+async function managerAccess(scope: DeviceManagerScope, owner: boolean): Promise<ManagerAccess> {
+  const { workspaceId, projectId, memberId } = scope;
+  const unavailable = { deviceManager: false };
+  if (!window.studio.supportsDeviceManager?.() || typeof window.studio.deviceManagerSettings !== 'function' ||
+    (!owner && typeof window.studio.teamManagerDeputy !== 'function')) return unavailable;
+  const host = await window.studio.teamManagerSettings(workspaceId, memberId).catch(() => null);
+  if (host?.workspaceId !== workspaceId || host.repliesSupported !== false) return unavailable;
+  const grant = owner ? undefined : await window.studio.teamManagerDeputy(scope).catch(() => null);
+  const assignment = grant?.assignment;
+  if (!owner) {
+    if (!grant || grant.workspaceId !== workspaceId || grant.projectId !== projectId || grant.memberId !== memberId ||
+      !Number.isSafeInteger(grant.revision) || grant.revision < 1 || !assignment?.id || assignment.deputyId !== memberId ||
+      !assignment.ownerId || assignment.ownerId === memberId || !Number.isSafeInteger(assignment.expiresAt) ||
+      assignment.expiresAt <= Date.now()) return unavailable;
+    if (assignment.active !== true || grant.acceptedHere !== true) return { deviceManager: false,
+      deputy: { id: assignment.id, revision: grant.revision, expiresAt: assignment.expiresAt,
+        state: assignment.active ? 'transfer' : 'offer' } };
+  }
+  const local = await window.studio.deviceManagerSettings(scope).catch(() => null);
+  if (!local || local.workspaceId !== workspaceId || local.projectId !== projectId || local.memberId !== memberId)
+    return unavailable;
+  if (owner) return { deviceManager: !local.deputy };
+  const confirmed = local.deputy;
+  if (!grant || !assignment || local.assignmentRevision !== grant.revision || confirmed?.active !== true || confirmed.id !== assignment.id ||
+    confirmed.deputyId !== memberId || confirmed.ownerId !== assignment.ownerId ||
+    confirmed.expiresAt !== assignment.expiresAt || confirmed.expiresAt <= Date.now()) return unavailable;
+  return { deviceManager: true,
+    deputy: { id: assignment.id, revision: grant.revision, expiresAt: assignment.expiresAt, state: 'active' } };
 }
 
 async function currentAccess({ workspaceId, projectId, expectedMemberId }: Scope): Promise<Access> {
@@ -36,33 +77,26 @@ async function currentAccess({ workspaceId, projectId, expectedMemberId }: Scope
   if (!member || member.role !== workspace.member.role) throw new Error('Deine Teamrechte haben sich geändert.');
   const owner = member.role === 'owner';
   const canStart = Boolean(member.projectAccess === 'edit' && member.canStartAgent && project.canStartAgent);
-  let deviceManager = false;
-  if (owner && canStart && member.canManageTask && project.canManageTask && project.canAcceptPlan
-    && window.studio.supportsDeviceManager?.() && typeof window.studio.deviceManagerSettings === 'function') {
-    // A remote owner cannot edit the host's profiles. Only the verified device owner has a separate picker.
-    const settings = await window.studio.teamManagerSettings(workspaceId, memberId).catch(() => null);
-    if (settings?.workspaceId === workspaceId && settings.repliesSupported === false) {
-      const confirmed = await window.studio.deviceManagerSettings({ workspaceId, projectId, memberId }).catch(() => null);
-      deviceManager = confirmed?.workspaceId === workspaceId && confirmed.projectId === projectId && confirmed.memberId === memberId;
-    }
-  }
-  return { workspaceId, projectId, memberId, roleRevision: member.roleRevision, owner, canStart, deviceManager, board };
+  const manager = (owner || member.role === 'admin') && !project.archived && canStart &&
+    member.canManageTask && project.canManageTask && project.canAcceptPlan
+    ? await managerAccess({ workspaceId, projectId, memberId }, owner) : { deviceManager: false };
+  return { workspaceId, projectId, memberId, roleRevision: member.roleRevision, owner, canStart, ...manager, board };
 }
 
-function MemberProfileChoice({ workspaceId, projectId, memberId, onNavigate }: Access & { onNavigate?: Navigate }) {
+function MemberProfileChoice({ workspaceId, projectId, memberId, onNavigate, onCreated }: Access & { onNavigate?: Navigate; onCreated: () => void }) {
   const [checkoutReady, setCheckoutReady] = useState(false);
   const trackCheckout = useCallback((path: string | null) => setCheckoutReady(Boolean(path)), []);
   const [profiles, setProfiles] = useState<AgentPreset[] | null>(null);
   const [selected, setSelected] = useState(() => readMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, memberId));
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<'readError' | 'saveError' | ''>('');
   const [reload, setReload] = useState(0);
   useEffect(() => {
     let current = true;
     setError(''); setProfiles(null);
     void window.studio.agents().then(items => {
       if (current) setProfiles(items.filter(item => item.enabled));
-    }).catch(() => { if (current) setError('Die Geräteprofile konnten nicht geladen werden.'); });
+    }).catch(() => { if (current) setError('readError'); });
     return () => { current = false; };
   }, [workspaceId, projectId, memberId, reload]);
 
@@ -70,50 +104,73 @@ function MemberProfileChoice({ workspaceId, projectId, memberId, onNavigate }: A
     const storage = boardPreferenceStorage();
     saveMemberAgentPreference(storage, workspaceId, projectId, memberId, id);
     if (readMemberAgentPreference(storage, workspaceId, projectId, memberId) !== id) {
-      setError('Die Auswahl konnte auf diesem Gerät nicht gespeichert werden.'); setNotice(''); return;
+      setError('saveError'); setSaved(false); return;
     }
-    setSelected(id); setError(''); setNotice('Für deine nächsten Karten in diesem Projekt vorausgewählt.');
+    setSelected(id); setError(''); setSaved(true);
   }
 
-  const profile = selected === null ? profiles?.[0] : profiles?.find(item => item.id === selected);
+  const profile = profiles?.find(item => item.id === selected);
+  const lookup = useAgentAvailability(profiles ?? [], JSON.stringify([workspaceId, projectId, memberId]), true);
+  const language = useUiLanguage();
+  const path = availabilityText(language);
   return <>
     <TeamAgentSetupPanel workspaceId={workspaceId} projectId={projectId} memberId={memberId}
       onCheckoutChange={trackCheckout} onOpenTeam={onNavigate && (() => onNavigate('team'))} />
-    <section className="shared-agent-choice" aria-label="Lokaler Kartenagent">
-      <h3><Laptop size={17} aria-hidden="true" /> Dein Kartenagent</h3>
-      <p>Diese Vorauswahl gilt für dich auf diesem Gerät. Installiere das Programm lokal und melde dich bei Bedarf dort an.</p>
+    <section className="shared-agent-choice" aria-label={path('cardAgent')}>
+      <h3><Laptop size={17} aria-hidden="true" /> {path('cardAgent')}</h3>
+      <p>{path('preference')}</p>
       {profiles ? <div className="shared-agent-controls">
-        {profiles.length ? <label>Profil für dieses Projekt
-          <select value={profile?.id ?? ''} onChange={event => choose(event.currentTarget.value)}>
-            {!profile && <option value="" disabled>Profil nicht mehr verfügbar</option>}
-            {profiles.map(item => <option key={item.id} value={item.id}>{agentOptionLabel(item)}</option>)}
+        {profiles.length ? <label>{path('forProject')}
+          <select value={profile?.id ?? ''} onChange={event => {
+            if (profiles.some(item => item.id === event.currentTarget.value)) choose(event.currentTarget.value);
+          }}>
+            {!profile && <option value="" disabled>{path(selected ? 'unavailable' : 'choose')}</option>}
+            {profiles.map(item => <option key={item.id} value={item.id}>{lookup.label(item)}</option>)}
           </select>
-        </label> : <p>Noch kein aktives Geräteprofil.</p>}
+        </label> : <p>{path('empty')}</p>}
         <MemberAgentProfile disabled={false} onSaved={item => {
           setProfiles(items => [...(items ?? []), item]);
           choose(item.id);
+          onCreated();
         }} />
-      </div> : !error && <p role="status">Profile werden geladen …</p>}
-      {error && <p role="alert" className="inline-error">{error}
-        <button className="text-button" type="button" onClick={() => setReload(value => value + 1)}>Erneut laden</button>
+      </div> : !error && <p role="status">{path('load')}</p>}
+      {error && <p role="alert" className="inline-error">{path(error)}
+        <button className="text-button" type="button" onClick={() => setReload(value => value + 1)}>{agentLabels(language)('retry')}</button>
       </p>}
-      {notice && profile && <p role="status"><AgentIdentity agent={profile} /> · {notice}</p>}
-      {checkoutReady && profile && <div className="shared-agent-next">
-        <p>Öffne im Board eine Karte und wähle unter „Auf meinem Gerät ausführen“ die Aktion „Agent starten“.</p>
+      {saved && profile && <p role="status"><AgentIdentity agent={profile} /> · {path('saved')}</p>}
+      <AgentAvailability key={profile?.id} agent={profile} lookup={lookup} team />
+      {checkoutReady && profile && !lookup.blocked(profile) && <div className="shared-agent-next">
+        <p>{path('start')}</p>
         {onNavigate && <button className="secondary-button" type="button" onClick={() => onNavigate('board')}>
-          Zum Board <ArrowRight size={16} aria-hidden="true" />
+          {path('board')} <ArrowRight size={16} aria-hidden="true" />
         </button>}
       </div>}
     </section>
   </>;
 }
 
-type Props = Scope & { onOpenConversation?: OpenConversation; onNavigate?: Navigate };
+const managerLinks = {
+  de: { offer: 'Dir wurde die Vertretung für dieses Projekt angeboten.', transfer: 'Die Vertretung ist auf einem anderen Gerät aktiv.',
+    open: 'Zum Team-Manager' },
+  en: { offer: 'You’ve been asked to act as deputy for this project.', transfer: 'Your deputy role is active on another device.',
+    open: 'Open team manager' },
+  fr: { offer: 'On vous propose de remplacer le responsable de ce projet.', transfer: 'Votre délégation est active sur un autre appareil.',
+    open: 'Ouvrir le gestionnaire d’équipe' },
+  'zh-CN': { offer: '你已收到此项目的代理邀请。', transfer: '你的代理权限已在另一台设备上启用。',
+    open: '打开团队管理器' },
+  ru: { offer: 'Вам предложили стать заместителем в этом проекте.', transfer: 'Ваши полномочия заместителя действуют на другом устройстве.',
+    open: 'Открыть менеджера команды' },
+};
 
-function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConversation, onNavigate }: Props) {
+type Props = Scope & { onOpenConversation?: OpenConversation; onNavigate?: Navigate; onOpenManager?: () => void };
+
+function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConversation, onNavigate, onOpenManager }: Props) {
+  const [profileRevision, setProfileRevision] = useState(0);
+  const refreshProfiles = () => setProfileRevision(value => value + 1);
   const [access, setAccess] = useState<Access | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const link = managerLinks[useUiLanguage()];
 
   useEffect(() => {
     let current = true;
@@ -135,6 +192,18 @@ function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConvers
     return () => { current = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [workspaceId, projectId, expectedMemberId, reload]);
 
+  // Expiry also applies while the page is hidden or the next authenticated read is still pending.
+  const expiresAt = access?.deputy?.expiresAt;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setTimeout(() => setAccess(value => value?.deputy?.expiresAt === expiresAt
+      ? { ...value, deputy: undefined, deviceManager: false } : value), Math.max(0, expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+
+  const deputy = access?.deputy;
+  const managerRole = access?.deviceManager ? (access.owner ? 'owner' : 'deputy') : access?.owner ? 'design-only' : undefined;
+  const managerKey = JSON.stringify([managerRole, deputy?.id, deputy?.revision]);
   const automatic = access?.board.columns.filter(column => column.startsAgent) ?? [];
   return <div className="standard-page agent-overview">
     <header className="agent-overview-heading"><h2>Agenten</h2>
@@ -143,11 +212,21 @@ function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConvers
     </header>
     {error ? <p className="inline-error" role="alert">{error}</p> : !access ? <p role="status">Teamzugriff wird geprüft …</p> :
       <div key={JSON.stringify([access.memberId, access.roleRevision])}>
-        {access.deviceManager ? <DeviceTeamManager workspaceId={workspaceId} projectId={projectId}
-          memberId={access.memberId} board={access.board} profileOnly /> :
-          <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={access.memberId} isOwner={access.owner} localOwner={false} />}
-        <ConversationAssignments projectId={projectId} team={access} onOpen={onOpenConversation} showPrograms />
-        {access.canStart ? <MemberProfileChoice {...access} onNavigate={onNavigate} /> : <div className="shared-agent-next">
+        {access.deviceManager ? <DeviceTeamManager key={managerKey} workspaceId={workspaceId} projectId={projectId}
+          memberId={access.memberId} board={access.board} profileOnly profileAssignment={deputy} /> :
+          !deputy && <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={access.memberId} isOwner={access.owner} localOwner={false} />}
+        {(access.deviceManager || deputy) && onOpenManager && <div className="shared-agent-next">
+          {deputy && deputy.state !== 'active' && <p>{link[deputy.state]}</p>}
+          <button type="button" className="text-button" onClick={onOpenManager}>
+            {link.open} <ArrowRight size={16} aria-hidden="true" />
+          </button>
+        </div>}
+        <ConversationAssignments projectId={projectId} team={access} onOpen={onOpenConversation} showPrograms profileRevision={profileRevision} />
+        {managerRole && <ReviewSkills key={'skills-' + managerKey} projectId={projectId} managerRole={managerRole}
+          assignmentId={managerRole === 'deputy' ? deputy?.id : undefined}
+          assignmentRevision={managerRole === 'deputy' ? deputy?.revision : undefined}
+          team={{ workspaceId, expectedMemberId: access.memberId }} onDesignChange={refreshProfiles} />}
+        {access.canStart ? <MemberProfileChoice {...access} onNavigate={onNavigate} onCreated={refreshProfiles} /> : <div className="shared-agent-next">
           <p>Für eigene Kartenläufe brauchst du Bearbeitungszugang und die Freigabe „Agentenstart“.
             Bitte den Team-Owner, deine Rechte für dieses Projekt zu prüfen.</p>
           {onNavigate && <button type="button" className="text-button" onClick={() => onNavigate('team')}>

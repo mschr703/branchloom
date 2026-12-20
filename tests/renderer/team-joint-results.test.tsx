@@ -88,6 +88,8 @@ async function setup(status = draft, groups = [group]) {
       ...draft, parts: [{ ...draft.parts[0]!, generation: 5 }, draft.parts[1]!],
     }),
     prepareTeamJointResult: vi.fn<StudioAPI['prepareTeamJointResult']>().mockResolvedValue(result),
+    setTeamJointCheckStatus: vi.fn<StudioAPI['setTeamJointCheckStatus']>(),
+    checkTeamJointResult: vi.fn<StudioAPI['checkTeamJointResult']>(),
     openTeamJointResult: vi.fn<StudioAPI['openTeamJointResult']>().mockResolvedValue(true),
     setTeamResultSharing: vi.fn<StudioAPI['setTeamResultSharing']>().mockResolvedValue(true),
     teamJointWatch: vi.fn<StudioAPI['teamJointWatch']>().mockResolvedValue(null),
@@ -119,6 +121,139 @@ async function setup(status = draft, groups = [group]) {
   await render();
   return { api, root, render, onCard, open: () => click(find('.joint-trigger')) };
 }
+
+const edit = (selector: string, value: string) => act(async () => {
+  const input = find<HTMLInputElement | HTMLSelectElement>(selector)!;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
+  input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+});
+
+const checkReport = { checkedAt: result.builtAt, sharedAt: stamp, commit: result.commit, outcome: 'fields-passed' as const };
+const localChecks = { manualId: 'private-local-id', routeId: 'private-route-id', summary: {
+  manual: { checkedAt: stamp, counts: { passed: 1, failed: 1, open: 1 } },
+  route: { checkedAt: stamp, desktop: { passed: 2, failed: 0, open: 0 }, mobile: { passed: 0, failed: 1, open: 1 } },
+} };
+const noChecks = { revision: 0, sharedAt: null, summary: null };
+const sharedChecks = { revision: 1, sharedAt: stamp, summary: localChecks.summary };
+
+it('shares a separate preview only on confirmation and allows withdrawal during a pause without opening files', async () => {
+  const overview = { ...complete, report: checkReport };
+  const { api, open, render } = await setup({ ...overview, checkStatus: noChecks });
+  api.prepareTeamJointResult.mockResolvedValue({ ...result, localChecks });
+  api.setTeamJointCheckStatus.mockResolvedValueOnce({ ...overview, checkStatus: sharedChecks })
+    .mockResolvedValueOnce({ ...overview, checkStatus: { ...noChecks, revision: 2 } });
+  await open();
+  await click(find('.joint-build'));
+  expect(text()).toContain('Letzte lokale Proben');
+  expect(text()).toContain('1 abweichend');
+  expect(text()).not.toContain('private-local-id');
+  await click(button('Prüfstatus teilen …'));
+  expect(text()).toContain('Notizen, Bilder und Pfade bleiben lokal');
+  expect(api.setTeamJointCheckStatus).not.toHaveBeenCalled();
+  await click(button('Jetzt teilen'));
+  expect(api.setTeamJointCheckStatus).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: owner, fingerprint,
+    commit: result.commit, confirmed: true, expectedRevision: 0, action: 'share-checks', reviewed: localChecks });
+  expect(text()).toContain('Vom Owner gemeldete Proben');
+  expect(text()).not.toContain('Letzte lokale Proben');
+  expect(text()).toContain('JSON-Test bestanden');
+  await render({ board: { ...board, projectPauseState: 'paused' } });
+  await click(button('Prüfstatus zurückziehen …'));
+  expect(api.setTeamJointCheckStatus).toHaveBeenCalledTimes(1);
+  await click(button('Prüfstatus zurückziehen'));
+  expect(api.setTeamJointCheckStatus).toHaveBeenLastCalledWith({ ...scope, memberId: owner, fingerprint,
+    commit: result.commit, confirmed: true, expectedRevision: 1, action: 'withdraw-checks' });
+  expect(text()).not.toContain('Vom Owner gemeldete Proben');
+  expect(text()).toContain('Letzte lokale Proben');
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+});
+
+it('limits a second member to the shared status and removes it when the source becomes stale', async () => {
+  const { api, open } = await setup({ ...shared, report: checkReport, checkStatus: sharedChecks });
+  await open();
+  expect(text()).toContain('Vom Owner gemeldete Proben');
+  expect(text()).toContain('Mobil · statische Seiten');
+  expect(text()).toContain('1 abweichend');
+  expect(text()).not.toContain('private-route-id');
+  expect(text()).not.toContain('routes.json');
+  expect(button('Prüfstatus zurückziehen …')).toBeUndefined();
+  expect(button('Prüfstatus teilen …')).toBeUndefined();
+  api.teamJointOverview.mockResolvedValue(draft);
+  await tick();
+  expect(text()).not.toContain('Vom Owner gemeldete Proben');
+  expect(api.setTeamJointCheckStatus).not.toHaveBeenCalled();
+});
+
+it('keeps observations private on legacy coordinators and closes a stale confirmation when the status changes', async () => {
+  const overview = { ...complete, report: checkReport };
+  const { api, open } = await setup(overview);
+  api.prepareTeamJointResult.mockResolvedValue({ ...result, localChecks });
+  await open();
+  await click(find('.joint-build'));
+  expect(text()).toContain('Auf diesem Server bleiben die Proben lokal.');
+  expect(button('Prüfstatus teilen …')).toBeUndefined();
+  api.teamJointOverview.mockResolvedValue({ ...overview, checkStatus: noChecks });
+  await tick();
+  await click(button('Prüfstatus teilen …'));
+  expect(button('Jetzt teilen')).toBeTruthy();
+  api.teamJointOverview.mockResolvedValue({ ...overview, checkStatus: { ...noChecks, revision: 2 } });
+  await tick();
+  expect(button('Jetzt teilen')).toBeUndefined();
+  expect(api.setTeamJointCheckStatus).not.toHaveBeenCalled();
+});
+
+it('keeps individual observations local, explicitly confirmed, and clears prior outcomes before repeating', async () => {
+  const { api, open } = await setup(complete);
+  const list = { commit: result.commit, fingerprint, pages: [], history: [] };
+  const steps = [{ state: 'failed' as const, expected: 'Spieler öffnet Shop', observed: 'Menü fehlt' }];
+  api.checkTeamJointResult.mockResolvedValueOnce(list).mockResolvedValueOnce({ ...list, history: [{
+    ...result, source: 'manual', revision: 3, steps, id: 'check', checkedAt: stamp,
+  }] });
+  await open();
+  await click(find('.joint-build'));
+  expect(api.checkTeamJointResult).not.toHaveBeenCalled();
+  await click(button('Linkfolge prüfen oder eigene Probe dokumentieren'));
+  expect(text()).toContain('Branchloom startet kein Spiel');
+  await edit('.joint-manual-step input', steps[0]!.expected);
+  await edit('.joint-manual-step select', 'failed');
+  await edit('.joint-manual-step label:nth-child(3) input', steps[0]!.observed);
+  expect(button('Eigene Probe speichern')?.disabled).toBe(true);
+  await click(find('.joint-checks .joint-consent input'));
+  await click(button('Eigene Probe speichern'));
+  expect(api.checkTeamJointResult).toHaveBeenLastCalledWith({ ...scope, memberId: owner, commit: result.commit,
+    fingerprint, confirmed: true, action: 'manual', witnessed: true, steps });
+  expect(text()).toContain('Abweichung beobachtet');
+  await click(button('Für neuen Versuch übernehmen'));
+  expect(find<HTMLInputElement>('.joint-manual-step input')?.value).toBe(steps[0]!.expected);
+  expect(find<HTMLSelectElement>('.joint-manual-step select')?.value).toBe('open');
+  expect(find<HTMLInputElement>('.joint-manual-step label:nth-child(3) input')?.value).toBe('');
+  expect(button('Eigene Probe speichern')?.disabled).toBe(true);
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+  expect(api.openTeamJointResult).not.toHaveBeenCalled();
+});
+
+it('requires a chosen route, shows a distinct mobile break and keeps an earlier result tied to its source', async () => {
+  const { api, open } = await setup(complete);
+  const pages = ['login.html', 'menu.html'];
+  const list = { commit: result.commit, fingerprint, pages, history: [] };
+  const evidence = { ...result, source: 'route' as const, revision: 3, pages, id: 'check', checkedAt: stamp,
+    desktop: ['visible' as const, 'visible' as const], mobile: ['missing-link' as const, 'skipped' as const] };
+  api.checkTeamJointResult.mockResolvedValueOnce(list).mockResolvedValueOnce({ ...list, history: [
+    evidence, { ...evidence, id: 'old', commit: 'a'.repeat(40) },
+  ] });
+  await open();
+  await click(find('.joint-build'));
+  await click(button('Linkfolge prüfen oder eigene Probe dokumentieren'));
+  expect(button('Linkfolge prüfen')?.disabled).toBe(true);
+  await edit('.joint-checks fieldset label:nth-of-type(2) select', pages[0]!);
+  await edit('.joint-checks fieldset label:nth-of-type(3) select', pages[1]!);
+  await click(button('Linkfolge prüfen'));
+  expect(api.checkTeamJointResult).toHaveBeenLastCalledWith({ ...scope, memberId: owner, commit: result.commit,
+    fingerprint, confirmed: true, action: 'route', pages });
+  expect(text()).toContain('Mobil · Kein sichtbarer Link');
+  expect(text()).toContain('Früherer Stand');
+  expect(api.publishTeamJointReport).not.toHaveBeenCalled();
+});
 
 it('opens only on request, previews only the local contribution and binds explicit consent to one review', async () => {
   const { api, open } = await setup();
@@ -583,7 +718,10 @@ it('counts each reported agreement once and opens the newest reported pair, rech
   expect(find('.joint-shared-report')).toBeNull();
   expect(text()).not.toContain('Vom Owner gemeldet');
   expect(text()).toContain('Feldzuordnung');
-  expect(find('.joint-rows span[title]')?.textContent).toBe('#' + group.cardIds[0]!.slice(0, 6));
+  // Both source IDs share seven leading characters. The two visible numbers must still identify different cards.
+  const rows = [...document.querySelectorAll('.joint-rows li')];
+  expect(rows.map(row => row.querySelector('span[title]')?.textContent)).toEqual(['#00000006', '#00000007']);
+  expect(rows.map(row => row.querySelector('span[title]')?.getAttribute('title'))).toEqual(group.cardIds);
 });
 
 const adopted = {

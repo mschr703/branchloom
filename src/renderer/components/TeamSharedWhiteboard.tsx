@@ -1,9 +1,10 @@
 import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './SketchTextEditor';
+import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
 import { WhiteboardTools } from './WhiteboardTools';
 import { WhiteboardFreeLineLayer } from './WhiteboardFreeLineLayer';
 import { LocalAttachmentLabel, sharedBoxGeometry, sharedGeometry, sharedGeometryTypes, TeamWhiteboardChecklist } from './TeamWhiteboardProjection';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Connection, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
+import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
 import { Focus, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
@@ -80,13 +81,13 @@ function ConfirmRemoval({ label, disabled, onRemove }: { label: string; disabled
   </div>;
 }
 
-function SharedBox({ data }: NodeProps<Node<{ label: string; description: string; shape: WhiteboardNodeShape; editor?: ReactNode;
+function SharedBox({ data, isConnectable, sourcePosition, targetPosition }: NodeProps<Node<{ label: string; description: string; shape: WhiteboardNodeShape; editor?: ReactNode;
   checklist?: TeamWhiteboardNode['checklistItems']; checklistError?: boolean; localAttachment?: boolean }>>) {
-  return <><Handle type="target" position={Position.Left} /><div className="team-wb-box-content">
+  return <><Handle type="target" isConnectable={isConnectable} position={targetPosition ?? Position.Left} /><div className="team-wb-box-content">
     {data.editor ?? <strong>{data.localAttachment ? <LocalAttachmentLabel /> : data.label}</strong>}
     {data.description ? <small>{data.description}</small> : null}
     {data.checklist && <TeamWhiteboardChecklist compact items={data.checklist} error={data.checklistError} />}
-  </div><Handle type="source" position={Position.Right} /></>;
+  </div><Handle type="source" isConnectable={isConnectable} position={sourcePosition ?? Position.Right} /></>;
 }
 const nodeTypes = { sharedBox: SharedBox, ...sharedGeometryTypes };
 
@@ -154,6 +155,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const selectedIdsRef = useRef(selectedIds);
   selectedIdsRef.current = selectedIds;
   const [selectedEdgeId, setSelectedEdgeId] = useState('');
+  const [edgeBase, setEdgeBase] = useState<TeamWhiteboardSnapshot['edges'][number] | null>(null);
   const [draft, setDraft] = useState<NodeDraft | null>(null);
   const [newShape, setNewShape] = useState<WhiteboardNodeShape | null>(null);
   const [newTitle, setNewTitle] = useState('');
@@ -164,7 +166,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const { editing, setEditing, focusEditor, continueEditing, onNodesChange, measured, moving } = useSketchEditor(flowApi, draftNodeId, changeSaved);
   const newDraftRef = useRef({ title: newTitle, description: newDescription, shape: newShape });
   newDraftRef.current = { title: newTitle, description: newDescription, shape: newShape };
-  const [edgeDraft, setEdgeDraft] = useState<{ sourceId: string; targetId: string } | null>(null);
+  const [edgeDraft, setEdgeDraft] = useState<{ sourceId: string; targetId: string; sourceRevision: number; targetRevision: number } | null>(null);
   const [edgeAppearance, setEdgeAppearance] = useState({ label: '', lineStyle: 'solid' as 'solid' | 'dashed', endMarker: 'arrow' as 'none' | 'arrow' });
   const [promotionColumnId, setPromotionColumnId] = useState('');
   const [promotionMode, setPromotionMode] = useState<'create' | 'link'>('create');
@@ -183,6 +185,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [bundlePending, setBundlePending] = useState(false);
   const promotionContextRef = useRef('');
   const [pending, setPending] = useState<Pending | null>(null);
+  const [unsentText, setUnsentText] = useState<{ title: string; description: string } | null>(null);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [outboxLoading, setOutboxLoading] = useState(true);
   const [outboxError, setOutboxError] = useState('');
@@ -262,7 +265,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         type: 'sharedBox', data: { label: cardId ? boardRef.current?.cards.find((card) => card.id === cardId)?.title ?? node.title : node.title,
           description: node.description, shape: node.shape, localAttachment: node.localAttachment,
           checklist: node.contentKind === 'checklist' ? node.checklistItems ?? [] : undefined, checklistError: node.checklistError },
-        ...sharedBoxGeometry(node), draggable: canEdit && node.planState === 'draft' && !node.localAttachment,
+        ...sharedBoxGeometry(node), draggable: node.planState === 'draft' && !node.localAttachment,
         ...(node.localAttachment && { connectable: false }),
         selectable: true, selected: selectedNow.includes(node.id),
       }; }));
@@ -280,7 +283,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         if (queuedRefresh.current && generation.current === currentGeneration) { queuedRefresh.current = false; void refresh(); }
       }
     }
-  }, [workspaceId, projectId, canEdit, openNodeId, setNodes]);
+  }, [workspaceId, projectId, openNodeId, setNodes]);
 
   const refreshOutbox = useCallback(async (): Promise<OutboxItem[] | null> => {
     const currentGeneration = generation.current;
@@ -426,9 +429,15 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     matchesSubmission(request, memberId, notice.mutationId, notice.preview));
   const canRequestPlan = Boolean(ownRequests && !existingRequest && feedback?.status !== 'approved' &&
     selected?.planState === 'draft' && !selected.reference && !selected.localAttachment && (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length);
-  const edgeAppearanceDirty = Boolean(selectedEdge && (edgeAppearance.label !== selectedEdge.label ||
-    edgeAppearance.lineStyle !== selectedEdge.lineStyle || edgeAppearance.endMarker !== selectedEdge.endMarker));
-  const dirtyDraft = Boolean(draft && selected && (draft.title !== draft.base.title || draft.description !== draft.base.description ||
+  const edgeAppearanceDirty = Boolean(edgeBase && edgeBase.id === selectedEdgeId && (edgeAppearance.label !== edgeBase.label ||
+    edgeAppearance.lineStyle !== edgeBase.lineStyle || edgeAppearance.endMarker !== edgeBase.endMarker));
+  const edgeConflict = edgeAppearanceDirty && (!writable || edgeBase?.revision !== selectedEdge?.revision);
+  useEffect(() => {
+    if (!selectedEdge || edgeAppearanceDirty || selectedEdge.revision === edgeBase?.revision) return;
+    setEdgeBase(selectedEdge);
+    setEdgeAppearance({ label: selectedEdge.label, lineStyle: selectedEdge.lineStyle, endMarker: selectedEdge.endMarker });
+  }, [selectedEdge, edgeBase, edgeAppearanceDirty]);
+  const dirtyDraft = Boolean(draft && (draft.title !== draft.base.title || draft.description !== draft.base.description ||
     draft.x !== draft.base.x || draft.y !== draft.base.y || draft.shape !== draft.base.shape));
   const requestPreviewCurrent = Boolean(requestPreview && selected && requestPreview.nodeId === selected.id &&
     requestPreview.sourceRevision === selected.revision && requestPreview.targetColumnId === selectedTargetColumnId &&
@@ -438,26 +447,69 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     promotionPreview.sourceRevision === selected.revision && promotionPreview.targetColumnId === selectedTargetColumnId &&
     promotionPreview.cardId === selectedExistingCardId &&
     !pending && !dirtyDraft);
-  const unsaved = Boolean(pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || bundlePending || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
+  const unsaved = Boolean(unsentText || pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || bundlePending || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
   const mayLeave = useCallback(() => {
     if (!unsaved) return true;
+    if (unsentText) return false;
     if (newShape && newTitle.trim() && writable && !busy && !pending) {
       void submit({ kind: 'create-node', shape: newShape, title: newTitle.trim(), description: newDescription.trim(), ...newPosition }, true);
-      setNotice('Entwurf wird gespeichert…'); return false;
+      return false;
     }
     if (dirtyDraft && draft && selectedEditable && !busy && !pending && draft.title.trim()) {
       void submit(nodeDraftOperation(draft), true);
-      setNotice('Änderung wird gespeichert…'); return false;
+      return false;
     }
-    if (busy) { setNotice('Speichern läuft. Bitte kurz warten.'); return false; }
+    if (busy) return false;
     if (pending) { setNotice('Änderung nicht bestätigt. Erneut senden oder den Entwurf bewusst verwerfen.'); return false; }
     setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.');
     return false;
-  }, [unsaved, newShape, newTitle, newDescription, newPosition, writable, busy, pending, dirtyDraft, draft, selectedEditable]);
+  }, [unsaved, unsentText, newShape, newTitle, newDescription, newPosition, writable, busy, pending, dirtyDraft, draft, selectedEditable]);
   useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, mayLeave]);
-  const flowEdges = useMemo<Edge[]>(() => snapshot?.edges.map((edge) => ({ id: edge.id, source: edge.sourceId, target: edge.targetId,
-    label: edge.label || undefined, type: 'straight', className: `team-wb-edge ${edge.lineStyle}`,
-    markerEnd: edge.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed } : undefined })) ?? [], [snapshot]);
+  const wbLabels = useWhiteboardLabels();
+  const connectionLabel = useRef<HTMLInputElement>(null);
+  const linkNodes = (snapshot?.nodes ?? []).filter(node => !node.localAttachment).map(node => {
+    const cardId = node.reference?.kind === 'card' ? node.reference.cardId : null;
+    return { id: node.id, revision: node.revision,
+      title: (cardId && board?.cards.find(card => card.id === cardId)?.title) || node.title };
+  });
+  const firstEndpoint = linkNodes.find(node => node.id === edgeDraft?.sourceId);
+  const lastEndpoint = linkNodes.find(node => node.id === edgeDraft?.targetId);
+  const currentLink = edgeDraft && firstEndpoint?.revision === edgeDraft.sourceRevision
+    && lastEndpoint?.revision === edgeDraft.targetRevision
+    && !snapshot?.edges.some(item => item.sourceId === edgeDraft.sourceId && item.targetId === edgeDraft.targetId);
+  function cancelConnection() {
+    if (busy || pending) return;
+    setEdgeDraft(null); setSelectedIds([]); setNotice('');
+  }
+  const connector = useWhiteboardConnector({
+    projectId, enabled: writable && !busy && !unsaved && !newShape,
+    nodes: linkNodes, edges: snapshot?.edges ?? [], draft: edgeDraft, flowApi,
+    focusLabel: () => { connectionLabel.current?.scrollIntoView?.({ block: 'nearest' }); connectionLabel.current?.focus(); },
+    onReady: ({ source, target }) => {
+      const first = linkNodes.find(node => node.id === source);
+      const last = linkNodes.find(node => node.id === target);
+      if (!first || !last || !mayLeave()) return;
+      setEdgeDraft({ sourceId: source, targetId: target, sourceRevision: first.revision, targetRevision: last.revision });
+      setEdgeAppearance({ label: '', lineStyle: 'solid', endMarker: 'arrow' });
+      setEditing(''); setSelectedId(''); setSelectedEdgeId(''); setSelectedIds([]); setDraft(null);
+      setToolPaletteOpen(false); setNotice('');
+    },
+    cancelDraft: edgeDraft && !busy && !pending ? () => {
+      if ((!edgeAppearance.label.trim() && edgeAppearance.lineStyle === 'solid' && edgeAppearance.endMarker === 'arrow') || window.confirm('Verbindungsentwurf verwerfen?')) cancelConnection();
+    } : undefined,
+  });
+  const flowEdges = useMemo<Edge[]>(() => {
+    const edges: Edge[] = (snapshot?.edges ?? []).map(edge => ({
+      id: edge.id, source: edge.sourceId, target: edge.targetId,
+      label: edge.label || undefined, type: 'straight', className: `team-wb-edge ${edge.lineStyle}`,
+      markerEnd: edge.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed } : undefined,
+    }));
+    if (edgeDraft && currentLink) edges.push({ id: 'team-whiteboard-unsaved-edge', type: 'straight',
+      source: edgeDraft.sourceId, target: edgeDraft.targetId, label: edgeAppearance.label || undefined,
+      className: `team-wb-edge wb-unsaved-edge ${edgeAppearance.lineStyle}`, selectable: false,
+      markerEnd: edgeAppearance.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, color: 'var(--accent)' } : undefined });
+    return edges;
+  }, [snapshot, edgeDraft, edgeAppearance, currentLink]);
   const editableNodes = useMemo(() => {
     if (!selectedEditable || linkedCardId || !draft || draft.id !== selectedId || editing !== selectedId) return highlightedNodes;
     const multiline = draft.shape === 'note' || draft.shape === 'text';
@@ -468,20 +520,25 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onFinish={() => setEditing('')} /> } });
   }, [selectedEditable, linkedCardId, draft, selectedId, editing, highlightedNodes, pending, busy, focusEditor]);
   const boxes = useMemo<Node[]>(() => newShape ? [...highlightedNodes, { id: draftNodeId, type: 'sharedBox', measured, position: moving ?? newPosition,
-    className: `team-wb-node team-wb-new-draft shape-${newShape}`, selectable: false, draggable: writable,
+    className: `team-wb-node team-wb-new-draft shape-${newShape}`, selectable: false, connectable: false, draggable: writable && !busy && !pending,
     data: { label: newTitle, description: '', shape: newShape, editor: newShape === 'note' || newShape === 'text'
-      ? <textarea ref={focusEditor} className="team-wb-inline-input nodrag nopan" aria-label={`${shapes.find((item) => item.id === newShape)?.label} schreiben`}
+      ? <textarea ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={`${shapes.find((item) => item.id === newShape)?.label} schreiben`}
           placeholder="Hier schreiben…" rows={3} maxLength={2121} value={noteText({ title: newTitle, description: newDescription })}
           onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
           onChange={(event) => { const fields = noteFields(event.currentTarget.value);
             setNewTitle(fields.title); setNewDescription(fields.description); }} />
-      : <input ref={focusEditor} className="team-wb-inline-input nodrag nopan" aria-label={`${shapes.find((item) => item.id === newShape)?.label} beschriften`}
+      : <input ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={`${shapes.find((item) => item.id === newShape)?.label} beschriften`}
           placeholder={`${shapes.find((item) => item.id === newShape)?.label} beschriften…`} maxLength={120} value={newTitle}
           onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
           onChange={(event) => setNewTitle(event.currentTarget.value)} /> } }] : editableNodes,
-    [highlightedNodes, editableNodes, focusEditor, measured, moving, newShape, newPosition, newTitle, newDescription, writable]);
+    [highlightedNodes, editableNodes, focusEditor, measured, moving, newShape, newPosition, newTitle, newDescription, writable, busy, pending]);
   const geometry = useMemo(() => snapshot ? sharedGeometry(snapshot) : [], [snapshot]);
-  const canvasNodes = useMemo(() => geometry.length ? [...geometry, ...boxes] : boxes, [geometry, boxes]);
+  const canvasNodes = useMemo(() => {
+    const links = snapshot?.edges ?? [];
+    const ports = whiteboardPorts(snapshot?.nodes ?? [], edgeDraft && currentLink ? [...links, edgeDraft] : links);
+    return [...geometry, ...boxes.map(box => ({ ...box, ...ports.get(box.id),
+      draggable: box.draggable && (box.id === draftNodeId || (!unsaved && !connector.picking && !busy && writable)) }))];
+  }, [snapshot, edgeDraft, currentLink, geometry, boxes, connector.picking, unsaved, busy, writable]);
 
   useEffect(() => {
     if (!newShape || !newTitle.trim() || !writable || busy || pending) return;
@@ -666,6 +723,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
 
   async function submit(operation: TeamWhiteboardOperation, automatic = false) {
     if (!writable || busy) return;
+    const submittedText = operation.kind === 'create-node' ? newDraftRef.current : draftRef.current;
     const next = pendingRef.current?.operation.kind === operation.kind && JSON.stringify(pendingRef.current.operation) === JSON.stringify(operation)
       ? pendingRef.current : { mutationId: crypto.randomUUID(), operation };
     pendingRef.current = next; setPending(next); setBusy(true); setError(''); setNotice('');
@@ -673,6 +731,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, mutationId: next.mutationId, operation: next.operation });
       if (generation.current !== scope) return;
       setPending(null); pendingRef.current = null; setNewShape(null); setEdgeDraft(null);
+      if (operation.kind === 'update-edge' || operation.kind === 'delete-edge') setSelectedEdgeId('');
       if (automatic && result.node) {
         if (operation.kind === 'create-node') {
           continueEditing(result.node.id);
@@ -681,7 +740,13 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           draftRef.current = nextDraft; setDraft(nextDraft); setSelectedId(result.node.id); setSelectedIds([result.node.id]);
         } else if (operation.kind === 'update-node') {
           const current = draftRef.current;
-          const rebased = current?.id === result.node.id ? rebaseNodeDraft(current, result.node) : nodeDraft(result.node);
+          // The host just accepted this write. A subsequent keystroke must use that
+          // accepted field as its base, not the revision before our own write.
+          const rebased = current?.id === result.node.id ? rebaseNodeDraft({ ...current,
+            base: { ...current.base, ...(operation.title !== undefined && { title: result.node.title }),
+              ...(operation.description !== undefined && { description: result.node.description }) },
+            expectedRevision: result.node.revision,
+          }, result.node) : nodeDraft(result.node);
           draftRef.current = rebased; setDraft(rebased);
         }
       } else { draftRef.current = null; setDraft(null); }
@@ -691,6 +756,13 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       const items = await refreshOutbox();
       if (generation.current !== scope) return;
       if (items?.some((item) => item.mutationId === next.mutationId)) {
+        const latest = operation.kind === 'create-node' ? newDraftRef.current : draftRef.current;
+        if ((operation.kind === 'create-node' || operation.kind === 'update-node') && submittedText && latest
+          && (latest.title !== submittedText.title || latest.description !== submittedText.description)) {
+          // The durable outbox contains only the submitted version. Keep later text
+          // visible here without resending or overwriting that mutation ID.
+          setUnsentText({ title: latest.title, description: latest.description });
+        }
         setPending(null); pendingRef.current = null; setDraft(null); setNewShape(null); setEdgeDraft(null);
         setSelectedId(''); setSelectedIds([]); setSelectedEdgeId('');
         setError('Host-Bestätigung offen. Die Änderung liegt in der geschützten lokalen Warteliste. Prüfe den aktuellen Stand und sende sie bewusst erneut.');
@@ -701,7 +773,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const scope = generation.current;
 
   function discardAndReload() {
-    setPending(null); pendingRef.current = null; setDraft(null); setSelectedId(''); setSelectedIds([]); setEdgeDraft(null); setNewShape(null); setError(''); setNotice('');
+    setPending(null); pendingRef.current = null; draftRef.current = null; setDraft(null); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setEdgeDraft(null); setNewShape(null); setError(''); setNotice('');
     setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId('');
     setRequestMutationId(''); setRequestError(''); setRequestPreview(null);
     setBundlePending(false);
@@ -735,27 +807,41 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
               <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId('')}>Abbrechen</button></>
               : <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId(item.mutationId)}>Lokal verwerfen…</button>}</div>
         </li>)}</ul></section> : null}
-    {pending ? <div className="team-wb-unsaved" role="status">Änderung nicht bestätigt.
-      <button type="button" disabled={busy} onClick={() => void submit(pending.operation)}>Erneut senden</button>
-      <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button></div> : dirtyDraft ? <div className="team-wb-unsaved" role="status">{busy ? 'Speichert…' : 'Speichert automatisch…'}
-        <button type="button" onClick={discardAndReload}>Entwurf verwerfen</button></div> : promotionMutationId ? <div className="team-wb-unsaved" role="status">Kartenfreigabe noch ungeklärt.
+    {unsentText && <div className="team-wb-unsent" role="alert">
+      <strong>Neuere Eingabe noch nicht gesichert</strong>
+      <p>Die lokale Warteliste enthält den früheren Stand. Kopiere deine neuere Eingabe vor dem Verlassen.</p>
+      <label>Titel<input readOnly value={unsentText.title} /></label>
+      <label>Beschreibung<textarea readOnly value={unsentText.description} /></label>
+      <button type="button" className="secondary-button" onClick={() => {
+        if (window.confirm('Neuere Eingabe verwerfen?')) setUnsentText(null);
+      }}>Neuere Eingabe verwerfen</button>
+    </div>}
+    {pending && !busy ? <div className="team-wb-unsaved" role="status">Änderung nicht bestätigt.
+      <button type="button" disabled={busy} onClick={() => void submit(pending.operation, pending.operation.kind === 'create-node' || pending.operation.kind === 'update-node')}>Erneut senden</button>
+      <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button></div> : promotionMutationId ? <div className="team-wb-unsaved" role="status">Kartenfreigabe noch ungeklärt.
         <button type="button" disabled={promotionBusy} onClick={discardAndReload}>Unklare Freigabe verwerfen und Stand laden</button></div> : requestMutationId ? <div className="team-wb-unsaved" role="status">Antrag noch ungeklärt.
         <button type="button" disabled={requestBusy} onClick={discardAndReload}>Antragsstatus neu laden</button></div> : bundlePending ?
           <div className="team-wb-unsaved" role="status">Planungsantrag noch ungeklärt. Prüfe den aktuellen Antrag, bevor du die Auswahl verlässt.
             <button type="button" onClick={discardAndReload}>Auswahl verwerfen und Stand laden</button></div> : null}
     <div className="team-wb-workspace">
       <WhiteboardTools team open={toolPaletteOpen} onOpenChange={setToolPaletteOpen} dragType={shapeDragType}
-        disabled={!writable || !snapshot || busy || Boolean(pending)} onShape={placeShape} connectDisabled={!writable || (snapshot?.nodes.length ?? 0) < 2 || busy}
-        onConnect={() => { if (!mayLeave()) return; setEdgeDraft({ sourceId: '', targetId: '' }); setNewShape(null); setSelectedId(''); setToolPaletteOpen(false); }}>
+        disabled={!writable || !snapshot || busy || Boolean(unsentText || pending || edgeDraft)} onShape={placeShape}
+        connecting={connector.picking} connectDisabled={!connector.available} onConnect={() => {
+          setToolPaletteOpen(false);
+          if (connector.picking) connector.stop();
+          else connector.begin(linkNodes.some(item => item.id === selectedId) ? selectedId : '');
+        }}>
         {shapes.map((item) => <button key={item.id} type="button" data-shape={item.id} disabled={!writable || busy}
           draggable={writable && !busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, item.id); event.dataTransfer.effectAllowed = 'copy'; }}
           onClick={() => placeShape(item.id)}><span className={`team-wb-tool-icon shape-${item.id}`} aria-hidden="true" />{item.label}</button>)}
       </WhiteboardTools>
-      <div className="team-wb-canvas" aria-label="Whiteboard-Zeichenfläche" onDragOver={(event) => { if (event.dataTransfer.types.includes(shapeDragType)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }}
-        onDrop={(event) => { const shape = event.dataTransfer.getData(shapeDragType); if (shapes.some((item) => item.id === shape)) { event.preventDefault(); placeShape(shape as WhiteboardNodeShape, { x: event.clientX, y: event.clientY }); } }}>
+      <div className="team-wb-canvas" onClickCapture={connector.clickPort} aria-label="Whiteboard-Zeichenfläche" onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = event.dataTransfer.types.includes(shapeDragType) && writable ? 'copy' : 'none'; }}
+        onDrop={(event) => { event.preventDefault(); const shape = event.dataTransfer.getData(shapeDragType); if (shapes.some((item) => item.id === shape)) { placeShape(shape as WhiteboardNodeShape, { x: event.clientX, y: event.clientY }); } }}>
+        {connector.chooser}{connector.navigation}
         {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={canvasNodes} edges={flowEdges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
           onInit={(instance) => { flowApi.current = instance; }}
           onNodeClick={(event, node) => {
+            if (connector.pick(node.id)) return;
             const source = snapshot.nodes.find((item) => item.id === node.id);
             if (!source) return;
             chooseNode(source);
@@ -766,16 +852,20 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             setSelectedId(source.id); setSelectedEdgeId(''); setDraft((current) => ({
               ...(current?.id === source.id ? current : nodeDraft(source)), x: node.position.x, y: node.position.y,
             })); }}
-          onEdgeClick={(_event, edge) => { if (!mayLeave()) return; const source = snapshot.edges.find((item) => item.id === edge.id); if (!source) return;
-            setSelectedEdgeId(edge.id); setSelectedId(''); setSelectedIds([]); setDraft(null); setNewShape(null); setToolPaletteOpen(false);
+          onEdgeClick={(_event, edge) => { if (edgeDraft || !mayLeave()) return; connector.stop(); const source = snapshot.edges.find((item) => item.id === edge.id); if (!source) return;
+            setSelectedEdgeId(edge.id); setEdgeBase(source); setSelectedId(''); setSelectedIds([]); setDraft(null); setNewShape(null); setToolPaletteOpen(false);
             setEdgeAppearance({ label: source.label, lineStyle: source.lineStyle, endMarker: source.endMarker }); }}
           onSelectionChange={({ nodes: chosen }) => { const ids = chosen.filter(node => node.type !== 'sharedSection' && node.type !== 'lineBounds').map((node) => node.id).sort();
-            if (unsaved && selectedIds.join('\0') !== ids.join('\0')) return;
+            if (connector.picking || (unsaved && selectedIds.join('\0') !== ids.join('\0'))) return;
             setSelectedIds((current) => current.join('\0') === ids.join('\0') ? current : ids); }}
-          onConnect={(connection: Connection) => { if (writable && mayLeave() && connection.source && connection.target && connection.source !== connection.target) {
-            setEdgeDraft({ sourceId: connection.source, targetId: connection.target }); setSelectedId(''); setSelectedEdgeId(''); setNewShape(null);
-          } }}
-          onPaneClick={() => { if (newShape && !newTitle.trim()) { setNewShape(null); setNewDescription(''); return; } if (!mayLeave()) return; setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setToolPaletteOpen(false); }} nodesDraggable={writable && !unsaved && !busy} nodesConnectable={writable && !unsaved && !busy}
+          {...connector.flowProps}
+          onPaneClick={() => {
+            if (connector.picking) { connector.stop(); return; }
+            if (edgeDraft && !busy && !pending && !edgeAppearance.label.trim() && edgeAppearance.lineStyle === 'solid' && edgeAppearance.endMarker === 'arrow') { cancelConnection(); return; }
+            if (newShape && !newTitle.trim() && !newDescription.trim() && !pending && !busy) { setNewShape(null); setNewDescription(''); return; }
+            if (!mayLeave()) return;
+            setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null); setToolPaletteOpen(false);
+          }} nodesDraggable={writable && !unsaved && !busy && !connector.picking} deleteKeyCode={null} zoomOnDoubleClick={false}
           selectionOnDrag selectionMode={SelectionMode.Partial} panOnDrag={[1, 2]}
           fitView fitViewOptions={openNodeId && selectedId === openNodeId
             ? { nodes: [{ id: openNodeId }], padding: 0.25, maxZoom: 1.15 } : { maxZoom: 1 }}
@@ -798,20 +888,38 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         </div>}
       </div>
       <aside className="team-wb-inspector" aria-label="Whiteboard-Details">
-        {newShape ? <form onSubmit={(event) => { event.preventDefault(); if (writable && newTitle.trim()) void submit({ kind: 'create-node', shape: newShape,
+        {edgeConflict ? <div role="alert">
+          <h4>Verbindung nicht mehr aktuell</h4>
+          <p>Die Verbindung oder deine Rechte haben sich geändert. Deine Beschriftung ist zum Kopieren verfügbar.</p>
+          <label>{wbLabels.label}<input readOnly value={edgeAppearance.label} /></label>
+          <EdgeAppearancePicker value={edgeAppearance} disabled onChange={() => {}} />
+          <button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button>
+        </div> : draft && dirtyDraft && (!selected || !selectedEditable) && !pending ? <div role="alert">
+          <h4>Diese Box lässt sich gerade nicht bearbeiten.</h4><p>Deine Änderungen sind hier noch zum Kopieren verfügbar.</p>
+          <label>Titel<input readOnly value={draft.title} /></label>
+          <label>Beschreibung<textarea readOnly value={draft.description} /></label>
+          <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen</button>
+        </div> : newShape ? <form onSubmit={(event) => { event.preventDefault(); if (writable && newTitle.trim()) void submit({ kind: 'create-node', shape: newShape,
           title: newTitle.trim(), description: newDescription.trim(), ...newPosition }, true); }}>
           <h4>Neue {shapes.find((item) => item.id === newShape)?.label}</h4>
           <p>Direkt auf der Fläche schreiben. Der Inhalt wird automatisch als Entwurf gespeichert.</p>
-          <label>Titel<input value={newTitle} maxLength={120} disabled={Boolean(pending)} onChange={(event) => setNewTitle(event.currentTarget.value)} /></label>
-          <label>Beschreibung<textarea value={newDescription} maxLength={2000} disabled={Boolean(pending)} onChange={(event) => setNewDescription(event.currentTarget.value)} /></label>
-          <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : newTitle.trim() ? 'Speichert automatisch…' : 'Noch leer · verschwindet beim Wegklicken'}</p>
-          <div className="team-wb-actions"><button type="button" onClick={discardAndReload}>Verwerfen</button></div>
-        </form> : edgeDraft ? <div><h4>Verbindung</h4><p>Wähle Quelle und Ziel. Die Linie wird erst nach Bestätigung gespeichert.</p>
-          <label>Von<select value={edgeDraft.sourceId} onChange={(event) => setEdgeDraft({ ...edgeDraft, sourceId: event.currentTarget.value })}><option value="">Box wählen</option>
-            {snapshot?.nodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}</select></label>
-          <label>Nach<select value={edgeDraft.targetId} onChange={(event) => setEdgeDraft({ ...edgeDraft, targetId: event.currentTarget.value })}><option value="">Box wählen</option>
-            {snapshot?.nodes.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}</select></label>
-          <div className="team-wb-actions"><button type="button" disabled={!writable || busy || !edgeDraft.sourceId || !edgeDraft.targetId || edgeDraft.sourceId === edgeDraft.targetId} onClick={() => void submit({ kind: 'create-edge', ...edgeDraft, endMarker: 'arrow' })}>Verbindung speichern</button><button type="button" onClick={() => setEdgeDraft(null)}>Abbrechen</button></div></div>
+          <label>Titel<input value={newTitle} maxLength={120} disabled={!writable || Boolean(pending)} onChange={(event) => setNewTitle(event.currentTarget.value)} /></label>
+          <label>Beschreibung<textarea value={newDescription} maxLength={2000} disabled={!writable || Boolean(pending)} onChange={(event) => setNewDescription(event.currentTarget.value)} /></label>
+          <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : pending ? 'Änderung nicht bestätigt' : newTitle.trim() ? 'Speichert automatisch…' : newDescription.trim() ? wbLabels.needTitle : 'Noch leer · verschwindet beim Wegklicken'}</p>
+          <div className="team-wb-actions"><button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>Verwerfen</button></div>
+        </form> : edgeDraft ? <div className="team-wb-connector"><h4>Verbindung · Entwurf</h4>
+          <p>{firstEndpoint?.title} → {lastEndpoint?.title}</p>
+          {!currentLink && <p role="alert">Eine Box oder Verbindung hat sich geändert. Prüfe den aktuellen Stand und wähle die Boxen erneut.</p>}
+          <label>{wbLabels.label}<input ref={connectionLabel} value={edgeAppearance.label} maxLength={120} disabled={busy || Boolean(pending)}
+            onChange={event => setEdgeAppearance({ ...edgeAppearance, label: event.currentTarget.value })} /></label>
+          <EdgeAppearancePicker value={edgeAppearance} disabled={busy || Boolean(pending)}
+            onChange={patch => setEdgeAppearance({ ...edgeAppearance, ...patch })} />
+          <p>Nur die Skizze wird gespeichert. Aufgaben und Agentenstarts bleiben unverändert.</p>
+          <div className="team-wb-actions"><button type="button" disabled={!writable || busy || Boolean(pending) || !currentLink}
+            onClick={() => void submit({ kind: 'create-edge', sourceId: edgeDraft.sourceId, targetId: edgeDraft.targetId, ...edgeAppearance })}>
+            Verbindung speichern</button>
+            <button type="button" disabled={busy || Boolean(pending)} onClick={cancelConnection}>{wbLabels.cancel}</button>
+          </div></div>
           : selectedIds.length === 2 && snapshot ? <TeamPlanBundleComposer key={`${workspaceId}:${projectId}:${selectedIds.join(':')}`}
             workspaceId={workspaceId} projectId={projectId} snapshot={snapshot} board={board} selectedIds={selectedIds}
             canPropose={canProposePlan} canAccept={canAcceptPlan} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
@@ -831,8 +939,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
               setDraft((current) => current?.id === draft.id ? { ...current, x } : current); }} /></label>
               <label>Y<input type="number" value={draft.y} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => { const y = Number(event.currentTarget.value);
                 setDraft((current) => current?.id === draft.id ? { ...current, y } : current); }} /></label></div>
-            {selectedEditable ? <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : dirtyDraft ? 'Speichert automatisch…' : 'Alle Änderungen gespeichert'}</p> : null}
+            {selectedEditable ? <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : pending ? 'Änderung nicht bestätigt' : !draft.title.trim() ? wbLabels.needTitle : dirtyDraft ? 'Speichert automatisch…' : 'Alle Änderungen gespeichert'}</p> : null}
             <div className="team-wb-actions">
+              {dirtyDraft && !pending && <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen</button>}
               {linkedCardId && onOpenCard ? <button type="button" onClick={() => onOpenCard(linkedCardId)}>Karte öffnen</button> : null}
               {selectedEditable && !selected.reference && !snapshot?.edges.some((edge) => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id)) ? <ConfirmRemoval key={selected.id + '/' + selected.revision} disabled={busy || unsaved}
                   label="Entwurf" onRemove={() => void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision })} /> : null}</div>
@@ -867,10 +976,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             </section> : null}
           </form> : selectedEdge ? <div><h4>Verbindung <small>{selectedEdge.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4><p>{snapshot?.nodes.find((node) => node.id === selectedEdge.sourceId)?.title} → {snapshot?.nodes.find((node) => node.id === selectedEdge.targetId)?.title}</p>
             {selectedEdge.cardId || selectedEdge.planState === 'accepted' ? <p>Diese freigegebene Verbindung ist hier schreibgeschützt.</p> : writable ? <>
-              <label>Beschriftung<input value={edgeAppearance.label} maxLength={120} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, label: event.currentTarget.value })} /></label>
-              <label>Linie<select value={edgeAppearance.lineStyle} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, lineStyle: event.currentTarget.value as 'solid' | 'dashed' })}><option value="solid">Durchgezogen</option><option value="dashed">Gestrichelt</option></select></label>
-              <label>Ende<select value={edgeAppearance.endMarker} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, endMarker: event.currentTarget.value as 'none' | 'arrow' })}><option value="arrow">Pfeil</option><option value="none">Linie</option></select></label>
-              <div className="team-wb-actions"><button type="button" disabled={busy || Boolean(pending)} onClick={() => void submit({ kind: 'update-edge', id: selectedEdge.id, expectedRevision: selectedEdge.revision, ...edgeAppearance })}>Verbindung speichern</button>
+              <label>Beschriftung<input disabled={busy || Boolean(pending)} value={edgeAppearance.label} maxLength={120} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, label: event.currentTarget.value })} /></label>
+              <EdgeAppearancePicker value={edgeAppearance} disabled={busy || Boolean(pending)}
+                onChange={patch => setEdgeAppearance({ ...edgeAppearance, ...patch })} />
+              <div className="team-wb-actions"><button type="button" disabled={busy || Boolean(pending) || !edgeAppearanceDirty || edgeConflict} onClick={() => void submit({ kind: 'update-edge', id: selectedEdge.id, expectedRevision: edgeBase!.revision, ...edgeAppearance })}>Verbindung speichern</button>
+                {edgeAppearanceDirty && <button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>Entwurf verwerfen</button>}
                 <ConfirmRemoval key={selectedEdge.id + '/' + selectedEdge.revision} disabled={busy || unsaved}
                   label="Verbindung" onRemove={() => void submit({ kind: 'delete-edge', id: selectedEdge.id, expectedRevision: selectedEdge.revision })} /></div>
             </> : null}</div>

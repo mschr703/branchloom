@@ -6,7 +6,15 @@ Der **Workflow-Standard** gilt auf diesem Gerät projektübergreifend, auch für
 
 ## Programm installieren oder vorhandenen Pfad auswählen
 
-Ein gespeichertes Profil sagt noch nichts über die Installation aus. **Vorhandenen Pfad wählen** öffnet die Dateiauswahl. Prüfe den Programmpfad vor dem Speichern. Änderungen an einem lokalen Profil gelten auch in anderen Projekten, die es verwenden.
+Ein neues Gerät hat bereits Profile für Codex, Claude Code, Gemini CLI und Antigravity CLI. Öffne eine Karte oder **Agenten**. Die App sucht die eingetragenen Programme auf diesem Gerät, ohne sie zu starten. **Programm gefunden** bestätigt nur den Pfad. **Pfad erneut prüfen** aktualisiert das Ergebnis sofort. Für die vier Standardbefehle kann die App den letzten Pfadbefund bis zu 15 Sekunden wiederverwenden.
+
+**Vorhandenen Pfad wählen** öffnet die Dateiauswahl. Prüfe den Programmpfad vor dem Speichern. Beim Wechsel des Anbieters aktualisiert die App den Standardbefehl. Eigene Angaben zu Pfad, Argumenten und Modell überprüfst du vor dem Wechsel. Änderungen an einem lokalen Profil gelten auch in anderen Projekten, die es verwenden.
+
+## Ein Profil für die Aufgabe wählen
+
+Für Karten sind alle vier Anbieter und eigene Programme möglich. Im lokalen Board gilt zunächst die gespeicherte Zuordnung der Spalte. Auf einer Teamkarte wählst du beim ersten Mal selbst ein Profil. Die App merkt sich die Entscheidung für dein Teamkonto und Projekt auf diesem Gerät. Fehlt das Programm später, bleibt die Auswahl erkennbar. Für Teamläufe und Workflow-Schritte benötigt ein eigenes Programm ein Argument mit `{prompt}`. Prüfe auch die Arbeitskopie und die Freigabe für den Agentenstart.
+
+Für die **Planung** von Workflows ist Codex erforderlich. Die einzelnen Schritte können andere Profile verwenden. Mit aktiviertem **Design-Skill** benötigt auch das Designgespräch eine lokal verfügbare Standardinstallation von Codex und ein für die isolierte Prüfung geeignetes Profil. Eigene Startoptionen können diese Auswahl verhindern. Wähle dann unter **Agenten** ein passendes Profil für Design, ohne den allgemeinen Workflow-Standard zu ändern.
 
 Unter Windows bietet **Installieren** für [Codex CLI](https://developers.openai.com/codex/cli/) und [Claude Code](https://code.claude.com/docs/en/overview) eine Installation über [Microsoft WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/install) an. Der Bestätigungsdialog zeigt Anbieter, Quelle und Befehl für dein Windows-Konto. Die Aktion verwendet die genaue Paketkennung `OpenAI.Codex` oder `Anthropic.ClaudeCode` aus der Quelle `winget`. Bestehende Installationen werden nicht aktualisiert. Branchloom akzeptiert keine Lizenzbedingungen für dich. Fehlt WinGet, erfordert ein Paket eine weitere Bestätigung oder scheitert die Installation, folge der verlinkten Anleitung.
 
@@ -22,7 +30,7 @@ Eine gemeldete Anmeldung belegt keinen Zugriff auf ein bestimmtes Modell. Die Pr
 
 ## Versionsprüfung
 
-Unter **Agenten** zeigt Branchloom für Codex, Claude Code, Gemini CLI und [Antigravity CLI](ANTIGRAVITY_CLI.md), ob das Programm lokal gefunden wird und `--version` erfolgreich antwortet. Das Zeitlimit beträgt acht Sekunden, bei Antigravity 20 Sekunden. Gespeicherte Agentenprofile werden ebenfalls geprüft. Bei einem eigenen CLI-Programm wird nur der Programmpfad aufgelöst; Studio startet dieses Programm für die Prüfung nicht. **Erkennung erneut starten** aktualisiert den Stand nach einer Installation oder einer Profiländerung.
+Mit **Agenten → Programme prüfen** fragst du die Versionen von Codex, Claude Code, Gemini CLI und [Antigravity CLI](ANTIGRAVITY_CLI.md) ab. Das Zeitlimit beträgt acht Sekunden, bei Antigravity 20 Sekunden. Pro Anbieter und identischem Befehl läuft `--version` einmal. Deaktivierte Profile werden übersprungen. Für eigene oder umbenannte Programme prüft die App nur den Pfad.
 
 **CLI geprüft** bedeutet, dass die Versionsprüfung gelang. **CLI gefunden** bedeutet, dass der Programmpfad vorhanden ist, ohne das Programm auszuführen. **CLI fehlt**, **Zeitlimit** und **Prüfung fehlgeschlagen** unterscheiden fehlende Dateien von einer hängenden oder gescheiterten Versionsprüfung.
 

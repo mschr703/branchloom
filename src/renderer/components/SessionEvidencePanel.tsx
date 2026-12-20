@@ -4,11 +4,15 @@ import type { CardQaReport, Session } from '../../shared/types';
 import type { RunSource, SessionRunEvidence } from '../../shared/session-evidence';
 import { cardMemoryLabels } from '../../shared/card-memory';
 import { includeTokens, tokenDetails } from '../token-usage';
+import { useUiLanguage } from '../ui-language';
+import { cardMemoryLanguage } from './card-memory-language';
 import './session-evidence.css';
 
-const sourceLabel: Record<RunSource, string> = {
+const sourceLabels = (t: ReturnType<typeof cardMemoryLanguage>): Record<RunSource, string> => ({
   'card-text': 'Kartentitel und Beschreibung',
   'saved-card-plan': 'Gespeicherte Kartenplanung',
+  'task-revision': t.label('revision'),
+  'linked-whiteboard': t.label('whiteboard'),
   'manual-prompt': 'Manuell eingegebener Auftrag',
   'approved-wireframe': 'Freigegebener Kartenentwurf',
   'approved-design': 'Freigegebene Designregeln',
@@ -18,10 +22,12 @@ const sourceLabel: Record<RunSource, string> = {
   'team-coordination': 'Team-Memory',
   'codex-resume-id': 'Gespeicherte Codex-Gesprächs-ID',
   'codex-resume-picker': 'Codex-Gesprächsauswahl im Terminal',
-};
+});
 const errorText = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { sessions: Session[]; archived: boolean; onOpenQa: (reportId: string) => void }) {
+  const t = cardMemoryLanguage(useUiLanguage());
+  const sourceLabel = sourceLabels(t);
   const [selectedSessionId, setSelectedSessionId] = useState(sessions[0]!.id);
   const session = sessions.find((item) => item.id === selectedSessionId) ?? sessions[0]!;
   const currentSessionId = useRef(session.id);
@@ -81,6 +87,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
           <dt>{launch.memory.length === 1 ? '1 Auszug' : `${launch.memory.length} Auszüge`} aus dem Projektwissen</dt>
           <dd>{launch.memory.map((item) => <div key={`${item.kind}:${item.id}`}>
             {cardMemoryLabels[item.kind]} <code title={item.id}>#{item.id.slice(0, 6)}</code> · {item.characters} Zeichen
+            {item.git && <> · Git <code title={item.git.commit}>{item.git.commit.slice(0, 10)}</code> · {t.state(item.git.state)}</>}
           </div>)}</dd>
         </div> : null}
         <div><dt>Git vor Start</dt><dd>{launch.git.head ? <><code title={launch.git.head}>{launch.git.head.slice(0, 12)}</code> · {launch.git.dirty === null ? 'Arbeitsbaumstatus unbekannt' : launch.git.dirty ? 'Änderungen vorhanden' : 'sauber'}</> : 'Kein verifizierter Git-HEAD'} · {launch.git.scope === 'card-worktree' ? 'Karten-Worktree' : 'Projektordner'}</dd></div>

@@ -1,4 +1,5 @@
 import { AgentIdentity } from './AgentIdentity';
+import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -35,8 +36,12 @@ import { CardBugReplayPanel } from './CardBugReplayPanel';
 import { PrDraftPanel } from './PrDraftPanel';
 import { OutputErrorPanel } from './OutputErrorPanel';
 import { ConflictRadarNotice } from './ConflictRadarNotice';
+import { WorktreeBasis } from './WorktreeBasis';
+import { BASIS_PICKER_UNAVAILABLE, BASIS_RESUME_STALE, BASIS_RESUME_UNCERTAIN } from '../../shared/worktree-basis';
+import { basisCopy } from '../worktree-basis-language';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
+import { AgentPreviewPanel, usePreviewChoice } from './AgentPreviewPanel';
 import { CardTeamDraftSection, type TeamReviewFocus } from './CardTeamDraftSection';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
 import { TeamCardTitleControl } from './TeamCardTitleControl';
@@ -66,7 +71,7 @@ interface Props {
   teamReviewFocus?: TeamReviewFocus | null;
   coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
   onTeamCardChanged?: () => Promise<void>;
-  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
+  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; focusWorktree?: { target: 'basis' | 'integration'; token: number }; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
 }
 
 /** Silence is a prompt to inspect a direct interactive run, never completion evidence. */
@@ -91,7 +96,7 @@ export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamCha
   </>;
 }
 
-export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
   const board = boardLabels(language);
@@ -169,6 +174,8 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   const streamRef = useRef<MediaStream | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const basisRef = useRef<HTMLDivElement | null>(null);
+  const integrationRef = useRef<HTMLDivElement | null>(null);
   const sessionHeadingRef = useRef<HTMLDivElement | null>(null);
   const bugReplayRef = useRef<HTMLElement | null>(null);
 
@@ -207,7 +214,11 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }, [checkFocus, card.id]);
   useEffect(() => { setSessionChoice(focusSessionId ?? null); }, [card.id, focusSessionId]);
   useEffect(() => {
-    if (focusQaSetup !== undefined) {
+    if (focusWorktree) {
+      const area = focusWorktree.target === 'basis' ? basisRef.current : integrationRef.current;
+      area?.focus({ preventScroll: true });
+      area?.scrollIntoView?.({ block: 'start' });
+    } else if (focusQaSetup !== undefined) {
       const field = drawerRef.current?.querySelector<HTMLInputElement>('.card-qa input[type="url"]');
       field?.focus({ preventScroll: true });
       field?.scrollIntoView?.({ block: 'center' });
@@ -215,7 +226,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       sessionHeadingRef.current.scrollIntoView({ block: 'start' });
       sessionHeadingRef.current.focus();
     } else closeButtonRef.current?.focus();
-  }, [card.id, focusSession, focusSessionId, focusQaSetup]);
+  }, [card.id, focusSession, focusSessionId, focusQaSetup, focusWorktree?.token, focusWorktree?.target]);
   useEffect(() => { if (focusReviewComment) setShowDiffReview(true); }, [card.id, focusReviewComment?.id, focusReviewComment?.token]);
   useEffect(() => { setCriterionReviewFocus(null); }, [focusReviewComment?.token]);
   useEffect(() => { setCriterionQaFocus(null); }, [focusQaReport?.token]);
@@ -224,6 +235,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
 
   const sessions = useMemo(() => snapshot.sessions.filter((item) => item.cardId === card.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt)), [snapshot.sessions, card.id]);
   const session = sessions.find((item) => item.id === sessionChoice) ?? sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
+  const basisRestriction = session && snapshot.basisRestrictions?.[session.id];
   const hasRunningSession = sessions.some((item) => item.state === 'running');
   const workflowHaltpoints = snapshot.workflows.filter((flow) => flow.cardIds.includes(card.id) && flow.haltpoint);
   useEffect(() => {
@@ -257,15 +269,19 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   const defaultAgentId = columnAgent?.id ?? '';
   const chosenAgentId = agentId || defaultAgentId;
   const chosenAgent = enabledAgents.find((item) => item.id === chosenAgentId);
+  const lookup = useAgentAvailability(!card.archivedAt && !hasRunningSession ? enabledAgents : [],
+    JSON.stringify(['local', card.projectId, card.id]));
   const unsavedCard = title.trim() !== card.title || description !== card.description || priority !== card.priority
     || Boolean(labelDraft.trim()) || labels.join('\n') !== card.labels.join('\n');
   const memoryAvailable = chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
   const request = useMemo(() => ({
-    projectId: card.projectId, cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined,
-  }), [card.projectId, card.id, chosenAgentId, prompt]);
+    projectId: card.projectId, cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined, useWorktree,
+  }), [card.projectId, card.id, chosenAgentId, prompt, useWorktree]);
   // Never reuse an earlier choice after a recipient, task, or launch setting changes.
   const memoryKey = JSON.stringify([request, card.updatedAt, unsavedCard, chosenAgent?.kind, chosenAgent?.model,
     codexStartMode, useWorktree, hasRunningSession, memoryRevision]);
+  const previewChoice = usePreviewChoice(card.id, chosenAgentId, JSON.stringify([memoryKey, chosenAgent]),
+    Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, starting);
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
   const chooseMemory = useCallback((selection: CardMemorySelection | null) => {
     setMemoryChoice(selection ? { key: memoryKey, selection } : null);
@@ -279,13 +295,14 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }, [memoryChoice, memory]);
   useEffect(() => { setMemoryNotice(''); }, [card.id]);
   async function startAgent() {
-    if (starting) return;
+    if (starting || previewChoice.blocked || lookup.blocked(chosenAgent)) return;
     setStarting(true);
     setMemoryNotice('');
     setMemoryChoice(null);
     try {
       const session = await mutate(() => window.studio.startSession({
         cardId: card.id, agentId: chosenAgentId, prompt: request.prompt, useWorktree,
+        ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
         ...(chosenAgent?.kind === 'codex' ? { mode: codexStartMode } : {}),
         ...(memory ? { memory } : {}),
       }).catch((error: unknown) => {
@@ -296,14 +313,17 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       if (lastCard.current.id !== card.id) return;
       if (session === 'stale') {
         setMemoryNotice('memoryStale');
+      } else if (session && previewChoice.approval) {
+        setSessionChoice(session.id);
+        previewChoice.setOpened(session.id);
       } else if (!session && memory) {
         setMemoryNotice('memoryUnknown');
       }
-    } finally { setMemoryRevision((n) => n + 1); setStarting(false); }
+    } finally { previewChoice.reset(); setMemoryRevision((n) => n + 1); setStarting(false); }
   }
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const parallelWarning = parallelStartWarning(runGate, useWorktree);
-  const startBlocked = !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning);
+  const startBlocked = !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning) || lookup.blocked(chosenAgent);
 
 
   async function saveCard(event: React.FormEvent<HTMLFormElement>) {
@@ -330,6 +350,15 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   function openAcceptanceEvidence(kind: CardCriterionEvidenceKind, sourceId: string) {
     if (kind === 'qa') setCriterionQaFocus((old) => ({ id: sourceId, token: (old?.token ?? 0) + 1 }));
     else { setShowDiffReview(true); setCriterionReviewFocus((old) => ({ id: sourceId, token: (old?.token ?? 0) + 1 })); }
+  }
+
+  function resumeSession(sessionId: string, picker = false) {
+    return mutate(() => window.studio.resumeCodexSession(picker ? { sessionId, picker } : { sessionId }).catch((error: unknown) => {
+      if (error instanceof Error && error.message.endsWith(BASIS_PICKER_UNAVAILABLE)) throw new Error(basisCopy[language].picker);
+      if (error instanceof Error && error.message.endsWith(BASIS_RESUME_STALE)) throw new Error(basisCopy[language].advanced);
+      if (error instanceof Error && error.message.endsWith(BASIS_RESUME_UNCERTAIN)) throw new Error(basisCopy[language].inspect);
+      throw error;
+    }));
   }
 
   async function reviewWorktree() {
@@ -549,17 +578,19 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         </div></details>
         <div className="section-heading"><Bot size={19} /><h3>{board('agent')}</h3></div>
         <p className="section-copy">{card.archivedAt ? t.archivedAgent : columnAgent ? <>{t.columnPrefix.replace('{column}', () => cardColumn?.name ?? '')}<AgentIdentity agent={columnAgent} />{t.columnSuffix}</> : cardColumn?.agentId ? t.columnUnavailable : t.noAgent}</p>
-        {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{cardAgentLabel(language, item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{cardAgentLabel(language, item)}{item.model ? ` · ${item.model}` : ''}</option>)}</select></label>}
+        {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label>}
         <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
         {chosenAgent?.kind === 'codex' ? <><label className="field-label">{t.codexMode}<select aria-label={t.codexMode} value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">{t.oneShot}</option><option value="interactive">{t.interactive}</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? t.oneShotHint : t.interactiveHint}</p></> : null}
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> {t.useWorktree}</span></label>
+        {!card.archivedAt && !hasRunningSession && <AgentAvailability key={chosenAgent?.id} agent={chosenAgent} lookup={lookup} disabled={starting} />}
+        {previewChoice.option}
         <ParallelRunPanel key={card.id} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}
         {memoryAvailable && !starting && (unsavedCard
           ? <p className="field-help">{t.saveForMemory}</p>
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
-        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || hasRunningSession || startBlocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? t.stopRecording : t.voice}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? t.transcribing : recording ? t.stopRecording : t.speak}</button></div>
+        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || hasRunningSession || startBlocked || previewChoice.blocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? t.stopRecording : t.voice}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? t.transcribing : recording ? t.stopRecording : t.speak}</button></div>
         <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />
         {voiceError ? <p className="inline-error" role="alert">{diagnostic(voiceError)}</p> : null}
         {enabledAgents.length === 0 ? <p className="inline-note">{t.noProfiles}</p> : null}
@@ -575,18 +606,20 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         {session ? <>
           <Suspense fallback={<div className="terminal-empty">{t.terminalLoading}</div>}><SessionTerminal key={session.id} session={session} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? t.terminalInteractive : t.terminalReadonly} /></Suspense>
           {inactiveMinutes !== null ? <div className="card-session-inactivity" role="status"><div><strong>{t.inactive.replace('{minutes}', String(inactiveMinutes))}</strong><p>{t.inactiveHint}</p></div><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button></div> : null}
-          <SessionRecoveryPanel key={`recovery-${session.id}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
+          <SessionRecoveryPanel key={`recovery-${session.id}-${basisRestriction ?? ''}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
           {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'
             ? <form onSubmit={(event) => void send(event)}><input aria-label={t.message} value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t.messageHint} /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label={t.send}><Send size={17} /></button></form>
             : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? t.readOnlyHint : t.modeUnknown}</p>}
             {inactiveMinutes === null ? <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button> : null}</div> : null}
           {sessionAgent?.kind === 'codex' && session.state !== 'running' && !hasRunningSession && !card.archivedAt ? <div className="resume-controls">
-            {session.codexEphemeral ? <p className="section-copy">{t.ephemeral}</p> : <>
+            {session.codexEphemeral ? <p className="section-copy">{t.ephemeral}</p>
+              : basisRestriction && basisRestriction !== 'picker' ? <p className="section-copy">{basisCopy[language][basisRestriction]}</p> : <>
               {session.codexThreadId ? <p className="section-copy">{t.threadPrefix}<code>{session.codexThreadId}</code>{t.threadSuffix}</p>
-                : <p className="section-copy">{t.threadUnknown}</p>}
+                : !basisRestriction && <p className="section-copy">{t.threadUnknown}</p>}
               <div className="agent-actions">
-                {session.codexThreadId ? <button className="primary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id }))}><RotateCcw size={15} /> {t.resume}</button> : null}
-                <button className="secondary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void mutate(() => window.studio.resumeCodexSession({ sessionId: session.id, picker: true }))}><RotateCcw size={15} /> {session.codexThreadId ? t.otherThread : t.chooseThread}</button>
+                {session.codexThreadId ? <button className="primary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void resumeSession(session.id)}><RotateCcw size={15} /> {t.resume}</button> : null}
+                {basisRestriction ? <p className="section-copy">{basisCopy[language].picker}</p> :
+                  <button className="secondary-button" type="button" disabled={snapshot.queue.state === 'running'} onClick={() => void resumeSession(session.id, true)}><RotateCcw size={15} /> {session.codexThreadId ? t.otherThread : t.chooseThread}</button>}
               </div>
               {snapshot.queue.state === 'running' ? <p className="inline-note">{t.pauseQueue}</p> : null}
             </>}
@@ -597,19 +630,32 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
         </> : <div className="terminal-empty">{t.noRuns}</div>}
         <div className="drawer-divider" />
         <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onOpenBrowser={() => { if (closePanel()) onOpenBrowser?.(); }} />
+        {session && workspaceId === null && !card.archivedAt && session.worktreePath &&
+          <AgentPreviewPanel key={session.id} cardId={card.id} cardTitle={card.title} sessionId={session.id}
+            language={language} initiallyOpen={previewChoice.opened === session.id} />}
         <DevAccountPanel key={`dev-account-${card.id}`} cardId={card.id} projectId={card.projectId} />
         <div className="drawer-divider" />
         <CardQaPanel key={`qa-${card.id}`} card={card} onOpenDesignOverview={onOpenDesignOverview}
           onCheckDesign={id => setDirectDesign({ id, cardId: card.id, token: Date.now() })} focusReport={criterionQaFocus ?? focusQaReport} />
         <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef} />
         <div className="drawer-divider" />
-        <div className="section-heading"><h3>{t.review}</h3></div>
+        <div className="section-heading" tabIndex={-1} ref={basisRef}><h3>{t.review}</h3></div>
         <p className="section-copy">{t.reviewHint}</p>
         <div className="agent-actions"><button className="secondary-button" type="button" disabled={worktreeBusy} onClick={() => void reviewWorktree()}>{worktreeBusy ? t.checking : t.checkGit}</button><button className="secondary-button" type="button" aria-expanded={showDiffReview} onClick={() => setShowDiffReview((open) => !open)}>{showDiffReview ? t.closeDiff : t.diff}</button><button className="secondary-button" type="button" disabled={conflictBusy || worktreeBusy} onClick={() => void reviewConflicts()}>{conflictBusy ? t.checking : t.compare}</button></div>
         {session?.state === 'running' ? <p className="run-meta">{t.refreshHint}</p> : null}
         {worktreeError ? <p className="inline-error" role="alert">{worktreeError}</p> : null}
         {conflictError ? <p className="inline-error" role="alert">{t.conflict}: {conflictError}</p> : null}
         {conflictRadar ? <ConflictRadarNotice result={conflictRadar} /> : null}
+        {workspaceId === null && !card.archivedAt && <WorktreeBasis key={`${card.id}:${sessions[0]?.id}:${sessions[0]?.state}`} projectId={card.projectId} cardId={card.id}
+          onAdvanced={() => {
+            void mutate(async () => true);
+            cleanupRequest.current += 1;
+            conflictRequest.current += 1;
+            conflictInFlight.current = false;
+            setConflictBusy(false); setConflictError('');
+            setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false);
+            setWorktreeError(''); setConflictRadar(null); setShowDiffReview(false);
+          }} />}
         {worktreeReview === null ? <p className="inline-note">{t.noWorktree}</p> : null}
         {worktreeReview ? <div className="stacked-form"><p className="section-copy"><strong>{worktreeReview.branch}</strong><br />{t.worktree}: <code>{worktreeReview.path}</code><br />{t.target}: <code>{worktreeReview.targetPath}</code> ({worktreeReview.targetBranch ?? t.detached})<br />{t.commits.replace('{ahead}', String(worktreeReview.ahead)).replace('{behind}', String(worktreeReview.behind))}</p>
           {worktreeReview.sourceStatus.length ? <><strong>{t.sourceChanges}</strong><pre className="terminal-output">{worktreeReview.sourceStatus.join('\n')}</pre></> : <p className="section-copy">{t.sourceClean}</p>}
@@ -620,6 +666,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
           <button className="text-button" type="button" disabled={worktreeBusy} onClick={() => void checkCleanup()}>{t.checkCleanup}</button>
         </div> : null}
         <ManualRevisionPanel key={`manual-${card.id}`} cardId={card.id} />
+        <div tabIndex={-1} ref={integrationRef}>
         <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} onIntegrated={() => void reviewWorktree()} onOpenDiff={() => {
           setShowDiffReview(true);
           let attempts = 0;
@@ -630,6 +677,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
           };
           window.setTimeout(scrollToDiff, 0);
         }} />
+        </div>
         {cleanupPreview === null ? <p className="inline-note">{t.noSavedWorktree}</p> : null}
         {cleanupPreview ? <section className="stacked-form" aria-label={t.readOnlyCleanup}>
           <h4>{t.cleanup}</h4>
