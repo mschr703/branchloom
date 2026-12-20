@@ -6,15 +6,21 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
   TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { StudioStore } from './store';
 import { teamBoardSnapshot } from './team-board';
+import { MAX_TEAM_BOARD_CARDS, teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
+import { placeWhiteboardCards } from './whiteboard-board-map';
 import { MAX_WHITEBOARD_FREE_LINES, whiteboardFreeLines } from './whiteboard-lines';
 import { checkedTeamWhiteboardProjection, localWhiteboardAttachment, projectTeamNode } from './team-whiteboard-projection';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
-import { createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode,
-  insertWhiteboardEdgeDependency, previewWhiteboardEdgeDependency, updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from './whiteboard';
+import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge,
+  deleteWhiteboardNode, deleteWhiteboardSection, insertWhiteboardEdgeDependency, previewWhiteboardEdgeDependency,
+  updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardSnapshot } from './whiteboard';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 const CHANGED = 'Whiteboard object changed. Reload before retrying.';
+const ACCEPTED = 'Accepted Whiteboard objects cannot be changed through a draft edit.';
+const LOCAL_ATTACHMENT = "reference_kind IN ('file','folder') OR content_kind = 'image' OR material_url IS NOT NULL";
+const LOCAL = 'Local attachment placeholders cannot be edited on the team Whiteboard.';
 
 type CommandRow = { actor_id: string; project_id: string; operation_hash: string; result_json: string };
 
@@ -93,6 +99,17 @@ export function installTeamWhiteboard(db: Database.Database): void {
       UNIQUE (workspace_id, decision_mutation_id));
     CREATE INDEX IF NOT EXISTS team_plan_bundles_project
       ON team_plan_bundles(project_id, status, created_at DESC);
+    CREATE TRIGGER IF NOT EXISTS team_whiteboard_column_update AFTER UPDATE ON whiteboard_sections
+    WHEN NEW.team_column = 1 BEGIN
+      INSERT INTO team_whiteboard_state (project_id, revision) VALUES (NEW.project_id, 1)
+      ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
+    END;
+    CREATE TRIGGER IF NOT EXISTS team_whiteboard_column_delete AFTER DELETE ON whiteboard_sections
+    WHEN OLD.team_column = 1 BEGIN
+      INSERT INTO team_whiteboard_state (project_id, revision)
+      SELECT OLD.project_id, 1 WHERE EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id)
+      ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
+    END;
     CREATE TRIGGER IF NOT EXISTS team_whiteboard_node_insert AFTER INSERT ON whiteboard_nodes BEGIN
       INSERT INTO team_whiteboard_state (project_id, revision) VALUES (NEW.project_id, 1)
       ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
@@ -147,14 +164,39 @@ function revision(store: StudioStore, projectId: string): number {
 
 function objectRevision(store: StudioStore, table: 'whiteboard_nodes' | 'whiteboard_edges',
   projectId: string, id: string, expected: number, allowLater = false): void {
-  if (!UUID.test(id) || !Number.isSafeInteger(expected) || expected < 0) throw new Error('Invalid team Whiteboard operation.');
+  if (typeof id !== 'string' || !UUID.test(id) || !Number.isSafeInteger(expected) || expected < 0)
+    throw new Error('Invalid team Whiteboard operation.');
   const row = store.db.prepare(`SELECT content_revision, plan_state FROM ${table} WHERE id = ? AND project_id = ?`)
     .get(id, projectId) as { content_revision: number; plan_state: string } | undefined;
   if (!row || row.content_revision < expected || (!allowLater && row.content_revision !== expected)) throw new Error(CHANGED);
-  if (row.plan_state !== 'draft') throw new Error('Accepted Whiteboard objects cannot be changed through a draft edit.');
+  if (row.plan_state !== 'draft') throw new Error(ACCEPTED);
   if (table === 'whiteboard_nodes' && store.db.prepare(`SELECT 1 FROM whiteboard_nodes WHERE id = ? AND project_id = ?
-      AND (reference_kind IN ('file','folder') OR content_kind = 'image' OR material_url IS NOT NULL)`).get(id, projectId))
-    throw new Error('Local attachment placeholders cannot be edited on the team Whiteboard.');
+      AND (${LOCAL_ATTACHMENT})`).get(id, projectId)) throw new Error(LOCAL);
+}
+
+function requireColumn(store: StudioStore, projectId: string, id: string, expectedUpdatedAt?: string): void {
+  if (typeof id !== 'string' || !UUID.test(id)) throw new Error('Invalid team Whiteboard operation.');
+  const column = store.db.prepare(`SELECT updated_at FROM whiteboard_sections
+    WHERE project_id = ? AND id = ? AND layout = 'column' AND team_column = 1`)
+    .get(projectId, id) as { updated_at: string } | undefined;
+  if (!column || (expectedUpdatedAt !== undefined && column.updated_at !== expectedUpdatedAt)) throw new Error(CHANGED);
+}
+
+// Reflow can move siblings that were not named by the command. Check each affected member
+// inside the transaction, before touching its geometry. Only plan reviewers may shift accepted work.
+function columnWrite(store: StudioStore, projectId: string, actor: { id: string; role: string }) {
+  const member = store.db.prepare(`SELECT plan_state, (${LOCAL_ATTACHMENT}) AS attachment
+    FROM whiteboard_nodes WHERE project_id = ? AND id = ?`);
+  let reviewer: boolean | undefined;
+  return { beforeMove(id: string) {
+    const row = member.get(projectId, id) as { plan_state: string; attachment: number } | undefined;
+    if (!row) throw new Error(CHANGED);
+    if (row.attachment) throw new Error(LOCAL);
+    if (row.plan_state === 'draft') return;
+    reviewer ??= (actor.role === 'owner' || actor.role === 'admin')
+      && teamMemberHasProjectCapability(store.db, actor.id, projectId, 'accept_plan');
+    if (!reviewer) throw new Error(ACCEPTED);
+  } };
 }
 
 function checkedKeys(value: Record<string, unknown>, allowed: readonly string[], required: readonly string[]): void {
@@ -165,8 +207,26 @@ function checkedKeys(value: Record<string, unknown>, allowed: readonly string[],
 function checkedOperation(value: unknown): TeamWhiteboardOperation {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid team Whiteboard operation.');
   const item = value as Record<string, unknown>;
-  if (item.kind === 'create-node') checkedKeys(item,
-    ['kind', 'title', 'description', 'x', 'y', 'width', 'height', 'shape'], ['kind', 'title', 'x', 'y']);
+  if (item.kind === 'sync-board-cards') {
+    checkedKeys(item, ['kind', 'cardIds'], ['kind', 'cardIds']);
+    if (!Array.isArray(item.cardIds) || !item.cardIds.length || item.cardIds.length > MAX_TEAM_BOARD_CARDS ||
+      !item.cardIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(item.cardIds).size !== item.cardIds.length)
+      throw new Error('Invalid team Whiteboard operation.');
+  } else if (item.kind === 'create-column') checkedKeys(item, ['kind', 'title', 'x', 'y'], ['kind', 'title', 'x', 'y']);
+  else if (item.kind === 'update-column' || item.kind === 'delete-column') {
+    const required = ['kind', 'id', 'expectedUpdatedAt'];
+    const fields = ['title', 'x', 'y'];
+    checkedKeys(item, item.kind === 'update-column' ? [...required, ...fields] : required, required);
+    if (typeof item.expectedUpdatedAt !== 'string' || !item.expectedUpdatedAt ||
+      (item.kind === 'update-column' && !fields.some(field => item[field] !== undefined)))
+      throw new Error('Invalid team Whiteboard operation.');
+  } else if (item.kind === 'place-node') {
+    const required = ['kind', 'id', 'expectedRevision', 'expectedBoardRevision', 'sectionId', 'x', 'y'];
+    checkedKeys(item, required, required);
+    if (!Number.isSafeInteger(item.expectedBoardRevision) || (item.expectedBoardRevision as number) < 0 ||
+      !Number.isFinite(item.x) || !Number.isFinite(item.y)) throw new Error('Invalid team Whiteboard operation.');
+  } else if (item.kind === 'create-node') checkedKeys(item,
+    ['kind', 'title', 'description', 'x', 'y', 'width', 'height', 'shape', 'sectionId'], ['kind', 'title', 'x', 'y']);
   else if (item.kind === 'update-node') {
     const fields = ['title', 'description', 'x', 'y', 'width', 'height', 'shape'];
     checkedKeys(item, ['kind', 'id', 'expectedRevision', ...fields, 'base'], ['kind', 'id', 'expectedRevision']);
@@ -230,7 +290,7 @@ export function readTeamWhiteboard(store: StudioStore, input: { credential: stri
     if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
       .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
     const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
-      sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
+      columnsEnabled: true, boardMapEnabled: true, sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
       nodes: board.nodes.map((node) => {
         const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;
         return { ...node,
@@ -250,7 +310,7 @@ export function readTeamWhiteboard(store: StudioStore, input: { credential: stri
   })();
 }
 
-/** Object commands commute across IDs; business state and card creation are never edited here. */
+/** Placement depends on the entire stack. Independent text edits still commute across IDs. */
 export function applyTeamWhiteboardMutation(store: StudioStore, input: { credential: string;
   projectId: string; mutationId: string; operation: unknown }): TeamWhiteboardMutationResult {
   if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard operation.');
@@ -267,9 +327,45 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       const saved = JSON.parse(old.result_json) as TeamWhiteboardMutationResult;
       return { ...saved, ...(saved.node && { node: projectTeamNode(saved.node) }), repeated: true };
     }
+    const { projectId } = input;
+    const before = revision(store, projectId);
+    const write = columnWrite(store, projectId, actor);
     let result: Omit<TeamWhiteboardMutationResult, 'projectId' | 'revision' | 'repeated'> = {};
-    if (operation.kind === 'create-node') {
-      const created = createWhiteboardNode(store, { projectId: input.projectId, ...operation, reference: null, planState: 'draft' });
+    if (operation.kind === 'sync-board-cards') {
+      // Only accept IDs from the current shared projection. Never fall back to
+      // local cards, client titles or a focused card outside the visible slice.
+      const visible = teamBoardSnapshot(store, projectId);
+      const requested = new Set(operation.cardIds);
+      const cards = visible.cards.filter(card => requested.has(card.id));
+      if (cards.length !== requested.size) throw new Error(CHANGED);
+      const board = whiteboardSnapshot(store, projectId);
+      const preview = teamWhiteboardCardPreview(projectId, { columns: visible.columns, cards }, board.nodes);
+      result = placeWhiteboardCards(store, projectId, board, preview);
+      // Roll the entire batch back if the new projection exceeds the wire limit.
+      if (result.added) readTeamWhiteboard(store, { credential: input.credential, projectId });
+    } else if (operation.kind === 'create-column') {
+      result = { section: createWhiteboardSection(store, { projectId, ...operation, layout: 'column' }, 'team') };
+    } else if (operation.kind === 'update-column' || operation.kind === 'delete-column') {
+      requireColumn(store, projectId, operation.id, operation.expectedUpdatedAt);
+      if (operation.kind === 'update-column') {
+        result = { section: updateWhiteboardSection(store, { projectId, ...operation }, write) };
+      } else {
+        deleteWhiteboardSection(store, { projectId, id: operation.id }, write);
+        result = { deletedId: operation.id };
+      }
+    } else if (operation.kind === 'place-node') {
+      if (operation.expectedBoardRevision !== before) throw new Error(CHANGED);
+      objectRevision(store, 'whiteboard_nodes', projectId, operation.id, operation.expectedRevision);
+      const source = store.db.prepare('SELECT section_id FROM whiteboard_nodes WHERE project_id = ? AND id = ?')
+        .get(projectId, operation.id) as { section_id: string | null };
+      if (source.section_id !== null) requireColumn(store, projectId, source.section_id);
+      if (operation.sectionId !== null) requireColumn(store, projectId, operation.sectionId);
+      updateWhiteboardNode(store, { projectId, ...operation }, write);
+      result = { node: nodeResult(store, projectId, operation.id) };
+    } else if (operation.kind === 'create-node') {
+      if (operation.sectionId !== undefined) requireColumn(store, projectId, operation.sectionId);
+      const created = createWhiteboardNode(store, { projectId, ...operation, reference: null, planState: 'draft' },
+        { ...write, append: true });
       result = { node: nodeResult(store, input.projectId, created.id) };
     } else if (operation.kind === 'update-node') {
       objectRevision(store, 'whiteboard_nodes', input.projectId, operation.id, operation.expectedRevision, Boolean(operation.base));
@@ -281,11 +377,14 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
           if (!Object.is(current[field], operation.base[field])) throw new Error(CHANGED);
         }
       }
-      const linked = store.db.prepare('SELECT card_id FROM whiteboard_nodes WHERE id = ? AND project_id = ?')
-        .get(operation.id, input.projectId) as { card_id: string | null };
+      const linked = store.db.prepare(`SELECT n.card_id, s.team_column FROM whiteboard_nodes n
+        LEFT JOIN whiteboard_sections s ON s.id = n.section_id AND s.project_id = n.project_id
+        WHERE n.id = ? AND n.project_id = ?`)
+        .get(operation.id, projectId) as { card_id: string | null; team_column: number | null };
+      if (linked.team_column && (operation.x !== undefined || operation.y !== undefined)) throw new Error(CHANGED);
       if (linked.card_id && ['title', 'description', 'shape'].some((key) => Object.hasOwn(operation, key)))
         throw new Error('Linked task content must be edited through the card.');
-      updateWhiteboardNode(store, { projectId: input.projectId, ...operation });
+      updateWhiteboardNode(store, { projectId, ...operation }, write);
       result = { node: nodeResult(store, input.projectId, operation.id) };
     } else if (operation.kind === 'delete-node') {
       objectRevision(store, 'whiteboard_nodes', input.projectId, operation.id, operation.expectedRevision);
@@ -298,7 +397,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
         .get(input.projectId, operation.id, operation.id);
       if (linked.card_id || linkedEdge)
         throw new Error('Linked task nodes cannot be deleted through a Whiteboard draft edit.');
-      deleteWhiteboardNode(store, { projectId: input.projectId, id: operation.id });
+      deleteWhiteboardNode(store, { projectId, id: operation.id }, write);
       result = { deletedId: operation.id };
     } else if (operation.kind === 'create-edge') {
       const created = createWhiteboardEdge(store, { projectId: input.projectId, ...operation, planState: 'draft' });
@@ -316,8 +415,11 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       deleteWhiteboardEdge(store, { projectId: input.projectId, id: operation.id });
       result = { deletedId: operation.id };
     }
-    const saved: TeamWhiteboardMutationResult = { projectId: input.projectId,
-      revision: revision(store, input.projectId), repeated: false, ...result };
+    // Triggers count each changed row for host-local writes. Inside this immediate transaction
+    // expose one revision per command, even for an empty column or a multi-node reflow.
+    const saved: TeamWhiteboardMutationResult = { projectId, revision: result.added === 0 ? before : before + 1, repeated: false, ...result };
+    store.db.prepare(`INSERT INTO team_whiteboard_state (project_id, revision) VALUES (?, ?)
+      ON CONFLICT(project_id) DO UPDATE SET revision = excluded.revision`).run(projectId, saved.revision);
     store.db.prepare(`INSERT INTO team_whiteboard_commands
       (workspace_id, mutation_id, actor_id, project_id, operation_hash, result_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id, input.projectId,

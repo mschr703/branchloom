@@ -11,7 +11,7 @@ type Common = {
   connectDisabled: boolean; onConnect: () => void; connecting: boolean;
 };
 type ToolProps = Common & ({
-  team: true;
+  team: true; onColumn?: () => void;
 } | {
   team?: false; drawing: boolean; lineDisabled: boolean; onLine: () => void; onChecklist: () => void; onImage: () => void; onColumn?: () => void;
 });
@@ -22,6 +22,7 @@ export function WhiteboardTools(props: ToolProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const palette = useRef<HTMLDivElement>(null);
   const prefix = team ? 'team-wb' : 'wb';
+  const keys: Partial<Record<Tool, string>> = { note: 'N', text: 'T', column: 'C', checklist: 'K', line: 'L' };
   const adding = !disabled && (team || !props.drawing);
   const paletteId = prefix + '-tool-palette';
 
@@ -40,7 +41,7 @@ export function WhiteboardTools(props: ToolProps) {
   }
   function tool(id: Tool, name: string, label: string, icon: ReactNode, onClick: () => void, enabled = adding) {
     return <button key={id} type="button" className={prefix + '-tool-shortcut'} data-tool={id} disabled={!enabled}
-      title={name + tx(' · klicken oder ziehen')} aria-label={name} aria-pressed={id === 'line' && !team ? props.drawing : undefined}
+      title={name + (keys[id] ? ' (' + keys[id] + ')' : '') + tx(' · klicken oder ziehen')} aria-keyshortcuts={keys[id]} aria-label={name} aria-pressed={id === 'line' && !team ? props.drawing : undefined}
       draggable={enabled} onDragStart={(event) => { event.dataTransfer.setData(dragType, id); event.dataTransfer.effectAllowed = 'copy'; }}
       onClick={onClick}>{icon}<span>{label}</span></button>;
   }
@@ -59,7 +60,7 @@ export function WhiteboardTools(props: ToolProps) {
         : tool('checklist', tx('Aufgabenliste hinzufügen'), tx('Liste'), <CheckSquare2 />, props.onChecklist)}
       {team ? tool('step', tx('Schritt hinzufügen'), tx('Schritt'), <Workflow />, () => onShape('step'))
         : tool('image', tx('Bild hinzufügen'), tx('Bild'), <Image />, props.onImage)}
-      {!team && props.onColumn && tool('column', tx('Spalte hinzufügen'), tx('Spalte'), <Columns2 />, props.onColumn)}
+      {props.onColumn && tool('column', tx('Spalte hinzufügen'), tx('Spalte'), <Columns2 />, props.onColumn)}
       <hr />
       {tool('decision', tx('Entscheidung hinzufügen'), tx('Raute'), <Diamond />, () => onShape('decision'))}
       {!team && tool('line', tx('Linie zeichnen'), tx('Linie'), <Minus />, props.onLine, !props.lineDisabled)}

@@ -35,6 +35,87 @@ function mount(api: Record<string, unknown>) {
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+function codexControls(host: HTMLElement) {
+  const provider = () => host.querySelector<HTMLSelectElement>('[data-team-wb-ai="provider"]')!;
+  const button = (action: string) => host.querySelector<HTMLButtonElement>(`[data-team-wb-ai="${action}"]`);
+  const choose = async (value: string) => {
+    await act(async () => { provider().value = value; provider().dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+  const click = async (action: string) => act(async () => button(action)!.click());
+  return { provider, button, choose, click };
+}
+
+it('requires a separate Codex confirmation for every question and never transfers answers between providers', async () => {
+  const codexReply = { ...reply, provider: 'codex', model: 'Codex · Standard' };
+  const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(codexReply);
+  const shareTeamWhiteboardAiDraft = vi.fn();
+  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
+  const { provider, button, choose, click } = codexControls(mounted.host);
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    expect(provider().value).toBe('ollama');
+    await choose('codex');
+    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    expect(button('confirm')).toBeNull();
+    await click('review');
+    expect(mounted.host.textContent).toContain('an OpenAI');
+    expect(discussTeamWhiteboardSelection).not.toHaveBeenCalled();
+    await typeInto(mounted.host.querySelector('textarea')!, 'Review this?');
+    expect(button('confirm')).toBeNull();
+    await click('review');
+    await click('confirm');
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledExactlyOnceWith({
+      workspaceId, projectId, provider: 'codex', question: 'Review this?', nodeIds: [nodeId],
+      consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: 1 },
+    });
+    expect(mounted.host.textContent).toContain(reply.answer);
+    expect(button('confirm')).toBeNull();
+    await typeInto(mounted.host.querySelector('textarea')!, 'And now?');
+    await click('review');
+    expect(mounted.host.textContent).toContain('Fragen und Antworten');
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledOnce();
+    await click('confirm');
+    expect(discussTeamWhiteboardSelection.mock.calls[1]![0]).toMatchObject({
+      provider: 'codex', question: 'And now?', history: [{ question: 'Review this?', reply: codexReply }],
+      consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: 1 },
+    });
+    await choose('ollama');
+    expect(mounted.host.textContent).not.toContain(reply.answer);
+    expect(mounted.host.querySelector('.team-wb-ai-history')).toBeNull();
+    expect(shareTeamWhiteboardAiDraft).not.toHaveBeenCalled();
+  } finally { await mounted.unmount(); }
+});
+
+it('invalidates Codex confirmation when a snapshot changes, protects local attachments and never falls back', async () => {
+  const discussTeamWhiteboardSelection = vi.fn().mockRejectedValue(new Error('Codex offline'));
+  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft: vi.fn() });
+  const { provider, button, choose, click } = codexControls(mounted.host);
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await choose('codex');
+    await typeInto(mounted.host.querySelector('textarea')!, 'Question');
+    await click('review');
+    const changed = { ...snapshot, revision: 2 };
+    await act(async () => { mounted.root.render(mounted.view(changed)); });
+    expect(button('confirm')).toBeNull();
+    await click('review');
+    await act(async () => { [...mounted.host.querySelectorAll('button')].find(item => item.textContent === 'Abbrechen')!.click(); });
+    expect(button('confirm')).toBeNull();
+    expect(discussTeamWhiteboardSelection).not.toHaveBeenCalled();
+    await click('review');
+    await click('confirm');
+    expect(provider().value).toBe('codex');
+    expect(mounted.host.textContent).toContain('Codex offline');
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledOnce();
+    expect(button('confirm')).toBeNull();
+    expect(mounted.host.querySelector('textarea')!.value).toBe('Question');
+    await act(async () => { mounted.root.render(mounted.view({ ...changed,
+      nodes: [{ ...snapshot.nodes[0]!, localAttachment: true }] })); });
+    expect(button('review')!.disabled).toBe(true);
+    expect(mounted.host.textContent).toContain('lokale Anhänge');
+  } finally { await mounted.unmount(); }
+});
+
 it('asks a local model without sending a team message until a separate click', async () => {
   const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(reply);
   const shareTeamWhiteboardAiDraft = vi.fn().mockResolvedValue({ message: { projectId, authorId: memberId,

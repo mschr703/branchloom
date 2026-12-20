@@ -2,11 +2,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
 import type { CreatedTeamBoardInvite, TeamBoardComment, TeamBoardInvite, TeamBoardSnapshot } from '../shared/team-board';
+import { MAX_TEAM_BOARD_CARDS as MAX_CARDS } from '../shared/whiteboard-board-map';
 import type { StudioStore } from './store';
 import { redactSensitiveText, sharedTeamTitle } from './sensitive-content';
 import { projectRunPause } from './project-pause';
 
-const MAX_CARDS = 200;
 const MAX_ACTIVE_INVITES = 10;
 const MAX_COMMENTS = 300;
 const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;

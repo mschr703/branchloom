@@ -2,6 +2,8 @@ import { useWorkspaceText, type WorkspacePhrase } from '../workspace-language';
 import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './SketchTextEditor';
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
 import { WhiteboardTools } from './WhiteboardTools';
+import { WhiteboardBoardMap } from './WhiteboardBoardMap';
+import { whiteboardKey, WhiteboardShortcuts } from './WhiteboardShortcuts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderTree, Image as ImageIcon, LayoutList, Link2, Minus, MousePointer2, Plus, Ruler, StickyNote, Trash2 } from 'lucide-react';
@@ -229,7 +231,6 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [connectTargetId, setConnectTargetId] = useState('');
   const [selectArea, setSelectArea] = useState(false);
   const [areaIds, setAreaIds] = useState<string[]>([]);
-  const [areaOmitted, setAreaOmitted] = useState(0);
   const [areaFilter, setAreaFilter] = useState('');
   const [nodeQuery, setNodeQuery] = useState('');
   const [nodeFocusId, setNodeFocusId] = useState<string | null>(null);
@@ -340,7 +341,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     setSelectedEdge(null);
     connectionIndexFocus.current = false;
     promotionRequest.current++; setCardDraft(null); setPromoteOpen(false); setPromoteColumnId(''); setPromotionPreview(null); setPromotionError(''); setPromotionBusy(false);
-    setNewNodeDraft(null); setNewEdgeDraft(null); setMoveDraft(null); setSelectArea(false); setAreaIds([]); setAreaOmitted(0); setAreaFilter(''); setAreaReply(null); setAreaFocusId(null); setAreaError(''); setAreaBusy(false); areaRequest.current++; activeAreaRequest.current = null; areaSelectionKey.current = '';
+    setNewNodeDraft(null); setNewEdgeDraft(null); setMoveDraft(null); setSelectArea(false); setAreaIds([]); setAreaFilter(''); setAreaReply(null); setAreaFocusId(null); setAreaError(''); setAreaBusy(false); areaRequest.current++; activeAreaRequest.current = null; areaSelectionKey.current = '';
     setBoard({ nodes: [], edges: [] });
     setImageUrls({}); setImageErrors({});
     setMapProposal(null); setMapError(''); setMapResult(null); setMapBusy(false);
@@ -462,12 +463,12 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         {item.contentKind === 'image' ? <div className="wb-image-preview">{imageUrls[imageKey(item)] ? <img src={imageUrls[imageKey(item)]} alt={item.title} draggable={false} /> : <span>{imageErrors[imageKey(item)] ? 'Bild nicht verfügbar' : 'Bild wird geladen…'}</span>}</div> : null}
         {item.contentKind === 'checklist' ? selected === item.id && !selectArea ? <div className="wb-checklist-inline nodrag nopan" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>{item.checklistError ? <p role="alert">Diese Liste ist beschädigt. Die gespeicherten Aufgaben bleiben unangetastet.</p> : <ChecklistEditor items={draft.checklistItems} onChange={(items) => setDraft((current) => ({ ...current, checklistItems: items }))} disabled={busy} />}<span className="wb-checklist-unsaved" role="status">{autoSaving ? tx('Speichert…') : contentDirty ? 'Speichert automatisch…' : ''}</span></div>
           : <div className="wb-checklist-preview">{item.checklistError ? <span>Aufgaben nicht lesbar</span> : null}{!item.checklistError ? (item.checklistItems ?? []).slice(0, 5).map((task) => <span key={task.id} className={task.done ? 'is-done' : ''}><i aria-hidden="true">{task.done ? '✓' : ''}</i>{task.text}</span>) : null}{!item.checklistError && !(item.checklistItems ?? []).length ? <span>Aufgabe hinzufügen…</span> : null}{(item.checklistItems ?? []).length > 5 ? <small>+{(item.checklistItems ?? []).length - 5} weitere</small> : null}</div> : null}
-        {item.reference?.kind === 'card' ? <small>{item.linkedTask ? `Board · ${item.linkedTask.columnName}${item.linkedTask.archived ? ' · Archiviert' : ''}` : linkedCard ? `Board · ${linkedColumn?.name ?? 'Spalte unbekannt'}${linkedCard.archivedAt ? ' · Archiviert' : ''}` : 'Karte entfernt'}</small> : null}
+        {item.reference?.kind === 'card' ? <small>{linkedCard ? `Board · ${linkedColumn?.name ?? 'Spalte unbekannt'}${linkedCard.archivedAt ? ' · Archiviert' : ''}` : item.linkedTask ? `Board · ${item.linkedTask.columnName}${item.linkedTask.archived ? ' · Archiviert' : ''}` : 'Karte entfernt'}</small> : null}
         {item.materialUrl ? <small className="wb-node-material">{materialHost(item.materialUrl)} <ExternalLink size={12} aria-hidden="true" /></small> : null}
         {item.reference?.kind === 'folder' || item.reference?.kind === 'file' ? <small>{item.reference.path}</small> : null}</div></>,
     }, className: `wb-node${inColumn ? ' wb-column-member' : ''} wb-node-${item.materialUrl ? 'material' : item.reference?.kind ?? 'note'} wb-shape-${item.shape}${item.contentKind === 'checklist' ? ' wb-node-checklist' : item.contentKind === 'image' ? ' wb-node-image' : ''}${item.reference ? ' wb-node-linked' : ''}${item.planState === 'draft' ? ' wb-node-draft' : ''}${areaFocusId === item.id ? ' wb-node-discussion-focus' : ''}${nodeFocusId === item.id ? ' wb-node-search-focus' : ''}` };
     })]);
-  }, [tx, shapeOptions, board.nodes, board.edges, newEdgeDraft, lineMode, board.sections, overview, showRepository, snapshot.cards, selected, editing, focusEditor, selectedSectionId, busy, autoSaving, selectArea, hasNodeDraft, areaIds, areaFocusId, nodeFocusId, draft, moveDraft, sizeFields, imageUrls, imageErrors]);
+  }, [tx, shapeOptions, board.nodes, board.edges, newEdgeDraft, lineMode, board.sections, overview, showRepository, snapshot.cards, snapshot.columns, selected, editing, focusEditor, selectedSectionId, busy, autoSaving, selectArea, hasNodeDraft, areaIds, areaFocusId, nodeFocusId, draft, moveDraft, sizeFields, imageUrls, imageErrors]);
 
   useEffect(() => {
     if (!flowNodes.length) { fittedCanvas.current = null; return; }
@@ -1044,7 +1045,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   }
 
   function clearAreaSelection() {
-    setAreaIds([]); setAreaOmitted(0);
+    setAreaIds([]);
     setAreaFocusId(null);
     setFlowNodes((nodes) => nodes.map((node) => ({ ...node, selected: false })));
     areaSelectionKey.current = ''; areaRequest.current++;
@@ -1167,7 +1168,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   }
 
   async function explainArea(draft: WhiteboardDiscussionDraft | null = null) {
-    if (activeAreaRequest.current !== null || areaIds.length === 0 || areaOmitted > 0) return;
+    if (activeAreaRequest.current !== null || areaIds.length === 0) return;
     const ids = [...areaIds];
     const request = ++areaRequest.current;
     activeAreaRequest.current = request;
@@ -1216,9 +1217,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
 
   function toggleAreaNode(id: string, checked: boolean) {
     const next = checked ? [...areaIds, id] : areaIds.filter((item) => item !== id);
-    if (next.length > 12) return;
     areaSelectionKey.current = [...next].sort().join('|'); areaRequest.current++;
-    setAreaIds(next); setAreaOmitted(0); setAreaReply(null); setAreaHistory([]); setAreaFocusId(null); setAreaError('');
+    setAreaIds(next); setAreaReply(null); setAreaHistory([]); setAreaFocusId(null); setAreaError('');
     setFlowNodes((nodes) => nodes.map((node) => ({ ...node, selected: next.includes(node.id) })));
   }
 
@@ -1455,6 +1455,14 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     finally { if (latestProjectId.current === projectId) setMapBusy(false); }
   }
 
+  function reviewSelectedBox(id: string) {
+    if (busy || areaBusy || !selectArea || !board.nodes.some(item => item.id === id)) return;
+    clearAreaSelection();
+    setSelectArea(false);
+    setSelected(id); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null);
+    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.1 });
+  }
+
   function discussionPanel(pending: WhiteboardDiscussionDraft | null) {
     const selectedIds = new Set(areaIds);
     const selectedConnections = board.edges.filter((item) => selectedIds.has(item.sourceId) && selectedIds.has(item.targetId));
@@ -1464,18 +1472,28 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     const descriptionChanged = Boolean(revision && revisionSource && revision.description !== revisionSource.description);
     return <section className="wb-discussion" aria-label="Ausgewählten Bereich besprechen">
       <h4>Ausgewählte Quellen · {areaIds.length}</h4>
-      {areaIds.length ? <ol>{areaIds.map((id) => { const node = board.nodes.find((item) => item.id === id); return <li key={id}><strong>{node ? visibleNodeTitle(node, cardTitles) : 'Nicht mehr vorhanden'}</strong><small>{node?.planState === 'draft' ? 'Gespeicherter Entwurf · noch kein freigegebener Plankontext' : node?.reference ? referenceSummary(node, snapshot) : 'Gespeicherte Box'}</small></li>; })}</ol>
+      {areaIds.length ? <ol className="wb-selected-evidence">{areaIds.map(id => {
+        const node = board.nodes.find(item => item.id === id);
+        const title = node ? visibleNodeTitle(node, cardTitles) : 'Nicht mehr vorhanden';
+        const label = node?.reference?.kind === 'card' ? tx('Verknüpfte Aufgabe') : node?.planState === 'draft' ? tx('Entwurf') : tx('Plan');
+        return <li key={id}>{selectArea && !pending && node ?
+          <button type="button" disabled={areaBusy || busy} onClick={() => reviewSelectedBox(id)} title={tx('Box prüfen')}>
+            <strong>{title}</strong><small>{label}</small><ArrowRight size={14} />
+          </button> : <><strong>{title}</strong><small>{label}</small></>}</li>;
+      })}</ol>
         : <p>„Bereich wählen“ einschalten und auf der Arbeitsfläche ein Rechteck um gespeicherte Boxen ziehen.</p>}
       {selectedConnections.length ? <details className="wb-discussion-connections"><summary>Verbindungen im Bereich · {Math.min(selectedConnections.length, 24)}{selectedConnections.length > 24 ? ` von ${selectedConnections.length}` : ''}</summary>
         <ol>{selectedConnections.slice(0, 24).map((item) => <li key={item.id}><strong>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</strong><small>{item.label ? `${item.label} · ` : ''}{item.planState === 'draft' ? tx('Entwurf') : item.runDependency ? 'Plan · bestätigte Startbedingung' : 'Plan · nur erklärend'}</small></li>)}</ol>
         {selectedConnections.length > 24 ? <small>Nur die ersten 24 Verbindungen werden an den Agenten gegeben.</small> : null}</details> : null}
-      {areaOmitted > 0 ? <p className="wb-impact-error" role="alert">{areaOmitted} weitere Boxen im Rechteck. Bitte den Bereich auf höchstens 12 Boxen eingrenzen.</p> : null}
-      {selectArea && !pending ? <details className="wb-area-list"><summary>Boxen per Tastatur wählen</summary><label>Box suchen<input value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)} placeholder="Titel filtern" /></label><div role="group" aria-label="Gespeicherte Boxen">{board.nodes.filter((node) => visibleNodeTitle(node, cardTitles).toLocaleLowerCase().includes(areaFilter.trim().toLocaleLowerCase())).slice(0, 40).map((node) => <label key={node.id}><input type="checkbox" checked={areaIds.includes(node.id)} disabled={!areaIds.includes(node.id) && areaIds.length >= 12} onChange={(event) => toggleAreaNode(node.id, event.target.checked)} />{visibleNodeTitle(node, cardTitles)}</label>)}</div><small>Bis zu 40 Treffer sichtbar; die Suche filtert alle gespeicherten Boxen.</small></details> : null}
+      {areaIds.length > 12 ? <small>{tx('Große Auswahl. Der Agent erhält eine kompakte Übersicht aller ausgewählten Boxen.')}</small> : null}
+      {selectArea && !pending ? <details className="wb-area-list"><summary>Boxen per Tastatur wählen</summary><label>Box suchen<input value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)} placeholder="Titel filtern" /></label><div role="group" aria-label="Gespeicherte Boxen">{board.nodes.filter((node) => visibleNodeTitle(node, cardTitles).toLocaleLowerCase().includes(areaFilter.trim().toLocaleLowerCase())).slice(0, 40).map((node) => <label key={node.id}><input type="checkbox" checked={areaIds.includes(node.id)} onChange={(event) => toggleAreaNode(node.id, event.target.checked)} />{visibleNodeTitle(node, cardTitles)}</label>)}</div><small>Bis zu 40 Treffer sichtbar; die Suche filtert alle gespeicherten Boxen.</small></details> : null}
       {areaHistory.length ? <div className="wb-conversation" aria-label="Gesprächsverlauf">{areaHistory.slice(0, areaReply ? -2 : undefined).map((turn, index) => <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'is-user' : 'is-agent'}><span>{turn.role === 'user' ? 'Du' : 'Projektagent'}</span>{turn.text}</p>)}</div> : null}
       <label>{areaHistory.length ? 'Nachfrage an den Projektagenten' : 'Frage an den Projektagenten'}<textarea rows={3} maxLength={2000} value={areaQuestion} onChange={(event) => setAreaQuestion(event.target.value)} /></label>
-      <button className="secondary-button" type="button" disabled={areaBusy || !areaIds.length || !areaQuestion.trim() || areaOmitted > 0}
+      <button className="secondary-button" type="button" disabled={areaBusy || !areaIds.length || !areaQuestion.trim()}
         onClick={() => void explainArea(pending)}>{areaBusy ? 'Antwortet…' : areaHistory.length ? 'Nachfrage stellen' : pending ? 'Entwurf besprechen' : 'Diesen Bereich erklären'}</button>
-      <small>Der Agent erhält die ausgewählten gespeicherten Boxen und bis zu 24 Verbindungen mit ihrem Freigabestatus, bei verknüpften Ideen einen begrenzten aktuellen Quellausschnitt sowie bis zu vier Projektindex-Treffer. Erst dein Klick startet das Gespräch; keine Änderung wird automatisch übernommen.</small>
+      <details className="wb-source-scope"><summary>{tx('Was erhält der Agent?')}</summary>
+        <small>Ausgewählte Boxen, bis zu 24 Verbindungen und bis zu vier Treffer aus dem Projektindex. Bei höchstens zwölf Boxen zusätzlich kurze Auszüge aus verknüpften Ideen. Vorschläge bleiben Entwürfe.</small>
+      </details>
       {areaError ? <p className="wb-impact-error" role="alert">{areaError}</p> : null}
       {areaReply ? <div className="wb-discussion-answer" role="status"><p>{areaReply.answer}</p><div className="wb-cited-sources"><small>Whiteboard-Belege</small>{areaReply.citedNodeIds.length ? areaReply.citedNodeIds.map((id) => {
         const state = citedSourceState(id);
@@ -1496,10 +1514,43 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     </section>;
   }
 
-  return <div className="wb-view">
+  function selectAllBoxes() {
+    if (!board.nodes.length || areaBusy || (!selectArea && !readyForCanvasAction) || connector.picking) return;
+    if (!selectArea) {
+      if (!mayLeaveNode()) return;
+      discardMoveDraft();
+      setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null);
+      setSelectArea(true);
+    }
+    const ids = board.nodes.map(item => item.id);
+    const key = [...ids].sort().join('|');
+    if (selectArea && key === areaSelectionKey.current) return;
+    areaSelectionKey.current = key;
+    areaRequest.current++;
+    setAreaIds(ids); setAreaReply(null); setAreaHistory([]); setAreaError(''); setAreaFocusId(null);
+    setFlowNodes(nodes => nodes.map(node => ({ ...node, selected: ids.includes(node.id) })));
+    setToolPaletteOpen(false);
+  }
+  const shortcutsEnabled = readyForCanvasAction && !connector.picking && !toolPaletteOpen;
+  const shortcuts = {
+    selectAll: (shortcutsEnabled || selectArea) && board.nodes.length && !areaBusy ? selectAllBoxes : undefined,
+    fit: () => { void flowApi.current?.fitView({ padding: 0.18, maxZoom: 1 }); },
+    note: shortcutsEnabled ? () => addNode('note') : undefined,
+    text: shortcutsEnabled ? () => addNode('text') : undefined,
+    list: shortcutsEnabled ? () => addChecklistNode() : undefined,
+    column: shortcutsEnabled && !snapshot.team ? () => void addSection(undefined, true) : undefined,
+    line: shortcutsEnabled ? toggleLineMode : undefined,
+    escape: selectArea && !areaBusy ? toggleAreaMode : undefined,
+  };
+  return <div className="wb-view" onKeyDown={event => {
+    if (!showRepository && !loading) whiteboardKey(event, shortcuts);
+  }}>
     <div className="view-header wb-heading"><div><h2>Whiteboard</h2><p>Gedanken sammeln, im Raum ordnen und gemeinsam zu einem Plan formen.</p></div>
       <div className="wb-heading-actions">
-        {!loading && !showRepository && board.nodes.length > 0 ? <details ref={nodeIndexRef} className="wb-node-index" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector<HTMLElement>('summary')?.focus(); } }}>
+        {!showRepository && !snapshot.team && !selectArea ? <WhiteboardBoardMap key={projectId} snapshot={snapshot} board={board}
+          disabled={!readyForCanvasAction || unsavedWhiteboardWork || !!areaReply || connector.picking}
+          onBusyChange={setBusy} onReload={async (focus) => { if (focus) fittedCanvas.current = null; await reload(); }} /> : null}
+        {!loading && !showRepository && !selectArea && board.nodes.length > 0 ? <details ref={nodeIndexRef} className="wb-node-index" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector<HTMLElement>('summary')?.focus(); } }}>
           <summary>{tx('Box finden')}</summary>
           <div className="wb-node-index-panel">
             <label>Boxentitel<input type="search" value={nodeQuery} onChange={(event) => { setNodeQuery(event.target.value); setNodeFocusId(null); }} placeholder="Titel suchen" /></label>
@@ -1514,8 +1565,12 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           </div>
         </details> : null}
         {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>{tx('Verbindungen')} · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveNode()) return; connectionIndexFocus.current = true; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</span></button>)}</div></details> : null}
-        <button className="secondary-button" type="button" disabled={loading || Boolean(freeLineDraft) || lineMode} onClick={switchCanvasMode}><FolderTree size={16} /> {canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}</button>
+        {!selectArea ? <button className="secondary-button wb-view-toggle" type="button" disabled={loading || Boolean(freeLineDraft) || lineMode}
+          aria-label={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
+          title={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
+          onClick={switchCanvasMode}><FolderTree size={16} /><span>{canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}</span></button> : null}
         {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')}</button> : null}
+        {!showRepository ? <WhiteboardShortcuts actions={shortcuts} /> : null}
       </div></div>
     {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" aria-label={tx('Fehler schließen')} onClick={() => setError('')}>×</button></div> : null}
     {mapResult ? <p className="wb-import-result" role="status">Repo-Struktur übernommen: {mapResult.createdNodes} neue Boxen, {mapResult.reusedNodes} vorhandene Boxen, {mapResult.createdEdges} neue Verbindungen.</p> : null}
@@ -1564,7 +1619,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
             setSelected(node.id); setSelectedSectionId(null); setRevisionNotice(false); } setSelectedEdge(null); setSelectedFreeLineId(null); setCardDraft(null); }}
           onEdgeClick={(_event, clicked) => { if (overview || newEdgeDraft || !leaveNewDraft() || !mayLeaveNode()) return; connector.stop(); discardMoveDraft(); setSelectedEdge(clicked.id); setSelected(null); setSelectedSectionId(null); setSelectedFreeLineId(null); setCardDraft(null); }}
           onPaneClick={(event) => { setToolPaletteOpen(false); if (connector.picking) { connector.stop(); return; } if (!leaveNewDraft()) return; if (!selectArea && !mayLeaveNode()) return; if (event.detail === 2 && !busy && !showRepository && !selectArea && !freeLineDraft && !lineMode) { addNode('note', { x: event.clientX, y: event.clientY }); return; } if (!selectArea) { discardMoveDraft(); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedProposal(null); setCardDraft(null); } }}
-          onSelectionChange={({ nodes }) => { if (!selectArea || showRepository) return; const saved = nodes.map((node) => node.id).filter((id) => board.nodes.some((item) => item.id === id)); const ids = saved.slice(0, 12); const omitted = saved.length - ids.length; const key = `${[...ids].sort().join('|')}+${omitted}`; if (key === areaSelectionKey.current) return; areaSelectionKey.current = key; areaRequest.current++; setAreaIds(ids); setAreaOmitted(omitted); setAreaReply(null); setAreaHistory([]); setAreaError(''); }}
+          onSelectionChange={({ nodes }) => {
+            if (!selectArea || showRepository) return;
+            const selected = new Set(nodes.map(item => item.id));
+            const ids = board.nodes.filter(item => selected.has(item.id)).map(item => item.id);
+            const key = [...ids].sort().join('|');
+            if (key === areaSelectionKey.current) return;
+            areaSelectionKey.current = key; areaRequest.current++; setAreaIds(ids);
+            setAreaReply(null); setAreaHistory([]); setAreaError('');
+          }}
           nodesDraggable={!busy && !showRepository && !selectArea && !newEdgeDraft && !connector.picking} minZoom={0.1} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1 }} zoomOnDoubleClick={false}
           selectionOnDrag={selectArea} selectionMode={SelectionMode.Partial} panOnDrag={selectArea ? [1, 2] : true}
           deleteKeyCode={null} selectionKeyCode={selectArea ? null : 'Shift'} attributionPosition="bottom-left">
@@ -1659,14 +1722,18 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           <p className="wb-edge-style-note">Linienart und Pfeilrichtung beschreiben die Skizze. Sie legen keine Aufgabenabhängigkeit fest.</p>
           {discussionPanel({ kind: 'edge', sourceId: newEdgeDraft.sourceId, targetId: newEdgeDraft.targetId, label: newEdgeDraft.label })}
           <div className="wb-actions"><button className="primary-button" type="button" disabled={busy} onClick={() => void saveNewEdge()}>Verbindung übernehmen</button><button className="text-button" type="button" disabled={busy} onClick={cancelConnection}>{tx('Entwurf verwerfen')}</button></div></>
-        : selectArea ? <><h3>Bereich auswählen</h3><p>Ziehe auf der freien Fläche ein Rechteck um die Boxen. Die Auswahl ist noch keine Freigabe oder Änderung.</p>{discussionPanel(null)}</>
+        : selectArea ? <><h3>{tx('Mit Agent besprechen')}</h3>
+          <div className="wb-selection-actions">
+            <button type="button" className="secondary-button" disabled={!shortcuts.selectAll || areaIds.length === board.nodes.length} onClick={selectAllBoxes}>{tx('Alle auswählen')} <kbd>Ctrl A</kbd></button>
+            {areaIds.length ? <button type="button" className="text-button" disabled={areaBusy} onClick={clearAreaSelection}>{tx('Auswahl aufheben')}</button> : null}
+          </div>{discussionPanel(null)}</>
         : selectedSection ? <><h3>{tx('Bereich')}</h3><p>Gruppiert Elemente auf der Fläche. Verschieben bewegt zugeordnete Elemente mit; Größe und Name kannst du hier ändern.</p>
           <label>Name<input data-wb-field="title" maxLength={120} value={sectionFields.title} onChange={(event) => setSectionFields({ ...sectionFields, title: event.target.value })} /></label>
           <div className="wb-size-fields" role="group" aria-label="Bereichsgröße"><label>{tx('Breite')}<input data-wb-field="size" type="number" min={260} max={1400} step="1" value={sectionFields.width} onChange={(event) => setSectionFields({ ...sectionFields, width: event.target.value })} /></label><label>{tx('Höhe')}<input type="number" min={180} max={1800} step="1" value={sectionFields.height} onChange={(event) => setSectionFields({ ...sectionFields, height: event.target.value })} /></label></div>
           <small>{board.nodes.filter((item) => item.sectionId === selectedSection.id).length} zugeordnete Elemente</small>
           <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !sectionFields.title.trim() || Number(sectionFields.width) < 260 || Number(sectionFields.width) > 1400 || Number(sectionFields.height) < 180 || Number(sectionFields.height) > 1800} onClick={saveSection}>Bereich speichern</button><button className="secondary-button wb-danger" type="button" disabled={busy} onClick={deleteSection}><Trash2 size={14} /> Bereich entfernen</button></div></>
         : selectedNode ? <><h3>{selectedNode.contentKind === 'checklist' ? tx('Aufgabenliste') : selectedNode.contentKind === 'image' ? tx('Bild') : selectedNode.planState === 'draft' ? 'Entwurf bearbeiten' : 'Element bearbeiten'}</h3>{selectedNode.planState === 'draft' ? <p className="wb-draft-status">Dieser gespeicherte Entwurf ist noch kein freigegebener Plankontext für Kartenagenten.</p> : null}{selectedNode.checklistError ? <p className="wb-draft-status" role="alert">Die gespeicherten Aufgaben sind beschädigt. Branchloom zeigt sie nicht an und überschreibt sie nicht. Stelle die Daten aus einer Sicherung wieder her.</p> : null}{revisionNotice ? <p className="wb-draft-status" role="status">AI-Vorschlag als lokale Änderung vorbereitet. Prüfe den Text und speichere ihn erst dann.</p> : null}
-          {selectedCardId ? <div className="wb-linked-task"><strong>{selectedCard?.title ?? selectedNode.title}</strong><small>#{selectedCardId.slice(0, 8)} · {selectedNode.linkedTask?.columnName ?? (selectedCard ? snapshot.columns.find((column) => column.id === selectedCard.columnId)?.name ?? 'Spalte unbekannt' : 'Karte entfernt')}{selectedNode.linkedTask?.archived || selectedCard?.archivedAt ? ' · Archiviert' : ''} · Titel und Status stammen aus dem Board.</small><label>Planbeschreibung<textarea data-wb-field="plan-description" maxLength={2000} rows={4} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label></div>
+          {selectedCardId ? <div className="wb-linked-task"><strong>{selectedCard?.title ?? selectedNode.title}</strong><small>#{selectedCardId.slice(0, 8)} · {selectedCard ? snapshot.columns.find((column) => column.id === selectedCard.columnId)?.name ?? 'Spalte unbekannt' : selectedNode.linkedTask?.columnName ?? 'Karte entfernt'}{(selectedCard ? selectedCard.archivedAt : selectedNode.linkedTask?.archived) ? ' · Archiviert' : ''} · Titel und Status stammen aus dem Board.</small><label>Planbeschreibung<textarea data-wb-field="plan-description" maxLength={2000} rows={4} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label></div>
             : selectedNode.contentKind === 'checklist' ? null : selectedNode.contentKind === 'image' ? <><label>Bildtitel / Alternativtext<input data-wb-field="title" maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>Beschreibung, optional<textarea maxLength={2000} rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label></> : draft.shape === 'note' ? <label>{tx('Gedanke')}<textarea data-wb-field="title" rows={6} maxLength={2121} value={noteText(draft)} onChange={(event) => setDraft({ ...draft, ...noteFields(event.target.value) })} /></label> : <><label>{tx('Titel')}<input data-wb-field="title" maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label><label>{tx('Beschreibung')}<textarea maxLength={2000} rows={4} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label></>}
           {selectedNode.contentKind === 'checklist' ? <p className="wb-checklist-guidance">Titel und Aufgaben direkt auf der Arbeitsfläche bearbeiten.</p> : selectedNode.contentKind === 'image' ? <p className="wb-checklist-guidance">Das Bild liegt nur in diesem Projekt. Über „Ersetzen“ wählst du eine neue lokale PNG-Datei. Der Bildinhalt wird derzeit nicht an AI-Agenten übergeben.</p> : <ShapeSelect value={draft.shape} onChange={(shape) => setDraft({ ...draft, shape })} />}
           <div className="wb-size-fields" role="group" aria-label="Boxgröße"><label>{tx('Breite')}<input data-wb-field="size" type="number" min={WHITEBOARD_MIN_WIDTH} max={WHITEBOARD_MAX_WIDTH} step="1" value={sizeFields.width} placeholder="Automatisch" onChange={(event) => editSize('width', event.target.value)} /></label><label>{tx('Höhe')}<input type="number" min={WHITEBOARD_MIN_HEIGHT} max={WHITEBOARD_MAX_HEIGHT} step="1" value={sizeFields.height} placeholder="Automatisch" onChange={(event) => editSize('height', event.target.value)} /></label></div>

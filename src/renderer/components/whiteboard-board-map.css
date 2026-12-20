@@ -1,0 +1,44 @@
+.wb-board-map { position: relative; font-variant-numeric: tabular-nums; }
+.wb-board-map-panel {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  gap: 12px;
+  box-sizing: border-box;
+  width: min(344px, 100cqw);
+  max-height: min(540px, 70dvh);
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgb(20 20 22 / 12%);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.wb-board-map-panel > span { color: var(--muted); font-size: 13px; }
+.wb-board-map-panel > [role="alert"] { color: var(--danger); }
+.wb-board-map-list {
+  display: grid;
+  gap: 12px;
+  max-height: 28dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.wb-board-map-list strong { color: var(--muted); font-size: 13px; }
+.wb-board-map-list ul { display: grid; gap: 4px; padding: 0; margin: 4px 0 0; list-style: none; }
+.wb-board-map-panel label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.wb-board-map-panel input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.wb-board-map-panel .primary-button { justify-content: center; white-space: normal; }
+.wb-board-map :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wb-board-map button:active:not(:disabled) { transform: scale(.98); }
+@container whiteboard (max-width: 920px) {
+  .wb-board-map { position: static; }
+  .wb-board-map-panel { right: auto; left: 0; }
+  .wb-heading-actions .wb-board-map button, .wb-board-map-panel label { min-height: 44px; }
+}

@@ -577,6 +577,7 @@ export interface StudioAPI {
   createCardFromWhiteboardImpact(input: { projectId: string; nodeId: string; referencePath: string; site: WhiteboardDirectImporter; columnId: string; title: string; description: string }): Promise<Card>;
   previewRepoMap(projectId: string): Promise<import('./repo-map').RepoMapProposal>;
   acceptRepoMap(input: { projectId: string; fingerprint: string; nodeIds: string[] }): Promise<import('./repo-map').RepoMapImportResult>;
+  syncWhiteboardCards(input: { projectId: string; cardIds: string[] }): Promise<{ added: number }>;
   createWhiteboardNode(input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' }): Promise<WhiteboardNode>;
   chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null; transferredPng?: Uint8Array }): Promise<WhiteboardNode | null>;
   whiteboardImage(input: { projectId: string; nodeId: string }): Promise<string>;

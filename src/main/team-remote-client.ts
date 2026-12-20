@@ -69,7 +69,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
 import { TeamDraftOutboxStore, type OwnedTeamDraftUpdate, type PendingTeamDraftUpdate,
   type StagedTeamDraftUpdate, type TeamDraftScope, type TeamDraftTarget } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from './team-whiteboard-outbox';
-import { checkedTeamWhiteboardProjection, projectTeamNode } from './team-whiteboard-projection';
+import { checkedTeamWhiteboardProjection, checkedTeamWhiteboardReceipt } from './team-whiteboard-projection';
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-card-create-outbox';
 import { checkedTeamCardBefore, newPrerequisite, type TeamCardBefore } from '../shared/team-run-order';
@@ -1537,19 +1537,8 @@ export class TeamRemoteClient {
       const value = record(await this.authenticated(input.workspaceId,
         `/v1/projects/${input.projectId}/whiteboard/mutations`,
         { mutationId: input.mutationId, operation: input.operation }, MAX_RESPONSE, memberId, 15_000, expectedSession));
-      const referenceId = 'id' in input.operation ? input.operation.id : null;
-      const node = record(value?.node);
-      const edge = record(value?.edge);
-      const receiptMatches = input.operation.kind === 'create-node' ? Boolean(node && UUID.test(String(node.id))) :
-        input.operation.kind === 'update-node' ? node?.id === referenceId :
-        input.operation.kind === 'delete-node' ? value?.deletedId === referenceId :
-        input.operation.kind === 'create-edge' ? Boolean(edge && UUID.test(String(edge.id))) :
-        input.operation.kind === 'update-edge' ? edge?.id === referenceId : value?.deletedId === referenceId;
-      if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
-        typeof value.repeated !== 'boolean' || !receiptMatches)
-        throw new Error('Coordinator returned an invalid Whiteboard mutation result.');
-      const receipt = value as unknown as TeamWhiteboardMutationResult;
-      if (receipt.node) receipt.node = projectTeamNode(receipt.node);
+      const receipt = checkedTeamWhiteboardReceipt(value as unknown as TeamWhiteboardMutationResult,
+        input.projectId, input.operation);
       await this.whiteboardOutbox?.discard({ ...input, memberId });
       return receipt;
     } catch (error) {

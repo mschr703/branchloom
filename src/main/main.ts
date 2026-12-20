@@ -136,6 +136,7 @@ import { StudioStore } from './store';
 import { apiContractOverview, bindCardApiContract, checkApiContractResponse, previewApiContract, saveApiContract } from './api-contract';
 import { ApiContractHttp } from './api-contract-http';
 import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, requirementConflictBoard, resolveRequirementConflict } from './requirement-conflicts';
+import { syncWhiteboardCards } from './whiteboard-board-map';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
@@ -849,7 +850,7 @@ function installIpc(): void {
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
   bind('localOllamaModels', () => localOllamaModels());
   bind('discussTeamWhiteboardSelection', (input: Parameters<StudioAPI['discussTeamWhiteboardSelection']>[0]) =>
-    discussTeamWhiteboardSelection(teamRemoteClient, input));
+    discussTeamWhiteboardSelection(teamRemoteClient, input, { store: db }));
   bind('shareTeamWhiteboardAiDraft', (input: Parameters<StudioAPI['shareTeamWhiteboardAiDraft']>[0]) =>
     shareTeamWhiteboardAiDraft(teamRemoteClient, input));
   bind('listTeamPlanRequests', (input: Parameters<StudioAPI['listTeamPlanRequests']>[0]) => teamRemoteClient.listPlanRequests(input));
@@ -1150,6 +1151,7 @@ function installIpc(): void {
   bind('createCardFromWhiteboardImpact', (input: Parameters<StudioAPI['createCardFromWhiteboardImpact']>[0]) => createCardFromWhiteboardImpact(db, input));
   bind('previewRepoMap', (projectId: string) => previewRepoMap(db, projectId));
   bind('acceptRepoMap', (input: Parameters<StudioAPI['acceptRepoMap']>[0]) => acceptRepoMap(db, input));
+  bind('syncWhiteboardCards', (input: Parameters<StudioAPI['syncWhiteboardCards']>[0]) => syncWhiteboardCards(db, input));
   bind('createWhiteboardNode', (input: Parameters<StudioAPI['createWhiteboardNode']>[0]) => createWhiteboardNode(db, input));
   const chooseWhiteboardPng = async (): Promise<{ png: Buffer; title: string } | null> => {
     if (!window || window.isDestroyed()) throw new Error('The image picker is not available.');

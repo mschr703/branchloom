@@ -2,7 +2,8 @@ import type { Node, NodeProps } from '@xyflow/react';
 import type { TeamWhiteboardNode, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import type { WhiteboardChecklistItem } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
-import { WhiteboardSectionSurface } from './WhiteboardSectionLayer';
+import { whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
+import { WhiteboardSectionNode, WhiteboardSectionSurface, type WhiteboardSectionData } from './WhiteboardSectionLayer';
 
 const copy = {
   de: { list: 'Aufgabenliste', invalid: 'Liste nicht lesbar', empty: 'Leere Liste', local: 'Lokaler Anhang' },
@@ -34,18 +35,32 @@ function Section({ data }: NodeProps<Node<{ title: string; itemCount: number }>>
   return <WhiteboardSectionSurface title={data.title} itemCount={data.itemCount} />;
 }
 
-export const sharedGeometryTypes = { sharedSection: Section, lineBounds: () => null };
+export const sharedGeometryTypes = { sharedSection: Section, whiteboardSection: WhiteboardSectionNode, lineBounds: () => null };
 const passive = { draggable: false, connectable: false, selectable: false, focusable: false, deletable: false, zIndex: -1 };
 
-/** Coordinates on the host are absolute. A section never reparents or translates its boxes. */
-export function sharedGeometry(snapshot: TeamWhiteboardSnapshot): Node[] {
+type ColumnControls = Pick<WhiteboardSectionData, 'onRename' | 'onNote' | 'disabled'> & {
+  label: string; selectedId: string; locked: Set<string>;
+};
+
+/** Coordinates on the host are absolute. Columns have a separate selection so
+ * their synthetic React Flow IDs never become presence, plan or AI sources. */
+export function sharedGeometry(snapshot: TeamWhiteboardSnapshot, columns?: ColumnControls): Node[] {
   const counts = new Map<string, number>();
   for (const node of snapshot.nodes) if (node.sectionId) counts.set(node.sectionId, (counts.get(node.sectionId) ?? 0) + 1);
-  const geometry: Node[] = (snapshot.sections ?? []).map(section => ({
-    ...passive, id: 'section:' + section.id, type: 'sharedSection', className: 'team-wb-section',
-    width: section.width, height: section.height, position: { x: section.x, y: section.y },
-    data: { title: section.title, itemCount: counts.get(section.id) ?? 0 },
-  }));
+  const geometry: Node[] = (snapshot.sections ?? []).map(section => {
+    const itemCount = counts.get(section.id) ?? 0;
+    const base = { ...passive, width: section.width, height: section.height, position: { x: section.x, y: section.y } };
+    if (section.layout !== 'column') return { ...base, id: 'section:' + section.id, type: 'sharedSection',
+      className: 'team-wb-section', data: { title: section.title, itemCount } };
+    const disabled = !snapshot.columnsEnabled || !columns || !!columns.disabled;
+    return {
+      ...base, id: 'whiteboard-section:' + section.id, type: 'whiteboardSection',
+      className: 'team-wb-section team-wb-column' + (columns?.selectedId === section.id ? ' is-selected' : ''),
+      ariaLabel: `${columns?.label ?? 'Spalte'} ${section.title}, ${itemCount}`,
+      focusable: true, dragHandle: '.wb-column-heading', draggable: !disabled && !columns?.locked.has(section.id),
+      data: { section, itemCount, disabled, onNote: columns?.onNote, onRename: columns?.onRename, onResize: () => {} },
+    };
+  });
   // React Flow only considers nodes when fitting. Two inert points include free lines,
   // even when a board has no boxes. Neither point can enter the selection or outbox.
   if (snapshot.lines?.length) {
@@ -59,11 +74,12 @@ export function sharedGeometry(snapshot: TeamWhiteboardSnapshot): Node[] {
   return geometry;
 }
 
-export function sharedBoxGeometry(node: TeamWhiteboardNode) {
+export function sharedBoxGeometry(node: TeamWhiteboardNode, inColumn = false) {
+  const { width, height } = inColumn ? whiteboardColumnNodeSize(node) : node;
   return {
-    ...(node.width != null && { width: node.width }),
-    ...(node.height != null && { height: node.height }),
+    ...(width != null && { width }),
+    ...(height != null && { height }),
     className: ['team-wb-node', 'shape-' + node.shape, 'state-' + node.planState,
-      node.width != null && 'has-width', node.height != null && 'has-height'].filter(Boolean).join(' '),
+      inColumn && 'team-wb-column-member', width != null && 'has-width', height != null && 'has-height'].filter(Boolean).join(' '),
   };
 }

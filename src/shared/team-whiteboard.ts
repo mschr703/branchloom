@@ -7,14 +7,22 @@ export interface TeamWhiteboardSnapshot {
   revision: number;
   nodes: TeamWhiteboardNode[];
   edges: TeamWhiteboardEdge[];
-  /** Read-only geometry. Older v1 coordinators return only nodes and edges. */
+  /** Older v1 coordinators may omit geometry or only support read-only sections. */
+  columnsEnabled?: true;
+  boardMapEnabled?: true;
   sections?: WhiteboardSection[];
   lines?: WhiteboardFreeLine[];
 }
 
 export type TeamWhiteboardOperation =
+  | { kind: 'sync-board-cards'; cardIds: string[] }
+  | { kind: 'create-column'; title: string; x: number; y: number }
+  | { kind: 'update-column'; id: string; expectedUpdatedAt: string; title?: string; x?: number; y?: number }
+  | { kind: 'delete-column'; id: string; expectedUpdatedAt: string }
+  | { kind: 'place-node'; id: string; expectedRevision: number; expectedBoardRevision: number;
+      sectionId: string | null; x: number; y: number }
   | { kind: 'create-node'; title: string; description?: string; x: number; y: number;
-      width?: number | null; height?: number | null; shape?: WhiteboardNodeShape }
+      width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; sectionId?: string }
   | { kind: 'update-node'; id: string; expectedRevision: number; title?: string; description?: string;
       x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape;
       base?: Partial<Pick<WhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'width' | 'height' | 'shape'>> }
@@ -30,8 +38,10 @@ export interface TeamWhiteboardMutationResult {
   revision: number;
   repeated: boolean;
   node?: TeamWhiteboardNode;
+  section?: WhiteboardSection;
   edge?: TeamWhiteboardEdge;
   deletedId?: string;
+  added?: number;
 }
 
 export interface TeamWhiteboardPromotionPreview {

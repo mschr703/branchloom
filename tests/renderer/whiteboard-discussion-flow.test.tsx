@@ -32,6 +32,46 @@ const node = (id: string, x: number): WhiteboardNode => ({ id, projectId: 'p', t
   width: 220, height: null, shape: 'card', reference: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
 
 describe('Whiteboard selected-area discussion', () => {
+  it('selects all saved boxes for review, leaves editors alone and requires a separate click for discussion', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const nodes = Array.from({ length: 15 }, (_, i) => node('draft-' + i, 100 + i * 10));
+    const ask = vi.fn().mockRejectedValue(new Error('test model offline'));
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', {
+      whiteboard: async () => ({ nodes, edges: [] }),
+      whiteboardFreeLines: async () => [],
+      discussWhiteboardSelection: ask,
+    });
+    const key = async (target: Element, value: string, ctrlKey = false) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: value, ctrlKey });
+      await act(async () => { target.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    try {
+      await act(async () => root.render(<WhiteboardView
+        snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
+        mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />));
+      const canvas = host.querySelector<HTMLElement>('.wb-canvas')!;
+      expect(await key(canvas, '?')).toBe(true);
+      expect(host.querySelector<HTMLElement>('.wb-key-list')!.hidden).toBe(false);
+      await key(host.querySelector('.wb-key-trigger')!, 'Escape');
+      expect(host.querySelector<HTMLElement>('.wb-key-list')!.hidden).toBe(true);
+      expect(await key(canvas, 'a', true)).toBe(true);
+      expect(host.querySelectorAll('.wb-selected-evidence li')).toHaveLength(15);
+      expect(ask).not.toHaveBeenCalled();
+      const question = host.querySelector('.wb-discussion textarea')!;
+      expect(await key(question, 'a', true)).toBe(false);
+      expect(await key(question, 'n')).toBe(false);
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-discussion > button')!.click(); });
+      expect(ask).toHaveBeenCalledWith(expect.objectContaining({ nodeIds: nodes.map(n => n.id) }));
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-selected-evidence li > button')!.click(); });
+      expect(host.querySelector('.wb-selected-evidence')).toBeNull();
+      expect(ask).toHaveBeenCalledTimes(1);
+    } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+  });
+
   it.each([{ top: -149, expected: 0 }, { top: 76, expected: 240 }])(
     'reveals the canvas when entering area selection with its top at $top, then leaves scrolling alone',
     async ({ top, expected }) => {
