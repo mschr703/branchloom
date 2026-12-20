@@ -51,6 +51,11 @@ export type WhiteboardNodeShape = 'card' | 'step' | 'decision' | 'terminator' | 
 export const MAX_WHITEBOARD_IMAGE_SOURCE_BYTES = 4 * 1024 * 1024;
 export interface WhiteboardChecklistItem { id: string; text: string; done: boolean }
 export interface WhiteboardNode { id: string; projectId: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: WhiteboardNodeShape; reference: WhiteboardReference | null; linkedTask?: { cardId: string; columnId: string; columnName: string; archived: boolean } | null; sourceIdeaId?: string | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; checklistError?: boolean; planState?: 'draft' | 'accepted'; sectionId?: string | null; createdAt: string; updatedAt: string }
+export interface WhiteboardTaskPromotionInput {
+  projectId: string; nodeId: string; columnId: string;
+  /** The reviewed selection explicitly includes accepting the local draft with its new card. */
+  acceptDraft?: true;
+}
 export interface WhiteboardTaskPromotionPreview { projectId: string; nodeId: string; nodeUpdatedAt: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; sourceIdeaId: string | null; columnId: string; columnName: string; synthesisSources?: IdeaCardConversionPreview['synthesisSources']; previewToken: string }
 export interface IdeaCardConversionPreview { projectId: string; ideaId: string; ideaUpdatedAt: string; requestedColumnId: string; afterCardId?: string | null; placementLabel?: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; columnId: string; columnName: string; archived: boolean; synthesisSources?: Array<{ id: string; title: string; reviewedUpdatedAt: string; currentUpdatedAt: string | null; currentDisposition: 'open' | 'processed' | 'merged' | 'missing' }>; previewToken: string }
 export interface WhiteboardSection { id: string; projectId: string; title: string; x: number; y: number; width: number; height: number; layout?: 'column'; createdAt: string; updatedAt: string }
@@ -388,7 +393,7 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
   teamCardDraft(input: DraftReadTarget): Promise<import('../main/team-card-draft').TeamCardDraft>;
-  teamWhiteboard(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
+  teamWhiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
   localOllamaModels(): Promise<string[]>;
   discussTeamWhiteboardSelection(input: import('./team-whiteboard-ai').TeamWhiteboardAiInput):
     Promise<import('./team-whiteboard-ai').TeamWhiteboardAiReply>;
@@ -396,7 +401,7 @@ export interface StudioAPI {
     Promise<import('./team-whiteboard-ai').ShareTeamWhiteboardAiResult>;
   listTeamPlanRequests(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamPlanRequest[]>;
   previewTeamPlanBundle(input: { workspaceId: string; projectId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundlePreview>;
-  listTeamPlanBundles(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamPlanBundleRequest[]>;
+  listTeamPlanBundles(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamPlanBundleRequest[]>;
   submitTeamPlanBundle(input: { workspaceId: string; projectId: string; previewToken: string;
     mutationId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   acceptTeamPlanBundle(input: { workspaceId: string; projectId: string; previewToken: string;
@@ -419,21 +424,21 @@ export interface StudioAPI {
   pendingTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string }):
     Promise<import('../main/team-project-message-outbox').PendingTeamProjectMessage[]>;
   discardTeamProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string }): Promise<void>;
-  previewTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+  previewTeamPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
-  submitTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+  submitTeamPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; sourceRevision: number; previewToken: string;
     mutationId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
   decideTeamPlanRequest(input: { workspaceId: string; projectId: string; requestId: string;
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
-  mutateTeamWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
+  mutateTeamWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string; expectedMemberId?: string;
     operation: import('./team-whiteboard').TeamWhiteboardOperation }): Promise<import('./team-whiteboard').TeamWhiteboardMutationResult>;
   pendingTeamWhiteboardMutations(input: { workspaceId: string; projectId: string }):
     Promise<import('../main/team-whiteboard-outbox').PendingTeamWhiteboardMutation[]>;
   discardTeamWhiteboardMutation(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void>;
-  previewTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+  previewTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
-  acceptTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+  acceptTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; previewToken: string; mutationId: string;
     existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionResult>;
   setTeamWhiteboardSelection(input: { workspaceId: string; projectId: string; clientId: string;
@@ -587,8 +592,8 @@ export interface StudioAPI {
   updateWhiteboardSection(input: { projectId: string; id: string; title?: string; x?: number; y?: number; width?: number; height?: number; expectedUpdatedAt?: string }): Promise<WhiteboardSection>;
   deleteWhiteboardSection(input: { projectId: string; id: string }): Promise<void>;
   acceptWhiteboardNodeDraft(input: { projectId: string; nodeId: string; expectedUpdatedAt: string }): Promise<WhiteboardNode>;
-  previewWhiteboardTaskPromotion(input: { projectId: string; nodeId: string; columnId: string }): Promise<WhiteboardTaskPromotionPreview>;
-  promoteWhiteboardNodeToCard(input: { projectId: string; nodeId: string; columnId: string; expectedUpdatedAt: string; previewToken: string }): Promise<Card>;
+  previewWhiteboardTaskPromotion(input: WhiteboardTaskPromotionInput): Promise<WhiteboardTaskPromotionPreview>;
+  promoteWhiteboardNodeToCard(input: WhiteboardTaskPromotionInput & { expectedUpdatedAt: string; previewToken: string }): Promise<Card>;
   openWhiteboardMaterialUrl(input: { projectId: string; nodeId: string }): Promise<void>;
   deleteWhiteboardNode(input: { projectId: string; id: string }): Promise<void>;
   createWhiteboardEdge(input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string }): Promise<WhiteboardEdge>;

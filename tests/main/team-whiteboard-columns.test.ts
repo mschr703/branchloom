@@ -229,6 +229,58 @@ it('rejects a stale, cross-project or truncated selection before creating any te
   expect(snapshot().nodes).toHaveLength(MAX_TEAM_BOARD_CARDS);
 }, 15000);
 
+it('reconciles simultaneous imports from two authenticated clients over HTTP exactly once per visible card', async () => {
+  const { projectId, store, owner, editor, server } = fixture();
+  const coordinatorUrl = await server.start();
+  const scope = { projectId, workspaceId: owner.workspaceId };
+  const columnId = store.snapshot(projectId).columns[0]!.id;
+  const first = store.createCard({ projectId, columnId, title: 'First' });
+  const client = (memberId: string, credential: string) => {
+    const remote = new TeamRemoteClient({ get: async () => ({ ...scope, coordinatorUrl, memberId, credential }) } as
+      unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+    const request = { ...scope, expectedMemberId: memberId };
+    return {
+      read: async () => (await remote.board(request)).cards.map(card => card.id),
+      sync: (cardIds: string[]) => remote.mutateWhiteboard({ ...request, mutationId: randomUUID(),
+        operation: { kind: 'sync-board-cards', cardIds } }),
+      view: () => remote.whiteboard(scope),
+    };
+  };
+  const a = client(owner.owner.id, owner.credential);
+  const b = client(editor.member.id, editor.credential);
+  const ids = await Promise.all([a.read(), b.read()]);
+  expect(ids).toEqual([[first.id], [first.id]]);
+  const receipts = await Promise.all([a.sync(ids[0]!), b.sync(ids[1]!)]);
+  expect(receipts.map(item => item.added).sort()).toEqual([0, 1]);
+  expect(receipts[0]!.revision).toBe(receipts[1]!.revision);
+  const added = store.createCard({ projectId, columnId, title: 'Another card' });
+  const before = store.snapshot(projectId);
+  const updated = await b.read();
+  const [early, late] = await Promise.all([a.sync([first.id]), b.sync(updated)]);
+  expect(early.added).toBe(0);
+  expect(late.added).toBe(1);
+  const board = await a.view();
+  expect(board).toEqual(await b.view());
+  expect(board.nodes.map(node => node.reference)).toEqual(expect.arrayContaining([
+    { kind: 'card', cardId: first.id }, { kind: 'card', cardId: added.id },
+  ]));
+  expect(board.nodes).toHaveLength(2);
+  expect(store.snapshot(projectId)).toEqual(before);
+});
+
+it('rejects a team import initiated by a previous account before queuing or sending', async () => {
+  const { projectId, root, owner, editor } = fixture();
+  const request = vi.fn<typeof fetch>();
+  const scope = { projectId, workspaceId: owner.workspaceId };
+  const client = new TeamRemoteClient({ get: async () => ({ coordinatorUrl: 'http://127.0.0.1',
+    credential: editor.credential, memberId: editor.member.id }) } as unknown as TeamConnectionStore,
+    {} as TeamJoinAttemptStore, request, undefined, undefined, syntheticOutbox(root));
+  await expect(client.mutateWhiteboard({ ...scope, expectedMemberId: owner.owner.id, mutationId: randomUUID(),
+    operation: { kind: 'sync-board-cards', cardIds: [randomUUID()] } })).rejects.toMatchObject({ status: 403 });
+  expect(request).not.toHaveBeenCalled();
+  expect(await client.pendingWhiteboardMutations(scope)).toEqual([]);
+});
+
 it('keeps the original card IDs after a dropped HTTP reply and accepts only a bounded count on retry', async () => {
   const { store, projectId, root, server, editor, owner, snapshot } = fixture();
   const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Offline' });

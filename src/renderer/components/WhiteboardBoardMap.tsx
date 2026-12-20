@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { CircleAlert, Columns2 } from 'lucide-react';
 import type { ProjectSnapshot, WhiteboardSnapshot } from '../../shared/types';
 import { whiteboardCardPreview } from '../../shared/whiteboard-board-map';
+import type { useTeamBoardAutoFill } from '../use-team-board-auto-fill';
 import { useWorkspaceText } from '../workspace-language';
 import './whiteboard-board-map.css';
 
@@ -85,11 +86,12 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
   </BoardMapPanel>;
 }
 
-/** Presentation only. Team boards never mount the local preference or automatic sync effects. */
+/** The local preference and team opt-in have distinct scopes and permissions. */
 export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, children, team }: {
   preview: ReturnType<typeof whiteboardCardPreview>; disabled: boolean; busy: boolean; onSync: () => void;
   added?: number; error?: string; children?: ReactNode;
-  team?: { truncated: boolean; checking: boolean; onOpen: () => void };
+  team?: { truncated: boolean; checking: boolean; connected: boolean; onOpen: () => void;
+    autoFill: ReturnType<typeof useTeamBoardAutoFill> };
 }) {
   const tx = useWorkspaceText();
   const [open, setOpen] = useState(false);
@@ -126,7 +128,7 @@ export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, c
     </button>
     {!open && error && <span role="alert" className="sr-only">{error}</span>}
     {open && <div id={panelId} className="wb-board-map-panel" role="group" aria-label={tx('Board-Karten')} aria-busy={busy || team?.checking}>
-      {team?.checking ? <span role="status">Team-Board wird geprüft…</span> : team && error ? <span role="alert">{error}</span> : <>
+      {team?.checking ? <span role="status">{tx('Team-Board wird geprüft…')}</span> : team && error ? <span role="alert">{error}</span> : <>
       {missing ? <>
         <strong>{tx('Fehlende Karten nach Spalte')} · {missing}</strong>
         <div className="wb-board-map-list" tabIndex={0} role="region" aria-label={tx('Fehlende Karten nach Spalte')}>
@@ -135,10 +137,9 @@ export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, c
             <ul>{cards.map(card => <li key={card.id}>{card.title}</li>)}</ul>
           </div>)}
         </div>
-      </> : <strong>{team?.truncated ? 'Alle sichtbaren Karten sind verknüpft.'
+      </> : <strong>{team?.truncated ? tx('Alle sichtbaren Karten sind verknüpft.')
         : preview.active ? tx('Alle aktiven Karten sind verknüpft.') : tx('Keine aktiven Karten.')}</strong>}
-      {team?.truncated && <span>Das Team-Board zeigt nur einen Teil der aktiven Karten. Die Vorschau umfasst nur sichtbare Karten.</span>}
-      {team && missing > 0 && <span>Die verknüpften Entwürfe sind für das Team sichtbar und lassen sich hier nicht löschen.</span>}
+      {team?.truncated && <span>{tx('Das Team-Board zeigt nur einen Teil der aktiven Karten. Die Vorschau umfasst nur sichtbare Karten.')}</span>}
       <span>{tx('Vorhandene Boxen bleiben an ihrem Platz. Es startet kein Agent.')}</span>
       {full ? <span role="alert">{tx('Zu wenig Platz für alle Karten. Frei')} · {preview.available}</span>
         : disabled && !busy && <span role="status">{tx('Zuerst die aktuelle Bearbeitung abschließen.')}</span>}
@@ -147,6 +148,18 @@ export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, c
       {missing > 0 && <button className="primary-button" type="button" data-wb-board-map="sync" disabled={disabled || busy || full}
         onClick={onSync}>{busy ? tx('Speichert…') : tx('Als Entwürfe hinzufügen')}</button>}
       {children}
+      </>}
+      {team && <>
+        <label><input type="checkbox" data-wb-board-map="team-auto" checked={team.autoFill.enabled}
+          aria-describedby={panelId + '-auto'}
+          disabled={!team.autoFill.enabled && (disabled || busy || full || !team.connected || !!error || team.checking)}
+          onChange={event => team.autoFill.change(event.currentTarget.checked)} />
+          {tx('Fehlende Karten automatisch ergänzen')}
+        </label>
+        <span id={panelId + '-auto'}>{tx('Auf diesem Gerät bei offenem Whiteboard. Pausiert bei Auswahl und Bearbeitung.')}{' '}
+          {tx('Die Entwürfe sind für alle sichtbar und lassen sich hier nicht löschen.')}</span>
+        {!team.connected && <span role="status">{tx('Die Automatik braucht eine Live-Verbindung.')}</span>}
+        {team.autoFill.storageError && <span role="alert">{tx('Automatische Übernahme konnte nicht gespeichert werden.')}</span>}
       </>}
     </div>}
   </div>;

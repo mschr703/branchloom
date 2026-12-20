@@ -2,6 +2,7 @@ import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './Sketc
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
 import { WhiteboardTools } from './WhiteboardTools';
 import { BoardMapPanel } from './WhiteboardBoardMap';
+import { useTeamBoardAutoFill } from '../use-team-board-auto-fill';
 import { teamWhiteboardCardPreview } from '../../shared/whiteboard-board-map';
 import { WhiteboardFreeLineLayer } from './WhiteboardFreeLineLayer';
 import { LocalAttachmentLabel, sharedBoxGeometry, sharedGeometry, sharedGeometryTypes, TeamWhiteboardChecklist } from './TeamWhiteboardProjection';
@@ -17,6 +18,7 @@ import { columnMembers, previewColumns, type ColumnDrop, type ColumnMove } from 
 import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtectedMember,
   teamColumnDrop, usesTeamColumns } from '../team-whiteboard-columns';
 import type { TeamPlanRequest, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
+import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
 import { whiteboardKey, WhiteboardShortcuts } from './WhiteboardShortcuts';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
@@ -164,6 +166,8 @@ export function TeamSharedWhiteboard(props: TeamSharedWhiteboardProps) {
 function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false,
   canAcceptPlan = false, onOpenCard, openNodeId, registerLeaveGuard, projectMembers }: TeamSharedWhiteboardProps) {
   const tx = useWorkspaceText();
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [snapshot, setSnapshot] = useState<TeamWhiteboardSnapshot | null>(null);
   const [mapRevision, setMapRevision] = useState<number | null>(null);
   const [reviewBoard, setReviewBoard] = useState<CollaborativeTeamBoard | null>(null);
@@ -489,8 +493,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     promotionPreview.sourceRevision === selected.revision && promotionPreview.targetColumnId === selectedTargetColumnId &&
     promotionPreview.cardId === selectedExistingCardId &&
     !pending && !dirtyDraft);
-  const unsaved = Boolean(unsentText || pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || bundlePending || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
+  const unsaved = Boolean(batchBusy || unsentText || pending || promotionBusy || promotionMutationId || requestBusy || requestMutationId || bundlePending || dirtyDraft || edgeAppearanceDirty || (newShape && (newTitle.trim() || newDescription.trim())) || edgeDraft?.sourceId || edgeDraft?.targetId);
   const mayLeave = useCallback(() => {
+    if (batchOpen) return false;
     if (!unsaved) return true;
     if (unsentText) return false;
     if (newShape && newTitle.trim() && writable && !busy && !pending && !draftTargetLost) {
@@ -505,7 +510,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     if (pending) { setNotice('Änderung nicht bestätigt. Erneut senden oder den Entwurf bewusst verwerfen.'); return false; }
     setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.');
     return false;
-  }, [unsaved, unsentText, newShape, newTitle, newDescription, newPosition, writable, busy, pending, dirtyDraft, draft, selectedEditable, draftTargetLost]);
+  }, [batchOpen, unsaved, unsentText, newShape, newTitle, newDescription, newPosition, writable, busy, pending, dirtyDraft, draft, selectedEditable, draftTargetLost]);
   useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, mayLeave]);
   const wbLabels = useWhiteboardLabels();
   const connectionLabel = useRef<HTMLInputElement>(null);
@@ -692,9 +697,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setEdgeDraft(null); setPending(null); setNotice('');
   }
 
-  function chooseNode(node: TeamWhiteboardNode) {
+  function chooseNode(node: TeamWhiteboardNode, edit = false) {
     if (!mayLeave() || pendingRef.current) return;
     clearColumnSelection();
+    setEditing(edit && writable && node.planState === 'draft' && !node.localAttachment && node.reference?.kind !== 'card' ? node.id : '');
     setSelectedId(node.id); setSelectedIds([node.id]); setSelectedEdgeId(''); setNewShape(null); setEdgeDraft(null); setPending(null); setNotice(''); setToolPaletteOpen(false);
     setDraft(nodeDraft(node));
     setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setPromotionColumnId('');
@@ -909,15 +915,21 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
 
   // The hosted project route may still have the Board from when the view opened.
   // Resolve the current member's normal (non-focused) card slice for each review.
-  async function checkBoard() {
+  async function checkBoard(background = false) {
     const request = ++boardRequest.current;
-    setCheckingBoard(true); setMapError(''); setReviewBoard(null);
+    if (!background) { setCheckingBoard(true); setMapError(''); setReviewBoard(null); }
     try {
       const current = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId });
-      if (request === boardRequest.current) setReviewBoard(current);
+      if (request !== boardRequest.current || generation.current !== scope) return null;
+      setReviewBoard(current); setMapError('');
+      return current;
     } catch (reason) {
-      if (request === boardRequest.current) setMapError('Team-Board konnte nicht geprüft werden. ' + messageOf(reason));
-    } finally { if (request === boardRequest.current) setCheckingBoard(false); }
+      if (request === boardRequest.current) {
+        setReviewBoard(null);
+        setMapError(tx('Team-Board konnte nicht geprüft werden.') + ' ' + messageOf(reason));
+      }
+      return null;
+    } finally { if (!background && request === boardRequest.current) setCheckingBoard(false); }
   }
 
   async function retryOutbox(item: OutboxItem) {
@@ -926,7 +938,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     const currentGeneration = generation.current;
     setOutboxBusyId(item.mutationId); setOutboxError(''); setNotice('');
     try {
-      const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, mutationId: item.mutationId, operation: item.operation });
+      const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId,
+        mutationId: item.mutationId, operation: item.operation });
       if (generation.current !== currentGeneration) return;
       if (item.operation.kind === 'sync-board-cards' && result.added) setMapRevision(result.revision);
       setNotice('Host hat die Änderung bestätigt.');
@@ -959,7 +972,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       ? pendingRef.current : { mutationId: crypto.randomUUID(), operation };
     pendingRef.current = next; setPending(next); setBusy(true); setError(''); setNotice('');
     try {
-      const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, mutationId: next.mutationId, operation: next.operation });
+      const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId,
+        mutationId: next.mutationId, operation: next.operation });
       if (generation.current !== scope) return;
       setPending(null); pendingRef.current = null; setNewShape(null); setEdgeDraft(null);
       if (operation.kind === 'update-edge' || operation.kind === 'delete-edge') setSelectedEdgeId('');
@@ -995,8 +1009,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         }
       } else { draftRef.current = null; setDraft(null); }
       if (operation.kind === 'sync-board-cards') {
-        if (result.added) setMapRevision(result.revision);
-        setNotice(result.added ? tx('Neue Entwürfe') + ' · ' + result.added : 'Diese Karten sind schon verknüpft.');
+        if (!automatic) {
+          if (result.added) setMapRevision(result.revision);
+          setNotice(result.added ? tx('Neue Entwürfe') + ' · ' + result.added : 'Diese Karten sind schon verknüpft.');
+        }
       } else setNotice(automatic ? '' : 'Host hat die Änderung bestätigt.');
       await Promise.all([refreshOutbox(), refresh()]);
     } catch (reason) {
@@ -1038,8 +1054,19 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setNodes(current => current.map(node => ({ ...node, selected: ids.includes(node.id) })));
   }
   const shortcutsEnabled = !unsaved && !busy && !connector.picking && !newShape && !edgeDraft && !toolPaletteOpen && !!snapshot;
-  const mapBlocked = !reviewBoard || checkingBoard || !writable || !shortcutsEnabled || !!outboxBusyId || !!editing || outboxLoading || !!outboxError ||
+  const mapPaused = batchOpen || checkingBoard || !writable || !shortcutsEnabled || !!outboxBusyId || !!editing || outboxLoading || !!outboxError ||
     outbox.some(item => item.operation.kind === 'sync-board-cards');
+  const mapBlocked = !reviewBoard || mapPaused;
+  const autoFill = useTeamBoardAutoFill({ workspaceId, projectId, memberId, snapshot,
+    connected: writable && connection === 'live' && !outboxLoading && !!board,
+    blocked: mapPaused || !!outbox.length || !!selected || !!selectedColumn || !!selectedEdge || !!selectedIds.length,
+    readBoard: () => checkBoard(true),
+    submit: cardIds => {
+      if (pendingRef.current || dragStart.current) return false;
+      void submit({ kind: 'sync-board-cards', cardIds }, true);
+      return true;
+    },
+  });
   const shortcuts = {
     selectAll: shortcutsEnabled && snapshot?.nodes.length ? () => selectBoxes(true) : undefined,
     fit: () => { void flowApi.current?.fitView({ padding: 0.18, maxZoom: 1 }); },
@@ -1052,7 +1079,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     onKeyDown={event => whiteboardKey(event, shortcuts)}>
     <div className="team-wb-heading"><div><h3>Whiteboard</h3><p>Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.</p></div>
       {cardPreview && mapBoard && !stale && <BoardMapPanel preview={cardPreview} error={mapError}
-        team={{ truncated: mapBoard.truncated, checking: checkingBoard, onOpen: checkBoard }} disabled={mapBlocked}
+        team={{ truncated: mapBoard.truncated, checking: checkingBoard, onOpen: checkBoard,
+          autoFill, connected: connection === 'live' }} disabled={mapBlocked}
         busy={busy && pending?.operation.kind === 'sync-board-cards'} onSync={() => {
           if (mapBlocked || pendingRef.current) return;
           selectBoxes(false);
@@ -1169,19 +1197,19 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             if (connector.pick(node.id)) return;
             const source = snapshot.nodes.find((item) => item.id === node.id);
             if (!source) return;
-            chooseNode(source);
-            if (event.target instanceof HTMLElement && (event.target.tagName === 'STRONG' || event.detail === 2)) setEditing(source.id);
+            chooseNode(source, event.target instanceof HTMLElement && (event.target.tagName === 'STRONG' || event.detail === 2));
           }}
           onNodeDragStart={() => { dragStart.current = snapshot; }}
           onNodeDrag={previewDrag}
           onNodeDragStop={finishDrag}
           onEdgeClick={(_event, edge) => { if (edgeDraft || !mayLeave()) return; connector.stop(); const source = snapshot.edges.find((item) => item.id === edge.id); if (!source) return;
-            clearColumnSelection();
+            clearColumnSelection(); setEditing('');
             setSelectedEdgeId(edge.id); setEdgeBase(source); setSelectedId(''); setSelectedIds([]); setDraft(null); setNewShape(null); setToolPaletteOpen(false);
             setEdgeAppearance({ label: source.label, lineStyle: source.lineStyle, endMarker: source.endMarker }); }}
           onSelectionChange={({ nodes: chosen }) => { const ids = chosen.map(node => node.id).filter(id => snapshot.nodes.some(item => item.id === id)).sort();
-            if (connector.picking || (unsaved && selectedIds.join('\0') !== ids.join('\0'))) return;
+            if (batchOpen || connector.picking || (unsaved && selectedIds.join('\0') !== ids.join('\0'))) return;
             if (ids.length) clearColumnSelection();
+            if (ids.length > 1) setEditing('');
             setSelectedIds((current) => current.join('\0') === ids.join('\0') ? current : ids); }}
           {...connector.flowProps}
           onPaneClick={() => {
@@ -1189,7 +1217,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             if (edgeDraft && !busy && !pending && !edgeAppearance.label.trim() && edgeAppearance.lineStyle === 'solid' && edgeAppearance.endMarker === 'arrow') { cancelConnection(); return; }
             if (newShape && !newTitle.trim() && !newDescription.trim() && !pending && !busy) { setNewShape(null); setNewDescription(''); return; }
             if (!mayLeave()) return;
-            clearColumnSelection();
+            clearColumnSelection(); setEditing('');
             setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null); setToolPaletteOpen(false);
           }} nodesDraggable={writable && !unsaved && !busy && !connector.picking} deleteKeyCode={null} zoomOnDoubleClick={false}
           selectionOnDrag selectionMode={SelectionMode.Partial} panOnDrag={[1, 2]}
@@ -1214,6 +1242,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         </div>}
       </div>
       <aside className="team-wb-inspector" aria-label="Whiteboard-Details">
+        {snapshot && selectedIds.length > 1 && (canAcceptPlan || canProposePlan) &&
+          <button type="button" className="secondary-button wb-batch-trigger" data-wb-batch="open"
+            disabled={!shortcutsEnabled || stale || connection !== 'live' || !!editing || !!outboxBusyId}
+            onClick={() => setBatchOpen(true)}>{tx('Sammelvorschau')} · {selectedIds.length}</button>}
+        {batchOpen && snapshot && (canAcceptPlan || canProposePlan) &&
+          <TeamWhiteboardBatch workspaceId={workspaceId} projectId={projectId} memberId={memberId}
+            snapshot={snapshot} ids={selectedIds} accept={canAcceptPlan} disabled={stale || connection !== 'live' || busy}
+            onClose={() => setBatchOpen(false)} onBusyChange={setBatchBusy} refresh={refresh} />}
         {edgeConflict ? <div role="alert">
           <h4>Verbindung nicht mehr aktuell</h4>
           <p>Die Verbindung oder deine Rechte haben sich geändert. Deine Beschriftung ist zum Kopieren verfügbar.</p>

@@ -1205,10 +1205,10 @@ export class TeamRemoteClient {
     return checkedDraft(value, input.projectId, input.cardId);
   }
 
-  async whiteboard(input: { workspaceId: string; projectId: string }): Promise<TeamWhiteboardSnapshot> {
+  async whiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamWhiteboardSnapshot> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team Whiteboard target.');
-    const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/whiteboard`, undefined, 2 * 1024 * 1024 + 1024));
+    const value = record(await this.projectRead(input,
+      `/v1/projects/${input.projectId}/whiteboard`, undefined, 15_000, 2 * 1024 * 1024 + 1024));
     if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
       !Array.isArray(value.nodes) || value.nodes.length > 500 ||
       !Array.isArray(value.edges) || value.edges.length > 1000 ||
@@ -1246,9 +1246,9 @@ export class TeamRemoteClient {
     return preview;
   }
 
-  async listTeamPlanBundles(input: { workspaceId: string; projectId: string }): Promise<TeamPlanBundleRequest[]> {
+  async listTeamPlanBundles(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamPlanBundleRequest[]> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team plan bundle.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/plan-bundles`));
     if (!value || !Array.isArray(value.requests) || value.requests.length > 100)
       throw new Error('Coordinator returned invalid team plan bundles.');
@@ -1474,26 +1474,26 @@ export class TeamRemoteClient {
     } finally { this.messageDiscarding.delete(input.mutationId); }
   }
 
-  async previewPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+  async previewPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<TeamWhiteboardPromotionPreview> {
     if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)) ||
       (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid team plan request preview.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/plan-requests/preview`,
       { nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         existingCardId: input.existingCardId ?? null }));
     return checkedPromotionPreview(value, input);
   }
 
-  async submitPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+  async submitPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; sourceRevision: number; previewToken: string;
     mutationId: string; existingCardId?: string | null }): Promise<TeamPlanRequestResult> {
     if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)) ||
       !Number.isSafeInteger(input.sourceRevision) || input.sourceRevision < 0 || !SHA256.test(input.previewToken) ||
       (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid team plan request.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/plan-requests`, {
         nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         sourceRevision: input.sourceRevision, previewToken: input.previewToken, mutationId: input.mutationId,
@@ -1522,10 +1522,12 @@ export class TeamRemoteClient {
     return { request: checkedTeamPlanRequest(value.request, input.projectId), repeated: value.repeated };
   }
 
-  async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
+  async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string; expectedMemberId?: string;
     operation: TeamWhiteboardOperation }, expectedSession?: { memberId: string; fingerprint: string }): Promise<TeamWhiteboardMutationResult> {
     if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard command.');
     const memberId = await this.whiteboardMember(input.workspaceId);
+    if (input.expectedMemberId !== undefined && memberId !== input.expectedMemberId)
+      throw new TeamRemoteAccessDeniedError(403);
     if (expectedSession) await this.checkoutSession(input.workspaceId, expectedSession);
     if (this.whiteboardSending.has(input.mutationId)) throw new Error('Whiteboard change is already being sent.');
     if (this.whiteboardDiscarding.has(input.mutationId)) throw new Error('Whiteboard change is being discarded.');
@@ -1574,25 +1576,25 @@ export class TeamRemoteClient {
     return connection.memberId;
   }
 
-  async previewWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+  async previewWhiteboardPromotion(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<TeamWhiteboardPromotionPreview> {
     if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)) ||
       (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid Whiteboard promotion.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/whiteboard/promotions/preview`,
       { nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         existingCardId: input.existingCardId ?? null }));
     return checkedPromotionPreview(value, input);
   }
 
-  async acceptWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+  async acceptWhiteboardPromotion(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; previewToken: string; mutationId: string;
     existingCardId?: string | null }): Promise<TeamWhiteboardPromotionResult> {
     if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)) ||
       !SHA256.test(input.previewToken) ||
       (input.existingCardId != null && !UUID.test(input.existingCardId))) throw new Error('Invalid Whiteboard promotion.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/whiteboard/promotions`, {
         nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         previewToken: input.previewToken, mutationId: input.mutationId,

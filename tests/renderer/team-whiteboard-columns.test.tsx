@@ -50,6 +50,9 @@ afterEach(async () => {
   await act(async () => root.unmount());
   document.body.replaceChildren();
   flow.fitView.mockClear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -58,18 +61,27 @@ async function setup(snapshot = board, canEdit = true, canAcceptPlan = false, ca
   const teamBoard = vi.fn().mockResolvedValue(cards);
   const mutate = vi.fn().mockResolvedValue({ projectId: 'p', revision: 9, repeated: false });
   const pending = vi.fn().mockResolvedValue([]);
+  let connection = (_type: 'connected' | 'error') => {};
+  let watchId = '';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
     teamBoard, teamWhiteboard: load, mutateTeamWhiteboard: mutate, pendingTeamWhiteboardMutations: pending,
-    startTeamWhiteboardWatch: async () => {}, stopTeamWhiteboardWatch: async () => {},
-    onTeamWhiteboardEvent: () => () => {}, setTeamWhiteboardSelection: async () => {},
+    startTeamWhiteboardWatch: async (watch: { watchId: string }) => { watchId = watch.watchId; },
+    stopTeamWhiteboardWatch: async () => {},
+    onTeamWhiteboardEvent: (listener: (event: unknown) => void) => {
+      connection = type => listener({ watchId, type, message: 'Disconnected' });
+      return () => {};
+    }, setTeamWhiteboardSelection: async () => {},
   });
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<TeamSharedWhiteboard workspaceId="ws" projectId="p" memberId="person"
+  const render = async (memberId = 'person', projectId = 'p', workspaceId = 'ws') =>
+    act(async () => root.render(<TeamSharedWhiteboard workspaceId={workspaceId} projectId={projectId} memberId={memberId}
     board={cards} projectMembers={[]} canEdit={canEdit} canAcceptPlan={canAcceptPlan} />));
-  return { load, mutate, pending, teamBoard };
+  await render();
+  return { load, mutate, pending, teamBoard, render,
+    stream: async (type: 'connected' | 'error') => act(async () => connection(type)) };
 }
 
 const cards = {
@@ -104,6 +116,159 @@ it('previews only missing team cards and ignores the local automatic preference 
     expect(find('[data-wb-board-map=sync]')).toBeNull();
     expect(localStorage.getItem(localSetting)).toBe('on');
   } finally { localStorage.removeItem(localSetting); }
+});
+
+const teamAuto = '[data-wb-board-map=team-auto]';
+const openMap = () => click('[data-wb-board-map=preview]');
+const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+const mapped = { ...board, boardMapEnabled: true as const, nodes: [{ ...box('placed', 50, null),
+  reference: { kind: 'card' as const, cardId: 'a' } }] };
+
+it('opts in per team member, project and workspace and reconciles only fresh missing IDs without moving the viewport', async () => {
+  vi.useFakeTimers();
+  const { render, stream, mutate, teamBoard, load } = await setup(mapped, true, false, cards);
+  await stream('connected');
+  await tick();
+  expect(teamBoard).not.toHaveBeenCalled();
+  await openMap();
+  expect(find<HTMLInputElement>(teamAuto).checked).toBe(false);
+  expect(find('.wb-board-map-panel').textContent).toContain('für alle sichtbar');
+  teamBoard.mockResolvedValue({ ...cards, cards: cards.cards.slice(0, 2) });
+  mutate.mockResolvedValue({ projectId: 'p', revision: 9, added: 1 });
+  await click(teamAuto);
+  expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person' });
+  expect(mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', operation: { kind: 'sync-board-cards', cardIds: ['b'] },
+  }));
+  await tick();
+  expect(mutate).toHaveBeenCalledTimes(1); // No repeat while the snapshot is delayed.
+  load.mockResolvedValue({ ...mapped, revision: 9, nodes: [...mapped.nodes, {
+    ...box('imported', 100), reference: { kind: 'card', cardId: 'b' },
+  }] });
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  teamBoard.mockResolvedValue(cards);
+  await tick();
+  expect(mutate).toHaveBeenCalledTimes(2);
+  expect(mutate.mock.calls[1]![0].operation).toEqual({ kind: 'sync-board-cards', cardIds: ['c'] });
+  expect(flow.fitView).not.toHaveBeenCalled();
+  for (const [member, project, workspace] of [['other', 'p', 'ws'], ['person', 'p', 'other'], ['person', 'q', 'ws']]) {
+    load.mockResolvedValue({ ...mapped, projectId: project });
+    await render(member, project, workspace);
+    await stream('connected');
+    await openMap();
+    expect(find<HTMLInputElement>(teamAuto).checked).toBe(false);
+    await tick();
+  }
+  expect(mutate).toHaveBeenCalledTimes(2);
+  load.mockResolvedValue(mapped);
+  await render();
+  await stream('connected');
+  expect(mutate).toHaveBeenCalledTimes(3);
+  await openMap();
+  expect(find<HTMLInputElement>(teamAuto).checked).toBe(true);
+  await click(teamAuto);
+  const reads = teamBoard.mock.calls.length;
+  await tick();
+  expect(teamBoard).toHaveBeenCalledTimes(reads);
+});
+
+it('drops in-flight reads on opt-out and while a selection or another queued edit is active', async () => {
+  vi.useFakeTimers();
+  const { stream, mutate, teamBoard, pending } = await setup(mapped, true, false, cards);
+  await stream('connected');
+  await openMap();
+  let finish!: (board: CollaborativeTeamBoard) => void;
+  const delayed = () => teamBoard.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  delayed();
+  await click(teamAuto);
+  await click(teamAuto);
+  await act(async () => finish(cards));
+  expect(mutate).not.toHaveBeenCalled();
+  delayed();
+  await click(teamAuto);
+  await click('.team-wb-select-all');
+  await act(async () => finish(cards));
+  await tick();
+  expect(mutate).not.toHaveBeenCalled();
+  pending.mockResolvedValue([{ mutationId: 'waiting', state: 'uncertain', operation: { kind: 'create-node', title: 'Note' } }]);
+  await tick();
+  await act(async () => {
+    find('.team-shared-whiteboard').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+  });
+  await tick();
+  expect(mutate).not.toHaveBeenCalled();
+  pending.mockResolvedValue([]);
+  await tick();
+  await tick();
+  expect(mutate).toHaveBeenCalledTimes(1);
+});
+
+it('requires a live, visible session and a successful current member read, and allows opting out after a failure', async () => {
+  vi.useFakeTimers();
+  const { stream, teamBoard, mutate } = await setup(mapped, true, false, cards);
+  await openMap();
+  expect(find<HTMLInputElement>(teamAuto).disabled).toBe(true);
+  await stream('connected');
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  await click(teamAuto);
+  await tick();
+  expect(mutate).not.toHaveBeenCalled();
+  await stream('error');
+  hidden.mockReturnValue(false);
+  await tick();
+  expect(mutate).not.toHaveBeenCalled();
+  teamBoard.mockRejectedValue(new Error('Access revoked'));
+  await stream('connected');
+  await tick();
+  expect(find('.wb-board-map-panel [role=alert]').textContent).toContain('Access revoked');
+  expect(find('.wb-board-map-list')).toBeNull();
+  await click(teamAuto);
+  teamBoard.mockResolvedValue(cards);
+  await tick();
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+it('does not retry a failed automatic mutation or import a subset while the canvas is full', async () => {
+  vi.useFakeTimers();
+  const { stream, teamBoard, load, mutate, pending } = await setup(mapped, true, false, cards);
+  await stream('connected');
+  await openMap();
+  const nearlyFull = { ...mapped, nodes: Array.from({ length: 499 }, (_, i) => box(String(i), 50, null)) };
+  load.mockResolvedValue(nearlyFull);
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  expect(find<HTMLInputElement>(teamAuto).disabled).toBe(true);
+  load.mockResolvedValue(mapped);
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  teamBoard.mockResolvedValue({ ...cards, cards: [] });
+  await click(teamAuto);
+  teamBoard.mockResolvedValue(cards);
+  load.mockResolvedValue(nearlyFull);
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  await tick();
+  expect(mutate).not.toHaveBeenCalled();
+  expect(find('.wb-board-map-panel [role=alert]').textContent).toContain('Frei · 1');
+  load.mockResolvedValue(mapped);
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  mutate.mockImplementationOnce(async input => {
+    pending.mockResolvedValue([{ ...input, state: 'uncertain' }]);
+    throw new Error('Dropped receipt');
+  });
+  await tick();
+  expect(find('.team-wb-outbox').textContent).toContain('Board-Karten verknüpfen');
+  teamBoard.mockResolvedValue({ ...cards, cards: cards.cards.slice(0, 2) });
+  await tick();
+  expect(mutate).toHaveBeenCalledTimes(1);
+});
+
+it('fails closed if the preference cannot be persisted', async () => {
+  const { stream, mutate } = await setup(mapped, true, false, cards);
+  await stream('connected');
+  await openMap();
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
+  await click(teamAuto);
+  expect(find<HTMLInputElement>(teamAuto).checked).toBe(false);
+  expect(find('.wb-board-map-panel [role=alert]').textContent).toContain('nicht gespeichert');
+  expect(mutate).not.toHaveBeenCalled();
 });
 
 it.each([true, false])('hides team card sync without host support or edit access (legacy %s)', async legacy => {

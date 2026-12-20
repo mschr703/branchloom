@@ -728,6 +728,79 @@ describe('Whiteboard planning surface', () => {
     }
   });
 
+  it('reviews a mixed local selection before creating only checked tasks and resumes after a partial failure', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const prototype = HTMLDialogElement.prototype;
+    const stub = !prototype.showModal;
+    if (stub) {
+      prototype.showModal = function () { this.open = true; };
+      prototype.close = function () { this.open = false; };
+    }
+    const project = { ...snapshot, columns: [...snapshot.columns, { id: 'auto', name: 'Executing', autoStart: true },
+      { id: 'manual', name: 'Manual', autoStart: false }], queue: { state: 'running' } } as ProjectSnapshot;
+    let nodes = [
+      makeNode({ id: 'a', title: 'Build menu', shape: 'step' }),
+      makeNode({ id: 'b', title: 'Style the page', shape: 'card', planState: 'accepted' }),
+      makeNode({ id: 'c', title: 'Leave unselected', shape: 'step' }),
+      makeNode({ id: 'd', title: 'Which page?', shape: 'card' }),
+      makeNode({ id: 'e', title: 'Context only' }),
+      makeNode({ id: 'f', title: 'Linked', shape: 'card', reference: { kind: 'card', cardId: 'original' } }),
+    ];
+    const preview = vi.fn(async ({ nodeId }: { nodeId: string }) => {
+      const task = nodes.find(item => item.id === nodeId)!;
+      return { nodeId, nodeUpdatedAt: task.updatedAt, projectId: 'p', mode: 'create', columnId: 'manual', columnName: 'Manual',
+        title: task.title, description: task.description, cardId: null, sourceIdeaId: null, previewToken: 'reviewed-' + nodeId };
+    });
+    let fail = true;
+    const create = vi.fn(async ({ nodeId }: { nodeId: string }) => {
+      if (nodeId === 'b' && fail) { fail = false; throw new Error('Try later'); }
+      nodes = nodes.map(item => item.id === nodeId ? { ...item, planState: 'accepted', reference: { kind: 'card', cardId: 'new-' + nodeId } } : item);
+      return { id: 'new-' + nodeId, projectId: 'p', columnId: 'manual', title: nodes.find(item => item.id === nodeId)!.title };
+    });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { whiteboard: async () => ({ nodes, edges: [] }), whiteboardFreeLines: async () => [],
+      previewWhiteboardTaskPromotion: preview, promoteWhiteboardNodeToCard: create });
+    const click = async (action: string) => act(async () => { document.querySelector<HTMLButtonElement>(`[data-wb-batch="${action}"]`)!.click(); });
+    const choices = () => [...document.querySelectorAll<HTMLInputElement>('[data-wb-batch="choose"]')];
+    try {
+      await act(async () => root.render(<WhiteboardView snapshot={project} mutate={async <T,>(action: () => Promise<T>) => action()}
+        onOpenCard={() => undefined} />));
+      await act(async () => { host.querySelector('.wb-canvas')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a', ctrlKey: true })); });
+      await click('open');
+      expect(document.querySelector('[data-batch-group="linked"]')?.textContent).toContain('#original');
+      expect(document.querySelector('[data-batch-group="question"]')?.textContent).toContain('Which page?');
+      expect(document.querySelector('[data-batch-group="other"]')?.textContent).toContain('Context only');
+      expect(choices().map(item => item.checked)).toEqual([false, false, false]);
+      const target = document.querySelector<HTMLSelectElement>('[data-wb-batch="column"]')!;
+      expect([...target.options].map(option => option.value)).toEqual(['', 'manual']);
+      await act(async () => {
+        target.value = 'manual'; target.dispatchEvent(new Event('change', { bubbles: true }));
+        choices()[0]!.click(); choices()[1]!.click();
+      });
+      await click('prepare');
+      expect(preview.mock.calls.map(([item]) => item.nodeId)).toEqual(['a', 'b']);
+      expect(create).not.toHaveBeenCalled();
+      expect(document.querySelector('dialog')?.textContent).toContain('Check the source');
+      await click('confirm');
+      expect(document.querySelector('dialog [role="status"]')?.textContent).toContain('1/2');
+      expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain('Try later');
+      await click('confirm');
+      expect(create.mock.calls.map(([item]) => item.nodeId)).toEqual(['a', 'b', 'b']);
+      expect(create).toHaveBeenLastCalledWith({ nodeId: 'b', projectId: 'p', columnId: 'manual',
+        expectedUpdatedAt: nodes[1]!.updatedAt, acceptDraft: true, previewToken: 'reviewed-b' });
+      expect(document.querySelector('dialog [role="status"]')?.textContent).toContain('2/2');
+      await click('close');
+      await click('open');
+      expect(choices()).toHaveLength(1);
+      expect(choices()[0]?.parentElement?.textContent).toContain('Leave unselected');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove(); vi.unstubAllGlobals();
+      if (stub) { Reflect.deleteProperty(prototype, 'showModal'); Reflect.deleteProperty(prototype, 'close'); }
+    }
+  });
+
   it('turns an explicitly chosen work-step box into one Board card', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

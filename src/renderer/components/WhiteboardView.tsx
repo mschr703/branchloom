@@ -3,6 +3,7 @@ import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './Sketc
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
 import { WhiteboardTools } from './WhiteboardTools';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
+import { WhiteboardLocalBatch } from './WhiteboardLocalBatch';
 import { whiteboardKey, WhiteboardShortcuts } from './WhiteboardShortcuts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
@@ -230,6 +231,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [sizeFields, setSizeFields] = useState({ width: '', height: '' });
   const [connectTargetId, setConnectTargetId] = useState('');
   const [selectArea, setSelectArea] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
   const [areaIds, setAreaIds] = useState<string[]>([]);
   const [areaFilter, setAreaFilter] = useState('');
   const [nodeQuery, setNodeQuery] = useState('');
@@ -334,7 +336,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   useEffect(() => {
     let live = true;
     setLoading(true);
-    setEditing(''); setToolPaletteOpen(false);
+    setEditing(''); setToolPaletteOpen(false); setBatchOpen(false);
     setSelected(null); setSelectedSectionId(null); setAreaHistory([]); setPendingRevision(null); setRevisionNotice(false);
     setNodeQuery(''); setNodeFocusId(null);
     setFreeLines([]); setFreeLineDraft(null); setSelectedFreeLineId(null); setFreeLineEdit(null); setLineMode(false); linePointer.current = null;
@@ -611,6 +613,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     || (newNodeDraft && newNodeDraft.title.trim()) || newEdgeDraft || freeLineDraft);
   const unsavedWhiteboardWork = Boolean(unsavedWhiteboardWorkOutsideCardDraft || cardDraft || impactCardDraft);
   const canLeaveWhiteboard = useCallback(() => {
+    if (batchOpen) return false;
     const completed = completedCardNavigation.current;
     if ((busy || autoSaving) && !completed) return false;
     if (newNodeDraft?.requiresReview) return window.confirm('AI-Vorschlag als lokalen Entwurf verwerfen?');
@@ -622,7 +625,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
       ? unsavedWhiteboardWorkOutsideCardDraft || (completed !== 'edge' && Boolean(cardDraft)) || (completed !== 'impact' && Boolean(impactCardDraft))
       : unsavedWhiteboardWork;
     return !pending || window.confirm('Ungespeicherte Whiteboard-Änderungen verwerfen?');
-  }, [busy, autoSaving, newNodeDraft, extraDraft, wbLabels.needTitle, selectedNode, contentDirty, revisionNotice, draft, unsavedWhiteboardWork, unsavedWhiteboardWorkOutsideCardDraft, cardDraft, impactCardDraft]);
+  }, [batchOpen, busy, autoSaving, newNodeDraft, extraDraft, wbLabels.needTitle, selectedNode, contentDirty, revisionNotice, draft, unsavedWhiteboardWork, unsavedWhiteboardWorkOutsideCardDraft, cardDraft, impactCardDraft]);
   useLayoutEffect(() => registerLeaveGuard?.(canLeaveWhiteboard), [registerLeaveGuard, canLeaveWhiteboard]);
 
   function openCompletedCard(cardId: string, source: 'impact' | 'edge' | 'promotion') {
@@ -1531,6 +1534,13 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     setFlowNodes(nodes => nodes.map(node => ({ ...node, selected: ids.includes(node.id) })));
     setToolPaletteOpen(false);
   }
+  const batchDisabled = busy || areaBusy || loading || autoSaving || unsavedWhiteboardWork || !areaIds.length;
+  async function refreshBatch() {
+    // Keep the conversation visible. Changed sources are marked by the normal citation checks.
+    const next = await mutate(() => window.studio.whiteboard(projectId));
+    if (!next) throw new Error(tx('Bitte das Whiteboard neu öffnen.'));
+    if (latestProjectId.current === projectId) setBoard(next);
+  }
   const shortcutsEnabled = readyForCanvasAction && !connector.picking && !toolPaletteOpen;
   const shortcuts = {
     selectAll: (shortcutsEnabled || selectArea) && board.nodes.length && !areaBusy ? selectAllBoxes : undefined,
@@ -1543,10 +1553,13 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     escape: selectArea && !areaBusy ? toggleAreaMode : undefined,
   };
   return <div className="wb-view" onKeyDown={event => {
-    if (!showRepository && !loading) whiteboardKey(event, shortcuts);
+    if (!showRepository && !loading && !batchOpen) whiteboardKey(event, shortcuts);
   }}>
     <div className="view-header wb-heading"><div><h2>Whiteboard</h2><p>Gedanken sammeln, im Raum ordnen und gemeinsam zu einem Plan formen.</p></div>
       <div className="wb-heading-actions">
+        {selectArea && !snapshot.team && areaIds.length > 0 ? <button className="secondary-button wb-batch-trigger" type="button"
+          data-wb-batch="open" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
+          {tx('Sammelvorschau')} · {areaIds.length}</button> : null}
         {!showRepository && !snapshot.team && !selectArea ? <WhiteboardBoardMap key={projectId} snapshot={snapshot} board={board}
           disabled={!readyForCanvasAction || unsavedWhiteboardWork || !!areaReply || connector.picking}
           onBusyChange={setBusy} onReload={async (focus) => { if (focus) fittedCanvas.current = null; await reload(); }} /> : null}
@@ -1572,6 +1585,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')}</button> : null}
         {!showRepository ? <WhiteboardShortcuts actions={shortcuts} /> : null}
       </div></div>
+    {batchOpen && <WhiteboardLocalBatch key={projectId} snapshot={snapshot} nodes={board.nodes} ids={areaIds}
+      disabled={batchDisabled || !selectArea} onClose={() => setBatchOpen(false)} onSettled={refreshBatch} />}
     {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" aria-label={tx('Fehler schließen')} onClick={() => setError('')}>×</button></div> : null}
     {mapResult ? <p className="wb-import-result" role="status">Repo-Struktur übernommen: {mapResult.createdNodes} neue Boxen, {mapResult.reusedNodes} vorhandene Boxen, {mapResult.createdEdges} neue Verbindungen.</p> : null}
     <div className={`wb-workspace${inspectorVisible ? '' : ' wb-workspace-full'}`}>
@@ -1620,7 +1635,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           onEdgeClick={(_event, clicked) => { if (overview || newEdgeDraft || !leaveNewDraft() || !mayLeaveNode()) return; connector.stop(); discardMoveDraft(); setSelectedEdge(clicked.id); setSelected(null); setSelectedSectionId(null); setSelectedFreeLineId(null); setCardDraft(null); }}
           onPaneClick={(event) => { setToolPaletteOpen(false); if (connector.picking) { connector.stop(); return; } if (!leaveNewDraft()) return; if (!selectArea && !mayLeaveNode()) return; if (event.detail === 2 && !busy && !showRepository && !selectArea && !freeLineDraft && !lineMode) { addNode('note', { x: event.clientX, y: event.clientY }); return; } if (!selectArea) { discardMoveDraft(); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedProposal(null); setCardDraft(null); } }}
           onSelectionChange={({ nodes }) => {
-            if (!selectArea || showRepository) return;
+            if (!selectArea || showRepository || batchOpen) return;
             const selected = new Set(nodes.map(item => item.id));
             const ids = board.nodes.filter(item => selected.has(item.id)).map(item => item.id);
             const key = [...ids].sort().join('|');

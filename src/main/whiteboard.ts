@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionPreview } from '../shared/types';
+import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionInput, WhiteboardTaskPromotionPreview } from '../shared/types';
+import { isWhiteboardSelectionTask } from '../shared/whiteboard-selection-task';
 import {
   WHITEBOARD_COLUMN_GAP, WHITEBOARD_COLUMN_MIN_HEIGHT, WHITEBOARD_COLUMN_PADDING, WHITEBOARD_COLUMN_TOP,
   WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH,
@@ -584,13 +585,17 @@ export function acceptWhiteboardNodeDraft(store: StudioStore, input: { projectId
 type PromotionIdea = { id: string; project_id: string; card_id: string | null; updated_at: string; synthesis_sources_json: string | null };
 
 /** Read the real outcome before a separate, version-bound confirmation. */
-export function previewWhiteboardTaskPromotion(store: StudioStore, input: { projectId: string; nodeId: string; columnId: string }): WhiteboardTaskPromotionPreview {
+export function previewWhiteboardTaskPromotion(store: StudioStore, input: WhiteboardTaskPromotionInput): WhiteboardTaskPromotionPreview {
   if (!input || typeof input.projectId !== 'string' || typeof input.nodeId !== 'string' || typeof input.columnId !== 'string')
     throw new Error('Whiteboard task promotion is invalid.');
   store.project(input.projectId);
   const saved = requiredNode(store, input.nodeId);
   if (saved.projectId !== input.projectId) throw new Error('Whiteboard item does not belong to this project.');
-  if (saved.planState !== 'accepted') throw new Error('Accept the Whiteboard draft before creating a board card.');
+  if (input.acceptDraft === true) {
+    if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(input.projectId))
+      throw new Error('Review team drafts on the shared Whiteboard.');
+    if (!isWhiteboardSelectionTask(saved)) throw new Error('Review this Whiteboard item individually.');
+  } else if (saved.planState !== 'accepted') throw new Error('Accept the Whiteboard draft before creating a board card.');
   const acceptedIdeaNote = saved.shape === 'note' && Boolean(saved.sourceIdeaId) && saved.reference?.kind === 'idea';
   if (saved.reference?.kind !== 'card' && ((saved.reference && saved.reference.kind !== 'idea') ||
     (saved.shape !== 'card' && saved.shape !== 'step' && !acceptedIdeaNote)))
@@ -618,17 +623,17 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: { proj
     sourceIdeaId: saved.sourceIdeaId ?? null, columnId: column.id, columnName: column.name, synthesisSources };
   const previewToken = createHash('sha256').update(JSON.stringify({ ...details, requestedColumnId: input.columnId,
     cardUpdatedAt: card?.updatedAt ?? null, ideaUpdatedAt: idea?.updated_at ?? null,
-    requestedColumnAutoStart: requestedColumn.autoStart, queueState })).digest('hex');
+    requestedColumnAutoStart: requestedColumn.autoStart, queueState, acceptDraft: input.acceptDraft === true,
+    planState: saved.planState })).digest('hex');
   return { ...details, previewToken };
 }
 
 /** Promote one reviewed visual step while retaining its single Whiteboard and Board identity. */
-export function promoteWhiteboardNodeToCard(store: StudioStore, input: { projectId: string; nodeId: string; columnId: string; expectedUpdatedAt: string; previewToken?: string }): Card {
+export function promoteWhiteboardNodeToCard(store: StudioStore, input: WhiteboardTaskPromotionInput & { expectedUpdatedAt: string; previewToken?: string }): Card {
   if (!input || typeof input !== 'object') throw new Error('Whiteboard promotion needs a current preview.');
   return store.db.transaction(() => {
     const saved = requiredNode(store, input.nodeId);
     if (saved.projectId !== input.projectId) throw new Error('Whiteboard item does not belong to this project.');
-    if (saved.planState !== 'accepted') throw new Error('Accept the Whiteboard draft before creating a board card.');
     if (saved.updatedAt !== input.expectedUpdatedAt) throw new Error('Whiteboard item changed since review. Reload and try again.');
     const preview = previewWhiteboardTaskPromotion(store, input);
     if (typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
@@ -652,8 +657,9 @@ export function promoteWhiteboardNodeToCard(store: StudioStore, input: { project
     }
     linkSynthesisSourcesToCard(store, input.projectId, preview.synthesisSources, card.id);
     const stamp = new Date(Math.max(Date.now(), Date.parse(saved.updatedAt) + 1)).toISOString();
-    store.db.prepare("UPDATE whiteboard_nodes SET plan_state = 'accepted', reference_kind = 'card', card_id = ?, folder_path = NULL, content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND project_id = ? AND updated_at = ?")
+    const linked = store.db.prepare("UPDATE whiteboard_nodes SET plan_state = 'accepted', reference_kind = 'card', card_id = ?, folder_path = NULL, content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND project_id = ? AND updated_at = ?")
       .run(card.id, stamp, input.nodeId, input.projectId, input.expectedUpdatedAt);
+    if (linked.changes !== 1) throw new Error('Whiteboard item changed since review. Reload and try again.');
     return card;
   }).immediate();
 }

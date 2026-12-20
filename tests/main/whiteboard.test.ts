@@ -402,6 +402,61 @@ describe('project whiteboard', () => {
     reopened.close();
   });
 
+  it('accepts a selected local task only with its current preview and persists one linked card', () => {
+    const { store, file, project } = fixture();
+    const projectId = project.id;
+    const columnId = store.snapshot(projectId).columns.find(column => !column.autoStart)!.id;
+    const draft = createWhiteboardNode(store, { projectId, title: 'Update the menu', description: 'Use keyboard navigation',
+      x: 20, y: 30, shape: 'step', planState: 'draft' });
+    const input = { projectId, nodeId: draft.id, columnId, acceptDraft: true as const };
+    const preview = previewWhiteboardTaskPromotion(store, input);
+    const application = { ...input, expectedUpdatedAt: draft.updatedAt, previewToken: preview.previewToken };
+    expect(preview).toMatchObject({ title: draft.title, description: draft.description, mode: 'create', cardId: null });
+    expect(whiteboardSnapshot(store, projectId).nodes[0]).toMatchObject({ planState: 'draft', reference: null });
+    expect(() => promoteWhiteboardNodeToCard(store, { ...application, acceptDraft: undefined })).toThrow('Accept the Whiteboard draft');
+    expect(() => promoteWhiteboardNodeToCard(store, { ...application, previewToken: '0'.repeat(64) })).toThrow('changed since preview');
+    const before = store.snapshot(projectId).cards.length;
+    store.db.exec('CREATE TEMP TRIGGER block_link BEFORE UPDATE ON whiteboard_nodes BEGIN SELECT RAISE(IGNORE); END');
+    expect(() => promoteWhiteboardNodeToCard(store, application)).toThrow('changed since review');
+    store.db.exec('DROP TRIGGER block_link');
+    expect(store.snapshot(projectId).cards).toHaveLength(before);
+    expect(whiteboardSnapshot(store, projectId).nodes[0]).toMatchObject({ planState: 'draft', reference: null });
+    const card = promoteWhiteboardNodeToCard(store, application);
+    expect(() => promoteWhiteboardNodeToCard(store, application)).toThrow('changed since review');
+    store.close();
+    const reopened = new StudioStore(file);
+    expect(whiteboardSnapshot(reopened, projectId).nodes[0]).toMatchObject({
+      id: draft.id, planState: 'accepted', reference: { kind: 'card', cardId: card.id },
+    });
+    expect(reopened.snapshot(projectId).cards).toHaveLength(before + 1);
+    expect(reopened.snapshot(projectId).sessions).toHaveLength(0);
+    reopened.close();
+  });
+
+  it('keeps questions, notes, linked boxes, ideas and shared projects outside local selection acceptance', () => {
+    const { store, project, card } = fixture();
+    const projectId = project.id;
+    const columnId = store.snapshot(projectId).columns.find(column => !column.autoStart)!.id;
+    const idea = saveIdea(store, { projectId, title: 'Confirm individually', body: 'Review first', category: 'idea', turns: [] });
+    const draft = { projectId, title: 'Plan', x: 10, y: 10, shape: 'card' as const, planState: 'draft' as const };
+    for (const options of [{ title: 'Which mode?' }, { title: '需要什么？' }, { shape: 'decision' }, { shape: 'note' },
+      { reference: { kind: 'idea', ideaId: idea.id } }, { reference: { kind: 'card', cardId: card.id } }] as const) {
+      const node = createWhiteboardNode(store, { ...draft, ...options });
+      expect(() => previewWhiteboardTaskPromotion(store, { projectId, nodeId: node.id, columnId, acceptDraft: true }))
+        .toThrow('individually');
+    }
+    const task = createWhiteboardNode(store, draft);
+    const input = { projectId, nodeId: task.id, columnId, acceptDraft: true as const };
+    const preview = previewWhiteboardTaskPromotion(store, input);
+    createTeamWorkspace(store.db, { workspaceName: 'Shared', ownerName: 'Owner', projectId });
+    expect(() => promoteWhiteboardNodeToCard(store, { ...input, expectedUpdatedAt: task.updatedAt, previewToken: preview.previewToken }))
+      .toThrow('shared Whiteboard');
+    expect(whiteboardSnapshot(store, projectId).nodes.find(node => node.id === task.id))
+      .toMatchObject({ planState: 'draft', reference: null });
+    expect(store.snapshot(projectId).cards).toHaveLength(1);
+    store.close();
+  });
+
   it('binds a task promotion to the reviewed node and destination without creating a card on a stale preview', () => {
     const { store, project } = fixture();
     const column = store.snapshot(project.id).columns[0]!;
