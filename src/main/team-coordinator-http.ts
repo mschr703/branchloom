@@ -51,7 +51,8 @@ import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
-import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
+import type { TeamBoardMaintenance } from './team-whiteboard-auto-fill';
+import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
   decideTeamPlanBundle, decideTeamPlanRequest, listTeamPlanBundles, listTeamPlanRequests,
   previewTeamPlanBundle, previewTeamPlanRequest, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
@@ -212,7 +213,8 @@ export class TeamCoordinatorHttp {
     private readonly hostedAccountsRequired = false,
     private readonly allowProjectWrite?: (projectId: string, expectedRevision?: string) => boolean,
     // Optional source of labels explicitly shared with the project. Local card metadata stays private.
-    private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>) {
+    private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>,
+    private readonly boardMaintenance?: TeamBoardMaintenance) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
   }
 
@@ -254,6 +256,13 @@ export class TeamCoordinatorHttp {
       const now = this.now();
       // Discard stale frames even if nobody is watching or the next database refresh fails.
       this.liveState.previews.expire(now);
+      // Run even with zero subscribers. A hosted coordinator needs a current service-side grant.
+      const policy = this.boardMaintenance ?? (!this.hostedAccountsRequired && !this.allowProjectWrite
+        ? { writable: () => true } : null);
+      if (policy) {
+        try { flushTeamBoardAutoFill(this.store, policy); }
+        catch { /* Retry a busy or unavailable store on the next heartbeat. */ }
+      }
       this.refreshPresence(); this.refreshWhiteboard();
       if (now - lastPrune >= 60_000) {
         lastPrune = now;

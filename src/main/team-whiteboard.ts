@@ -7,6 +7,8 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
 import type { StudioStore } from './store';
 import { teamBoardSnapshot } from './team-board';
 import { MAX_TEAM_BOARD_CARDS, teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
+import { installTeamBoardAutoFill, teamBoardAutoFill, setTeamBoardAutoFill, reconcileTeamBoardCards,
+  type TeamBoardMaintenance } from './team-whiteboard-auto-fill';
 import { placeWhiteboardCards } from './whiteboard-board-map';
 import { MAX_WHITEBOARD_FREE_LINES, whiteboardFreeLines } from './whiteboard-lines';
 import { checkedTeamWhiteboardProjection, localWhiteboardAttachment, projectTeamNode } from './team-whiteboard-projection';
@@ -136,6 +138,7 @@ export function installTeamWhiteboard(db: Database.Database): void {
       SELECT OLD.project_id, 1 WHERE EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id)
       ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
     END;`);
+  installTeamBoardAutoFill(db);
   // Existing workspaces retain their pending requests and idempotent accept records.
   for (const table of ['team_whiteboard_promotions', 'team_plan_requests']) {
     const columns = db.pragma(`table_info(${table})`) as Array<{ name: string }>;
@@ -207,7 +210,13 @@ function checkedKeys(value: Record<string, unknown>, allowed: readonly string[],
 function checkedOperation(value: unknown): TeamWhiteboardOperation {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid team Whiteboard operation.');
   const item = value as Record<string, unknown>;
-  if (item.kind === 'sync-board-cards') {
+  if (item.kind === 'set-board-auto-fill') {
+    const keys = ['kind', 'enabled', 'expectedVersion'];
+    checkedKeys(item, keys, keys);
+    if (typeof item.enabled !== 'boolean' || typeof item.expectedVersion !== 'number' ||
+      !Number.isSafeInteger(item.expectedVersion) || item.expectedVersion < 0 || item.expectedVersion === Number.MAX_SAFE_INTEGER)
+      throw new Error('Invalid team Whiteboard operation.');
+  } else if (item.kind === 'sync-board-cards') {
     checkedKeys(item, ['kind', 'cardIds'], ['kind', 'cardIds']);
     if (!Array.isArray(item.cardIds) || !item.cardIds.length || item.cardIds.length > MAX_TEAM_BOARD_CARDS ||
       !item.cardIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(item.cardIds).size !== item.cardIds.length)
@@ -279,35 +288,45 @@ export function readTeamWhiteboard(store: StudioStore, input: { credential: stri
   projectId: string }): TeamWhiteboardSnapshot {
   return store.db.transaction(() => {
     requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
-    const board = whiteboardSnapshot(store, input.projectId);
-    const sharedBoard = teamBoardSnapshot(store, input.projectId);
-    const sharedCards = new Map(sharedBoard.cards.map((card) => [card.id, card]));
-    const sharedColumns = new Map(sharedBoard.columns.map((column) => [column.id, column.name]));
-    const nodeVersions = new Map((store.db.prepare('SELECT id, content_revision, plan_state FROM whiteboard_nodes WHERE project_id = ?')
-      .all(input.projectId) as Array<{ id: string; content_revision: number; plan_state: 'draft' | 'accepted' }>).map((row) => [row.id, row]));
-    const edgeVersions = new Map((store.db.prepare('SELECT id, content_revision, plan_state FROM whiteboard_edges WHERE project_id = ?')
-      .all(input.projectId) as Array<{ id: string; content_revision: number; plan_state: 'draft' | 'accepted' }>).map((row) => [row.id, row]));
-    if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
-      .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
-    const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
-      columnsEnabled: true, boardMapEnabled: true, sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
-      nodes: board.nodes.map((node) => {
-        const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;
-        return { ...node,
-          title: node.reference?.kind === 'card' ? linked?.title ?? '[Karte im Team-Board nicht sichtbar]' : node.title,
-          linkedTask: node.reference?.kind === 'card' && linked ? {
-            cardId: linked.id, columnId: linked.columnId,
-            columnName: sharedColumns.get(linked.columnId) ?? '[Spalte nicht sichtbar]', archived: false,
-          } : null,
-          revision: nodeVersions.get(node.id)?.content_revision ?? 0,
-          planState: nodeVersions.get(node.id)?.plan_state ?? 'accepted' as const };
-      }),
-      edges: board.edges.map((edge) => ({ ...edge, revision: edgeVersions.get(edge.id)?.content_revision ?? 0,
-        planState: edgeVersions.get(edge.id)?.plan_state ?? 'accepted' as const })) });
-    if (Buffer.byteLength(JSON.stringify(result)) > MAX_SNAPSHOT_BYTES)
-      throw new Error('Whiteboard snapshot is too large for team preview.');
-    return result;
+    return projectWhiteboardSnapshot(store, input);
   })();
+}
+
+export function flushTeamBoardAutoFill(store: StudioStore, policy: TeamBoardMaintenance): void {
+  reconcileTeamBoardCards(store, policy, projectId => projectWhiteboardSnapshot(store, { projectId }));
+}
+
+// Only called during an authorized read or to enforce the same wire limits on a background write.
+function projectWhiteboardSnapshot(store: StudioStore, input: { projectId: string }): TeamWhiteboardSnapshot {
+  const board = whiteboardSnapshot(store, input.projectId);
+  const sharedBoard = teamBoardSnapshot(store, input.projectId);
+  const sharedCards = new Map(sharedBoard.cards.map((card) => [card.id, card]));
+  const sharedColumns = new Map(sharedBoard.columns.map((column) => [column.id, column.name]));
+  const nodeVersions = new Map((store.db.prepare('SELECT id, content_revision, plan_state FROM whiteboard_nodes WHERE project_id = ?')
+    .all(input.projectId) as Array<{ id: string; content_revision: number; plan_state: 'draft' | 'accepted' }>).map((row) => [row.id, row]));
+  const edgeVersions = new Map((store.db.prepare('SELECT id, content_revision, plan_state FROM whiteboard_edges WHERE project_id = ?')
+    .all(input.projectId) as Array<{ id: string; content_revision: number; plan_state: 'draft' | 'accepted' }>).map((row) => [row.id, row]));
+  if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
+    .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
+  const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
+    columnsEnabled: true, boardMapEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
+    sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
+    nodes: board.nodes.map((node) => {
+      const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;
+      return { ...node,
+        title: node.reference?.kind === 'card' ? linked?.title ?? '[Karte im Team-Board nicht sichtbar]' : node.title,
+        linkedTask: node.reference?.kind === 'card' && linked ? {
+          cardId: linked.id, columnId: linked.columnId,
+          columnName: sharedColumns.get(linked.columnId) ?? '[Spalte nicht sichtbar]', archived: false,
+        } : null,
+        revision: nodeVersions.get(node.id)?.content_revision ?? 0,
+        planState: nodeVersions.get(node.id)?.plan_state ?? 'accepted' as const };
+    }),
+    edges: board.edges.map((edge) => ({ ...edge, revision: edgeVersions.get(edge.id)?.content_revision ?? 0,
+      planState: edgeVersions.get(edge.id)?.plan_state ?? 'accepted' as const })) });
+  if (Buffer.byteLength(JSON.stringify(result)) > MAX_SNAPSHOT_BYTES)
+    throw new Error('Whiteboard snapshot is too large for team preview.');
+  return result;
 }
 
 /** Placement depends on the entire stack. Independent text edits still commute across IDs. */
@@ -318,6 +337,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
   const operationHash = digest(operation);
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'edit_draft');
+    if (operation.kind === 'set-board-auto-fill') promotionActor(store, input.credential, input.projectId);
     const old = store.db.prepare(`SELECT actor_id, project_id, operation_hash, result_json
       FROM team_whiteboard_commands WHERE workspace_id = ? AND mutation_id = ?`)
       .get(actor.workspaceId, input.mutationId) as CommandRow | undefined;
@@ -331,7 +351,9 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
     const before = revision(store, projectId);
     const write = columnWrite(store, projectId, actor);
     let result: Omit<TeamWhiteboardMutationResult, 'projectId' | 'revision' | 'repeated'> = {};
-    if (operation.kind === 'sync-board-cards') {
+    if (operation.kind === 'set-board-auto-fill') {
+      setTeamBoardAutoFill(store.db, projectId, operation.enabled, operation.expectedVersion);
+    } else if (operation.kind === 'sync-board-cards') {
       // Only accept IDs from the current shared projection. Never fall back to
       // local cards, client titles or a focused card outside the visible slice.
       const visible = teamBoardSnapshot(store, projectId);

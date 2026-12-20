@@ -124,6 +124,161 @@ const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(10_000); 
 const mapped = { ...board, boardMapEnabled: true as const, nodes: [{ ...box('placed', 50, null),
   reference: { kind: 'card' as const, cardId: 'a' } }] };
 
+const projectMap = { ...mapped, boardAutoFill: { enabled: false, version: 3 } };
+const projectAuto = '[data-wb-board-map=project-auto]';
+const projectSwitch = () => find<HTMLInputElement>(projectAuto);
+
+it('uses the confirmed project policy even if this device previously opted in', async () => {
+  vi.useFakeTimers();
+  const key = 'branchloom:team-whiteboard-board-cards:v1:["ws","p","person"]';
+  localStorage.setItem(key, 'on');
+  const { stream, mutate, load, teamBoard } = await setup(projectMap, true, true, cards);
+  await stream('connected');
+  await tick();
+  expect(teamBoard).not.toHaveBeenCalled();
+  await openMap();
+  expect(find(teamAuto)).toBeNull();
+  expect(projectSwitch().checked).toBe(false);
+  expect(projectSwitch().disabled).toBe(false);
+  expect(find('.wb-project-map-setting').textContent).toContain('geschlossenem Whiteboard');
+  const enabled = { ...mapped, revision: 9, boardAutoFill: { enabled: true, version: 4 } };
+  load.mockResolvedValue(enabled);
+  await click(projectAuto);
+  expect(mutate).toHaveBeenCalledExactlyOnceWith({
+    workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', mutationId: expect.any(String),
+    operation: { kind: 'set-board-auto-fill', enabled: true, expectedVersion: 3 },
+  });
+  expect(load).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person' });
+  expect(projectSwitch().checked).toBe(true);
+  await tick();
+  expect(teamBoard).toHaveBeenCalledTimes(1); // Only the explicit preview, never a renderer poll.
+  expect(mutate).toHaveBeenCalledTimes(1);
+  load.mockResolvedValue({ ...mapped, revision: 10, boardAutoFill: { enabled: false, version: 5 } });
+  await click(projectAuto);
+  expect(mutate.mock.calls[1]![0].operation).toEqual({ kind: 'set-board-auto-fill', enabled: false, expectedVersion: 4 });
+  expect(projectSwitch().checked).toBe(false);
+  await tick();
+  expect(mutate).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem(key)).toBe('on'); // The legacy preference was never written.
+});
+
+it.each([[false, false], [true, false], [false, true]])('shows the shared status without granting project changes (edit %s, accept %s)', async (edit, accept) => {
+  const { stream, load, mutate } = await setup(projectMap, edit, accept, cards);
+  await stream('connected');
+  await openMap();
+  expect(projectSwitch().disabled).toBe(true);
+  expect(find('.wb-project-map-setting').textContent).toContain('Projekt-Admins');
+  expect(Boolean(find('[data-wb-board-map=sync]'))).toBe(edit);
+  expect(find(teamAuto)).toBeNull();
+  await click(projectAuto);
+  load.mockResolvedValue({ ...mapped, revision: 11, boardAutoFill: { enabled: true, version: 4 } });
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  expect(projectSwitch().checked).toBe(true);
+  expect(projectSwitch().disabled).toBe(true);
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+it('never accepts a pre-write snapshot as confirmation when a concurrent refresh is pending', async () => {
+  const { stream, mutate, load } = await setup(projectMap, true, true, cards);
+  await openMap();
+  expect(projectSwitch().disabled).toBe(true);
+  await stream('connected');
+  let release!: () => void;
+  load.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(projectMap); }));
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  await click(projectAuto);
+  expect(projectSwitch().checked).toBe(false);
+  expect(projectSwitch().disabled).toBe(true);
+  await click(projectAuto);
+  expect(mutate).toHaveBeenCalledTimes(1);
+  load.mockResolvedValue({ ...mapped, revision: 9, boardAutoFill: { enabled: true, version: 4 } });
+  await act(async () => release());
+  expect(projectSwitch().disabled).toBe(false);
+  expect(projectSwitch().checked).toBe(true);
+  expect(find('.wb-board-map-panel [role=alert]')).toBeNull();
+  await stream('error');
+  expect(projectSwitch().disabled).toBe(true);
+});
+
+it('re-reads a rejected change and never offers to replay a project setting as a draft', async () => {
+  vi.useFakeTimers();
+  const { stream, mutate, load } = await setup(projectMap, true, true, cards);
+  await stream('connected');
+  await openMap();
+  load.mockResolvedValue({ ...mapped, revision: 10, boardAutoFill: { enabled: true, version: 6 } });
+  mutate.mockRejectedValueOnce(new Error('Conflict'));
+  await click(projectAuto);
+  expect(projectSwitch().checked).toBe(true);
+  expect(find('.wb-board-map-panel [role=alert]').textContent).toContain('nicht bestätigt');
+  expect(find('.team-wb-unsaved')).toBeNull();
+  expect(find('.team-wb-outbox')).toBeNull();
+  await tick();
+  expect(mutate).toHaveBeenCalledTimes(1);
+  load.mockResolvedValue({ ...mapped, revision: 11, boardAutoFill: { enabled: false, version: 7 } });
+  await click(projectAuto);
+  expect(mutate.mock.calls[1]![0].operation.expectedVersion).toBe(6);
+  expect(find('.wb-board-map-panel [role=alert]')).toBeNull();
+});
+
+it('keeps the host decision on stale acknowledgement and isolates pending replies across accounts', async () => {
+  const { stream, mutate, load, render } = await setup(projectMap, true, true, cards);
+  await stream('connected');
+  await openMap();
+  await click(projectAuto);
+  expect(projectSwitch().checked).toBe(false); // The host still reported version 3.
+  expect(find('.wb-board-map-panel [role=alert]').textContent).toContain('nicht bestätigt');
+  let release!: () => void;
+  mutate.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    release = () => reject(new Error('Late reply'));
+  }));
+  await click(projectAuto);
+  expect(projectSwitch().disabled).toBe(true);
+  load.mockResolvedValue({ ...mapped, revision: 10, boardAutoFill: { enabled: true, version: 5 } });
+  await render('second');
+  await stream('connected');
+  await openMap();
+  const reads = load.mock.calls.length;
+  await act(async () => release());
+  expect(load).toHaveBeenCalledTimes(reads);
+  expect(projectSwitch().checked).toBe(true);
+  expect(projectSwitch().disabled).toBe(false);
+  expect(find('.wb-board-map-panel [role=alert]')).toBeNull();
+});
+
+it('allows an admin to turn off a paused project policy even if the card preview is unavailable', async () => {
+  const { load, mutate, stream, teamBoard } = await setup({ ...mapped,
+    boardAutoFill: { enabled: true, version: 1, blocked: 'capacity' } }, true, true, null);
+  teamBoard.mockRejectedValue(new Error('Offline'));
+  await stream('connected');
+  await openMap();
+  expect(projectSwitch().checked).toBe(true);
+  expect(projectSwitch().disabled).toBe(false);
+  expect(find('.wb-board-map-panel').textContent).toContain('fehlt Platz');
+  load.mockResolvedValue({ ...mapped, revision: 12, boardAutoFill: { enabled: true, version: 1, blocked: 'error' } });
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  expect(find('.wb-board-map-panel').textContent).toContain('konnte die Karten nicht ergänzen');
+  load.mockResolvedValue({ ...mapped, revision: 13, boardAutoFill: { enabled: false, version: 2 } });
+  await click(projectAuto);
+  expect(projectSwitch().checked).toBe(false);
+  expect(projectSwitch().disabled).toBe(true);
+  expect(mutate).toHaveBeenCalledTimes(1);
+});
+
+it('discards a legacy in-flight poll as soon as the server advertises project support', async () => {
+  const { stream, load, teamBoard, mutate } = await setup(mapped, true, true, cards);
+  await stream('connected');
+  await openMap();
+  let finish!: () => void;
+  teamBoard.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(cards); }));
+  await click(teamAuto);
+  load.mockResolvedValue(projectMap);
+  await click('[aria-label="Whiteboard aktualisieren"]');
+  await act(async () => finish());
+  expect(find(teamAuto)).toBeNull();
+  expect(projectSwitch().checked).toBe(false);
+  expect(mutate).not.toHaveBeenCalled();
+});
+
 it('opts in per team member, project and workspace and reconciles only fresh missing IDs without moving the viewport', async () => {
   vi.useFakeTimers();
   const { render, stream, mutate, teamBoard, load } = await setup(mapped, true, false, cards);

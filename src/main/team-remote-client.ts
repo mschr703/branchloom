@@ -1524,32 +1524,46 @@ export class TeamRemoteClient {
 
   async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string; expectedMemberId?: string;
     operation: TeamWhiteboardOperation }, expectedSession?: { memberId: string; fingerprint: string }): Promise<TeamWhiteboardMutationResult> {
-    if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard command.');
-    const memberId = await this.whiteboardMember(input.workspaceId);
-    if (input.expectedMemberId !== undefined && memberId !== input.expectedMemberId)
+    const { workspaceId, projectId, mutationId, operation } = input;
+    if (![workspaceId, projectId, mutationId].every(id => typeof id === 'string' && UUID.test(id)) || !record(operation))
+      throw new Error('Invalid team Whiteboard command.');
+    const projectSetting = operation.kind === 'set-board-auto-fill';
+    if (projectSetting) {
+      if (!input.expectedMemberId || !UUID.test(input.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
+      if (typeof operation.enabled !== 'boolean' || !Number.isSafeInteger(operation.expectedVersion) ||
+        operation.expectedVersion < 0 || operation.expectedVersion === Number.MAX_SAFE_INTEGER ||
+        Object.keys(operation).some(key => !['kind', 'enabled', 'expectedVersion'].includes(key)))
+        throw new Error('Invalid team Whiteboard command.');
+    }
+    const session = projectSetting || expectedSession ? await this.checkoutSession(workspaceId, expectedSession) : undefined;
+    const memberId = session?.memberId ?? await this.whiteboardMember(workspaceId);
+    if (!UUID.test(memberId) || (input.expectedMemberId !== undefined && memberId !== input.expectedMemberId))
       throw new TeamRemoteAccessDeniedError(403);
-    if (expectedSession) await this.checkoutSession(input.workspaceId, expectedSession);
-    if (this.whiteboardSending.has(input.mutationId)) throw new Error('Whiteboard change is already being sent.');
-    if (this.whiteboardDiscarding.has(input.mutationId)) throw new Error('Whiteboard change is being discarded.');
-    this.whiteboardSending.add(input.mutationId);
+    if (this.whiteboardSending.has(mutationId)) throw new Error('Whiteboard change is already being sent.');
+    if (this.whiteboardDiscarding.has(mutationId)) throw new Error('Whiteboard change is being discarded.');
+    this.whiteboardSending.add(mutationId);
     let queued = false;
     try {
-      await this.whiteboardOutbox?.enqueue({ ...input, memberId });
-      queued = true;
-      const value = record(await this.authenticated(input.workspaceId,
-        `/v1/projects/${input.projectId}/whiteboard/mutations`,
-        { mutationId: input.mutationId, operation: input.operation }, MAX_RESPONSE, memberId, 15_000, expectedSession));
+      // A lost setting response requires a fresh project read, never an offline replay.
+      if (!projectSetting) {
+        await this.whiteboardOutbox?.enqueue({ ...input, memberId });
+        queued = true;
+      }
+      const value = record(await this.authenticated(workspaceId, `/v1/projects/${projectId}/whiteboard/mutations`,
+        { mutationId, operation }, MAX_RESPONSE, memberId, 15_000, session));
       const receipt = checkedTeamWhiteboardReceipt(value as unknown as TeamWhiteboardMutationResult,
-        input.projectId, input.operation);
-      await this.whiteboardOutbox?.discard({ ...input, memberId });
+        projectId, operation);
+      if (queued) await this.whiteboardOutbox?.discard({ ...input, memberId });
       return receipt;
     } catch (error) {
-      if (queued) await this.whiteboardOutbox?.mark({ workspaceId: input.workspaceId,
-        projectId: input.projectId, memberId, mutationId: input.mutationId,
+      if (queued) await this.whiteboardOutbox?.mark({ workspaceId, projectId, memberId, mutationId,
         state: error instanceof Error && error.message === 'Team data changed. Reload before retrying.' ?
           'conflict' : 'uncertain' });
       throw error;
-    } finally { this.whiteboardSending.delete(input.mutationId); }
+    } finally {
+      this.whiteboardSending.delete(mutationId);
+      if (projectSetting) await this.checkoutSession(workspaceId, session);
+    }
   }
 
   async pendingWhiteboardMutations(input: { workspaceId: string; projectId: string }): Promise<PendingTeamWhiteboardMutation[]> {

@@ -63,6 +63,7 @@ function RequestFeedback({ request, onOpenCard }: { request: TeamPlanRequest; on
 
 function outboxSummary(operation: TeamWhiteboardOperation): string {
   switch (operation.kind) {
+    case 'set-board-auto-fill': return 'Automatik für Board-Karten';
     case 'sync-board-cards': return `Board-Karten verknüpfen · ${operation.cardIds.length}`;
     case 'create-node': return `Neue Box: ${operation.title}`;
     case 'update-node': return `Box ändern: ${operation.title ?? operation.id.slice(0, 8)}`;
@@ -173,10 +174,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [reviewBoard, setReviewBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [checkingBoard, setCheckingBoard] = useState(false);
   const [mapError, setMapError] = useState('');
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyError, setPolicyError] = useState(false);
+  const policyWrite = useRef<{ enabled: boolean; version: number; verifying: boolean } | null>(null);
   const boardRequest = useRef(0);
   const mapBoard = reviewBoard ?? board;
-  const cardPreview = useMemo(() => snapshot?.boardMapEnabled && mapBoard && canEdit && snapshot.projectId === projectId
-    ? teamWhiteboardCardPreview(projectId, mapBoard, snapshot.nodes) : null, [snapshot, mapBoard, canEdit, projectId]);
+  const projectPolicy = snapshot?.projectId === projectId ? snapshot.boardAutoFill : undefined;
+  const cardPreview = useMemo(() => snapshot?.boardMapEnabled && mapBoard && snapshot.projectId === projectId
+    ? teamWhiteboardCardPreview(projectId, mapBoard, snapshot.nodes) : null, [snapshot, mapBoard, projectId]);
   const [nodes, setNodes, changeSaved] = useNodesState<Node>([]);
   const [selectedColumnId, setSelectedColumnId] = useState('');
   const [movingColumn, setMovingColumn] = useState<ColumnMove | null>(null);
@@ -259,9 +264,13 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     const currentGeneration = generation.current;
     if (inFlightGeneration.current === currentGeneration) { queuedRefresh.current = true; return; }
     inFlightGeneration.current = currentGeneration;
+    // A read already in flight at the time of a policy change cannot verify that write.
+    const verification = policyWrite.current?.verifying ? policyWrite.current : null;
     try {
-      const next = await window.studio.teamWhiteboard({ workspaceId, projectId });
+      const next = await window.studio.teamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId });
       if (currentGeneration !== generation.current) return;
+      if (verification && (next.boardAutoFill?.enabled !== verification.enabled ||
+        next.boardAutoFill.version <= verification.version)) setPolicyError(true);
       setSnapshot(next); setStale(false); if (!pendingRef.current) setError(''); setLoading(false);
       const columnIds = new Set(next.sections?.filter(item => item.layout === 'column').map(item => item.id));
       setSelectedColumnId(current => columnIds.has(current) ? current : '');
@@ -307,6 +316,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       }; }));
     } catch (reason) {
       if (currentGeneration !== generation.current) return;
+      if (verification) setPolicyError(true);
       setError(`${messageOf(reason)} · Angezeigter Stand ist möglicherweise veraltet.`); setLoading(false); setStale(true);
       // A stale or revoked snapshot must not leave a previously selected AI
       // source (and any answer based on it) shareable during reconnect.
@@ -314,12 +324,16 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       setNodes((current) => current.map((node) => ({ ...node, selected: false })));
       // Keep a dirty local edit visible. A failed or oversized initial snapshot never renders partial data.
     } finally {
+      if (verification && policyWrite.current === verification && generation.current === currentGeneration) {
+        policyWrite.current = null;
+        setSavingPolicy(false);
+      }
       if (inFlightGeneration.current === currentGeneration) {
         inFlightGeneration.current = null;
         if (queuedRefresh.current && generation.current === currentGeneration) { queuedRefresh.current = false; void refresh(); }
       }
     }
-  }, [workspaceId, projectId, openNodeId, setNodes]);
+  }, [workspaceId, projectId, memberId, openNodeId, setNodes]);
 
   const refreshOutbox = useCallback(async (): Promise<OutboxItem[] | null> => {
     const currentGeneration = generation.current;
@@ -340,6 +354,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   useEffect(() => {
     generation.current++;
     queuedRefresh.current = false;
+    policyWrite.current = null; setSavingPolicy(false); setPolicyError(false);
     openedNode.current = '';
     selectedIdsRef.current = [];
     setSnapshot(null); setNodes([]); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null);
@@ -910,7 +925,26 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   }
 
   function unsupported(operation: TeamWhiteboardOperation) {
+    // A project setting is never a draft and must never be replayed from the draft outbox.
+    if (operation.kind === 'set-board-auto-fill') return true;
     return operation.kind === 'sync-board-cards' ? !snapshot?.boardMapEnabled : usesTeamColumns(operation) && !snapshot?.columnsEnabled;
+  }
+
+  async function changeProjectAutoFill(enabled: boolean) {
+    if (!projectPolicy || policyWrite.current || !writable || !canAcceptPlan || connection !== 'live' ||
+      enabled === projectPolicy.enabled || (enabled && mapBlocked)) return;
+    const write = { enabled, version: projectPolicy.version, verifying: false };
+    policyWrite.current = write;
+    setSavingPolicy(true); setPolicyError(false);
+    try {
+      await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId,
+        mutationId: crypto.randomUUID(), operation: { kind: 'set-board-auto-fill', enabled, expectedVersion: write.version } });
+    } catch {
+      if (generation.current === scope) setPolicyError(true);
+    }
+    if (generation.current !== scope) return;
+    write.verifying = true;
+    await refresh();
   }
 
   // The hosted project route may still have the Board from when the view opened.
@@ -1054,11 +1088,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setNodes(current => current.map(node => ({ ...node, selected: ids.includes(node.id) })));
   }
   const shortcutsEnabled = !unsaved && !busy && !connector.picking && !newShape && !edgeDraft && !toolPaletteOpen && !!snapshot;
-  const mapPaused = batchOpen || checkingBoard || !writable || !shortcutsEnabled || !!outboxBusyId || !!editing || outboxLoading || !!outboxError ||
+  const mapPaused = batchOpen || checkingBoard || savingPolicy || !writable || !shortcutsEnabled || !!outboxBusyId || !!editing || outboxLoading || !!outboxError ||
     outbox.some(item => item.operation.kind === 'sync-board-cards');
   const mapBlocked = !reviewBoard || mapPaused;
   const autoFill = useTeamBoardAutoFill({ workspaceId, projectId, memberId, snapshot,
-    connected: writable && connection === 'live' && !outboxLoading && !!board,
+    connected: !snapshot?.boardAutoFill && writable && connection === 'live' && !outboxLoading && !!board,
     blocked: mapPaused || !!outbox.length || !!selected || !!selectedColumn || !!selectedEdge || !!selectedIds.length,
     readBoard: () => checkBoard(true),
     submit: cardIds => {
@@ -1078,11 +1112,13 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   return <section className="team-shared-whiteboard" aria-label="Gemeinsames Whiteboard"
     onKeyDown={event => whiteboardKey(event, shortcuts)}>
     <div className="team-wb-heading"><div><h3>Whiteboard</h3><p>Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.</p></div>
-      {cardPreview && mapBoard && !stale && <BoardMapPanel preview={cardPreview} error={mapError}
-        team={{ truncated: mapBoard.truncated, checking: checkingBoard, onOpen: checkBoard,
+      {!stale && (projectPolicy || (cardPreview && canEdit)) && <BoardMapPanel preview={cardPreview} error={mapError}
+        team={{ truncated: !!mapBoard?.truncated, checking: checkingBoard, onOpen: checkBoard, canEdit,
+          project: projectPolicy && { ...projectPolicy, saving: savingPolicy, error: policyError,
+            canChange: canEdit && canAcceptPlan, change: changeProjectAutoFill },
           autoFill, connected: connection === 'live' }} disabled={mapBlocked}
         busy={busy && pending?.operation.kind === 'sync-board-cards'} onSync={() => {
-          if (mapBlocked || pendingRef.current) return;
+          if (!cardPreview || mapBlocked || pendingRef.current || policyWrite.current) return;
           selectBoxes(false);
           void submit({ kind: 'sync-board-cards', cardIds: cardPreview.cardIds });
         }} />}

@@ -83,6 +83,9 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
   const { revision, repeated, section, node, edge, deletedId } = value;
   const receipt = { projectId, revision, repeated };
   switch (operation.kind) {
+    case 'set-board-auto-fill':
+      if (Object.keys(value).some(key => !Object.hasOwn(receipt, key))) throw new Error(invalid);
+      return receipt;
     case 'sync-board-cards':
       if (value.added == null || !bounded(value.added, 0, operation.cardIds.length)) throw new Error(invalid);
       return { ...receipt, added: value.added };
@@ -118,10 +121,16 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
 
 /** Optional v1 additions must be bounded and belong to this exact project before reaching React Flow. */
 export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): TeamWhiteboardSnapshot {
-  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled } = value;
+  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, boardAutoFill } = value;
   const sectionIds = new Set<string>(), lineIds = new Set<string>();
   valid(columnsEnabled === undefined || columnsEnabled === true);
   valid(boardMapEnabled === undefined || boardMapEnabled === true);
+  if (boardAutoFill !== undefined) {
+    valid(boardMapEnabled && boardAutoFill && typeof boardAutoFill === 'object' && !Array.isArray(boardAutoFill));
+    const { enabled, version, blocked } = boardAutoFill;
+    valid(typeof enabled === 'boolean' && Number.isSafeInteger(version) && version >= 0);
+    valid(blocked === undefined || (enabled && (blocked === 'capacity' || blocked === 'error')));
+  }
   valid(sections === undefined || (Array.isArray(sections) && sections.length <= 100));
   valid(lines === undefined || (Array.isArray(lines) && lines.length <= 500));
   const checkedSections = sections?.map(section => {
@@ -143,6 +152,8 @@ export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): 
   const nodes = value.nodes.map(node => checkedTeamNode(node, projectId, sections && sectionIds));
   return { projectId, revision, nodes, edges: value.edges,
     ...(boardMapEnabled && { boardMapEnabled }),
+    ...(boardAutoFill && { boardAutoFill: { enabled: boardAutoFill.enabled, version: boardAutoFill.version,
+      ...(boardAutoFill.blocked && { blocked: boardAutoFill.blocked }) } }),
     ...(columnsEnabled && checkedSections && { columnsEnabled }),
     ...(checkedSections && { sections: checkedSections }), ...(checkedLines && { lines: checkedLines }) };
 }

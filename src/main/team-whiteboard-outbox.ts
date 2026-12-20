@@ -20,6 +20,7 @@ export interface PendingTeamWhiteboardMutation {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// Administrative project settings require a live confirmation and must never be replayed as drafts.
 const KINDS = new Set<TeamWhiteboardOperation['kind']>(['sync-board-cards', 'create-node', 'update-node', 'delete-node',
   'create-edge', 'update-edge', 'delete-edge', 'create-column', 'update-column', 'delete-column', 'place-node']);
 const MAX_ITEMS = 100;

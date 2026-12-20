@@ -2,6 +2,12 @@ import type { WhiteboardEdge, WhiteboardEndMarker, WhiteboardFreeLine, Whiteboar
 
 export type TeamWhiteboardNode = WhiteboardNode & { revision: number; planState: 'draft' | 'accepted'; localAttachment?: true };
 export type TeamWhiteboardEdge = WhiteboardEdge & { revision: number; planState: 'draft' | 'accepted' };
+export interface TeamBoardAutoFill {
+  enabled: boolean;
+  version: number;
+  blocked?: 'capacity' | 'error';
+}
+
 export interface TeamWhiteboardSnapshot {
   projectId: string;
   revision: number;
@@ -10,11 +16,14 @@ export interface TeamWhiteboardSnapshot {
   /** Older v1 coordinators may omit geometry or only support read-only sections. */
   columnsEnabled?: true;
   boardMapEnabled?: true;
+  /** Omitted by coordinators that do not manage automatic card placement. */
+  boardAutoFill?: TeamBoardAutoFill;
   sections?: WhiteboardSection[];
   lines?: WhiteboardFreeLine[];
 }
 
 export type TeamWhiteboardOperation =
+  | { kind: 'set-board-auto-fill'; enabled: boolean; expectedVersion: number }
   | { kind: 'sync-board-cards'; cardIds: string[] }
   | { kind: 'create-column'; title: string; x: number; y: number }
   | { kind: 'update-column'; id: string; expectedUpdatedAt: string; title?: string; x?: number; y?: number }
