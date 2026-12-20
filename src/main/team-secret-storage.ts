@@ -23,7 +23,9 @@ const ENTROPY = 'Branchloom team secret master key v1';
 
 const windowsProtectionScript = (mode: 'protect' | 'unprotect') => [
   "$ErrorActionPreference = 'Stop'",
-  'Add-Type -AssemblyName System.Security',
+  // Load the signed framework assembly directly. Resolving the Add-Type cmdlet
+  // can exceed the key deadline in a clean Windows profile with a restricted module path.
+  "[void][System.Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')",
   '$line = [Console]::In.ReadLine()',
   "if ($null -eq $line -or $line.Length -gt 4096) { throw 'Invalid input' }",
   '$bytes = [Convert]::FromBase64String($line)',
@@ -35,9 +37,12 @@ const windowsProtectionScript = (mode: 'protect' | 'unprotect') => [
 /** Only a random master key crosses this pipe. Team credentials never enter PowerShell. */
 async function windowsProtect(mode: 'protect' | 'unprotect', input: Buffer): Promise<Buffer> {
   if (input.length > 2048) throw new Error('Protected team key is invalid.');
+  const system = process.env.SystemRoot;
+  if (!system || !/^[a-z]:[\\/]/i.test(system)) throw new Error('Windows team key protection could not start.');
+  const executable = join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = Buffer.from(windowsProtectionScript(mode), 'utf16le').toString('base64');
   return new Promise<Buffer>((resolve, reject) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', script], {
+    const child = spawn(executable, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', script], {
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
     let output = '';

@@ -35,6 +35,26 @@ describe.skipIf(process.platform !== 'win32')('Windows team secret storage', () 
     await expect(reopened.decryptStringAsync(ciphertext)).resolves.toEqual({ result: secret, shouldReEncrypt: false });
   });
 
+  it('opens a protected key without relying on the search path or user-installed PowerShell modules', async () => {
+    const root = fixture();
+    const text = randomUUID();
+    const original = new TeamSecretStorage(root, legacy, 'team-connections');
+    const encrypted = await original.encryptStringAsync(text);
+    const before = readFileSync(join(root, 'team-secret-key.bin'));
+    const path = process.env.PATH;
+    const modules = process.env.PSModulePath;
+    try {
+      process.env.PATH = root;
+      process.env.PSModulePath = root;
+      const reopened = new TeamSecretStorage(root, legacy, 'team-connections');
+      expect(await reopened.decryptStringAsync(encrypted)).toEqual({ result: text, shouldReEncrypt: false });
+      expect(readFileSync(join(root, 'team-secret-key.bin'))).toEqual(before);
+    } finally {
+      if (path === undefined) delete process.env.PATH; else process.env.PATH = path;
+      if (modules === undefined) delete process.env.PSModulePath; else process.env.PSModulePath = modules;
+    }
+  }, 30_000);
+
   it('separates the three team secret domains and detects tampering', async () => {
     const root = fixture();
     const kinds = ['team-connections', 'team-join-attempt', 'team-draft-outbox'] as const;
