@@ -15,13 +15,13 @@
   <a href="../../README.md">English</a> · <a href="de.md">Deutsch</a> · <a href="fr.md">Français</a> · <strong>简体中文</strong> · <a href="ru.md">Русский</a> · <a href="es.md">Español</a> · <a href="pt-BR.md">Português (Brasil)</a> · <a href="ja.md">日本語</a>
 </p>
 
-协作规划并用你自己的编程智能体构建软件——支持 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI 或自定义命令。每个任务都有一张卡片，集中管理计划、可视化白板、智能体会话、隔离的 Git 工作树和审查记录。你可以独自在本地文件夹中工作，也可以邀请队友使用同一个看板。即使没有 AI 账号，也能规划任务。
+先在白板上画出功能草图，再把工作拆成任务。例如，你可以让 Codex CLI 和 Claude Code 各负责一项任务，在各自的 Git 工作树中并行工作。合并前，逐项检查代码变更。你可以独自在本地文件夹中工作，也可以邀请队友加入同一个看板（预览功能）。规划任务无需 AI 账号。
 
-[![将一项步道任务移至“规划”列，切换到表格视图，再按名称找到同一项任务](../assets/atlas-tasks.gif)](https://gitbranchloom.com/zh-cn/demo/)
+[![将任务移至规划列，然后在 Branchloom 的表格视图中按名称找到同一项任务](../assets/atlas-tasks.gif)](https://gitbranchloom.com/zh-cn/demo/)
 
-*Atlas 是一个徒步路线指南示例项目。录屏展示的是桌面应用，其中的任务和智能体配置均为虚构示例。[查看看板](../assets/atlas-board.png) · [查看表格](../assets/atlas-table.png)*
+*录屏展示的是 Windows 版 Branchloom。Atlas 是示例项目，一款徒步路线指南。任务和智能体配置均为虚构示例。[查看看板](../assets/atlas-board.png) · [查看表格](../assets/atlas-table.png)*
 
-[在浏览器中体验 Atlas](https://gitbranchloom.com/zh-cn/demo/) · [搜索文档](https://gitbranchloom.com/zh-cn/docs/)<br>
+[在浏览器中试用 Branchloom 演示版](https://gitbranchloom.com/zh-cn/demo/) · [搜索文档](https://gitbranchloom.com/zh-cn/docs/)<br>
 此模拟使用示例数据，不会运行真实的智能体。
 
 <a id="start"></a>
@@ -29,7 +29,7 @@
 
 1. **打开项目。** 从 [Windows 最新版发布页](https://github.com/mschr703/branchloom/releases/latest) 下载 `Branchloom-Setup-<version>.exe` 安装程序。打开存放代码的文件夹。如果需要在相互隔离的环境中并行工作，请选择已有初始提交的 Git 仓库。
 2. **试用看板。** 选择「**新建任务**」，输入“编写测试运行说明”，然后按 Enter 键。切换到「**表格**」，为同一张卡片设置下一步、截止日期或优先级。
-3. **配置智能体。** 单独安装命令行工具（CLI）并登录——Branchloom 不是模型提供商，账号、费用和用量限额均由你选择的 CLI 提供商管理。在「**智能体**」中通过[智能体诊断](../AGENT_DIAGNOSTICS.md)检查配置，为当前任务选择配置文件。Branchloom 支持 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI（预览版）和自定义命令。
+3. **配置智能体。** 单独安装命令行工具（CLI），然后登录服务商账号。账号由服务商管理，费用和使用限额也由服务商设定。在「**智能体**」中通过[智能体诊断](../AGENT_DIAGNOSTICS.md)检查配置，为当前任务选择配置文件。Branchloom 支持 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI（预览版）和自定义命令。
 4. **选择工作目录。** 智能体默认在项目文件夹中工作。如果需要独立的代码副本，请在启动前启用单独的 [Git 工作树](../WORKTREES.md)。合并前请审查[代码更改](../DIFF_REVIEW.md)和测试结果。
 
 安装程序目前尚未签名。通过安装程序安装的应用会在应用更新前征求你的同意。便携版和源码版需要手动更新。录屏使用的是当前源码构建的版本，可能比已经发布的安装版更新。
@@ -38,7 +38,7 @@
 
 ## 先画出功能草图，再决定如何实现
 
-假设 Atlas 需要支持离线使用。用户保存一条徒步路线后失去网络信号，再次打开地图时会发生什么？试着在白板上画出这一过程，把各个步骤连起来，添加注释，再对照代码检查计划。在你选择要放到看板上的内容之前，草图会一直保留为草稿。
+假设你要给徒步路线指南添加离线地图。用户保存一条徒步路线后失去网络信号，再次打开地图时会发生什么？试着在白板上画出这一过程，把各个步骤连起来，添加注释，再对照代码检查计划。在你选择要放到看板上的内容之前，草图会一直保留为草稿。
 
 ![浏览白板工具，放大查看路线并切换主题](../assets/atlas-canvas.gif)
 

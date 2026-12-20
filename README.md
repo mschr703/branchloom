@@ -15,20 +15,20 @@
   <strong>English</strong> · <a href="docs/readme/de.md">Deutsch</a> · <a href="docs/readme/fr.md">Français</a> · <a href="docs/readme/zh-CN.md">简体中文</a> · <a href="docs/readme/ru.md">Русский</a> · <a href="docs/readme/es.md">Español</a> · <a href="docs/readme/pt-BR.md">Português (Brasil)</a> · <a href="docs/readme/ja.md">日本語</a>
 </p>
 
-Plan together and build with your own coding agents — Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, or custom commands. Give each task a place for its plan, visual whiteboard, agent session, isolated Git worktree and review. Work solo in a local folder or invite a teammate to the same board. Planning works without an AI account.
+Sketch a feature on the whiteboard and split it into tasks. You can run Codex CLI on one task and Claude Code on another, each in its own Git worktree. Review each diff before merging. Work in a local folder or invite a teammate to a shared board (preview). You can plan without an AI account.
 
-[![Moving a trail task into Planning, switching to Table and finding the same task by name](docs/assets/atlas-tasks.gif)](https://gitbranchloom.com/demo/)
+[![Move a task into Planning and find it by name in Branchloom’s table view](docs/assets/atlas-tasks.gif)](https://gitbranchloom.com/demo/)
 
-*Atlas is a sample trail guide. These recordings use the desktop app with fictional tasks and agent profiles. [View the board](docs/assets/atlas-board.png) · [View the table](docs/assets/atlas-table.png)*
+*These recordings show Branchloom for Windows. The sample project is a hiking guide called Atlas. The tasks and agent profiles are fictional. [View the board](docs/assets/atlas-board.png) · [View the table](docs/assets/atlas-table.png)*
 
-[Try Atlas in your browser](https://gitbranchloom.com/demo/) · [Search the docs](https://gitbranchloom.com/docs/)<br>
+[Try the Branchloom demo in your browser](https://gitbranchloom.com/demo/) · [Search the docs](https://gitbranchloom.com/docs/)<br>
 The simulation uses sample data and runs no agents.
 
 ## Your first task
 
 1. **Open a project.** Get the `Branchloom-Setup-<version>.exe` installer from the [latest Windows release](https://github.com/mschr703/branchloom/releases/latest). Open a folder with your code. For isolated parallel work, choose a Git repository with an initial commit.
 2. **Try the board.** Select **New task**, type “Document how to run the tests” and press Enter. Switch to **Table** to give the same card a next step, date or priority.
-3. **Bring an agent.** Install and sign in to a CLI separately — Branchloom is not a model provider, so provider accounts, fees and limits stay with your chosen CLI. In **Agents**, check your setup with [agent diagnostics](docs/AGENT_DIAGNOSTICS.md) and pick a profile for this task. Branchloom supports Codex CLI, Claude Code, Gemini CLI and Antigravity CLI (preview), plus custom commands.
+3. **Set up an agent.** Install your CLI separately and sign in with your provider. Your provider manages your account, fees and usage limits. In **Agents**, check your setup with [agent diagnostics](docs/AGENT_DIAGNOSTICS.md) and pick a profile for this task. Branchloom supports Codex CLI, Claude Code, Gemini CLI and Antigravity CLI (preview), plus custom commands.
 4. **Choose where it works.** The default is your project folder. Enable a separate [Git worktree](docs/WORKTREES.md) before starting if you want an isolated checkout. Review the [changes](docs/DIFF_REVIEW.md) and test results before integrating them.
 
 The installer is currently unsigned. The installed app asks before applying updates. Portable builds and source checkouts require manual updates. The recordings show the current source, which can be ahead of the published installer.
@@ -37,7 +37,7 @@ The installer is currently unsigned. The installed app asks before applying upda
 
 ## Sketch a feature before committing to it
 
-Suppose Atlas needs an offline mode. Map out what happens when someone saves a trail, loses coverage and opens the map again. Connect steps, add notes and compare the plan with the code. A sketch stays a draft until you choose what to bring onto the board.
+Suppose you’re adding offline maps to the hiking guide. Map out what happens when someone saves a trail, loses coverage and opens the map again. Connect steps, add notes and compare the plan with the code. A sketch stays a draft until you choose what to bring onto the board.
 
 ![Exploring the whiteboard tools, zooming into the route and switching themes](docs/assets/atlas-canvas.gif)
 
