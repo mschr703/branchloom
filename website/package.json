@@ -9,7 +9,7 @@
     "build:preview": "node scripts/build.mjs --mode=preview",
     "dev": "node scripts/build.mjs --mode=preview && node scripts/preview.mjs",
     "preview": "node scripts/preview.mjs",
-    "check": "node scripts/check-site.mjs",
+    "check": "node scripts/check-release-pages.mjs && node scripts/check-site.mjs",
     "check:browser": "node scripts/check-browser.mjs",
     "check:release": "node scripts/check-release-package.mjs",
     "check:impeccable": "node scripts/build.mjs --mode=preview && impeccable detect src dist-preview",
@@ -26,7 +26,13 @@
     "@fontsource-variable/ibm-plex-sans": "^5.2.8"
   },
   "devDependencies": {
+    "@primer/octicons": "19.44.0",
+    "esbuild": "0.28.2",
     "impeccable": "^4.13.16",
-    "pngjs": "7.0.0"
+    "lucide-react": "0.577.0",
+    "pngjs": "7.0.0",
+    "postcss": "8.5.35",
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
   }
 }

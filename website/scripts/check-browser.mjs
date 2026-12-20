@@ -274,7 +274,7 @@ async function main() {
     console.log('1. Testing interactive /demo/ full 6-step cycle in headless Chrome...');
     await cdp.setViewport(1440, 900, false);
     await cdp.navigate(`${baseUrl}/demo/`);
-    await waitForSelector(cdp, '[data-demo-kanban]');
+    await waitForSelector(cdp, '.board-column .task-card');
 
     const simBanner = await cdp.eval(`document.querySelector('.demo-sim-badge')?.textContent || ''`);
     assert.ok(simBanner.includes('Interactive simulation'), `Expected simulation badge, got: ${simBanner}`);
@@ -283,33 +283,51 @@ async function main() {
       await cdp.screenshot(join(screenshotDir, 'demo-desktop-1440.png'), { fullPage: false });
     }
 
-    // Step 1: Add task, edit it, and move right
-    await cdp.eval(`(() => {
-      const input = document.querySelector('#demo-new-title');
-      input.value = 'Verify trail GPX cache';
-      document.querySelector('[data-demo-add-task-form]').requestSubmit();
+    // Exercise the same BoardView, shortcuts and planner used on desktop.
+    const inputText = async (selector, value) => cdp.eval(`(() => {
+      const field = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    const addedCardExists = await cdp.eval(`Boolean(document.querySelector('[data-task-id="atlas-104"]'))`);
-    assert.equal(addedCardExists, true, 'New task #atlas-104 should appear on Kanban');
-
-    // Move atlas-104 right (todo -> planning)
+    const clickDemo = async selector => {
+      await waitForSelector(cdp, selector);
+      await cdp.eval(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    };
+    await clickDemo('[data-expand]');
+    await waitForSelector(cdp, '.is-expanded .board-page');
     await cdp.eval(`(() => {
-      const card = document.querySelector('[data-task-id="atlas-104"]');
-      const btns = card.querySelectorAll('.demo-mini-btn');
-      btns[1].click();
+      const transfer = new DataTransfer();
+      const source = document.querySelector('#board-card-BL-103');
+      const target = document.querySelector('[data-column-id=executing]');
+      const send = (element, type) => element.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      send(source, 'dragstart');
+      send(target, 'dragover');
+      send(target, 'drop');
+      send(source, 'dragend');
     })()`);
-    const stageAfterMove = await cdp.eval(
-      `document.querySelector('[data-task-id="atlas-104"]')?.closest('[data-stage]')?.getAttribute('data-stage')`,
-    );
-    assert.equal(stageAfterMove, 'planning', 'Moved task should be in planning column');
-
-    // Step 2: Switch to Table view and confirm exact same task ID & stage
-    await cdp.eval(`document.querySelector('[data-demo-view="table"]').click()`);
-    await waitForSelector(cdp, '[data-demo-table]');
-    const tableRowPresent = await cdp.eval(`Boolean(document.querySelector('[data-table-task-id="atlas-104"]'))`);
-    assert.equal(tableRowPresent, true, 'Table view must show exact same task ID #atlas-104');
-    const tableStageVal = await cdp.eval(`document.querySelector('[data-table-task-id="atlas-104"] select')?.value`);
-    assert.equal(tableStageVal, 'planning', 'Table view must reflect planning stage from Kanban');
+    await waitForSelector(cdp, '[data-column-id=executing] #board-card-BL-103');
+    await clickDemo('[data-expand]');
+    await clickDemo('.board-new-task');
+    await waitForSelector(cdp, '.new-card-form input');
+    await inputText('.new-card-form input', 'Verify trail GPX cache');
+    await cdp.eval("document.querySelector('.new-card-form').requestSubmit()");
+    await waitForSelector(cdp, 'dialog[open] [name=title]');
+    await inputText('dialog[open] [name=title]', 'Verify trail GPX cache locally');
+    await clickDemo('dialog[open] button[type=submit]');
+    const card = '[data-card-id="BL-104"]';
+    await waitForSelector(cdp, '[data-column-id=todo] ' + card);
+    await inputText('.board-search input', 'cache locally');
+    assert.equal(await cdp.eval("document.querySelectorAll('.task-card').length"), 1);
+    await inputText('.board-search input', '');
+    await cdp.eval(`document.querySelector('#board-card-BL-104').dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }))`);
+    await clickDemo('.card-move-form button[type=submit]');
+    await waitForSelector(cdp, '[data-column-id=planning] ' + card);
+    await clickDemo('.board-layout-switch button:last-child');
+    await waitForSelector(cdp, 'tr' + card);
+    const tableRow = await cdp.eval(`document.querySelector('tr${card}').closest('.planner-table-group').innerText`);
+    assert.match(tableRow, /Planning/);
+    assert.match(tableRow, /Verify trail GPX cache locally/);
+    if (screenshotDir) await cdp.screenshot(join(screenshotDir, 'demo-table.png'), { fullPage: false });
 
     // Step 3: Whiteboard add note, nudge, connect, promote (no agent auto-start!)
     await cdp.eval(`document.querySelector('[data-demo-tab="whiteboard"]').click()`);
@@ -330,13 +348,13 @@ async function main() {
     await cdp.eval(`document.querySelector('[data-demo-start-runs]').click()`);
     await sleep(120);
     await cdp.eval(`document.querySelector('[data-demo-reset]').click()`);
-    await sleep(900); // Wait past the 680ms timer to prove 0 orphaned timers fired!
+    await sleep(1350); // Wait past the delayed simulated conflict.
     const afterResetTab = await cdp.eval(`document.querySelector('[data-demo-tab="board"]').getAttribute('aria-selected')`);
     assert.equal(afterResetTab, 'true', 'Reset should return to initial board tab');
     const leakedConflict = await cdp.eval(`Boolean(document.querySelector('[data-demo-conflict]'))`);
     assert.equal(leakedConflict, false, 'Mid-run reset must cancel all timers cleanly');
     const resetAtlas101Stage = await cdp.eval(
-      `document.querySelector('[data-task-id="atlas-101"]')?.closest('[data-stage]')?.getAttribute('data-stage')`,
+      `document.querySelector('[data-card-id="BL-101"]')?.closest('[data-column-id]')?.getAttribute('data-column-id')`,
     );
     assert.equal(resetAtlas101Stage, 'todo', 'Mid-run reset must restore initial task stages');
 
@@ -365,6 +383,7 @@ async function main() {
 
     // Verify returned card actually shows feedback on the Board in Planning!
     await cdp.eval(`document.querySelector('[data-demo-tab="board"]').click()`);
+    await waitForSelector(cdp, '[data-column-id=planning] .task-card-description');
     const feedbackVisible = await cdp.eval(`document.body.innerText.includes('Add corrupt tile checksum unit test')`);
     assert.equal(feedbackVisible, true, 'Returned review feedback must appear on the Board card');
 
@@ -501,11 +520,32 @@ async function main() {
           metrics.scrollWidth <= metrics.innerWidth + 1,
           `Horizontal overflow on ${route} at ${w}px: scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
         );
+        if (route.endsWith('/demo/')) {
+          await waitForSelector(cdp, '.board-column .task-card');
+          const overlap = await cdp.eval(`(() => {
+            const a = document.querySelector('.board-new-task').getBoundingClientRect();
+            const b = document.querySelector('.board-search').getBoundingClientRect();
+            return Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
+          })()`);
+          assert.equal(overlap, false, 'Board search overlaps create action on ' + route + ' at ' + w);
+        }
         if (screenshotDir && route === '/demo/' && w === 390) {
           await cdp.screenshot(join(screenshotDir, 'demo-mobile-390.png'), { fullPage: false });
         }
       }
     }
+
+    await cdp.setViewport(390, 844, true);
+    await cdp.navigate(baseUrl + '/de/demo/');
+    await clickDemo('#board-card-BL-101');
+    await waitForSelector(cdp, 'dialog[open]');
+    await cdp.eval("document.querySelector('dialog [name=stage]').value = 'done'");
+    await clickDemo('dialog button[type=submit]');
+    await waitForSelector(cdp, '[data-column-id=done] #board-card-BL-101');
+    await clickDemo('.board-layout-switch button:last-child');
+    await waitForSelector(cdp, 'tr[data-card-id="BL-101"]');
+    await clickDemo('[data-demo-reset]');
+    await waitForSelector(cdp, '[data-column-id=todo] #board-card-BL-101');
 
     // 3b. Localized German /de/docs/ search check
     console.log('3b. Checking localized /de/docs/ search index...');

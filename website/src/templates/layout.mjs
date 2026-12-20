@@ -1,3 +1,5 @@
+import { escapeHtml } from './escape.mjs';
+import octicons from '@primer/octicons';
 import { FOOTER_COLUMNS, NAV_LINKS, SITE_FACTS } from '../content/site-config.mjs';
 
 const noticeLabels = {
@@ -11,14 +13,7 @@ const noticeLabels = {
   ru: 'Правовая информация и конфиденциальность',
 };
 
-export function escapeHtml(value) {
-  return String(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
+export { escapeHtml } from './escape.mjs';
 
 const DEFAULT_CHROME = {
   skipToMain: 'Skip to main content',
@@ -98,12 +93,12 @@ export function renderPage({
   const langSwitcherHtml =
     languageSwitcher && languageSwitcher.items && languageSwitcher.items.length > 1
       ? `<details class="lang-switcher">
-  <summary aria-label="${escapeHtml(c.languageAria)}">${escapeHtml(languageSwitcher.currentCode)}</summary>
+  <summary aria-label="${escapeHtml(c.languageAria)}">${octicons.globe.toSVG()}${escapeHtml(languageSwitcher.currentCode)}${octicons['chevron-down'].toSVG()}</summary>
   <ul class="lang-switcher-menu">
     ${languageSwitcher.items
       .map((item) => {
         const currentAttr = item.current ? ' aria-current="true"' : '';
-        return `<li><a href="${escapeHtml(item.href)}" hreflang="${escapeHtml(item.hreflang)}" lang="${escapeHtml(item.hreflang)}"${currentAttr}><span>${escapeHtml(item.label)}</span><span class="lang-switcher-code">${escapeHtml(item.code)}</span></a></li>`;
+        return `<li><a href="${escapeHtml(item.href)}" hreflang="${escapeHtml(item.hreflang)}" lang="${escapeHtml(item.hreflang)}"${currentAttr}><span>${escapeHtml(item.label)}</span><span class="lang-switcher-code">${item.current ? octicons.check.toSVG() : escapeHtml(item.code)}</span></a></li>`;
       })
       .join('')}
   </ul>
@@ -222,7 +217,7 @@ export function renderPage({
         </ul>
         <div class="header-actions">
           ${langSwitcherHtml}
-          <a class="btn btn--secondary btn--compact" href="${escapeHtml(SITE_FACTS.repoUrl)}" target="_blank" rel="noopener noreferrer" data-track="github_repository_click">${escapeHtml(c.githubLabel)}</a>
+          <a class="header-github" href="${escapeHtml(SITE_FACTS.repoUrl)}" target="_blank" rel="noopener noreferrer" data-track="github_repository_click">${octicons['mark-github'].toSVG()}${escapeHtml(c.githubLabel)}</a>
           <a class="btn btn--primary btn--compact" href="${escapeHtml(downloadHref)}" data-track="download_page_click">${escapeHtml(c.downloadLabel)}</a>
         </div>
       </nav>

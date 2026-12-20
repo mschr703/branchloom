@@ -1,3 +1,4 @@
+import { browserBoard } from './browser-board.mjs';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -296,7 +297,7 @@ ${entries}
 `;
 }
 
-function copyStaticAssets(outDir, searchIndexes = {}) {
+async function copyStaticAssets(outDir, searchIndexes = {}) {
   const assetsOut = join(outDir, 'assets');
   const fontsOut = join(assetsOut, 'fonts');
   mkdirSync(fontsOut, { recursive: true });
@@ -333,15 +334,16 @@ function copyStaticAssets(outDir, searchIndexes = {}) {
   cpSync(fontLicenseSrc, join(fontsOut, 'OFL-1.1.txt'));
 
   // 2. Emit content-hashed CSS (with hashed font URLs rewritten inside styles.css)
+  const demo = await browserBoard(websiteRoot);
   for (const cssFile of ['styles.css', 'demo.css', 'docs.css']) {
     const rawCss = readFileSync(join(websiteRoot, 'src', 'styles', cssFile), 'utf8');
-    const rewritten = rewriteCssAssetUrls(rawCss, manifest);
+    const rewritten = rewriteCssAssetUrls((cssFile === 'demo.css' ? demo.css : '') + rawCss, manifest);
     emitHashedAsset(outDir, `/assets/${cssFile}`, rewritten, manifest);
   }
 
   // 3. Emit content-hashed JS
   for (const jsFile of ['site.js', 'demo.js', 'docs-search.js']) {
-    const rawJs = readFileSync(join(websiteRoot, 'src', 'scripts', jsFile), 'utf8');
+    const rawJs = jsFile === 'demo.js' ? demo.js : readFileSync(join(websiteRoot, 'src', 'scripts', jsFile), 'utf8');
     emitHashedAsset(outDir, `/assets/${jsFile}`, rawJs, manifest);
   }
 
@@ -369,7 +371,7 @@ function writeRoute(outDir, route, html) {
   writeFileSync(join(targetDir, 'index.html'), html, 'utf8');
 }
 
-function main() {
+async function main() {
   const { mode, outDir, isTempOut, needsClean } = parseArgs(process.argv.slice(2));
   const siteUrl = mode === 'production' ? validateCanonicalSiteUrl(process.env.SITE_URL, 'Production build') : null;
 
@@ -397,7 +399,7 @@ function main() {
     });
   }
 
-  const assetManifest = copyStaticAssets(outDir, searchIndexes);
+  const assetManifest = await copyStaticAssets(outDir, searchIndexes);
   const assetUrl = (logicalPath) => assetManifest.get(logicalPath) || logicalPath;
   const noticePath = mode === 'production' && !isTempOut && process.env.SITE_NOTICE_FILE;
   const buildContext = { mode, siteUrl, assetUrl, hasNotice: Boolean(noticePath) };
@@ -448,7 +450,7 @@ function main() {
         route: localizeRoute(langDef, '/demo/'),
         basePath: '/demo/',
         breadcrumbLabel: bundle.demo.breadcrumb,
-        bodyHtml: renderDemoBody(bundle.demo, { links: { download: downloadHref, docs: docsHref } }),
+        bodyHtml: renderDemoBody(bundle.demo, { langCode: langDef.code, links: { download: downloadHref, docs: docsHref } }),
         extraStyles: ['/assets/demo.css'],
         extraScripts: ['/assets/demo.js'],
         jsonLd: siteUrl
@@ -687,5 +689,5 @@ function main() {
 
 const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
-  main();
+  await main();
 }
