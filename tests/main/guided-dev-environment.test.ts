@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DevEnvironmentRunner, devEnvironmentAudit, devEnvironmentProfile, saveDevEnvironmentProfile, startApprovedDevEnvironment } from '../../src/main/dev-environment';
-import { GuidedDevEnvironment, inspectDevEnvironment } from '../../src/main/guided-dev-environment';
+import { GuidedDevEnvironment, inspectDevEnvironment, isDirectViteScript } from '../../src/main/guided-dev-environment';
 import { StudioStore } from '../../src/main/store';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 
@@ -51,6 +51,18 @@ async function ready(runner: DevEnvironmentRunner, cardId: string) {
 }
 
 describe('guided development preview setup', () => {
+  it('recognizes direct Vite scripts and checks every argument even near the manifest limit', () => {
+    for (const script of ['vite', '  vite\t--host 127.0.0.1 --port 5173 ', 'vite --strict-port']) {
+      expect(isDirectViteScript(script)).toBe(true);
+    }
+    for (const script of ['', 'npx vite', 'vite build', 'vite --port=5173', 'vite --host | other']) {
+      expect(isDirectViteScript(script)).toBe(false);
+    }
+    const longScript = 'vite' + ' --mode local'.repeat(1600);
+    expect(isDirectViteScript(longScript)).toBe(true);
+    expect(isDirectViteScript(longScript + ' ;')).toBe(false);
+  });
+
   it.skipIf(process.env.BRANCHLOOM_LIVE_CODEX !== '1')('uses live Codex advice, one confirmed profile and two independent card previews', async () => {
     const f = fixture();
     const agent = f.store.saveAgent({ name: 'Installed Codex', kind: 'codex', command: 'codex',
