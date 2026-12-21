@@ -81,6 +81,17 @@ interface Props {
   card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; focusWorktree?: { target: 'basis' | 'integration'; token: number }; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
 }
 
+/** Blank input uses the runner’s saved title and description. An explicit task replaces that default. */
+export function directCardPrompt(input: string, saved: string, include: boolean,
+  labels: Pick<typeof cardPanelCopy.de, 'description' | 'prompt'>) {
+  const task = input.trim();
+  const description = saved.trim();
+  const alreadyIncluded = task.replace(/\r\n?/g, '\n').includes(description.replace(/\r\n?/g, '\n'));
+  const prompt = task && description && include && !alreadyIncluded
+    ? [labels.description, description, '', labels.prompt, task].join('\n') : task || undefined;
+  return { prompt, tooLong: (prompt?.length ?? 0) > 30_000 };
+}
+
 /** Silence is a prompt to inspect a direct interactive run, never completion evidence. */
 export function inactiveInteractiveMinutes(session: Session | null, inputMode: SessionInputMode, nowMs: number): number | null {
   if (!session || session.state !== 'running' || inputMode !== 'interactive') return null;
@@ -144,6 +155,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [metadataError, setMetadataError] = useState('');
   const [agentId, setAgentId] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [includeDescription, setIncludeDescription] = useState(true);
   const promptField = useRef<HTMLTextAreaElement>(null);
   const [checkFocus, setCheckFocus] = useState<{ cardId: string; field: 'prompt' | 'qa' | 'replay' } | null>(null);
   const [memoryChoice, setMemoryChoice] = useState<{ key: string; selection: CardMemorySelection } | null>(null);
@@ -202,7 +214,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     if (previous.labels.join('\n') !== card.labels.join('\n'))
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setCodexStartMode('one-shot'); setMessage(''); setUseWorktree(false); setDeleteError(''); setDeletionPreview(null); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setUseWorktree(false); setDeleteError(''); setDeletionPreview(null); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   useEffect(() => {
     let current = true;
     void window.studio.previewCardDeletion(card.id).then((preview) => {
@@ -284,10 +296,11 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     JSON.stringify(['local', card.projectId, card.id]));
   const unsavedCard = title.trim() !== card.title || description !== card.description || priority !== card.priority
     || Boolean(labelDraft.trim()) || labels.join('\n') !== card.labels.join('\n');
-  const memoryAvailable = chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
+  const task = directCardPrompt(prompt, card.description, includeDescription, t);
+  const memoryAvailable = !task.tooLong && chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
   const request = useMemo(() => ({
-    projectId: card.projectId, cardId: card.id, agentId: chosenAgentId, prompt: prompt.trim() || undefined, useWorktree,
-  }), [card.projectId, card.id, chosenAgentId, prompt, useWorktree]);
+    projectId: card.projectId, cardId: card.id, agentId: chosenAgentId, prompt: task.prompt, useWorktree,
+  }), [card.projectId, card.id, chosenAgentId, task.prompt, useWorktree]);
   // Never reuse an earlier choice after a recipient, task, or launch setting changes.
   const memoryKey = JSON.stringify([request, card.updatedAt, unsavedCard, chosenAgent?.kind, chosenAgent?.model,
     codexStartMode, useWorktree, hasRunningSession, memoryRevision]);
@@ -306,7 +319,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   }, [memoryChoice, memory]);
   useEffect(() => { setMemoryNotice(''); }, [card.id]);
   async function startAgent() {
-    if (starting || previewChoice.blocked || lookup.blocked(chosenAgent)) return;
+    if (starting || task.tooLong || previewChoice.blocked || lookup.blocked(chosenAgent)) return;
     setStarting(true);
     setMemoryNotice('');
     setMemoryChoice(null);
@@ -334,7 +347,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   }
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const parallelWarning = parallelStartWarning(runGate, useWorktree);
-  const startBlocked = !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning) || lookup.blocked(chosenAgent);
+  const startBlocked = task.tooLong || !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning) || lookup.blocked(chosenAgent);
 
 
   async function saveCard(event: React.FormEvent<HTMLFormElement>) {
@@ -597,12 +610,19 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <div className="section-heading"><Bot size={19} /><h3>{board('agent')}</h3></div>
         <p className="section-copy">{card.archivedAt ? t.archivedAgent : columnAgent ? <>{t.columnPrefix.replace('{column}', () => cardColumn?.name ?? '')}<AgentIdentity agent={columnAgent} />{t.columnSuffix}</> : cardColumn?.agentId ? t.columnUnavailable : t.noAgent}</p>
         {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label>}
-        <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
+        <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={starting || Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
+        {request.prompt && !!card.description.trim() && <div className="card-prompt-context">
+          <label><input type="checkbox" checked={includeDescription} disabled={starting || Boolean(card.archivedAt)}
+            onChange={event => setIncludeDescription(event.currentTarget.checked)} />{t.includeDescription}</label>
+          <details><summary>{t.taskPreview}</summary><pre>{request.prompt}</pre></details>
+        </div>}
+        {unsavedCard && <p className="field-help" role="status">{t.taskUnsaved}</p>}
+        {task.tooLong && <p className="inline-error" role="alert">{t.taskTooLong}</p>}
         {chosenAgent?.kind === 'codex' ? <><label className="field-label">{t.codexMode}<select aria-label={t.codexMode} value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">{t.oneShot}</option><option value="interactive">{t.interactive}</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? t.oneShotHint : t.interactiveHint}</p></> : null}
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={useWorktree} disabled={Boolean(card.archivedAt)} onChange={(event) => setUseWorktree(event.target.checked)} /> {t.useWorktree}</span></label>
         {!card.archivedAt && !hasRunningSession && <AgentAvailability key={chosenAgent?.id} agent={chosenAgent} lookup={lookup} disabled={starting} />}
         {previewChoice.option}
-        <ParallelRunPanel key={card.id} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
+        <ParallelRunPanel key={`parallel-${card.id}`} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}
         {memoryAvailable && !starting && (unsavedCard
           ? <p className="field-help">{t.saveForMemory}</p>

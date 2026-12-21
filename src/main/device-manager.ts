@@ -212,6 +212,7 @@ export class DeviceManagerService {
   private preparing?: DeviceManagerScope;
   private pending?: Pending;
   private active?: Active;
+  get busy() { return !!(this.preparing || this.active); }
   private generation = 0;
   private readonly followups = new ManagerFollowups({
     facts: scope => this.followupFacts(scopeOf(scope)),

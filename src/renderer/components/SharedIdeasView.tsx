@@ -11,6 +11,8 @@ import { BrainstormConversation, BrainstormDisclosure, useBrainstorm } from './B
 import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { HostedDraftPreview } from './HostedDraftPreview';
 import { ProjectPlanningButton, planningLimitation } from './ProjectPlanning';
+import { TeamTrelloImport, type TeamTrelloReceipt } from './TeamTrelloImport';
+import { teamTrelloText } from './team-trello-import-language';
 import { SharedIdeaList } from './SharedIdeaList';
 import { useTeamConversationAccess, type ConversationAccessProps } from './useTeamConversationAccess';
 import './ideas.css';
@@ -20,12 +22,14 @@ interface Props extends ConversationAccessProps {
   onOpenWhiteboard?: (nodeId: string) => void;
   onOpenCard?: (cardId: string) => void;
 }
-interface Access { memberId: string; writable: boolean; propose: boolean; plan: boolean;
+interface Access { memberId: string; destination: string; writable: boolean; propose: boolean; plan: boolean;
   archived: boolean; limitation: ReturnType<typeof planningLimitation> }
 const questions = new Map<string, string>();
 
 function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, access, registerLeaveGuard }: Props & { access: Access }) {
   const t = ideasCopy[useUiLanguage()];
+  const trello = teamTrelloText(useUiLanguage());
+  const [receipt, setReceipt] = useState<TeamTrelloReceipt>();
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
   const [message, setMessage] = useState(questions.get(key) ?? '');
   const [agents, setAgents] = useState<AgentPreset[] | null>();
@@ -95,12 +99,21 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     {access.writable && <div className="shared-idea-entry">
       <button type="button" className="secondary-button shared-idea-new" aria-haspopup="dialog" disabled={busy}
         onClick={() => setWriting(true)}><PenLine size={16} aria-hidden />{t.write}</button>
-      {planner}
+      {access.plan && <TeamTrelloImport scope={{ ...team, projectId }} destination={access.destination}
+        disabled={busy || writing || !!proposal} onShared={setReceipt} />}
+      {!receipt && planner}
       {shared ? <div className="shared-idea-saved" role="status" data-node-id={shared.id}>
         <span><bdi>{shared.title}</bdi> {t.shared}</span>
         {onOpenWhiteboard && <button type="button" className="text-button" disabled={busy}
           onClick={() => onOpenWhiteboard(shared.id)}>{t.openDraft}<ArrowUpRight size={14} aria-hidden /></button>}
       </div> : <span>{t.noAgent}</span>}
+      {receipt && <div className="tt-result">
+        <div role="status">
+          <strong>{trello('created')} · {receipt.created} / {trello('skipped')} · {receipt.skipped}</strong>
+          <p>{trello('next')}</p>
+        </div>
+        {planner}
+      </div>}
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
         onDismiss={() => setWriting(false)} onShared={(id, title) => { setShared({ id, title }); setPublished(id); setWriting(false); }} />}
     </div>}
@@ -139,7 +152,8 @@ export function SharedIdeasView(props: Props) {
     if (!project || workspace.member.workspaceId !== workspaceId || workspace.member.revokedAt) throw new Error();
     const plan = !project.archived && (workspace.member.role === 'owner' || workspace.member.role === 'admin')
       && project.canAcceptPlan && project.canManageTask;
-    return { memberId: workspace.member.id, writable: !project.archived && project.canEditDraft, plan,
+    return { memberId: workspace.member.id, destination: [workspace.workspaceName, project.name].filter(Boolean).join(' · '),
+      writable: !project.archived && project.canEditDraft, plan,
       archived: !!project.archived, limitation: planningLimitation(plan, project),
       propose: !plan && !project.archived && project.canProposePlan };
   });

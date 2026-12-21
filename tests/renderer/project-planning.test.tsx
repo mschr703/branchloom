@@ -88,7 +88,7 @@ it('previews the complete source, profile, exclusions and call limit before auth
   expect(document.querySelectorAll('.pp-row')).toHaveLength(1);
   expect(api).toHaveBeenCalledTimes(1);
   await click('footer .primary-button');
-  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'start', digest: 'first', goal: 'Release', confirmed: true, agentId: 'B' });
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'start', digest: 'first', goal: 'Release', confirmed: true, includeDescriptions: true, agentId: 'B' });
   state = { ...running, completed: 1, covered: 2 };
   await tick();
   expect(api).toHaveBeenLastCalledWith({ ...team, action: 'status', jobId: 'job' });
@@ -262,7 +262,7 @@ it('budgets and sends only deliberately selected idea sources including entire i
   api.mockResolvedValueOnce({ ...running, cards: sources.slice(1, 81), ideaColumns, total: 1, batches: 1 });
   await click('.pp-dialog footer .primary-button');
   expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'start', agentId: 'A', goal: '', digest: 'first',
-    confirmed: true, ideaIds: sources.slice(1, 81).map(row => row.id) });
+    confirmed: true, includeDescriptions: true, ideaIds: sources.slice(1, 81).map(row => row.id) });
   expect(get('.pp-caption').textContent).toContain('Offene Ideen · 80');
   expect(document.querySelector('.pp-actions')).toBeNull();
 });
@@ -310,7 +310,7 @@ it('uses the pinned team identity and refreshes shared drafts on explicit creati
   await act(async () => root.render(<SharedIdeasView {...team.team} projectId={team.projectId} onOpenWhiteboard={vi.fn()} />));
   await click('.shared-idea-entry .pp-open');
   expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, source: 'ideas', action: 'read' });
-  expect(get('.pp-advice').textContent).toContain('Whiteboard');
+  expect(get('.pp-inspector').textContent).toContain('Whiteboard');
   expect(document.querySelectorAll('.pp-row input:checked')).toHaveLength(0);
   await click('.pp-row input');
   api.mockResolvedValueOnce({ ...ready, cards: cards.slice(0, 1), ideaColumns, suggestions: [make(0)] });

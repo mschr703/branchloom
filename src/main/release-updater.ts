@@ -1,4 +1,37 @@
 import type { ReleaseUpdateState } from '../shared/release-update';
+import type { StudioAPI } from '../shared/types';
+
+// These foreground checks remain active until their IPC result settles. Detached tasks
+// and member workers instead expose their actual lifetime, including cancellation.
+const foreground = new Set<keyof StudioAPI>([
+  'acceptTeamTrelloIdeas', 'startCardSpecialists', 'startVisualCheck', 'runCardQa', 'runCardQaBatch', 'runQaCoverageCell',
+  'runIntegrationTest', 'runBugScenario', 'checkTeamJointResult', 'suggestWorkflowPlan',
+  'proposeWorkflow', 'proposeReviewedWorkflow', 'reviseReviewedPlan', 'discussTaskDraft',
+  'discussIdea', 'discussIdeaSelection', 'discussWhiteboardSelection', 'discussTeamWhiteboardSelection',
+  'brainstormIdeas', 'proposeCardWireframe', 'managerReviewTask',
+]);
+
+export class ReleaseUpdateActivity {
+  private pending = 0;
+
+  invoke(name: keyof StudioAPI, input: unknown, run: () => unknown): unknown {
+    const action = (input as { action?: unknown } | null)?.action;
+    // Cover the inventory/permission lookup before planning marks the background job active.
+    if (!foreground.has(name) && !(name === 'projectPlanning' && (action === 'start' || action === 'apply')))
+      return run();
+    return this.track(run);
+  }
+
+  private async track(run: () => unknown) {
+    this.pending++;
+    try { return await run(); }
+    finally { this.pending--; }
+  }
+
+  idle(workers: ReadonlyMap<string, AbortController>, ...services: { readonly busy: boolean }[]) {
+    return !this.pending && !workers.size && services.every(service => !service.busy);
+  }
+}
 
 function checkFailureMessage(error: unknown): string {
   const detail = error instanceof Error ? error.message : String(error);

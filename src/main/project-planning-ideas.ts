@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
+import { planningDescription } from './planning-description';
 import { linkSynthesisSourcesToCard } from './ideas';
 import { insertManualRunDependency } from './parallel-runs';
 import { projectPauseRequested } from './project-pause';
@@ -15,7 +16,7 @@ type Source = {
 };
 type Import = { idea_id: string; source_body: string | null; card_id: string | null };
 
-function inventory(store: StudioStore, projectId: string) {
+function inventory(store: StudioStore, projectId: string, includeDescriptions = false) {
   const { db } = store;
   const queue = store.projectQueue(projectId);
   const paused = projectPauseRequested(store, projectId);
@@ -63,7 +64,9 @@ function inventory(store: StudioStore, projectId: string) {
     // Read only the metadata suffix recorded by the importer, never text typed into the local note.
     const list = source?.source_body?.match(/(?:^|\n\n)Trello-Liste: ([^\r\n]+)(?:\nTrello-Labels: [^\r\n]*)?$/u)?.[1]?.trim();
     open.set(row.id, row);
-    cards.push({ id: row.id, title: row.title, columnId: 'ideas', column: list || 'Ideenraum', priority: 'none', after: [] });
+    cards.push({ id: row.id, title: row.title, columnId: 'ideas', column: list || 'Ideenraum', priority: 'none', after: [],
+      ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
+        row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body)) });
   }
   return { open, result: { cards, ideaColumns, digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
 }
@@ -71,7 +74,7 @@ function inventory(store: StudioStore, projectId: string) {
 /** The caller validates the selected dependency graph and holds an immediate transaction for the entire conversion. */
 export function localIdeaPlanning(store: StudioStore, projectId: string, change: PlanningChange): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
-  const { open, result } = inventory(store, projectId);
+  const { open, result } = inventory(store, projectId, change.action === 'read' && change.includeDescriptions);
   if (change.action === 'read') return result;
   if (!result.canApply) throw Error(TEAM_ORDER_LOCKED);
   if (result.digest !== change.digest) throw Error(changed);

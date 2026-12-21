@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ReleaseUpdateController, type ReleaseUpdateBackend } from '../../src/main/release-updater';
+import { ReleaseUpdateActivity, ReleaseUpdateController, type ReleaseUpdateBackend } from '../../src/main/release-updater';
 import type { ReleaseUpdateState } from '../../src/shared/release-update';
 
 function fixture(canInstall = () => true) {
@@ -19,6 +19,60 @@ function fixture(canInstall = () => true) {
 }
 
 describe('release updates', () => {
+  it('rechecks team workers after download and waits for cleanup even after cancellation', async () => {
+    const activity = new ReleaseUpdateActivity();
+    const workers = new Map<string, AbortController>();
+    const worker = new AbortController();
+    const item = fixture(() => activity.idle(workers));
+    item.emit('available', '0.2.0');
+    vi.mocked(item.backend.download).mockImplementationOnce(async () => { workers.set('run', worker); });
+    expect((await item.controller.update()).phase).toBe('blocked');
+    worker.abort();
+    expect((await item.controller.update()).phase).toBe('blocked');
+    workers.delete('run');
+    expect(item.backend.install).not.toHaveBeenCalled();
+    await item.controller.update();
+    expect(item.backend.download).toHaveBeenCalledOnce();
+    expect(item.backend.install).toHaveBeenCalledOnce();
+  });
+
+  it('covers planning preparation, detached planning and overlapping reviews until each finishes', async () => {
+    const activity = new ReleaseUpdateActivity();
+    const planning = { busy: false }, review = { busy: false };
+    const item = fixture(() => activity.idle(new Map(), planning, review));
+    item.emit('available', '0.2.0');
+    let prepared!: () => void;
+    const request = activity.invoke('projectPlanning', { action: 'start' }, async () => {
+      await new Promise<void>(resolve => { prepared = resolve; });
+      planning.busy = true;
+    });
+    expect((await item.controller.update()).phase).toBe('blocked');
+    prepared();
+    await request;
+    expect((await item.controller.update()).phase).toBe('blocked');
+    review.busy = true;
+    planning.busy = false;
+    expect((await item.controller.update()).phase).toBe('blocked');
+    review.busy = false;
+    expect(item.backend.install).not.toHaveBeenCalled();
+    await item.controller.update();
+    expect(item.backend.install).toHaveBeenCalledOnce();
+  });
+
+  it('tracks simultaneous QA requests independently through failures and ignores polling', async () => {
+    const activity = new ReleaseUpdateActivity();
+    const idle = () => activity.idle(new Map());
+    expect(activity.invoke('projectPlanning', { action: 'status' }, idle)).toBe(true);
+    expect(activity.invoke('releaseUpdateState', undefined, idle)).toBe(true);
+    let finish!: () => void;
+    const run = activity.invoke('runCardQa', {}, () => new Promise<void>(resolve => { finish = resolve; }));
+    await expect(activity.invoke('runIntegrationTest', {}, () => { throw Error('failed'); })).rejects.toThrow('failed');
+    expect(idle()).toBe(false);
+    finish();
+    await run;
+    expect(idle()).toBe(true);
+  });
+
   it('does not download or install when an update is merely found', async () => {
     const item = fixture();
     await item.controller.check();

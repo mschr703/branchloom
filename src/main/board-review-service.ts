@@ -39,6 +39,7 @@ export function boardReviewProfiles(store:StudioStore,scope:RoleScope) {
 /** Keep profile bindings and advisory responses on the requesting device. */
 export class BoardReviewService {
   private active?: Active;
+  get busy() { return !!this.active; }
   private closed = false;
   private local: CustomRoles;
   constructor(private store: StudioStore, private remote: Remote, private run = runIsolatedTextReview) {

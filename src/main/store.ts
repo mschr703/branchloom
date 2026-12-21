@@ -56,6 +56,7 @@ import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD
 import { installWhiteboard } from './whiteboard';
 import { installWhiteboardImages } from './whiteboard-images';
 import { installTeamWhiteboard } from './team-whiteboard';
+import { installTeamTrelloIdeas } from './team-trello-ideas';
 import { installTeamRunHandoff } from './team-run-handoff';
 import { installTeamFollowStarts } from './team-follow-start';
 import { installTeamRunGate } from './team-run-gate';
@@ -320,6 +321,7 @@ export class StudioStore {
     installTeamArchiveRequests(this.db);
     installTeamWorkAreas(this.db);
     installTeamWhiteboard(this.db);
+    installTeamTrelloIdeas(this.db);
     installTeamProjectDiscussion(this.db);
     installTeamManagerReplies(this.db);
     installTeamTopicMutes(this.db);

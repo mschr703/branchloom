@@ -562,6 +562,8 @@ export interface StudioAPI {
   saveIdeaSynthesis(input: { projectId: string; ideaIds: string[]; selectionPreviewToken: string; title: string; body: string; category: import('./ideas').IdeaCategory; previewToken: string }): Promise<import('./ideas').Idea>;
   previewIdeaCardConversion(input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null }): Promise<IdeaCardConversionPreview>;
   convertIdeaToCard(input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null; previewToken: string }): Promise<Card>;
+  previewTeamTrelloIdeas(input: import('./team-trello').TeamTrelloInput): Promise<TrelloImportPreview>;
+  acceptTeamTrelloIdeas(input: import('./team-trello').TeamTrelloAccept): Promise<{created:number; skipped:number}>;
   previewTrelloIdeas(input: { projectId: string; json: string }): Promise<TrelloImportPreview>;
   acceptTrelloIdeas(input: { projectId: string; json: string; fingerprint: string; sourceIds: string[]; category: import('./ideas').IdeaCategory }): Promise<TrelloIdeaImportResult>;
   compareTrelloIdea(input: { projectId: string; json: string; sourceId: string }): Promise<TrelloIdeaComparison>;

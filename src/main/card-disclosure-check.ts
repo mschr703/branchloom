@@ -91,6 +91,7 @@ async function sameHead(path: string, expected: string, signal: AbortSignal, tar
 /** Manual checks stay ephemeral. Project opt-in work shares the worker slot, never the displayed manual result. */
 export class CardDisclosureCheckService {
   private active?: { cardId: string; projectId: string; controller: AbortController; automatic?: boolean };
+  get busy() { return !!this.active; }
   private visible?: Visible;
   private closed = false;
 

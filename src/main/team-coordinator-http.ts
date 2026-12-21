@@ -1,4 +1,5 @@
 import { teamRepositories } from './project-repository-store';
+import { requireTeamTrelloAccess, TEAM_TRELLO_BYTES, teamTrelloIdeas } from './team-trello-ideas';
 import { repositoryChanged, type RunRepository } from './project-repository-run';
 import type { Change as RepositoryChange } from './project-repository-data';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -363,6 +364,16 @@ export class TeamCoordinatorHttp {
       }
       const actorCredential = credential(request);
       const hostedAccount = this.hostedAccountsRequired ? requireHostedAccount(this.store.db, actorCredential) : null;
+      const trelloIdeas = /^\/v1\/projects\/([0-9a-f-]{36})\/trello-ideas$/.exec(path);
+      if (trelloIdeas && request.method === 'POST') {
+        const id = trelloIdeas[1]!;
+        if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        requireTeamTrelloAccess(this.store, id, actorCredential);
+        const command = await body(request, TEAM_TRELLO_BYTES);
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, teamTrelloIdeas(this.store, id, command, actorCredential));
+      }
       if (projectPlanning && (request.method === 'GET' || request.method === 'POST')) {
         const id = projectPlanning[1]!;
         if (!UUID.test(id) || request.url !== path) throw Error('Invalid request body');
@@ -375,8 +386,10 @@ export class TeamCoordinatorHttp {
         const input = await body(request, 2 * 1024 * 1024);
         const ideas = input.source === 'ideas';
         const read: PlanningChange = ideas ? { action: 'read', source: 'ideas' } : { action: 'read' };
-        if (ideas && input.action === 'read' && Object.keys(input).length === 2)
-          return reply(response, 200, projectPlanningData(this.store, id, read, actorCredential));
+        if (input.action === 'read' && (ideas || input.includeDescriptions === true)) {
+          const inventory = projectPlanningData(this.store, id, input as PlanningChange, actorCredential);
+          return reply(response, 200, inventory);
+        }
         if (input.action === 'check') {
           if (Object.keys(input).length !== (ideas ? 3 : 2) || !planningDigest(input.digest)) throw Error('Invalid request body');
           const current = projectPlanningData(this.store, id, read, actorCredential);

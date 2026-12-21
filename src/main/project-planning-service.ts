@@ -19,6 +19,7 @@ type Manager = Pick<DeviceManagerService,'settings'>;
 type Job = {
   id:string; scope:PlanningScope; data:PlanningInventory; digest:string; created:number; agent:AgentPreset; goal:string;
   controller:AbortController; completed:number; covered:number;
+  descriptions?:ProjectPlanningState['descriptions'];
   status: ProjectPlanningState['status']; error?: ProjectPlanningState['error'];
   suggestions:PlanningSuggestion[]; unclassified:string[];
 };
@@ -58,12 +59,13 @@ export class ProjectPlanningService {
   private running?:Job;
   private closed=false;
   private applying=false;
+  get busy() { return !!this.running || this.applying; }
   constructor(private store:StudioStore, private remote:Remote, private manager?:Manager,
     private run:PlannerRunner=runIsolatedTextReview) {}
 
-  private async inventory(scope:PlanningScope):Promise<PlanningInventory> {
+  private async inventory(scope:PlanningScope, includeDescriptions=false):Promise<PlanningInventory> {
     const {projectId,team,source}=scope;
-    const change:PlanningChange = source ? {action:'read',source} : {action:'read'};
+    const change:PlanningChange = {action:'read', ...(source && {source}), ...(includeDescriptions && {includeDescriptions:true})};
     if (this.closed) throw Error(unavailable);
     const data=team ? await this.remote.projectPlanning({projectId,...team},change) :
       projectPlanningData(this.store,projectId,change);
@@ -82,7 +84,9 @@ export class ProjectPlanningService {
 
   private state(data:PlanningInventory,job?:Job,preferred?:string|null):ProjectPlanningState {
     const agents=this.store.agents().filter(isVisualReviewer).map(({id,name,model})=>({id,name,model}));
-    return {...data,agents,preferredAgentId:agents.find(a=>a.id===preferred)?.id,
+    // Keep excerpts in the planning process. Renderer polling returns only the summary counts.
+    const cards = data.cards.map(({description,descriptionTruncated,...card})=>card);
+    return {...data,cards,descriptions:job?.descriptions,agents,preferredAgentId:agents.find(a=>a.id===preferred)?.id,
       status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,
       batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallCount(data.cards.length),covered:job?.covered??0,
       suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error};
@@ -185,7 +189,8 @@ export class ProjectPlanningService {
       catch { if (job.status==='running') this.stop(job,'stale'); }
       if (!job.controller.signal.aborted && job===this.job) return this.state(job.data,job,job.agent.id);
     }
-    let data=await this.inventory(scope);
+    const details=request.action==='start' && request.confirmed===true && request.includeDescriptions===true;
+    let data=await this.inventory(scope,details);
     if (request.action==='start') {
       if (this.running || this.applying || !data.canPlan || !data.cards.length || request.confirmed!==true ||
           request.digest!==data.digest || typeof request.goal!=='string' || request.goal.length>1000 ||
@@ -203,6 +208,11 @@ export class ProjectPlanningService {
       if (!agent || !isVisualReviewer(agent)) throw Error(invalid);
       const next:Job={ id:randomUUID(), scope, data, digest:data.digest,created:Date.now(),agent,goal:request.goal.trim(),
         status:'running',controller:new AbortController(),completed:0,covered:0,suggestions:[],unclassified:[] };
+      if (details) next.descriptions = {
+        used:data.cards.filter(c=>c.description).length,
+        shortened:data.cards.filter(c=>c.description && c.descriptionTruncated).length,
+        hidden:data.cards.filter(c=>!c.description && c.descriptionTruncated).length,
+      };
       let rows:ReturnType<typeof planningRows>;
       try {
         assertSafeModelContext([{field:'Goal',text:next.goal}]);

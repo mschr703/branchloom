@@ -81,6 +81,7 @@ export function spawnTeamShell(shell: CommandShell, cwd: string, start = spawn):
 /** One transient console for the trusted main frame. Never touches local project or terminal records. */
 export class TeamTerminalService {
   private session?: Session;
+  get busy() { return !!(this.session?.child || this.session?.pending); }
   private generation = 0;
   private disposed = false;
 

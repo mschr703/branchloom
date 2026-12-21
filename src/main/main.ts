@@ -62,6 +62,7 @@ import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
 import { ProjectPlanningService } from './project-planning-service';
+import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
 import { CustomRoles, cardRoleContext } from './custom-roles';
 import { DeviceExtensions } from './extensions';
@@ -209,7 +210,7 @@ import { scanThemeTokens } from './theme-tokens';
 import { applyThemeTokenEdit, previewThemeTokenEdit } from './theme-token-edit';
 import { TrelloConnection } from './trello-connection';
 import { TrelloSignIn, trelloPublicAppKey } from './trello-sign-in';
-import { ReleaseUpdateController } from './release-updater';
+import { ReleaseUpdateActivity, ReleaseUpdateController } from './release-updater';
 
 let window: BrowserWindow | null = null;
 let store: StudioStore | null = null;
@@ -466,10 +467,11 @@ function installIpc(): void {
   const devGuide = new GuidedDevEnvironment(db, devRunner);
   devAccountBrowser = new DevAccountBrowser(db, devRunner, () => window);
 
+  const updateActivity = new ReleaseUpdateActivity();
   const bind = <K extends keyof StudioAPI>(name: K, handler: (...args: never[]) => unknown): void => {
     ipcMain.handle(`studio:${String(name)}`, (event, ...args: unknown[]) => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Ungültiger IPC-Absender.');
-      return (handler as (...values: unknown[]) => unknown)(...args);
+      return updateActivity.invoke(name, args[0], () => (handler as (...values: unknown[]) => unknown)(...args));
     });
   };
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
@@ -1196,6 +1198,8 @@ function installIpc(): void {
   bind('saveIdeaSynthesis', (input: Parameters<StudioAPI['saveIdeaSynthesis']>[0]) => saveIdeaSynthesis(db, input));
   bind('previewIdeaCardConversion', (input: Parameters<StudioAPI['previewIdeaCardConversion']>[0]) => previewIdeaCardConversion(db, input));
   bind('convertIdeaToCard', (input: Parameters<StudioAPI['convertIdeaToCard']>[0]) => convertIdeaToCard(db, input));
+  bind('previewTeamTrelloIdeas', (input: Parameters<StudioAPI['previewTeamTrelloIdeas']>[0]) => previewTeamTrelloIdeas(teamRemoteClient, input));
+  bind('acceptTeamTrelloIdeas', (input: Parameters<StudioAPI['acceptTeamTrelloIdeas']>[0]) => acceptTeamTrelloIdeas(teamRemoteClient, input));
   bind('previewTrelloIdeas', (input: Parameters<StudioAPI['previewTrelloIdeas']>[0]) => previewTrelloIdeas(db, input));
   bind('acceptTrelloIdeas', (input: Parameters<StudioAPI['acceptTrelloIdeas']>[0]) => acceptTrelloIdeas(db, input));
   bind('compareTrelloIdea', (input: Parameters<StudioAPI['compareTrelloIdea']>[0]) => compareTrelloIdea(db, input));
@@ -1673,6 +1677,8 @@ function installIpc(): void {
   const projectPlanningService = new ProjectPlanningService(db, teamRemoteClient, deviceManager);
   bind('projectPlanning', (input: Parameters<StudioAPI['projectPlanning']>[0]) => projectPlanningService.handle(input));
   const boardReviewService = new BoardReviewService(db, teamRemoteClient);
+  configureReleaseUpdater(() => updateActivity.idle(memberWorkerControllers, projectPlanningService,
+    boardReviewService, deviceManager, disclosures, teamTerminal));
   app.once('before-quit', () => { projectPlanningService.dispose(); boardReviewService.dispose(); });
   const roles = new CustomRoles(db, teamRemoteClient);
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
@@ -6649,7 +6655,7 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
   window.on('closed', () => { stopAllTeamDraftWatches(); devAccountBrowser?.closeAll(); designInspector?.dispose(); designInspector = null; browser?.dispose(); browser = null; window = null; });
 }
 
-function configureReleaseUpdater(): void {
+function configureReleaseUpdater(deviceIdle: () => boolean): void {
   // Forge ZIPs and source runs have no NSIS update feed. Only an installed
   // package containing electron-builder's update configuration can update.
   const supported = process.platform === 'win32' && app.isPackaged && !distributionOrigin && !smoke && !devDataDirectory
@@ -6674,7 +6680,7 @@ function configureReleaseUpdater(): void {
   } : null, app.getVersion(), (state) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:release-update-state', state);
   }, () => {
-    if (!store) return false;
+    if (!store || !deviceIdle()) return false;
     return !store.db.prepare(`SELECT 1 FROM sessions WHERE state = 'running'
       UNION ALL SELECT 1 FROM command_terminals WHERE state = 'running'
       UNION ALL SELECT 1 FROM dev_environment_runs WHERE state IN ('starting','ready')
@@ -6694,7 +6700,6 @@ if (ownsSharedProfile) app.whenReady().then(async () => {
   mkdirSync(directory, { recursive: true });
   store = new StudioStore(join(directory, 'studio.sqlite'));
   projectStaticPreviewManager = new ProjectStaticPreviewManager(store);
-  configureReleaseUpdater();
   agentCardMetadataBridge = new AgentCardMetadataBridge(store, (sessionId, cardId, kind) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', {
       sessionId, cardId, type: 'state', data: kind === 'question' ? 'Agent question recorded' : 'Card metadata updated', state: 'running',

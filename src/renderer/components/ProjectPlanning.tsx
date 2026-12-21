@@ -58,6 +58,7 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
   const [error, setError] = useState<'unavailable' | 'applyFailed' | 'refreshFailed'>();
   const [agentId, selectAgent] = useState('');
   const [goal, setGoal] = useState('');
+  const [includeDescriptions, setDescriptions] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [sources, setSources] = useState(new Set<string>());
   const busy = !!pending && pending !== 'status';
@@ -122,7 +123,7 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
   const total = choosing ? planningCallCount(sources.size) : state?.total ?? 0;
   const start = () => {
     if (agent && state && state.canPlan && state.status === 'idle' && state.cards.length && total > 0) {
-      void request({ action: 'start', agentId: agent.id, goal: goal.trim(), digest: state.digest, confirmed: true,
+      void request({ action: 'start', agentId: agent.id, goal: goal.trim(), digest: state.digest, confirmed: true, includeDescriptions,
         ...(ideas ? { ideaIds: [...sources] } : {}) });
     }
   };
@@ -143,6 +144,11 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
           <span>{scope.team ? t('team') : t('local')}</span>
           {state && <>
             <span>{t('inventory')} · {state.cards.length}</span>
+            {state.descriptions && <>
+              <span>{t('descriptions')} · {state.descriptions.used}</span>
+              {!!state.descriptions.shortened && <span>{t('shortened')} · {state.descriptions.shortened}</span>}
+              {!!state.descriptions.hidden && <span>{t('hidden')} · {state.descriptions.hidden}</span>}
+            </>}
             {state.status === 'ready' && <>
               <span>{t('calls')} · {state.completed}</span>
               {!!state.unclassified.length && <span>{t('fallback')} · {state.unclassified.length}</span>}
@@ -209,6 +215,11 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
               <textarea rows={4} maxLength={1000} value={goal} placeholder={t('example')} disabled={busy}
                 onChange={event => setGoal(event.target.value)} />
             </label>
+            <div className="pp-advice">
+              <label className="pp-choice"><input type="checkbox" checked={includeDescriptions} disabled={busy}
+                onChange={event => setDescriptions(event.target.checked)} />{t('includeDescriptions')}</label>
+              {includeDescriptions && <small>{t('descriptionLimit')}</small>}
+            </div>
             <section className="pp-advice"><b>{t('data')}</b>
               {ideas && scope.team && <p>{t('sharedSource')}</p>}
               <p>{t('privacy')}</p><p>{t('cost')}</p></section>

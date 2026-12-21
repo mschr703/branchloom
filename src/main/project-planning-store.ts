@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { planningDescription } from './planning-description';
 import { localIdeaPlanning } from './project-planning-ideas';
 import { teamIdeaPlanning } from './project-planning-team-ideas';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
@@ -22,9 +23,12 @@ export const planningDigest = (value: unknown): value is string =>
 /** Rebuild the wire payload before a connection is opened. Never forward a proposal's model text. */
 export function checkedPlanningChange(change: PlanningChange): PlanningChange {
   if (!change || typeof change !== 'object' || Array.isArray(change)) throw Error(TEAM_ORDER_INVALID);
-  if (change.action === 'read' && Object.keys(change).length === 1) return { action: 'read' };
   const ideas = change.source === 'ideas';
-  if (ideas && change.action === 'read' && Object.keys(change).length === 2) return { action: 'read', source: 'ideas' };
+  if (change.action === 'read') {
+    const include = change.includeDescriptions === true;
+    if (Object.keys(change).length !== 1 + Number(ideas) + Number(include)) throw Error(TEAM_ORDER_INVALID);
+    return {action:'read', ...(ideas && {source:'ideas' as const}), ...(include && {includeDescriptions:true as const})};
+  }
   if (change.action !== 'apply' || Object.keys(change).length !== (ideas ? 7 : 5) || change.confirmed !== true ||
       (ideas && (!uuid(change.columnId) || change.reorder !== true)) ||
       typeof change.reorder !== 'boolean' || !planningDigest(change.digest) || !Array.isArray(change.edits) ||
@@ -196,6 +200,7 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
   const transaction = db.transaction(() => {
     const actor = access(store, projectId, credential);
     if (input.source === 'ideas') {
+      if (actor && !actor.start && input.action==='read' && input.includeDescriptions) throw Error(TEAM_ORDER_DENIED);
       const result = credential === undefined ? localIdeaPlanning(store, projectId, input) :
         teamIdeaPlanning(store, projectId, input, credential);
       if (result.cards.length > PLANNING_LIMIT || !result.ideaColumns) throw Error(TEAM_ORDER_INVALID);
@@ -203,7 +208,17 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
       return actor && !actor.start ? { ...result, canPlan: false } : result;
     }
     const before = snapshot(store, projectId, actor);
-    if (input.action === 'read') return before.inventory;
+    if (input.action === 'read') {
+      if (!input.includeDescriptions) return before.inventory;
+      if (!before.inventory.canPlan) throw Error(TEAM_ORDER_LOCKED);
+      const cards = new Map(before.inventory.cards.map(c=>[c.id,c]));
+      const notes = db.prepare('SELECT id,description FROM cards WHERE project_id=? AND archived_at IS NULL');
+      for (const row of notes.iterate(projectId) as Iterable<{id:string;description:string}>) {
+        const card = cards.get(row.id);
+        if (card) Object.assign(card,planningDescription(row.description));
+      }
+      return before.inventory;
+    }
     if (!before.inventory.canApply) throw Error(TEAM_ORDER_LOCKED);
     if (input.digest !== before.inventory.digest) throw Error(PLANNING_CHANGED);
     if (input.edits.some(edit => !before.active.has(edit.id))) throw Error(TEAM_ORDER_INVALID);

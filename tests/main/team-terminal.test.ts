@@ -102,7 +102,11 @@ it('needs a matching one-time preview, scope, fixed shell and confirmation witho
     { checkoutPath: root }, { command: 'untrusted' }, { data: 'untrusted' }])
     await expect(service.start({ ...approved, ...change } as never)).rejects.toThrow();
   expect(launch).not.toHaveBeenCalled();
-  await service.start(approved);
+  expect(service.busy).toBe(false);
+  const starting = service.start(approved);
+  expect(service.busy).toBe(true);
+  await starting;
+  expect(service.busy).toBe(true);
   expect(launch).toHaveBeenCalledExactlyOnceWith('cmd', root);
   expect(setup.read.mock.calls).toEqual([[scope], [scope]]);
   expect(child.write).not.toHaveBeenCalled();
@@ -111,6 +115,7 @@ it('needs a matching one-time preview, scope, fixed shell and confirmation witho
   service.stop({ ...ticket(preview), projectId: randomUUID() });
   expect(child.kill).not.toHaveBeenCalled();
   service.stop(ticket(preview));
+  expect(service.busy).toBe(false);
   expect(child.kill).toHaveBeenCalledOnce();
   await expect(service.start(approved)).rejects.toThrow();
   service.dispose();

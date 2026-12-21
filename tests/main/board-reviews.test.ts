@@ -325,8 +325,11 @@ it('uses a bounded review prompt and stops without issuing approval or retaining
   await service.handle({projectId,action:'profile',role:'design',agentId});
   const run=service.handle({projectId,action:'consult',id:row.id,revision:1,confirmed:true,agentId,version:row.version});
   await started;
+  expect(service.busy).toBe(true);
   service.cancelProject(projectId);
+  expect(service.busy).toBe(true);
   await expect(run).rejects.toThrow();
+  expect(service.busy).toBe(false);
   const final=await service.handle({projectId,action:'list'});
   expect(final.reviews[0]?.status).toBe('planned');
   expect(final.opinions).toEqual([]);

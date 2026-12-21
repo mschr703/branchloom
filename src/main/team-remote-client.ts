@@ -1,4 +1,6 @@
 import { pendingReview, teamReviewPayload } from './board-reviews';
+import { checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
+import type { TeamTrelloChange, TeamTrelloResult } from '../shared/team-trello';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedPlanningChange, planningDigest, PLANNING_LIMIT } from './project-planning-store';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
@@ -291,7 +293,13 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
   const ids = new Set<string>();
   for (const raw of data.cards) {
     const card = record(raw);
-    if (!card || Object.keys(card).length !== 6 || !coordinationId(card.id) || ids.has(card.id) ||
+    const details = command.action === 'read' && command.includeDescriptions;
+    const excerpt = !!(details && card && 'description' in card);
+    const limited = !!(details && card && 'descriptionTruncated' in card);
+    if (!card || Object.keys(card).length !== 6 + Number(excerpt) + Number(limited) ||
+        (excerpt && (typeof card.description !== 'string' || card.description.length > 1600 ||
+          /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(card.description))) ||
+        (limited && card.descriptionTruncated !== true) || !coordinationId(card.id) || ids.has(card.id) ||
         (ideas ? card.columnId !== 'ideas' : !coordinationId(card.columnId)) || !validPlanningText(card.column, 200, true) ||
         !validPlanningText(card.title, 200, true) || typeof card.priority !== 'string' || !PRIORITIES.includes(card.priority) ||
         !Array.isArray(card.after) || card.after.length > 8 || !card.after.every(coordinationId) ||
@@ -2174,7 +2182,7 @@ export class TeamRemoteClient {
     const command = checkedPlanningChange(change);
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.
     const data = await this.projectRead(input, projectPlanningPath(input),
-      command.action === 'read' && !command.source ? undefined : command, 30_000, 13 * 1024 * 1024);
+      command.action === 'read' && !command.source && !command.includeDescriptions ? undefined : command, 30_000, 32 * 1024 * 1024);
     return checkedPlanningInventory(data, command);
   }
 
@@ -2182,6 +2190,13 @@ export class TeamRemoteClient {
     if (!planningDigest(digest)) throw Error(TEAM_ORDER_INVALID);
     const data = record(await this.projectRead(input, projectPlanningPath(input), { action: 'check', digest, ...(source && { source }) }, 15_000, 256));
     if (!data || Object.keys(data).length !== 1 || data.digest !== digest) throw Error(TEAM_ORDER_INVALID);
+  }
+
+  async teamTrelloIdeas(input: PlanningScope, change: TeamTrelloChange): Promise<TeamTrelloResult> {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+    const command = checkedTeamTrelloChange(change);
+    const data = await this.projectRead(input, '/v1/projects/' + input.projectId + '/trello-ideas', command, 30_000, 160 * 1024);
+    return checkedTeamTrelloResult(data, command);
   }
 
   async boardReviews(input: { workspaceId: string; expectedMemberId: string; projectId: string },

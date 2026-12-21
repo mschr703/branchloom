@@ -15,6 +15,8 @@ export type PlanningScope = RoleScope & { source?: 'ideas' };
 export type PlanningCard = {
   id: string;
   title: string;
+  description?: string;
+  descriptionTruncated?: boolean;
   columnId: string;
   column: string;
   priority: CardPriority;
@@ -38,7 +40,7 @@ export type PlanningEdit = {
   /** Only new links. Existing links cannot be removed here. */
   after: string[];
 };
-export type PlanningChange = { action:'read'; source?:'ideas' } | ({
+export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true } | ({
   action:'apply'; digest:string; confirmed:true;
   /** Proposed relative order. Only selected slots move, within their own column. */
   edits: PlanningEdit[]; reorder:boolean;
@@ -57,7 +59,7 @@ export type PlanningSuggestion = PlanningEdit & {
 };
 export type ProjectPlanningRequest = PlanningScope & (
   {action:'read'} |
-  {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]} |
+  {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]; includeDescriptions?:boolean} |
   {action:'status' | 'stop' | 'discard'; jobId:string} |
   {action:'apply'; jobId:string; digest:string; edits:PlanningEdit[]; reorder:boolean; confirmed:true; columnId?:string}
 );
@@ -70,6 +72,7 @@ export type ProjectPlanningState = PlanningInventory & {
   status:'idle' | 'running' | 'ready' | 'stopped' | 'failed' | 'applied' | 'stale';
   /** Actual completed batches and maximum CLI calls, including synthesis. */
   batches?:number;
+  descriptions?: { used: number; shortened: number; hidden: number };
   completed:number;
   total:number;
   covered:number;

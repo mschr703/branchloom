@@ -3,6 +3,7 @@ import type { PlanningChange, PlanningInventory } from '../shared/project-planni
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { insertManualRunDependency } from './parallel-runs';
+import { planningDescription } from './planning-description';
 import { projectPauseRequested } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -11,8 +12,10 @@ import { acceptTeamWhiteboardPromotion, previewTeamWhiteboardPromotion, readTeam
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 
 const changed = 'Team data changed. Reload before retrying.';
+type TrelloIdea = { id: string; source_id: string; title: string; description: string; list_name: string | null;
+  promoted_at: string | null; card_id: string | null; imported: string | null };
 
-function inventory(store: StudioStore, projectId: string, credential: string) {
+function inventory(store: StudioStore, projectId: string, credential: string, includeDescriptions = false) {
   const { db } = store;
   const actor = requireTeamProjectCapability(db, credential, projectId, 'accept_plan');
   if ((actor.role !== 'owner' && actor.role !== 'admin') ||
@@ -44,27 +47,50 @@ function inventory(store: StudioStore, projectId: string, credential: string) {
       excluded.completed++;
     } else if (node.planState !== 'draft' || (node.shape !== 'card' && node.shape !== 'step') ||
         node.reference || node.sourceIdeaId || node.localAttachment || node.materialUrl || node.contentKind !== 'plain' ||
-        pending.has(node.id) || suspiciousTeamPlanText(node.title) || suspiciousTeamPlanText(node.description)) {
+        pending.has(node.id) || suspiciousTeamPlanText(node.title)) {
       excluded.locked++;
     } else {
       cards.push({ id: node.id, title: sharedTeamTitle(node.title), columnId: 'ideas', column: 'Whiteboard',
-        priority: 'none', after: [] });
+        priority: 'none', after: [], ...(includeDescriptions && planningDescription(node.description)) });
     }
   }
   const paused = projectPauseRequested(store, projectId);
   const queue = store.projectQueue(projectId);
   const canApply = !paused && queue.state !== 'running' && ideaColumns.length > 0;
   const canPlan = canApply && teamMemberHasProjectCapability(db, actor.id, projectId, 'start_agent');
-  const digest = createHash('sha256').update(JSON.stringify(['team-ideas', actor.workspaceId, actor.id, actor.role,
-    projectId, board.revision, board.nodes, claims, columns, destinations, paused, queue.state, queue.updatedAt, canPlan])).digest('hex');
-  return { cards, ideaColumns, digest, excluded, canPlan, canApply };
+  const hash = createHash('sha256').update(JSON.stringify(['team-ideas', actor.workspaceId, actor.id, actor.role,
+    projectId, board.revision, board.nodes, claims, columns, destinations, paused, queue.state, queue.updatedAt, canPlan]));
+  const sources = db.prepare(`SELECT t.id, t.source_id, t.title, t.description, t.list_name, t.actor_id, t.created_at,
+      t.promoted_at, t.card_id, i.card_id AS imported
+    FROM team_trello_ideas t LEFT JOIN trello_imports i ON i.project_id=t.project_id AND i.source_id=t.source_id
+    WHERE t.project_id=? ORDER BY t.rowid`);
+  const trello = new Map<string, TrelloIdea>();
+  const boardIds = new Set(board.nodes.map(node => node.id));
+  for (const row of sources.iterate(projectId) as Iterable<TrelloIdea>) {
+    hash.update(JSON.stringify(row));
+    if (row.promoted_at || row.card_id || row.imported) { excluded.completed++; continue; }
+    if (boardIds.has(row.id)) throw Error(TEAM_ORDER_INVALID);
+    if (suspiciousTeamPlanText(row.title) || (row.list_name && suspiciousTeamPlanText(row.list_name))) {
+      excluded.locked++;
+      continue;
+    }
+    trello.set(row.id, row);
+    cards.push({ id: row.id, title: sharedTeamTitle(row.title), columnId: 'ideas',
+      column: row.list_name ? sharedTeamTitle(row.list_name) : 'Trello', priority: 'none', after: [],
+      ...(includeDescriptions && planningDescription(row.description)) });
+  }
+  const result = { cards, ideaColumns, digest: hash.digest('hex'), excluded, canPlan, canApply };
+  if (includeDescriptions && Buffer.byteLength(JSON.stringify(result)) > 32 * 1024 * 1024)
+    throw Error(TEAM_ORDER_INVALID);
+  return { trello, actorId: actor.id, result };
 }
 
 /** projectPlanningData validates the selected DAG and holds the write lock across every promotion and link. */
 export function teamIdeaPlanning(store: StudioStore, projectId: string, change: PlanningChange,
   credential: string): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
-  const before = inventory(store, projectId, credential);
+  const { result: before, trello, actorId } = inventory(store, projectId, credential,
+    change.action === 'read' && change.includeDescriptions === true);
   if (change.action === 'read') return before;
   if (!before.canApply) throw Error(TEAM_ORDER_LOCKED);
   if (change.digest !== before.digest) throw Error(changed);
@@ -73,7 +99,21 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
       !before.ideaColumns.some(c => c.id === change.columnId) || change.edits.some(e => !eligible.has(e.id)))
     throw Error(TEAM_ORDER_INVALID);
   const ids = new Map<string, string>();
+  const mark = store.db.prepare(`UPDATE team_trello_ideas SET card_id=?, promoted_by=?, promoted_at=?
+    WHERE project_id=? AND id=? AND source_id=? AND card_id IS NULL AND promoted_at IS NULL`);
+  const link = store.db.prepare('INSERT INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?,?,?,?)');
+  const stamp = new Date().toISOString();
   for (const edit of change.edits) {
+    const source = trello.get(edit.id);
+    if (source) {
+      // The model receives an optional excerpt. The card receives the full confirmed text.
+      const card = store.createCard({ projectId, columnId: change.columnId, title: source.title,
+        description: source.description, priority: edit.priority });
+      if (mark.run(card.id, actorId, stamp, projectId, source.id, source.source_id).changes !== 1) throw Error(changed);
+      link.run(projectId, source.source_id, card.id, stamp);
+      ids.set(edit.id, card.id);
+      continue;
+    }
     const target = { credential, projectId, nodeId: edit.id, targetColumnId: change.columnId };
     const preview = previewTeamWhiteboardPromotion(store, target);
     const receipt = acceptTeamWhiteboardPromotion(store, { ...target,
@@ -84,5 +124,5 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
   }
   for (const edit of change.edits) for (const parent of edit.after)
     insertManualRunDependency(store, ids.get(edit.id)!, ids.get(parent)!);
-  return { ...inventory(store, projectId, credential), created: ids.size };
+  return { ...inventory(store, projectId, credential).result, created: ids.size };
 }
