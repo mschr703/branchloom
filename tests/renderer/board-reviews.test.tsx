@@ -77,14 +77,24 @@ const mount = async (team = false, admin = true) => {
   await click('.review-toggle');
 };
 
+let revealToast: (visible: boolean) => void;
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(node: Element) {
+      if (node.matches('.review-toast')) revealToast = visible => this.callback([{ isIntersecting: visible }]);
+    }
+    disconnect() {}
+  });
   state = initial();
   api.mockClear();
   root = createRoot(document.body.appendChild(document.createElement('div')));
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.useRealTimers();
   Reflect.deleteProperty(window, 'studio');
   Reflect.deleteProperty(document, 'elementFromPoint');
   document.body.replaceChildren();
@@ -114,27 +124,56 @@ it.each([false, true])('selects across Kanban and table, prevents duplicates and
   expect(document.querySelectorAll('tr .review-mark')).toHaveLength(1);
 });
 
-it.each([false, true])('drops a role using pointer capture without moving the card or arming on the trailing click (table=%s)', async table => {
-  await mount();
+it.each([[false, false], [true, false], [false, true], [true, true]])('ignores duplicate drops and trailing clicks, preserving undo (table=%s, team=%s)', async (table, team) => {
+  await mount(team);
   if (table) await click('.board-layout-switch button:last-child');
   const source = element('.review-pick');
   const target = element('[data-card-id="card-0"]');
   source.setPointerCapture = vi.fn();
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
-  await act(async () => {
+  const drop = (hover: string) => act(async () => {
     for (const [type, y] of [['pointerdown', 5], ['pointermove', 125], ['pointerup', 125]] as const) {
       const event = new MouseEvent(type, { bubbles: true, clientX: 20, clientY: y, button: 0 });
       Object.defineProperties(event, { pointerId: { value: 3 }, isPrimary: { value: true } });
       source.dispatchEvent(event);
-      if (type === 'pointermove') expect(target.dataset.reviewHover).toBe('qa');
+      if (type === 'pointermove') expect(target.dataset.reviewHover).toBe(hover);
     }
     source.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
   });
-  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'assign', role: 'qa', required: true, cardIds: ['card-0'], revision: 1 });
+  const scope = team ? { projectId, team: { workspaceId, expectedMemberId: memberId } } : { projectId };
+  await drop('qa');
+  expect(api).toHaveBeenLastCalledWith({ ...scope, action: 'assign', role: 'qa', required: true, cardIds: ['card-0'], revision: 1 });
+  await drop('taken');
+  expect(api).toHaveBeenCalledTimes(2);
   expect(target.dataset.reviewHover).toBeUndefined();
   expect(document.querySelector('.review-batch')).toBeNull();
   await click('.review-toast button:first-of-type');
   expect(element('.review-drawer h2').textContent).toBe('Label color');
+  await click('.review-top button');
+  await click('.review-toast button:last-child');
+  expect(api).toHaveBeenLastCalledWith({ ...scope, action: 'remove', ids: ['card-0-qa'], revision: 2 });
+});
+
+it.each([false, true])('gives the full undo interval after the card details stop hiding the toast (team=%s)', async team => {
+  await mount(team);
+  await click('.review-mark');
+  await click('.review-drawer summary');
+  await click('.review-add');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await click('.review-top button');
+  // jsdom has no layout. The card drawer keeps .review-toast at display: none until closed.
+  revealToast(false);
+  await act(async () => { vi.advanceTimersByTime(9_000); });
+  expect(element('.review-toast button:last-child').textContent).toContain('Rückgängig');
+  revealToast(true);
+  await act(async () => { vi.advanceTimersByTime(1_000); });
+  revealToast(false);
+  await act(async () => { vi.advanceTimersByTime(9_000); });
+  revealToast(true);
+  await act(async () => { vi.advanceTimersByTime(7_999); });
+  expect(document.querySelector('.review-toast')).toBeTruthy();
+  await act(async () => { vi.advanceTimersByTime(1); });
+  expect(document.querySelector('.review-toast')).toBeNull();
 });
 
 it('edits the gate and instructions, previews the exact context and stops a private text opinion without approval', async () => {

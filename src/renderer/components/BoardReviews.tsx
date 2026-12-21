@@ -115,6 +115,7 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
   const [chosen, setChosen] = useState<string[]>([]);
   const [notice, setNotice] = useState<Feedback>();
   const toggleButton = useRef<HTMLButtonElement>(null);
+  const toast = useRef<HTMLDivElement>(null);
   const canChoose = ready && data?.canEdit && !blocked;
   const role = canChoose ? roles.get(roleId) : undefined;
   const availableCards = new Map(cards.map(c => [c.id, c]));
@@ -133,9 +134,17 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
   }, [ready, data, cards, panel, notice]);
   useEffect(() => { if (selected.length !== chosen.length) setChosen(selected); }, [selected.length, chosen.length]);
   useEffect(() => {
-    if (!notice || panel) return;
-    const timer = setTimeout(() => setNotice(undefined), 8_000);
-    return () => clearTimeout(timer);
+    if (!notice || panel || !toast.current) return;
+    // Card details can still hide the toast after the reviewer dialog closes.
+    let active = true;
+    let timer: number | undefined;
+    const observer = new IntersectionObserver(entries => {
+      if (!active) return;
+      window.clearTimeout(timer);
+      if (entries.at(-1)?.isIntersecting) timer = window.setTimeout(() => setNotice(undefined), 8_000);
+    });
+    observer.observe(toast.current);
+    return () => { active = false; observer.disconnect(); window.clearTimeout(timer); };
   }, [notice, panel]);
 
   function clear() { setRoleId(''); setChosen([]); }
@@ -155,7 +164,7 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
       const card = availableCards.get(id);
       return card && !card.archivedAt && !byCard.get(id)?.some(check => check.role === reviewer);
     });
-    if (!targets.length) { setNotice({ message: t('already') }); return; }
+    if (!targets.length) return;
     const result = await request({ action: 'assign', role: reviewer, cardIds: targets, revision: data.revision,
       required: !roles.get(reviewer)?.advisoryOnly && targets.some(id => !availableCards.get(id)?.completedAt) });
     if (!result) return;
@@ -226,7 +235,7 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
             onClick={() => void assign(role.id, selected)}>{t('assign')}{selected.length ? ' (' + selected.length + ')' : ''}</button>
           <button type="button" className="icon-button" aria-label={b('clear')} onClick={() => { clear(); toggleButton.current?.focus(); }}><X size={17} aria-hidden /></button>
         </div>}
-        {notice && <div className="review-toast" role="status">
+        {notice && <div ref={toast} className="review-toast" role="status">
           <span>{notice.message}</span>
           {notice.cardId && availableCards.has(notice.cardId) && <button type="button" onClick={() => controls.open(notice.cardId!)}>{t('details')}</button>}
           {data?.canEdit && notice.undo && notice.undo.revision === data.revision && <button type="button" disabled={busy} onClick={() => void undo()}>

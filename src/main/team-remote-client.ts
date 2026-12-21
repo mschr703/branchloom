@@ -1,3 +1,4 @@
+import { pendingReview, teamReviewPayload } from './board-reviews';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedData, type Change as RepoChange } from './project-repository-data';
 import { checkedRunRepository, repositoryChanged, requireRunRepository, type RunRepository } from './project-repository-run';
@@ -2118,7 +2119,9 @@ export class TeamRemoteClient {
 
   async boardReviewContext(scope: { workspaceId:string; expectedMemberId:string; projectId:string },
     {id,version,revision}: {id:string; version:string; revision:number}) {
-    if (![scope.workspaceId, scope.expectedMemberId, scope.projectId, id].every(coordinationId)) throw Error(invalidCoordination);
+    if (![scope.workspaceId, scope.expectedMemberId, scope.projectId, id].every(coordinationId) ||
+      !Number.isSafeInteger(revision) || revision < 0 || typeof version !== 'string' || !/^[a-f0-9]{64}$/.test(version))
+      throw Error(invalidCoordination);
     const value = await this.projectRead(scope, '/v1/projects/' + scope.projectId + '/board-reviews',
       {action:'consult-context',id,revision,version}, 6_000, 4096) as {title?:unknown;version?:unknown};
     if (!value || value.version !== version || typeof value.title !== 'string' ||
@@ -2130,7 +2133,7 @@ export class TeamRemoteClient {
     change: BoardReviewChange) {
     if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(invalidCoordination);
     const data = await this.projectRead(input, '/v1/projects/' + input.projectId + '/board-reviews',
-      change.action === 'list' ? undefined : { ...change }, 15_000, 1_500_000);
+      teamReviewPayload(change), 15_000, 1_500_000);
     return checkedBoardReviewData(data);
   }
 
@@ -3166,6 +3169,12 @@ export class TeamRemoteClient {
       if (path.endsWith('/manager/order') && response.status === 409) throw Error(TEAM_ORDER_CHANGED);
       if (path.endsWith('/manager/order') && response.status === 400) throw Error(TEAM_ORDER_INVALID);
     }
+    if (response.status === 409 && (path.endsWith('/joint-results') || path.endsWith('/column'))) {
+      const detail = record(await limitedJson(response, 2_048).catch(() => null));
+      if (detail?.error === 'Required review pending.') throw Error(pendingReview);
+    }
+    if ([404,405,501].includes(response.status) && path.endsWith('/board-reviews'))
+      throw Error('Bitte den Teamserver aktualisieren.');
     if (!response.ok && path.endsWith('/joint-results') && reviewBaseAction(body?.action)) {
       if ([400, 404, 405, 501].includes(response.status)) throw Error(reviewBaseMessages.legacy);
       if (response.status === 401 || response.status === 403) throw Error(reviewBaseMessages.denied);

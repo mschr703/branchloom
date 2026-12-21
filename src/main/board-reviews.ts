@@ -96,7 +96,7 @@ export function reviewContext(db: Database.Database, projectId: string, input: u
   return {title:card.title, version:x.version};
 }
 
-const pendingReview = 'Eine Pflichtprüfung ist noch offen. Öffne die Prüfer der Karte und bestätige den aktuellen Stand.';
+export const pendingReview = 'Eine Pflichtprüfung ist noch offen. Öffne die Prüfer der Karte und bestätige den aktuellen Stand.';
 
 export function requireMemberResultReviews(db: Database.Database, projectId: string, cardId: string, runId: string) {
   requireBoardReviews(db, projectId, cardId);
@@ -159,12 +159,55 @@ function recommended(cards: Pick<CardFact,'id'|'title'|'labels'|'stage'|'complet
 
 function checkIds(ids: unknown): asserts ids is string[] {
   if (!Array.isArray(ids) || !ids.length || ids.length > 50 || new Set(ids).size !== ids.length ||
-    ids.some(id => typeof id !== 'string' || !idPattern.test(id))) throw Error(invalid);
+    [...ids].some(id => typeof id !== 'string' || !idPattern.test(id))) throw Error(invalid);
 }
 
 function checkText(text: string, required: boolean) {
   if (typeof text !== 'string' || text.length > 500 || text.includes('\0') || typeof required !== 'boolean') throw Error(invalid);
   assertSafeModelContext([{ field:'Prüfauftrag', text }]);
+}
+
+/** Build the wire payload from public fields only. An IPC request can also contain
+ * private evidence or device profiles, which must never reach the coordinator. */
+export function teamReviewPayload(change: BoardReviewChange) {
+  const { action } = change;
+  const exact = (...keys: string[]) => {
+    if (Object.keys(change).some(k => k !== 'action' && !keys.includes(k))) throw Error(invalid);
+  };
+  if (action === 'list') {
+    exact();
+    return undefined;
+  }
+  const { revision } = change;
+  if (!Number.isSafeInteger(revision) || revision < 0) throw Error(invalid);
+  if (action === 'assign') {
+    exact('revision','role','cardIds','required','instruction');
+    const { role,cardIds,required,instruction } = change;
+    if (!boardRoles.some(k => k === role)) throw Error(invalid);
+    checkIds(cardIds);
+    checkText(instruction === undefined ? '' : instruction,required);
+    return {action,revision,role,cardIds:[...cardIds],required,instruction};
+  }
+  if (action === 'remove') {
+    exact('revision','ids');
+    checkIds(change.ids);
+    return {action,revision,ids:[...change.ids]};
+  }
+  const { id } = change;
+  if (typeof id !== 'string' || !idPattern.test(id)) throw Error(invalid);
+  if (action === 'update') {
+    exact('revision','id','instruction','required');
+    const { instruction,required } = change;
+    checkText(instruction,required);
+    return {action,revision,id,instruction,required};
+  }
+  if (action === 'sign') {
+    exact('revision','id','version','confirmed');
+    if (change.confirmed !== true || typeof change.version !== 'string' || !/^[a-f0-9]{64}$/.test(change.version))
+      throw Error(invalid);
+    return {action,revision,id,version:change.version,confirmed:true};
+  }
+  throw Error(invalid);
 }
 
 /** One atomic batch. Reads and changes share a single serializable view of the project. */

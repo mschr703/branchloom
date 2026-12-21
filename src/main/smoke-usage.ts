@@ -56,9 +56,14 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
       .find((item) => item.getAttribute('aria-label') === 'Usage Smoke auswählen'), 'project choice');
     choice.click();
-    const nav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-      .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Aktivität'), 'activity navigation');
-    nav.click();
+    const openActivity = async () => {
+      const history = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+        .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Verlauf'), 'history navigation');
+      history.click();
+      const activity = await wait(() => document.querySelector('.project-history-nav [data-history-view="activity"]'), 'activity navigation');
+      activity.click();
+    };
+    await openActivity();
     const usageTab = await wait(() => [...document.querySelectorAll('.activity-section-switch button')]
       .find((item) => item.textContent?.trim() === 'Nutzung'), 'usage tab');
     usageTab.click();
@@ -97,7 +102,7 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     const queueLink = links.find((item) => item.textContent?.includes('Usage queue'));
     queueLink.click();
     await wait(() => document.getElementById('workflow-' + ${JSON.stringify(queue.id)})?.textContent?.includes('Usage queue'), 'workflow source navigation');
-    nav.click();
+    await openActivity();
     const usageAgain = await wait(() => [...document.querySelectorAll('.activity-section-switch button')]
       .find((item) => item.textContent?.trim() === 'Nutzung'), 'usage tab after workflow');
     usageAgain.click();

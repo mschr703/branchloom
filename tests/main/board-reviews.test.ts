@@ -114,6 +114,13 @@ it('round trips the same assignments between two profiles, rejects guest changes
     await expect(member(command)).rejects.toThrow();
     const first=await host(command);
     expect(first.canEdit).toBe(true);
+    const admin=new TeamRemoteClient({get:async()=>({coordinatorUrl,credential:owner.credential,memberId:owner.owner.id})} as never,{} as never);
+    const columnId=store.snapshot(projectId).columns.at(-1)!.id;
+    const expectedRevision=Number(store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(a));
+    const move={workspaceId,projectId,cardId:a,columnId,expectedRevision,mutationId:randomUUID()};
+    await expect(admin.moveCard({...move,expectedRevision:expectedRevision+1})).rejects.toThrow('Team data changed');
+    await expect(admin.moveCard(move)).rejects.toThrow('Pflichtprüfung');
+    expect(store.card(a).columnId).not.toBe(columnId);
     expect(await member()).toEqual({...first,canEdit:false});
     expect(JSON.stringify(first)).not.toContain('PRIVATE_CARD_DETAILS');
     expect(()=>checkedBoardReviewData({...first,reviews:[...first.reviews,...first.reviews]})).toThrow();
@@ -121,6 +128,32 @@ it('round trips the same assignments between two profiles, rejects guest changes
     revokeTeamMember(store.db,owner.credential,guest.member.id);
     await expect(member()).rejects.toThrow();
   } finally {await server.close();}
+});
+
+it('rejects private fields and malformed review payloads before looking up a team connection',async()=>{
+  const {store,projectId,a}=fixture();
+  const team={workspaceId:randomUUID(),expectedMemberId:randomUUID()};
+  let connections=0;
+  const client=new TeamRemoteClient({get:async()=>{ connections++; throw Error('unexpected connection'); }} as never,{} as never);
+  const service=new BoardReviewService(store,client);
+  const id=randomUUID(), revision=1, version='a'.repeat(64);
+  const update={action:'update',revision,id,instruction:'Check the layout',required:false};
+  const malformed=[
+    {...update,evidence:'private draft'}, {...update,instruction:{text:'private draft'}},
+    {...update,id:{value:id}}, {...update,required:1},
+    {action:'assign',revision,role:'design',cardIds:[a],required:true,agentId:randomUUID()},
+    {action:'assign',revision,role:'design',cardIds:[{id:a}],required:true},
+    {action:'assign',revision,role:randomUUID(),cardIds:[a],required:true},
+    {action:'remove',revision,ids:[id],opinions:['private']},
+    {action:'sign',revision,id,version,confirmed:true,agentName:'private'},
+    {action:'sign',revision,id,version:{text:'private'},confirmed:true},
+    {action:'list',evidence:'private draft'}, {action:'consult-context',id,revision,version},
+  ];
+  try {
+    for(const input of malformed) await expect(service.handle({projectId,team,...input} as never)).rejects.toThrow();
+    await expect(client.boardReviewContext({...team,projectId},{id,revision,version:'private'})).rejects.toThrow();
+    expect(connections).toBe(0);
+  } finally { service.dispose(); }
 });
 
 it('observes remote pause before and during a private consultation, including with a separate device database',async()=>{
