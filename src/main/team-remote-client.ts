@@ -1,3 +1,6 @@
+import { checkedData, type Change as RepoChange } from './project-repository-data';
+import { checkedRunRepository, repositoryChanged, requireRunRepository, type RunRepository } from './project-repository-run';
+import type { RepoScope } from '../shared/project-repositories';
 import { checkedProfileChange, profileBodyLimit, profileChanged, profileInvalid, profileTaken, profileUnavailable,
   validProfileName, validProfilePicture, validProfileRevision, type MemberProfile, type ProfileChange, type ProfileScope } from '../shared/team-profile';
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
@@ -185,12 +188,14 @@ function checkedAgentBase(projectId: string, value: unknown): TeamAgentBase {
   const kind = item?.kind;
   if (!item || (kind !== 'unset' && kind !== 'empty' && kind !== 'commit' && kind !== 'host')
     || typeof item.canManage !== 'boolean' || !Number.isSafeInteger(item.revision) || Number(item.revision) < 0
+    || (item.repositoryRequired !== undefined && typeof item.repositoryRequired !== 'boolean')
     || (kind === 'unset' ? item.commit !== null : !validBaseId(item.commit))
     || (kind === 'empty' && item.commit !== emptyTeamCommit(projectId))
     || (kind === 'host' && item.canManage)) {
     throw new Error('Der Teamserver hat einen ungültigen Projektstand gemeldet.');
   }
-  return { kind, commit: item.commit as string | null, revision: Number(item.revision), canManage: item.canManage };
+  return { kind, commit: item.commit as string | null, revision: Number(item.revision), canManage: item.canManage,
+    ...(item.repositoryRequired === true && { repositoryRequired: true }) };
 }
 
 /** An authenticated coordinator response, distinct from an unavailable transport. */
@@ -1942,18 +1947,23 @@ export class TeamRemoteClient {
   }
 
   async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string; expectedMemberId?: string;
-    expectedRevision: number; mutationId: string; coordinationVersion?: number; stepDigest?: string }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string }> {
+    expectedRevision: number; mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository }):
+    Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string; repository?: RunRepository }> {
     if (![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => UUID.test(value)) ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid member run request.');
+    const repository = checkedRunRepository(input.repository);
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`,
-      { deviceId: input.deviceId, expectedRevision: input.expectedRevision, mutationId: input.mutationId,
+      { deviceId: input.deviceId, expectedRevision: input.expectedRevision, mutationId: input.mutationId, repository,
         coordinationVersion: input.coordinationVersion, stepDigest: input.stepDigest }, MAX_RESPONSE, input.expectedMemberId));
-    if (!value || typeof value.repeated !== 'boolean') throw new Error('Coordinator returned an invalid member run reservation.');
+    if (!value || typeof value.repeated !== 'boolean' || (repository && (value.coordination !== undefined || value.stepDigest !== undefined)))
+      throw new Error('Coordinator returned an invalid member run reservation.');
     const binding = record(value.coordination);
     if (value.coordination !== undefined && (!binding || typeof binding.id !== 'string' || !UUID.test(binding.id)
       || !Number.isSafeInteger(binding.revision) || Number(binding.revision) < 1)) throw new Error('Ungültige Team-Absprache.');
-    return { run: checkedMemberRun(value.run, input.projectId, true), repeated: value.repeated,
+    const run = checkedMemberRun(value.run, input.projectId, true);
+    requireRunRepository(repository, value.repository, run.baseCommit);
+    return { run, repeated: value.repeated, ...(repository && { repository }),
       ...checkedStepDigest(value.stepDigest),
       ...(binding ? { coordination: { id: String(binding.id), revision: Number(binding.revision) } } : {}) };
   }
@@ -2058,15 +2068,18 @@ export class TeamRemoteClient {
   }
 
   async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string; coordination?: TeamCoordinationRef;
-    supplementDigest?: string }):
-    Promise<{ run: TeamMemberRun; claimed: boolean; stepDigest?: string; handoff?: TeamRunHandoff }> {
+    supplementDigest?: string; repository?: RunRepository }):
+    Promise<{ run: TeamMemberRun; claimed: boolean; stepDigest?: string; handoff?: TeamRunHandoff; repository?: RunRepository }> {
     if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run claim.');
+    const repository = checkedRunRepository(input.repository);
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId,
-        coordination: input.coordination, supplementDigest: input.supplementDigest }));
-    if (!value || typeof value.claimed !== 'boolean') throw new Error('Coordinator returned an invalid member run claim.');
+        coordination: input.coordination, supplementDigest: input.supplementDigest, repository }));
+    if (!value || typeof value.claimed !== 'boolean' || (repository && (value.handoff !== undefined || value.stepDigest !== undefined)))
+      throw new Error('Coordinator returned an invalid member run claim.');
     const run = checkedMemberRun(value.run, input.projectId, true);
-    return { run, claimed: value.claimed, ...checkedStepDigest(value.stepDigest), ...(value.handoff === undefined ? {}
+    requireRunRepository(repository, value.repository, run.baseCommit);
+    return { run, claimed: value.claimed, ...(repository && { repository }), ...checkedStepDigest(value.stepDigest), ...(value.handoff === undefined ? {}
       : { handoff: checkedRunHandoff(value.handoff, run.cardId, input.coordination) }) };
   }
 
@@ -2421,6 +2434,16 @@ export class TeamRemoteClient {
     if (!image || image.runId !== key.runId || !validProofPixels(image.picture) || !Number.isSafeInteger(image.expiresAt))
       throw new Error(PROOF_UNAVAILABLE);
     return image;
+  }
+
+  async repositoryData(scope: RepoScope, change?: RepoChange, expected?: {memberId: string; fingerprint: string}) {
+    checkSetupScope(scope);
+    const session = await this.checkoutSession(scope.workspaceId, expected);
+    if (session.memberId !== scope.expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    const row = await this.authenticated(scope.workspaceId, `/v1/projects/${scope.projectId}/repositories`,
+      change, 1_048_576, session.memberId, 15_000, session);
+    await this.checkoutSession(scope.workspaceId, session);
+    return checkedData(row, scope);
   }
 
   async teamAgentBase(input: TeamAgentScope, expectedMemberId?: string): Promise<TeamAgentBase> {
@@ -3190,8 +3213,10 @@ export class TeamRemoteClient {
       if (detail?.error === 'Team manager selection changed before start.')
         throw new Error('Die Manager-Auswahl hat sich geändert. Prüfe den aktuellen Team-Manager und frage erneut.');
     }
-    if (response.status === 409 && /\/member-runs(?:\/[^/]+\/claim)?$/.test(path)) {
+    if (response.status === 409 && /\/member-runs(?:\/[^/]+\/(?:claim|report))?$/.test(path)) {
       const detail = record(await limitedJson(response, 2_048));
+      if (detail?.error === repositoryChanged)
+        throw new Error('Prüfe das ausgewählte Repository, den freigegebenen Stand und deinen Zugriff.');
       if (detail?.error === STEP_CHANGED) throw Error(STEP_CHANGED);
       if (detail?.error === 'Team coordination needs review.')
         throw new Error('Bitte die Absprache im Team-Memory prüfen und Branchloom bei Bedarf aktualisieren.');

@@ -675,3 +675,138 @@ it.each(['', null, 'ghjk-mnpq-rstv-wxyz', 'GHJKMNPQRSTVWXYZ', 'BLC1.' + freshSec
     expect(host.querySelector('[role=alert]')?.textContent).toContain('gültigen Kurzcode');
     expect(host.innerHTML).not.toContain(created.inviteSecret);
   });
+
+const repoScope = { workspaceId: owner.workspaceId, expectedMemberId: owner.id, projectId: remoteProject.id };
+const ownerView = {
+  owner: true, grants: [], local: {},
+  repositories: [
+    { id: '10', fullName: 'studio/app', ownerType: 'Organization', visibility: 'public', revision: 3 },
+    { id: '20', fullName: 'studio/cloud', ownerType: 'Organization', visibility: 'private', revision: 5 },
+    { id: '30', fullName: 'person/plan', ownerType: 'User', visibility: 'private', revision: 1 },
+  ],
+};
+const recipient = { login: 'sample-person', id: '123' };
+async function authorizeGithub() {
+  await click('Auch auf GitHub einladen');
+  const grants = host.querySelectorAll<HTMLSelectElement>('.repo-choice select');
+  expect(grants).toHaveLength(3);
+  expect([...grants].map(field => field.value)).toEqual(['', '', '']);
+  expect([...grants[2]!.options].map(option => option.value)).toEqual(['', 'write']);
+  await select(grants[0]!, 'write');
+  await select(grants[1]!, 'read');
+  await fill(host.querySelector<HTMLInputElement>('.repo-access input')!, '@' + recipient.login);
+  await click('Einladung prüfen');
+  expect(host.textContent).toContain('@' + recipient.login);
+  expect(host.textContent).toContain('GitHub ID 123');
+  expect(host.textContent).not.toContain('person/plan');
+  expect(host.querySelector<HTMLButtonElement>('.team-workspace-invite .primary-button')!.disabled).toBe(true);
+  await act(async () => host.querySelector<HTMLInputElement>('.repo-access input[type=checkbox]')!.click());
+}
+
+it('requires a verified account and explicit repository review before using the specific new invite ID', async () => {
+  const invite = invitations('https://team.example.org/cloud');
+  const projectRepositories = vi.fn(async (command: { action: string }) => {
+    if (command.action === 'invite') {
+      expect(invite.invite).toHaveBeenCalledOnce();
+      throw Error('provider-password-should-never-be-rendered');
+    }
+    return command.action === 'user' ? { ...ownerView, user: recipient } : ownerView;
+  });
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    inviteHostedMember: invite.invite, teamInvitations: invite.teamInvitations, projectRepositories });
+  await render({ ...repoScope, mode: 'invite' });
+  await authorizeGithub();
+  expect(projectRepositories).toHaveBeenCalledTimes(2);
+  expect(invite.invite).not.toHaveBeenCalled();
+  await click('Code erstellen und auf GitHub einladen');
+  expect(projectRepositories).toHaveBeenLastCalledWith({
+    ...repoScope, action: 'invite', user: recipient, target: { inviteId: invite.id },
+    choices: [{ repositoryId: '10', revision: 3, access: 'write' }, { repositoryId: '20', revision: 5, access: 'read' }],
+  });
+  expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toBe(invite.code);
+  expect(host.textContent).not.toContain('provider-password');
+  expect(host.querySelector('.repo-access [role=alert]')).not.toBeNull();
+});
+
+it('keeps a team code independent of GitHub after cancelling a review', async () => {
+  const invite = invitations('https://team.example.org/cloud');
+  const projectRepositories = vi.fn().mockResolvedValue({ ...ownerView, user: recipient });
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    inviteHostedMember: invite.invite, teamInvitations: invite.teamInvitations, projectRepositories });
+  await render({ ...repoScope, mode: 'invite' });
+  await authorizeGithub();
+  await click('Auswahl ändern');
+  expect(host.querySelector<HTMLButtonElement>('.team-workspace-invite .primary-button')!.disabled).toBe(true);
+  await click('Abbrechen');
+  await click('Einladung erstellen');
+  expect(projectRepositories).toHaveBeenCalledTimes(2);
+  expect(invite.invite).toHaveBeenCalledOnce();
+});
+
+it('preserves ordinary team invitations when the coordinator lacks GitHub support', async () => {
+  const invite = invitations('https://team.example.org/cloud');
+  const projectRepositories = vi.fn().mockRejectedValue(new Error('unsupported private route'));
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    inviteHostedMember: invite.invite, teamInvitations: invite.teamInvitations, projectRepositories });
+  await render({ ...repoScope, mode: 'invite' });
+  expect(host.textContent).not.toContain('unsupported private route');
+  await click('Einladung erstellen');
+  expect(host.querySelector<HTMLInputElement>('.team-workspace-invitation input')?.value).toBe(invite.code);
+  expect(projectRepositories).toHaveBeenCalledTimes(1);
+});
+
+it('requires a new confirmation when granting access directly to an existing member', async () => {
+  const projectRepositories = vi.fn().mockResolvedValue({ ...ownerView, user: recipient });
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    teamProjectMembers: vi.fn().mockResolvedValue([owner, colleague]), projectRepositories });
+  await render({ ...repoScope, mode: 'rights' });
+  await click('GitHub-Zugriff');
+  await fill(host.querySelector<HTMLInputElement>('.repo-access input')!, recipient.login);
+  await select(host.querySelector<HTMLSelectElement>('.repo-choice select')!, 'read');
+  await click('Einladung prüfen');
+  const confirm = host.querySelector<HTMLInputElement>('.repo-access input[type=checkbox]')!;
+  expect(confirm.checked).toBe(false);
+  await act(async () => confirm.click());
+  await click('Auf GitHub einladen');
+  expect(projectRepositories).toHaveBeenLastCalledWith({
+    ...repoScope, action: 'invite', user: recipient, target: { memberId: colleague.id },
+    choices: [{ repositoryId: '10', revision: 3, access: 'read' }],
+  });
+});
+
+it('does not silently approve changed repository revisions after a GitHub name lookup', async () => {
+  const invite = invitations('https://team.example.org/cloud');
+  const projectRepositories = vi.fn().mockResolvedValueOnce(ownerView)
+    .mockResolvedValue({ ...ownerView, user: recipient, repositories: ownerView.repositories.map(r => ({ ...r, revision: 6 })) });
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    inviteHostedMember: invite.invite, teamInvitations: invite.teamInvitations, projectRepositories });
+  await render({ ...repoScope, mode: 'invite' });
+  await authorizeGithub();
+  expect(host.querySelector<HTMLButtonElement>('.team-workspace-invite .primary-button')!.disabled).toBe(true);
+  expect(host.textContent).toContain('erneut prüfen');
+  expect(invite.invite).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('revokes only tracked GitHub access after explicitly opting in (%s)', async optIn => {
+  const projectRepositories = vi.fn().mockResolvedValue({ ...ownerView, grants: [
+    { memberId: colleague.id, repositoryId: '10', status: 'existing', login: recipient.login, access: 'read' },
+    { memberId: colleague.id, repositoryId: '20', status: 'invited', login: recipient.login, access: 'write' },
+    { memberId: 'other', repositoryId: '30', status: 'invited', login: 'another', access: 'write' },
+  ] });
+  const revokeHostedMember = vi.fn().mockResolvedValue(undefined);
+  studio({ teamWorkspace: vi.fn().mockResolvedValue({ member: owner, projects: [remoteProject] }),
+    teamProjectMembers: vi.fn().mockResolvedValueOnce([owner, colleague]).mockResolvedValue([owner]), revokeHostedMember, projectRepositories });
+  await render({ ...repoScope, mode: 'rights' });
+  await click('Aus Team entfernen');
+  const input = host.querySelector<HTMLInputElement>('.repo-access input[type=checkbox]')!;
+  expect(input.checked).toBe(false);
+  expect(host.textContent).toContain('private Forks');
+  if (optIn) await act(async () => input.click());
+  expect(projectRepositories).toHaveBeenCalledTimes(1);
+  await click('Entfernen aus dem ganzen Team bestätigen');
+  expect(revokeHostedMember).toHaveBeenCalledOnce();
+  expect(projectRepositories).toHaveBeenCalledTimes(optIn ? 2 : 1);
+  if (optIn) expect(projectRepositories).toHaveBeenLastCalledWith({
+    ...repoScope, action: 'revoke', target: { memberId: colleague.id }, repositoryIds: ['20'],
+  });
+});

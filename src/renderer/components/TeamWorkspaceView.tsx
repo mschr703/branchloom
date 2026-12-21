@@ -16,6 +16,7 @@ import { TeamAccessDialog, TeamEntry } from './TeamAccess';
 export { TeamAccessDialog } from './TeamAccess';
 import { TeamAccountButton } from './TeamAccountDialog';
 import { ManagedTeamProjects } from './ManagedTeamProjects';
+import { ProjectRepositories } from './ProjectRepositories';
 import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
@@ -683,6 +684,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           !currentMember && Boolean(rosterError)) &&
           <ManagedTeamProjects {...scoped} expectedMemberId={memberId} visible={membersVisible}
             offline={managerOffline} onChanged={refreshMembers} />}
+        {workArea === 'members' && !managerOffline && !archived && memberId &&
+          <ProjectRepositories {...scoped} expectedMemberId={memberId} covered={!!access} />}
         {workArea === 'members' && <TeamMemberOverview {...scoped} hosted={hosted} projectMembers={members}
           rosterError={rosterError} currentMemberId={memberId} fallbackMember={workspace.member}
           onRoleChanged={archived ? undefined : refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}

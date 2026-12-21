@@ -41,6 +41,9 @@ import { TeamReviewHttp } from './team-review-http';
 import { createTeamBoardInvite, resolveTeamBoardInvite, revokeTeamBoardInvite, teamBoardCardComments, teamBoardComments, teamBoardInvites } from './team-board';
 import { TeamBoardHttp } from './team-board-http';
 import { TeamConnectionStore, checkedCoordinatorUrl } from './team-connection-store';
+import { ProjectRepositories } from './project-repositories';
+import { githubFromDevice } from './project-github-device';
+import type { RepoScope } from '../shared/project-repositories';
 import { TeamAgentSetupService } from './team-agent-setup-service';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
@@ -345,10 +348,16 @@ function installIpc(): void {
   }, 5_000);
   disclosureTimer.unref();
   app.once('before-quit', () => clearInterval(disclosureTimer));
-  app.once('before-quit', () => { specialists.dispose(); visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); });
+  const gitSessions = new Map<string,{ fingerprint: string; abort: AbortController; api: ProjectRepositories }>();
+  const clearGitSessions = () => {
+    for (const entry of gitSessions.values()) entry.abort.abort();
+    gitSessions.clear();
+  };
+  app.once('before-quit', () => { specialists.dispose(); visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); clearGitSessions(); });
   app.on('browser-window-created', (_event, candidate) => {
     const cancelReview = () => {
       if (candidate === window) {
+        clearGitSessions();
         previewControls.revoke();
         suggestions.stop();
         specialists.cancel(); visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); teamTerminal.cancel();
@@ -558,7 +567,7 @@ function installIpc(): void {
   bind('personalMfa', (input: Parameters<StudioAPI['personalMfa']>[0]) => identity.mfa(input));
   bind('changePersonalPassword', (input: Parameters<StudioAPI['changePersonalPassword']>[0]) => identity.password(input));
   bind('personalAccount', (input: Parameters<StudioAPI['personalAccount']>[0]) => {
-    if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); }
+    if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); clearGitSessions(); }
     return identity.account(input);
   });
   bind('inspectAccountInvitation', (accountId: string, code: string) => identity.inspect(accountId, code));
@@ -600,16 +609,19 @@ function installIpc(): void {
   bind('issueCloudRecovery', (input: Parameters<StudioAPI['issueCloudRecovery']>[0]) => cloudAccounts.issueRecovery(input));
   bind('recoverCloudPassword', async (input: Parameters<StudioAPI['recoverCloudPassword']>[0]) => {
     await cloudAccounts.recover(input);
+    clearGitSessions();
     deviceManager.cancel();
     teamTerminal.cancel();
   });
   bind('changeCloudPassword', (input: Parameters<StudioAPI['changeCloudPassword']>[0]) => cloudAccounts.password(input));
   bind('connectCloudAccount', (input: Parameters<StudioAPI['connectCloudAccount']>[0]) => {
+    clearGitSessions();
     deviceManager.cancel();
     teamTerminal.cancel();
     return cloudAccounts.connect(input);
   });
   bind('disconnectCloudAccount', (workspaceId: string) => {
+    clearGitSessions();
     deviceManager.cancel(workspaceId);
     teamTerminal.cancel(workspaceId);
     return cloudAccounts.disconnect(workspaceId);
@@ -670,6 +682,33 @@ function installIpc(): void {
     teamRemoteClient.teamManagerReplySource(input));
   bind('requestTeamManagerReply', (input: Parameters<StudioAPI['requestTeamManagerReply']>[0]) =>
     teamRemoteClient.requestTeamManagerReply(input));
+  async function repositories(scope: RepoScope) {
+    const { workspaceId, projectId, expectedMemberId } = scope;
+    const { memberId, fingerprint } = await teamRemoteClient.checkoutSession(workspaceId);
+    if (memberId !== expectedMemberId) throw Error('Team account changed.');
+    const key = JSON.stringify([workspaceId,projectId]);
+    const prior = gitSessions.get(key);
+    if (prior?.fingerprint === fingerprint) return prior.api;
+    prior?.abort.abort();
+    const abort = new AbortController();
+    const api = new ProjectRepositories(db.db,teamRemoteClient,async () => {
+      if (!window || window.isDestroyed() || abort.signal.aborted) throw Error('Session closed.');
+      const choice = await dialog.showOpenDialog(window,{ properties:['openDirectory','createDirectory'] });
+      return choice.canceled || abort.signal.aborted ? null : choice.filePaths[0] ?? null;
+    },githubFromDevice({
+      signal:abort.signal, openDevice: async url => { if (!abort.signal.aborted) await shell.openExternal(url); },
+      showCode:async code => {
+        if (!window || window.isDestroyed() || abort.signal.aborted) return false;
+        const reply = await dialog.showMessageBox(window, { type:'info', title:'Branchloom · GitHub',
+          message:'github.com/login/device', detail:code, buttons:['GitHub','Cancel'], cancelId:1, defaultId:0 });
+        return reply.response === 0 && !abort.signal.aborted;
+      },
+    }));
+    gitSessions.set(key,{ fingerprint,abort,api });
+    return api;
+  }
+  bind('projectRepositories', async (input: Parameters<StudioAPI['projectRepositories']>[0]) =>
+    (await repositories(input)).execute(input));
   const agentSetup = new TeamAgentSetupService(teamRemoteClient, teamMemberDevice, userDataDirectory, async () => {
     if (!window || window.isDestroyed()) throw new Error('Das Fenster ist nicht mehr verfügbar.');
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
@@ -737,7 +776,16 @@ function installIpc(): void {
   bind('openTeamJointResult', (input: Parameters<StudioAPI['openTeamJointResult']>[0]) => jointResults.open(input));
   bind('teamMemberReviewRoute', (input: Parameters<StudioAPI['teamMemberReviewRoute']>[0]) => teamRemoteClient.teamMemberReviewRoute(input));
   bind('saveTeamMemberReviewRoute', (input: Parameters<StudioAPI['saveTeamMemberReviewRoute']>[0]) => teamRemoteClient.saveTeamMemberReviewRoute(input));
-  bind('teamAgentSetup', (input: Parameters<StudioAPI['teamAgentSetup']>[0]) => agentSetup.read(input));
+  bind('teamAgentSetup', async (input: Parameters<StudioAPI['teamAgentSetup']>[0]) => {
+    const base = await agentSetup.read(input);
+    if (!base.repositoryRequired) return base;
+    const scope = { ...input, expectedMemberId:input.expectedMemberId ?? (await teamRemoteClient.checkoutSession(input.workspaceId)).memberId };
+    const selected = await (await repositories(scope)).selected(scope,false).catch(() => null);
+    if (!selected) return { repositoryRequired:true, kind:'unset' as const, canManage:false, commit:null, revision:0,
+      ready:false, localCommit:null, checkoutPath:null };
+    return { kind:'commit' as const, canManage:false, revision:selected.repo.revision, repositoryName:selected.repo.fullName,
+      commit:selected.checkout.commit, localCommit:selected.checkout.commit, checkoutPath:selected.checkout.path, ready:true };
+  });
   bind('chooseTeamAgentFolder', (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => agentSetup.choose(input));
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
   bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));
@@ -792,14 +840,19 @@ function installIpc(): void {
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     memberWorkerControllers.set(key, controller);
     try {
-      const { checkoutPath, actor } = await agentSetup.localCheckout(input);
+      const { checkoutPath: legacyPath, actor } = await agentSetup.localCheckout(input);
       if (actor.memberId !== input.expectedMemberId) throw new Error('Das Teamkonto hat sich geändert. Bitte neu laden.');
+      const selectionScope = { workspaceId:input.workspaceId,projectId:input.projectId,expectedMemberId:actor.memberId };
+      // Workflow steps and follow-ups keep the shared checkout confirmed for their original run.
+      const selected = correction || follow || input.workflowStep ? null : await (await repositories(selectionScope)).selected(selectionScope, true);
+      const checkoutPath = selected?.checkout.path ?? legacyPath;
       if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
       const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow,
-        ...(input.allowSupplements === true && { allowSupplements: true, supplements }),
+        ...(selected && { repository:selected.repo }),
+        ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         workflowStep: input.workflowStep,
-        designProofCollector,
+        designProofCollector: selected ? undefined : designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,

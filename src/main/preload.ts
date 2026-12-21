@@ -13,6 +13,7 @@ ipcRenderer.on('studio:open-team-invitation', () => {
 });
 
 const studio: StudioAPI = {
+  projectRepositories: (input) => invoke('projectRepositories', input),
   onOpenTeamInvitation: (callback) => {
     openJoin = callback;
     if (joinPending) { joinPending = false; callback(); }

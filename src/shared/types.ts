@@ -150,6 +150,7 @@ type DraftEditorTarget = import('../main/team-draft-outbox').TeamDraftTarget & {
 type DraftReadTarget = import('../main/team-draft-outbox').TeamDraftTarget & { expectedMemberId?: string };
 
 export interface StudioAPI {
+  projectRepositories(input: import('./project-repositories').RepoRequest): Promise<import('./project-repositories').RepoView>;
   teamJointWatch(input: import('./team-joint-result').JointProject):
     Promise<import('./team-joint-result').JointWatchState | null>;
   scheduleTeamJointCheck(input: import('./team-joint-result').JointWatchRequest):

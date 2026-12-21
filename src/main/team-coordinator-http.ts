@@ -1,3 +1,6 @@
+import { teamRepositories } from './project-repository-store';
+import { repositoryChanged, type RunRepository } from './project-repository-run';
+import type { Change as RepositoryChange } from './project-repository-data';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { profileBodyLimit, profileChanged, profileTaken } from '../shared/team-profile';
@@ -227,7 +230,7 @@ export class TeamCoordinatorHttp {
       throw new Error('Member result does not belong to this project member.');
     }
     const row = this.store.db.prepare(`SELECT workspace_id, card_id, actor_id, device_id, base_commit,
-      state, exit_code FROM team_member_runs WHERE id = ? AND project_id = ?`)
+      state, exit_code FROM team_member_runs WHERE id = ? AND project_id = ? AND base_revision >= 0`)
       .get(manifest.runId, projectId) as { workspace_id: string; card_id: string;
         actor_id: string; device_id: string; base_commit: string; state: string;
         exit_code: number | null } | undefined;
@@ -464,6 +467,14 @@ export class TeamCoordinatorHttp {
         if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
         return reply(response, 200, teamDesign(this.store, actorCredential, projectId,
           request.method === 'POST' ? await body(request, 24_576) : undefined));
+      }
+      const repositories = /^\/v1\/projects\/([0-9a-f-]{36})\/repositories$/.exec(path);
+      if (repositories && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = repositories[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
+        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        const change = request.method === 'POST' ? await body(request, 32_768) as RepositoryChange : undefined;
+        return reply(response, 200, teamRepositories(this.store.db, actorCredential, projectId, change));
       }
       const agentBase = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-base$/.exec(path);
       if (agentBase && (request.method === 'GET' || request.method === 'POST')) {
@@ -1042,6 +1053,7 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         const result = reserveTeamMemberRun(this.store, { credential: actorCredential,
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
+          repository: value.repository as RunRepository | undefined,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
           stepDigest: value.stepDigest as string | undefined,
           coordinationVersion: value.coordinationVersion as number | undefined }, new Date(), this.hostedAccountsRequired);
@@ -1173,6 +1185,7 @@ export class TeamCoordinatorHttp {
           runId: memberRunAction[2]!, deviceId: value.deviceId as string };
         if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, {
           ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined,
+          repository: value.repository as RunRepository | undefined,
           supplementDigest: value.supplementDigest as string | undefined },
           this.hostedAccountsRequired));
         if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
@@ -1492,7 +1505,8 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === STEP_CHANGED || message === 'Team coordination needs review.') {
         reply(response, 409, { error: message });
-      } else if (message === 'Host Git base changed. Reserve again after review.' ||
+      } else if (message === repositoryChanged ||
+        message === 'Host Git base changed. Reserve again after review.' ||
         message === 'Team review route changed. Reload before saving.' ||
         message === 'Team agent base is unavailable.' || message === 'Host project has no readable Git HEAD.' ||
         message === 'Team agent base changed. Reload before saving.' || message === 'Team agent permission changed. Reload before saving.' ||

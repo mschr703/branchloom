@@ -64,6 +64,20 @@ function setup(initial = unset, me = owner) {
   return { api, host, render, click, button, toggle };
 }
 
+it.each([true, false])('reflects the selected repository while keeping legacy folder controls unavailable (compact %s)', async compact => {
+  const { host, api, render, button } = setup({ ...unset, repositoryRequired: true });
+  await render(<TeamAgentSetupPanel {...scope} owner compact={compact} />);
+  expect(host.textContent).toContain('Team → GitHub-Repositories');
+  expect(button('Git-Ordner wählen')).toBeUndefined();
+  api.teamAgentSetup.mockResolvedValue({ ...ready, kind: 'commit', repositoryName: 'example/cloud' });
+  await act(async () => { window.dispatchEvent(new Event('branchloom:team-base-changed')); });
+  expect(host.textContent).toContain('example/cloud');
+  expect(host.textContent).toContain(commit.slice(0, 7));
+  expect(button('Git-Ordner wählen')).toBeUndefined();
+  expect(button('Ändern')).toBeUndefined();
+  expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
 it('requires confirmation for an empty project and keeps subsequent changes behind Ändern', async () => {
   const { api, host, render, click, button } = setup();
   await render();

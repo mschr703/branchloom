@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { teamPeopleText } from './team-people-language';
+import { repositoryText } from './repository-language';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamAgentScope, TeamAgentSetup } from '../../shared/team-agent-setup';
@@ -58,7 +59,7 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: b
     : t.askOwner;
   if (setup.kind === 'legacy') return setup.checkoutPath ? <>{t.localFolder} {folderName(setup.checkoutPath)}</>
     : t.chooseCopy;
-  const prefix = compact && <>{setup.kind === 'host' ? t.host : t.commit}{' '}
+  const prefix = compact && <>{setup.repositoryName ? <strong>{setup.repositoryName}</strong> : setup.kind === 'host' ? t.host : t.commit}{' '}
     <code title={setup.commit ?? undefined}>{setup.commit?.slice(0, 10)}</code> · </>;
   if (setup.ready && setup.checkoutPath) {
     if (setup.kind === 'empty') return <span title={setup.checkoutPath}>{t.ready}</span>;
@@ -78,14 +79,18 @@ export function TeamAgentSetupPanel(props: Props) {
 function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner, disabled, onCheckoutChange, onOpenTeam, onGrantsAvailable }: Props) {
   const scope = { workspaceId, projectId };
   const localScope = memberId ? { ...scope, expectedMemberId: memberId } : scope;
-  const t = teamPeopleText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = teamPeopleText[language];
+  const repository = repositoryText(language);
   const [setup, setSetup] = useState<Checkout | null>(null);
   const [step, setStep] = useState<Step>('overview');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const canGrant = Boolean(owner && !compact && setup && setup.kind !== 'legacy');
-  const manage = Boolean(canGrant && setup && setup.kind !== 'legacy' && setup.kind !== 'host' && setup.canManage);
+  const required = setup && setup.kind !== 'legacy' && setup.repositoryRequired;
+  const connected = setup && setup.kind !== 'legacy' && setup.repositoryName;
+  const manage = Boolean(!required && !connected && canGrant && setup && setup.kind !== 'legacy' && setup.kind !== 'host' && setup.canManage);
   const path = setup && (setup.kind === 'legacy' || (setup.ready && setup.kind !== 'unset')) ? setup.checkoutPath : null;
   const locked = Boolean(disabled || busy);
 
@@ -167,6 +172,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
 
   const confirming = manage && (step === 'empty' || step === 'commit');
   function actions() {
+    if (connected) return onOpenTeam
+      ? <button type="button" className="text-button" disabled={locked} onClick={onOpenTeam}>{t.openTeam}</button> : null;
     if (setup?.kind === 'unset' && !manage && onOpenTeam)
       return <button type="button" className="secondary-button" disabled={locked} onClick={onOpenTeam}>{t.openTeam}</button>;
     if (error || (setup?.kind === 'unset' && !manage)) {
@@ -223,10 +230,11 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     <div className="team-agent-summary">
       {!compact && <h3>{t.sharedVersion}</h3>}
       {error ? <p className="inline-error" role="alert">{error}</p> :
-        <p role="status">{busy || (setup ? checkoutStatus(setup, manage, step, compact, t) : t.checkingBase)}</p>}
+        <p role="status">{busy || (required ? repository('chooseSource')
+          : setup ? checkoutStatus(setup, manage, step, compact, t) : t.checkingBase)}</p>}
       {!compact && !busy && step === 'overview' && (setup?.kind === 'commit' || setup?.kind === 'host') && setup.commit && <>
         <div className="team-agent-commit">
-          {setup.kind === 'host' ? t.hostCommit : t.teamCommit}
+          {connected ? <strong>{connected}</strong> : setup.kind === 'host' ? t.hostCommit : t.teamCommit}
           <ChangelogRevision key={setup.commit} hash={setup.commit} />
         </div>
         {!setup.checkoutPath && <p>{t.cloneHint}</p>}

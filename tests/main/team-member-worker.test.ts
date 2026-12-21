@@ -68,6 +68,25 @@ it.each([108, 147])('launches and reopens a worker with a %i character profile',
   expect(localMemberWorktreePath(worktreeBase, projectId, f.run.id)).toBe(result.worktreePath);
 }, 30_000);
 
+it.each(['private','public'] as const)('uses the selected %s policy without exposing protected filenames', async visibility => {
+  const f = fixture();
+  const repository = { id:'47', revision:3, fullName:'example/source', commit:f.run.baseCommit,
+    visibility, rules:'Review the purchase screen', privatePaths:['src/member.txt'], defaultBranch:'main', ownerType:'User' as const };
+  writeFileSync(join(f.root,'synthetic-agent.cjs'), `const fs=require('node:fs');const prompt=process.argv[2];
+    if(!prompt.includes('Review the purchase screen')||!prompt.includes('example/source'))process.exit(3);
+    fs.mkdirSync('src',{recursive:true});fs.writeFileSync('src/member.txt','work');`);
+  const reserve = vi.spyOn(f.remote,'reserveMemberRun'), claim = vi.spyOn(f.remote,'claimMemberRun');
+  const report = vi.spyOn(f.remote,'reportMemberRun');
+  const result = await runTeamMemberWorker({ ...f.input,remote:f.remote,repository });
+  const pin = { id:repository.id,commit:repository.commit,revision:repository.revision };
+  expect(reserve).toHaveBeenCalledWith(expect.objectContaining({repository:pin}));
+  expect(claim).toHaveBeenCalledWith(expect.objectContaining({repository:pin}));
+  expect(JSON.stringify([...reserve.mock.calls,...claim.mock.calls,...report.mock.calls])).not.toContain('src/member.txt');
+  expect(result.reportConfirmed).toBe(true);
+  expect(result.state).toBe(visibility==='private'?'succeeded':'failed');
+  expect(existsSync(join(result.worktreePath,'src','member.txt'))).toBe(true);
+},30_000);
+
 it('rejects another member reservation before creating a worktree', async () => {
   const f = fixture();
   const memberId = randomUUID();

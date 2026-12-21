@@ -5,6 +5,7 @@ export interface TeamAgentScope {
 }
 
 export interface TeamAgentBase {
+  repositoryRequired?: boolean;
   kind: 'unset' | 'empty' | 'commit' | 'host';
   commit: string | null;
   revision: number;
@@ -13,6 +14,7 @@ export interface TeamAgentBase {
 
 // Paths and local readiness never leave this computer.
 export interface TeamAgentSetup extends TeamAgentBase {
+  repositoryName?: string;
   checkoutPath: string | null;
   localCommit: string | null;
   ready: boolean;

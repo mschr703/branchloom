@@ -23,7 +23,8 @@ export function shareableTeamMemberPath(raw: string): string | null {
  * Report bounded path names from committed, staged, unstaged and untracked work.
  * File contents and absolute checkout paths never leave this device.
  */
-export function collectTeamMemberChangedPaths(worktreePath: string, baseCommit: string): string[] {
+export function collectTeamMemberChangedPaths(worktreePath: string, baseCommit: string,
+  beforeSharing?: (paths: string[]) => boolean): string[] {
   if (!HASH.test(baseCommit)) throw new Error('Invalid member run Git base.');
   let initial: string;
   try { initial = git(worktreePath, ['rev-parse', '--verify', `${baseCommit}^{commit}`]).trim(); }
@@ -34,7 +35,9 @@ export function collectTeamMemberChangedPaths(worktreePath: string, baseCommit: 
     '--no-renames', '--name-only', '-z', baseCommit, '--']);
   const untracked = git(worktreePath, ['-c', 'core.fsmonitor=false', 'ls-files', '--others', '--exclude-standard', '-z']);
   const paths = new Set<string>();
-  for (const raw of [...tracked.split('\0'), ...untracked.split('\0')]) {
+  const changed = [...tracked.split('\0'), ...untracked.split('\0')].filter(Boolean);
+  if (beforeSharing && !beforeSharing(changed)) throw Error('Protected repository changes require review.');
+  for (const raw of changed) {
     const path = shareableTeamMemberPath(raw);
     if (path) paths.add(path);
     if (paths.size >= 100) break;
