@@ -1,0 +1,47 @@
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
+import { StudioStore } from './store';
+import { integrateResultBatch, previewResultBatch, resultBatchCandidates } from './result-batch';
+
+type Request = { action: 'list'; projectId: string } |
+  { action: 'preview'; input: ResultBatchSelection } | { action: 'apply'; input: ResultBatchApproval };
+type Value = ResultBatchPreview | ResultBatchCard[] | ResultBatchReceipt;
+type Reply = { ok: true; value: Value } | { ok: false; message: string };
+
+async function execute(file: string, request: Request): Promise<Value> {
+  const store = new StudioStore(file, 'attached-worker');
+  try {
+    switch (request.action) {
+      case 'list': return resultBatchCandidates(store, request.projectId);
+      case 'preview': return previewResultBatch(store, request.input);
+      case 'apply': return await integrateResultBatch(store, request.input);
+    }
+  } finally { store.close(); }
+}
+
+if (!isMainThread && workerData?.type === 'branchloom-batch') {
+  void execute(workerData.file, workerData.request).then(
+    value => parentPort!.postMessage({ ok: true, value } satisfies Reply),
+    error => parentPort!.postMessage({ ok: false, message: error instanceof Error ? error.message : 'Git-Prüfung fehlgeschlagen.' } satisfies Reply),
+  );
+}
+
+// Git validation uses synchronous subprocesses. Keep the desktop and team listener responsive
+// while the worker holds its own connection to the already initialized project database.
+const working = new Set<string>();
+export function batchWorker(db: StudioStore, request: Request): Promise<Value> {
+  const id = request.action === 'list' ? request.projectId : request.input.projectId;
+  if (working.has(id) || working.size >= 2) throw Error('Eine Git-Prüfung läuft bereits. Warte kurz und versuche es erneut.');
+  working.add(id);
+  return new Promise<Value>((resolve, reject) => {
+    const worker = new Worker(__filename, {
+      workerData: { type: 'branchloom-batch', file: db.db.name, request },
+    });
+    worker.once('message', (reply: Reply) => {
+      if (reply.ok) resolve(reply.value);
+      else reject(Error(reply.message));
+    });
+    worker.once('error', reject);
+    worker.once('exit', () => reject(Error('Git-Prüfung unterbrochen. Prüfe vor dem nächsten Versuch den Projektstand.')));
+  }).finally(() => working.delete(id));
+}

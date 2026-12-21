@@ -1,0 +1,390 @@
+import { spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
+import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
+import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
+import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
+import { assertProjectCanStart, projectRunPause } from './project-pause';
+import { basisSessionBlocker } from './worktree-basis-receipts';
+import { openRoundQuestion } from './workflow-plan-inputs';
+import type { StudioStore } from './store';
+
+const changed = 'Der Stand hat sich geändert. Prüfe die gemeinsame Vorschau erneut.';
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const now = () => new Date().toISOString();
+const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+function checkProject(store: StudioStore, projectId: string): void {
+  store.project(projectId);
+  assertProjectCanStart(store, projectId);
+  if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId))
+    throw Error('Gemeinsame Integration ist nur für lokale Projekte verfügbar.');
+  if (store.projectQueue(projectId).state === 'running' ||
+    projectRunPause(store, projectId).running.some(item => item.kind === 'agent' || item.kind === 'team-agent') ||
+    store.db.prepare("SELECT 1 FROM workflows WHERE project_id=? AND state='running'").get(projectId) ||
+    store.db.prepare("SELECT 1 FROM command_terminals WHERE project_id=? AND state='running'").get(projectId))
+    throw Error('Warte, bis die laufenden Arbeiten im Projekt beendet sind.');
+}
+
+/** No board column or successful process exit by itself establishes who produced a commit. */
+function sourceRun(store: StudioStore, projectId: string, cardId: string) {
+  const card = store.card(cardId);
+  if (card.projectId !== projectId || card.archivedAt) throw Error('Wähle aktive Karten aus demselben lokalen Projekt.');
+  store.assertLocalWorkflowCards([cardId]);
+  const run = store.db.prepare(`SELECT s.id, s.ended_at, s.worktree_path, g.git_head FROM sessions s
+    JOIN cards c ON c.id=s.card_id
+    JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=c.id AND r.content_revision=c.content_revision
+    JOIN session_run_git_result g ON g.session_id=s.id AND g.git_scope='card-worktree'
+      AND g.git_dirty=0 AND g.preexisting_changes=0
+    WHERE s.id=(SELECT id FROM sessions WHERE card_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1)
+      AND s.state='exited' AND s.exit_code=0 AND s.ended_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM workflow_progress p JOIN workflows w ON w.id=p.workflow_id
+        WHERE p.session_id=s.id AND (p.state<>'complete' OR w.state<>'done'))
+      AND NOT EXISTS (SELECT 1 FROM manual_file_revisions WHERE card_id=c.id AND applied_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM team_member_runs WHERE card_id=c.id AND state IN ('reserved','dispatching','running'))
+      AND coalesce((SELECT status FROM card_qa_reports WHERE card_id=c.id ORDER BY rowid DESC LIMIT 1),'passed')='passed'`)
+    .get(cardId) as { id: string; ended_at: string; worktree_path: string; git_head: string } | undefined;
+  if (!run || basisSessionBlocker(store, run.id) || openRoundQuestion(store, run.id))
+    throw Error('Für „' + card.title + '“ fehlt ein aktuelles, erfolgreiches Ergebnis ohne offene Fragen.');
+  return { card, run };
+}
+
+function source(store: StudioStore, projectId: string, cardId: string) {
+  const { card, run } = sourceRun(store, projectId, cardId);
+  const review = reviewCardWorktree(store, cardId);
+  if (!review || !review.targetBranch || review.ahead < 1 || review.sourceHead !== run.git_head ||
+    review.path !== run.worktree_path || !oid.test(review.sourceHead) || !oid.test(review.targetHead)) throw Error(changed);
+  const blocker = review.blockers.find(reason => !reason.startsWith('Branches sind auseinander'));
+  if (blocker) throw Error(blocker);
+  return { card: { cardId, title: card.title, sourceHead: review.sourceHead }, sessionId: run.id,
+    endedAt: run.ended_at, fingerprint: cardFingerprint(store, cardId), targetBranch: review.targetBranch,
+    targetHead: review.targetHead, targetPath: review.targetPath };
+}
+
+export function resultBatchCandidates(store: StudioStore, projectId: string): ResultBatchCard[] {
+  try { checkProject(store, projectId); } catch { return []; }
+  const trees = store.cardWorktreesForProject(projectId);
+  if (!trees.length) return [];
+  const repo = store.project(projectId).path;
+  let target: string;
+  try {
+    if (git(repo, ['status', '--porcelain', '--untracked-files=all'])) return [];
+    target = git(repo, ['rev-parse', '--verify', 'HEAD']).trim();
+  } catch { return []; }
+  // Keep the chooser inexpensive. The explicit preview and final write both perform
+  // the complete checkout identity, file collision and queue order checks.
+  return trees.flatMap(({ cardId, path, branch }) => {
+    try {
+      if (store.db.prepare(`SELECT 1 FROM integration_items WHERE card_id=? AND state<>'integrated'
+        AND (source_kind='member-transfer' OR state='integrating')`).get(cardId)) return [];
+      const { card, run } = sourceRun(store, projectId, cardId);
+      if (path !== run.worktree_path || !oid.test(run.git_head) || lstatSync(path).isSymbolicLink() ||
+        !git(repo, ['rev-list', '--max-count=1', run.git_head, '^' + target]).trim()) return [];
+      const status = git(path, ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--untracked-files=all']);
+      if (status.trimEnd() !== '# branch.oid ' + run.git_head + '\n# branch.head ' + branch) return [];
+      return [{ cardId, title: card.title, sourceHead: run.git_head }];
+    } catch { return []; }
+  });
+}
+
+function selection(store: StudioStore, input: ResultBatchSelection) {
+  if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.cardIds) || input.cardIds.length < 2 ||
+    input.cardIds.length > 20 || new Set(input.cardIds).size !== input.cardIds.length ||
+    !Array.from(input.cardIds).every(id => typeof id === 'string' && id.length > 0 && id.length <= 64))
+    throw Error('Wähle zwei bis zwanzig unterschiedliche Karten.');
+  checkProject(store, input.projectId);
+  const sources = input.cardIds.map(id => source(store, input.projectId, id));
+  const { targetBranch, targetHead, targetPath } = sources[0]!;
+  if (sources.some(s => s.targetHead !== targetHead || s.targetBranch !== targetBranch || s.targetPath !== targetPath))
+    throw Error(changed);
+  const repository = worktreeRepositoryKey(targetPath);
+  // Suggest the standard test only for this exact review. Never change persistent queue policy.
+  const name = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id=?').pluck().get(input.projectId) ?? 'test';
+  if (typeof name !== 'string' || !/^[a-zA-Z0-9_:][a-zA-Z0-9:_-]{0,63}$/u.test(name))
+    throw Error('Lege zuerst in einer Karte ein npm-Skript für den Integrationstest fest.');
+  return { sources, targetBranch, targetHead, targetPath, repository, name };
+}
+
+type Scope = ReturnType<typeof selection>;
+
+/** Only unpublished, untouched queue entries or a prior stopped batch can join a new approval.
+ * An older unrelated item, including one in a different project, keeps priority. */
+function queuePositions(store: StudioStore, scope: Scope) {
+  const entries = store.db.prepare(`SELECT i.id, i.card_id, i.project_id, i.repository_key, i.source_kind, i.state, i.updated_at, i.preview_token,
+      i.target_branch, i.target_head, i.source_head, i.card_fingerprint, b.cards,
+      EXISTS (SELECT 1 FROM integration_reviews WHERE item_id=i.id) AS reviewed,
+      EXISTS (SELECT 1 FROM integration_test_runs WHERE item_id=i.id) AS tested,
+      EXISTS (SELECT 1 FROM divergent_integration_attempts WHERE item_id=i.id) AS divergent
+    FROM integration_items i LEFT JOIN integration_batches b ON i.preview_token=b.id
+    WHERE i.state<>'integrated' AND ((i.repository_key=? AND i.target_branch=?) OR
+      i.card_id IN (SELECT value FROM json_each(?))) ORDER BY i.id`)
+    .all(scope.repository, scope.targetBranch, JSON.stringify(scope.sources.map(s => s.card.cardId))) as Array<{
+      id: number; card_id: string; repository_key: string; source_kind: string; state: string; target_branch: string;
+      target_head: string; source_head: string; card_fingerprint: string; cards: string | null;
+      reviewed: number; tested: number; divergent: number;
+    }>;
+  for (const row of entries) {
+    const s = scope.sources.find(item => item.card.cardId === row.card_id);
+    const retry = row.cards && row.state === 'blocked' &&
+      (JSON.parse(row.cards) as ResultBatchCard[]).some(c => c.cardId === row.card_id && c.sourceHead === s?.card.sourceHead);
+    if (!s || row.repository_key !== scope.repository || row.target_branch !== scope.targetBranch ||
+      row.target_head !== scope.targetHead || row.source_kind !== 'local-run' || row.divergent ||
+      row.card_fingerprint !== s.fingerprint || (!retry && (row.reviewed || row.tested || row.source_head !== s.card.sourceHead ||
+        !['queued', 'ready'].includes(row.state))))
+      throw Error('Prüfe zuerst den wartenden Eintrag der Integrationswarteschlange für diesen Zielbranch.');
+  }
+  return entries;
+}
+
+function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = recoveryGitEnvironment(), conflict = false) {
+  const result = spawnSync('git', ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
+    '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', ...args], {
+    cwd, encoding: 'utf8', env, timeout: 30_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
+  });
+  if (conflict && result.status === 1)
+    throw Error('Konflikt beim Zusammenführen. Prüfe die betroffenen Dateien im Worktree. Das Projekt bleibt unverändert.');
+  if (result.error || result.status !== 0) throw Error('Git konnte den gemeinsamen Stand nicht sicher prüfen (' + args[0] + ').');
+  return result.stdout;
+}
+
+function scratch() {
+  const path = mkdtempSync(join(tmpdir(), 'branchloom-batch-'));
+  const root = lstatSync(path, { bigint: true });
+  return { path, remove: () => {
+    try {
+      const current = lstatSync(path, { bigint: true });
+      if (!current.isDirectory() || current.dev !== root.dev || current.ino !== root.ino) return;
+      rmSync(path, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // An OS lock on a disposable directory cannot undo a completed Git write.
+      console.warn('[Branchloom] Temporary result checkout could not be removed.');
+    }
+  } };
+}
+
+/** Git creates read-only loose objects. Electron's Windows rmSync can fail on them even
+ * with force. Touch only objects we just generated, before checkout or any npm process. */
+function allowTemporaryCleanup(path: string) {
+  if (process.platform !== 'win32') return;
+  const objects = join(path, '.git', 'objects');
+  for (const dir of readdirSync(objects, { withFileTypes: true })) {
+    if (!dir.isDirectory() || !/^[a-f0-9]{2}$/u.test(dir.name)) continue;
+    for (const entry of readdirSync(join(objects, dir.name), { withFileTypes: true })) {
+      if (!entry.isFile() || !oid.test(dir.name + entry.name)) continue;
+      const file = join(objects, dir.name, entry.name);
+      if (lstatSync(file).nlink === 1) chmodSync(file, 0o600);
+    }
+  }
+}
+
+/** Resolve merges using a private object database, without repository hooks, rerere or custom merge drivers.
+ * The same parent order, tree and committed run time give the same object ID on every verification. */
+function combine(path: string, scope: Scope, publish = false) {
+  const env = recoveryGitEnvironment();
+  const objects = join(scope.repository, 'objects');
+  if (publish) env.GIT_OBJECT_DIRECTORY = objects;
+  let head = scope.targetHead;
+  for (const s of scope.sources) {
+    if (head === scope.targetHead && !git(path, ['rev-list', '--max-count=1', head, '^' + s.card.sourceHead], env).trim()) {
+      head = s.card.sourceHead;
+      continue;
+    }
+    const tree = git(path, ['merge-tree', '--write-tree', '--name-only', head, s.card.sourceHead], env, true).trim();
+    if (!oid.test(tree)) throw Error(changed);
+    env.GIT_AUTHOR_DATE = env.GIT_COMMITTER_DATE = s.endedAt;
+    env.GIT_AUTHOR_NAME = env.GIT_COMMITTER_NAME = 'Branchloom';
+    env.GIT_AUTHOR_EMAIL = env.GIT_COMMITTER_EMAIL = 'integration@branchloom.invalid';
+    head = git(path, ['commit-tree', tree, '-p', head, '-p', s.card.sourceHead, '-m', 'Merge reviewed parallel card'], env).trim();
+    if (!oid.test(head)) throw Error(changed);
+  }
+  return head;
+}
+
+function prepare(store: StudioStore, input: ResultBatchSelection, path: string) {
+  const scope = selection(store, input);
+  const positions = queuePositions(store, scope);
+  const { targetBranch, targetHead, name } = scope;
+  git(path, ['init', '--quiet', '--template=', '--object-format=' + (targetHead.length === 64 ? 'sha256' : 'sha1')]);
+  const objects = join(scope.repository, 'objects').replace(/\\/g, '/');
+  if (/[\r\n]/u.test(objects)) throw Error('Der Git-Objektpfad ist ungültig.');
+  writeFileSync(join(path, '.git', 'objects', 'info', 'alternates'), objects + '\n');
+  let resultHead: string;
+  try { resultHead = combine(path, scope); }
+  finally { allowTemporaryCleanup(path); }
+  const range = targetHead + '..' + resultHead;
+  const diff = git(path, ['diff', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-color', range, '--']);
+  if (!diff || diff.length > 100_000 || diff.includes('\uFFFD'))
+    throw Error('Der gemeinsame Diff ist leer, zu groß oder nicht vollständig darstellbar. Prüfe die Karten einzeln.');
+  const packageEntry = git(path, ['ls-tree', resultHead, '--', 'package.json']);
+  if (!/^100(644|755) blob /u.test(packageEntry)) throw Error('Dem Ergebnis fehlt eine reguläre package.json.');
+  const { body, pre, post, lifecycleHash } = integrationScriptDefinition(git(path, ['show', resultHead + ':package.json']), name);
+  const data = { projectId: input.projectId, cardIds: [...input.cardIds], targetBranch, targetHead, resultHead,
+    cards: scope.sources.map(s => s.card), diff, script: { name, body, pre, post } };
+  const preview: ResultBatchPreview = { ...data, previewToken: digest([data, scope, positions]) };
+  return { scope, positions, preview, lifecycleHash };
+}
+
+export function previewResultBatch(store: StudioStore, input: ResultBatchSelection): ResultBatchPreview {
+  const temp = scratch();
+  try { return prepare(store, input, temp.path).preview; }
+  finally { temp.remove(); }
+}
+
+type Prepared = ReturnType<typeof prepare>;
+
+function reserve(store: StudioStore, plan: Prepared) {
+  const { preview, scope, positions, lifecycleHash } = plan;
+  const db = store.db;
+  return db.transaction(() => {
+    if (digest(selection(store, preview)) !== digest(scope) || digest(queuePositions(store, scope)) !== digest(positions))
+      throw Error(changed);
+    const id = randomUUID();
+    const at = now();
+    const items = scope.sources.map(s => {
+      const queued = positions.find(row => row.card_id === s.card.cardId);
+      if (queued) return queued.id;
+      return insertLocalIntegration(store, s.card.cardId, scope.repository, scope.targetBranch, s.card.sourceHead, scope.targetHead).id;
+    });
+    const first = Math.min(...items);
+    db.prepare(`INSERT INTO integration_batches
+      (id, project_id, first_item_id, item_ids, cards, target_branch, target_head, result_head, script_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, preview.projectId, first, JSON.stringify(items), JSON.stringify(preview.cards), scope.targetBranch,
+        scope.targetHead, preview.resultHead, scope.name);
+    const tests = items.map((item, index) => {
+      const s = scope.sources[index]!;
+      db.prepare(`UPDATE integration_items SET source_head=?, preview_token=?, state=?, reason=?, updated_at=?,
+        owner_pid=?, approval_mode='manual', review_mode='human' WHERE id=?`)
+        .run(preview.resultHead, id, first === item ? 'integrating' : 'blocked',
+          'Gemeinsame Prüfung läuft.', at, first === item ? process.pid : null, item);
+      const values = [item, s.card.cardId, preview.resultHead, scope.targetHead, s.fingerprint];
+      db.prepare(`INSERT INTO integration_reviews (item_id, card_id, source_head, target_head, card_fingerprint, reviewed_at)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET source_head=excluded.source_head,
+        target_head=excluded.target_head, card_fingerprint=excluded.card_fingerprint, reviewed_at=excluded.reviewed_at`)
+        .run(...values, at);
+      return Number(db.prepare(`INSERT INTO integration_test_runs (item_id, card_id, source_head, target_head,
+        card_fingerprint, script_name, script_hash, state, output_tail, started_at, owner_pid)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'running', '', ?, ?)`)
+        .run(...values, scope.name, lifecycleHash, at, process.pid).lastInsertRowid);
+    });
+    return { id, tests, first, firstCardId: scope.sources[items.indexOf(first)]!.card.cardId };
+  }).immediate();
+}
+
+type Reservation = ReturnType<typeof reserve>;
+
+function finishTests(store: StudioStore, reservation: Reservation, state: 'passed' | 'stale' | 'failed',
+  exitCode: number | null, output: string) {
+  const at = now();
+  const updated = store.db.prepare(`UPDATE integration_test_runs SET state=?, exit_code=?, output_tail=?, ended_at=?, owner_pid=NULL
+    WHERE id IN (SELECT value FROM json_each(?)) AND owner_pid=? AND state='running'`)
+    .run(state, exitCode, output.slice(-8000), at, JSON.stringify(reservation.tests), process.pid);
+  if (state === 'passed') {
+    if (updated.changes !== reservation.tests.length) throw Error(changed);
+    store.db.prepare('UPDATE integration_batches SET tested_at=? WHERE id=?').run(at, reservation.id);
+  }
+  return at;
+}
+
+/** Check the durable slot again, including all participants, before the one and only target write. */
+function promote(store: StudioStore, plan: Prepared, reservation: Reservation) {
+  const { scope, preview } = plan;
+  const { id, first, tests } = reservation;
+  const db = store.db;
+  const temp = scratch();
+  let writing = false;
+  try {
+    git(temp.path, ['init', '--quiet', '--template=', '--object-format=' + (scope.targetHead.length === 64 ? 'sha256' : 'sha1')]);
+    return db.transaction(() => {
+      if (digest(selection(store, preview)) !== digest(scope)) throw Error(changed);
+      const count = db.prepare(`SELECT COUNT(*) FROM integration_items i
+        JOIN integration_reviews r ON r.item_id=i.id AND r.source_head=i.source_head
+          AND r.target_head=i.target_head AND r.card_fingerprint=i.card_fingerprint
+        JOIN integration_test_runs t ON t.item_id=i.id AND t.id=(SELECT MAX(id) FROM integration_test_runs WHERE item_id=i.id)
+          AND t.source_head=i.source_head AND t.target_head=i.target_head AND t.card_fingerprint=i.card_fingerprint
+        WHERE i.preview_token=? AND i.repository_key=? AND i.target_branch=? AND i.source_head=? AND i.target_head=?
+          AND i.source_kind='local-run' AND i.project_id=? AND i.approval_mode='manual' AND i.review_mode='human'
+          AND ((i.id=? AND i.state='integrating' AND i.owner_pid=?) OR (i.id<>? AND i.state='blocked'))
+          AND t.id IN (SELECT value FROM json_each(?)) AND t.state='passed' AND t.exit_code=0
+          AND t.script_hash=? AND t.script_name=?`).pluck()
+        .get(id, scope.repository, scope.targetBranch, preview.resultHead, scope.targetHead, preview.projectId,
+          first, process.pid, first, JSON.stringify(tests), plan.lifecycleHash, scope.name);
+      if (count !== tests.length) throw Error(changed);
+      // Re-create the reviewed objects independently. Never import an object or configuration
+      // from the working directory in which the user-approved npm script just ran.
+      if (combine(temp.path, scope, true) !== preview.resultHead) throw Error(changed);
+      if (git(scope.targetPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']).trim() !== scope.targetBranch ||
+        git(scope.targetPath, ['rev-parse', 'HEAD']).trim() !== scope.targetHead ||
+        git(scope.targetPath, ['status', '--porcelain', '--untracked-files=all'])) throw Error(changed);
+      writing = true;
+      git(scope.targetPath, ['merge', '--ff-only', '--no-overwrite-ignore', '--no-edit', '--no-stat', preview.resultHead]);
+      if (git(scope.targetPath, ['rev-parse', 'HEAD']).trim() !== preview.resultHead) throw Error(changed);
+      settleBatchReservation(store, id, null);
+    }).immediate();
+  } catch (error) {
+    if (writing) {
+      // Git can update the ref before the client observes an error or SQLite rolls back.
+      // Leave unverifiable outcomes reserved instead of making them eligible for another write.
+      db.prepare('UPDATE integration_items SET owner_pid=NULL WHERE id=? AND preview_token=? AND owner_pid=?')
+        .run(first, id, process.pid);
+      if (reconcileIntegration(store, reservation.firstCardId)?.state === 'integrated') return;
+    }
+    throw error;
+  } finally { temp.remove(); }
+}
+
+export async function integrateResultBatch(store: StudioStore, input: ResultBatchApproval): Promise<ResultBatchReceipt> {
+  if (input?.confirm !== true || typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/u.test(input.previewToken))
+    throw Error('Bestätige die angezeigten Änderungen und das konkrete npm-Testskript.');
+  const temp = scratch();
+  try {
+    const plan = prepare(store, input, temp.path);
+    const { preview, scope } = plan;
+    if (preview.previewToken !== input.previewToken) throw Error(changed);
+    git(temp.path, ['checkout', '--quiet', '--detach', preview.resultHead]);
+    if (npmScriptApprovalHash(temp.path, scope.name) !== plan.lifecycleHash) throw Error(changed);
+    const reservation = reserve(store, plan);
+    let output = '';
+    let exitCode: number | null = null;
+    try {
+      const result = await runNpm(temp.path, scope.name, 180_000);
+      output = result.output;
+      exitCode = result.exitCode;
+      if (result.timedOut || exitCode !== 0)
+        throw Error('Der gemeinsame Test „npm run ' + scope.name + '“ ist fehlgeschlagen. Keine Änderungen übernommen.');
+      if (!lstatSync(join(temp.path, '.git')).isDirectory() ||
+        git(temp.path, ['rev-parse', 'HEAD']).trim() !== preview.resultHead ||
+        git(temp.path, ['status', '--porcelain', '--untracked-files=normal']) ||
+        npmScriptApprovalHash(temp.path, scope.name) !== plan.lifecycleHash) throw Error(changed);
+      const testedAt = store.db.transaction(() => finishTests(store, reservation, 'passed', exitCode, output)).immediate();
+      promote(store, plan, reservation);
+      const integratedAt = store.db.prepare('SELECT integrated_at FROM integration_batches WHERE id=?').pluck()
+        .get(reservation.id) as string;
+      return { projectId: preview.projectId, cardIds: preview.cardIds, targetBranch: scope.targetBranch,
+        targetHead: scope.targetHead, integratedHead: preview.resultHead, scriptName: scope.name, testedAt, integratedAt };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : changed;
+      store.db.transaction(() => {
+        finishTests(store, reservation, exitCode === 0 ? 'stale' : 'failed', exitCode, output || reason);
+        if (store.db.prepare("SELECT 1 FROM integration_items WHERE id=? AND owner_pid=? AND state='integrating'")
+          .get(reservation.first, process.pid)) settleBatchReservation(store, reservation.id, reason);
+      }).immediate();
+      throw error;
+    }
+  } finally { temp.remove(); }
+}
+
+export function resultBatchHistory(store: StudioStore, projectId: string): ResultBatchReceipt[] {
+  store.project(projectId);
+  const rows = store.db.prepare(`SELECT cards, target_branch AS targetBranch, target_head AS targetHead,
+    result_head AS integratedHead, script_name AS scriptName, tested_at AS testedAt, integrated_at AS integratedAt
+    FROM integration_batches WHERE project_id=? AND tested_at IS NOT NULL AND integrated_at IS NOT NULL
+    ORDER BY integrated_at DESC, rowid DESC LIMIT 10`).all(projectId) as Array<
+      Omit<ResultBatchReceipt, 'projectId' | 'cardIds'> & { cards: string }>;
+  return rows.map(({ cards, ...row }) => ({
+    ...row, projectId, cardIds: (JSON.parse(cards) as ResultBatchCard[]).map(c => c.cardId),
+  }));
+}

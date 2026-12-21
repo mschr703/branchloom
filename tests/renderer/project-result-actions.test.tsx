@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi, onTestFinished } from 'vitest';
+import { BatchResults } from '../../src/renderer/components/BatchResults';
+import { LiveProject } from '../../src/renderer/components/LiveProject';
+import { HeaderTools } from '../../src/renderer/components/HeaderTools';
+import type { LiveRequest, PreviewStatus } from '../../src/shared/live-presentation';
+
+const target = { workspaceId: 'w', projectId: 'p', expectedMemberId: 'owner' };
+const source = { kind: 'window', id: 'preview', commit: 'e'.repeat(40) } as const;
+const frame = { streamId: 's', frameId: 'f', remainingMs: 15000, commit: source.commit,
+  picture: 'data:image/png;base64,QQ==', presenterId: 'owner', presenterName: 'Alex' };
+const info: PreviewStatus = { ...target, owner: true, canShare: true, presenting: false, stream: null };
+const cards = ['a', 'b'].map(id => ({ cardId: id, title: 'Card ' + id, sourceHead: id.repeat(40) }));
+
+function setup() {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const api = {
+    livePresentation: vi.fn(async (request: LiveRequest): Promise<PreviewStatus> =>
+      request.action === 'start' || request.action === 'tick' ? { ...info, presenting: true, stream: { ...frame } } : info),
+    resultBatchCandidates: vi.fn(async () => cards),
+    resultBatchHistory: vi.fn(async () => []),
+    previewResultBatch: vi.fn(async () => ({ projectId: 'p', cards, cardIds: ['a','b'], targetHead: 'd'.repeat(40),
+      targetBranch: 'main', resultHead: source.commit, previewToken: 'issued', diff: '+both',
+      script: { name: 'check', pre: 'setup', body: 'verify.js', post: 'done' } })),
+    integrateResultBatch: vi.fn(async () => ({ projectId: 'p', integratedHead: source.commit,
+      scriptName: 'check', integratedAt: new Date().toISOString(), targetBranch: 'main' })),
+  };
+  vi.stubGlobal('studio', api);
+  const el = document.createElement('div');
+  document.body.append(el);
+  const root = createRoot(el);
+  const show = (next = target) => act(async () => {
+    root.render(<LiveProject projectId={next.projectId} language="en" remote={next} source={source} />);
+  });
+  const click = async (selector: string) => {
+    const button = el.querySelector<HTMLElement>(selector);
+    expect(button).toBeTruthy();
+    await act(async () => { button!.click(); });
+  };
+  const time = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  onTestFinished(async () => {
+    await act(async () => { root.unmount(); });
+    el.remove(); vi.useRealTimers(); vi.unstubAllGlobals();
+  });
+  return { api, el, root, show, click, time };
+}
+
+it('keeps quick actions available by keyboard and closes on escape or outside clicks', async () => {
+  const { root, el, click } = setup();
+  await act(async () => { root.render(<HeaderTools active language="en"><button>Refresh</button></HeaderTools>); });
+  await click('summary');
+  const menu = el.querySelector('details')!;
+  expect(menu.open).toBe(true);
+  await act(async () => { menu.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })); });
+  expect(document.activeElement).toBe(el.querySelector('summary'));
+  expect(menu.open).toBe(false);
+  await click('summary');
+  document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(menu.open).toBe(false);
+});
+
+it('inspects exactly the chosen commits and shows all three scripts before a single explicit batch acceptance', async () => {
+  const { api, root, el, click } = setup();
+  const onIntegrated = vi.fn();
+  await act(async () => { root.render(<BatchResults projectId="p" version={0} language="en" onIntegrated={onIntegrated} />); });
+  expect(api.resultBatchCandidates).not.toHaveBeenCalled();
+  await click('.result-action-title');
+  await click('.batch-selection .secondary-button');
+  expect(api.previewResultBatch).toHaveBeenCalledWith({ projectId: 'p', cardIds: ['a', 'b'] });
+  expect(el.textContent).toContain('+both');
+  expect(el.textContent).toContain('setup\nverify.js\ndone');
+  expect(api.integrateResultBatch).not.toHaveBeenCalled();
+  await click('.batch-selection .primary-button');
+  expect(api.integrateResultBatch).toHaveBeenCalledWith({ projectId: 'p', cardIds: ['a','b'], previewToken: 'issued', confirm: true });
+  expect(onIntegrated).toHaveBeenCalledOnce();
+  expect(el.textContent).toContain('Tested and merged');
+});
+
+it('starts only after confirming and stops a presentation when its view closes', async () => {
+  const { api, click, show, time, root } = setup();
+  await show();
+  await click('.live-project .secondary-button');
+  expect(api.livePresentation.mock.calls.map(([r]) => r.action)).toEqual(['read']);
+  await click('.live-project .primary-button');
+  expect(api.livePresentation).toHaveBeenLastCalledWith({ action: 'start', target, source, confirmed: true });
+  await time(3000);
+  expect(api.livePresentation).toHaveBeenLastCalledWith({ action: 'tick', target, source, streamId: 's' });
+  await act(async () => { root.render(null); });
+  expect(api.livePresentation).toHaveBeenLastCalledWith({ action: 'stop', target, streamId: 's' });
+});
+
+it('keeps only the matched frame and hides it on loss of rights', async () => {
+  const { api, el, show, time } = setup();
+  const viewer = { ...info, owner: false, canShare: false };
+  api.livePresentation.mockResolvedValueOnce({ ...viewer, stream: { ...frame } })
+    .mockResolvedValueOnce({ ...viewer, stream: { ...frame, picture: undefined } })
+    .mockRejectedValueOnce(Error('denied'));
+  await show();
+  expect(el.querySelector('img')?.src).toBe(frame.picture);
+  expect(el.querySelector('.live-stop')).toBeNull();
+  await time(3000);
+  expect(api.livePresentation).toHaveBeenLastCalledWith({ action: 'read', knownFrameId: 'f', target });
+  expect(el.querySelector('img')?.src).toBe(frame.picture);
+  await time(3000);
+  expect(el.querySelector('img')).toBeNull();
+  expect(el.textContent).not.toContain('Alex');
+});
+
+it('drops a delayed old account reply after switching and clears stalled frames when the lease expires', async () => {
+  const { api, el, show, time } = setup();
+  let resolve!: (state: PreviewStatus) => void;
+  api.livePresentation.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await show();
+  const next = { ...target, expectedMemberId: 'someone' };
+  api.livePresentation.mockResolvedValueOnce({ ...info, ...next, stream: { ...frame } });
+  await show(next);
+  await act(async () => { resolve({ ...info, stream: { ...frame, presenterName: 'other' } }); });
+  expect(el.textContent).toContain('Alex');
+  expect(el.textContent).not.toContain('other');
+  api.livePresentation.mockImplementation(() => new Promise(() => {}));
+  await time(15500);
+  expect(el.querySelector('img')).toBeNull();
+});

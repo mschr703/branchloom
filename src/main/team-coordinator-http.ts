@@ -26,6 +26,9 @@ import { readTeamPlanSnapshot, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { teamBoardSnapshot } from './team-board';
 import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from './team-design-proofs';
 import { PROOF_BODY_LIMIT, PROOF_UNAVAILABLE, type ProofCommand } from '../shared/team-design-proofs';
+import { LIVE_CHANGED, LIVE_DENIED, LIVE_LIMIT } from '../shared/team-live-preview';
+import { LIVE_BODY_LIMIT } from './team-live-pixels';
+import { TeamLivePreviews } from './team-live-preview';
 import { postTeamCoordination, projectCoordinationLinks, readTeamRunCoordination, saveTeamCoordination, teamCoordination } from './team-coordination';
 import { handleRunSupplement } from './team-run-supplement';
 import { supplementLinks } from './team-run-supplement-store';
@@ -48,7 +51,8 @@ import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
-import { acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
+import type { TeamBoardMaintenance } from './team-whiteboard-auto-fill';
+import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
   decideTeamPlanBundle, decideTeamPlanRequest, listTeamPlanBundles, listTeamPlanRequests,
   previewTeamPlanBundle, previewTeamPlanRequest, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
@@ -106,6 +110,7 @@ type WhiteboardSelectionRecord = TeamWhiteboardSelectionMember & { credential: s
 
 /** In-memory state shared by the listeners of one local host, never persisted or exported. */
 export class TeamCoordinatorLiveState {
+  readonly previews = new TeamLivePreviews();
   readonly subscribers = new Set<DraftSubscriber>();
   readonly presence = new Map<string, PresenceRecord>();
   readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
@@ -208,7 +213,8 @@ export class TeamCoordinatorHttp {
     private readonly hostedAccountsRequired = false,
     private readonly allowProjectWrite?: (projectId: string, expectedRevision?: string) => boolean,
     // Optional source of labels explicitly shared with the project. Local card metadata stays private.
-    private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>) {
+    private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>,
+    private readonly boardMaintenance?: TeamBoardMaintenance) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
   }
 
@@ -247,8 +253,17 @@ export class TeamCoordinatorHttp {
     this.server = server;
     let lastPrune = -Infinity;
     this.heartbeat = setInterval(() => {
-      this.refreshPresence(); this.refreshWhiteboard();
       const now = this.now();
+      // Discard stale frames even if nobody is watching or the next database refresh fails.
+      this.liveState.previews.expire(now);
+      // Run even with zero subscribers. A hosted coordinator needs a current service-side grant.
+      const policy = this.boardMaintenance ?? (!this.hostedAccountsRequired && !this.allowProjectWrite
+        ? { writable: () => true } : null);
+      if (policy) {
+        try { flushTeamBoardAutoFill(this.store, policy); }
+        catch { /* Retry a busy or unavailable store on the next heartbeat. */ }
+      }
+      this.refreshPresence(); this.refreshWhiteboard();
       if (now - lastPrune >= 60_000) {
         lastPrune = now;
         // Availability expires at read time even if a busy database delays this purge.
@@ -264,6 +279,7 @@ export class TeamCoordinatorHttp {
   }
 
   async close(): Promise<void> {
+    this.liveState.previews.close(this.instance);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
     for (const subscriber of this.subscribers) {
@@ -298,14 +314,17 @@ export class TeamCoordinatorHttp {
       }
       const requestUrl = new URL(request.url ?? '/', `http://${LOOPBACK}`);
       const path = requestUrl.pathname;
+      const live = /^\/v1\/projects\/([0-9a-f-]{36})\/live-preview(?:\/([0-9a-f-]{36}))?$/.exec(path);
       // Check again after reading the body. Project access can change while a
       // client is still sending bytes, even if the request was valid on arrival.
-      const target = request.method === 'GET' ? undefined : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
+      // Live reads also require a verified revision so an archived and restored project loses its old frames.
+      const target = request.method === 'GET' ? live?.[1] : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
       const assertWritable = () => {
         if (!target || !this.allowProjectWrite) return;
         const revision = request.headers['x-branchloom-project-revision'];
         try {
-          if (!Array.isArray(revision) && this.allowProjectWrite(target, revision) === true) return;
+          if (!Array.isArray(revision) && (!live || revision?.trim()) &&
+            this.allowProjectWrite(target, revision) === true) return revision;
         } catch { /* An unavailable guard cannot authorize a write. */ }
         throw new ProjectWriteDenied();
       };
@@ -314,7 +333,7 @@ export class TeamCoordinatorHttp {
         assertWritable();
         return value;
       };
-      assertWritable();
+      const projectRevision = assertWritable();
       if (request.method === 'GET' && path === '/v1/instance') {
         return reply(response, 200, { instance: this.instance });
       }
@@ -411,6 +430,21 @@ export class TeamCoordinatorHttp {
         const projectId = bases[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
         return reply(response, 200, reviewBaseHistory(this.store, actorCredential, projectId));
+      }
+      if (live && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = live[1]!, knownFrameId = live[2];
+        if (request.url !== path || !UUID.test(projectId) || (knownFrameId && !UUID.test(knownFrameId)) ||
+          (request.method === 'POST' ? !!knownFrameId : request.headers['transfer-encoding'] ||
+            Number(request.headers['content-length'] ?? 0) !== 0)) throw new Error('Invalid request body');
+        let command;
+        if (request.method === 'POST') {
+          requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'share_result');
+          command = await body(request, LIVE_BODY_LIMIT);
+          if (!this.address) throw Error(LIVE_CHANGED);
+          if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        }
+        return reply(response, 200, this.liveState.previews.exchange(this.store, actorCredential, this.instance,
+          projectId, this.now(), command, knownFrameId, projectRevision));
       }
       const proof = /^\/v1\/projects\/([0-9a-f-]{36})\/design-proofs(?:\/([0-9a-f-]{36}))?$/.exec(path);
       if (proof && (request.method === 'GET' || request.method === 'POST')) {
@@ -1313,6 +1347,8 @@ export class TeamCoordinatorHttp {
       const message = error instanceof Error ? error.message : '';
       if (error instanceof ProjectWriteDenied) {
         reply(response, 403, { error: 'Project write is not permitted.' });
+      } else if (message === LIVE_LIMIT || message === LIVE_DENIED || message === LIVE_CHANGED) {
+        reply(response, message === LIVE_LIMIT ? 429 : message === LIVE_DENIED ? 403 : 409, { error: message });
       } else if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE) {
         reply(response, message === profileTaken ? 422 : 409, { error: message });
       } else if (message === 'Unsupported joint result paths.') {

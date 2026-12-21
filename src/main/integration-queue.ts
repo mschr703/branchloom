@@ -71,6 +71,12 @@ export function installIntegrationQueue(store: StudioStore): void {
     review_mode TEXT CHECK (review_mode IN ('human','queue-unattended')));
     CREATE INDEX IF NOT EXISTS idx_integration_order ON integration_items(repository_key, target_branch, state, id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_target_lock ON integration_items(repository_key, target_branch) WHERE state = 'integrating';
+    CREATE TABLE IF NOT EXISTS integration_batches (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      first_item_id INTEGER NOT NULL, item_ids TEXT NOT NULL, cards TEXT NOT NULL,
+      target_branch TEXT NOT NULL, target_head TEXT NOT NULL, result_head TEXT NOT NULL,
+      script_name TEXT NOT NULL, tested_at TEXT, integrated_at TEXT);
+    CREATE INDEX IF NOT EXISTS idx_integration_batch_item ON integration_batches(first_item_id);
     CREATE TABLE IF NOT EXISTS integration_policies (
       project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
       mode TEXT NOT NULL CHECK (mode IN ('manual','automatic')),
@@ -152,7 +158,7 @@ function gitRead(path: string, args: string[]): string {
   return result.stdout.trim();
 }
 
-function recoveryGitEnvironment(): NodeJS.ProcessEnv {
+export function recoveryGitEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1',
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
   // Inherited Git location/config overrides must not change ancestry during recovery.
@@ -180,8 +186,22 @@ function ownerIsAlive(pid: number | null): boolean {
 }
 
 function update(store: StudioStore, id: number, state: IntegrationState, reason: string | null, integratedHead: string | null = null): IntegrationItem {
-  store.db.prepare('UPDATE integration_items SET state = ?, reason = ?, updated_at = ?, integrated_head = ?, owner_pid = NULL WHERE id = ?')
-    .run(state, reason, stamp(), integratedHead, id);
+  store.db.transaction(() => {
+    const now = stamp();
+    // A batch reserves one target slot. Its remaining cards share the exact same Git outcome,
+    // including recovery after a crash between the single fast-forward and this receipt.
+    const batch = store.db.prepare(`SELECT b.id, b.item_ids FROM integration_batches b JOIN integration_items i
+      ON i.id = b.first_item_id AND i.preview_token = b.id WHERE i.id = ? AND i.state = 'integrating'`)
+      .get(id) as { id: string; item_ids: string } | undefined;
+    if (batch) {
+      store.db.prepare(`UPDATE integration_items SET state = ?, reason = ?, updated_at = ?, integrated_head = ?
+        WHERE id IN (SELECT value FROM json_each(?)) AND preview_token = ?`)
+        .run(state, reason, now, integratedHead, batch.item_ids, batch.id);
+      if (state === 'integrated') store.db.prepare('UPDATE integration_batches SET integrated_at = ? WHERE id = ?').run(now, batch.id);
+    }
+    store.db.prepare('UPDATE integration_items SET state = ?, reason = ?, updated_at = ?, integrated_head = ?, owner_pid = NULL WHERE id = ?')
+      .run(state, reason, now, integratedHead, id);
+  })();
   return item(store.db.prepare('SELECT * FROM integration_items WHERE id = ?').get(id) as Row);
 }
 
@@ -193,6 +213,8 @@ export function reconcileIntegration(store: StudioStore, cardId: string): Integr
   // A second app process may read the queue while the original synchronous Git
   // command is still running. Only an absent owner is safe to reconcile.
   if (ownerIsAlive(row.owner_pid)) return item(row);
+  if (row.preview_token && store.db.prepare('SELECT 1 FROM integration_batches WHERE id=? AND tested_at IS NULL').get(row.preview_token))
+    return update(store, row.id, 'blocked', 'Die gemeinsame Prüfung wurde unterbrochen. Prüfe die Ergebnisse erneut.');
   try {
     const targetPath = store.project(row.project_id).path;
     if (worktreeRepositoryKey(targetPath) !== row.repository_key) return item(row);
@@ -202,6 +224,15 @@ export function reconcileIntegration(store: StudioStore, cardId: string): Integr
     if (commitIsAncestor(targetPath, row.source_head, targetHead)) return update(store, row.id, 'integrated', null, targetHead);
     return update(store, row.id, 'blocked', 'App was interrupted during integration. Git does not show the source commit in the target; review before retry.');
   } catch { return item(row); }
+}
+
+/** Called under the same immediate transaction as the verified batch write or failed test. */
+export function settleBatchReservation(store: StudioStore, id: string, reason: string | null): void {
+  const row = store.db.prepare(`SELECT i.id, i.source_head FROM integration_batches b JOIN integration_items i
+    ON i.id=b.first_item_id AND i.preview_token=b.id WHERE b.id=? AND i.owner_pid=? AND i.state='integrating'`)
+    .get(id, process.pid) as { id: number; source_head: string } | undefined;
+  if (!row) throw Error('Die Reservierung für die gemeinsame Integration hat sich geändert.');
+  update(store, row.id, reason ? 'blocked' : 'integrated', reason, reason ? null : row.source_head);
 }
 
 export function integrationQueue(store: StudioStore, projectId: string): IntegrationItem[] {
@@ -228,18 +259,26 @@ export function enqueueIntegration(store: StudioStore, cardId: string): Integrat
   if (!latestSuccessfulRun(store, cardId, review.path)) throw new Error('The latest card run must finish successfully in its saved worktree.');
   if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
   const key = worktreeRepositoryKey(review.targetPath);
+  return store.db.transaction(() => insertLocalIntegration(store, cardId, key, review.targetBranch!, review.sourceHead, review.targetHead)).immediate();
+}
+
+/** Call only with a freshly verified card worktree in the caller's write transaction. */
+export function insertLocalIntegration(store: StudioStore, cardId: string, key: string, targetBranch: string,
+  sourceHead: string, targetHead: string): IntegrationItem {
+  if (!store.db.inTransaction) throw new Error('The local integration needs an active reservation.');
+  const card = store.card(cardId);
+  const existing = rowForCard(store, cardId);
+  if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
   const createdAt = stamp();
-  return store.db.transaction(() => {
-    if (existing) {
-      archiveIntegrationResult(store, item(existing), existing.repository_key);
-      store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
-    }
-    store.db.prepare(`INSERT INTO integration_items
-      (project_id, card_id, repository_key, target_branch, source_head, target_head, card_fingerprint, preview_token, state, reason, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'queued', NULL, ?, ?)`).run(card.projectId, cardId, key, review.targetBranch,
-      review.sourceHead, review.targetHead, cardFingerprint(store, cardId), createdAt, createdAt);
-    return item(rowForCard(store, cardId)!);
-  })();
+  if (existing) {
+    archiveIntegrationResult(store, item(existing), existing.repository_key);
+    store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
+  }
+  store.db.prepare(`INSERT INTO integration_items
+    (project_id, card_id, repository_key, target_branch, source_head, target_head, card_fingerprint, preview_token, state, reason, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'queued', NULL, ?, ?)`).run(card.projectId, cardId, key, targetBranch,
+    sourceHead, targetHead, cardFingerprint(store, cardId), createdAt, createdAt);
+  return item(rowForCard(store, cardId)!);
 }
 
 /** The owner deliberately queues one exact, already imported member result. */
@@ -280,6 +319,9 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
   const row = rowForCard(store, cardId);
   if (!row) throw new Error('Card is not in the integration queue.');
   if (row.state === 'integrated' || row.state === 'integrating') throw new Error('Integration is already completed or being reconciled.');
+  if (row.preview_token && store.db.prepare(`SELECT 1 FROM integration_batches b JOIN integration_items i
+    ON i.id=b.first_item_id AND i.preview_token=b.id WHERE b.id=? AND i.state='integrating'`).get(row.preview_token))
+    throw new Error('Die gemeinsame Integration dieser Karte läuft noch.');
   if (row.source_kind === 'member-transfer') {
     try {
       const source = memberIntegrationSource(store, row.transfer_id ?? '');

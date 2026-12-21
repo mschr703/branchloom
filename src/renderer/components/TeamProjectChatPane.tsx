@@ -1,13 +1,16 @@
 import { useUiLanguage } from '../ui-language';
 import { projectChatText } from './project-chat-language';
 import { requireProjectMember } from '../project-member';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { TeamChatChannel } from './TeamChatChannel';
+import type { TeamTopicFocus } from './TeamProjectDiscussion';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { ManagerNavigate } from './ManagerNavigation';
 import { useTeamManagerDeputy } from './TeamManagerDeputy';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 type Access = { workspaceId: string; projectId: string; memberId: string; deputyEligible: boolean; canPost: boolean; canPropose: boolean; canAskManager: boolean;
+  focusToken?: number; focusBoard?: CollaborativeTeamBoard;
   deviceEligible: boolean; canDecide: boolean; archived: boolean; handoffs: boolean; topicCards: Array<{ id: string; title: string }> };
 function deviceEligible(project: { archived?: boolean; canAcceptPlan: boolean; canManageTask: boolean; canStartAgent: boolean }) {
   return !project.archived && project.canAcceptPlan && project.canManageTask && project.canStartAgent;
@@ -15,26 +18,31 @@ function deviceEligible(project: { archived?: boolean; canAcceptPlan: boolean; c
 interface Props {
   projectId: string;
   remoteWorkspaceId?: string;
+  expectedWorkspaceId?: string;
   expectedMemberId?: string;
   active: boolean;
-  focusTopic?: { cardId: string; token: number } | null;
+  focusTopic?: TeamTopicFocus | null;
   onDeviceManager?: () => void;
   onPrivateChange?: (active: boolean) => void;
   onPrivateWork?: (held: boolean) => void;
   onQuestionWork?: (held: boolean) => void;
+  onDraftWork?: (held: boolean) => void;
+  onBoardDiscussion?: () => void;
   onManagerNavigate?: ManagerNavigate;
   onOpenCard?: (id: string) => void;
 }
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
-export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onQuestionWork }: Props) {
+export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onQuestionWork, onDraftWork, onBoardDiscussion }: Props) {
   const t = projectChatText[useUiLanguage()];
   const [access, setAccess] = useState<Access | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const handoff = useRef<{ token: number; projectId: string; workspaceId: string; memberId: string } | undefined>(undefined);
 
   useLayoutEffect(() => {
+    if (!focusTopic?.intent && !focusTopic?.draft) handoff.current = undefined;
     if (!active) { setLoading(true); return; }
     let current = true;
     setLoading(true); setError('');
@@ -42,6 +50,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
       try {
         const workspaceId = remoteWorkspaceId ?? (await window.studio.teamProjectLink(projectId))?.workspaceId;
         if (!current) return;
+        if (expectedWorkspaceId && workspaceId !== expectedWorkspaceId) throw new Error(t.accessChanged);
         if (!workspaceId) { setAccess(null); setLoading(false); return; }
         const workspace = await window.studio.teamWorkspace(workspaceId);
         if (!current) return;
@@ -49,11 +58,30 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
         requireProjectMember(workspace.member, workspaceId, expectedMemberId);
         const memberId = workspace.member.id;
         if (!project || !memberId) throw new Error(t.unavailable);
+        if (focusTopic?.intent || focusTopic?.draft) {
+          const previous = handoff.current;
+          if (previous?.token === focusTopic.token && (previous.workspaceId !== workspaceId ||
+            previous.projectId !== projectId || previous.memberId !== memberId)) throw new Error(t.accessChanged);
+          handoff.current = { token: focusTopic.token, workspaceId, projectId, memberId };
+        }
         const board = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId,
-          ...(focusTopic ? { focusCardId: focusTopic.cardId } : {}) });
+          ...(focusTopic?.cardId ? { focusCardId: focusTopic.cardId } : {}) });
         if (!current) return;
+        if (focusTopic?.intent || focusTopic?.draft) {
+          // A work handoff may carry unsent text. Do not mount that draft for
+          // a different reader or after a rights change during the board read.
+          const checked = await window.studio.teamWorkspace(workspaceId);
+          if (!current) return;
+          requireProjectMember(checked.member, workspaceId, memberId);
+          const now = checked.projects.find(row => row.id === projectId);
+          if (!now || now.archived || checked.member.role !== workspace.member.role ||
+            now.canEditDraft !== project.canEditDraft || now.canProposePlan !== project.canProposePlan ||
+            deviceEligible(now) !== deviceEligible(project))
+            throw new Error(t.accessChanged);
+        }
         const owner = workspace.member.role === 'owner' && !project.archived;
         setAccess({ workspaceId, projectId, memberId, canPost: project.canEditDraft, canPropose: project.canProposePlan,
+          focusToken: focusTopic?.token, focusBoard: focusTopic?.intent && !project.archived ? board : undefined,
           archived: !!project.archived, canDecide: (owner || workspace.member.role === 'admin') && project.canAcceptPlan,
           handoffs: board.projectPauseState === 'active' && !!board.cards.length && board.queueState !== 'running',
           deputyEligible: workspace.member.role === 'admin' && deviceEligible(project), deviceEligible: deviceEligible(project),
@@ -62,9 +90,9 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
       } catch (reason) { if (current) { setAccess(null); setError(messageOf(reason)); setLoading(false); } }
     })();
     return () => { current = false; };
-  }, [projectId, remoteWorkspaceId, expectedMemberId, active, focusTopic?.token, retry]);
+  }, [projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic?.token, retry]);
 
-  // A dock can remain open while the saved identity or the member's role changes.
+  // A conversation can remain open while the saved identity or the member's role changes.
   // Never substitute a different person into the existing composer.
   const workspaceId = access?.workspaceId;
   const memberId = access?.memberId;
@@ -112,12 +140,15 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedMemb
     {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button"
       onClick={() => setRetry(value => value + 1)}>{t.retry}</button></p> : null}
     {!loading && !error && !access ? <p>{t.localHint}</p> : null}
-    {access && <div hidden={!active || loading} className="project-chat-authorized">
+    {access && access.projectId === projectId && (!remoteWorkspaceId || access.workspaceId === remoteWorkspaceId) &&
+      (!expectedWorkspaceId || access.workspaceId === expectedWorkspaceId) && (!expectedMemberId || access.memberId === expectedMemberId) &&
+      <div hidden={!active || loading} className="project-chat-authorized">
       <TeamChatChannel workspaceId={access.workspaceId} projectId={projectId} memberId={access.memberId}
         canPost={!access.archived && access.canPost} canPropose={!access.archived && access.canPropose} canAskManager={access.canAskManager}
-        onPrivateWork={onPrivateWork} onQuestionWork={onQuestionWork} canDecide={access.canDecide} handoffs={access.handoffs}
+        onPrivateWork={onPrivateWork} onQuestionWork={onQuestionWork} onDraftWork={onDraftWork} onBoardDiscussion={onBoardDiscussion} canDecide={access.canDecide} handoffs={access.handoffs}
         onManagerNavigate={remoteWorkspaceId && !access.archived ? onManagerNavigate : undefined}
-        localOwner={!remoteWorkspaceId && access.canAskManager} focusTopic={focusTopic}
+        localOwner={!remoteWorkspaceId && access.canAskManager}
+        focusTopic={access.focusToken === focusTopic?.token ? focusTopic : null} focusBoard={access.focusBoard}
         deviceDeputy={deputy.acting} deviceMode={remoteWorkspaceId && access.deviceEligible ? (onPrivateChange ? 'inline' : 'manage') : undefined}
         deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
         onDeviceManager={onDeviceManager} onPrivateChange={onPrivateChange}

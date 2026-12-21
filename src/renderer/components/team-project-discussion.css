@@ -65,7 +65,17 @@
   padding: 6px var(--chat-inset); min-height: 44px; flex: none; gap: 4px 10px;
   border-bottom: 1px solid var(--border); font-size: 13px;
 }
-.team-discussion-manager .agent-identity { font-weight: 620; }
+.team-discussion-heading > .team-discussion-manager { flex: 0 1 auto; gap: 4px; max-width: 46%; }
+.team-discussion-manager .agent-identity { font-weight: 550; }
+.team-discussion-heading .team-discussion-manager .agent-identity { min-width: 0; flex: 1 1 0; }
+.team-discussion-heading .team-discussion-manager .team-manager-configure {
+  flex: none; min-height: 36px; min-width: 36px; justify-content: center; max-width: 100%; color: var(--muted);
+}
+@container team-chat (max-width: 520px) {
+  .team-discussion-heading { flex-wrap: wrap; }
+  .team-discussion-heading .team-discussion-topic { min-width: 120px; }
+  .team-discussion-heading .team-discussion-manager .team-manager-configure { min-height: 44px; min-width: 44px; }
+}
 .team-discussion-main > .team-discussion-manager button { margin-left: auto; }
 .team-discussion-empty {
   display: flex; flex: 1 0 128px; flex-direction: column; justify-content: center; align-items: center;
@@ -177,6 +187,13 @@
 .team-manager-ask-actions button:disabled { opacity: .5; cursor: not-allowed; }
 .team-discussion-pending { padding: 12px 0 0; border-top: 1px solid var(--border); }
 .team-discussion-pending p { margin: 0 0 9px; color: var(--text); font-size: 12px; line-height: 1.45; }
+.team-discussion-pending bdi { white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-discussion-main > .team-run-supplement.manual { margin: 0; padding: 16px var(--chat-inset); }
+.team-discussion-main > .team-run-supplement.manual textarea {
+  min-width: 0; width: 100%; padding: 8px; resize: vertical; font: inherit; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+}
+.team-discussion-main > .team-run-supplement.manual textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .team-discussion-pending div { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .team-discussion-pending button { padding: 4px 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .team-discussion-pending button:disabled { opacity: .5; cursor: wait; }

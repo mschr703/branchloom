@@ -36,16 +36,16 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
     chatNav.click();
+    const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
+    privateScope.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'private project chat');
     const field = chat.querySelector('#project-chat-message');
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     if (!(field instanceof HTMLTextAreaElement) || !setter) throw new Error('Private chat editor is unavailable.');
     setter.call(field, 'My first idea should stay here.');
     field.dispatchEvent(new Event('input', { bubbles: true }));
-    const setup = await wait(() => [...chat.querySelectorAll('.ideas-agent-setup')]
-      .find((item) => item.textContent?.includes('Projektfragen und Ideengespräche')), 'agent setup guidance');
-    if (!setup.textContent?.includes('Für Gespräche wählen') ||
-      !chat.querySelector('.project-chat-compose-actions button')?.disabled ||
+    const setup = await wait(() => chat.querySelector('.project-agent-choose'), 'agent setup guidance');
+    if (!field.disabled || !chat.querySelector('.project-chat-compose-actions[hidden]') ||
       !chat.querySelector('.project-chat-compose-actions button[type="submit"]')?.disabled ||
       field.value !== 'My first idea should stay here.')
       throw new Error('Unconfigured chat did not preserve the question and block model actions.');
@@ -67,7 +67,15 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
         for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 50));
         if (document.documentElement.dataset.theme !== wanted) throw new Error('Theme did not change.');
-        const setup = document.querySelector('.project-chat .ideas-agent-setup');
+        const scope = document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope');
+        const buttons = [...scope.querySelectorAll('button')];
+        const actions = document.querySelector('.project-chat-window-actions').getBoundingClientRect();
+        if (buttons.length !== 3 || !buttons[0].matches('[aria-current]') ||
+            scope.getBoundingClientRect().top < actions.bottom ||
+            buttons.some(button => button.clientWidth < 90 || button.scrollWidth > button.clientWidth ||
+              button.getBoundingClientRect().right > scope.getBoundingClientRect().right + 1))
+          throw new Error('Narrow chat must give each conversation a readable target below the window controls.');
+        const setup = document.querySelector('.project-chat .project-agent-choose');
         if (!setup) throw new Error('Project chat agent setup disappeared.');
         setup.scrollIntoView({ block: 'center' });
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -79,7 +87,21 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
       writeFileSync(join(output, file), (await window.capturePage()).toPNG());
     }
   } finally { window.setSize(originalSize[0]!, originalSize[1]!); window.hide(); }
-  store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
+  await window.webContents.executeJavaScript(`(async () => {
+    document.querySelector('.project-agent-choose').click();
+    const wait = async (probe) => {
+      for (let n = 0; n < 100; n++) { if (probe()) return; await new Promise(resolve => setTimeout(resolve, 50)); }
+      throw Error('Agent setup did not persist');
+    };
+    await wait(() => document.querySelector('.project-agent-picker select'));
+    const select = document.querySelector('.project-agent-picker select');
+    select.value = ${JSON.stringify(agent.id)};
+    select.dispatchEvent(new Event('change', { bubbles:true }));
+    await wait(() => document.querySelector('.project-agent-picker .secondary-button:enabled'));
+    document.querySelector('.project-agent-picker .secondary-button').click();
+    await wait(() => document.activeElement === document.querySelector('#project-chat-message:enabled'));
+  })()`);
+  if (store.workflowAgentSettings().agentId !== agent.id) throw Error('Chat selected a different agent');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
   const savedId = await window.webContents.executeJavaScript(`(async () => {
     const projectId = ${JSON.stringify(project.id)};
@@ -100,6 +122,8 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
     chatNav.click();
+    const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
+    privateScope.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'private project chat');
     const field = chat.querySelector('#project-chat-message');
     const setText = (element, value) => {

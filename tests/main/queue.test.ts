@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import type { Session } from '../../src/shared/types';
 import { AgentSpawnError, DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { ProjectQueueEngine } from '../../src/main/queue';
+import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { queueResults } from '../../src/main/queue-results';
 import { queueResultsMarkdown } from '../../src/shared/queue-results-markdown';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
@@ -52,11 +54,24 @@ function fixture(spawnFailures = 0, failureKind: 'spawn' | 'other' = 'spawn') {
       started.push(session);
       return session;
     },
+    hasLiveProcess: (id: string) => started.some(item => item.id === id) && store.session(id).state === 'running',
     stop: (id: string) => { stopped.push(id); store.finishSession(id, 'stopped', null); },
   } as unknown as SessionRunner;
   const workflows = new WorkflowEngine(store, runner);
-  const queue = new ProjectQueueEngine(store, workflows);
-  return { store, dbPath, project, columns, template, first, second, started, attempts, stopped, workflows, queue };
+  const queue = new ProjectQueueEngine(store, workflows, undefined, undefined, undefined, runner);
+  return { store, dbPath, project, columns, template, first, second, started, attempts, stopped, workflows, queue, runner };
+}
+
+function reviewedStopFixture() {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-26T01:00:00.000Z'));
+  const f = fixture();
+  const input = { projectId: f.project.id, state: 'running' as const, templateWorkflowId: f.template.id,
+    durationHours: 0 as const, endAt: '2026-11-26T01:01:00.000Z', requestStopAtDeadline: true as const };
+  const review = queueStartPreview(f.store, input);
+  const current = startReviewedProjectQueue(f.store, f.queue, { ...input, reviewToken: review.token });
+  expect(current.requestStopAtDeadline).toBe(true);
+  return { ...f, workflowId: current.activeWorkflowId!, sessionId: f.started[0]!.id, input };
 }
 
 describe('explicit durable project queue', () => {
@@ -325,6 +340,155 @@ describe('explicit durable project queue', () => {
     expect(resumed.activeSessionForProject(project.id)?.cardId).toBe(second.id);
     resumeQueue.dispose();
     resumed.close();
+  });
+
+  it('requests a stop once for the exact reviewed local session and never reports a confirmed exit', () => {
+    const f = reviewedStopFixture();
+    vi.advanceTimersByTime(59_999);
+    expect(f.stopped).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(f.stopped).toEqual([f.sessionId]);
+    const paused = f.store.projectQueue(f.project.id);
+    expect(paused.state).toBe('paused');
+    expect(paused.requestStopAtDeadline).toBeUndefined();
+    expect(paused.pauseReason).toContain('Prozessende ist noch nicht bestätigt');
+    expect(f.store.workflow(f.workflowId).state).toBe('paused');
+    f.workflows.onSessionFinished(f.store.session(f.sessionId));
+    f.queue.onSessionFinished(f.store.session(f.sessionId));
+    expect(f.started).toHaveLength(1);
+    expect(f.stopped).toHaveLength(1);
+    f.queue.dispose(); f.store.close();
+  });
+
+  it.each(['missing handle', 'foreign origin', 'other session', 'stale deadline', 'stale activation',
+    'changed project', 'changed workflow', 'shared project', 'unrelated workflow'] as const)(
+    'pauses without a stop request on %s', reason => {
+      const f = reviewedStopFixture();
+      const { store, project, runner, sessionId, workflowId } = f;
+      let liveId = sessionId;
+      if (reason === 'missing handle') vi.spyOn(runner, 'hasLiveProcess').mockReturnValue(false);
+      if (reason === 'foreign origin') store.db.prepare("UPDATE session_usage_origins SET origin='direct',workflow_id=NULL WHERE session_id=?").run(sessionId);
+      if (reason === 'other session') {
+        store.finishSession(sessionId, 'exited', 0);
+        const other = store.createSession({ cardId: f.first.id, agentId: f.started[0]!.agentId });
+        liveId = other.id;
+        vi.spyOn(runner, 'hasLiveProcess').mockReturnValue(true);
+        store.db.prepare('UPDATE workflow_progress SET session_id=? WHERE session_id=?').run(other.id, sessionId);
+      }
+      if (reason === 'stale deadline') store.db.prepare('UPDATE project_queues SET run_until=? WHERE project_id=?')
+        .run('2026-11-26T01:00:30.000Z', project.id);
+      if (reason === 'stale activation') store.db.prepare('UPDATE queue_runs SET activation_id=NULL WHERE workflow_id=?').run(workflowId);
+      if (reason === 'changed project') store.db.prepare("UPDATE projects SET name='Renamed' WHERE id=?").run(project.id);
+      if (reason === 'changed workflow') store.db.prepare("UPDATE workflows SET steps_json=json_set(steps_json,'$[0].id','changed') WHERE id=?").run(workflowId);
+      if (reason === 'shared project') createTeamWorkspace(store.db, { workspaceName: 'Test', ownerName: 'Owner', projectId: project.id });
+      if (reason === 'unrelated workflow') store.db.prepare('UPDATE project_queues SET active_workflow_id=? WHERE project_id=?').run(f.template.id, project.id);
+      vi.advanceTimersByTime(60_000);
+      expect(f.stopped).toEqual([]);
+      expect(store.session(liveId).state).toBe('running');
+      expect(store.projectQueue(project.id).state).toBe('paused');
+      expect(store.projectQueue(project.id).requestStopAtDeadline).toBeUndefined();
+      if (reason === 'unrelated workflow') expect(store.workflow(f.template.id).state).toBe('draft');
+      f.queue.dispose(); store.close();
+    });
+
+  it('does not retry a refused stop or advance the workflow', () => {
+    const f = reviewedStopFixture();
+    const stop = vi.spyOn(f.runner, 'stop').mockImplementation(() => { throw Error('Unavailable'); });
+    vi.advanceTimersByTime(60_000);
+    f.queue.onBoardChanged(f.project.id);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(f.store.projectQueue(f.project.id).pauseReason).toContain('konnte nicht bestätigt werden');
+    expect(f.store.workflow(f.workflowId).state).toBe('paused');
+    f.queue.dispose(); f.store.close();
+  });
+
+  it('does not inherit a stop decision after a pause and resume at the same deadline', () => {
+    const f = reviewedStopFixture();
+    f.queue.pauseForConnectionLoss(f.project.id);
+    expect(f.store.projectQueue(f.project.id).requestStopAtDeadline).toBeUndefined();
+    const resumed = f.queue.setState({ projectId: f.project.id, state: 'running', runUntil: f.input.endAt });
+    expect(resumed.requestStopAtDeadline).toBeUndefined();
+    vi.advanceTimersByTime(60_000);
+    expect(f.stopped).toEqual([]);
+    expect(f.store.projectQueue(f.project.id).state).toBe('paused');
+    f.queue.dispose(); f.store.close();
+  });
+
+  it('updates the target only when this activation claims another card', () => {
+    const f = reviewedStopFixture();
+    const finished = f.store.finishSession(f.sessionId, 'exited', 0);
+    f.workflows.onSessionFinished(finished, DONE_MARKER);
+    f.queue.onSessionFinished(finished);
+    expect(f.started.map(row => row.cardId)).toEqual([f.first.id, f.second.id]);
+    vi.advanceTimersByTime(60_000);
+    expect(f.stopped).toEqual([f.started[1]!.id]);
+    f.queue.dispose(); f.store.close();
+  });
+
+  it('disarms a deadline stop on project-wide safe pause without interrupting the agent', () => {
+    const f = reviewedStopFixture();
+    setProjectRunPause(f.store, { projectId: f.project.id, paused: true });
+    f.queue.cancelProjectRetry(f.project.id);
+    expect(f.store.queueDeadlineStops.size).toBe(0);
+    vi.advanceTimersByTime(60_000);
+    expect(f.stopped).toEqual([]);
+    expect(f.store.session(f.sessionId).state).toBe('running');
+    f.queue.dispose(); f.store.close();
+  });
+
+  it('waits for the approved wall time after the clock moves backwards', () => {
+    const f = reviewedStopFixture();
+    vi.setSystemTime(new Date('2026-11-26T00:59:30.000Z'));
+    vi.advanceTimersByTime(60_000);
+    expect(f.stopped).toEqual([]);
+    vi.advanceTimersByTime(30_000);
+    expect(f.stopped).toEqual([f.sessionId]);
+    f.queue.dispose(); f.store.close();
+  });
+
+  it.each(['reconnect', 'restart'] as const)('does not arm a future idle activation after %s', reason => {
+    vi.useFakeTimers();
+    const { store, queue, dbPath, project, template, first, stopped } = fixture();
+    if (reason === 'reconnect') store.setQueueAutoResumeIdle({ projectId: project.id, enabled: true });
+    else store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
+    const candidates = vi.spyOn(store, 'nextQueueCard').mockReturnValue(null);
+    const input = { projectId: project.id, templateWorkflowId: template.id, durationHours: 1 as const,
+      requestStopAtDeadline: true as const };
+    const approved = queueStartPreview(store, input);
+    startReviewedProjectQueue(store, queue, { ...input, state: 'running', reviewToken: approved.token });
+    expect(store.projectQueue(project.id).requestStopAtDeadline).toBe(true);
+    candidates.mockRestore();
+    if (reason === 'reconnect') {
+      queue.pauseForConnectionLoss(project.id);
+      queue.resumeIdleAfterReconnect();
+      expect(store.activeSessionForProject(project.id)?.cardId).toBe(first.id);
+      expect(store.projectQueue(project.id).requestStopAtDeadline).toBeUndefined();
+      vi.advanceTimersByTime(3_600_000);
+      expect(stopped).toEqual([]);
+      queue.dispose(); store.close();
+    } else {
+      queue.dispose(); store.close();
+      const reopened = new StudioStore(dbPath);
+      const runner = { start: (cmd: { cardId: string; agentId: string }) => reopened.createSession(cmd),
+        stop: vi.fn(), hasLiveProcess: () => true } as unknown as SessionRunner;
+      const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner), undefined, undefined, undefined, runner);
+      restored.resumeIdleAfterRestart();
+      expect(reopened.activeSessionForProject(project.id)?.cardId).toBe(first.id);
+      expect(reopened.projectQueue(project.id).requestStopAtDeadline).toBeUndefined();
+      vi.advanceTimersByTime(3_600_000);
+      expect(runner.stop).not.toHaveBeenCalled();
+      restored.dispose(); reopened.close();
+    }
+  });
+
+  it('rejects a stop-enabled activation without a local process runner', () => {
+    const f = fixture();
+    const queue = new ProjectQueueEngine(f.store, f.workflows);
+    expect(() => queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id,
+      runUntil: new Date(Date.now() + 60_000).toISOString(), requestStopAtDeadline: true })).toThrow('local queue');
+    expect(f.store.projectQueue(f.project.id).state).toBe('off');
+    expect(f.started).toHaveLength(0);
+    queue.dispose(); f.queue.dispose(); f.store.close();
   });
 
   it('pauses on a malformed stored deadline without starting another card', () => {

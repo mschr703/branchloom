@@ -66,6 +66,23 @@ describe('decision inbox', () => {
     expect(items[0].context).toContain('Agent nicht mehr vorhanden');
   });
 
+  it('distinguishes breakpoints, design requirements and recorded failures without inferring approval', () => {
+    const source: ProjectSnapshot = { ...snapshot, queue: { ...snapshot.queue, state: 'off' },
+      workflows: [
+        { ...approval, id: 'design', pauseReason: 'wireframe' },
+        { ...approval, id: 'break', pauseReason: 'haltpoint' },
+        { ...approval, id: 'failure', pauseReason: 'review', startError: { message: 'Test <script> $&', at: date } },
+      ] };
+    const items = decisionItems(source, 'en');
+    expect(filterDecisionItems(items, 'paused', 'wireframe').map(item => item.workflowId)).toEqual(['design']);
+    expect(filterDecisionItems(items, 'paused', 'breakpoint').map(item => item.workflowId)).toEqual(['break']);
+    expect(filterDecisionItems(items, 'review', '<script>')[0]?.reason).toContain('external actions');
+    expect(filterDecisionItems(items, 'approval', '')).toEqual([]);
+    const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: source, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined }));
+    expect(html).toContain('Test &lt;script&gt; $&amp;');
+    expect(html).not.toContain('Schritt freigeben');
+  });
+
   it('shows one page-level search and reason filter when the inbox grows', () => {
     const workflows = Array.from({ length: 5 }, (_, index) => ({ ...approval, id: `pause-${index}`, name: `Prüfung ${index}` }));
     const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: { ...snapshot, workflows, queue: { ...snapshot.queue, state: 'off' } }, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined }));

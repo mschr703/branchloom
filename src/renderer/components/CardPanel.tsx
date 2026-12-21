@@ -2,10 +2,12 @@ import { AgentIdentity } from './AgentIdentity';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
 import { languageLocale } from '../language';
+import { workCopy } from './work-chat-copy';
 import { useUiLanguage } from '../ui-language';
 import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
 import { SessionTerminal } from './LazySessionTerminal';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useChatBesideCard } from './useChatPlacement';
 import { Archive, Bot, CircleStop, LockKeyhole, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
 import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
@@ -66,6 +68,7 @@ const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => 
 
 interface Props {
   focusDisclosureReview?: { id: string; token: number } | null;
+  onOpenWorkChat?: (cardId: string) => void;
   onOpenPrivateChat?: (cardId: string) => void;
   onOpenTeamChat?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
@@ -84,11 +87,14 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
   return minutes >= 15 ? minutes : null;
 }
 
-export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamChat }:
-  Pick<Props, 'card' | 'onOpenPrivateChat' | 'onOpenTeamChat'>) {
-  const t = cardPanelCopy[useUiLanguage()];
+export function CardConversationActions({ card, onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat }:
+  Pick<Props, 'card' | 'onOpenWorkChat' | 'onOpenPrivateChat' | 'onOpenTeamChat'>) {
+  const language = useUiLanguage();
+  const t = cardPanelCopy[language];
   if (card.archivedAt) return null;
   return <>
+    {onOpenWorkChat && <button className="text-button" type="button" onClick={() => onOpenWorkChat(card.id)}>
+      <Bot size={15} aria-hidden /> {workCopy(language)('chat')}</button>}
     {onOpenPrivateChat && <button className="text-button" type="button" onClick={() => onOpenPrivateChat(card.id)}>
       <LockKeyhole size={15} aria-hidden="true" /> {t.privateChat}</button>}
     {onOpenTeamChat && <button className="text-button" type="button" onClick={() => onOpenTeamChat(card.id)}>
@@ -96,9 +102,10 @@ export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamCha
   </>;
 }
 
-export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
+  const besideChat = useChatBesideCard(true);
   const board = boardLabels(language);
   const locale = languageLocale(language);
   const diagnostic = (message: string) => cardDiagnostic(language, message);
@@ -483,9 +490,9 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
   }
 
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePanel(); }}>
-    <aside ref={drawerRef} className="card-drawer" role="dialog" aria-modal="true" aria-labelledby={`card-dialog-title-${card.id}`} onKeyDown={(event) => {
+    <aside ref={drawerRef} className="card-drawer" role="dialog" aria-modal={besideChat ? undefined : true} aria-labelledby={`card-dialog-title-${card.id}`} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.stopPropagation(); closePanel(); return; }
-      if (event.key !== 'Tab') return;
+      if (event.key !== 'Tab' || besideChat) return;
       const controls = [...(drawerRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])') ?? [])].filter((item) => item.getClientRects().length > 0);
       const first = controls[0];
       const last = controls.at(-1);
@@ -493,7 +500,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}><header className="drawer-header"><div><small title={card.id}>{t.card} #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ` · ${t.archived}` : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
-          <CardConversationActions card={card} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
+          <CardConversationActions card={card} onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
             focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}

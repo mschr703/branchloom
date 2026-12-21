@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
+import { ResultModelService } from './result-model-service';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
@@ -87,6 +88,7 @@ import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
 import { passiveAgentLookup } from './agent-availability';
 import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './task-revisions';
+import { cardConversation, createConversationCard, sendCardMessage } from './card-conversation';
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
@@ -94,7 +96,11 @@ import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, ver
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
-import { ProjectStaticPreviewManager } from './project-static-preview';
+import { LivePresentation } from './live-presentation';
+import { resultBatchHistory } from './result-batch';
+import { batchWorker } from './result-batch-worker';
+import { ProjectStaticPreviewManager, staticSnapshot, repositoryHead } from './project-static-preview';
+import { captureJointPage } from './team-joint-project-capture';
 import { runG02VisibleSmoke } from './smoke-g02';
 import { runG02StagedSmoke } from './smoke-g02-staged';
 import { runG02AutoSmoke } from './smoke-g02-auto';
@@ -133,8 +139,9 @@ import { StudioStore } from './store';
 import { apiContractOverview, bindCardApiContract, checkApiContractResponse, previewApiContract, saveApiContract } from './api-contract';
 import { ApiContractHttp } from './api-contract-http';
 import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, requirementConflictBoard, resolveRequirementConflict } from './requirement-conflicts';
+import { syncWhiteboardCards } from './whiteboard-board-map';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
-import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, whiteboardImageDataUrl } from './whiteboard-images';
+import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
@@ -158,6 +165,8 @@ import { openPlanFile, savePlanFile } from './team-plan-file';
 import { applyWorkflowPlan, confirmWorkflowPlanProfile, deleteWorkflowPlan, discardWorkflowPlanRun, saveWorkflowPlan, workflowPlans } from './workflow-plan';
 import { workflowRunEvidence } from './workflow-evidence';
 import { workflowRoundResults } from './workflow-round-results';
+import { openResultDirectory } from './open-result-directory';
+import { localRunEvidence } from './local-session-report';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
 import { inspectSelectedCardMemory, previewCardMemoryForCheckout } from './card-memory';
@@ -434,7 +443,7 @@ function installIpc(): void {
   devEnvironmentRunner = devRunner;
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
-    (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId));
+    (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner);
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
     (projectId) => queueEngine.pauseForConnectionLoss(projectId), () => queueEngine.resumeIdleAfterReconnect());
   recoveryMonitor.start();
@@ -452,7 +461,9 @@ function installIpc(): void {
   };
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
-  bind('hostedTeamMemberActivity', (projectId: string) => teamLocalService!.hostedMemberActivity(projectId));
+  // A final board poll can race service disposal during shutdown.
+  bind('hostedTeamMemberActivity', async (projectId: string) =>
+    teamLocalService ? teamLocalService.hostedMemberActivity(projectId) : null);
   bind('hostedProjectMembers', (projectId: string) => teamLocalService!.hostedProjectMembers(projectId));
   bind('hostedCardAssigneeOptions', (input: Parameters<StudioAPI['hostedCardAssigneeOptions']>[0]) =>
     teamLocalService!.hostedCardAssigneeOptions(input.projectId, input.cardId));
@@ -509,8 +520,9 @@ function installIpc(): void {
       hostCheckoutPath: db.project(input.projectId).path,
       appDataDirectory: userDataDirectory });
   });
-  bind('hostedTeamMemberRunForCard', (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
-    teamLocalService!.memberRunForCard(input.projectId, input.cardId));
+  // A last read from the board can arrive after before-quit has disposed the service.
+  bind('hostedTeamMemberRunForCard', async (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
+    teamLocalService ? teamLocalService.memberRunForCard(input.projectId, input.cardId) : null);
   bind('hostedTeamMemberRunCollisions', (input: Parameters<StudioAPI['hostedTeamMemberRunCollisions']>[0]) =>
     teamLocalService!.memberRunCollisions(input.projectId, input.runId));
   bind('resolveHostedTeamMemberRun', (input: Parameters<StudioAPI['resolveHostedTeamMemberRun']>[0]) =>
@@ -523,6 +535,11 @@ function installIpc(): void {
   bind('addProjectToTeamWorkspace', (input: Parameters<StudioAPI['addProjectToTeamWorkspace']>[0]) => teamLocalService!.addProject(input.projectId, input.workspaceId));
   bind('inviteTeamMember', (input: Parameters<StudioAPI['inviteTeamMember']>[0]) => teamLocalService!.invite(input.projectId, input.role, input.transport, input.lanOrigin));
   bind('openTeamLanGuide', async () => { await shell.openExternal('https://github.com/mschr703/branchloom/blob/main/docs/TEAM_LAN_HTTPS.md'); });
+  bind('openCommunityPage', async (page: unknown) => {
+    if (page === 'repository') await shell.openExternal('https://github.com/mschr703/branchloom');
+    else if (page === 'issues') await shell.openExternal('https://github.com/mschr703/branchloom/issues');
+    else throw new Error('Unknown community page');
+  });
   bind('teamTailnetStatus', (projectId: string) => teamLocalService!.tailnetStatus(projectId));
   bind('probeTeamTailnet', () => probeTeamTailnet());
   bind('testTeamTailnet', (projectId: string) => testTailnetListener(async () =>
@@ -836,7 +853,7 @@ function installIpc(): void {
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
   bind('localOllamaModels', () => localOllamaModels());
   bind('discussTeamWhiteboardSelection', (input: Parameters<StudioAPI['discussTeamWhiteboardSelection']>[0]) =>
-    discussTeamWhiteboardSelection(teamRemoteClient, input));
+    discussTeamWhiteboardSelection(teamRemoteClient, input, { store: db }));
   bind('shareTeamWhiteboardAiDraft', (input: Parameters<StudioAPI['shareTeamWhiteboardAiDraft']>[0]) =>
     shareTeamWhiteboardAiDraft(teamRemoteClient, input));
   bind('listTeamPlanRequests', (input: Parameters<StudioAPI['listTeamPlanRequests']>[0]) => teamRemoteClient.listPlanRequests(input));
@@ -1137,6 +1154,7 @@ function installIpc(): void {
   bind('createCardFromWhiteboardImpact', (input: Parameters<StudioAPI['createCardFromWhiteboardImpact']>[0]) => createCardFromWhiteboardImpact(db, input));
   bind('previewRepoMap', (projectId: string) => previewRepoMap(db, projectId));
   bind('acceptRepoMap', (input: Parameters<StudioAPI['acceptRepoMap']>[0]) => acceptRepoMap(db, input));
+  bind('syncWhiteboardCards', (input: Parameters<StudioAPI['syncWhiteboardCards']>[0]) => syncWhiteboardCards(db, input));
   bind('createWhiteboardNode', (input: Parameters<StudioAPI['createWhiteboardNode']>[0]) => createWhiteboardNode(db, input));
   const chooseWhiteboardPng = async (): Promise<{ png: Buffer; title: string } | null> => {
     if (!window || window.isDestroyed()) throw new Error('The image picker is not available.');
@@ -1165,7 +1183,8 @@ function installIpc(): void {
   };
   bind('chooseWhiteboardImage', async (input: Parameters<StudioAPI['chooseWhiteboardImage']>[0]) => {
     db.project(input.projectId);
-    const picked = await chooseWhiteboardPng();
+    const picked = input.transferredPng === undefined ? await chooseWhiteboardPng()
+      : { png: boundedPng(transferredWhiteboardBytes(db, input.projectId, input.transferredPng)), title: 'Bild' };
     return picked ? createWhiteboardImage(db, { ...input, ...picked }) : null;
   });
   bind('whiteboardImage', (input: Parameters<StudioAPI['whiteboardImage']>[0]) => whiteboardImageDataUrl(db, input));
@@ -1212,6 +1231,12 @@ function installIpc(): void {
   bind('setCardCompleted', (input: Parameters<StudioAPI['setCardCompleted']>[0]) => db.setCardCompleted(input));
   bind('cardScheduleEvents', (cardId: string) => db.cardScheduleEvents(cardId));
   bind('taskRevisionHistory', (input: Parameters<StudioAPI['taskRevisionHistory']>[0]) => taskRevisionHistory(db, input));
+  bind('cardConversation', (input: Parameters<StudioAPI['cardConversation']>[0]) => cardConversation(db, runner, input));
+  bind('createConversationCard', (input: Parameters<StudioAPI['createConversationCard']>[0]) => createConversationCard(db, input));
+  bind('sendCardMessage', (input: Parameters<StudioAPI['sendCardMessage']>[0]) => {
+    if (!runner) throw new Error('Agent runner is unavailable');
+    return sendCardMessage(db, runner, input);
+  });
   bind('previewTaskRevisionCleanup', (input: Parameters<StudioAPI['previewTaskRevisionCleanup']>[0]) => previewTaskRevisionCleanup(db, input));
   bind('confirmTaskRevision', (input: Parameters<StudioAPI['confirmTaskRevision']>[0]) => confirmTaskRevision(db, input));
   bind('submitTaskRevision', (input: Parameters<StudioAPI['submitTaskRevision']>[0]) => {
@@ -1428,7 +1453,7 @@ function installIpc(): void {
   bind('readProjectMemorySource', (input: Parameters<StudioAPI['readProjectMemorySource']>[0]) => readProjectMemorySource(db, input));
   bind('sessionForProject', (input: { projectId: string; sessionId: string }) => db.sessionForProject(input.projectId, input.sessionId));
   bind('sessionRawLog', (input: Parameters<StudioAPI['sessionRawLog']>[0]) => db.sessionRawLogForProject(input.projectId, input.cardId, input.sessionId));
-  bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => sessionRunEvidence(db, input));
+  bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => localRunEvidence(db, input));
   bind('linkSessionQa', (input: Parameters<StudioAPI['linkSessionQa']>[0]) => linkSessionQa(db, input));
   bind('unlinkSessionQa', (input: Parameters<StudioAPI['unlinkSessionQa']>[0]) => unlinkSessionQa(db, input));
   bind('previewAgentHandoff', (input: Parameters<StudioAPI['previewAgentHandoff']>[0]) => previewAgentHandoff(db, input));
@@ -1519,7 +1544,7 @@ function installIpc(): void {
   bind('discussProject', async (input: Parameters<StudioAPI['discussProject']>[0]) => {
     // Only the isolated focused smoke answers its exact synthetic prompt without a model.
     if (smokeChatCanvas && input.turns.length === 1 && input.turns[0]?.role === 'user'
-      && input.turns[0].text === 'BRANCHLOOM_CHAT_CANVAS_SMOKE') {
+      && input.turns[0].text === 'Kanban BRANCHLOOM_CHAT_CANVAS_SMOKE') {
       const { index, sources } = await projectChatSources(db, input.projectId, 'status');
       const source = sources.find((item) => item.kind === 'task' && item.title === 'Canvas smoke source');
       if (!source) throw new Error('Synthetic chat source was not indexed.');
@@ -1583,11 +1608,62 @@ function installIpc(): void {
   bind('reviewProjectConflicts', (projectId: string) => reviewProjectConflicts(db, projectId));
   bind('integrationQueue', (projectId: string) => integrationQueue(db, projectId));
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
+  const resultModels = new ResultModelService(db, agentSetup);
+  bind('resultWebsiteFrame', async ({ projectId, head, mobile }: Parameters<StudioAPI['resultWebsiteFrame']>[0]) => {
+    const root = db.project(projectId).path;
+    const verify = async () => {
+      if (root !== db.project(projectId).path || await repositoryHead(root) !== head) throw Error('Project changed');
+    };
+    await verify();
+    const { files } = await staticSnapshot(root, head);
+    const frame = await captureJointPage(files, 'index.html', mobile ? 'mobile' : 'desktop', false);
+    await verify();
+    return frame;
+  });
+  bind('resultStudioTargets', (scope: Parameters<StudioAPI['resultStudioTargets']>[0]) => resultModels.list(scope));
+  bind('resultModels', (input: Parameters<StudioAPI['resultModels']>[0]) => resultModels.read(input));
   bind('projectStaticPreviewStatus', async (projectId: string) => {
     const state = await projectStaticPreviewManager!.status(projectId);
     if (state && state.state !== 'live') closeProjectStaticPreviewWindow(projectId, state.id);
     return state;
   });
+  const localBatch = async (id: string) => {
+    // A read of the history must never start a stopped host.
+    if (!id || typeof id !== 'string' || db.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(id) ||
+      await teamLocalService!.hostedProject(id)) throw Error('Nur für lokale Projekte.');
+  };
+  bind('resultBatchCandidates', async (id: string) => { await localBatch(id); return batchWorker(db, { action: 'list', projectId: id }); });
+  bind('resultBatchHistory', async (id: string) => { await localBatch(id); return resultBatchHistory(db, id); });
+  bind('previewResultBatch', async (input: Parameters<StudioAPI['previewResultBatch']>[0]) => {
+    await localBatch(input.projectId);
+    return batchWorker(db, { action: 'preview', input });
+  });
+  bind('integrateResultBatch', async (input: Parameters<StudioAPI['integrateResultBatch']>[0]) => {
+    await localBatch(input.projectId);
+    return batchWorker(db, { action: 'apply', input });
+  });
+  const presentation = new LivePresentation(teamLocalService!, teamRemoteClient, teamMemberDevice, jointResults,
+    async (projectId, source) => {
+      const current = projectStaticPreviewWindows.get(projectId);
+      const verify = async () => {
+        const status = await projectStaticPreviewManager!.status(projectId);
+        if (!current || projectStaticPreviewWindows.get(projectId) !== current || current.id !== source.id ||
+          current.window.isDestroyed() || current.window.webContents.isLoading() ||
+          status?.state !== 'live' || status.id !== source.id || status.head !== source.commit ||
+          !current.window.webContents.getURL().startsWith(projectStaticPreviewManager!.url(projectId, source.id) || 'invalid:')) {
+          throw Error('Vorschau nicht mehr verfügbar.');
+        }
+      };
+      await verify();
+      const frame = await current!.window.webContents.capturePage();
+      await verify();
+      if (frame.isEmpty()) throw Error('Leere Aufnahme.');
+      const { width, height } = frame.getSize();
+      return (Math.max(width, height) > 1024 ? frame.resize(width > height ? { width: 1024 } : { height: 1024 }) : frame).toPNG();
+    });
+  bind('livePresentation', (input: Parameters<StudioAPI['livePresentation']>[0]) => presentation.request(input));
+  bind('liveDevicePage', (input: Parameters<StudioAPI['liveDevicePage']>[0]) => presentation.devicePage(input));
+  bind('openResultDirectory', (projectId: string) => openResultDirectory(db, projectId, path => shell.openPath(path)));
   bind('projectStaticPreviewAvailability', (projectId: string) => projectStaticPreviewManager!.availability(projectId));
   bind('startProjectStaticPreview', async (projectId: string) => {
     closeProjectStaticPreviewWindow(projectId);
@@ -3196,12 +3272,14 @@ function createWindow(): void {
                 .find(button => button.textContent.trim() === 'Privat besprechen');
               const reviewTrigger = keyboardDialog.querySelector('.card-header-tools .card-check-trigger[aria-haspopup="dialog"]');
               const replayJump = keyboardDialog.querySelector('.card-header-tools .card-replay-jump');
-              const expectedHeader = [privateChat, reviewTrigger, replayJump, keyboardClose];
+              const workChat = [...keyboardDialog.querySelectorAll('.card-header-tools button')]
+                .find(button => button.textContent.trim() === 'Kartengespräch');
+              const expectedHeader = [workChat, privateChat, reviewTrigger, replayJump, keyboardClose];
               const headerControls = keyboardControls.filter(item => item.closest('.drawer-header'));
               if (!keyboardLast || keyboardFirst === keyboardLast || headerControls.length !== expectedHeader.length ||
                 expectedHeader.some((button, index) => !(button instanceof HTMLButtonElement) || button.type !== 'button' ||
                   button.tabIndex !== 0 || headerControls[index] !== button || keyboardControls[index] !== button))
-                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Privat besprechen, Zweitmeinung, Fehlerabläufe, Schließen.');
+                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Kartengespräch, Privat besprechen, Zweitmeinung, Fehlerabläufe, Schließen.');
               for (const button of expectedHeader) {
                 button.focus();
                 if (document.activeElement !== button) throw new Error('Karten-Tastaturtest: Kein Fokus auf ' +
@@ -3394,16 +3472,25 @@ function createWindow(): void {
               const projectChatNav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Projektgespräch'));
               if (!projectChatNav) throw new Error('Projektgespräch fehlt in der Navigation.');
               projectChatNav.click();
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat textarea'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.project-chat[aria-label="Projektgespräch"] textarea') || !(await sessionsUnchanged())) throw new Error('Projektgespräch wurde nicht als lesende Arbeitsfläche geöffnet.');
+              const visible = (selector) => document.querySelector(selector)?.checkVisibility();
+              for (let attempt = 0; attempt < 100 && !visible('.project-chat-agents:not([hidden]) .work-hub'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!visible('.agent-feed-tab[aria-current="page"]') || !visible('.project-chat-agents:not([hidden]) .work-hub') || !(await sessionsUnchanged()))
+                throw new Error('Das Projektgespräch startet nicht in der Agentenübersicht.');
+              document.querySelector('.project-chat-scope button:first-child')?.click();
+              for (let attempt = 0; attempt < 100 && !visible('.project-chat'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!visible('.project-chat[aria-label="Projektgespräch"]') || !(await sessionsUnchanged())) throw new Error('Projektgespräch wurde nicht als lesende Arbeitsfläche geöffnet.');
               const conversationField = document.querySelector('.project-chat textarea');
-              document.querySelector('button[aria-label="Projektgespräch als Seitenleiste"]')?.click();
+
               for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock:not([hidden])'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.project-chat-host.dock:not([hidden])') || !conversationField?.isConnected || !(await sessionsUnchanged())) throw new Error('Projektgespräch blieb beim Wechsel in die Seitenleiste nicht erhalten.');
+              if (!document.querySelector('.project-chat-host.dock:not([hidden])') || !conversationField?.isConnected || !(await sessionsUnchanged())) throw new Error('Projektgespräch blieb beim Öffnen des Fensters nicht erhalten.');
+              document.querySelector('.project-chat-close')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock[hidden]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const whiteboardNav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Whiteboard'));
               if (!whiteboardNav) throw new Error('Whiteboard-Navigation fehlt.');
               whiteboardNav.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-view'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              document.querySelector('.project-chat-launcher')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock:not([hidden])'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('.project-chat-host.dock:not([hidden])') || !conversationField?.isConnected) throw new Error('Projektgespräch ging beim Wechsel zum Whiteboard verloren.');
               document.querySelector('button[aria-label="Projektgespräch schließen"]')?.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock[hidden]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));

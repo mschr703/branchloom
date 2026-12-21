@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { describe, expect, it, vi } from 'vitest';
-import type { ProjectSnapshot, WhiteboardNode, WhiteboardSnapshot } from '../../src/shared/types';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { Node, OnNodesChange } from '@xyflow/react';
+import type { WhiteboardSectionData } from '../../src/renderer/components/WhiteboardSectionLayer';
+import type { ProjectSnapshot, WhiteboardEdge, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot } from '../../src/shared/types';
 
 const mockFitView = vi.hoisted(() => vi.fn(async () => true));
 const mockResizeCallbacks = vi.hoisted(() => ({
@@ -10,24 +12,40 @@ const mockResizeCallbacks = vi.hoisted(() => ({
   onResizeEnd: null as null | ((event: unknown, params: { x: number; y: number; width: number; height: number }) => void),
 }));
 
-vi.mock('@xyflow/react', async () => {
+type FlowNode = Pick<Node, 'id' | 'position' | 'className' | 'style' | 'selected' | 'dragHandle'> &
+  ({ type: 'whiteboardSection'; data: WhiteboardSectionData } | { type?: undefined; data: { label?: React.ReactNode } });
+
+vi.mock('@xyflow/react', async (importOriginal) => {
   const React = await import('react');
+  const { NodeChangeset, useNodesState } = await importOriginal<typeof import('@xyflow/react')>();
   return {
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
     MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
-    useNodesState: (initial: unknown[]) => { const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, () => undefined]; },
-    ReactFlow: ({ children, nodes, edges, onInit, onConnect, onConnectEnd, onNodeClick, onEdgeClick, onNodeDragStop, onPaneClick, onSelectionChange, selectionOnDrag }: {
-      children: React.ReactNode; nodes: Array<{ id: string; className?: string; position?: { x: number; y: number }; style?: { width?: number; height?: number }; data?: { label?: React.ReactNode } }>;
+    useNodesState, NodeChangeset,
+    ReactFlow: ({ children, nodes, nodeTypes, edges, onInit, onConnect, onConnectEnd, onNodeClick, onEdgeClick, onNodesChange, onNodeDrag, onNodeDragStop, onPaneClick, onSelectionChange, selectionOnDrag }: {
+      children: React.ReactNode; nodes: FlowNode[]; onNodesChange: OnNodesChange;
+      nodeTypes: { whiteboardSection: React.ComponentType<{ data: WhiteboardSectionData; selected: boolean }> };
       edges?: Array<{ id: string }>; onInit: (api: unknown) => void; onNodeClick?: (event: unknown, node: { id: string }) => void;
       onEdgeClick?: (event: unknown, edge: { id: string }) => void;
       onConnect?: (link: unknown) => void; onConnectEnd?: (event: React.MouseEvent, state: unknown) => void;
-      onNodeDragStop?: (event: unknown, node: { id: string; position: { x: number; y: number } }) => void;
+      onNodeDrag?: (event: unknown, node: FlowNode) => void; onNodeDragStop?: (event: unknown, node: FlowNode) => void;
       onPaneClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
       onSelectionChange: (selection: { nodes: Array<{ id: string }> }) => void; selectionOnDrag: boolean;
     }) => {
       React.useEffect(() => { onInit({ fitView: mockFitView, screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
+      const Section = nodeTypes.whiteboardSection;
+      const drag = (event: React.DragEvent, node: FlowNode, dragging: boolean) => {
+        if (node.dragHandle && !(event.target as Element).closest(node.dragHandle)) return;
+        const position = { x: event.clientX, y: event.clientY };
+        onNodesChange(new NodeChangeset<Node>([{ id: node.id, type: 'position', position, dragging }]));
+        (dragging ? onNodeDrag : onNodeDragStop)?.(event.nativeEvent, { ...node, position });
+      };
       return <div className="react-flow"><button type="button" data-testid="empty-pane" onClick={onPaneClick}>Empty canvas</button>{selectionOnDrag ? <button onClick={() => onSelectionChange({ nodes: nodes.filter((node) => !node.id.startsWith('whiteboard-section:')) })}>Select saved items</button> : null}
-        {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position?.x} data-y={node.position?.y} data-width={node.style?.width} data-height={node.style?.height}><button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} onDoubleClick={(event) => onNodeDragStop?.(event, { ...node, position: { x: 340, y: 180 } })} aria-label={`Select ${node.id}`} />{node.data?.label}</div>)}
+        {nodes.map((node) => <div key={node.id} className={node.className} data-x={node.position.x} data-y={node.position.y} data-width={node.style?.width} data-height={node.style?.height}
+          onDrag={event => drag(event, node, true)} onDragEnd={event => drag(event, node, false)}>
+          <button type="button" data-node-id={node.id} onClick={(event) => onNodeClick?.(event, node)} onDoubleClick={(event) => onNodeDragStop?.(event, { ...node, position: { x: 340, y: 180 } })} aria-label={`Select ${node.id}`} />
+          {node.type === 'whiteboardSection' ? <Section data={node.data} selected={!!node.selected} /> : node.data.label}
+        </div>)}
         {onConnect && <button type="button" data-testid="drag-link" onClick={() => onConnect({ source: 'n1', target: 'n2' })} />}
         {onConnectEnd && <button type="button" className="react-flow__node" data-id="n2" data-testid="drag-box"
           onClick={event => onConnectEnd(event, { fromNode: { id: 'n1' }, fromHandle: { type: 'source' }, isValid: false })} />}
@@ -44,7 +62,7 @@ vi.mock('@xyflow/react', async () => {
 
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
 
-const snapshot = { project: { id: 'p', name: 'Sample' }, cards: [], columns: [{ id: 'todo', name: 'To Do', autoStart: false }], queue: { state: 'idle' } } as unknown as ProjectSnapshot;
+const snapshot = { project: { id: 'p', name: 'Sample' }, cards: [], columns: [{ id: 'todo', name: 'To Do', autoStart: false }], queue: { state: 'off' } } as unknown as ProjectSnapshot;
 const makeNode = (patch: Partial<WhiteboardNode> = {}): WhiteboardNode => ({ id: 'n1', projectId: 'p', title: 'Plan the review', description: 'Check the source', x: 120, y: 120,
   width: null, height: null, shape: 'note', reference: null, materialUrl: null, planState: 'draft', sectionId: null,
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', ...patch });
@@ -345,10 +363,10 @@ describe('Whiteboard planning surface', () => {
     const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     let board: WhiteboardSnapshot = { nodes: [], edges: [], sections: [] };
-    const createWhiteboardSection = vi.fn(async (input: { x: number; y: number }) => {
-      const section = { id: 's1', projectId: 'p', title: 'Neuer Bereich', x: input.x, y: input.y, width: 340, height: 400,
+    const createWhiteboardSection = vi.fn(async (input: Pick<WhiteboardSection, 'x' | 'y' | 'title' | 'layout'>) => {
+      const section = { id: input.layout ? 'c1' : 's1', projectId: 'p', ...input, width: input.layout ? 372 : 340, height: input.layout ? 180 : 400,
         createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
-      board = { ...board, sections: [section] }; return section;
+      board = { ...board, sections: [...(board.sections ?? []), section] }; return section;
     });
     const chooseWhiteboardImage = vi.fn(async (input: { x: number; y: number }) => {
       const image = makeNode({ id: 'image-1', title: 'Preview image', contentKind: 'image', x: input.x, y: input.y });
@@ -419,9 +437,90 @@ describe('Whiteboard planning surface', () => {
       await discard();
       await drop('.wb-tool-palette [data-wb-tool="section"]');
       expect(createWhiteboardSection).toHaveBeenCalledWith(expect.objectContaining({ x: 330, y: 160 }));
+      expect(createWhiteboardSection.mock.calls[0]![0].layout).toBeUndefined();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await drop('.wb-tool-palette [data-wb-tool="column"]');
+      // The drop point anchors the column heading.
+      expect(createWhiteboardSection).toHaveBeenLastCalledWith(expect.objectContaining({ layout: 'column', x: 314, y: 338 }));
       await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
       await drop('.wb-tool-shortcut[aria-label="Linie zeichnen"]');
       expect(host.querySelector<HTMLInputElement>('.wb-line-coordinates input')?.value).toBe('430');
+    } finally {
+      await act(async () => { root.unmount(); });
+      if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
+      if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+      host.remove();
+    }
+  });
+
+  it.each(['drop', 'paste'] as const)('imports one local PNG on %s without forwarding paths or disturbing drafts', async (kind) => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
+    const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r3sAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+    const read = vi.fn(async () => bytes.buffer);
+    const png = { name: 'private.png', type: 'image/png', size: bytes.length, arrayBuffer: read };
+    const nodes: WhiteboardNode[] = [];
+    const chooseWhiteboardImage = vi.fn(async ({ x, y }: { x: number; y: number }) => {
+      const saved = makeNode({ id: 'image-1', title: 'Bild', contentKind: 'image', x, y });
+      nodes.push(saved);
+      return saved;
+    });
+    const acceptWhiteboardNodeDraft = vi.fn();
+    Object.defineProperty(window, 'studio', { configurable: true, value: {
+      whiteboard: async () => ({ nodes: [...nodes], edges: [] }), whiteboardFreeLines: async () => [],
+      chooseWhiteboardImage, acceptWhiteboardNodeDraft, whiteboardImage: async () => 'data:image/png;base64,AAAA',
+    } });
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const send = async (target: Element, files: typeof png[]) => {
+      const event = new Event(kind, { bubbles: true, cancelable: true });
+      const transfer = { files, types: ['Files', 'text/uri-list'], getData: () => 'https://example.org/also-in-transfer' };
+      Object.defineProperties(event, { [kind === 'paste' ? 'clipboardData' : 'dataTransfer']: { value: transfer },
+        clientX: { value: 720 }, clientY: { value: 450 } });
+      await act(async () => { target.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    try {
+      await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      const canvas = host.querySelector<HTMLElement>('.wb-canvas')!;
+      vi.spyOn(canvas.querySelector('.react-flow')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 40, 800, 600));
+      canvas.focus();
+      expect(document.activeElement).toBe(canvas);
+      if (kind === 'paste') {
+        expect(await send(document.body, [png])).toBe(false);
+        expect(await send(canvas, [])).toBe(false);
+      } else {
+        const drag = new Event('dragover', { bubbles: true, cancelable: true });
+        const transfer = { types: ['Files'], dropEffect: 'none' };
+        Object.defineProperty(drag, 'dataTransfer', { value: transfer });
+        canvas.dispatchEvent(drag);
+        expect(transfer.dropEffect).toBe('copy');
+      }
+      for (const files of [[{ ...png, type: 'image/jpeg' }], [png, png], [{ ...png, size: 4 * 1024 * 1024 + 1 }]]) {
+        await send(canvas, files);
+        expect(host.querySelector('[role="alert"]')?.textContent).toContain('4 MiB');
+      }
+      expect(read).not.toHaveBeenCalled();
+      expect(chooseWhiteboardImage).not.toHaveBeenCalled();
+      expect(await send(canvas, [png])).toBe(true);
+      expect(chooseWhiteboardImage).toHaveBeenCalledWith({ projectId: 'p', sectionId: null, transferredPng: bytes,
+        ...(kind === 'paste' ? { x: 350, y: 240 } : { x: 570, y: 350 }) });
+      expect(host.querySelector('.wb-node-image img')).not.toBeNull();
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('[data-tool="note"]')!.click(); });
+      const note = canvas.querySelector<HTMLTextAreaElement>('textarea')!;
+      const prevented = await send(note, [png]);
+      if (kind === 'paste') expect(prevented).toBe(false);
+      await send(canvas, [png]);
+      expect(canvas.contains(note)).toBe(true);
+      if (kind === 'drop') {
+        await send(canvas, []);
+        expect(host.querySelector<HTMLInputElement>('.wb-inspector input[type="url"]')?.value).toBe('https://example.org/also-in-transfer');
+      }
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(chooseWhiteboardImage).toHaveBeenCalledTimes(1);
+      expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
     } finally {
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
@@ -629,6 +728,79 @@ describe('Whiteboard planning surface', () => {
     }
   });
 
+  it('reviews a mixed local selection before creating only checked tasks and resumes after a partial failure', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const prototype = HTMLDialogElement.prototype;
+    const stub = !prototype.showModal;
+    if (stub) {
+      prototype.showModal = function () { this.open = true; };
+      prototype.close = function () { this.open = false; };
+    }
+    const project = { ...snapshot, columns: [...snapshot.columns, { id: 'auto', name: 'Executing', autoStart: true },
+      { id: 'manual', name: 'Manual', autoStart: false }], queue: { state: 'running' } } as ProjectSnapshot;
+    let nodes = [
+      makeNode({ id: 'a', title: 'Build menu', shape: 'step' }),
+      makeNode({ id: 'b', title: 'Style the page', shape: 'card', planState: 'accepted' }),
+      makeNode({ id: 'c', title: 'Leave unselected', shape: 'step' }),
+      makeNode({ id: 'd', title: 'Which page?', shape: 'card' }),
+      makeNode({ id: 'e', title: 'Context only' }),
+      makeNode({ id: 'f', title: 'Linked', shape: 'card', reference: { kind: 'card', cardId: 'original' } }),
+    ];
+    const preview = vi.fn(async ({ nodeId }: { nodeId: string }) => {
+      const task = nodes.find(item => item.id === nodeId)!;
+      return { nodeId, nodeUpdatedAt: task.updatedAt, projectId: 'p', mode: 'create', columnId: 'manual', columnName: 'Manual',
+        title: task.title, description: task.description, cardId: null, sourceIdeaId: null, previewToken: 'reviewed-' + nodeId };
+    });
+    let fail = true;
+    const create = vi.fn(async ({ nodeId }: { nodeId: string }) => {
+      if (nodeId === 'b' && fail) { fail = false; throw new Error('Try later'); }
+      nodes = nodes.map(item => item.id === nodeId ? { ...item, planState: 'accepted', reference: { kind: 'card', cardId: 'new-' + nodeId } } : item);
+      return { id: 'new-' + nodeId, projectId: 'p', columnId: 'manual', title: nodes.find(item => item.id === nodeId)!.title };
+    });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { whiteboard: async () => ({ nodes, edges: [] }), whiteboardFreeLines: async () => [],
+      previewWhiteboardTaskPromotion: preview, promoteWhiteboardNodeToCard: create });
+    const click = async (action: string) => act(async () => { document.querySelector<HTMLButtonElement>(`[data-wb-batch="${action}"]`)!.click(); });
+    const choices = () => [...document.querySelectorAll<HTMLInputElement>('[data-wb-batch="choose"]')];
+    try {
+      await act(async () => root.render(<WhiteboardView snapshot={project} mutate={async <T,>(action: () => Promise<T>) => action()}
+        onOpenCard={() => undefined} />));
+      await act(async () => { host.querySelector('.wb-canvas')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a', ctrlKey: true })); });
+      await click('open');
+      expect(document.querySelector('[data-batch-group="linked"]')?.textContent).toContain('#original');
+      expect(document.querySelector('[data-batch-group="question"]')?.textContent).toContain('Which page?');
+      expect(document.querySelector('[data-batch-group="other"]')?.textContent).toContain('Context only');
+      expect(choices().map(item => item.checked)).toEqual([false, false, false]);
+      const target = document.querySelector<HTMLSelectElement>('[data-wb-batch="column"]')!;
+      expect([...target.options].map(option => option.value)).toEqual(['', 'manual']);
+      await act(async () => {
+        target.value = 'manual'; target.dispatchEvent(new Event('change', { bubbles: true }));
+        choices()[0]!.click(); choices()[1]!.click();
+      });
+      await click('prepare');
+      expect(preview.mock.calls.map(([item]) => item.nodeId)).toEqual(['a', 'b']);
+      expect(create).not.toHaveBeenCalled();
+      expect(document.querySelector('dialog')?.textContent).toContain('Check the source');
+      await click('confirm');
+      expect(document.querySelector('dialog [role="status"]')?.textContent).toContain('1/2');
+      expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain('Try later');
+      await click('confirm');
+      expect(create.mock.calls.map(([item]) => item.nodeId)).toEqual(['a', 'b', 'b']);
+      expect(create).toHaveBeenLastCalledWith({ nodeId: 'b', projectId: 'p', columnId: 'manual',
+        expectedUpdatedAt: nodes[1]!.updatedAt, acceptDraft: true, previewToken: 'reviewed-b' });
+      expect(document.querySelector('dialog [role="status"]')?.textContent).toContain('2/2');
+      await click('close');
+      await click('open');
+      expect(choices()).toHaveLength(1);
+      expect(choices()[0]?.parentElement?.textContent).toContain('Leave unselected');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove(); vi.unstubAllGlobals();
+      if (stub) { Reflect.deleteProperty(prototype, 'showModal'); Reflect.deleteProperty(prototype, 'close'); }
+    }
+  });
+
   it('turns an explicitly chosen work-step box into one Board card', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
@@ -697,7 +869,7 @@ describe('Whiteboard planning surface', () => {
       expect(column.value).toBe('planning');
       await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
       expect(host.querySelector('[aria-label="Übernahmevorschau"]')?.textContent).toContain('Planning');
-      await act(async () => { root.render(<WhiteboardView snapshot={{ ...running, queue: { state: 'idle' } } as ProjectSnapshot}
+      await act(async () => { root.render(<WhiteboardView snapshot={{ ...running, queue: { ...running.queue, state: 'off' } }}
         mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       expect(host.querySelector('[aria-label="Übernahmevorschau"]')).toBeNull();
       await act(async () => { root.render(<WhiteboardView snapshot={running}
@@ -940,6 +1112,197 @@ describe('Whiteboard planning surface', () => {
       if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
       host.remove();
     }
+  });
+});
+
+describe('Whiteboard columns', () => {
+  const column: WhiteboardSection = { id: 'c1', projectId: 'p', layout: 'column', title: 'Review', x: 200, y: 100, width: 372, height: 180,
+    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
+  const first = makeNode({ sectionId: column.id, x: 216, y: 152, width: 340 });
+  const second = makeNode({ id: 'n2', sectionId: column.id, x: 216, y: 274, width: 340, planState: 'accepted' });
+  const group = { ...column, height: 300 };
+  const drag = (target: Element, type: 'drag' | 'dragend', x: number, y: number) => act(async () => {
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }));
+  });
+  const save = () => act(async () => { await vi.advanceTimersByTimeAsync(720); });
+
+  async function renderBoard(read: () => WhiteboardSnapshot, actions: Record<string, unknown>, project = snapshot) {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const acceptWhiteboardNodeDraft = vi.fn();
+    const promoteWhiteboardNodeToCard = vi.fn();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { whiteboard: async () => read(), whiteboardFreeLines: async () => [],
+      acceptWhiteboardNodeDraft, promoteWhiteboardNodeToCard, ...actions });
+    onTestFinished(async () => {
+      await act(async () => root.unmount());
+      host.remove(); vi.useRealTimers(); vi.unstubAllGlobals();
+    });
+    await act(async () => root.render(<WhiteboardView snapshot={project} mutate={action => action()} onOpenCard={vi.fn()} />));
+    const node = (id: string) => host.querySelector<HTMLElement>(`[data-node-id="${id}"]`)!.parentElement!;
+    return { host, node, acceptWhiteboardNodeDraft, promoteWhiteboardNodeToCard };
+  }
+
+  it.each([
+    ['Notiz', 'plain', '.wb-inline-draft-input'],
+    ['Liste', 'checklist', '.wb-checklist-title'],
+  ] as const)('creates a column from the toolbar and adds %s as a draft', async (label, contentKind, selector) => {
+    let board: WhiteboardSnapshot = { nodes: [], edges: [], sections: [] };
+    const createWhiteboardSection = vi.fn(async (input: Partial<WhiteboardSection>) => {
+      const saved = { ...column, ...input };
+      board = { ...board, sections: [saved] }; return saved;
+    });
+    const createWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const current = board.sections![0]!;
+      const saved = makeNode({ ...input, x: current.x + 16, y: current.y + 52 });
+      board = { ...board, nodes: [saved], sections: [{ ...current, height: contentKind === 'checklist' ? 288 : 180 }] };
+      return saved;
+    });
+    const { host, node, acceptWhiteboardNodeDraft, promoteWhiteboardNodeToCard } = await renderBoard(() => board, { createWhiteboardSection, createWhiteboardNode });
+    await act(async () => host.querySelector<HTMLButtonElement>('.wb-tool-shortcut[data-tool="column"]')!.click());
+    expect(createWhiteboardSection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId: 'p', layout: 'column' }));
+    expect(host.querySelector('.wb-inspector .wb-size-fields')).toBeNull();
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.wb-context-rail button')].find(item => item.textContent?.trim() === label)!.click());
+    await act(async () => setText(host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`.wb-unsaved-node ${selector}`)!, 'Review sources'));
+    await save();
+    expect(createWhiteboardNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sectionId: column.id, contentKind,
+      title: 'Review sources', planState: 'draft', reference: null }));
+    expect(node('whiteboard-section:c1').dataset.height).toBe(contentKind === 'checklist' ? '288' : '180');
+    expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
+    expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
+  });
+
+  it('keeps local columns out of team projects even when a column drag reaches the canvas', async () => {
+    const createWhiteboardSection = vi.fn();
+    const { host } = await renderBoard(() => ({ nodes: [], edges: [], sections: [] }), { createWhiteboardSection },
+      { ...snapshot, team: { workspaceId: 'team', revisions: {} } });
+    await act(async () => host.querySelector<HTMLButtonElement>('.wb-tool-add')!.click());
+    expect(host.querySelector('[data-tool="column"], [data-wb-tool="column"]')).toBeNull();
+    const drop = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 100, clientY: 120 });
+    Object.defineProperty(drop, 'dataTransfer', { value: { getData: (type: string) => type === 'application/x-branchloom-whiteboard-shape' ? 'column' : '' } });
+    await act(async () => { host.querySelector('.wb-canvas')!.dispatchEvent(drop); });
+    expect(drop.defaultPrevented).toBe(true);
+    expect(createWhiteboardSection).not.toHaveBeenCalled();
+  });
+
+  it('cancels a heading edit with Escape and commits a changed name with Enter', async () => {
+    let saved = column;
+    const updateWhiteboardSection = vi.fn(async (input: Partial<WhiteboardSection>) => {
+      saved = { ...saved, ...input }; return saved;
+    });
+    const { host } = await renderBoard(() => ({ nodes: [], edges: [], sections: [saved] }), { updateWhiteboardSection });
+    const rename = async (key: 'Escape' | 'Enter') => {
+      await act(async () => { host.querySelector('.wb-column-heading strong')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+      const field = host.querySelector<HTMLInputElement>('.wb-column-name')!;
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe(column.title);
+      await act(async () => {
+        setText(field, '  Review notes  ');
+        field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }));
+      });
+    };
+    await rename('Escape');
+    expect(updateWhiteboardSection).not.toHaveBeenCalled();
+    await rename('Enter');
+    expect(updateWhiteboardSection).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', id: column.id, title: 'Review notes', expectedUpdatedAt: column.updatedAt });
+    expect(host.querySelector('.wb-column-heading strong')?.textContent).toBe('Review notes');
+  });
+
+  it('lets an empty note started from the heading leave the column before its first save', async () => {
+    let board: WhiteboardSnapshot = { nodes: [], edges: [], sections: [column] };
+    const createWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const saved = makeNode(input); board = { ...board, nodes: [saved] }; return saved;
+    });
+    const { host, node } = await renderBoard(() => board, { createWhiteboardNode });
+    await act(async () => host.querySelector<HTMLButtonElement>('.wb-column-heading button[aria-label="Notiz hinzufügen"]')!.click());
+    const draft = node('whiteboard-unsaved-draft');
+    expect(draft.dataset).toMatchObject({ x: '216', y: '152' });
+    await drag(draft, 'dragend', 640, 200);
+    expect(createWhiteboardNode).not.toHaveBeenCalled();
+    await act(async () => setText(draft.querySelector<HTMLTextAreaElement>('.wb-inline-draft-input')!, 'Loose thought'));
+    await save();
+    expect(createWhiteboardNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Loose thought', x: 640, y: 200, sectionId: null, planState: 'draft' }));
+  });
+
+  it('moves only assigned items with the heading during drag and saves the group once on release', async () => {
+    const loose = makeNode({ id: 'loose', x: 300, y: 200 });
+    let board: WhiteboardSnapshot = { nodes: [first, second, loose], edges: [], sections: [group] };
+    const updateWhiteboardNode = vi.fn();
+    const updateWhiteboardSection = vi.fn(async () => {
+      const moved = { ...group, x: 320, y: 180 };
+      board = { ...board, sections: [moved], nodes: [{ ...first, x: 336, y: 232 }, { ...second, x: 336, y: 354 }, loose] };
+      return moved;
+    });
+    const { node } = await renderBoard(() => board, { updateWhiteboardSection, updateWhiteboardNode });
+    const section = node('whiteboard-section:c1');
+    const heading = section.querySelector('.wb-column-heading')!;
+    expect(heading.textContent).toContain(column.title);
+    await drag(section, 'drag', 250, 140);
+    expect(section.dataset).toMatchObject({ x: '200', y: '100' });
+    await drag(heading, 'drag', 250, 140);
+    expect(node('n1').dataset).toMatchObject({ x: '266', y: '192' });
+    await drag(heading, 'drag', 320, 180);
+    expect(section.dataset).toMatchObject({ x: '320', y: '180' });
+    expect(node('n1').dataset).toMatchObject({ x: '336', y: '232' });
+    expect(node('n2').dataset).toMatchObject({ x: '336', y: '354' });
+    expect(node('loose').dataset).toMatchObject({ x: '300', y: '200' });
+    expect(updateWhiteboardSection).not.toHaveBeenCalled();
+    await drag(heading, 'dragend', 320, 180);
+    expect(updateWhiteboardSection).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', id: column.id, x: 320, y: 180, expectedUpdatedAt: column.updatedAt });
+    expect(updateWhiteboardNode).not.toHaveBeenCalled();
+  });
+
+  it('offers reordering without dragging and disables the direction at each end of the column', async () => {
+    let board: WhiteboardSnapshot = { nodes: [first, second], edges: [], sections: [group] };
+    const moved = { ...first, y: second.y, updatedAt: '2026-01-01T00:00:01.000Z' };
+    const updateWhiteboardNode = vi.fn(async ({ y }: { y: number }) => {
+      board = { ...board, nodes: y > second.y ? [moved, { ...second, y: first.y }] : [first, second] };
+      return board.nodes[0]!;
+    });
+    const { host, node } = await renderBoard(() => board, { updateWhiteboardNode });
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.wb-inspector button')].find(item => item.textContent === label)!;
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click());
+    expect(button('Nach oben').disabled).toBe(true);
+    await act(async () => button('Nach unten').click());
+    expect(updateWhiteboardNode).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', id: first.id, sectionId: column.id,
+      x: first.x, y: second.y + 1, expectedUpdatedAt: first.updatedAt });
+    expect(node(first.id).dataset.y).toBe('274');
+    expect(node(second.id).dataset.y).toBe('152');
+    expect(button('Nach unten').disabled).toBe(true);
+    await act(async () => button('Nach oben').click());
+    expect(updateWhiteboardNode).toHaveBeenNthCalledWith(2, { projectId: 'p', id: first.id, sectionId: column.id,
+      x: first.x, y: first.y, expectedUpdatedAt: moved.updatedAt });
+    expect(node(first.id).dataset.y).toBe('152');
+  });
+
+  it('uses the pointer to enter and leave a column and refreshes the saved positions and revisions', async () => {
+    const original = makeNode({ x: 20, y: 200 });
+    let board: WhiteboardSnapshot = { nodes: [original], edges: [], sections: [column] };
+    const moved = makeNode({ sectionId: column.id, x: 275, y: 152, updatedAt: '2026-01-01T00:00:01.000Z' });
+    const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const saved = input.sectionId ? moved : makeNode({ x: input.x, y: input.y });
+      board = { ...board, nodes: [saved] }; return saved;
+    });
+    const { node, acceptWhiteboardNodeDraft, promoteWhiteboardNodeToCard } = await renderBoard(() => board, { updateWhiteboardNode });
+    // At each edge the centre of the box and the pointer are on opposite sides.
+    await drag(node('n1'), 'drag', 560, 200);
+    expect(node('whiteboard-section:c1').querySelector('.wb-column-target')).not.toBeNull();
+    expect(updateWhiteboardNode).not.toHaveBeenCalled();
+    await drag(node('n1'), 'dragend', 560, 200);
+    expect(node('whiteboard-section:c1').querySelector('.wb-column-target')).toBeNull();
+    await save();
+    expect(updateWhiteboardNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'n1', sectionId: column.id, expectedUpdatedAt: original.updatedAt }));
+    expect(node('n1').dataset).toMatchObject({ x: '275', y: '152', width: '222', height: '110' });
+    await drag(node('n1'), 'dragend', 120, 200);
+    await save();
+    expect(updateWhiteboardNode).toHaveBeenCalledTimes(2);
+    expect(updateWhiteboardNode).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: 'n1', x: 120, y: 200, sectionId: null, expectedUpdatedAt: moved.updatedAt }));
+    expect(node('n1').dataset).toMatchObject({ x: '120', y: '200' });
+    expect(node('n1').dataset.width).toBeUndefined();
+    expect(node('n1').dataset.height).toBeUndefined();
+    expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
+    expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
   });
 });
 

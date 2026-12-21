@@ -70,3 +70,99 @@
 @media (prefers-reduced-motion: reduce) {
   .wb-view .react-flow__node.wb-section-node { transition: none; }
 }
+
+.wb-view .react-flow__node.wb-column-node {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-2) 85%, var(--surface));
+  border-color: var(--border);
+  box-shadow: 0 2px 6px rgb(22 20 15 / 4%);
+}
+.wb-column-heading {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 46px;
+  padding: 3px 10px 0;
+  cursor: grab;
+  user-select: none;
+  color: var(--muted);
+}
+.wb-column-heading:active { cursor: grabbing; }
+.wb-column-heading > svg { flex: none; }
+.wb-column-heading strong, .wb-column-name {
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  letter-spacing: -.01em;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.wb-column-name { padding: 3px 5px; background: var(--surface); border-radius: 4px; border: 1px solid var(--border); }
+.wb-column-heading > span { font-size: 13px; font-variant-numeric: tabular-nums; margin-inline: 5px; }
+.wb-column-heading button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  color: var(--muted);
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.wb-column-heading button:hover:not(:disabled) { background: var(--surface); color: var(--text); }
+.wb-column-heading button:disabled { opacity: .45; cursor: default; }
+.wb-column-heading button:focus-visible, .wb-column-name:focus { outline: 2px solid var(--focus); }
+.wb-column-empty {
+  position: absolute;
+  inset: 52px 16px 16px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 14px;
+  pointer-events: none;
+}
+.wb-column-surface[data-drop] { outline: 2px solid var(--focus); border-radius: inherit; }
+.wb-column-target {
+  position: absolute;
+  height: 3px;
+  left: 12px;
+  right: 12px;
+  background: var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.wb-view .react-flow__node-default.wb-node.wb-column-member { min-width: 0; min-height: 0; }
+.wb-view .wb-column-member .wb-node-content {
+  box-sizing: border-box;
+  max-height: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.wb-view .wb-column-member .wb-node-kind { min-height: 16px; }
+.wb-view .wb-column-member .wb-image-preview img { max-height: 214px; }
+.wb-view .react-flow__node-default.wb-node.wb-column-member:not(.selected) {
+  border: 1px solid var(--border) !important;
+  border-radius: 7px !important;
+  box-shadow: 0 1px 3px rgb(22 20 15 / 5%) !important;
+}
+.wb-view .wb-column-member.wb-shape-note::after { display: none; }
+.wb-view .wb-column-member .wb-node-content .wb-node-kind { color: var(--muted); font-weight: 500; }
+.wb-view .wb-column-member .wb-node-content strong { font-size: 15px; font-weight: 600; }
+.wb-view .wb-column-member .wb-node-content .wb-node-description { font-size: 13px; }
+.wb-view .wb-column-member:not(.selected, :hover, :focus-within) .react-flow__handle { opacity: .25; }
+.wb-view .sketch-shortcuts { scrollbar-color: var(--border) transparent; }
+@media (max-height: 780px), (max-width: 600px) {
+  .wb-view .sketch-shortcuts { gap: 1px; }
+  .wb-view .sketch-shortcuts button { height: 44px; }
+  .wb-view .sketch-shortcuts hr { margin-block: 2px; }
+}

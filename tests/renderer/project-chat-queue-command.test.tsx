@@ -7,7 +7,8 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it('routes a work-until request to the reviewed queue instead of treating a model answer as permission', async () => {
+it.each(['hey arbeite bis 20 Uhr', 'Arbeite vier Stunden lang weiter', 'Work for 8 hours'])(
+  'routes “%s” to the reviewed queue and keeps the unsent request when navigation fails', async command => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 10, 26, 15));
   const discussProject = vi.fn();
@@ -21,12 +22,12 @@ it('routes a work-until request to the reviewed queue instead of treating a mode
     await act(async () => root.render(<ProjectChat snapshot={snapshot} onQueueCommand={onQueueCommand} />));
     const field = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'hey arbeite bis 20 Uhr');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, command);
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-    expect(onQueueCommand).toHaveBeenCalledWith('hey arbeite bis 20 Uhr');
-    expect(field.value).toBe('hey arbeite bis 20 Uhr');
+    expect(onQueueCommand).toHaveBeenCalledWith(command);
+    expect(field.value).toBe(command);
     await act(async () => mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(onQueueCommand).toHaveBeenCalledTimes(2);
     expect(field.value).toBe('');

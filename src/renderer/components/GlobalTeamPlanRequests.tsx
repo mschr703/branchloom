@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
+import { languageLocale } from '../language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import type { TeamPlanBundleRequest, TeamPlanRequest } from '../../shared/team-whiteboard';
@@ -92,7 +93,9 @@ async function loadTeamRequests(deadlineMs: number): Promise<{ result: Result | 
 export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000, maxDrainWaitMs = 16_000 }: { query: string;
   onOpen: (target: { workspaceId: string; projectId: string; requestId: string }) => void;
   scanDeadlineMs?: number; maxDrainWaitMs?: number }) {
-  const t = decisionCopy[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = decisionCopy[language];
+  const locale = languageLocale(language);
   const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -149,8 +152,8 @@ export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000,
   const rows = result?.rows.filter((row) => `${row.projectName} ${row.workspaceId} ${row.kind === 'single' ? `${row.request.title} ${row.request.description}` : `${row.request.preview.source.title} ${row.request.preview.target.title}`} ${row.request.requesterName}`
     .toLocaleLowerCase().includes(normalized)) ?? [];
   return <section className="global-team-requests" aria-label={t.teamOpen}>
-    <div className="global-team-requests-head"><div><h3>{t.teamPlans}{result ? ` · ${result.rows.length} ${t.displayed}` : ''}</h3>
-      <p>{t.teamIntro}</p></div>
+    <div className="global-team-requests-head"><div><h3>{t.teamPlans}{rows.length ? ` · ${rows.length} ${t.displayed}` : ''}</h3>
+      {rows.length > 0 && <p>{t.teamIntro}</p>}</div>
       <button type="button" className="decision-subaction" disabled={loading} onClick={() => void refresh(true)} aria-label={t.reloadTeam}><RefreshCw size={15} aria-hidden="true" /> {t.refresh}</button></div>
     {loading ? <p className="section-copy" role="status">{t.checking}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
@@ -159,7 +162,8 @@ export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000,
     {result && rows.length === 0 ? <p className="section-copy">{normalized ? t.noneTeam : t.noneOpen}</p> : null}
     {rows.length ? <ol className="global-team-request-rows">{rows.map((row) =>
       <li key={`${row.workspaceId}:${row.projectId}:${row.kind}:${row.request.id}`}>
-        <div><span className="decision-meta">{row.projectName} · {t.workspace} {row.workspaceId.slice(0, 8)} · {row.request.requesterName}</span>
+        <div><span className="decision-meta">{row.projectName} · {t.workspace} {row.workspaceId.slice(0, 8)} · {row.request.requesterName}
+          <time dateTime={row.request.createdAt}>{new Date(row.request.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time></span>
           {row.kind === 'single' ? <><strong>{row.request.title}</strong><small>{t.savedBox} {row.request.sourceRevision}</small></> :
             <><strong>{row.request.preview.source.title} → {row.request.preview.target.title}</strong><small>{t.boxes} {row.request.preview.source.revision} {t.and} {row.request.preview.target.revision}</small></>}</div>
         <button type="button" className="secondary-button" disabled={loading} onClick={() => onOpen({ workspaceId: row.workspaceId, projectId: row.projectId, requestId: row.request.id })}>{t.reviewRequest} <ArrowRight size={15} aria-hidden="true" /></button>

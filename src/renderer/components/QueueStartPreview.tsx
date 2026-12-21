@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { QueueStartReview } from '../../shared/queue-start-review';
+import { languageLocale, type LanguagePreference } from '../language';
+import { workflowLabels } from './workflow-language';
 import type { Mutate } from './shared';
 import './queue-start-preview.css';
-
-const loadReview = (projectId: string, templateId: string, hours: number, endAt?: string) => window.studio.queueStartPreview({
-  projectId, templateWorkflowId: templateId, durationHours: hours as 0 | 1 | 4 | 8, endAt,
-});
 
 const agentStepCount = (count: number) => `${count} ${count === 1 ? 'Agentenschritt' : 'Agentenschritte'}`;
 function routeApprovalSummary(review: QueueStartReview): string {
@@ -17,16 +15,43 @@ function routeApprovalSummary(review: QueueStartReview): string {
   return 'Keine Agentenschritte in dieser Route';
 }
 
-export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate, onClose }: {
-  projectId: string; templateId: string; hours: number; endAt?: string; mutate: Mutate; onClose: () => void;
-}) {
+interface Props {
+  projectId: string; templateId: string; hours: number; endAt?: string; language?: LanguagePreference; mutate: Mutate; onClose: () => void;
+}
+
+export function QueueStartPreview(props: Props) {
+  const { projectId, templateId, hours, endAt } = props;
+  return <QueueStartDialog key={JSON.stringify([projectId, templateId, hours, endAt])} {...props} />;
+}
+
+function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de', mutate, onClose }: Props) {
+  const t = workflowLabels(language);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const startingRef = useRef(false);
+  const live = useRef(true);
+  const [requestStop, setRequestStop] = useState(false);
   const [review, setReview] = useState<QueueStartReview | null>(null);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const [retry, setRetry] = useState(0);
+  const ready = review && Boolean(review.requestStopAtDeadline) === requestStop;
+
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+
+  async function loadReview() {
+    const value = await window.studio.queueStartPreview({
+      projectId, templateWorkflowId: templateId, durationHours: hours as 0 | 1 | 4 | 8, endAt,
+      ...(requestStop && { requestStopAtDeadline: true }),
+    });
+    if (value.project.id !== projectId || value.route.id !== templateId || value.durationHours !== hours ||
+      value.endAt !== (endAt ?? null) || Boolean(value.requestStopAtDeadline) !== requestStop ||
+      (requestStop && !value.canRequestStopAtDeadline)) throw Error(t('deadlineChanged'));
+    return value;
+  }
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -49,20 +74,21 @@ export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate,
 
   useEffect(() => {
     let active = true;
-    setReview(null); setError('');
-    void loadReview(projectId, templateId, hours, endAt).then(
+    setError('');
+    void loadReview().then(
       (value) => { if (active) setReview(value); },
-      (reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); },
+      (reason: unknown) => { if (active) { setReview(null); setError(reason instanceof Error ? reason.message : String(reason)); } },
     );
     return () => { active = false; };
-  }, [projectId, templateId, hours, endAt, retry]);
+  }, [projectId, templateId, hours, endAt, requestStop, retry]);
 
   async function start() {
-    if (!review || starting) return;
+    if (!ready || !review || startingRef.current) return;
     startingRef.current = true;
     setStarting(true); setError('');
     try {
-      const current = await loadReview(projectId, templateId, hours, endAt);
+      const current = await loadReview();
+      if (!live.current) return;
       if (JSON.stringify(current) !== JSON.stringify(review)) {
         setReview(current);
         setError('Projekt, Route oder Einstellungen haben sich geändert. Prüfe die aktualisierte Vorschau und klicke erneut.');
@@ -70,7 +96,9 @@ export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate,
       }
       if (current.queueState === 'running') throw new Error('Die Queue läuft bereits. Lade den aktuellen Projektstand.');
       const saved = await mutate(() => window.studio.setProjectQueue({ projectId, state: 'running', templateWorkflowId: templateId,
-        durationHours: current.durationHours, endAt: current.endAt ?? undefined, reviewToken: current.token }));
+        durationHours: current.durationHours, endAt: current.endAt ?? undefined, reviewToken: current.token,
+        ...(requestStop && { requestStopAtDeadline: true }) }));
+      if (!live.current) return;
       if (saved) onClose();
       else setError('Der Start wurde nicht bestätigt. Prüfe die Fehlermeldung und versuche es erneut.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
@@ -84,7 +112,19 @@ export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate,
         <dl className="queue-start-facts">
           <div><dt>Projekt</dt><dd><strong>{review.project.name}</strong><small title={review.project.path}>{review.project.path}</small></dd></div>
           <div><dt>Route</dt><dd><strong>{review.route.name}</strong><small>{review.route.steps.join(' → ') || 'Keine Schritte konfiguriert'}</small></dd></div>
-          <div><dt>Zeitraum</dt><dd>{review.endAt ? `Bis ${new Date(review.endAt).toLocaleString('de-DE')}` : hours ? `${hours} ${hours === 1 ? 'Stunde' : 'Stunden'} ab Start` : 'Ohne Zeitlimit'}<small>Ein schon laufender Agent wird am Ende nicht abgebrochen.</small></dd></div>
+          <div><dt>{t('timeWindow')}</dt><dd>
+            {review.endAt ? t('untilTime', new Date(review.endAt).toLocaleString(languageLocale(language)))
+              : review.durationHours ? t('fromConfirmation', t(review.durationHours === 1 ? 'hour' : review.durationHours === 4 ? 'fourHours' : 'eightHours'))
+              : t('unlimited')}
+            {review.canRequestStopAtDeadline && <label className="queue-deadline-stop">
+              <input type="checkbox" checked={requestStop} disabled={starting} aria-describedby="queue-stop-rule"
+                onChange={event => setRequestStop(event.currentTarget.checked)} />
+              {t('deadlineStop')}
+            </label>}
+            {(review.endAt || review.durationHours > 0) && <small id="queue-stop-rule">
+              {t(requestStop ? 'deadlineStopHint' : 'afterDeadline')}
+            </small>}
+          </dd></div>
           <div><dt>Agentenrechte</dt><dd>{review.route.usesCodex ? review.codexMode === 'full' ? 'Codex: Voller CLI-Zugriff' : 'Codex: Projektmodus' : 'Kein Codex-Schritt in dieser Route'}<small>{review.route.usesCodex && review.codexMode === 'full' ? 'Der Codex-Prozess kann mit deinen Benutzerrechten auch außerhalb des Projektordners handeln.' : 'Andere installierte Agenten nutzen ihre eigenen CLI-Einstellungen.'}</small></dd></div>
           <div><dt>Schrittfreigaben</dt><dd>{routeApprovalSummary(review)}<small>Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten weiter an.</small></dd></div>
           <div><dt>Folgeaktionen</dt><dd>{review.autoIntegrateUnreviewed ? 'Lokaler Fast-Forward nach unabhängigem Agentenreview und Queue-Test, ohne menschliche Einzelfreigabe' : review.integrationMode === 'automatic' ? 'Integration nur mit vorhandenen Review- und Testbelegen' : 'Integration bleibt manuell'}<small>{review.autoIntegrateUnreviewed ? 'Der letzte Routenschritt zeigt oben den separaten Codex-Reviewer. Er läuft schreibgeschützt; sein Urteil und aktuelle Git-/Testbelege gelten nur für diesen Queue-Start. Branchloom pusht nicht.' : 'Branchloom pusht keine Commits.'}</small></dd></div>
@@ -100,8 +140,8 @@ export function QueueStartPreview({ projectId, templateId, hours, endAt, mutate,
         <p className="queue-start-policy">{review.continueBlocked ? 'Blockierte Karten dürfen für unabhängige Aufgaben zurückgestellt werden.' : 'Bei einer blockierten Karte hält die Queue an.'} {review.autoResumeIdle ? 'Eine ruhende Queue darf nach einem beobachteten Netzwechsel weiterlaufen.' : 'Nach einem Netzverlust bleibt die Queue angehalten.'} {review.autoResumeAfterRestart ? 'Eine ruhende Queue darf nach App-Neustart innerhalb ihrer Endzeit weiterlaufen.' : 'Nach App-Neustart bleibt die Queue angehalten.'} {review.autoQa ? 'Nach npm-Test darf die freigegebene Kartenvorschau für lokale Browser-QA starten; die Seite führt JavaScript aus.' : 'Es startet keine automatische Browser-QA.'}</p>
         {review.queueState === 'paused' && review.pauseReason ? <p className="queue-start-policy" role="status">Vorheriger Halt: {review.pauseReason}</p> : null}
       </> : !error ? <p role="status">Aktuellen Projektstand laden …</p> : null}
-      {error ? <div className="queue-start-error"><p className="inline-error" role="alert">{error}</p>{!review ? <button type="button" className="secondary-button small" onClick={() => setRetry((value) => value + 1)}>Erneut laden</button> : null}</div> : null}
-      <footer className="dialog-actions"><button type="button" className="secondary-button" disabled={starting} onClick={onClose}>Zurück</button><button type="button" className="primary-button" disabled={!review || starting} onClick={() => void start()}>{starting ? 'Prüfe…' : 'Queue starten'}</button></footer>
+      {error ? <div className="queue-start-error"><p className="inline-error" role="alert">{error}</p>{!review ? <button type="button" className="secondary-button small" onClick={() => { setRequestStop(false); setRetry(value => value + 1); }}>Erneut laden</button> : null}</div> : null}
+      <footer className="dialog-actions"><button type="button" className="secondary-button" disabled={starting} onClick={onClose}>Zurück</button><button type="button" className="primary-button" disabled={!ready || starting} onClick={() => void start()}>{starting || (review && !ready) ? 'Prüfe…' : 'Queue starten'}</button></footer>
     </section>
   </div>;
 }

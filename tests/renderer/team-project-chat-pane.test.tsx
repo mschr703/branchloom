@@ -84,6 +84,59 @@ it('opens an exact remote card without consulting local links, replaying drafts 
   } finally { await view.unmount(); }
 });
 
+it('preserves local owner configuration, loads the exact manager run and refuses a relinked project', async () => {
+  const teamProjectLink = vi.fn().mockResolvedValue(null);
+  const session = { workspaceId: 'host', projectId: 'local', expectedMemberId: 'owner' };
+  const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: 'owner', workspaceId: 'host', role: 'owner' },
+    projects: [{ id: 'local', canEditDraft: true }] });
+  const teamBoard = vi.fn().mockResolvedValue({ cards: [{ id: 'target', title: 'Review' }] });
+  const teamCardRunEvents = vi.fn().mockResolvedValue({ events: [], hasMore: false, observedAt: '2026-03-01T10:00:00Z' });
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([]);
+  const view = await mount({ teamProjectLink, teamWorkspace, teamBoard, teamCardRunEvents, listTeamProjectMessages,
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'host', repliesSupported: true, agentId: 'fixed', agentName: 'Manager' }) });
+  const render = (active: boolean, token: number) => act(async () => view.root.render(
+    <TeamProjectChatPane projectId="local" expectedWorkspaceId="host" expectedMemberId="owner" active={active}
+      focusTopic={token === 1 ? { cardId: null, token } : { cardId: 'target', runId: 'exact', token }} />));
+  try {
+    teamProjectLink.mockResolvedValue({ workspaceId: 'host' });
+    await render(true, 1);
+    expect(teamBoard).toHaveBeenCalledExactlyOnceWith(session);
+    expect(view.host.querySelector('.team-manager-configure')).toBeTruthy();
+    await render(false, 1);
+    await render(true, 2);
+    expect(teamBoard).toHaveBeenLastCalledWith({ ...session, focusCardId: 'target' });
+    expect(teamCardRunEvents).toHaveBeenLastCalledWith({ ...session, cardId: 'target', runId: 'exact' });
+    expect(listTeamProjectMessages).toHaveBeenLastCalledWith({ ...session, topicCardId: 'target' });
+    await render(false, 2);
+    teamProjectLink.mockResolvedValue({ workspaceId: 'other' });
+    teamWorkspace.mockClear();
+    listTeamProjectMessages.mockClear();
+    await render(true, 3);
+    expect(teamWorkspace).not.toHaveBeenCalled();
+    expect(listTeamProjectMessages).not.toHaveBeenCalled();
+    expect(view.host.querySelector('.team-manager-configure, #team-discussion-body')).toBeNull();
+    expect(view.host.querySelector('[role=alert]')).toBeTruthy();
+  } finally { await view.unmount(); }
+});
+
+it.each(['wrong account', 'wrong team', 'revoked'])('refuses a stale remote target before loading its board or messages (%s)', async mode => {
+  const teamWorkspace = vi.fn().mockResolvedValue({ member: { id: mode === 'wrong account' ? 'other' : 'editor',
+    workspaceId: 'ws', revokedAt: mode === 'revoked' ? '2026-03-01T10:00:00Z' : null },
+    projects: [{ id: 'remote', canEditDraft: true }] });
+  const teamBoard = vi.fn();
+  const listTeamProjectMessages = vi.fn();
+  const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null), teamWorkspace, teamBoard, listTeamProjectMessages });
+  try {
+    await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" active expectedMemberId="editor"
+      remoteWorkspaceId="ws" expectedWorkspaceId={mode === 'wrong team' ? 'other' : 'ws'} />));
+    if (mode === 'wrong team') expect(teamWorkspace).not.toHaveBeenCalled();
+    expect(teamBoard).not.toHaveBeenCalled();
+    expect(listTeamProjectMessages).not.toHaveBeenCalled();
+    expect(view.host.querySelector('[role=alert]')).toBeTruthy();
+    expect(view.host.querySelector('#team-discussion-body')).toBeNull();
+  } finally { await view.unmount(); }
+});
+
 it('opens an empty board in a private manager pane and keeps the channel draft untouched', async () => {
   const discard = vi.spyOn(window, 'confirm').mockReturnValue(false);
   const onPrivateChange = vi.fn();

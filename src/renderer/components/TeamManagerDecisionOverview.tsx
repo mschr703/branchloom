@@ -2,6 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
 import { AgentIdentity } from './AgentIdentity';
+import { focusTeamRequest } from './TeamRequestGroup';
 import { useEffect, useRef, useState } from 'react';
 import { teamManagerDecisionItems, type TeamManagerDecisionItem } from '../team-manager-decisions';
 import type { TeamCardPlanningSource } from '../../main/team-card-planning-requests';
@@ -145,8 +146,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       const target = document.getElementById(id);
       if (target) {
         setNotice('');
-        target.focus({ preventScroll: true });
-        target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+        focusTeamRequest(target);
       }
       else setNotice(t.missingReview);
     } catch (reason) {
@@ -193,8 +193,9 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       }
     }
   };
-  return <section className="team-manager-decisions" aria-label={t.myDecisions}>
-    <header><h3>{t.pending}</h3>
+  const empty = !loading && !error && !items.length && !limited;
+  return <section className="team-manager-decisions" aria-label={t.myDecisions} data-empty={empty || undefined}>
+    <header>{!empty && <h3>{t.pending}</h3>}
       {observedAt ? <time dateTime={observedAt}>{t.asOf} {new Date(observedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</time> : null}
     </header>
     {loading ? <p role="status">{t.loadingDecisions}</p> : error ?
@@ -222,7 +223,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
             {sourceReview.message.createdAt && <time dateTime={sourceReview.message.createdAt}>{new Date(sourceReview.message.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>}
             <p>{sourceReview.message.body}</p>
           </>}
-          {sourceReview.managerReply ? <><strong>Manager-Antwort · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
+          {sourceReview.managerReply ? <><strong>{t.managerAnswer} · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
             <time dateTime={sourceReview.managerReply.createdAt}>{new Date(sourceReview.managerReply.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>
             <p className="team-decision-question">{sourceReview.managerReply.question}</p><p>{sourceReview.managerReply.body}</p></> : null}</div> : null}
       </li>)}</ol>

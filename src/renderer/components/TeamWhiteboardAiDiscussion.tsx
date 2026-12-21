@@ -17,6 +17,8 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   nodeIds: string[]; unavailable: boolean; canShare: boolean;
 }) {
   const [question, setQuestion] = useState('');
+  const [provider, setProvider] = useState<'ollama' | 'codex'>('ollama');
+  const [reviewRevision, setReviewRevision] = useState<number | null>(null);
   const [model, setModel] = useState('qwen3:4b-instruct');
   const [thinkingMode, setThinkingMode] = useState<'fast' | 'standard'>('fast');
   const [models, setModels] = useState<string[]>([]);
@@ -34,6 +36,11 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const modelTouched = useRef(false);
   const modelListId = useId();
   const idsKey = [...nodeIds].sort().join(':');
+  const codex = provider === 'codex';
+  const protectedSource = codex && snapshot.nodes.some(node => node.localAttachment && nodeIds.includes(node.id));
+  const reviewing = codex && reviewRevision === snapshot.revision && !unavailable && !protectedSource;
+  const askDisabled = unavailable || asking || sharing || !question.trim() || question.length > 2_000 ||
+    (codex ? protectedSource : modelStatus === 'loading' || !model.trim());
 
   useEffect(() => () => { modelRequest.current += 1; }, []);
 
@@ -54,10 +61,13 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
 
   useEffect(() => {
     generation.current += 1;
+    setReviewRevision(null);
     setReply(null); setTurns([]); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     setAsking(false); setSharing(false);
     return () => { generation.current += 1; };
   }, [workspaceId, projectId, memberId, idsKey]);
+
+  useEffect(() => { setReviewRevision(null); }, [snapshot.revision, unavailable, protectedSource]);
 
   // A host revision invalidates a visible model draft even if the box remains selected.
   useEffect(() => {
@@ -80,18 +90,28 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     }
   }, [snapshot, turns]);
 
+  function chooseProvider(next: 'ollama' | 'codex') {
+    generation.current += 1;
+    setProvider(next); setReviewRevision(null);
+    setReply(null); setTurns([]); setShareBody(''); setMutationId(''); setError(''); setNotice('');
+    if (next === 'ollama' && modelStatus === 'idle') void loadModels();
+  }
+
   async function ask() {
-    if (unavailable || asking || sharing || modelStatus === 'loading' || !question.trim() || question.length > 2_000) return;
+    if (askDisabled || (codex && !reviewing)) return;
     const scope = generation.current;
     const asked = question.trim();
     const history = turns.slice(-4);
+    setReviewRevision(null);
     setAsking(true); setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     try {
-      const result = await window.studio.discussTeamWhiteboardSelection({ workspaceId, projectId,
-        nodeIds: [...nodeIds], question: asked, model: model.trim(), thinkingMode,
-        ...(history.length ? { history } : {}) });
+      const request = { workspaceId, projectId, nodeIds: [...nodeIds], question: asked, ...(history.length ? { history } : {}) };
+      const result = await window.studio.discussTeamWhiteboardSelection(codex
+        ? { ...request, provider: 'codex', consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: snapshot.revision } }
+        : { ...request, model: model.trim(), thinkingMode });
       if (generation.current !== scope) return;
-      if (result.workspaceId !== workspaceId || result.projectId !== projectId || result.memberId !== memberId || result.model !== model.trim() ||
+      if (result.workspaceId !== workspaceId || result.projectId !== projectId || result.memberId !== memberId ||
+        (result.provider ?? 'ollama') !== provider || (!codex && result.model !== model.trim()) ||
         result.sources.map((source) => source.id).sort().join(':') !== idsKey)
         throw new Error('Die Antwort gehört zu einer anderen Team-Auswahl.');
       setReply(result);
@@ -123,10 +143,20 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   }
 
   return <details className="team-wb-ai-discussion" onToggle={(event) => {
-    if (event.currentTarget.open && modelStatus === 'idle') void loadModels();
+    if (!event.currentTarget.open) setReviewRevision(null);
+    else if (!codex && modelStatus === 'idle') void loadModels();
   }}>
     <summary>Auswahl mit AI besprechen</summary>
-    <p>Projektname, Frage, diese {nodeIds.length} gespeicherte{nodeIds.length === 1 ? '' : 'n'} Box{nodeIds.length === 1 ? '' : 'en'} und ihre direkte Verbindung werden an Ollama auf diesem Gerät übergeben. Rückfragen behalten höchstens vier lokale Gesprächsrunden. Dieser Pfad stellt dem Modell keine Datei- oder Teamwerkzeuge bereit. Entwürfe bleiben ungeprüft.</p>
+    <label>Anbieter<select data-team-wb-ai="provider" value={provider} disabled={asking || sharing}
+      onChange={event => chooseProvider(event.currentTarget.value === 'codex' ? 'codex' : 'ollama')}>
+      <option value="ollama">Ollama auf diesem Gerät</option>
+      <option value="codex">Codex · Workflow-Agent</option>
+    </select></label>
+    {codex ? <>
+      <p>Der eingestellte Codex-Workflow-Agent nutzt OpenAI. Die Antwort bleibt privat, bis du sie teilst.</p>
+      {protectedSource && <p role="alert">Entferne lokale Anhänge aus der Auswahl für Codex.</p>}
+    </> : <>
+    <p>Ollama auf diesem Gerät erhält den Projektnamen, deine Frage, {nodeIds.length} {nodeIds.length === 1 ? 'gespeicherte Box' : 'gespeicherte Boxen'}{nodeIds.length > 12 ? ' als kompakte Übersicht' : ''} und bis zu 24 Verbindungen. Nur du siehst die Antwort, bis du sie teilst.</p>
     <label>Lokales Ollama-Modell<input value={model} list={modelListId} maxLength={100} disabled={asking || sharing} spellCheck={false}
       onChange={(event) => { modelTouched.current = true; setModel(event.currentTarget.value); generation.current += 1;
         setReply(null); setTurns([]); setShareBody(''); setMutationId(''); }} />
@@ -142,16 +172,26 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
       <option value="fast">Schnell · ohne Denkphase</option>
       <option value="standard">Modellstandard</option>
     </select><small>Der Modellstandard kann länger dauern.</small></label>
+    </>}
     {earlierTurns.length ? <ol className="team-wb-ai-history" aria-label="Lokaler Gesprächsverlauf">
       {earlierTurns.map((turn, index) => <li key={`${turn.reply.sourceFingerprint}-${index}`}>
         <p><strong>Du</strong> {turn.question}</p><p><strong>AI</strong> {turn.reply.answer}</p>
       </li>)}
     </ol> : null}
     <label>{turns.length ? 'Rückfrage an die AI' : 'Frage an die AI'}<textarea value={question} maxLength={2_000} rows={3} disabled={asking || sharing}
-      onChange={(event) => setQuestion(event.currentTarget.value)} placeholder="Was sollten wir an diesem Plan klären?" /></label>
-    <button type="button" disabled={unavailable || asking || sharing || modelStatus === 'loading' || !question.trim() || !model.trim()} onClick={() => void ask()}>
+      onChange={(event) => { setQuestion(event.currentTarget.value); setReviewRevision(null); }} placeholder="Was sollten wir an diesem Plan klären?" /></label>
+    {reviewing ? <div role="group" aria-label="Anfrage an Codex prüfen" className="team-wb-ai-share">
+      <p>Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {nodeIds.length} {nodeIds.length === 1 ? 'Box' : 'Boxen'}
+        {nodeIds.length > 12 ? ' als kompakte Übersicht' : ''} und bis zu 24 Verbindungen an OpenAI.
+        {turns.length > 0 ? ' Die letzten Fragen und Antworten dieses Gesprächs werden mitgesendet (maximal vier).' : ''}</p>
+      <button type="button" data-team-wb-ai="confirm" disabled={askDisabled} onClick={() => void ask()}>Einmal an Codex senden</button>{' '}
+      <button type="button" onClick={() => setReviewRevision(null)}>Abbrechen</button>
+    </div> : codex ? <button type="button" data-team-wb-ai="review" disabled={askDisabled}
+      onClick={() => { setReviewRevision(snapshot.revision); setError(''); }}>
+      {asking ? 'Prüft Quellen…' : 'Anfrage an Codex prüfen'}
+    </button> : <button type="button" disabled={askDisabled} onClick={() => void ask()}>
       {asking ? 'Prüft Quellen…' : turns.length ? 'Rückfrage aus Quellen' : 'Antwort aus Quellen'}
-    </button>
+    </button>}
     {reply ? <div className="team-wb-ai-answer" aria-label="AI-Planantwort">
       <strong>AI-Entwurf · {reply.model} · keine Freigabe</strong><p>{reply.answer}</p>
       <small>Quellen: {reply.citedNodeIds.length ? reply.sources.filter((source) => reply.citedNodeIds.includes(source.id))

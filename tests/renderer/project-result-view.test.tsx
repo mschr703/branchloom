@@ -1,0 +1,409 @@
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { ProjectResultView } from '../../src/renderer/components/ProjectResultView';
+import { CardCaptureCompare } from '../../src/renderer/components/ProjectResultCaptures';
+import type { ProjectSnapshot } from '../../src/shared/types';
+
+type Props = ComponentProps<typeof ProjectResultView>;
+
+it('discovers Studio only on request, binds a window explicitly and keeps the model and site tabs separate', async () => {
+  const choice = { id: 'window', file: 'Harbor.rbxlx' };
+  const api = Object.assign(studio(), {
+    resultModels: vi.fn(async (input: { studioId?: string | null }) => ({ models: [], rejected: 0,
+      ...(input.studioId && { studio: choice, issue: 'empty' }) })),
+    resultStudioTargets: vi.fn().mockResolvedValue([choice]),
+    resultWebsiteFrame: vi.fn().mockResolvedValue({ kind: 'image', image: png, width: 1024, height: 768 }),
+  });
+  await mount(api);
+  expect(api.resultStudioTargets).not.toHaveBeenCalled();
+  expect(api.resultModels).toHaveBeenCalledWith(expect.objectContaining({ projectId }));
+  expect(node('.result-site-image img')).toBeTruthy();
+  await act(async () => node('.result-preview-switch button')!.click());
+  expect(node('.result-website')!.hidden).toBe(true);
+  await act(async () => node('.result-preview-choices button')!.click());
+  expect(api.resultStudioTargets).toHaveBeenCalledTimes(1);
+  expect(api.resultModels).toHaveBeenCalledTimes(1);
+  await act(async () => node('.result-preview-choices button:last-child')!.click());
+  expect(api.resultModels).toHaveBeenLastCalledWith(expect.objectContaining({ projectId, studioId: 'window' }));
+  expect(text()).toContain('Workspace.BranchloomPreview');
+  await act(async () => node('.result-preview-choices button')!.click());
+  expect(api.resultModels).toHaveBeenLastCalledWith(expect.objectContaining({ projectId, studioId: null }));
+  await act(async () => node('.result-preview-switch button:last-child')!.click());
+  expect(node('.result-website')!.hidden).toBe(false);
+  expect(api.startProjectStaticPreview).not.toHaveBeenCalled();
+  expect(api.resultWebsiteFrame).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes for confirmed run changes and rechecks only the latest local worktree, without guessing a Studio target', async () => {
+  const api = Object.assign(studio(), { resultModels: vi.fn().mockResolvedValue({ models: [], rejected: 0 }) });
+  const { render } = await mount(api);
+  await render({ snapshot: { ...snapshot, sessions: [{ id: 'run', cardId, projectId, worktreePath: 'worktree' }] } as ProjectSnapshot,
+    items: [{ id: 'event', projectId, cardId, sessionId: 'run', source: 'local', state: 'finished',
+      cardTitle: 'Harbor', agentName: 'Agent', label: 'Done', at }] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(api.resultModels).toHaveBeenLastCalledWith({ projectId, draft: { cardId } });
+  expect(api.resultModels.mock.calls.every(([request]) => !request.studioId)).toBe(true);
+});
+
+it('never queries a personal checkout for a remote project and clears model access on revocation', async () => {
+  const api = Object.assign(studio(), { resultModels: vi.fn().mockResolvedValue({ models: [], rejected: 0 }) });
+  await mount(api, { remote, snapshot: null });
+  expect(api.resultModels).toHaveBeenCalledWith(expect.objectContaining({ projectId, remote }));
+  api.teamWorkspace.mockRejectedValue(new Error('revoked'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(node('.result-preview')).toBeNull();
+  expect(node('[role=alert]')).toBeTruthy();
+  expect(api.resultModels.mock.calls.every(([request]) => request.remote?.expectedMemberId === remote.expectedMemberId)).toBe(true);
+});
+const projectId = 'project';
+const at = '2026-03-10T12:00:00Z';
+const head = 'a'.repeat(40);
+const live = { projectId, id: 'preview', head, state: 'live' };
+const cardId = 'card-a';
+const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl4bPgAAAAASUVORK5CYII=';
+const shot = { id: 'qa1', cardId, endedAt: at, requestedUrl: 'https://example.invalid/page', viewportWidth: 1280, viewportHeight: 800, status: 'passed' };
+const run = { projectId, id: 'run', cardId, branch: 'draft', state: 'ready', managed: true,
+  port: 4242, url: 'http://127.0.0.1:4242/', output: 'hidden output' };
+const cards = [cardId, 'card-b'].map((id, i) => ({ projectId, id, updatedAt: at, title: i ? 'Layout' : 'Import' }));
+const snapshot = { project: { id: projectId }, cards } as ProjectSnapshot;
+const remote = { workspaceId: 'workspace', projectId, expectedMemberId: 'member' };
+const report = { projectId, head, commits: [{ hash: head, subject: 'Handle empty rows', committedAt: at }],
+  integrationReceipts: [{ cardId, cardTitle: 'Import', integratedHead: head, integratedAt: at, headPresence: 'present', targetBranch: 'main' }] };
+
+function studio() {
+  return {
+    projectChangelog: vi.fn().mockResolvedValue(report),
+    integrationQueue: vi.fn().mockResolvedValue([{ cardId: 'card-b', projectId, state: 'queued', sourceHead: 'b'.repeat(40), updatedAt: at }]),
+    projectStaticPreviewAvailability: vi.fn().mockResolvedValue({ head, available: true }),
+    projectStaticPreviewStatus: vi.fn().mockResolvedValue(null),
+    startProjectStaticPreview: vi.fn().mockResolvedValue(live),
+    openProjectStaticPreview: vi.fn().mockResolvedValue(undefined),
+    stopProjectStaticPreview: vi.fn().mockResolvedValue(null),
+    cardDevEnvironment: vi.fn().mockResolvedValue(null),
+    listProjectQaCaptures: vi.fn().mockResolvedValue({ items: [] }), cardQaScreenshot: vi.fn().mockResolvedValue(png),
+    cardQaReports: vi.fn().mockResolvedValue([]),
+    verifyCardDevEnvironment: vi.fn().mockResolvedValue(run),
+    startCardDevEnvironment: vi.fn(), browserNewTab: vi.fn(), browserNavigate: vi.fn(),
+    teamWorkspace: vi.fn().mockResolvedValue({ projects: [{ id: projectId, canStartAgent: true }],
+      member: { id: remote.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null } }),
+    teamBoard: vi.fn().mockResolvedValue({ cards, recentMemberRuns: [], observedAt: at }),
+    teamAgentSetup: vi.fn(),
+    reviewBaseHistory: vi.fn().mockResolvedValue({ projectId, entries: [{
+      revision: 3, commit: 'e'.repeat(40), adoptedAt: at,
+      sources: cards.map(card => ({ cardId: card.id, runId: 'run-' + card.id })),
+    }] }),
+  };
+}
+
+const node = (selector: string) => document.querySelector<HTMLElement>('.project-result-view ' + selector);
+const text = () => document.body.textContent;
+const click = (suffix: string) => act(async () => { node('.project-result-' + suffix)!.click(); });
+
+function setup(api: ReturnType<typeof studio>) {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', api);
+  const proto = HTMLDialogElement.prototype;
+  const restore = (['showModal', 'close'] as const).map(method => {
+    const saved = Object.getOwnPropertyDescriptor(proto, method);
+    Object.defineProperty(proto, method, { configurable: true, value(this: HTMLDialogElement) {
+      this.open = method === 'showModal';
+    } });
+    return () => saved ? Object.defineProperty(proto, method, saved) : Reflect.deleteProperty(proto, method);
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    restore.forEach(cleanup => cleanup());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  return root;
+}
+
+async function mount(api = studio(), options: Partial<Props> = {}) {
+  const root = setup(api);
+  const callbacks = { onClose: vi.fn(), onOpenCard: vi.fn(), onBrowser: vi.fn(), onChanges: vi.fn(), onFeed: vi.fn(), onCheck: vi.fn() };
+  const render = (next: Partial<Props> = {}) => act(async () => {
+    root.render(<ProjectResultView projectId={projectId} projectName="Demo" snapshot={snapshot}
+      language="de" items={[]} {...callbacks} {...options} {...next} />);
+  });
+  await render();
+  return { api, render, ...callbacks };
+}
+
+it('links separate Git and draft evidence and opens only the selected static revision on request', async () => {
+  const { api, onOpenCard, onClose, onFeed, onChanges } = await mount();
+  const dialog = document.querySelector('dialog')!;
+  expect(dialog.open).toBe(true);
+  expect(document.activeElement).toBe(node('h2'));
+  expect(text()).toContain('Handle empty rows');
+  expect(text()).toContain('Im Git-Verlauf dieses Stands');
+  expect(text()).toContain('Zur Übernahme vorgemerkt');
+  expect(api.startProjectStaticPreview).not.toHaveBeenCalled();
+  expect(api.openProjectStaticPreview).not.toHaveBeenCalled();
+  await click('static');
+  expect(api.startProjectStaticPreview).toHaveBeenCalledWith(projectId);
+  expect(api.openProjectStaticPreview).toHaveBeenCalledWith(projectId);
+  await click('stop');
+  expect(api.stopProjectStaticPreview).toHaveBeenCalledWith(projectId);
+  await click('link');
+  expect(onOpenCard).toHaveBeenCalledWith(cardId);
+  await click('feed'); await click('history');
+  expect(onFeed).toHaveBeenCalledOnce();
+  expect(onChanges).toHaveBeenCalledOnce();
+  await act(async () => { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  await click('close');
+  expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+it('withdraws stale receipts and refuses a preview when HEAD changes during preparation', async () => {
+  const api = studio();
+  const changed = 'd'.repeat(40);
+  api.startProjectStaticPreview.mockResolvedValue({ ...live, head: changed });
+  await mount(api);
+  api.projectStaticPreviewAvailability.mockResolvedValue({ head: changed, available: true });
+  await click('static');
+  expect(api.openProjectStaticPreview).not.toHaveBeenCalled();
+  expect(text()).not.toContain('Im Git-Verlauf dieses Stands');
+  expect(node('.project-result-static')).toBeNull();
+  expect(node('[role=alert]')).toBeTruthy();
+});
+
+it('cancels preparation and ignores even a late successful response', async () => {
+  const api = studio();
+  let resolve!: (value: typeof live) => void;
+  api.startProjectStaticPreview.mockReturnValue(new Promise(done => { resolve = done; }));
+  await mount(api);
+  await click('static');
+  expect(node('.project-result-stop')?.textContent).toContain('abbrechen');
+  await click('stop');
+  await act(async () => { resolve(live); });
+  expect(api.stopProjectStaticPreview).toHaveBeenCalledWith(projectId);
+  expect(api.openProjectStaticPreview).not.toHaveBeenCalled();
+});
+
+it('reopens the same live revision without a restart and withdraws a stale live state', async () => {
+  const api = studio();
+  api.projectStaticPreviewStatus.mockResolvedValue(live);
+  await mount(api);
+  expect(text()).toContain('Vorschau läuft');
+  await click('static');
+  expect(api.startProjectStaticPreview).not.toHaveBeenCalled();
+  expect(api.openProjectStaticPreview).toHaveBeenCalledOnce();
+  api.projectStaticPreviewStatus.mockResolvedValue({ ...live, state: 'head-changed' });
+  api.projectStaticPreviewAvailability.mockResolvedValue({ available: true, head: 'f'.repeat(40) });
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(text()).not.toContain('Vorschau läuft');
+  expect(node('.project-result-static')).toBeNull();
+});
+
+it('separates local run evidence from adoption and excludes other projects, team content and superseded attempts', async () => {
+  const api = studio();
+  api.integrationQueue.mockResolvedValue([]);
+  api.projectChangelog.mockResolvedValue({ ...report, integrationReceipts: [] });
+  const item = { source: 'local', state: 'finished', projectId, cardId, id: 'item', sessionId: 'session', at,
+    cardTitle: 'Import', label: 'Prozess beendet', agentName: 'Agent A', commit: 'e'.repeat(40), report: 'Hidden report' } as const;
+  await mount(api, { items: [item,
+    { ...item, cardId: 'card-b', projectId: 'another-project', label: 'Other project' },
+    { ...item, cardId: 'card-b', source: 'team', label: 'Other scope' },
+    { ...item, cardId: 'card-b', superseded: true, label: 'Earlier attempt' }] });
+  expect(text()).toContain('Prozess beendet');
+  expect(text()).toContain('e'.repeat(12));
+  expect(text()).toContain('Keine Übernahme');
+  expect(text()).not.toMatch(/Hidden report|Other project|Other scope|Earlier attempt|Im Git-Verlauf dieses Stands/);
+});
+
+it('rechecks managed worktrees before opening the browser and never starts a server', async () => {
+  const api = studio();
+  api.projectStaticPreviewAvailability.mockResolvedValue({ head, available: false });
+  api.cardDevEnvironment.mockResolvedValue(run);
+  const { onBrowser } = await mount(api);
+  expect(node('.project-result-static')).toBeNull();
+  expect(text()).toContain('index.html');
+  expect(text()).not.toContain(run.output);
+  expect(api.browserNavigate).not.toHaveBeenCalled();
+  await click('draft');
+  expect(api.verifyCardDevEnvironment).toHaveBeenCalledWith({ cardId, expectedRunId: run.id });
+  expect(api.browserNavigate).toHaveBeenCalledWith(run.url);
+  expect(onBrowser).toHaveBeenCalledOnce();
+  api.verifyCardDevEnvironment.mockResolvedValue({ ...run, id: 'replacement' });
+  await click('draft');
+  expect(api.browserNewTab).toHaveBeenCalledOnce();
+  expect(api.startCardDevEnvironment).not.toHaveBeenCalled();
+  expect(node('[role=alert]')).toBeTruthy();
+});
+
+it('enlarges a saved local screenshot and links its own card and report, ignoring hidden cards and URLs', async () => {
+  const api = studio();
+  api.listProjectQaCaptures.mockResolvedValue({ items: [{ ...shot, cardId: 'other' }, shot, { ...shot, id: 'qa2' }] });
+  api.cardQaScreenshot.mockResolvedValueOnce(png).mockResolvedValueOnce(shot.requestedUrl);
+  const { onCheck, render } = await mount(api);
+  expect(api.listProjectQaCaptures).toHaveBeenCalledWith(projectId);
+  expect(api.cardQaScreenshot).toHaveBeenCalledTimes(2);
+  expect(document.images).toHaveLength(1);
+  expect(node('img')?.getAttribute('src')).toBe(png);
+  expect(node('.project-result-capture')?.textContent).toContain('Import');
+  expect(node('.project-result-capture time')?.getAttribute('datetime')).toBe(at);
+  await click('capture');
+  expect(node('.project-result-capture')?.getAttribute('aria-expanded')).toBe('true');
+  await click('check');
+  expect(onCheck).toHaveBeenCalledWith(cardId, shot.id);
+  await render({ snapshot: { ...snapshot, cards: [] } });
+  expect(document.images).toHaveLength(0);
+  expect(text()).not.toContain('Gespeicherte QA-Aufnahmen');
+});
+
+it('limits image reads, rejects fake PNG data and discards late captures after switching to a team', async () => {
+  const api = studio();
+  api.listProjectQaCaptures.mockResolvedValue({ items: Array.from({ length: 5 }, (_, i) => ({ ...shot, id: 'qa' + i })) });
+  api.cardQaScreenshot.mockResolvedValue('data:image/png;base64,c3ludGhldGlj');
+  const { render } = await mount(api);
+  expect(api.cardQaScreenshot).toHaveBeenCalledTimes(3);
+  expect(document.images).toHaveLength(0);
+  let resolve!: (image: string) => void;
+  api.cardQaScreenshot.mockReturnValue(new Promise(done => { resolve = done; }));
+  await click('refresh');
+  await render({ remote, snapshot: null });
+  await act(async () => { resolve(png); });
+  expect(document.images).toHaveLength(0);
+  expect(api.listProjectQaCaptures).toHaveBeenCalledTimes(2);
+});
+
+const captures = [12, 11, 10, 9].map(hour => ({
+  ...shot, id: 'qa-' + hour, requestedUrl: 'http://localhost:5173/orders?session=hidden#private',
+  endedAt: new Date(Date.parse(at) - (12 - hour) * 3_600_000).toISOString(),
+}));
+const selectCapture = (label: string, value: string) => act(async () => {
+  const select = node('select[aria-label="' + label + '"]') as HTMLSelectElement;
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+});
+
+it('compares dated captures beyond the three thumbnails and links both selected reports without visiting the route', async () => {
+  const api = studio();
+  api.listProjectQaCaptures.mockResolvedValue({ items: [...captures].reverse(), moreAvailable: true });
+  const { onCheck, onClose } = await mount(api);
+  expect(api.cardQaScreenshot).toHaveBeenCalledTimes(3);
+  expect(text()).toContain('sechs neuesten');
+  await click('compare');
+  expect(document.querySelectorAll('.project-result-pair img')).toHaveLength(2);
+  expect(document.querySelector('.project-result-comparison .project-result-content')?.textContent).toContain('/orders');
+  expect(text()).toContain('1280 × 800 px');
+  expect(text()).not.toMatch(/session=|hidden|#private/);
+  expect(node('select[aria-label="Vorher"]')?.textContent).not.toContain('qa-12');
+  expect((node('select[aria-label="Vorher"]') as HTMLSelectElement).value).toBe('qa-11');
+  await selectCapture('Vorher', 'qa-9');
+  await selectCapture('Nachher', 'qa-10');
+  expect(api.cardQaScreenshot.mock.calls.slice(-2)).toEqual([[{ cardId, reportId: 'qa-9' }], [{ cardId, reportId: 'qa-10' }]]);
+  const checks = document.querySelectorAll<HTMLButtonElement>('.project-result-pair .project-result-check');
+  await act(async () => { checks.forEach(button => button.click()); });
+  expect(onCheck.mock.calls).toEqual([[cardId, 'qa-9'], [cardId, 'qa-10']]);
+  expect(api.browserNavigate).not.toHaveBeenCalled();
+  await act(async () => { document.querySelector('.project-result-comparison')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.querySelector('.project-result-comparison')).toBeNull();
+});
+
+it('never pairs different cards, routes, viewports, duplicate reports or tied timestamps and hides local evidence in team snapshots', async () => {
+  const api = studio();
+  const { render } = await mount(api);
+  expect(text()).toContain('Noch keine QA-Aufnahmen');
+  api.listProjectQaCaptures.mockResolvedValue({ items: [captures[0], { ...captures[1], cardId: 'card-b' },
+    { ...captures[1], id: 'other-route', requestedUrl: 'http://localhost:5173/home' },
+    { ...captures[1], id: 'mobile', viewportWidth: 390 }, { ...captures[1], id: 'tied', endedAt: at },
+    { ...captures[1], id: 'qa-12' }] });
+  await click('refresh');
+  expect(node('.project-result-compare')).toBeNull();
+  expect(text()).toContain('derselben Karte');
+  await render({ snapshot: { ...snapshot, team: { workspaceId: 'workspace', revisions: {} } } });
+  expect(document.images).toHaveLength(0);
+  expect(api.listProjectQaCaptures).toHaveBeenCalledTimes(2);
+});
+
+it('rejects URL payloads and corrupt images on comparison and ignores a replaced image read', async () => {
+  const api = studio();
+  api.listProjectQaCaptures.mockResolvedValue({ items: captures });
+  await mount(api);
+  let resolve!: (image: string) => void;
+  api.cardQaScreenshot.mockReturnValueOnce(new Promise(done => { resolve = done; })).mockResolvedValueOnce('https://example.invalid');
+  await click('compare');
+  expect(node('.project-result-pair img')).toBeNull();
+  expect(node('.project-result-frame [role=alert]')).toBeTruthy();
+  await selectCapture('Vorher', 'qa-9');
+  const image = node('.project-result-pair img')!;
+  await act(async () => { image.dispatchEvent(new Event('error')); resolve(png); });
+  expect(node('.project-result-pair img')).toBeNull();
+  expect(document.querySelectorAll('.project-result-frame [role=alert]')).toHaveLength(2);
+});
+
+it('offers a local chat action for the focused card only, reads images on request and drops the open comparison on scope changes', async () => {
+  const api = studio();
+  const root = setup(api);
+  const show = (id: string, project = projectId) => act(async () => {
+    root.render(<CardCaptureCompare projectId={project} language="en" card={{ ...snapshot.cards[0]!, id }} />);
+  });
+  const reports = captures.map(row => ({ ...row, projectId, screenshotAvailable: true }));
+  api.cardQaReports.mockResolvedValue([reports[0], { ...reports[1], cardId: 'another' },
+    { ...reports[2], projectId: 'other' }, { ...reports[3], screenshotAvailable: false }]);
+  await show(cardId);
+  expect(document.querySelector('.project-result-compare')).toBeNull();
+  api.cardQaReports.mockResolvedValue(reports);
+  await show('another-card');
+  await show(cardId);
+  expect(api.cardQaScreenshot).not.toHaveBeenCalled();
+  await act(async () => { document.querySelector<HTMLButtonElement>('.project-result-compare')!.click(); });
+  expect(document.images).toHaveLength(2);
+  expect(text()).toContain('Compare before and after');
+  expect(text()).toContain('Before');
+  await show(cardId, 'other');
+  expect(document.body.textContent).toBe('');
+  expect(api.cardQaReports).toHaveBeenCalledTimes(3);
+});
+
+it('reads only authorized team evidence and clears it when the member changes', async () => {
+  const { api } = await mount(studio(), { remote, snapshot: null });
+  expect(api.teamBoard).toHaveBeenCalledWith(remote);
+  expect(text()).toContain('Als Teambasis übernommen');
+  expect(text()).toContain('Import');
+  expect(text()).toContain('e'.repeat(12));
+  api.teamWorkspace.mockResolvedValue({ projects: [{ id: projectId }],
+    member: { id: 'other', workspaceId: remote.workspaceId, revokedAt: null } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(text()).not.toContain('Import');
+  expect(node('[role=alert]')).toBeTruthy();
+  expect(node('footer')).toBeNull();
+  for (const call of [api.teamAgentSetup, api.cardDevEnvironment, api.projectChangelog, api.listProjectQaCaptures, api.cardQaScreenshot,
+    api.projectStaticPreviewAvailability, api.projectStaticPreviewStatus, api.integrationQueue]) expect(call).not.toHaveBeenCalled();
+});
+
+it('drops a team response if the account loses access during the read', async () => {
+  const api = studio();
+  api.teamWorkspace.mockResolvedValueOnce({ projects: [{ id: projectId, canStartAgent: true }],
+    member: { id: remote.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null } })
+    .mockRejectedValueOnce(Error('Access denied'));
+  await mount(api, { remote, snapshot: null });
+  expect(api.teamWorkspace).toHaveBeenCalledTimes(2);
+  expect(node('[role=alert]')).toBeTruthy();
+  expect(text()).not.toContain('Import');
+  expect(text()).not.toContain('e'.repeat(12));
+});
+
+it('hides the previous project immediately on a scope mismatch', async () => {
+  const { render } = await mount();
+  expect(text()).toContain('Import');
+  await render({ projectId: 'other' });
+  expect(text()).not.toContain('Import');
+  expect(node('.project-result-static')).toBeNull();
+});
+
+it.each([['en', 'Open static preview'], ['fr', 'Ouvrir l’aperçu statique'], ['zh-CN', '打开静态预览'],
+  ['ru', 'Открыть статический просмотр']] as const)('uses the %s interface language', async (language, label) => {
+  await mount(studio(), { language });
+  expect(node('.project-result-static')?.textContent).toContain(label);
+});

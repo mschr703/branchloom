@@ -13,7 +13,7 @@
 
   .modal-backdrop:not(:has(> .memory-vault-dialog)),
   .drawer-backdrop:not(.wb-preview-backdrop),
-  .column-settings-backdrop, .remote-team-card-backdrop, .project-chat-backdrop,
+  .column-settings-backdrop, .remote-team-card-backdrop,
   dialog[open]:is(.team-access-dialog, .team-manager-dialog, .member-profile-dialog,
     .manager-signal-dialog, .joint-sheet, .card-check-dialog)::backdrop {
     animation: backdrop-enter 120ms ease-out;

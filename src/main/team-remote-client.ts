@@ -16,6 +16,9 @@ import type { RepairRequest, RepairReservation } from '../shared/team-repair';
 import { jointMessage } from '../shared/team-joint-messages';
 import { checkedTeamHandoffPreview } from '../shared/team-handoff-preview';
 import { checkedTeamDesign } from './team-design-client';
+import { LIVE_CHANGED, LIVE_DENIED, LIVE_LIMIT, type LiveCommand, type LiveScope, type LiveState } from '../shared/team-live-preview';
+import { LIVE_BODY_LIMIT } from './team-live-pixels';
+import { checkedLiveState, liveRequest } from './team-live-preview';
 import { PROOF_BODY_LIMIT, PROOF_DENIED, PROOF_UNAVAILABLE, PROOF_MAX, PROOF_TTL,
   proofId, validProofPixels, type ProofKey, type ProofScope, type ProofCommand,
   type ProofList, type ProofImage } from '../shared/team-design-proofs';
@@ -24,7 +27,7 @@ import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '..
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
 import { emptyTeamCommit } from './team-agent-seed';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { cloudShortCodePattern } from '../shared/team-invite-code';
 import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } from './team-connection-store';
@@ -66,7 +69,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
 import { TeamDraftOutboxStore, type OwnedTeamDraftUpdate, type PendingTeamDraftUpdate,
   type StagedTeamDraftUpdate, type TeamDraftScope, type TeamDraftTarget } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore, type PendingTeamWhiteboardMutation } from './team-whiteboard-outbox';
-import { checkedTeamWhiteboardProjection, projectTeamNode } from './team-whiteboard-projection';
+import { checkedTeamWhiteboardProjection, checkedTeamWhiteboardReceipt } from './team-whiteboard-projection';
 import { TeamProjectMessageOutboxStore, type PendingTeamProjectMessage } from './team-project-message-outbox';
 import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-card-create-outbox';
 import { checkedTeamCardBefore, newPrerequisite, type TeamCardBefore } from '../shared/team-run-order';
@@ -975,6 +978,7 @@ async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise
 
 /** Network calls never follow redirects with a member credential. Pending joins survive uncertain replies. */
 export class TeamRemoteClient {
+  private readonly livePublisher = randomUUID();
   private startingJoin = false;
   private readonly whiteboardSending = new Set<string>();
   private readonly whiteboardDiscarding = new Set<string>();
@@ -1201,10 +1205,10 @@ export class TeamRemoteClient {
     return checkedDraft(value, input.projectId, input.cardId);
   }
 
-  async whiteboard(input: { workspaceId: string; projectId: string }): Promise<TeamWhiteboardSnapshot> {
+  async whiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamWhiteboardSnapshot> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team Whiteboard target.');
-    const value = record(await this.authenticated(input.workspaceId,
-      `/v1/projects/${input.projectId}/whiteboard`, undefined, 2 * 1024 * 1024 + 1024));
+    const value = record(await this.projectRead(input,
+      `/v1/projects/${input.projectId}/whiteboard`, undefined, 15_000, 2 * 1024 * 1024 + 1024));
     if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
       !Array.isArray(value.nodes) || value.nodes.length > 500 ||
       !Array.isArray(value.edges) || value.edges.length > 1000 ||
@@ -1242,9 +1246,9 @@ export class TeamRemoteClient {
     return preview;
   }
 
-  async listTeamPlanBundles(input: { workspaceId: string; projectId: string }): Promise<TeamPlanBundleRequest[]> {
+  async listTeamPlanBundles(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamPlanBundleRequest[]> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team plan bundle.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/plan-bundles`));
     if (!value || !Array.isArray(value.requests) || value.requests.length > 100)
       throw new Error('Coordinator returned invalid team plan bundles.');
@@ -1470,26 +1474,26 @@ export class TeamRemoteClient {
     } finally { this.messageDiscarding.delete(input.mutationId); }
   }
 
-  async previewPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+  async previewPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<TeamWhiteboardPromotionPreview> {
     if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)) ||
       (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid team plan request preview.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/plan-requests/preview`,
       { nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         existingCardId: input.existingCardId ?? null }));
     return checkedPromotionPreview(value, input);
   }
 
-  async submitPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+  async submitPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; sourceRevision: number; previewToken: string;
     mutationId: string; existingCardId?: string | null }): Promise<TeamPlanRequestResult> {
     if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)) ||
       !Number.isSafeInteger(input.sourceRevision) || input.sourceRevision < 0 || !SHA256.test(input.previewToken) ||
       (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid team plan request.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/plan-requests`, {
         nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         sourceRevision: input.sourceRevision, previewToken: input.previewToken, mutationId: input.mutationId,
@@ -1518,43 +1522,48 @@ export class TeamRemoteClient {
     return { request: checkedTeamPlanRequest(value.request, input.projectId), repeated: value.repeated };
   }
 
-  async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
+  async mutateWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string; expectedMemberId?: string;
     operation: TeamWhiteboardOperation }, expectedSession?: { memberId: string; fingerprint: string }): Promise<TeamWhiteboardMutationResult> {
-    if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard command.');
-    const memberId = await this.whiteboardMember(input.workspaceId);
-    if (expectedSession) await this.checkoutSession(input.workspaceId, expectedSession);
-    if (this.whiteboardSending.has(input.mutationId)) throw new Error('Whiteboard change is already being sent.');
-    if (this.whiteboardDiscarding.has(input.mutationId)) throw new Error('Whiteboard change is being discarded.');
-    this.whiteboardSending.add(input.mutationId);
+    const { workspaceId, projectId, mutationId, operation } = input;
+    if (![workspaceId, projectId, mutationId].every(id => typeof id === 'string' && UUID.test(id)) || !record(operation))
+      throw new Error('Invalid team Whiteboard command.');
+    const projectSetting = operation.kind === 'set-board-auto-fill';
+    if (projectSetting) {
+      if (!input.expectedMemberId || !UUID.test(input.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
+      if (typeof operation.enabled !== 'boolean' || !Number.isSafeInteger(operation.expectedVersion) ||
+        operation.expectedVersion < 0 || operation.expectedVersion === Number.MAX_SAFE_INTEGER ||
+        Object.keys(operation).some(key => !['kind', 'enabled', 'expectedVersion'].includes(key)))
+        throw new Error('Invalid team Whiteboard command.');
+    }
+    const session = projectSetting || expectedSession ? await this.checkoutSession(workspaceId, expectedSession) : undefined;
+    const memberId = session?.memberId ?? await this.whiteboardMember(workspaceId);
+    if (!UUID.test(memberId) || (input.expectedMemberId !== undefined && memberId !== input.expectedMemberId))
+      throw new TeamRemoteAccessDeniedError(403);
+    if (this.whiteboardSending.has(mutationId)) throw new Error('Whiteboard change is already being sent.');
+    if (this.whiteboardDiscarding.has(mutationId)) throw new Error('Whiteboard change is being discarded.');
+    this.whiteboardSending.add(mutationId);
     let queued = false;
     try {
-      await this.whiteboardOutbox?.enqueue({ ...input, memberId });
-      queued = true;
-      const value = record(await this.authenticated(input.workspaceId,
-        `/v1/projects/${input.projectId}/whiteboard/mutations`,
-        { mutationId: input.mutationId, operation: input.operation }, MAX_RESPONSE, memberId, 15_000, expectedSession));
-      const referenceId = 'id' in input.operation ? input.operation.id : null;
-      const node = record(value?.node);
-      const edge = record(value?.edge);
-      const receiptMatches = input.operation.kind === 'create-node' ? Boolean(node && UUID.test(String(node.id))) :
-        input.operation.kind === 'update-node' ? node?.id === referenceId :
-        input.operation.kind === 'delete-node' ? value?.deletedId === referenceId :
-        input.operation.kind === 'create-edge' ? Boolean(edge && UUID.test(String(edge.id))) :
-        input.operation.kind === 'update-edge' ? edge?.id === referenceId : value?.deletedId === referenceId;
-      if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
-        typeof value.repeated !== 'boolean' || !receiptMatches)
-        throw new Error('Coordinator returned an invalid Whiteboard mutation result.');
-      const receipt = value as unknown as TeamWhiteboardMutationResult;
-      if (receipt.node) receipt.node = projectTeamNode(receipt.node);
-      await this.whiteboardOutbox?.discard({ ...input, memberId });
+      // A lost setting response requires a fresh project read, never an offline replay.
+      if (!projectSetting) {
+        await this.whiteboardOutbox?.enqueue({ ...input, memberId });
+        queued = true;
+      }
+      const value = record(await this.authenticated(workspaceId, `/v1/projects/${projectId}/whiteboard/mutations`,
+        { mutationId, operation }, MAX_RESPONSE, memberId, 15_000, session));
+      const receipt = checkedTeamWhiteboardReceipt(value as unknown as TeamWhiteboardMutationResult,
+        projectId, operation);
+      if (queued) await this.whiteboardOutbox?.discard({ ...input, memberId });
       return receipt;
     } catch (error) {
-      if (queued) await this.whiteboardOutbox?.mark({ workspaceId: input.workspaceId,
-        projectId: input.projectId, memberId, mutationId: input.mutationId,
+      if (queued) await this.whiteboardOutbox?.mark({ workspaceId, projectId, memberId, mutationId,
         state: error instanceof Error && error.message === 'Team data changed. Reload before retrying.' ?
           'conflict' : 'uncertain' });
       throw error;
-    } finally { this.whiteboardSending.delete(input.mutationId); }
+    } finally {
+      this.whiteboardSending.delete(mutationId);
+      if (projectSetting) await this.checkoutSession(workspaceId, session);
+    }
   }
 
   async pendingWhiteboardMutations(input: { workspaceId: string; projectId: string }): Promise<PendingTeamWhiteboardMutation[]> {
@@ -1581,25 +1590,25 @@ export class TeamRemoteClient {
     return connection.memberId;
   }
 
-  async previewWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+  async previewWhiteboardPromotion(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<TeamWhiteboardPromotionPreview> {
     if (![input.projectId, input.nodeId, input.targetColumnId].every((id) => UUID.test(id)) ||
       (input.existingCardId != null && !UUID.test(input.existingCardId)))
       throw new Error('Invalid Whiteboard promotion.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/whiteboard/promotions/preview`,
       { nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         existingCardId: input.existingCardId ?? null }));
     return checkedPromotionPreview(value, input);
   }
 
-  async acceptWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+  async acceptWhiteboardPromotion(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; previewToken: string; mutationId: string;
     existingCardId?: string | null }): Promise<TeamWhiteboardPromotionResult> {
     if (![input.projectId, input.nodeId, input.targetColumnId, input.mutationId].every((id) => UUID.test(id)) ||
       !SHA256.test(input.previewToken) ||
       (input.existingCardId != null && !UUID.test(input.existingCardId))) throw new Error('Invalid Whiteboard promotion.');
-    const value = record(await this.authenticated(input.workspaceId,
+    const value = record(await this.projectRead(input,
       `/v1/projects/${input.projectId}/whiteboard/promotions`, {
         nodeId: input.nodeId, targetColumnId: input.targetColumnId,
         previewToken: input.previewToken, mutationId: input.mutationId,
@@ -2366,6 +2375,18 @@ export class TeamRemoteClient {
     return result;
   }
 
+  async livePreview(scope: LiveScope, command?: LiveCommand, expected?: { memberId: string; fingerprint: string },
+    knownFrameId?: string): Promise<LiveState> {
+    const body = liveRequest(scope, this.livePublisher, command, knownFrameId);
+    const session = await this.checkoutSession(scope.workspaceId, expected);
+    if (session.memberId !== scope.expectedMemberId) throw Error(LIVE_DENIED);
+    const path = '/v1/projects/' + scope.projectId + '/live-preview' + (knownFrameId ? '/' + knownFrameId : '');
+    const started = performance.now();
+    const value = await this.authenticated(scope.workspaceId, path, body, LIVE_BODY_LIMIT, session.memberId, 6_000, session);
+    await this.checkoutSession(scope.workspaceId, session);
+    return checkedLiveState(value, scope, command, knownFrameId, performance.now() - started);
+  }
+
   async sharedProofs(scope: ProofScope, command?: ProofCommand,
     expected?: { memberId: string; fingerprint: string }): Promise<ProofList> {
     checkSetupScope(scope);
@@ -3117,6 +3138,14 @@ export class TeamRemoteClient {
       if (response.status === 413) throw Error(jointMessage.storage);
       if (response.status === 423) throw Error(PROJECT_PAUSE_MESSAGE);
       throw Error('Der Teamserver konnte die gemeinsame Vorschau nicht bestätigen.');
+    }
+    if (!response.ok && path.includes('/live-preview')) {
+      await response.body?.cancel().catch(() => undefined);
+      if ([401, 403].includes(response.status)) throw Error(LIVE_DENIED);
+      if ([404, 405, 501].includes(response.status)) throw Error('Bitte den Teamserver für die Live-Vorschau aktualisieren.');
+      if (response.status === 409) throw Error(LIVE_CHANGED);
+      if (response.status === 429) throw Error(LIVE_LIMIT);
+      throw Error('Der Teamserver konnte die Live-Vorschau nicht bestätigen.');
     }
     if (!response.ok && path.includes('/design-proofs')) {
       if ([401, 403].includes(response.status)) throw new Error(PROOF_DENIED);

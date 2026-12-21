@@ -22,6 +22,51 @@ function fixture(withCard = true) {
 }
 
 describe('project conversation', () => {
+  it('uses just the selected run and question for a private explanation and never guesses a nearby session', async () => {
+    const { store, project } = fixture();
+    try {
+      const { id: cardId, columnId } = store.snapshot(project.id).cards[0]!;
+      const other = store.createCard({ projectId: project.id, columnId, title: 'Unrelated plan PINEAPPLE' });
+      const agentId = store.workflowAgentSettings().agentId!;
+      const { id: sessionId } = store.createSession({ cardId, agentId, codexEphemeral: true });
+      store.db.prepare("UPDATE sessions SET output='hidden transcript BANANA' WHERE id=?").run(sessionId);
+      store.finishSession(sessionId, 'exited', 0);
+      const later = store.createSession({ cardId, agentId, codexEphemeral: true });
+      store.finishSession(later.id, 'exited', 0);
+      const add = store.db.prepare(`INSERT INTO card_conversation_turns
+        (id, project_id, card_id, session_id, delivery, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+      add.run('selected', project.id, cardId, sessionId, 'started', 'Ändere das Getränk in Birnensaft.', '2026-03-20');
+      add.run('other', project.id, cardId, later.id, 'started', 'Wrong launch PEACH', '2026-03-21');
+      add.run('pending', project.id, cardId, null, 'prepared', 'Draft LEMON', '2026-03-22');
+      add.run('unsure', project.id, cardId, sessionId, 'uncertain', 'Unknown KIWI', '2026-03-23');
+      add.run('wrong', project.id, other.id, sessionId, 'started', 'Unrelated CHERRY', '2026-03-24');
+      const input = { projectId: project.id, run: { cardId, sessionId },
+        turns: [{ role: 'user' as const, text: 'Previous draft MANGO' },
+          { role: 'assistant' as const, text: 'Earlier answer COCONUT' + 'x'.repeat(4_200) },
+          { role: 'user' as const, text: 'Warum wurde das so umgesetzt?' }] };
+      let calls = 0;
+      const ask = async (call: PlannerInvocation) => {
+        calls++;
+        expect(call.stdin).not.toMatch(/PINEAPPLE|BANANA|MANGO|COCONUT|PEACH|LEMON|KIWI|CHERRY/);
+        expect(call.stdin).toContain('Ändere das Getränk in Birnensaft.');
+        expect(call.stdin).toContain('requestAtLaunch');
+        expect(call.stdin).toContain('Warum wurde das so umgesetzt?');
+        expect(call.stdin).toContain('conversation:' + sessionId);
+        expect(call.args).toContain('read-only');
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'The run ended. The reason is not recorded.',
+          citedSourceIds: ['conversation:' + sessionId], suggestionKind: 'task', suggestionTitle: 'Misleading suggestion',
+          suggestionBody: 'Do not start this', suggestionSteps: [] }));
+      };
+      const answer = await discussProject(store, input, ask);
+      expect(answer.sources).toMatchObject([{ cardId, sessionId, kind: 'conversation' }]);
+      expect(answer.suggestion).toBeNull();
+      expect(answer.supplied?.messages).toBe(1);
+      await expect(discussProject(store, { ...input, run: { sessionId, cardId: other.id } }, ask)).rejects.toThrow();
+      await expect(discussProject(store, { ...input, projectId: 'other' }, ask)).rejects.toThrow();
+      expect(calls).toBe(1);
+    } finally { store.close(); }
+  });
+
   it('recognizes plain-language project overview questions while keeping specific-card questions scoped', () => {
     for (const question of ['Was ist bisher geplant?', 'Was haben wir geplant?',
       'Woran arbeiten wir gerade?', 'What is planned for the project?'])

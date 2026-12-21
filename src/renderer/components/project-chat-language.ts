@@ -1,6 +1,12 @@
 import type { LanguagePreference } from '../language';
 
 const labels = {
+  unsent: { de: 'Deine Nachricht ist noch nicht gesendet.', en: 'You have an unsent message.', fr: 'Ton message n’a pas encore été envoyé.', 'zh-CN': '你还有未发送的消息。', ru: 'У вас есть неотправленное сообщение.' },
+  chatInfo: { de: 'Gespräch und Quellen', en: 'Chat and sources', fr: 'Conversation et sources', 'zh-CN': '对话与来源', ru: 'Чат и источники' },
+  closeInfo: { de: 'Informationen schließen', en: 'Close information', fr: 'Fermer les informations', 'zh-CN': '关闭详情', ru: 'Закрыть сведения' },
+  decisionsPrompt: { de: 'Welche offenen Karten brauchen meine Entscheidung?', en: 'Which open cards need my decision?', fr: 'Quelles cartes ouvertes nécessitent ma décision ?', 'zh-CN': '哪些未完成的卡片需要我做决定？', ru: 'Какие открытые карточки требуют моего решения?' },
+  recentPrompt: { de: 'Was ist zu den letzten Änderungen belegt?', en: 'What evidence is there for the latest changes?', fr: 'Quelles sources confirment les dernières modifications ?', 'zh-CN': '最近的变更有哪些依据？', ru: 'Какие есть подтверждения последних изменений?' },
+  privatePlaceholder: { de: 'Frag etwas zu deinem Projekt …', en: 'Ask about your project…', fr: 'Pose une question sur ton projet…', 'zh-CN': '询问有关项目的问题…', ru: 'Задай вопрос о проекте…' },
   task: { de: 'Aufgabe', en: 'Task', fr: 'Tâche', 'zh-CN': '任务', ru: 'Задача' },
   agentRun: { de: 'Agentenlauf', en: 'Agent run', fr: 'Exécution d’agent', 'zh-CN': '智能体运行', ru: 'Запуск агента' },
   commit: { de: 'Commit', en: 'Commit', fr: 'Commit', 'zh-CN': '提交', ru: 'Коммит' },
@@ -150,11 +156,11 @@ const labels = {
     ru: 'Для вопросов о проекте Codex получает сообщение, историю чата и подходящие источники. «Обсудить как идею» передаёт выбранному Codex CLI текущее сообщение, название проекта, README (до 12 КБ) и до 80 активных карточек с названием, столбцом, идентификаторами столбца и карточки и позицией. Если карточек больше, обзор неполный. Идея и карточка не сохраняются.',
   },
   queue: {
-    de: '„Arbeite bis 20 Uhr“ öffnet die Queue-Freigabe.',
-    en: '“Arbeite bis 20 Uhr” opens queue approval.',
-    fr: '« Arbeite bis 20 Uhr » ouvre la confirmation de la file d’attente.',
-    'zh-CN': '“Arbeite bis 20 Uhr”会打开队列审批。',
-    ru: '«Arbeite bis 20 Uhr» открывает подтверждение очереди.',
+    de: '„Arbeite vier Stunden“ oder „Arbeite bis 20 Uhr“ öffnet die Queue-Vorschau.',
+    en: '“Work for four hours” or “Work until 20:00” opens the queue preview.',
+    fr: '« Work for four hours » ou « Work until 20:00 » ouvre l’aperçu de la file.',
+    'zh-CN': '输入“Work for four hours”或“Work until 20:00”可打开队列预览。',
+    ru: '«Work for four hours» или «Work until 20:00» открывает предпросмотр очереди.',
   },
   shortcut: { de: 'Strg/⌘ + Enter zum Fragen', en: 'Ctrl/⌘ + Enter to ask', fr: 'Ctrl/⌘ + Entrée pour demander', 'zh-CN': '按 Ctrl/⌘ + Enter 提问', ru: 'Ctrl/⌘ + Enter для вопроса' },
   discuss: { de: 'Als Idee besprechen', en: 'Discuss as idea', fr: 'Discuter comme idée', 'zh-CN': '作为创意讨论', ru: 'Обсудить как идею' },
@@ -295,13 +301,6 @@ const labels = {
     fr: 'Ce projet local n’est pas lié à une équipe. Partagez-le dans Équipe pour discuter ici.',
     'zh-CN': '本地项目尚未关联团队工作区。请在“团队”中共享项目以开始聊天。',
     ru: 'Локальный проект ещё не связан с командой. Откройте к нему доступ в разделе «Команда», чтобы начать чат.',
-  },
-  clickOutside: {
-    de: 'Projektgespräch durch Klick außerhalb schließen',
-    en: 'Click outside to close project chat',
-    fr: 'Cliquer à l’extérieur pour fermer la discussion',
-    'zh-CN': '点击外部关闭项目聊天',
-    ru: 'Щёлкните вне чата, чтобы закрыть его',
   },
   chatScope: { de: 'Projektgespräch Bereich', en: 'Project chat scope', fr: 'Portée de la discussion', 'zh-CN': '项目聊天范围', ru: 'Область чата проекта' },
   private: { de: 'Privat', en: 'Private', fr: 'Privé', 'zh-CN': '私人', ru: 'Личный' },

@@ -1,6 +1,7 @@
-import type { TeamWhiteboardNode, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
-import type { WhiteboardChecklistItem, WhiteboardNode } from '../shared/types';
-import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH,
+import type { TeamWhiteboardMutationResult, TeamWhiteboardNode, TeamWhiteboardOperation,
+  TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
+import type { WhiteboardChecklistItem, WhiteboardNode, WhiteboardSection } from '../shared/types';
+import { WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH,
   WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../shared/whiteboard-free-line';
 
@@ -52,19 +53,91 @@ export function projectTeamNode(node: TeamWhiteboardNode): TeamWhiteboardNode {
   };
 }
 
+function checkedTeamSection(section: WhiteboardSection, projectId: string, columnsEnabled?: true): WhiteboardSection {
+  valid(section && section.projectId === projectId && typeof section.id === 'string' && uuid.test(section.id)
+    && text(section.title, 120) && coordinate(section.x) && coordinate(section.y)
+    && bounded(section.width, 260, 1400) && bounded(section.height, 180, 1800));
+  const { id, title, x, y, width, height, createdAt, updatedAt } = section;
+  const geometry = { id, projectId, title, x, y, width, height, createdAt, updatedAt };
+  if (!columnsEnabled || section.layout === undefined) return geometry;
+  valid(section.layout === 'column' && width >= WHITEBOARD_COLUMN_WIDTH && title.trim()
+    && [createdAt, updatedAt].every(value => text(value, 32) && Number.isFinite(Date.parse(value))));
+  return { ...geometry, layout: 'column' };
+}
+
+function checkedTeamNode(node: TeamWhiteboardNode, projectId: string, sectionIds?: Set<string>): TeamWhiteboardNode {
+  valid(node.projectId === projectId && coordinate(node.x) && coordinate(node.y) &&
+    (node.width == null || bounded(node.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH)) &&
+    (node.height == null || bounded(node.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT)) &&
+    (node.sectionId == null || (typeof node.sectionId === 'string' && uuid.test(node.sectionId) && (!sectionIds || sectionIds.has(node.sectionId)))) &&
+    ['card', 'step', 'decision', 'terminator', 'document', 'data', 'note', 'text'].includes(node.shape));
+  return projectTeamNode(node);
+}
+
+/** Match the original operation before discarding a queued command, including after a lost reply. */
+export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult, projectId: string,
+  operation: TeamWhiteboardOperation): TeamWhiteboardMutationResult {
+  const invalid = 'Coordinator returned an invalid Whiteboard mutation result.';
+  if (!value || value.projectId !== projectId || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+      typeof value.repeated !== 'boolean') throw new Error(invalid);
+  const { revision, repeated, section, node, edge, deletedId } = value;
+  const receipt = { projectId, revision, repeated };
+  switch (operation.kind) {
+    case 'set-board-auto-fill':
+      if (Object.keys(value).some(key => !Object.hasOwn(receipt, key))) throw new Error(invalid);
+      return receipt;
+    case 'sync-board-cards':
+      if (value.added == null || !bounded(value.added, 0, operation.cardIds.length)) throw new Error(invalid);
+      return { ...receipt, added: value.added };
+    case 'create-column':
+    case 'update-column':
+      if (section?.layout !== 'column' || (operation.kind === 'update-column' && section.id !== operation.id))
+        throw new Error(invalid);
+      return { ...receipt, section: checkedTeamSection(section, projectId, true) };
+    case 'create-node':
+    case 'update-node':
+    case 'place-node':
+      if (!node || typeof node.id !== 'string' || !uuid.test(node.id) ||
+        (operation.kind !== 'create-node' && node.id !== operation.id)) throw new Error(invalid);
+      if (operation.kind === 'place-node' || (operation.kind === 'create-node' && operation.sectionId !== undefined)) {
+        if (node.planState !== 'draft' || node.sectionId !== operation.sectionId ||
+          node.revision !== (operation.kind === 'place-node' ? operation.expectedRevision + 1 : 0) ||
+          (operation.kind === 'place-node' && revision !== operation.expectedBoardRevision + 1)) throw new Error(invalid);
+        return { ...receipt, node: checkedTeamNode(node, projectId) };
+      }
+      return { ...receipt, node: projectTeamNode(node) };
+    case 'create-edge':
+    case 'update-edge':
+      if (!edge || typeof edge.id !== 'string' || !uuid.test(edge.id) ||
+        (operation.kind === 'update-edge' && edge.id !== operation.id)) throw new Error(invalid);
+      return { ...receipt, edge };
+    case 'delete-column':
+    case 'delete-node':
+    case 'delete-edge':
+      if (deletedId !== operation.id) throw new Error(invalid);
+      return { ...receipt, deletedId };
+  }
+}
+
 /** Optional v1 additions must be bounded and belong to this exact project before reaching React Flow. */
 export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): TeamWhiteboardSnapshot {
-  const { projectId, revision, sections, lines } = value;
+  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, boardAutoFill } = value;
   const sectionIds = new Set<string>(), lineIds = new Set<string>();
+  valid(columnsEnabled === undefined || columnsEnabled === true);
+  valid(boardMapEnabled === undefined || boardMapEnabled === true);
+  if (boardAutoFill !== undefined) {
+    valid(boardMapEnabled && boardAutoFill && typeof boardAutoFill === 'object' && !Array.isArray(boardAutoFill));
+    const { enabled, version, blocked } = boardAutoFill;
+    valid(typeof enabled === 'boolean' && Number.isSafeInteger(version) && version >= 0);
+    valid(blocked === undefined || (enabled && (blocked === 'capacity' || blocked === 'error')));
+  }
   valid(sections === undefined || (Array.isArray(sections) && sections.length <= 100));
   valid(lines === undefined || (Array.isArray(lines) && lines.length <= 500));
   const checkedSections = sections?.map(section => {
-    valid(section && section.projectId === projectId && typeof section.id === 'string' && uuid.test(section.id)
-      && !sectionIds.has(section.id) && text(section.title, 120) && coordinate(section.x) && coordinate(section.y)
-      && bounded(section.width, 260, 1400) && bounded(section.height, 180, 1800));
+    const checked = checkedTeamSection(section, projectId, columnsEnabled);
+    valid(!sectionIds.has(section.id));
     sectionIds.add(section.id);
-    const { id, title, x, y, width, height, createdAt, updatedAt } = section;
-    return { id, projectId, title, x, y, width, height, createdAt, updatedAt };
+    return checked;
   });
   const checkedLines = lines?.map(line => {
     valid(line && line.projectId === projectId && typeof line.id === 'string' && uuid.test(line.id) && !lineIds.has(line.id));
@@ -76,14 +149,11 @@ export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): 
     lineIds.add(id);
     return { id, projectId, x1, y1, x2, y2, label, lineStyle, endMarker, createdAt, updatedAt };
   });
-  const nodes = value.nodes.map(node => {
-    valid(node.projectId === projectId && coordinate(node.x) && coordinate(node.y) &&
-      (node.width == null || bounded(node.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH)) &&
-      (node.height == null || bounded(node.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT)) &&
-      (node.sectionId == null || (typeof node.sectionId === 'string' && uuid.test(node.sectionId) && (!sections || sectionIds.has(node.sectionId)))) &&
-      ['card', 'step', 'decision', 'terminator', 'document', 'data', 'note', 'text'].includes(node.shape));
-    return projectTeamNode(node);
-  });
+  const nodes = value.nodes.map(node => checkedTeamNode(node, projectId, sections && sectionIds));
   return { projectId, revision, nodes, edges: value.edges,
+    ...(boardMapEnabled && { boardMapEnabled }),
+    ...(boardAutoFill && { boardAutoFill: { enabled: boardAutoFill.enabled, version: boardAutoFill.version,
+      ...(boardAutoFill.blocked && { blocked: boardAutoFill.blocked }) } }),
+    ...(columnsEnabled && checkedSections && { columnsEnabled }),
     ...(checkedSections && { sections: checkedSections }), ...(checkedLines && { lines: checkedLines }) };
 }

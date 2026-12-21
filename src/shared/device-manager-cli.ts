@@ -13,6 +13,8 @@ export interface DeviceManagerInput {
   agent: AgentPreset;
   signal: AbortSignal;
   focused?: true;
+  /** Only the selected run's dated coordinator report is supplied as activity. */
+  runOnly?: true;
   /** Only the selected discipline and an explicitly previewed, optional public question. */
   blocker?: { topic: 'coordination' | 'design' | 'disclosure'; text?: string };
   advice?: import('./team-manager-specialists').TeamSpecialistNote[];

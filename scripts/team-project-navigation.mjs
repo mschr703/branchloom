@@ -22,6 +22,8 @@ export function teamProjectNavigation(waitFor) {
   }
 
   async function openProjectView(page, label) {
+    await page.evaluate(`document.querySelector('dialog.project-chat-layer[open] .project-chat-close')?.click()`);
+    await waitFor(() => page.evaluate(`!document.querySelector('dialog.project-chat-layer[open]')`), 'closed project chat');
     const closeCard = '.card-drawer button[aria-label="Karte schließen"], .remote-team-card-detail button[aria-label="Karte schließen"]';
     await page.evaluate(`document.querySelector(${JSON.stringify(closeCard)})?.click()`);
     const button = `[...document.querySelectorAll('nav.side-nav button')].find((item) =>
@@ -47,6 +49,11 @@ export function teamProjectNavigation(waitFor) {
     const selector = JSON.stringify(`.team-work-area-switch button[data-area="${area}"]`);
     await waitFor(() => page.evaluate(`document.querySelector(${selector})?.checkVisibility()`), `visible ${area} tab`);
     await page.evaluate(`document.querySelector(${selector}).click()`);
+    if (area === 'discussion') {
+      await waitFor(() => page.evaluate(`document.querySelector('dialog.project-chat-layer[open] .team-project-discussion')?.checkVisibility()
+        && document.querySelectorAll('.team-project-discussion').length === 1`), 'one team conversation in the project chat window');
+      return;
+    }
     await waitFor(() => page.evaluate(`document.querySelector(${selector})?.getAttribute('aria-current') === 'page'`),
       `selected ${area} tab`);
   }
@@ -78,7 +85,18 @@ export function teamProjectNavigation(waitFor) {
       if (!button?.checkVisibility() || button.disabled) return false;
       button.click();
       return true;
-    })()`), 'owner planning decision for the selected project', 20_000);
+    })()`), 'owner planning decision for the selected project', 20_000).catch(async error => {
+      const flags = await page.evaluate(`(() => {
+        const panel = document.querySelector('.team-manager-decisions');
+        const rows = [...(panel?.querySelectorAll('li') ?? [])];
+        const match = rows.find(row => row.querySelector('strong')?.textContent === ${JSON.stringify(card.title)});
+        return { visible: !document.hidden, reviewed: !!document.querySelector('.team-project-reviews'),
+          panel: !!panel, error: !!panel?.querySelector('[role=alert]'), count: rows.length, title: !!match,
+          kind: !!match?.textContent.includes('Kartenplanung'), button: !!match?.querySelector('button')?.checkVisibility(),
+          locale: document.documentElement.lang };
+      })()`);
+      throw Error(error.message + ' ' + JSON.stringify(flags));
+    });
     await waitFor(() => page.evaluate(`document.querySelector(${JSON.stringify(`.card-drawer #card-dialog-title-${card.id}`)})?.checkVisibility() &&
       document.querySelector(${JSON.stringify(`.card-drawer .card-team-draft[open] #team-planning-request-${requestId}`)})?.checkVisibility()`),
       'exact planning request in the owner Board drawer', 20_000);

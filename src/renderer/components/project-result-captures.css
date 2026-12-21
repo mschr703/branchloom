@@ -1,0 +1,35 @@
+.project-result-compare {
+  display: inline-flex; gap: 8px; align-items: center; white-space: normal; text-align: start;
+}
+.project-result-view .project-result-compare { margin: 8px 0 0 -8px; }
+.project-chat .project-result-compare { min-height: 36px; margin-inline-end: 8px; }
+.project-chat .project-result-compare:hover { background: var(--border); }
+.project-chat .project-result-compare:active { transform: scale(.97); }
+.project-result-compare:focus-visible, .project-result-comparison select:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
+dialog.project-result-comparison { width: min(1192px, calc(100vw - 32px)); }
+.project-result-comparison label {
+  display: grid; gap: 4px; min-width: 0; font-size: 15px; font-weight: 560;
+}
+.project-result-comparison select {
+  padding: 8px; width: 100%; min-width: 0; text-overflow: ellipsis; font-weight: 450; font-size: 14px;
+  font-variant-numeric: tabular-nums; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+}
+.project-result-comparison select:enabled:hover { border-color: var(--accent); }
+.project-result-comparison select:disabled {
+  appearance: none; padding-inline: 0; border-color: transparent; opacity: 1; color: var(--muted);
+}
+.project-result-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.project-result-pair > div { min-width: 0; display: grid; align-content: start; justify-items: start; gap: 8px; }
+.project-result-pair label, .project-result-frame { width: 100%; }
+.project-result-frame {
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-width: 0; height: clamp(200px, 42dvh, 480px);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; overflow: hidden;
+}
+.project-result-frame img { display: block; width: 100%; min-width: 0; min-height: 0; height: 100%; object-fit: contain; }
+@media (max-width: 740px) {
+  .project-result-pair { grid-template-columns: minmax(0, 1fr); }
+  .project-result-frame { height: clamp(176px, 28dvh, 280px); }
+  .project-result-comparison select, .project-chat .project-result-compare { min-height: 44px; }
+}

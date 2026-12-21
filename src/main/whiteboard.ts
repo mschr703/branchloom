@@ -2,18 +2,25 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionPreview } from '../shared/types';
-import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
+import type { Card, WhiteboardCardNodeLinks, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardNode, WhiteboardSection, WhiteboardSnapshot, WhiteboardReference, WhiteboardNodeShape, WhiteboardLineStyle, WhiteboardEndMarker, WhiteboardChecklistItem, WhiteboardTaskPromotionInput, WhiteboardTaskPromotionPreview } from '../shared/types';
+import { isWhiteboardSelectionTask } from '../shared/whiteboard-selection-task';
+import {
+  WHITEBOARD_COLUMN_GAP, WHITEBOARD_COLUMN_MIN_HEIGHT, WHITEBOARD_COLUMN_PADDING, WHITEBOARD_COLUMN_TOP,
+  WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH,
+  WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH, whiteboardColumnNodeSize,
+} from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
 import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
 import { linkSynthesisSourcesToCard, reviewedSynthesisSources } from './ideas';
+import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
 
 type NodeRow = { id: string; project_id: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: 'card' | 'step' | 'decision'; visual_kind: string | null; plan_state: 'draft' | 'accepted'; reference_kind: 'card' | 'idea' | 'folder' | 'file' | null; card_id: string | null; idea_id: string | null; folder_path: string | null; material_url: string | null; content_kind: 'plain' | 'checklist' | 'image'; checklist_json: string; section_id: string | null; created_at: string; updated_at: string; linked_title?: string | null; linked_column_id?: string | null; linked_column_name?: string | null; linked_archived_at?: string | null };
-type SectionRow = { id: string; project_id: string; title: string; x: number; y: number; width: number; height: number; created_at: string; updated_at: string };
+type SectionRow = { id: string; project_id: string; title: string; x: number; y: number; width: number; height: number; layout: 'column' | null; shared: number; created_at: string; updated_at: string };
 type EdgeRow = { id: string; project_id: string; source_id: string; target_id: string; label: string; line_style: WhiteboardLineStyle; end_marker: WhiteboardEndMarker; plan_state: 'draft' | 'accepted'; created_at: string; updated_at: string; linked_card_id?: string | null; dependency_child_id?: string | null; dependency_prerequisite_id?: string | null };
-export const MAX_WHITEBOARD_NODES = 500;
+export { MAX_WHITEBOARD_NODES };
 export const MAX_WHITEBOARD_EDGES = 1000;
 export const MAX_WHITEBOARD_SECTIONS = 100;
+const MAX_WHITEBOARD_SECTION_HEIGHT = 1800;
 
 const node = (row: NodeRow): WhiteboardNode => {
   const checklist = parseChecklistItems(row.checklist_json);
@@ -32,7 +39,11 @@ function preserveDraftNoteOnCardLink(noteTitle: string, cardTitle: string, descr
   if (noteTitle === cardTitle) return description;
   return label([noteTitle, description].filter(Boolean).join('\n\n'), 'Beschreibung', 2000, true);
 }
+// Existing local columns stay free when shared. Only explicit team columns adopt live stacking.
+const SECTION_SELECT = `SELECT s.*, (s.team_column = 0 AND EXISTS (SELECT 1 FROM team_projects t WHERE t.project_id = s.project_id)) AS shared
+  FROM whiteboard_sections s`;
 const section = (row: SectionRow): WhiteboardSection => ({ id: row.id, projectId: row.project_id, title: row.title,
+  ...(!row.shared && row.layout === 'column' ? { layout: row.layout } : {}),
   x: row.x, y: row.y, width: row.width, height: row.height, createdAt: row.created_at, updatedAt: row.updated_at });
 const edge = (row: EdgeRow): WhiteboardEdge => ({ id: row.id, projectId: row.project_id, sourceId: row.source_id, targetId: row.target_id, label: row.label,
   lineStyle: row.line_style === 'dashed' ? 'dashed' : 'solid', endMarker: row.end_marker === 'arrow' ? 'arrow' : 'none',
@@ -87,6 +98,8 @@ export function installWhiteboard(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS whiteboard_sections (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       title TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+      layout TEXT CHECK (layout = 'column'),
+      team_column INTEGER NOT NULL DEFAULT 0 CHECK (team_column IN (0, 1)),
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS whiteboard_sections_project ON whiteboard_sections(project_id);
@@ -100,6 +113,11 @@ export function installWhiteboard(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS whiteboard_import_cards_project ON whiteboard_import_cards(project_id);
   `);
+  const sectionColumns = db.prepare('PRAGMA table_info(whiteboard_sections)').all() as Array<{ name: string }>;
+  if (!sectionColumns.some((column) => column.name === 'layout'))
+    db.exec("ALTER TABLE whiteboard_sections ADD COLUMN layout TEXT CHECK (layout = 'column')");
+  if (!sectionColumns.some((column) => column.name === 'team_column'))
+    db.exec('ALTER TABLE whiteboard_sections ADD COLUMN team_column INTEGER NOT NULL DEFAULT 0 CHECK (team_column IN (0, 1))');
   const columns = db.prepare('PRAGMA table_info(whiteboard_nodes)').all() as Array<{ name: string }>;
   if (!columns.some((column) => column.name === 'shape'))
     db.exec("ALTER TABLE whiteboard_nodes ADD COLUMN shape TEXT NOT NULL DEFAULT 'card' CHECK (shape IN ('card', 'step', 'decision'))");
@@ -290,7 +308,7 @@ const NODE_WITH_CARD = `SELECT n.*, c.title AS linked_title, c.column_id AS link
 export function whiteboardSnapshot(store: StudioStore, projectId: string): WhiteboardSnapshot {
   store.project(projectId);
   const nodes = store.db.prepare(`${NODE_WITH_CARD} WHERE n.project_id = ? ORDER BY n.created_at, n.id LIMIT ${MAX_WHITEBOARD_NODES + 1}`).all(projectId) as NodeRow[];
-  const sections = store.db.prepare(`SELECT * FROM whiteboard_sections WHERE project_id = ? ORDER BY created_at, id LIMIT ${MAX_WHITEBOARD_SECTIONS + 1}`).all(projectId) as SectionRow[];
+  const sections = store.db.prepare(`${SECTION_SELECT} WHERE project_id = ? ORDER BY created_at, id LIMIT ${MAX_WHITEBOARD_SECTIONS + 1}`).all(projectId) as SectionRow[];
   const edges = store.db.prepare(`SELECT e.*, link.card_id AS linked_card_id,
       dependency.child_card_id AS dependency_child_id, dependency.prerequisite_card_id AS dependency_prerequisite_id
     FROM whiteboard_edges e
@@ -313,28 +331,93 @@ export function whiteboardCardNodeLinks(store: StudioStore, cardId: string): Whi
 }
 
 function requiredSection(store: StudioStore, projectId: string, id: string): WhiteboardSection {
-  const row = store.db.prepare('SELECT * FROM whiteboard_sections WHERE id = ? AND project_id = ?').get(id, projectId) as SectionRow | undefined;
+  const row = store.db.prepare(`${SECTION_SELECT} WHERE id = ? AND project_id = ?`).get(id, projectId) as SectionRow | undefined;
   if (!row) throw new Error('Whiteboard section was not found in this project.');
   return section(row);
 }
 
-export function createWhiteboardSection(store: StudioStore, input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number }): WhiteboardSection {
+type ColumnMember = Pick<WhiteboardNode, 'id' | 'x' | 'y' | 'width' | 'height' | 'contentKind' | 'updatedAt'>;
+type ColumnWrite = { beforeMove: (id: string) => void; append?: boolean };
+
+/** Call inside the membership write transaction. The saved y coordinates are also the stack order. */
+function arrangeWhiteboardColumn(store: StudioStore, projectId: string, sectionId: string | null | undefined,
+  placement?: { id: string; y?: number }, write?: ColumnWrite): void {
+  if (!sectionId) return;
+  const column = requiredSection(store, projectId, sectionId);
+  if (column.layout !== 'column') return;
+  const rows = store.db.prepare(`SELECT id, x, y, width, height, content_kind AS contentKind, updated_at AS updatedAt
+    FROM whiteboard_nodes WHERE project_id = ? AND section_id = ? ORDER BY y, id`)
+    .all(projectId, sectionId) as ColumnMember[];
+  const members = rows.map(row => ({ ...row, ...whiteboardColumnNodeSize(row) }));
+  if (placement) {
+    const index = members.findIndex(item => item.id === placement.id);
+    const item = members[index];
+    if (!item) throw new Error('Whiteboard-Spaltenzuordnung wurde geändert.');
+    members.splice(index, 1);
+    // Dropping on an existing top edge inserts before it. Assignment without a drop appends.
+    const dropY = placement.y ?? Infinity;
+    const before = members.findIndex(other => other.y >= dropY);
+    members.splice(before < 0 ? members.length : before, 0, item);
+  }
+  const width = Math.max(WHITEBOARD_COLUMN_WIDTH, ...members.map(item => item.width + 2 * WHITEBOARD_COLUMN_PADDING));
+  const height = Math.max(WHITEBOARD_COLUMN_MIN_HEIGHT, WHITEBOARD_COLUMN_TOP + WHITEBOARD_COLUMN_PADDING
+    + members.reduce((total, item, index) => total + item.height + (index ? WHITEBOARD_COLUMN_GAP : 0), 0));
+  if (height > MAX_WHITEBOARD_SECTION_HEIGHT)
+    throw new Error('Die Whiteboard-Spalte ist voll. Verkleinere ein Element oder nutze eine weitere Spalte.');
+
+  const move = store.db.prepare(`UPDATE whiteboard_nodes SET x = ?, y = ?, updated_at = ?, content_revision = content_revision + ?
+    WHERE id = ? AND project_id = ? AND section_id = ?`);
+  let offset = WHITEBOARD_COLUMN_TOP;
+  for (const item of members) {
+    const x = position(column.x + (width - item.width) / 2);
+    const y = position(column.y + offset);
+    offset += item.height + WHITEBOARD_COLUMN_GAP;
+    if (x === item.x && y === item.y) continue;
+    // The directly edited item already received its version in the same transaction.
+    const edited = placement?.id === item.id;
+    if (!edited) write?.beforeMove(item.id);
+    const stamp = edited ? item.updatedAt : new Date(Math.max(Date.now(), Date.parse(item.updatedAt) + 1)).toISOString();
+    move.run(x, y, stamp, edited ? 0 : 1, item.id, projectId, sectionId);
+  }
+  const stamp = new Date(Math.max(Date.now(), Date.parse(column.updatedAt) + 1)).toISOString();
+  store.db.prepare('UPDATE whiteboard_sections SET width = ?, height = ?, updated_at = ? WHERE id = ? AND project_id = ?')
+    .run(width, height, stamp, sectionId, projectId);
+}
+
+function checkColumnSize(input: { width?: number; height?: number }, width: number, height: number): void {
+  if ((input.width !== undefined && input.width !== width) || (input.height !== undefined && input.height !== height))
+    throw new Error('Die Größe der Whiteboard-Spalte ergibt sich aus ihrem Inhalt.');
+}
+
+export function createWhiteboardSection(store: StudioStore, input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number; layout?: 'column' },
+  origin: 'local' | 'team' = 'local'): WhiteboardSection {
   store.project(input.projectId);
+  if (input.layout !== undefined && input.layout !== 'column') throw new Error('Invalid Whiteboard section layout.');
+  const column = input.layout === 'column';
+  if (column) {
+    if (origin === 'local' && store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(input.projectId))
+      throw new Error('Diese Aktion ist nur in lokalen Projekten verfügbar. Erstelle Team-Spalten im gemeinsamen Whiteboard.');
+    checkColumnSize(input, WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_COLUMN_MIN_HEIGHT);
+  }
   const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_sections WHERE project_id = ?').get(input.projectId) as { count: number };
   if (count.count >= MAX_WHITEBOARD_SECTIONS) throw new Error(`At most ${MAX_WHITEBOARD_SECTIONS} Whiteboard sections per project.`);
   const id = randomUUID();
   const stamp = new Date().toISOString();
-  store.db.prepare('INSERT INTO whiteboard_sections (id, project_id, title, x, y, width, height, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  store.db.prepare('INSERT INTO whiteboard_sections (id, project_id, title, x, y, width, height, layout, team_column, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id, input.projectId, label(input.title, 'Section title', 120), position(input.x), position(input.y),
-      sectionDimension(input.width ?? 340, 260, 1400), sectionDimension(input.height ?? 400, 180, 1800), stamp, stamp);
+      column ? WHITEBOARD_COLUMN_WIDTH : sectionDimension(input.width ?? 340, 260, 1400),
+      column ? WHITEBOARD_COLUMN_MIN_HEIGHT : sectionDimension(input.height ?? 400, 180, MAX_WHITEBOARD_SECTION_HEIGHT),
+      input.layout ?? null, column && origin === 'team' ? 1 : 0, stamp, stamp);
   return requiredSection(store, input.projectId, id);
 }
 
-export function updateWhiteboardSection(store: StudioStore, input: { projectId: string; id: string; title?: string; x?: number; y?: number; width?: number; height?: number; expectedUpdatedAt?: string }): WhiteboardSection {
+export function updateWhiteboardSection(store: StudioStore, input: { projectId: string; id: string; title?: string; x?: number; y?: number; width?: number; height?: number; expectedUpdatedAt?: string },
+  write?: ColumnWrite): WhiteboardSection {
   return store.db.transaction(() => {
     const saved = requiredSection(store, input.projectId, input.id);
     if (input.expectedUpdatedAt !== undefined && saved.updatedAt !== input.expectedUpdatedAt)
       throw new Error('Whiteboard section changed since editing. Reload and try again.');
+    if (saved.layout === 'column') checkColumnSize(input, saved.width, saved.height);
     const x = input.x === undefined ? saved.x : position(input.x);
     const y = input.y === undefined ? saved.y : position(input.y);
     const dx = x - saved.x;
@@ -347,9 +430,10 @@ export function updateWhiteboardSection(store: StudioStore, input: { projectId: 
     store.db.prepare('UPDATE whiteboard_sections SET title = ?, x = ?, y = ?, width = ?, height = ?, updated_at = ? WHERE id = ? AND project_id = ?')
       .run(input.title === undefined ? saved.title : label(input.title, 'Section title', 120), x, y,
         input.width === undefined ? saved.width : sectionDimension(input.width, 260, 1400),
-        input.height === undefined ? saved.height : sectionDimension(input.height, 180, 1800), stamp, input.id, input.projectId);
+        input.height === undefined ? saved.height : sectionDimension(input.height, 180, MAX_WHITEBOARD_SECTION_HEIGHT), stamp, input.id, input.projectId);
     const updateNode = store.db.prepare('UPDATE whiteboard_nodes SET x = ?, y = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ? AND project_id = ? AND section_id = ?');
     for (const item of moved) {
+      write?.beforeMove(item.id);
       const nodeStamp = new Date(Math.max(Date.now(), Date.parse(item.updated_at) + 1)).toISOString();
       updateNode.run(item.x, item.y, nodeStamp, item.id, input.projectId, input.id);
     }
@@ -357,13 +441,14 @@ export function updateWhiteboardSection(store: StudioStore, input: { projectId: 
   })();
 }
 
-export function deleteWhiteboardSection(store: StudioStore, input: { projectId: string; id: string }): void {
+export function deleteWhiteboardSection(store: StudioStore, input: { projectId: string; id: string }, write?: ColumnWrite): void {
   requiredSection(store, input.projectId, input.id);
   store.db.transaction(() => {
     const members = store.db.prepare('SELECT id, updated_at FROM whiteboard_nodes WHERE project_id = ? AND section_id = ?')
       .all(input.projectId, input.id) as Array<{ id: string; updated_at: string }>;
     const release = store.db.prepare('UPDATE whiteboard_nodes SET section_id = NULL, updated_at = ?, content_revision = content_revision + 1 WHERE id = ? AND project_id = ? AND section_id = ?');
     for (const member of members) {
+      write?.beforeMove(member.id);
       const stamp = new Date(Math.max(Date.now(), Date.parse(member.updated_at) + 1)).toISOString();
       release.run(stamp, member.id, input.projectId, input.id);
     }
@@ -371,7 +456,8 @@ export function deleteWhiteboardSection(store: StudioStore, input: { projectId: 
   })();
 }
 
-export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' }): WhiteboardNode {
+export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' },
+  write?: ColumnWrite): WhiteboardNode {
   store.project(input.projectId);
   const title = label(input.title, 'Titel', 120);
   const description = label(input.description ?? '', 'Beschreibung', 2000, true);
@@ -403,12 +489,17 @@ export function createWhiteboardNode(store: StudioStore, input: { projectId: str
   const id = randomUUID();
   const stamp = new Date().toISOString();
   const shape = checkedShape(input.shape ?? 'card');
-  store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, idea_id, folder_path, material_url, content_kind, checklist_json, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, input.projectId, canonicalTitle, keptDescription, position(input.x), position(input.y), dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, stamp, stamp);
-  return requiredNode(store, id);
+  return store.db.transaction(() => {
+    const y = position(input.y);
+    store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, idea_id, folder_path, material_url, content_kind, checklist_json, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, input.projectId, canonicalTitle, keptDescription, position(input.x), y, dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, stamp, stamp);
+    arrangeWhiteboardColumn(store, input.projectId, sectionId, { id, y: write?.append ? undefined : y }, write);
+    return requiredNode(store, id);
+  })();
 }
 
-export function updateWhiteboardNode(store: StudioStore, input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; expectedUpdatedAt?: string }): WhiteboardNode {
+export function updateWhiteboardNode(store: StudioStore, input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; expectedUpdatedAt?: string },
+  write?: ColumnWrite): WhiteboardNode {
   const existing = requiredNode(store, input.id);
   if (existing.projectId !== input.projectId) throw new Error('Whiteboard-Box gehört nicht zu diesem Projekt.');
   if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updatedAt) throw new Error('Whiteboard-Box wurde seit dem Entwurf geändert. Neu laden und erneut prüfen.');
@@ -448,14 +539,26 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
     store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
       WHERE edge.source_id = ? OR edge.target_id = ? LIMIT 1`).get(input.id, input.id))
     throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
-  store.db.prepare('UPDATE whiteboard_nodes SET title = ?, description = ?, x = ?, y = ?, width = ?, height = ?, shape = ?, visual_kind = ?, reference_kind = ?, card_id = ?, idea_id = ?, folder_path = ?, material_url = ?, content_kind = ?, checklist_json = ?, section_id = ?, plan_state = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ?')
-    .run(title, description,
-      input.x === undefined ? existing.x : position(input.x), input.y === undefined ? existing.y : position(input.y),
-      input.width === undefined ? existing.width : dimension(input.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH),
-      input.height === undefined ? existing.height : dimension(input.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape,
-      reference?.kind ?? null, reference?.kind === 'card' ? reference.cardId : null, existing.sourceIdeaId ?? (reference?.kind === 'idea' ? reference.ideaId : null), reference?.kind === 'folder' || reference?.kind === 'file' ? reference.path : null, materialUrl, contentKind, checklistJson, sectionId, planState,
-      new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString(), input.id);
-  return requiredNode(store, input.id);
+  const x = input.x === undefined ? existing.x : position(input.x);
+  const y = input.y === undefined ? existing.y : position(input.y);
+  const width = input.width === undefined ? existing.width : dimension(input.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH);
+  const height = input.height === undefined ? existing.height : dimension(input.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT);
+  const resized = width !== existing.width || height !== existing.height || contentKind !== existing.contentKind;
+  const transferred = sectionId !== existing.sectionId;
+  return store.db.transaction(() => {
+    const result = store.db.prepare('UPDATE whiteboard_nodes SET title = ?, description = ?, x = ?, y = ?, width = ?, height = ?, shape = ?, visual_kind = ?, reference_kind = ?, card_id = ?, idea_id = ?, folder_path = ?, material_url = ?, content_kind = ?, checklist_json = ?, section_id = ?, plan_state = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ? AND project_id = ? AND updated_at = ?')
+      .run(title, description, x, y, width, height, legacyShape(shape), shape,
+        reference?.kind ?? null, reference?.kind === 'card' ? reference.cardId : null, existing.sourceIdeaId ?? (reference?.kind === 'idea' ? reference.ideaId : null), reference?.kind === 'folder' || reference?.kind === 'file' ? reference.path : null, materialUrl, contentKind, checklistJson, sectionId, planState,
+        new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString(), input.id, input.projectId, existing.updatedAt);
+    if (!result.changes) throw new Error('Whiteboard-Box wurde seit dem Entwurf geändert. Neu laden und erneut prüfen.');
+    if (transferred) arrangeWhiteboardColumn(store, input.projectId, existing.sectionId, undefined, write);
+    if (transferred || resized || x !== existing.x || y !== existing.y) {
+      // Resizing from the top moves the handle, but must keep this member's slot.
+      const dropY = transferred && input.y === undefined ? undefined : resized && !transferred ? existing.y : y;
+      arrangeWhiteboardColumn(store, input.projectId, sectionId, { id: input.id, y: dropY }, write);
+    }
+    return requiredNode(store, input.id);
+  })();
 }
 
 /** A material link is opened only after an explicit UI action, never while rendering a canvas. */
@@ -482,13 +585,17 @@ export function acceptWhiteboardNodeDraft(store: StudioStore, input: { projectId
 type PromotionIdea = { id: string; project_id: string; card_id: string | null; updated_at: string; synthesis_sources_json: string | null };
 
 /** Read the real outcome before a separate, version-bound confirmation. */
-export function previewWhiteboardTaskPromotion(store: StudioStore, input: { projectId: string; nodeId: string; columnId: string }): WhiteboardTaskPromotionPreview {
+export function previewWhiteboardTaskPromotion(store: StudioStore, input: WhiteboardTaskPromotionInput): WhiteboardTaskPromotionPreview {
   if (!input || typeof input.projectId !== 'string' || typeof input.nodeId !== 'string' || typeof input.columnId !== 'string')
     throw new Error('Whiteboard task promotion is invalid.');
   store.project(input.projectId);
   const saved = requiredNode(store, input.nodeId);
   if (saved.projectId !== input.projectId) throw new Error('Whiteboard item does not belong to this project.');
-  if (saved.planState !== 'accepted') throw new Error('Accept the Whiteboard draft before creating a board card.');
+  if (input.acceptDraft === true) {
+    if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(input.projectId))
+      throw new Error('Review team drafts on the shared Whiteboard.');
+    if (!isWhiteboardSelectionTask(saved)) throw new Error('Review this Whiteboard item individually.');
+  } else if (saved.planState !== 'accepted') throw new Error('Accept the Whiteboard draft before creating a board card.');
   const acceptedIdeaNote = saved.shape === 'note' && Boolean(saved.sourceIdeaId) && saved.reference?.kind === 'idea';
   if (saved.reference?.kind !== 'card' && ((saved.reference && saved.reference.kind !== 'idea') ||
     (saved.shape !== 'card' && saved.shape !== 'step' && !acceptedIdeaNote)))
@@ -516,17 +623,17 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: { proj
     sourceIdeaId: saved.sourceIdeaId ?? null, columnId: column.id, columnName: column.name, synthesisSources };
   const previewToken = createHash('sha256').update(JSON.stringify({ ...details, requestedColumnId: input.columnId,
     cardUpdatedAt: card?.updatedAt ?? null, ideaUpdatedAt: idea?.updated_at ?? null,
-    requestedColumnAutoStart: requestedColumn.autoStart, queueState })).digest('hex');
+    requestedColumnAutoStart: requestedColumn.autoStart, queueState, acceptDraft: input.acceptDraft === true,
+    planState: saved.planState })).digest('hex');
   return { ...details, previewToken };
 }
 
 /** Promote one reviewed visual step while retaining its single Whiteboard and Board identity. */
-export function promoteWhiteboardNodeToCard(store: StudioStore, input: { projectId: string; nodeId: string; columnId: string; expectedUpdatedAt: string; previewToken?: string }): Card {
+export function promoteWhiteboardNodeToCard(store: StudioStore, input: WhiteboardTaskPromotionInput & { expectedUpdatedAt: string; previewToken?: string }): Card {
   if (!input || typeof input !== 'object') throw new Error('Whiteboard promotion needs a current preview.');
   return store.db.transaction(() => {
     const saved = requiredNode(store, input.nodeId);
     if (saved.projectId !== input.projectId) throw new Error('Whiteboard item does not belong to this project.');
-    if (saved.planState !== 'accepted') throw new Error('Accept the Whiteboard draft before creating a board card.');
     if (saved.updatedAt !== input.expectedUpdatedAt) throw new Error('Whiteboard item changed since review. Reload and try again.');
     const preview = previewWhiteboardTaskPromotion(store, input);
     if (typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken))
@@ -550,18 +657,23 @@ export function promoteWhiteboardNodeToCard(store: StudioStore, input: { project
     }
     linkSynthesisSourcesToCard(store, input.projectId, preview.synthesisSources, card.id);
     const stamp = new Date(Math.max(Date.now(), Date.parse(saved.updatedAt) + 1)).toISOString();
-    store.db.prepare("UPDATE whiteboard_nodes SET plan_state = 'accepted', reference_kind = 'card', card_id = ?, folder_path = NULL, content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND project_id = ? AND updated_at = ?")
+    const linked = store.db.prepare("UPDATE whiteboard_nodes SET plan_state = 'accepted', reference_kind = 'card', card_id = ?, folder_path = NULL, content_revision = content_revision + 1, updated_at = ? WHERE id = ? AND project_id = ? AND updated_at = ?")
       .run(card.id, stamp, input.nodeId, input.projectId, input.expectedUpdatedAt);
+    if (linked.changes !== 1) throw new Error('Whiteboard item changed since review. Reload and try again.');
     return card;
   }).immediate();
 }
 
-export function deleteWhiteboardNode(store: StudioStore, input: { projectId: string; id: string }): void {
-  if (requiredNode(store, input.id).projectId !== input.projectId) throw new Error('Whiteboard-Box gehört nicht zu diesem Projekt.');
-  if (store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
-    WHERE edge.source_id = ? OR edge.target_id = ? LIMIT 1`).get(input.id, input.id))
-    throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
-  store.db.prepare('DELETE FROM whiteboard_nodes WHERE id = ? AND project_id = ?').run(input.id, input.projectId);
+export function deleteWhiteboardNode(store: StudioStore, input: { projectId: string; id: string }, write?: ColumnWrite): void {
+  store.db.transaction(() => {
+    const existing = requiredNode(store, input.id);
+    if (existing.projectId !== input.projectId) throw new Error('Whiteboard-Box gehört nicht zu diesem Projekt.');
+    if (store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
+      WHERE edge.source_id = ? OR edge.target_id = ? LIMIT 1`).get(input.id, input.id))
+      throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
+    store.db.prepare('DELETE FROM whiteboard_nodes WHERE id = ? AND project_id = ?').run(input.id, input.projectId);
+    arrangeWhiteboardColumn(store, input.projectId, existing.sectionId, undefined, write);
+  })();
 }
 
 export function createWhiteboardEdge(store: StudioStore, input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string; planState?: 'draft' | 'accepted' }): WhiteboardEdge {

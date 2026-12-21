@@ -1,3 +1,4 @@
+import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
 import { recordUnstartedSession, rejectedBeforeLaunch } from './local-launch-observations';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -18,9 +19,10 @@ import { assertBasisResume } from './worktree-basis-receipts';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { cardRunGate, reserveCardSession } from './parallel-runs';
 import { buildAntigravityArgs } from './antigravity';
-import { projectCodexWorkflowAccess } from './project-agent-rights';
+import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
+import { recordFinalReport } from './local-session-report';
 import { recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
@@ -107,35 +109,6 @@ export async function detectAgents(profiles: AgentPreset[] = [], env: NodeJS.Pro
     }
     return { ...await check, ...item };
   }));
-}
-
-function codexWorkflowProfileArgs(profileArgs: string[]): string[] {
-  const normalized: string[] = [];
-  for (let index = 0; index < profileArgs.length; index += 1) {
-    const arg = profileArgs[index]!;
-    if (arg === '--dangerously-bypass-approvals-and-sandbox') {
-      throw new Error('Unbeaufsichtigte Codex-Workflows erlauben keinen Sandbox-Bypass.');
-    }
-    if (arg === '--approve-for-me') continue;
-    if (arg === '--sandbox' || arg === '-s') {
-      const mode = profileArgs[++index];
-      if (mode !== 'workspace-write') throw new Error('Codex-Workflows mit automatischer Freigabe benötigen die workspace-write-Sandbox.');
-      continue;
-    }
-    if (arg.startsWith('--sandbox=') || arg.startsWith('-s=')) {
-      if (arg.slice(arg.indexOf('=') + 1) !== 'workspace-write') throw new Error('Codex-Workflows mit automatischer Freigabe benötigen die workspace-write-Sandbox.');
-      continue;
-    }
-    // A stored interactive profile may contain --cd, --add-dir or -c options
-    // that broaden an unattended run. Only these path-neutral flags carry over;
-    // model and effort are supplied by the validated step/column settings.
-    if (arg === '--ignore-user-config' || arg === '--skip-git-repo-check') {
-      normalized.push(arg);
-      continue;
-    }
-    throw new Error(`Unbeaufsichtigter Codex-Workflow unterstützt Profilargument ${arg} nicht. Modell und Effort in den Schritt-Einstellungen setzen.`);
-  }
-  return normalized;
 }
 
 export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'interactive' | 'one-shot', finalMessagePath?: string,
@@ -301,10 +274,12 @@ export class SessionRunner {
       : input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
-    const prompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
+    const basePrompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
       + (designContext ? `\n\n${designContext}` : '') + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '')
       + (sharedLaunch ? `\n\n${sharedLaunch.text}` : '') + metadataInstructions + browserInstructions + proofInstructions : '';
+    const previewHint = input.readOnly || input.previewApproval ? '' : resultModelHint(taskPrompt);
+    const prompt = basePrompt.length + previewHint.length <= 30_000 ? basePrompt + previewHint : basePrompt;
     if (prompt.length > 30_000 && memory) throw new Error('Auftrag und Kontext überschreiten 30.000 Zeichen. Bitte Auswahl oder Auftrag kürzen.');
     if (prompt.length > 30_000) throw new Error('Agent prompt exceeds 30000 characters');
     assertSafeModelContext([
@@ -627,6 +602,10 @@ export class SessionRunner {
         }
         finished = current.state === 'running'
           ? this.store.finishSession(row.id, exitCode === 0 && !patchIncomplete ? 'exited' : 'failed', exitCode) : null;
+        if (finished && finalMessage) {
+          try { recordFinalReport(this.store, finished, finalMessage); }
+          catch { /* Missing report must not prevent exit notification or workflow finalization. */ }
+        }
         try { this.proofs?.finish(row.id, finished?.state === 'exited'); }
         catch { this.store.appendOutput(row.id, '\n[Kein Screenshot gespeichert.]\n'); }
         if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
@@ -685,6 +664,12 @@ export class SessionRunner {
 
   /** An in-memory PTY handle proves only that this app still owns the local process. */
   hasLiveProcess(sessionId: string): boolean { return this.processes.has(sessionId); }
+
+  /** Show the same short-lived checkout hold before a user confirms another turn. */
+  hasPendingSessionCapture(sessionId: string): boolean {
+    const checkout = this.sessionCheckoutKeys.get(sessionId);
+    return checkout !== undefined && this.pendingGitCaptures.has(checkout);
+  }
 
   stop(sessionId: string): void {
     const child = this.processes.get(sessionId);

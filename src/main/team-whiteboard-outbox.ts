@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TeamWhiteboardOperation } from '../shared/team-whiteboard';
+import { MAX_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 
 interface Encryptor {
   isAsyncEncryptionAvailable(): Promise<boolean>;
@@ -19,7 +20,9 @@ export interface PendingTeamWhiteboardMutation {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const KINDS = new Set(['create-node', 'update-node', 'delete-node', 'create-edge', 'update-edge', 'delete-edge']);
+// Administrative project settings require a live confirmation and must never be replayed as drafts.
+const KINDS = new Set<TeamWhiteboardOperation['kind']>(['sync-board-cards', 'create-node', 'update-node', 'delete-node',
+  'create-edge', 'update-edge', 'delete-edge', 'create-column', 'update-column', 'delete-column', 'place-node']);
 const MAX_ITEMS = 100;
 const MAX_FILE = 1_500_000;
 const MAX_OPERATION = 16_000;
@@ -36,6 +39,12 @@ function checked(value: unknown): PendingTeamWhiteboardMutation {
     !item.operation || typeof item.operation !== 'object' || Array.isArray(item.operation) ||
     !KINDS.has(item.operation.kind) || Buffer.byteLength(JSON.stringify(item.operation), 'utf8') > MAX_OPERATION)
     throw new Error('Saved team Whiteboard mutation is invalid.');
+  if (item.operation.kind === 'sync-board-cards') {
+    const { cardIds } = item.operation;
+    if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_TEAM_BOARD_CARDS ||
+      !cardIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(cardIds).size !== cardIds.length)
+      throw new Error('Saved team Whiteboard mutation is invalid.');
+  }
   return { workspaceId: item.workspaceId, projectId: item.projectId, memberId: item.memberId,
     mutationId: item.mutationId, operation: item.operation, state: item.state! };
 }

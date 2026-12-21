@@ -454,5 +454,8 @@
 }
 @media (prefers-reduced-motion: reduce) { .wb-view .react-flow__node-default.wb-unsaved-node .wb-node-content { animation: none; } }
 
-.wb-inspector .wb-draft-status { min-height: 1.5em; font-size: 13px; }
+.wb-inspector .wb-draft-status { flex-shrink: 0; min-height: 1.5em; font-size: 13px; }
+@media (max-width: 600px) {
+  .wb-view .react-flow__controls { flex-direction: row; margin: 0 0 13px 6px; }
+}
 .wb-node-content .wb-checklist-unsaved { min-height: 1.4em; font-size: 12px; }

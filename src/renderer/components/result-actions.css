@@ -1,0 +1,42 @@
+.batch-results, .live-project { display: grid; gap: 10px; min-width: 0; }
+.result-action-title, .live-heading, .batch-target, .live-pages {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;
+}
+.result-action-title {
+  border: 0; width: 100%; background: transparent; padding: 4px 0; color: var(--text);
+  font: inherit; font-weight: 550; text-align: left;
+}
+.result-action-title svg:last-child, .batch-target code, .live-heading button { margin-left: auto; }
+.result-action-title[aria-expanded=true] svg:last-child { transform: rotate(90deg); }
+.result-action-title:hover, .live-pages button[aria-pressed=true] { color: var(--accent); text-decoration: underline; }
+.batch-selection { display: grid; gap: 10px; min-width: 0; }
+.batch-selection label { cursor: pointer; min-height: 32px; }
+.batch-target bdi, .live-heading bdi { min-width: 0; overflow-wrap: anywhere; }
+.batch-selection input[type=checkbox] { width: 16px; height: 16px; margin: 0 4px 0 0; accent-color: var(--accent); }
+.batch-changes { min-width: 0; }
+.batch-changes summary { cursor: pointer; font-weight: 500; padding: 5px 0; }
+.batch-changes summary:hover { text-decoration: underline; }
+.batch-diff [data-kind=file] { font-weight: 650; }
+.batch-diff [data-kind=info] { color: var(--muted); }
+.batch-diff [data-kind=added] { color: #22623f; }
+.batch-diff [data-kind=deleted] { color: #963326; }
+:root[data-theme=dark] .batch-diff [data-kind=added] { color: #9bd5aa; }
+:root[data-theme=dark] .batch-diff [data-kind=deleted] { color: #f0a696; }
+.batch-selection pre {
+  font: 12px/1.5 ui-monospace, Consolas, monospace; background: var(--bg); color: var(--text);
+  padding: 12px; margin: 0; border-radius: 6px; max-height: 16vh;
+  overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.batch-selection > button, .live-project > button:not(.live-picture) { justify-self: start; }
+.batch-receipt, .live-project p { color: var(--muted); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+.live-project code, .batch-target code { font-size: 12px; color: var(--muted); }
+.live-picture { display: block; position: relative; border: 1px solid var(--border); background: var(--bg); border-radius: 7px; padding: 0; overflow: hidden; cursor: zoom-in; }
+.live-picture img { width: 100%; max-height: 34vh; display: block; object-fit: contain; }
+.live-picture[aria-expanded=true] { cursor: zoom-out; }
+.live-picture[aria-expanded=true] img { max-height: none; }
+.live-picture svg { position: absolute; right: 8px; top: 8px; background: var(--surface); color: var(--text); border-radius: 4px; padding: 4px; box-sizing: content-box; }
+.live-pages select { max-width: 100%; min-width: 0; flex: 1 1 130px; }
+.joint-project .live-project { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+@media (max-width: 600px) {
+  .batch-results button, .live-project button, .batch-selection label { min-height: 44px; white-space: normal; }
+}

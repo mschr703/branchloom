@@ -2220,6 +2220,61 @@ it('limits bulk moves to the visible cards across both layouts and clears a draf
 const archivePreview = { archiveStamp: 'a'.repeat(32), plannedDueDate: '2028-04-04', completedAt: null };
 const archiveBoard = { ...board, supportsCardArchive: true, cards: [{ ...board.cards[0]!, ...archivePreview }] };
 
+it.each([false, true])('keeps one archive action across work area, presence and title updates (joint results: %s)', async joint => {
+  vi.useFakeTimers();
+  const view = setup(true, false, false, 'owner', { canAcceptPlan: true, canProposePlan: true });
+  const memberId = uuid('000000000097');
+  const archive = vi.fn();
+  Object.assign(window.studio, {
+    changeTeamCardArchive: archive, teamCardArchive: vi.fn(), teamJointOverview: vi.fn(), changeTeamWorkArea: vi.fn(),
+    teamManagerCoordination: vi.fn(async () => ({
+      workspaceId, projectId, canManage: true, canAnalyze: false, truncated: false, groups: [], proposals: [],
+      workAreas: { workspaceId, projectId, memberId, observedAt: Date.now(), canRequest: true, canManage: true,
+        lists: ['dependencies', 'schema', 'navigation'].map(area => ({ area, muted: false, revision: 0, requests: [] })) },
+    })),
+  });
+  const snapshot = (revision: number) => ({ ...archiveBoard, cards: [{ ...archiveBoard.cards[0]!, revision,
+    title: 'Task ' + revision, archiveStamp: String(revision).repeat(32),
+    ...(joint && { coordination: { id: uuid('000000000023'), openQuestions: 0 } }) }] });
+  const render = (teamPresence: TeamPresenceMember[]) => act(async () => {
+    view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} teamPresence={teamPresence} />);
+  });
+  const refresh = async () => {
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  };
+  const check = (title: string, allowed = true) => {
+    const drawer = view.host.querySelector('.remote-team-card-detail')!;
+    expect(drawer.querySelector('h3')?.textContent).toBe(title);
+    expect(drawer.querySelectorAll('.team-work-areas')).toHaveLength(1);
+    expect(drawer.querySelectorAll('.joint-trigger')).toHaveLength(joint ? 1 : 0);
+    expect(drawer.querySelectorAll('.team-card-archive-action')).toHaveLength(allowed ? 1 : 0);
+    expect([...drawer.querySelectorAll('button')].filter(button => button.textContent?.trim() === 'Karte archivieren'))
+      .toHaveLength(allowed ? 1 : 0);
+  };
+  try {
+    view.teamBoard.mockResolvedValue(snapshot(0));
+    await render([]);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    check('Task 0');
+    for (let revision = 1; revision <= 4; revision++) {
+      await render(revision % 2 ? [{ memberId: uuid('000000000096'), displayName: 'Jo', view: 'board', cardId,
+        observedAt: board.observedAt }] : []);
+      check('Task ' + (revision - 1));
+      view.teamBoard.mockResolvedValue(snapshot(revision));
+      await refresh();
+      check('Task ' + revision);
+    }
+    view.teamWorkspace.mockResolvedValue({ member: { id: memberId, role: 'editor' },
+      projects: [{ id: projectId, canProposePlan: true, canManageTask: false, canAcceptPlan: false }] });
+    await refresh();
+    check('Task 4', false);
+    expect(archive).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); vi.useRealTimers(); }
+});
+
 it('archives only on explicit review and restores the same card from the authorized team archive', async () => {
   const view = setup(true, false, false, 'owner', { canAcceptPlan: true });
   const scope = { workspaceId, projectId, expectedMemberId: uuid('000000000097') };

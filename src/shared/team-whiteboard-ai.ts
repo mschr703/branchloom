@@ -2,15 +2,18 @@ import type { TeamProjectMessageResult } from './team-project-discussion';
 
 export const TEAM_WHITEBOARD_AI_MESSAGE_PREFIX = 'AI-Entwurf · Team-Whiteboard\n';
 
-export interface TeamWhiteboardAiInput {
+export type TeamWhiteboardAiInput = {
   workspaceId: string;
   projectId: string;
   nodeIds: string[];
   question: string;
-  model: string;
-  thinkingMode?: 'fast' | 'standard';
   history?: TeamWhiteboardAiTurn[];
-}
+} & ({
+  provider?: 'ollama'; model: string; thinkingMode?: 'fast' | 'standard'; consent?: never;
+} | {
+  provider: 'codex'; model?: never; thinkingMode?: never;
+  consent: { confirmed: true; expectedMemberId: string; expectedBoardRevision: number };
+});
 
 export interface TeamWhiteboardAiSource {
   id: string;
@@ -29,6 +32,7 @@ export interface TeamWhiteboardAiReply {
   connections: Array<{ id: string; revision: number; sourceId: string; targetId: string; label: string }>;
   answer: string;
   citedNodeIds: string[];
+  provider?: 'ollama' | 'codex';
   model: string;
 }
 

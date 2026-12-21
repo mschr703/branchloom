@@ -1,0 +1,141 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { recordCodexObservedEvents } from '../../src/main/codex-observed-events';
+import { localRunEvidence, recordFinalReport } from '../../src/main/local-session-report';
+import { recordSessionLaunch, sessionRunEvidence } from '../../src/main/session-evidence';
+import { StudioStore } from '../../src/main/store';
+
+const stores: StudioStore[] = [];
+const roots: string[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) if (store.db.open) store.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+});
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-local-report-'));
+  roots.push(root);
+  const open = () => {
+    const store = new StudioStore(join(root, 'studio.sqlite'));
+    stores.push(store);
+    return store;
+  };
+  const store = open();
+  const projectId = store.createProject({ name: 'Synthetic', path: root }).id;
+  const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Search' });
+  const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
+  function start(mode: 'interactive' | 'one-shot' = 'one-shot') {
+    const session = store.createSession({ cardId: card.id, agentId: agent.id, codexEphemeral: mode === 'one-shot' });
+    recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode,
+      configuredModel: null, configuredEffort: null, profileArgumentCount: 0, promptDelivery: 'argv', sources: ['card-text'],
+      git: { scope: 'project', head: null, dirty: null, checkedAt: session.startedAt } });
+    return session;
+  }
+  const input = (sessionId: string) => ({ projectId, sessionId });
+  return { root, store, projectId, start, input, open };
+}
+
+it('keeps the first successful one-shot answer across restart, separate from later runs and generic evidence', () => {
+  const { root, store, projectId, start, input, open } = fixture();
+  const path = join(root, 'other');
+  mkdirSync(path);
+  const other = store.createProject({ name: 'Other', path });
+  const session = start();
+  store.appendOutput(session.id, 'Synthetic terminal output');
+  const finished = store.finishSession(session.id, 'exited', 0);
+  recordFinalReport(store, finished, '  Search updated.\r\nTests pending.\r\n[JARVIS_STEP_DONE]  ');
+  recordFinalReport(store, finished, 'Replayed response');
+  const retry = store.finishSession(start().id, 'exited', 0);
+  store.close();
+  const reopened = open();
+  const key = input(session.id);
+  expect(localRunEvidence(reopened, key).finalMessage).toBe('Search updated.\nTests pending.');
+  expect(localRunEvidence(reopened, input(retry.id))).not.toHaveProperty('finalMessage');
+  expect(() => localRunEvidence(reopened, { ...key, projectId: other.id })).toThrow();
+  expect(sessionRunEvidence(reopened, key)).not.toHaveProperty('finalMessage');
+  expect(JSON.stringify(reopened.snapshot(projectId))).not.toContain('Search updated.');
+  const usage = reopened.usageSessions({ projectId, since: session.startedAt });
+  expect(usage.sessions.map(row => row.id)).toContain(session.id);
+  expect(JSON.stringify(usage)).not.toContain('Search updated.');
+  reopened.db.prepare('DELETE FROM sessions WHERE id = ?').run(session.id);
+  expect(reopened.db.prepare('SELECT * FROM session_local_reports').all()).toEqual([]);
+});
+
+it('persists only visible JSON text fields, after decoding strings and removing unsafe values', () => {
+  const { store, start, input } = fixture();
+  const finished = store.finishSession(start().id, 'exited', 0);
+  const response = { result: 'Search updated.', message: 'Hidden alternative', reasoning: 'Private notes',
+    changes: ['Index added', { text: 'Nested event' }], tests: ['Passed', 'token=synthetic-value'],
+    blocker: 'Review pending', logs: ['Internal output'], context: 'Hidden context'.repeat(1_000) };
+  recordFinalReport(store, finished, ['```json', JSON.stringify(response).replace('token=', 'to\\u006ben='), '```'].join('\n'));
+  const expected = JSON.stringify({ summary: 'Search updated.', changes: ['Index added'], tests: ['Passed'], blockers: 'Review pending' });
+  expect(store.db.prepare('SELECT message FROM session_local_reports').all()).toEqual([{ message: expected }]);
+  expect(localRunEvidence(store, input(finished.id)).finalMessage).toBe(expected);
+});
+
+it('discards event streams, internal reasoning, malformed payloads and credential assignments before writing', () => {
+  const { store, start } = fixture();
+  const finished = store.finishSession(start().id, 'exited', 0);
+  const event = '{"type":"item.completed","message":"Internal event"}';
+  for (const value of [null, '', '[JARVIS_STEP_DONE]', event, event + '\n' + event, '[' + event + ']',
+    '{"role":"assistant","message":"Partial output"}', '{"summary":"Unfinished', '{"reasoning":"Internal text"}',
+    JSON.stringify({ summary: event, message: 'Hidden alternative' }), '<think>Internal</think>', 'Details\n<analysis>Internal</analysis>',
+    'Authorization: Bearer synthetic', 'TOKEN=synthetic', '{"summary":"password: synthetic"}',
+    'x'.repeat(64_001)]) recordFinalReport(store, finished, value);
+  expect(store.db.prepare('SELECT * FROM session_local_reports').all()).toEqual([]);
+});
+
+it('checks the saved launch and exact session even if a stale caller supplies a successful state', () => {
+  const { store, start, input } = fixture();
+  const running = start();
+  const forged = { ...running, state: 'exited' as const, exitCode: 0, endedAt: running.startedAt };
+  recordFinalReport(store, forged, 'Still running');
+  const failed = store.finishSession(running.id, 'failed', 0);
+  recordFinalReport(store, failed, 'Incomplete change');
+  recordFinalReport(store, { ...failed, state: 'exited' }, 'Contradicts stored failure');
+  const interactive = store.finishSession(start('interactive').id, 'exited', 0);
+  recordFinalReport(store, { ...interactive, codexEphemeral: true }, 'Interactive transcript');
+  const exit = store.finishSession(start().id, 'exited', 0);
+  recordFinalReport(store, { ...exit, projectId: 'other' }, 'Wrong project');
+  recordFinalReport(store, { ...exit, cardId: 'other' }, 'Wrong card');
+  expect(store.db.prepare('SELECT * FROM session_local_reports').all()).toEqual([]);
+  store.db.prepare('INSERT INTO session_local_reports VALUES (?, ?)').run(failed.id, 'Invalid old failure report');
+  store.db.prepare('INSERT INTO session_local_reports VALUES (?, ?)').run(exit.id, '{"type":"error","message":"Internal"}');
+  expect(localRunEvidence(store, input(failed.id))).not.toHaveProperty('finalMessage');
+  expect(localRunEvidence(store, input(exit.id))).not.toHaveProperty('finalMessage');
+});
+
+it('bounds long text without breaking Unicode or persisting an incomplete JSON document', () => {
+  const { store, start, input } = fixture();
+  const finished = store.finishSession(start().id, 'exited', 0);
+  const prefix = 'x'.repeat(7_998);
+  recordFinalReport(store, finished, JSON.stringify({ summary: prefix + '🪵 tail', tests: 'More' }));
+  expect(localRunEvidence(store, input(finished.id)).finalMessage).toBe(prefix + '…');
+});
+
+it('exposes only the four latest observed event metadata rows for the selected session', () => {
+  const { store, start, input } = fixture();
+  const session = start();
+  store.startCodexRawLog(session.id);
+  store.appendCodexRawLog(session.id, '{"type":"item.completed","text":"Private log"}\n');
+  store.appendOutput(session.id, 'Private terminal output');
+  recordCodexObservedEvents(store, session.id, [
+    { kind: 'turn-started' }, { kind: 'command-started' }, { kind: 'command-finished', result: 'completed', exitCode: 0 },
+    { kind: 'file-change', fileCount: 2 }, { kind: 'turn-completed' },
+  ]);
+  const key = input(session.id);
+  const local = localRunEvidence(store, key);
+  expect(local.recentEvents).toEqual([
+    { at: expect.any(String), kind: 'turn-completed', result: null, fileCount: null },
+    { at: expect.any(String), kind: 'file-change', result: null, fileCount: 2 },
+    { at: expect.any(String), kind: 'command-finished', result: 'completed', fileCount: null },
+    { at: expect.any(String), kind: 'command-started', result: null, fileCount: null },
+  ]);
+  expect(local).not.toHaveProperty('finalMessage');
+  expect(JSON.stringify(local)).not.toContain('Private');
+  expect(sessionRunEvidence(store, key)).not.toHaveProperty('recentEvents');
+  store.finishSession(session.id, 'exited', 0);
+  expect(localRunEvidence(store, input(start().id))).not.toHaveProperty('recentEvents');
+});

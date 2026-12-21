@@ -35,6 +35,7 @@ import type { UsageSessionPage } from './usage';
 import type { IntegrationItem } from './integration-queue';
 import type { AgentQuestion, AnswerAgentQuestions } from './agent-questions';
 import type { ConfirmTaskRevisionInput, TaskRevisionCleanupPreview, TaskRevisionHistory } from './task-revisions';
+import type { CardConversation, CardConversationKey, CreateConversationCardInput, SendCardMessageInput } from './card-conversation';
 
 export type SessionState = 'running' | 'exited' | 'failed' | 'stopped';
 export type WorkflowState = 'draft' | 'running' | 'paused' | 'done' | 'cancelled';
@@ -48,11 +49,17 @@ export type ProjectSort = 'name' | 'newest';
 export interface ProjectOrganization { groups: ProjectGroup[]; assignments: Record<string, string>; sort: ProjectSort }
 export type WhiteboardReference = { kind: 'card'; cardId: string } | { kind: 'idea'; ideaId: string } | { kind: 'folder' | 'file'; path: string };
 export type WhiteboardNodeShape = 'card' | 'step' | 'decision' | 'terminator' | 'document' | 'data' | 'note' | 'text';
+export const MAX_WHITEBOARD_IMAGE_SOURCE_BYTES = 4 * 1024 * 1024;
 export interface WhiteboardChecklistItem { id: string; text: string; done: boolean }
 export interface WhiteboardNode { id: string; projectId: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: WhiteboardNodeShape; reference: WhiteboardReference | null; linkedTask?: { cardId: string; columnId: string; columnName: string; archived: boolean } | null; sourceIdeaId?: string | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; checklistError?: boolean; planState?: 'draft' | 'accepted'; sectionId?: string | null; createdAt: string; updatedAt: string }
+export interface WhiteboardTaskPromotionInput {
+  projectId: string; nodeId: string; columnId: string;
+  /** The reviewed selection explicitly includes accepting the local draft with its new card. */
+  acceptDraft?: true;
+}
 export interface WhiteboardTaskPromotionPreview { projectId: string; nodeId: string; nodeUpdatedAt: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; sourceIdeaId: string | null; columnId: string; columnName: string; synthesisSources?: IdeaCardConversionPreview['synthesisSources']; previewToken: string }
 export interface IdeaCardConversionPreview { projectId: string; ideaId: string; ideaUpdatedAt: string; requestedColumnId: string; afterCardId?: string | null; placementLabel?: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; columnId: string; columnName: string; archived: boolean; synthesisSources?: Array<{ id: string; title: string; reviewedUpdatedAt: string; currentUpdatedAt: string | null; currentDisposition: 'open' | 'processed' | 'merged' | 'missing' }>; previewToken: string }
-export interface WhiteboardSection { id: string; projectId: string; title: string; x: number; y: number; width: number; height: number; createdAt: string; updatedAt: string }
+export interface WhiteboardSection { id: string; projectId: string; title: string; x: number; y: number; width: number; height: number; layout?: 'column'; createdAt: string; updatedAt: string }
 export type WhiteboardLineStyle = 'solid' | 'dashed';
 export type WhiteboardEndMarker = 'none' | 'arrow';
 export interface WhiteboardEdge { id: string; projectId: string; sourceId: string; targetId: string; label: string; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; createdAt: string; updatedAt: string; cardId: string | null; runDependency?: { childCardId: string; prerequisiteCardId: string } | null }
@@ -87,7 +94,7 @@ export interface SessionSearchHit { sessionId: string; cardId: string; cardTitle
 export interface WorkflowStep { id: string; columnId: string; agentId: string | null; requireApproval: boolean; model?: string | null; effort?: ColumnEffort | null; useWorktree?: boolean; parallel?: boolean; qualityReview?: boolean }
 export interface WorkflowStepHaltpoint { id: string; afterStepIndex: number; stepId: string; state: 'requested' | 'reached'; requestedAt: string; reachedAt: string | null }
 export interface Workflow { cardReview?: { stamp: string; cardId: string; revision: number; criteria: string[] }; plan?: import('./workflow-plan').WorkflowPlanMember; id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; createdAt: string; updatedAt: string }
-export interface ProjectQueue { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; pauseReason: string | null; completedCount: number; updatedAt: string | null; continueBlocked?: boolean; autoResumeIdle?: boolean; autoResumeAfterRestart?: boolean; autoTest?: boolean; autoQa?: boolean; autoIntegrateUnreviewed?: boolean; autoApproveRouteSteps?: boolean; runUntil?: string | null }
+export interface ProjectQueue { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; pauseReason: string | null; completedCount: number; updatedAt: string | null; continueBlocked?: boolean; autoResumeIdle?: boolean; autoResumeAfterRestart?: boolean; autoTest?: boolean; autoQa?: boolean; autoIntegrateUnreviewed?: boolean; autoApproveRouteSteps?: boolean; runUntil?: string | null; requestStopAtDeadline?: true }
 export interface ProjectRunPauseActivity { kind: 'agent' | 'team-agent' | 'integration-test' | 'integration'; id: string; cardId: string; title: string; startedAt: string }
 export interface ProjectRunPause { projectId: string; state: 'active' | 'requested' | 'paused'; requestedAt: string | null; running: ProjectRunPauseActivity[] }
 export interface WorkflowAgentSettings { agentId: string | null; model: string | null; effort: 'low' | 'medium' | 'high' | null }
@@ -226,6 +233,7 @@ export interface StudioAPI {
   addProjectToTeamWorkspace(input: { projectId: string; workspaceId: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   inviteTeamMember(input: { projectId: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; transport?: 'local' | 'tailnet' | 'lan'; lanOrigin?: string }): Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
   openTeamLanGuide(): Promise<void>;
+  openCommunityPage(page: 'repository' | 'issues'): Promise<void>;
   teamTailnetStatus(projectId: string): Promise<import('../main/team-local-service').TeamTailnetStatus>;
   probeTeamTailnet(): Promise<import('../main/team-review-tailnet').TailnetProbe>;
   testTeamTailnet(projectId: string): Promise<boolean>;
@@ -386,7 +394,7 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
   teamCardDraft(input: DraftReadTarget): Promise<import('../main/team-card-draft').TeamCardDraft>;
-  teamWhiteboard(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
+  teamWhiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
   localOllamaModels(): Promise<string[]>;
   discussTeamWhiteboardSelection(input: import('./team-whiteboard-ai').TeamWhiteboardAiInput):
     Promise<import('./team-whiteboard-ai').TeamWhiteboardAiReply>;
@@ -394,7 +402,7 @@ export interface StudioAPI {
     Promise<import('./team-whiteboard-ai').ShareTeamWhiteboardAiResult>;
   listTeamPlanRequests(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamPlanRequest[]>;
   previewTeamPlanBundle(input: { workspaceId: string; projectId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundlePreview>;
-  listTeamPlanBundles(input: { workspaceId: string; projectId: string }): Promise<import('./team-whiteboard').TeamPlanBundleRequest[]>;
+  listTeamPlanBundles(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamPlanBundleRequest[]>;
   submitTeamPlanBundle(input: { workspaceId: string; projectId: string; previewToken: string;
     mutationId: string } & import('./team-whiteboard').TeamPlanBundleInput): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   acceptTeamPlanBundle(input: { workspaceId: string; projectId: string; previewToken: string;
@@ -417,21 +425,21 @@ export interface StudioAPI {
   pendingTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string }):
     Promise<import('../main/team-project-message-outbox').PendingTeamProjectMessage[]>;
   discardTeamProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string }): Promise<void>;
-  previewTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+  previewTeamPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
-  submitTeamPlanRequest(input: { workspaceId: string; projectId: string; nodeId: string;
+  submitTeamPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; sourceRevision: number; previewToken: string;
     mutationId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
   decideTeamPlanRequest(input: { workspaceId: string; projectId: string; requestId: string;
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanRequestResult>;
-  mutateTeamWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string;
+  mutateTeamWhiteboard(input: { workspaceId: string; projectId: string; mutationId: string; expectedMemberId?: string;
     operation: import('./team-whiteboard').TeamWhiteboardOperation }): Promise<import('./team-whiteboard').TeamWhiteboardMutationResult>;
   pendingTeamWhiteboardMutations(input: { workspaceId: string; projectId: string }):
     Promise<import('../main/team-whiteboard-outbox').PendingTeamWhiteboardMutation[]>;
   discardTeamWhiteboardMutation(input: { workspaceId: string; projectId: string; mutationId: string }): Promise<void>;
-  previewTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+  previewTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
-  acceptTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; nodeId: string;
+  acceptTeamWhiteboardPromotion(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; previewToken: string; mutationId: string;
     existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionResult>;
   setTeamWhiteboardSelection(input: { workspaceId: string; projectId: string; clientId: string;
@@ -575,17 +583,18 @@ export interface StudioAPI {
   createCardFromWhiteboardImpact(input: { projectId: string; nodeId: string; referencePath: string; site: WhiteboardDirectImporter; columnId: string; title: string; description: string }): Promise<Card>;
   previewRepoMap(projectId: string): Promise<import('./repo-map').RepoMapProposal>;
   acceptRepoMap(input: { projectId: string; fingerprint: string; nodeIds: string[] }): Promise<import('./repo-map').RepoMapImportResult>;
+  syncWhiteboardCards(input: { projectId: string; cardIds: string[] }): Promise<{ added: number }>;
   createWhiteboardNode(input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' }): Promise<WhiteboardNode>;
-  chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null }): Promise<WhiteboardNode | null>;
+  chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null; transferredPng?: Uint8Array }): Promise<WhiteboardNode | null>;
   whiteboardImage(input: { projectId: string; nodeId: string }): Promise<string>;
   replaceWhiteboardImage(input: { projectId: string; nodeId: string; expectedUpdatedAt: string }): Promise<WhiteboardNode | null>;
   updateWhiteboardNode(input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; expectedUpdatedAt?: string }): Promise<WhiteboardNode>;
-  createWhiteboardSection(input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number }): Promise<WhiteboardSection>;
+  createWhiteboardSection(input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number; layout?: 'column' }): Promise<WhiteboardSection>;
   updateWhiteboardSection(input: { projectId: string; id: string; title?: string; x?: number; y?: number; width?: number; height?: number; expectedUpdatedAt?: string }): Promise<WhiteboardSection>;
   deleteWhiteboardSection(input: { projectId: string; id: string }): Promise<void>;
   acceptWhiteboardNodeDraft(input: { projectId: string; nodeId: string; expectedUpdatedAt: string }): Promise<WhiteboardNode>;
-  previewWhiteboardTaskPromotion(input: { projectId: string; nodeId: string; columnId: string }): Promise<WhiteboardTaskPromotionPreview>;
-  promoteWhiteboardNodeToCard(input: { projectId: string; nodeId: string; columnId: string; expectedUpdatedAt: string; previewToken: string }): Promise<Card>;
+  previewWhiteboardTaskPromotion(input: WhiteboardTaskPromotionInput): Promise<WhiteboardTaskPromotionPreview>;
+  promoteWhiteboardNodeToCard(input: WhiteboardTaskPromotionInput & { expectedUpdatedAt: string; previewToken: string }): Promise<Card>;
   openWhiteboardMaterialUrl(input: { projectId: string; nodeId: string }): Promise<void>;
   deleteWhiteboardNode(input: { projectId: string; id: string }): Promise<void>;
   createWhiteboardEdge(input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string }): Promise<WhiteboardEdge>;
@@ -606,6 +615,9 @@ export interface StudioAPI {
   setCardCompleted(input: { id: string; completed: boolean }): Promise<Card>;
   cardScheduleEvents(cardId: string): Promise<import('./card-schedule').CardScheduleEvent[]>;
   taskRevisionHistory(input: { projectId: string; cardId: string }): Promise<TaskRevisionHistory>;
+  cardConversation(input: CardConversationKey): Promise<CardConversation>;
+  createConversationCard(input: CreateConversationCardInput): Promise<Card>;
+  sendCardMessage(input: SendCardMessageInput): Promise<CardConversation>;
   previewTaskRevisionCleanup(input: { projectId: string; cardId: string; revisionId: string }): Promise<TaskRevisionCleanupPreview>;
   confirmTaskRevision(input: ConfirmTaskRevisionInput): Promise<TaskRevisionHistory>;
   submitTaskRevision(input: { projectId: string; cardId: string; revisionId: string; sessionId: string }): Promise<TaskRevisionHistory>;
@@ -705,9 +717,9 @@ export interface StudioAPI {
   setWorkflowState(input: { id: string; state: 'running' | 'paused'; expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } }): Promise<Workflow>;
   setWorkflowStepHaltpoint(input: { id: string; afterStepIndex: number | null }): Promise<Workflow>;
   workflowRunEvidence(input: { projectId: string; workflowId: string }): Promise<import('./workflow-evidence').WorkflowRunEvidence>;
-  queueStartPreview(input: { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string }): Promise<import('./queue-start-review').QueueStartReview>;
+  queueStartPreview(input: { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string; requestStopAtDeadline?: true }): Promise<import('./queue-start-review').QueueStartReview>;
   setProjectQueue(input: { projectId: string; state: QueueState; templateWorkflowId?: string; runUntil?: string | null;
-    durationHours?: 0 | 1 | 4 | 8; endAt?: string; reviewToken?: string }): Promise<ProjectQueue>;
+    durationHours?: 0 | 1 | 4 | 8; endAt?: string; reviewToken?: string; requestStopAtDeadline?: true }): Promise<ProjectQueue>;
   setQueueContinueBlocked(input: { projectId: string; enabled: boolean }): Promise<ProjectQueue>;
   setQueueAutoResumeIdle(input: { projectId: string; enabled: boolean }): Promise<ProjectQueue>;
   setQueueAutoResumeAfterRestart(input: { projectId: string; enabled: boolean }): Promise<ProjectQueue>;
@@ -778,7 +790,17 @@ export interface StudioAPI {
   reviewProjectConflicts(projectId: string): Promise<ProjectConflictRadarResult>;
   integrationQueue(projectId: string): Promise<IntegrationItem[]>;
   integrationResultFolder(projectId: string): Promise<import('./integration-results').IntegrationResultFolder>;
+  resultBatchCandidates(projectId: string): Promise<import('./result-batch').ResultBatchCard[]>;
+  resultBatchHistory(projectId: string): Promise<import('./result-batch').ResultBatchReceipt[]>;
+  previewResultBatch(input: import('./result-batch').ResultBatchSelection): Promise<import('./result-batch').ResultBatchPreview>;
+  integrateResultBatch(input: import('./result-batch').ResultBatchApproval): Promise<import('./result-batch').ResultBatchReceipt>;
+  livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
+  liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;
+  resultWebsiteFrame(input: { projectId: string; head: string; mobile: boolean }): Promise<import('./team-joint-project').JointProjectFrame>;
+  resultStudioTargets(scope: import('./result-models').ModelScope): Promise<import('./result-models').StudioTarget[]>;
+  resultModels(input: import('./result-models').ModelRequest): Promise<import('./result-models').ModelResults>;
   projectStaticPreviewStatus(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview | null>;
+  openResultDirectory(projectId: string): Promise<void>;
   projectStaticPreviewAvailability(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreviewAvailability>;
   startProjectStaticPreview(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview>;
   openProjectStaticPreview(projectId: string): Promise<void>;

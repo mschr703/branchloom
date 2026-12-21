@@ -55,6 +55,11 @@ it('requires an explicit admin review and a reason for rejection', async () => {
   const view = setup(true);
   try { await view.render();
     expect(view.decide).not.toHaveBeenCalled();
+    const group = view.host.querySelector<HTMLDetailsElement>('.team-request-group > details')!;
+    expect(group.open).toBe(false);
+    await act(async () => group.querySelector('summary')!.click());
+    expect(group.open).toBe(true);
+    expect(view.decide).not.toHaveBeenCalled();
     const detail = view.host.querySelector<HTMLDetailsElement>('.team-plan-decision')!;
     await act(async () => { detail.open = true; detail.dispatchEvent(new Event('toggle')); });
     const buttons = [...view.host.querySelectorAll<HTMLButtonElement>('.team-plan-decision-actions button')];

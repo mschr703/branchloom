@@ -38,18 +38,36 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
     const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
     chatNav.click();
+    const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
+    privateScope.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'project chat');
+    const floating = await wait(() => document.querySelector('.project-chat-layer.dock[open]:not(:modal)'), 'floating chat');
+    if (getComputedStyle(floating).pointerEvents !== 'none' || getComputedStyle(chat).pointerEvents !== 'auto' ||
+        floating.querySelector('.project-chat-backdrop')) throw Error('Chat intercepts clicks outside the window');
     const question = chat.querySelector('#project-chat-message');
     const questionSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     if (!question || !questionSetter) throw new Error('Project question editor is unavailable.');
-    questionSetter.call(question, 'BRANCHLOOM_CHAT_CANVAS_SMOKE');
+    questionSetter.call(question, 'Kanban BRANCHLOOM_CHAT_CANVAS_SMOKE');
     question.dispatchEvent(new Event('input', { bubbles: true }));
     const ask = await wait(() => chat.querySelector('.project-chat-compose button[type="submit"]:not([disabled])'), 'ask action');
     ask.click();
     const draft = await wait(() => chat.querySelector('.project-chat-draft'), 'sourced canvas outline');
-    await wait(() => draft.querySelector('.project-chat-source-id') || chat.querySelector('.project-chat-source-id'), 'source citation');
+    const stage = document.querySelector('.project-stage');
+    if (!stage) throw Error('Project surface missing');
+    if (stage.clientWidth >= 820 && stage.clientHeight >= 380) {
+      const rail = await wait(() => document.querySelector('.project-chat-layer.side[open]'), 'automatic Kanban side chat');
+      const board = stage.querySelector('.view-area');
+      if (rail.matches(':modal') || board.getBoundingClientRect().right > rail.getBoundingClientRect().left + 1 ||
+          chat.querySelector('#project-chat-message') !== question) throw Error('Chat blocked the board or remounted its draft');
+      rail.querySelector('.project-chat-side-toggle').click();
+      await wait(() => document.querySelector('.project-chat-layer.dock[open]:not(:modal)'), 'return to floating chat');
+    }
+    chat.querySelector('.project-chat-info').click();
+    await wait(() => chat.querySelector('.project-chat-sources:not([hidden]) .project-chat-source-id'), 'source citation');
     if (!chat.textContent?.includes('task:' + sourceId)) throw new Error('Synthetic answer did not cite the saved card.');
     if ((await window.studio.whiteboard(projectId)).nodes.length !== 0) throw new Error('Chat created a Whiteboard box before the explicit click.');
+    if (!chat.querySelector('.project-chat-sources:not([hidden]) .project-chat-source-id')) throw Error('Sources unavailable');
+    chat.querySelector('.project-chat-info').click();
     const title = draft.querySelector('input');
     const titleSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     if (!title || !titleSetter) throw new Error('Canvas title editor is unavailable.');
@@ -91,12 +109,16 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
     const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation after reload');
     chatNav.click();
+    const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
+    privateScope.click();
     await wait(() => document.querySelector('.project-chat-transcript')?.textContent?.includes('The saved source is task:'), 'saved conversation after reload');
     const threads = await window.studio.listProjectChatThreads(projectId);
     if (threads.length !== 1) throw new Error('The saved project conversation was not listed after reload.');
     const savedChat = await window.studio.getProjectChatThread({ projectId, id: threads[0].id });
     if (savedChat.turns.length !== 2 || savedChat.turns[1].sources[0]?.snippet !== '')
       throw new Error('Conversation history lost its answer or retained raw source excerpts.');
+    document.querySelector('.project-chat-close')?.click();
+    await wait(() => document.querySelector('.project-chat-host.dock[hidden]'), 'close chat');
     const whiteboardNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Whiteboard'), 'Whiteboard navigation');
     whiteboardNav.click();
@@ -116,7 +138,7 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
       if (!nav) throw new Error('Project Chat navigation is missing after the canvas save.');
       nav.click();
       for (let attempt = 0; attempt < 60; attempt++) {
-        if (document.querySelector('.project-chat-host.page .project-chat[aria-label="Projektgespräch"]')) return true;
+        if (document.querySelector('.project-chat-host.dock:not([hidden]) .project-chat[aria-label="Projektgespräch"]')) return true;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       throw new Error('Project Chat did not reopen for the screenshot.');

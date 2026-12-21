@@ -22,6 +22,7 @@ import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import type { TeamConnectionStore } from './team-connection-store';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
+import type { TeamMemberRunEventKind } from './team-workspace';
 import { managerProposal } from './team-manager-proposal';
 import { isVisualReviewer } from './visual-review-cli';
 import { planTeamSpecialists, specialistStep } from './team-manager-specialists';
@@ -33,7 +34,7 @@ import { ManagerFollowups, followupRunKey, type FollowupFacts } from './manager-
 import { reviewTaskNotSent, type ManagerReviewTaskRequest } from '../shared/manager-review-task';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'projectMembers' | 'board' | 'teamManagerCoordination' | 'teamManagerSettings'>
-  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy' | 'memberRunEvents' | 'listTeamTopicMutes' | 'managerReviewTask' | 'checkoutSession' | 'teamCoordination'>>;
+  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy' | 'memberRunEvents' | 'cardRunEvents' | 'listTeamTopicMutes' | 'managerReviewTask' | 'checkoutSession' | 'teamCoordination'>>;
 type Code = typeof errors[keyof typeof errors];
 type Target = { id: string; revision: number; available: boolean };
 type Pending = { scope: DeviceManagerScope; agentId: string; digest: string; approval: string; expires: number;
@@ -107,12 +108,16 @@ function activity(card: CollaborativeTeamBoard['cards'][number], observedAt: str
 }
 
 /** A card discussion can narrow the source set, never supply new cards or arbitrary model context. */
-function focusBoard(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, focus: ManagerFocus) {
+function focusBoard(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, focus: ManagerFocus, runId?: string) {
   if (!focus || !validManagerId(focus.cardId) || !Number.isSafeInteger(focus.revision) || focus.revision < 0 ||
     Object.keys(focus).length !== 2) fail(errors.input);
   const card = board.cards.find(item => item.id === focus.cardId);
   if (!card || card.revision !== focus.revision ||
     new Set(board.cards.map(item => item.id.toLowerCase())).size !== board.cards.length) fail(errors.changed);
+  if (runId) {
+    if (card.memberRun && card.memberRun.runId !== runId) fail(errors.changed);
+    return { ...board, cards: [card], truncated: false };
+  }
   const group = overview.groups.find(item => item.cardIds.includes(card.id));
   const selected = new Set([...(group?.cardIds ?? []),
     ...(card.runGate?.dependencies.map(dependency => dependency.prerequisiteCardId) ?? [])]);
@@ -121,6 +126,14 @@ function focusBoard(board: CollaborativeTeamBoard, overview: TeamManagerCoordina
   if (peers.length > 15) fail(errors.changed);
   return { ...board, cards: [card, ...peers], truncated: board.truncated || peers.length !== selected.size };
 }
+
+// Coordinator event kinds are reports. They contain no explanation, diff or verification of integration.
+const runReport: Record<TeamMemberRunEventKind, string> = {
+  reserved: 'Reservierung gemeldet', dispatching: 'Start angefordert', running: 'Laufend gemeldet',
+  succeeded: 'Erfolg gemeldet', failed: 'Fehler gemeldet', cancelled: 'Vor dem Start abgebrochen',
+  expired: 'Reservierung beendet', stop_requested: 'Stopp angefordert, Ende offen',
+  owner_resolved: 'Ungewisser Lauf durch Eigentümer aufgelöst',
+};
 
 const topicState = {
   prerequisite: 'Vorgänger nicht bereit', question: 'Offene Rückfrage', changed: 'Absprache veraltet',
@@ -140,14 +153,15 @@ function privacyMask(names: string[]) {
 }
 
 /** The model gets only numbered public board facts. IDs, assignments, names, drafts and receipts stay in Main. */
-function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, question: string, names: string[], focused: boolean) {
+function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, question: string, names: string[], focused: boolean,
+  runActivity?: string) {
   // A genuinely empty project is valid. An incomplete read must never masquerade as one.
   if (!board.cards.length && (board.truncated || overview.truncated || overview.groups.length)) fail(errors.empty);
   const columns = new Map(board.columns.map(c => [c.id, c.name]));
   const linked = new Set(overview.groups.flatMap(group => group.cardIds.map(id => id.toLowerCase())));
   const targets: Target[] = [];
   const cards: DeviceManagerCard[] = [];
-  let truncated = board.truncated || overview.truncated;
+  let truncated = !runActivity && (board.truncated || overview.truncated);
   let size = Buffer.byteLength(JSON.stringify({ question, cards }));
   const mask = privacyMask(names);
   const field = (value: string, max: number) => {
@@ -167,7 +181,7 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
       if (!column || !validManagerId(card.id) || !Number.isSafeInteger(card.revision) || card.revision < 0) fail(errors.input);
       const group = focused ? overview.groups.find(item => item.cardIds.includes(card.id)) : undefined;
       const selected = focused && cards.length === 0;
-      const progress = selected && recentFailure(board, card) ? 'Zuletzt Fehler gemeldet' : activity(card, board.observedAt);
+      const progress = runActivity ?? (selected && recentFailure(board, card) ? 'Zuletzt Fehler gemeldet' : activity(card, board.observedAt));
       const extra = focused ? topicState[specialistStep(card, group)] : '';
       const due = selected && card.plannedDueDate && validCalendarDate(card.plannedDueDate) ? 'Termin ' + card.plannedDueDate : '';
       const fact = { number: cards.length + 1, title: field(card.title, 160), column: field(column, 80),
@@ -411,19 +425,38 @@ export class DeviceManagerService {
     } catch (reason) { throw safeFailure(reason); }
   }
 
-  private async prepare(scope: DeviceManagerScope, question: string, focus?: ManagerFocus, agentQuestion?: AgentQuestionAdvice) {
+  private async prepare(scope: DeviceManagerScope, question: string, focus?: ManagerFocus, agentQuestion?: AgentQuestionAdvice, runId?: string) {
     if (typeof question !== 'string' || !question.trim() || question.length > 600) fail(errors.input);
+    if (runId !== undefined && (!validManagerId(runId) || !focus || agentQuestion !== undefined)) fail(errors.input);
     if (agentQuestion !== undefined && !validAgentAdvice(agentQuestion, focus)) fail(errors.input);
     const { connection, board: allCards, overview, roster, names, membership, deputy } = await this.authorized(scope, focus);
-    const board = focus === undefined ? allCards : focusBoard(allCards, overview, focus);
+    const board = focus === undefined ? allCards : focusBoard(allCards, overview, focus, runId);
     const settings = this.local(scope, deputy);
     const agents = this.store.agents();
     const agent = agents.find(a => a.id === settings.agentId && isVisualReviewer(a));
     if (!agent) fail(errors.profile);
-    const { cards, targets, truncated, bytes, mask } = projectCards(board, overview, question, names, !!focus);
-    const group = focus && overview.groups.find(item => item.cardIds.includes(focus.cardId));
     let blocker: DeviceManagerInput['blocker'];
     let evidence: string | undefined;
+    let runActivity: string | undefined;
+    if (runId && focus) {
+      if (!this.remote.cardRunEvents) fail(errors.unavailable);
+      // Re-read the exact authenticated stream for preview, consent and receipt. Never substitute recentMemberRuns.
+      const page = await this.remote.cardRunEvents({ workspaceId: scope.workspaceId, expectedMemberId: scope.memberId,
+        projectId: scope.projectId, cardId: focus.cardId, runId });
+      if ((await this.connection(scope)).token !== connection || projectPauseRequested(this.store, scope.projectId) ||
+        (deputy?.assignment && deputy.assignment.expiresAt <= Date.now())) fail(errors.denied);
+      const last = page.events.at(-1);
+      if (!last || !Object.hasOwn(runReport, last.kind) || page.events.some(event =>
+        event.projectId !== scope.projectId || event.cardId !== focus.cardId || event.runId !== runId) ||
+        Date.parse(last.occurredAt) > Date.parse(page.observedAt)) fail(errors.changed);
+      evidence = hash([runId, last.sequence, last.actorId, last.kind, last.occurredAt, last.reviewMove]);
+      const move = last.kind === 'succeeded' && last.reviewMove &&
+        (last.reviewMove.afterGroupCheck ? 'Nach gemeinsamer Prüfung in Review' : 'In Review verschoben');
+      const at = new Date(last.occurredAt).toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
+      runActivity = [runReport[last.kind], at, move].filter(Boolean).join(' · ');
+    }
+    const { cards, targets, truncated, bytes, mask } = projectCards(board, overview, question, names, !!focus && !runId, runActivity);
+    const group = focus && !runId ? overview.groups.find(item => item.cardIds.includes(focus.cardId)) : undefined;
     if (agentQuestion) {
       const { ref, includeText, topic } = agentQuestion;
       const run = board.cards[0]?.memberRun;
@@ -454,12 +487,12 @@ export class DeviceManagerService {
         blocker = { topic, text };
       } else blocker = { topic };
     }
-    const bindings = board.cards.slice(0, cards.length).map(c => [c.columnId, c.coordination?.id, c.memberRun?.runId,
+    const bindings = runId ? [] : board.cards.slice(0, cards.length).map(c => [c.columnId, c.coordination?.id, c.memberRun?.runId,
       c.runningSince, c.completedAt, c.assigneeMemberId, c.runGate, c.labels, c.coordination?.openQuestions,
       c.id === focus?.cardId ? recentFailure(board, c)?.runId : undefined]);
     const skills = reviewSkills(this.store, { projectId: scope.projectId, assignmentId: deputy?.assignment?.id, assignmentRevision: deputy?.revision,
       team: { workspaceId: scope.workspaceId, expectedMemberId: scope.memberId } });
-    const specialists = planTeamSpecialists(board, overview, roster, cards, question, agent, agents, truncated,
+    const specialists = runId ? [] : planTeamSpecialists(board, overview, roster, cards, question, agent, agents, truncated,
       focus?.cardId, skills.reviewers, agentQuestion?.topic);
     for (const { plan } of specialists) {
       const match = skills.active.find(item => item.role === plan.task.role);
@@ -472,6 +505,7 @@ export class DeviceManagerService {
       evidence, focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, runs]]);
     return { agent, connection, digest, targets, mask, specialists, deputy, blocker, preview: { ...settings, cards, question, truncated,
       bytes: blocker ? deviceManagerPromptSize(question, cards, blocker) : bytes,
+      ...(runId ? { runId } : {}),
       ...(agentQuestion ? { agentQuestion, ...(blocker?.text && { agentQuestionText: blocker.text }) } : {}),
       ...(focus ? { focus: { cardId: focus.cardId, revision: focus.revision },
         focusSources: targets.map(({ id, revision }) => ({ cardId: id, revision })) } : {}) } };
@@ -483,7 +517,7 @@ export class DeviceManagerService {
     this.pending = undefined;
     this.preparing = scope;
     try {
-      const { digest, preview, agent, specialists, deputy } = await this.prepare(scope, input.question, input.focus, input.agentQuestion);
+      const { digest, preview, agent, specialists, deputy } = await this.prepare(scope, input.question, input.focus, input.agentQuestion, input.runId);
       if (this.preparing !== scope) fail(errors.changed);
       if (preview.attempts >= limit) fail(errors.limit);
       const approval = createHmac('sha256', this.secret).update(digest).update(randomUUID()).digest('hex');
@@ -578,7 +612,7 @@ export class DeviceManagerService {
     if (this.active) fail(errors.busy);
     const pending = this.pending;
     if (input.confirmed !== true || typeof input.approval !== 'string' ||
-      Object.keys(input).some(k => !['workspaceId', 'projectId', 'memberId', 'question', 'approval', 'confirmed', 'specialistApprovals', 'specialistDecision', 'focus', 'agentQuestion'].includes(k)))
+      Object.keys(input).some(k => !['workspaceId', 'projectId', 'memberId', 'question', 'approval', 'confirmed', 'specialistApprovals', 'specialistDecision', 'focus', 'agentQuestion', 'runId'].includes(k)))
       fail(errors.input);
     if (!pending || !matches(pending.scope, scope) || pending.approval !== input.approval || pending.expires <= Date.now())
       fail(errors.changed);
@@ -595,7 +629,7 @@ export class DeviceManagerService {
     const question = input.question;
     try {
       const recheck = async () => {
-        const current = await this.prepare(scope, question, input.focus, input.agentQuestion);
+        const current = await this.prepare(scope, question, input.focus, input.agentQuestion, input.runId);
         if (signal.aborted || current.digest !== pending.digest || pending.expires <= Date.now()) fail(errors.changed);
         return current;
       };
@@ -625,22 +659,24 @@ export class DeviceManagerService {
       let managerTokens: CodexTokenUsage | undefined;
       const result = await this.invoke(active, before.connection, () => this.run({ agent: before.agent, signal, question,
         cards: before.preview.cards, ...(input.focus ? { focused: true as const } : {}),
+        ...(before.preview.runId ? { runOnly: true as const } : {}),
         ...(before.blocker ? { blocker: before.blocker } : {}),
         ...(notes.length ? { advice: notes } : {}) }, usage => { managerTokens = usage; }));
       if (signal.aborted) fail(errors.cancelled);
-      const after = await this.prepare(scope, question, input.focus, input.agentQuestion);
+      const after = await this.prepare(scope, question, input.focus, input.agentQuestion, input.runId);
       if (signal.aborted || after.digest !== pending.digest) fail(errors.changed);
       let checked: DeviceManagerResult;
       try { checked = checkedDeviceManagerResult(result, after.preview.cards); }
       catch { fail(errors.invalidAnswer); }
       if (after.mask(checked.answer) !== checked.answer || (input.focus && !checked.references.includes(1)) ||
         notes.some(note => !checked.references.includes(note.number))) fail(errors.invalidAnswer);
-      if (after.blocker && (checked.draft || checked.proposals.length)) fail(errors.invalidAnswer);
+      if ((after.blocker || after.preview.runId) && (checked.draft || checked.proposals.length)) fail(errors.invalidAnswer);
       const draft = checked.draft;
       if (draft && (after.mask(draft.text) !== draft.text || (input.focus && draft.target !== 1))) fail(errors.invalidAnswer);
       const choices = input.focus ? undefined : targetChoices(after.preview, checked.references, after.targets);
       const target = draft && !choices && after.targets[draft.target - 1];
       return { ...scope, answer: checked.answer, references: checked.references.map(n => after.targets[n - 1]!.id),
+        ...(after.preview.runId ? { runId: after.preview.runId } : {}),
         ...(choices && { targetChoices: choices }),
         ...(draft && { draft: target
           ? { kind: draft.kind, text: draft.text, cardId: target.id, revision: target.revision }

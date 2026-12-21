@@ -192,6 +192,39 @@ const labels = {
   hour: { de: '1 Stunde', en: '1 hour', fr: '1 heure', 'zh-CN': '1 小时', ru: '1 час' },
   fourHours: { de: '4 Stunden', en: '4 hours', fr: '4 heures', 'zh-CN': '4 小时', ru: '4 часа' },
   eightHours: { de: '8 Stunden', en: '8 hours', fr: '8 heures', 'zh-CN': '8 小时', ru: '8 часов' },
+  timeWindow: { de: 'Zeitraum', en: 'Time window', fr: 'Durée', 'zh-CN': '运行时限', ru: 'Период работы' },
+  untilTime: { de: 'Bis {0}', en: 'Until {0}', fr: 'Jusqu’au {0}', 'zh-CN': '截至 {0}', ru: 'До {0}' },
+  fromConfirmation: {
+    de: '{0} ab Bestätigung', en: '{0} from confirmation', fr: '{0} à compter de la confirmation',
+    'zh-CN': '确认后运行 {0}', ru: '{0} с момента подтверждения',
+  },
+  afterDeadline: {
+    de: 'Danach startet die Queue keine weiteren Schritte oder Karten. Der laufende Schritt darf enden.',
+    en: 'After that, the queue starts no more steps or cards. A running step can finish.',
+    fr: 'La file ne lancera ensuite plus aucune étape ni carte. L’étape en cours pourra se terminer.',
+    'zh-CN': '到期后队列不再启动新步骤或卡片。正在运行的步骤可以完成。',
+    ru: 'Затем очередь перестанет запускать шаги и карточки. Текущий шаг сможет завершиться.',
+  },
+  deadlineStop: {
+    de: 'Zum Ablauf den Stopp des laufenden Queue-Agenten anfordern',
+    en: 'Ask the running queue agent to stop at the deadline',
+    fr: 'Demander l’arrêt de l’agent de la file à l’échéance',
+    'zh-CN': '到期时请求停止正在运行的队列智能体',
+    ru: 'Запросить остановку текущего агента очереди по истечении времени',
+  },
+  deadlineStopHint: {
+    de: 'Danach starten keine weiteren Schritte oder Karten. Branchloom fordert den Stopp nur für den lokalen Agenten dieses Laufs an. Der genaue Endzeitpunkt ist offen. Nach einer Pause oder einem App-Neustart musst du die Option erneut wählen.',
+    en: 'No more steps or cards will start. Branchloom requests a stop only for this run’s local agent. The exact exit time may vary. Select this option again after a pause or app restart.',
+    fr: 'Aucune nouvelle étape ni carte ne démarrera. Seul l’agent local de cette exécution recevra la demande d’arrêt. L’heure de fin peut varier. Après une pause ou un redémarrage, sélectionnez à nouveau cette option.',
+    'zh-CN': '到期后不再启动新步骤或卡片。仅向本次运行的本地智能体发出停止请求，实际结束时间可能不同。暂停或重启应用后需重新选择。',
+    ru: 'Новые шаги и карточки запускаться не будут. Запрос остановки относится только к локальному агенту этого запуска. Точное время завершения не гарантировано. После паузы или перезапуска приложения выберите параметр заново.',
+  },
+  deadlineChanged: {
+    de: 'Die Vorschau passt nicht mehr zur Auswahl. Prüfe den Zeitraum erneut.',
+    en: 'The preview no longer matches your selection. Check the time window again.',
+    fr: 'L’aperçu ne correspond plus à votre choix. Vérifiez à nouveau la durée.',
+    'zh-CN': '预览与所选设置不符。请重新检查运行时限。', ru: 'Предпросмотр не соответствует выбору. Проверьте период работы.',
+  },
   setTime: { de: 'Uhrzeit festlegen', en: 'Set a time', fr: 'Choisir une heure', 'zh-CN': '指定时间', ru: 'Указать время' },
   until: { de: 'Bis wann?', en: 'End time', fr: 'Heure de fin', 'zh-CN': '结束时间', ru: 'Время окончания' },
   exampleTime: { de: 'bis 20 Uhr · bis morgen 08:30 Uhr', en: '20:00', fr: '20:00', 'zh-CN': '20:00', ru: '20:00' },
@@ -763,6 +796,13 @@ const labels = {
     'zh-CN': '请填写 00:00 至 23:59 之间的有效时间。',
     ru: 'Укажите время от 00:00 до 23:59.',
   },
+  dateSkipped: {
+    de: 'Diese Uhrzeit entfällt an diesem Tag durch die Zeitumstellung. Wähle eine andere Uhrzeit.',
+    en: 'This local time does not exist on the selected day. Choose another time.',
+    fr: 'Cette heure n’existe pas ce jour-là en raison du changement d’heure. Choisissez une autre heure.',
+    'zh-CN': '由于时钟调整，所选日期没有这个时间。请选择其他时间。',
+    ru: 'Из-за перевода часов такого времени в этот день нет. Выберите другое время.',
+  },
   dateRange: {
     de: 'Die Endzeit muss in den nächsten 24 Stunden liegen.',
     en: 'The deadline must be within the next 24 hours.',
@@ -781,4 +821,16 @@ export function workflowLabels(language: LanguagePreference) {
     const text = labels[key][language];
     return values.length ? text.replace(/\{(\d+)\}/g, (_, index: string) => String(values[Number(index)] ?? '')) : text;
   };
+}
+
+export function deadlineError(reason: unknown, language: LanguagePreference): string {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  const t = workflowLabels(language);
+  switch (message) {
+    case 'Use a time such as “bis 20 Uhr” or “bis morgen 08:30 Uhr”.': return t('dateFormat');
+    case 'Enter a valid time between 00:00 and 23:59.': return t('dateInvalid');
+    case 'The deadline must be within the next 24 hours.': return t('dateRange');
+    case 'This local time does not exist on the selected day. Choose another time.': return t('dateSkipped');
+    default: return message;
+  }
 }

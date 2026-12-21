@@ -1,0 +1,63 @@
+.wb-batch-trigger { flex: none; }
+.team-wb-inspector > .wb-batch-trigger { margin-block-end: 14px; }
+dialog.wb-batch {
+  width: min(568px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(720px, calc(100dvh - 40px));
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 12px 48px rgb(0 0 0 / 16%);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow: hidden;
+}
+dialog.wb-batch[open] { display: flex; flex-direction: column; }
+.wb-batch::backdrop { background: rgb(20 20 24 / 22%); }
+.wb-batch > header, .wb-batch > footer, .wb-batch h4, .wb-batch-target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wb-batch > header, .wb-batch > footer { flex: none; padding: 12px 22px; justify-content: space-between; }
+.wb-batch h3 { margin: 0; font-size: 18px; font-weight: 600; }
+.wb-batch header button, .wb-batch h4 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  min-height: 34px;
+  padding: 0 4px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+.wb-batch header button { width: 34px; }
+.wb-batch h4 button { margin-left: auto; font-size: 13px; font-weight: 450; text-decoration: underline; text-underline-offset: 3px; }
+.wb-batch header button:hover, .wb-batch h4 button:hover { color: var(--text); }
+.wb-batch-scroll { overflow: auto; overscroll-behavior: contain; padding: 0 22px 18px; overflow-wrap: anywhere; }
+.wb-batch-target { justify-content: space-between; margin-block: 4px; }
+.wb-batch select { max-width: 100%; min-width: 50%; min-height: 36px; border-radius: 7px; padding: 4px 8px;
+  border: 1px solid var(--border); background: var(--surface); color: inherit; font: inherit; }
+.wb-batch h4 { border-bottom: 1px solid var(--border); margin: 16px 0 0; padding-block: 6px; font-size: 14px; font-weight: 600; }
+.wb-batch-row { display: flex; gap: 10px; align-items: baseline; padding: 10px 0; }
+.wb-batch-row + .wb-batch-row { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+.wb-batch label.wb-batch-row { cursor: pointer; }
+.wb-batch label.wb-batch-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.wb-batch input[type=checkbox] { margin: 0; width: 16px; height: 16px; flex: none; transform: translateY(3px); accent-color: var(--text); }
+.wb-batch small, .wb-batch p, .wb-batch-index, .wb-batch footer span { display: block; font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.wb-batch-row p { white-space: pre-wrap; }
+.wb-batch-index { font-variant-numeric: tabular-nums; min-width: 16px; }
+.wb-batch > p[role=alert] { padding: 8px 22px; color: var(--text); overflow: auto; overflow-wrap: anywhere; max-height: 90px; }
+.wb-batch > footer { border-top: 1px solid var(--border); }
+.wb-batch > footer .primary-button { margin-left: auto; white-space: normal; }
+@media (max-width: 560px) {
+  .wb-batch > header, .wb-batch > footer, .wb-batch-scroll { padding-inline: 16px; }
+  .wb-batch select { width: 100%; }
+  .wb-batch button, .wb-batch header button, .wb-batch h4 button, .wb-batch label.wb-batch-row, .wb-batch select { min-height: 44px; }
+}

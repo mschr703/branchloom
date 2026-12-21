@@ -370,6 +370,8 @@ interface Props {
   onConnected?: (workspaceId: string, linkedProject?: string) => void;
   onSignedOut?: (workspaceId: string) => void;
   onOpenCard?: (cardId: string, requestId?: string) => void;
+  onOpenDiscussion?: (target: { workspaceId: string; projectId: string; memberId: string;
+    topicCardId: string | null; runId?: string }) => void;
   onOpenWhiteboard?: (nodeId: string) => void;
   onOpenCalendar?: (event?: { id: string; startsAt: string }) => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
@@ -395,7 +397,7 @@ export function TeamWorkspaceView(props: Props) {
     {...props} workspaceId={props.workspaceId} projectId={props.projectId ?? ''} />;
 }
 
-function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localOwner, area = 'team', onConnected, onSignedOut,
+function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localOwner, area = 'team', onConnected, onSignedOut, onOpenDiscussion,
   onOpenCard, onOpenWhiteboard, onOpenCalendar, registerLeaveGuard, focusPlanRequest, focusDiscussion,
   focusCalendar, focusWhiteboard, focusManager, handoffFocus, onManagerNavigate, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
   const t = teamProjectText[useUiLanguage()];
@@ -457,11 +459,6 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     if (membersVisible) setRefreshToken(value => value + 1);
   }, [membersVisible]);
   const [managerRunFocus, setManagerRunFocus] = useState<{ cardId: string; runId: string; token: number } | null>(null);
-  const openManagerRun = (cardId: string, runId: string) => {
-    if (!allowLeave()) return;
-    setManagerRunFocus(current => ({ cardId, runId, token: (current?.token ?? 0) + 1 }));
-    setWorkArea('discussion');
-  };
   const selectedProject = workspace?.projects.find((item) => item.id === projectId);
   const identity = useContext(AccountActions);
   const a = accountText(useUiLanguage());
@@ -488,6 +485,20 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     : currentMember.role === 'developer' || currentMember.role === 'editor' ? 'ask' : undefined;
   const isHere = (target: {workspaceId: string; projectId: string} | null | undefined) =>
     target?.workspaceId === workspaceId && target.projectId === projectId;
+  // Keep the current tab and its drafts if the host becomes available while
+  // a standalone conversation is already open.
+  const modalChat = workArea !== 'discussion' && selectedProject && memberId && projectId ? onOpenDiscussion : undefined;
+  const openDiscussion = (topicCardId: string | null = null, runId?: string, fromNotification = false) => {
+    if (!allowLeave()) return;
+    if (modalChat) {
+      modalChat({ workspaceId, projectId, memberId, topicCardId, ...(topicCardId && runId ? { runId } : {}) });
+      return;
+    }
+    setManagerRunFocus(current => !fromNotification && topicCardId && runId
+      ? { cardId: topicCardId, runId, token: (current?.token ?? 0) + 1 } : null);
+    setWorkArea('discussion');
+  };
+  const openManagerRun = (cardId: string, runId: string) => openDiscussion(cardId, runId);
 
   useEffect(() => {
     if (focusManager && area === 'team' && allowLeave()) {
@@ -499,9 +510,16 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     if (workArea !== 'manager' || projectId === chatOverlayProjectId) setOpenHandoffs(false);
   }, [workArea, projectId, chatOverlayProjectId]);
 
+  const handledDiscussion = useRef<number | null>(null);
   useEffect(() => {
-    if (isHere(focusDiscussion) && allowLeave()) { setManagerRunFocus(null); setWorkArea('discussion'); }
-  }, [focusDiscussion?.token]);
+    if (!focusDiscussion) { handledDiscussion.current = null; return; }
+    if (area !== 'team' || !isHere(focusDiscussion) || !memberId || !selectedProject ||
+      handledDiscussion.current === focusDiscussion.token) return;
+    // Wait for the scoped membership. Polls, closing the dialog and a
+    // cancelled leave confirmation must never reopen the same notification.
+    handledDiscussion.current = focusDiscussion.token;
+    openDiscussion(focusDiscussion.topicCardId, focusDiscussion.runId, true);
+  }, [area, memberId, selectedProject?.id, focusDiscussion?.workspaceId, focusDiscussion?.projectId, focusDiscussion?.token]);
 
   useEffect(() => {
     let active = true;
@@ -652,7 +670,13 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       {workspace && selectedProject && <>
         <nav className="team-work-area-switch" aria-label={t.team}>
           {teamAreas.map(([item, Icon]) => <button key={item} type="button" data-area={item}
-            aria-current={workArea === item ? 'page' : undefined} onClick={() => { if (item !== workArea && allowLeave()) setWorkArea(item); }}>
+            aria-current={workArea === item ? 'page' : undefined}
+            aria-haspopup={item === 'discussion' && modalChat ? 'dialog' : undefined}
+            aria-expanded={item === 'discussion' && modalChat ? projectId === chatOverlayProjectId : undefined}
+            onClick={() => {
+              if (item === 'discussion' && modalChat) openDiscussion();
+              else if (item !== workArea && allowLeave()) setWorkArea(item);
+            }}>
             <Icon aria-hidden="true" size={16} />{t[item]}</button>)}
         </nav>
         {owner && !localOwner && (currentMember?.role === 'owner' && (archived || currentMember.projectAccess === 'edit') ||
@@ -676,7 +700,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
               offline={managerOffline} onEditing={setManagerEditing} />
             : <p className="team-workspace-muted" role="status">{t.needAccess}</p>
             : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)}
-              onQuestion={!managerOffline && !owner && selectedProject.canEditDraft ? () => setWorkArea('discussion') : undefined} />}
+              onQuestion={!managerOffline && !owner && selectedProject.canEditDraft ? () => openDiscussion() : undefined} />}
           {!archived && !managerOffline && <TeamManagerDeputyPanel key={'deputy:' + memberId} state={deputy} owner={owner} members={members ?? []} />}
           {board && memberId && !managerOffline && !archived && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
             board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
@@ -692,7 +716,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             onOpenCard={openCard} onOpenRun={openManagerRun}
             onOpenCalendar={() => onOpenCalendar?.()} onOpenCalendarEvent={(event) => onOpenCalendar?.(event)} />
         </>}
-        {memberId && <div hidden={workArea !== 'discussion'}>
+        {memberId && !modalChat && <div hidden={workArea !== 'discussion'}>
           <TeamChatChannel {...scoped} memberId={memberId} canPost={!archived && selectedProject.canEditDraft}
             canPropose={!archived && selectedProject.canProposePlan} canAskManager={owner && !archived} localOwner={Boolean(localOwner)}
             handoffs={deviceManager && board?.projectPauseState === 'active' && !!board.cards.length && board.queueState !== 'running'}

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentQuestion } from '../../src/shared/agent-questions';
 import { AgentQuestions } from '../../src/renderer/components/AgentQuestions';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const originalApi = Object.getOwnPropertyDescriptor(window, 'studio');
 const originalAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
@@ -36,9 +37,12 @@ it('lets a user answer one receivable question from the decision view', async ()
     await act(async () => { root.render(<AgentQuestions projectId="project-1" onOpenCard={() => undefined} onOpenSession={() => undefined} />); });
     const choose = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Antworten');
     expect(choose).toBeDefined();
+    expect(choose?.getAttribute('aria-label')).toBe('Antworten · Codex · Login');
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
     expect(host.querySelector('.agent-question-from time')?.getAttribute('datetime')).toBe(question.askedAt);
     expect(host.querySelector('.agent-question-from .agent-identity__name')?.textContent).toBe(question.agentName);
-    expect(host.querySelector('.agent-question-choice small')?.textContent).toContain('Login · Revision 2');
+    expect(host.querySelector('.agent-question-choice small')?.textContent).toBe('Login');
+    expect(host.querySelector('.agent-question-choice small')?.getAttribute('title')).toContain('Revision 2');
     expect(answerAgentQuestions).not.toHaveBeenCalled();
     await act(async () => { choose?.click(); });
     const answer = host.querySelector<HTMLTextAreaElement>('textarea');
@@ -46,6 +50,7 @@ it('lets a user answer one receivable question from the decision view', async ()
     expect(host.textContent).toContain('Prüfe die ursprüngliche Frage und die betroffene Sitzung.');
     expect(answer?.closest('label')?.textContent).toBe('Antwort');
     expect(host.querySelector('.agent-question-recipients')?.textContent).toContain('Codex · Sitzung #session-');
+    expect(host.querySelector('.agent-question-recipients')?.textContent).toContain('Login · Revision 2');
     expect(answerAgentQuestions).not.toHaveBeenCalled();
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
@@ -62,4 +67,83 @@ it('lets a user answer one receivable question from the decision view', async ()
     expect(host.querySelector('.agent-question-history[open]')).not.toBeNull();
     expect(host.querySelector('.agent-question-compose')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('keeps individual replies when all pending questions refer to the same card', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const questions = ['1', '2'].map(id => ({
+    id, projectId: 'p', sessionId: 'session', agentName: 'Alex', cardId: 'card', cardTitle: 'Map',
+    cardRevision: 0, currentRevision: 0, sessionState: 'running', question: 'Question ' + id,
+    askedAt: '2026-11-26T09:00:00.000Z', delivery: 'open', receivable: true, answerId: null,
+  }));
+  vi.stubGlobal('studio', { agentQuestions: async () => questions });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<AgentQuestions projectId="p" onOpenCard={vi.fn()} onOpenSession={vi.fn()} />); });
+    expect(host.querySelectorAll('.agent-question-links .secondary-button')).toHaveLength(2);
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(host.querySelector('.agent-question-list > p')).toBeNull();
+  } finally { act(() => root.unmount()); }
+});
+
+it('opens only the question linked by the feed and never redirects text to another agent', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  const questions = ['1', '2'].map(id => ({
+    id, projectId: 'project', sessionId: 'session' + id, agentName: 'Agent ' + id, cardId: 'card' + id,
+    cardTitle: 'Card ' + id, cardRevision: 1, currentRevision: 1, sessionState: 'running', question: 'Question ' + id,
+    askedAt: '2026-11-26T09:00:00.000Z', delivery: 'open', receivable: true, answerId: null,
+  }));
+  const answerAgentQuestions = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    agentQuestions: async () => questions, answerAgentQuestions,
+  } });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const consumed = vi.fn();
+  const render = (id: string) => act(async () => { root.render(<AgentQuestions projectId="project"
+    focusQuestion={id} onFocusConsumed={consumed} onOpenCard={vi.fn()} onOpenSession={vi.fn()} />); });
+  try {
+    await render('2');
+    expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+    const chosen = () => host.querySelector('.agent-question-recipients')?.textContent;
+    expect(chosen()).toContain('Question 2');
+    expect(chosen()).not.toContain('Question 1');
+    const field = host.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'For agent 2 only');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await render('1');
+    expect(chosen()).toContain('Question 2');
+    expect(field.value).toBe('For agent 2 only');
+    expect(answerAgentQuestions).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); }
+});
+
+it('reveals the linked historical question and delivery status without offering an answer', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const answerAgentQuestions = vi.fn();
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    agentQuestions: async () => [{ id: 'answered', projectId: 'p', cardId: 'c', sessionId: 's',
+      cardRevision: 1, agentName: 'Alex', question: 'Which branch?', askedAt: '2026-03-01T10:00:00Z',
+      delivery: 'failed', answer: 'Use a new branch.', receivable: false }],
+    answerAgentQuestions,
+  } });
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<UiLanguageContext.Provider value="en">
+      <AgentQuestions projectId="p" focusQuestion="answered" onOpenCard={vi.fn()} onOpenSession={vi.fn()} />
+    </UiLanguageContext.Provider>));
+    const row = host.querySelector('.agent-question-history[open] [data-agent-question-id="answered"]');
+    expect(row).toBe(document.activeElement);
+    expect(row?.textContent).toContain('Use a new branch.');
+    expect(row?.textContent).toMatch(/delivery failed/i);
+    expect(host.querySelector('.agent-questions-heading')?.textContent).toContain('No questions to answer');
+    expect(host.textContent).not.toMatch(/pending/i);
+    expect(host.querySelector('textarea, input[type="checkbox"]')).toBeNull();
+    expect(answerAgentQuestions).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });

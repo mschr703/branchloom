@@ -27,6 +27,7 @@ afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = null;
   host?.remove(); host = null;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -55,6 +56,41 @@ async function mount(mode: () => 'workspace' | 'full', start = vi.fn(async () =>
 }
 
 describe('queue start preview', () => {
+  it('requests a fresh preview for the optional deadline stop and clears it on a new review', async () => {
+    const queueStartPreview = vi.fn(async ({ durationHours, requestStopAtDeadline }: {
+      durationHours: 1 | 4; requestStopAtDeadline?: true;
+    }) => ({ ...queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
+      { projectId: 'project', mode: 'manual', updatedAt: null }, durationHours, requestStopAtDeadline ? 'stop' : 'regular'),
+      requestStopAtDeadline }));
+    const setProjectQueue = vi.fn(async () => snapshot.queue);
+    vi.stubGlobal('studio', { queueStartPreview, setProjectQueue });
+    host = document.createElement('div'); document.body.append(host);
+    root = createRoot(host);
+    const draw = (hours: number) => act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route"
+      hours={hours} mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
+    const option = () => host!.querySelector<HTMLInputElement>('.queue-deadline-stop input')!;
+    await draw(1);
+    expect(option().checked).toBe(false);
+    await act(async () => option().click());
+    expect(queueStartPreview).toHaveBeenLastCalledWith(expect.objectContaining({ requestStopAtDeadline: true }));
+    expect(host.textContent).toContain('App-Neustart');
+    expect(setProjectQueue).not.toHaveBeenCalled();
+    await draw(4);
+    expect(option().checked).toBe(false);
+    await act(async () => option().click());
+    await act(async () => button('Queue starten').click());
+    expect(setProjectQueue).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', state: 'running',
+      templateWorkflowId: 'route', durationHours: 4, endAt: undefined, reviewToken: 'stop', requestStopAtDeadline: true });
+  });
+
+  it('omits deadline stop from team, resumed and unbounded reviews', () => {
+    const review = (board: ProjectSnapshot, hours: 0 | 1) => queueStartReview(board, route.id, [candidate],
+      { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, hours);
+    expect(review({ ...snapshot, team: { workspaceId: 'w', revisions: {} } }, 1).canRequestStopAtDeadline).toBeUndefined();
+    expect(review({ ...snapshot, queue: { ...snapshot.queue, activeWorkflowId: 'old' } }, 1).canRequestStopAtDeadline).toBeUndefined();
+    expect(review(snapshot, 0).canRequestStopAtDeadline).toBeUndefined();
+  });
+
   it('shows five cards and discloses further eligible work in the bounded run', async () => {
     const candidates = Array.from({ length: 6 }, (_, index) => ({ ...candidate, id: `card-${index + 1}`, title: `Task ${index + 1}` }));
     const review = queueStartReview(snapshot, route.id, candidates,
@@ -281,14 +317,19 @@ describe('queue start preview', () => {
     expect(start).toHaveBeenCalledOnce();
   });
 
-  it('opens the exact-deadline review from a project-chat command without starting the queue', async () => {
+  it.each([
+    ['arbeite bis 20 Uhr', 0, 'de', '20:00'],
+    ['Arbeite vier Stunden weiter', 4, 'de', '4 Stunden ab Bestätigung'],
+    ['Work for an hour', 1, 'en', '1 hour from confirmation'],
+    ['arbeite 8h', 8, 'de', '8 Stunden ab Bestätigung'],
+  ] as const)('reviews “%s” without starting the queue until confirmed', async (text, hours, language, period) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 10, 26, 15));
     const todo = { ...snapshot.columns[0]!, id: 'todo', name: 'To Do', position: -1 };
     const board = { ...snapshot, columns: [todo, ...snapshot.columns], cards: [{ ...candidate, columnId: 'todo' }] };
     const start = vi.fn(async () => snapshot.queue);
-    const preview = vi.fn(async (input: { endAt?: string }) => queueStartReview(board, route.id, board.cards,
-      { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, 0,
+    const preview = vi.fn(async (input: { endAt?: string; durationHours: 0 | 1 | 4 | 8 }) => queueStartReview(board, route.id, board.cards,
+      { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, input.durationHours,
       'synthetic-token', input.endAt));
     vi.stubGlobal('studio', { queueCandidates: vi.fn(async () => board.cards), queueResults: vi.fn(async () => ({
       projectId: 'project', total: 0, truncated: false, counts: { done: 0, 'needs-attention': 0, running: 0, skipped: 0, pending: 0 },
@@ -299,11 +340,17 @@ describe('queue start preview', () => {
     root = createRoot(host);
     const handled = vi.fn();
     await act(async () => root?.render(<WorkflowView snapshot={board} mutate={async <T,>(action: () => Promise<T>) => action()}
-      queueCommand={{ text: 'arbeite bis 20 Uhr', token: 1 }} onQueueCommandHandled={handled} />));
+      language={language} queueCommand={{ text, token: 1 }} onQueueCommandHandled={handled} />));
     expect(handled).toHaveBeenCalledOnce();
     expect(host?.textContent).toContain('Projektlauf prüfen');
-    expect(host?.textContent).toContain('20:00');
-    expect(preview.mock.calls[0]?.[0]?.endAt).toBeTruthy();
+    expect(host?.textContent).toContain(period);
+    expect(host?.textContent).toContain(language === 'de' ? 'keine weiteren Schritte oder Karten' : 'no more steps or cards');
+    const endAt = hours ? undefined : new Date(2026, 10, 26, 20).toISOString();
+    expect(preview).toHaveBeenCalledWith({ projectId: 'project', templateWorkflowId: route.id, durationHours: hours, endAt });
     expect(start).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date(2026, 10, 26, 16));
+    await act(async () => button('Queue starten').click());
+    expect(start).toHaveBeenCalledWith({ projectId: 'project', state: 'running', templateWorkflowId: route.id,
+      durationHours: hours, endAt, reviewToken: 'synthetic-token' });
   });
 });

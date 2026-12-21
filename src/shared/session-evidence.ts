@@ -72,6 +72,10 @@ export interface RunGitResult {
 }
 
 export interface SessionRunEvidence {
+  /** Device-local one-shot reply, never a shared result or verification. */
+  finalMessage?: string;
+  recentEvents?: { at: string; kind: 'turn-started' | 'turn-completed' | 'command-started' | 'command-finished' | 'file-change' | 'error';
+    result: 'completed' | 'failed' | 'unknown' | null; fileCount: number | null }[];
   sessionId: string;
   projectId: string;
   cardId: string;

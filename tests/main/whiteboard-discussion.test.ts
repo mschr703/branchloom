@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,7 +26,81 @@ function fixture() {
   return { store, project, card };
 }
 
+function overviewSelection(count: number) {
+  const { store, project } = fixture();
+  const projectId = project.id;
+  const nodes = store.db.transaction(() => Array.from({ length: count }, (_, i) =>
+    createWhiteboardNode(store, { projectId, x: i * 10, y: 0, title: 'Box ' + i,
+      description: 'Detailed plan '.repeat(39) + 'Full source tail', planState: i % 2 ? 'accepted' : 'draft' })))().reverse();
+  const nodeIds = nodes.map(node => node.id);
+  return { store, nodes, input: { projectId, nodeIds, question: 'Explain the selection' } };
+}
+
+function modelAnswer(citedNodeIds: string[], suggestedNodeId = '') {
+  return JSON.stringify({ answer: 'Review the plan.', citedNodeIds, citedProjectSourceIds: [],
+    suggestedTitle: 'Review', suggestedDescription: '', suggestedNodeId });
+}
+
 describe('selected Whiteboard discussion', () => {
+  it('keeps the original source objects and IDs for twelve selected boxes', async () => {
+    const { store, input } = overviewSelection(12);
+    try {
+      const reply = await discussWhiteboardSelection(store, input, async call => {
+        expect(call.stdin).not.toContain('Compact overview');
+        expect(call.stdin).toContain('Full source tail');
+        for (const id of input.nodeIds) expect(call.stdin).toContain(`"id":"${id}"`);
+        writeFileSync(call.outputPath, modelAnswer(input.nodeIds));
+      });
+      expect(reply.citedNodeIds).toEqual(input.nodeIds);
+    } finally { store.close(); }
+  });
+
+  it.each([13, 500])('maps all %i compact rows and their links back to saved IDs for citations and edits', async count => {
+    const { store, input, nodes } = overviewSelection(count);
+    try {
+      const first = nodes[0]!, last = nodes[count - 1]!;
+      createWhiteboardEdge(store, { projectId: input.projectId, sourceId: last.id, targetId: first.id, label: 'Review', planState: 'draft' });
+      const reply = await discussWhiteboardSelection(store, input, async call => {
+        const prompt = call.stdin!;
+        expect(prompt).toContain('Compact overview');
+        const line = prompt.split('\n').find(line => line.startsWith('Saved selected sources: '))!;
+        const boxes = JSON.parse(line.slice('Saved selected sources: '.length)) as string[][];
+        expect(boxes.map(row => row.slice(0, 3))).toEqual(nodes.map((node, i) => ['B' + (i + 1), node.planState, node.title]));
+        expect(boxes.reduce((sum, row) => sum + row[2]!.length + row[3]!.length, 0)).toBeLessThanOrEqual(20_000);
+        expect(prompt).not.toContain('Full source tail');
+        expect(prompt).toContain(JSON.stringify(['B' + count, 'B1', 'Review']));
+        writeFileSync(call.outputPath, modelAnswer(['B' + count, 'B1', 'B1'], 'B' + count));
+      });
+      expect(reply.sources.map(source => source.id)).toEqual(input.nodeIds);
+      expect(reply.sources.at(-1)?.description).toContain('Full source tail');
+      expect(reply.connections).toMatchObject([{ sourceId: last.id, targetId: first.id }]);
+      expect(reply.citedNodeIds).toEqual([last.id, first.id]);
+      expect(reply.suggestedNodeId).toBe(last.id);
+    } finally { store.close(); }
+  });
+
+  it('rejects unknown aliases, uncited revision targets, excessive citations and stale compact sources', async () => {
+    const { store, input, nodes } = overviewSelection(13);
+    try {
+      for (const answer of [modelAnswer(['B1', 'B14']), modelAnswer(['B0']), modelAnswer(['B1'], 'B14'),
+        modelAnswer(['B1'], 'B2'), modelAnswer(nodes.map((_, i) => 'B' + (i + 1)))]) {
+        await expect(discussWhiteboardSelection(store, input, async call => {
+          writeFileSync(call.outputPath, answer);
+        })).rejects.toThrow('unbelegte');
+      }
+      await expect(discussWhiteboardSelection(store, input, async call => {
+        const tail = nodes.at(-1)!;
+        updateWhiteboardNode(store, { projectId: input.projectId, id: tail.id, description: tail.description + ' changed' });
+        writeFileSync(call.outputPath, modelAnswer(['B1']));
+      })).rejects.toThrow('während der Antwort');
+      const execute = vi.fn(async () => {});
+      for (const nodeIds of [[...input.nodeIds, 'missing'], Array.from({ length: 501 }, (_, i) => 'box-' + i)]) {
+        await expect(discussWhiteboardSelection(store, { ...input, nodeIds }, execute)).rejects.toThrow(/fehlt|500/);
+      }
+      expect(execute).not.toHaveBeenCalled();
+    } finally { store.close(); }
+  });
+
   it('uses the current Kanban title for a card-linked box in agent and planner context', async () => {
     const { store, project, card } = fixture();
     createWhiteboardNode(store, { projectId: project.id, title: 'Old task title', description: 'Sketch context', x: 0, y: 0,

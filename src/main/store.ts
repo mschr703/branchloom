@@ -1,5 +1,6 @@
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import Database from 'better-sqlite3';
+import { isMainThread } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -29,11 +30,13 @@ import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
 import { installTaskRevisions } from './task-revisions';
+import { installCardConversation } from './card-conversation';
 import { installCardComponentChoices } from './card-component-choice';
 import { installIntegrationQueue } from './integration-queue';
 import { installManualRevisions } from './manual-revision';
 import { installIntegrationEvidence, npmScriptApprovalHash } from './integration-evidence';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, installQueueActivations } from './queue-activations';
+import { currentDeadlineStop, type QueueDeadlineStop } from './queue-deadline-stop';
 import { installQueueAutoQa } from './queue-auto-qa';
 import { installProjectRunPause, projectRunPause } from './project-pause';
 import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabilityEvidence, recordAgentCapability } from './agent-capabilities';
@@ -165,14 +168,18 @@ const note = (row: NoteRow): MemoryNote => ({
 /** The only persisted state. The database lives in Electron userData, never inside a project or Git repository. */
 export class StudioStore {
   readonly db: Database.Database;
+  readonly queueDeadlineStops = new Map<string, QueueDeadlineStop>();
   readonly worktreeBase: string;
   readonly appDataDirectory: string;
 
-  constructor(file: string) {
+  constructor(file: string, mode?: 'attached-worker') {
+    if (mode && isMainThread) throw Error('An existing database may only be attached by a worker.');
     this.appDataDirectory = dirname(file);
     this.worktreeBase = join(this.appDataDirectory, 'worktrees');
-    this.db = new Database(file);
+    this.db = new Database(file, { fileMustExist: mode === 'attached-worker' });
     this.db.pragma('foreign_keys = ON');
+    // Never rerun startup migrations or recover active sessions on a second connection.
+    if (mode === 'attached-worker') return;
     this.db.pragma('journal_mode = WAL');
     const hadUsageOrigins = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_usage_origins'").get());
     this.db.exec(`
@@ -365,6 +372,7 @@ export class StudioStore {
     installRequirementConflicts(this.db);
     installAgentQuestions(this.db);
     installTaskRevisions(this.db);
+    installCardConversation(this.db);
     installCardComponentChoices(this.db);
     const count = this.db.prepare('SELECT COUNT(*) AS count FROM agents').get() as { count: number };
     if (count.count === 0) {
@@ -574,7 +582,8 @@ export class StudioStore {
     this.project(projectId);
     const row = this.db.prepare('SELECT * FROM project_queues WHERE project_id = ?').get(projectId) as QueueRow | undefined;
     const completedCount = (this.db.prepare("SELECT COUNT(*) AS count FROM queue_runs q JOIN workflows w ON w.id = q.workflow_id WHERE q.project_id = ? AND w.state = 'done' AND w.current_step >= json_array_length(w.steps_json)").get(projectId) as { count: number }).count;
-    return row ? { projectId, state: row.state, templateWorkflowId: row.template_workflow_id, activeWorkflowId: row.active_workflow_id, pauseReason: row.pause_reason, completedCount, updatedAt: row.updated_at, continueBlocked: row.continue_blocked === 1, autoResumeIdle: row.auto_resume_idle === 1, autoResumeAfterRestart: row.auto_resume_after_restart === 1, autoTest: row.auto_test === 1, autoQa: row.auto_qa === 1, autoIntegrateUnreviewed: row.auto_integrate_unreviewed === 1, autoApproveRouteSteps: row.auto_approve_route_steps === 1, runUntil: row.run_until }
+    return row ? { projectId, state: row.state, templateWorkflowId: row.template_workflow_id, activeWorkflowId: row.active_workflow_id, pauseReason: row.pause_reason, completedCount, updatedAt: row.updated_at, continueBlocked: row.continue_blocked === 1, autoResumeIdle: row.auto_resume_idle === 1, autoResumeAfterRestart: row.auto_resume_after_restart === 1, autoTest: row.auto_test === 1, autoQa: row.auto_qa === 1, autoIntegrateUnreviewed: row.auto_integrate_unreviewed === 1, autoApproveRouteSteps: row.auto_approve_route_steps === 1, runUntil: row.run_until,
+      ...(currentDeadlineStop(this, projectId) && { requestStopAtDeadline: true }) }
       : { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount, updatedAt: null, continueBlocked: false, autoResumeIdle: false, autoResumeAfterRestart: false, autoTest: false, autoQa: false, autoIntegrateUnreviewed: false, autoApproveRouteSteps: false, runUntil: null };
   }
   setQueueContinueBlocked(input: { projectId: string; enabled: boolean }): ProjectQueue {

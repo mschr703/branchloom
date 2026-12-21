@@ -18,6 +18,7 @@ type Props = {
   card: Card;
   settings?: DeviceManagerSettings;
   disabled: boolean;
+  initialText?: string;
   onEditing: (value: boolean) => void;
   onSent?: () => void;
 };
@@ -85,10 +86,10 @@ function Authorized(props: Props) {
   return <Editor {...props} settings={current} />;
 }
 
-function Editor({ scope, card, settings, disabled, onEditing, onSent }: Props & { settings: DeviceManagerSettings }) {
+function Editor({ scope, card, settings, disabled, initialText, onEditing, onSent }: Props & { settings: DeviceManagerSettings }) {
   const language = useUiLanguage();
   const t = supplementLabels(language), plan = managerPlanLabels(language);
-  const [text, setText] = useState<string>();
+  const [text, setText] = useState(initialText);
   const [offer, setOffer] = useState<Offer>();
   const [sent, setSent] = useState<SupplementLink>();
   const [busy, setBusy] = useState(false);
@@ -134,13 +135,16 @@ function Editor({ scope, card, settings, disabled, onEditing, onSent }: Props & 
     <p><bdi>{card.memberRun?.actorName}</bdi> · {t('run')} #{card.memberRun?.runId.slice(0, 8)}</p>
     <p>{t('audience')} {t('noManager')}</p>
     {offer ? <p><strong><bdi>{offer.text}</bdi></strong></p>
-      : <label>{plan('extra')}<input maxLength={240} value={text} disabled={disabled}
-        onChange={event => setText(event.currentTarget.value)} /></label>}
+      : <label>{plan('extra')}{initialText !== undefined
+        ? <><textarea maxLength={240} rows={2} value={text} disabled={disabled}
+          onChange={event => setText(event.currentTarget.value)} /><small>{text.length} / 240</small></>
+        : <input maxLength={240} value={text} disabled={disabled}
+          onChange={event => setText(event.currentTarget.value)} />}</label>}
     {failure && <p role="alert">{failure}</p>}
     <div>
       {offer ? <button className="primary-button small" type="button" disabled={disabled || busy || !!failure}
         onClick={() => void check()}>{t('send')}</button>
-      : <button className="secondary-button small" type="button" disabled={disabled || !text.trim()}
+      : <button className="secondary-button small" type="button" disabled={disabled || !text.trim() || text.length > 240}
         onClick={() => setOffer(runOffer(scope, settings, card, text))}>{plan('preview')}</button>}
       {offer && !failure && <button className="text-button" type="button" disabled={busy}
         onClick={() => setOffer(undefined)}>{plan('edit')}</button>}

@@ -412,7 +412,8 @@ it('keeps a conflicting mutation local until explicit retry or two-step discard'
     expect(view.mutate).not.toHaveBeenCalled();
     await act(async () => view.emit({ type: 'connected' }));
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-outbox-actions button')!.click());
-    expect(view.mutate).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', mutationId: item.mutationId, operation: item.operation });
+    expect(view.mutate).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', expectedMemberId: 'owner-member',
+      mutationId: item.mutationId, operation: item.operation });
     expect(view.host.textContent).toContain('Konflikt mit Host-Stand');
     expect(view.host.textContent).not.toContain('Host hat die Änderung bestätigt');
     const discard = [...view.host.querySelectorAll<HTMLButtonElement>('.team-wb-outbox-actions button')].find((button) => button.textContent?.includes('Lokal verwerfen'))!;

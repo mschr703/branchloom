@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
+import { planningText } from './team-chat-planning-language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Settings2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
@@ -14,6 +15,7 @@ type Props = {
   onBack: () => void;
   onManage?: () => void;
   initialQuestion?: string;
+  initialRunId?: string;
   agentQuestion?: AgentQuestionSelection;
   topicCardId?: string | null;
   deputy?: import('../../shared/team-manager-deputy').DeputyAssignment;
@@ -22,12 +24,13 @@ type Props = {
   transferring?: boolean;
   onOpenCard?: (id: string) => void;
   onPrivateWork?: (held: boolean) => void;
+  onBoardDiscussion?: () => void;
   onManagerNavigate?: ManagerNavigate;
 };
 
 /** A private question is never submitted through the team composer or copied from its draft. */
-export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, topicCardId,
-  onPrepareReply, deputy, deputyRevision, onPrivateWork, onManagerNavigate, agentQuestion, transferring }: Props) {
+export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, initialRunId, topicCardId,
+  onPrepareReply, deputy, deputyRevision, onPrivateWork, onBoardDiscussion, onManagerNavigate, agentQuestion, transferring }: Props) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
   const label = agentQuestionLabel(language);
@@ -39,6 +42,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
   }, [held, onPrivateWork]);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [failed, setFailed] = useState(false);
+  const [runChanged, setRunChanged] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     back.current?.focus();
@@ -49,12 +53,13 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
       pending = true;
       try {
         const scope = { workspaceId, projectId, expectedMemberId: memberId };
-        const [access, next, snapshot, muted] = await Promise.all([
+        const [access, next, snapshot, muted, history] = await Promise.all([
           window.studio.teamWorkspace(workspaceId),
           window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId,
             ...(topicCardId ? { focusCardId: topicCardId } : {}) }),
           agentQuestion ? window.studio.teamCoordination({ ...scope, cardId: agentQuestion.ref.cardId }) : undefined,
           agentQuestion ? window.studio.listTeamTopicMutes(scope) : undefined,
+          initialRunId && topicCardId ? window.studio.teamCardRunEvents({ ...scope, cardId: topicCardId, runId: initialRunId }) : undefined,
         ]);
         if (!live) return;
         const project = access.projects.find(item => item.id === projectId);
@@ -62,6 +67,14 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
           access.member.id !== memberId || access.member.workspaceId !== workspaceId ||
           access.member.role !== (deputy ? 'admin' : 'owner') || access.member.revokedAt !== null ||
           (deputy && (!deputyRevision || deputy.deputyId !== memberId || !deputy.active || deputy.expiresAt <= Date.now()))) throw Error();
+        if (initialRunId) {
+          const card = next.cards.find(row => row.id === topicCardId);
+          const same = card && (!card.memberRun || card.memberRun.runId === initialRunId) &&
+            history?.events.length && history.events.every(row => row.projectId === projectId &&
+              row.cardId === topicCardId && row.runId === initialRunId);
+          if (!same) { setRunChanged(true); setBoard(null); return; }
+        }
+        setRunChanged(false);
         const current = agentQuestion && snapshot && muted && topicCardId === agentQuestion.ref.cardId
           ? questionEvidence(agentQuestion.ref, { workspaceId, projectId, memberId }, snapshot, next, muted) : undefined;
         setEvidence(current?.question.text === agentQuestion?.text ? current : undefined);
@@ -75,7 +88,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
     const timer = setInterval(refresh, 8000);
     document.addEventListener('visibilitychange', refresh);
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [workspaceId, projectId, memberId, deputy?.id, deputy?.expiresAt, deputyRevision, topicCardId, agentQuestion]);
+  }, [workspaceId, projectId, memberId, deputy?.id, deputy?.expiresAt, deputyRevision, topicCardId, initialRunId, agentQuestion]);
 
   return <section className="manager-in-chat" aria-label={t.privateChat} inert={transferring}>
     <nav>
@@ -85,7 +98,8 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
       {onManage && <button className="text-button" type="button" onClick={onManage}>
         <Settings2 size={15} aria-hidden />{t.manage}</button>}
     </nav>
-    {initialQuestion && <p className="manager-source-line">{t.fromTeam}</p>}
+    {initialQuestion && !initialRunId && <p className="manager-source-line">{t.fromTeam}</p>}
+    {board && initialRunId && <p className="manager-source-line">{planningText(language)('run')} <bdi>#{initialRunId}</bdi></p>}
     {agentQuestion && board && (evidence ? <section className="manager-agent-question" aria-label={label('source')}>
       <strong><bdi>{evidence.cards.find(card => card.id === evidence.question.cardId)?.title}</bdi>
         {' · '}{label('source')} #{evidence.question.runId.slice(0, 8)}</strong>
@@ -100,11 +114,12 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
           {label('peer')} · <bdi>{card.title}</bdi></button>)}
     </section> : <p role="status">{label('changed')}</p>)}
     {board ? (!agentQuestion || evidence?.status === 'open') && <DeviceTeamManager initialQuestion={initialQuestion}
-      topicCardId={topicCardId} agentQuestion={agentQuestion} onPrepareReply={agentQuestion ? undefined : onPrepareReply}
+      topicCardId={topicCardId} runId={initialRunId} agentQuestion={agentQuestion}
+      onPrepareReply={agentQuestion || initialRunId ? undefined : onPrepareReply}
       board={board} workspaceId={workspaceId} projectId={projectId}
       profileAssignment={deputy && deputyRevision ? { id: deputy.id, revision: deputyRevision } : undefined}
-      memberId={memberId} onOpenCard={onOpenCard} onPrivateWork={setHeld} onManagerNavigate={onManagerNavigate} />
-      : failed ? <p role="alert">{t.accessError}</p>
+      memberId={memberId} onOpenCard={onOpenCard} onPrivateWork={setHeld} onBoardDiscussion={onBoardDiscussion} onManagerNavigate={onManagerNavigate} />
+      : runChanged ? <p role="alert">{label('changed')}</p> : failed ? <p role="alert">{t.accessError}</p>
         : <p role="status">{t.checkingAccess}</p>}
   </section>;
 }

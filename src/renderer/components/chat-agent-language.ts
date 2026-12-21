@@ -116,6 +116,16 @@ const labels = {
   private: { de: 'Privat an', en: 'Private message to', fr: 'Message privé à', 'zh-CN': '私信给', ru: 'Личное сообщение для' },
   via: { de: 'über Codex', en: 'via Codex', fr: 'via Codex', 'zh-CN': '通过 Codex', ru: 'через Codex' },
   workflow: { de: 'Workflow-Agent für Gespräche', en: 'Workflow agent for conversations', fr: 'Agent de flux pour les discussions', 'zh-CN': '对话工作流智能体', ru: 'Агент процесса для чатов' },
+  chooseAgent: { de: 'Agent auswählen', en: 'Select an agent', fr: 'Choisir un agent', 'zh-CN': '选择智能体', ru: 'Выбрать агента' },
+  changeWorkflow: { de: 'Workflow-Agent wechseln', en: 'Change workflow agent', fr: 'Changer d’agent de flux', 'zh-CN': '更换工作流智能体', ru: 'Сменить агента процесса' },
+  closePicker: { de: 'Auswahl schließen', en: 'Close agent picker', fr: 'Fermer la sélection', 'zh-CN': '关闭智能体选择面板', ru: 'Закрыть выбор агента' },
+  workflowScope: {
+    de: 'Gilt für alle lokalen Projekte. Der Team-Manager bleibt unverändert.',
+    en: 'Applies to all local projects. The team manager stays the same.',
+    fr: 'Ce choix concerne tous les projets locaux. Le gestionnaire d’équipe reste inchangé.',
+    'zh-CN': '此选择适用于所有本地项目，不会更改团队管理器。',
+    ru: 'Выбор действует для всех локальных проектов. Менеджер команды не изменится.',
+  },
   project: {
     de: 'Für Projektfragen und Ideengespräche fehlt ein aktiver Codex-Workflow-Agent.',
     en: 'Project questions and idea discussions require an active Codex workflow agent.',
