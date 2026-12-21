@@ -3469,7 +3469,7 @@ function createWindow(): void {
               discussionDrop?.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dragData }));
               for (let attempt = 0; attempt < 100 && !document.querySelector('.ideas-conversation-subject')?.textContent?.includes('Trello-Idee aktualisiert'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('.ideas-conversation-subject')?.textContent?.includes('Trello-Idee aktualisiert') || !(await sessionsUnchanged())) throw new Error('Offene Notiz ließ sich nicht lokal per Drop besprechen oder startete einen Agenten.');
-              const ideaImport = [...document.querySelectorAll('.ideas-heading > button')].find((item) => item.textContent?.includes('Trello'));
+              const ideaImport = document.querySelector('.ideas-heading button.ideas-trello-entry');
               const selectedTrelloIdea = [...document.querySelectorAll('.ideas-note-open')].find((item) => item.textContent?.includes('Trello-Idee aktualisiert'));
               if (!(ideaImport instanceof HTMLButtonElement) || !(selectedTrelloIdea instanceof HTMLButtonElement)) throw new Error('Aktualisierte Trello-Idee oder Import-Einstieg fehlt im Ideenraum.');
               selectedTrelloIdea.click();
