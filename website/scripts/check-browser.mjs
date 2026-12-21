@@ -498,15 +498,21 @@ async function main() {
           const poster = await cdp.eval(`(async () => {
             const stage = document.querySelector('[data-media-stage]');
             const button = stage.querySelector('[data-media-toggle]');
-            const image = stage.querySelector('img[data-animated]');
+            const image = stage.querySelector('picture > img');
+            const recording = stage.querySelector('source[data-recording]');
+            const fallback = image.getAttribute('src');
+            const toggle = async (pressed) => {
+              button.click();
+              await new Promise(requestAnimationFrame);
+              await image.decode();
+              if (image.getAttribute('src') !== fallback || recording.media !== (pressed ? 'all' : 'not all') ||
+                  button.getAttribute('aria-pressed') !== String(pressed)) throw new Error('Invalid recording toggle state');
+              return new URL(image.currentSrc).pathname;
+            };
             await image.decode();
             const still = new URL(image.currentSrc).pathname;
-            button.click();
-            await image.decode();
-            const animation = new URL(image.currentSrc).pathname;
-            button.click();
-            await image.decode();
-            return { still, animation, reset: new URL(image.currentSrc).pathname };
+            const animation = await toggle(true);
+            return { still, animation, reset: await toggle(false) };
           })()`);
           assert.equal(poster.still, `/assets/media/atlas-board${w === 390 ? '-720' : ''}.webp`);
           assert.equal(poster.animation, '/assets/media/atlas-tasks.gif');

@@ -126,7 +126,8 @@ it('ignores front matter and code, refuses hidden formatting, and stores only se
 it('pins the exact GitHub revision and rejects alternate origins, redirects and large replies', async () => {
   const load = vi.fn<typeof fetch>();
   for (const bad of [url + '?x=test', url.replace('github.com', 'github.com.example'), url.replace('main', '..'),
-    url.replace('skills', '%2e%2e'), url.replace('https:', 'http:'), url.replace('SKILL.md', 'setup.sh')])
+    'https://github.com/example/layout/blob/main/%2e%2e/controls/SKILL.md',
+    url.replace('https:', 'http:'), url.replace('SKILL.md', 'setup.sh')])
     await expect(fetchSkillSource(bad, load)).rejects.toThrow('SKILL_URL');
   expect(load).not.toHaveBeenCalled();
   load.mockResolvedValueOnce(new Response(revision)).mockResolvedValueOnce(new Response(query));

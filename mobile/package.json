@@ -17,6 +17,11 @@
     "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.13"
+    }
+  },
   "scripts": {
     "start": "expo start",
     "ios": "expo start --ios",

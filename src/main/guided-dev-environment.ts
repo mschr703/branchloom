@@ -37,6 +37,13 @@ function failureKind(output: string, state: string | undefined): DevEnvironmentI
   return 'start-failed';
 }
 
+// Recognize the direct command only. Arguments are never passed to the preview process.
+export function isDirectViteScript(script: string): boolean {
+  const [command, first, ...rest] = script.trim().split(/\s+/u);
+  return command === 'vite' && (first === undefined ||
+    (/^--[a-z-]+$/u.test(first) && rest.every((argument) => !/[;&|$<>]/u.test(argument))));
+}
+
 /** Read Git HEAD only: an uncommitted entry file cannot appear in a fresh card worktree. */
 export function inspectDevEnvironment(store: StudioStore, runner: DevEnvironmentRunner,
   input: { projectId: string; cardId: string }): DevEnvironmentInspection {
@@ -61,8 +68,7 @@ export function inspectDevEnvironment(store: StudioStore, runner: DevEnvironment
     const deps = { ...(data?.dependencies && typeof data.dependencies === 'object' ? data.dependencies : {}),
       ...(data?.devDependencies && typeof data.devDependencies === 'object' ? data.devDependencies : {}) } as Record<string, unknown>;
     const scripts = data?.scripts && typeof data.scripts === 'object' ? data.scripts as Record<string, unknown> : {};
-    const devScript = typeof scripts.dev === 'string' ? scripts.dev.trim() : '';
-    if (typeof deps.vite === 'string' && /^vite(?:\s+--[a-z-]+(?:\s+[^;&|$<>\s]+)*)*$/u.test(devScript)) {
+    if (typeof deps.vite === 'string' && typeof scripts.dev === 'string' && isDirectViteScript(scripts.dev)) {
       evidence.push({ id: 'package-dev', detail: 'Git HEAD package.json declares Vite and a direct Vite dev script.' });
       const titleMatch = html?.match(/<title>[ \t]*([^<\r\n]{3,100})[ \t]*<\/title>/iu);
       const title = titleMatch?.[1]?.trim() ?? '';
