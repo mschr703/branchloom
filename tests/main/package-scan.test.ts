@@ -23,6 +23,16 @@ function fixture() {
 }
 
 describe('packaged app public data gate', () => {
+  it('keeps the separate website and mobile projects out of the desktop package', () => {
+    const ignore = createRequire(import.meta.url)('../../forge.config.cjs').packagerConfig.ignore as RegExp[];
+    for (const project of ['website', 'mobile']) {
+      for (const path of ['/' + project, '/' + project + '/src/main.ts', '/' + project + '/dist/index.html']) {
+        expect(ignore.some(pattern => pattern.test(path)), path).toBe(true);
+      }
+    }
+    expect(ignore.some(pattern => pattern.test('/dist/renderer/index.html'))).toBe(false);
+  });
+
   it('accepts a built app and ignores vendor examples', () => {
     const root = fixture();
     mkdirSync(join(root, 'node_modules'));

@@ -18,7 +18,7 @@ module.exports = {
       /(?:^|[\\/])\.(?:vitest-cache|vite|vite-temp|cache)(?:[\\/]|$)/i,
       /^\/(?:branchloom-cloud\.json|data|\.codex|\.claude|\.kangentic)(?:\/|$)/i,
       /\.(?:secret|bundle|sqlite(?:-wal|-shm)?|pem|p12|key)$|\/team-[^/]+\.bin(?:\.[^/]+\.tmp)?$/i,
-      /^\/(?:\.git|\.github|\.githooks|\.venv|coverage|mobile|out|src|tests)(?:\/|$)/,
+      /^\/(?:\.git|\.github|\.githooks|\.venv|coverage|mobile|out|src|tests|website)(?:\/|$)/,
       /^\/(?:AGENTS\.md|vite\.config\.mts|vitest\.config\.mts|tsconfig\..*\.json)$/,
       /^\/(?:\.env(?:\..*)?|.*\.sqlite(?:-wal|-shm)?|.*\.log)$/,
     ],
