@@ -81,6 +81,12 @@ describe('changelog presentation', () => {
     expect(report).toContain('Missing checkout: Gespeicherter Karten-Worktree fehlt.');
   });
 
+  it('escapes adjacent backslashes and Markdown punctuation once in copied subjects', () => {
+    const commit = { ...result.commits[0]!, subject: '\\*[_x_]~` & <tag>\r\nnext' };
+    const report = changelogMarkdown({ ...result, commits: [commit] });
+    expect(report).toContain('\\\\\\*\\[\\_x\\_\\]\\~\\` &amp; &lt;tag&gt; next');
+  });
+
   it('copies a deterministic Markdown report with full Git hashes and an explicit evidence limit', () => {
     const markdown = changelogMarkdown(result);
     expect(markdown).toContain('Fix &lt;script&gt;unsafe&lt;/script&gt;');

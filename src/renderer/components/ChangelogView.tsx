@@ -29,7 +29,7 @@ function quietMinutesSince(checkedAt: string, lastOutputAt: string): number | nu
 
 function markdownText(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    .replaceAll('\\', '\\\\').replace(/([*_[\]`~])/g, '\\$1');
+    .replace(/[\\*_[\]`~]/g, (character) => '\\' + character);
 }
 
 function sourceName(source: ChangelogSource): string {

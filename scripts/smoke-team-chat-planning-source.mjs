@@ -428,16 +428,20 @@ try {
       .find((button) => button.textContent === 'Tabelle');
     table?.click(); return false;
   })()`), 'member table layout');
+  const plannerRow = `[...document.querySelectorAll('.team-planner-table [data-card-id]')]
+    .find((row) => row.dataset.cardId === ${JSON.stringify(card.id)})`;
   try {
-    await waitFor(() => member.page.evaluate(`(() => { const button = [...document.querySelectorAll('.team-planner-table [data-card-id=${JSON.stringify(card.id)}] button')]
-      .find((item) => item.textContent.includes('Änderung vorschlagen'));
+    await waitFor(() => member.page.evaluate(`(() => {
+      const row = ${plannerRow};
+      const button = [...(row?.querySelectorAll('button') ?? [])]
+        .find((item) => item.textContent.includes('Änderung vorschlagen'));
       if (button) { button.click(); return true; }
       [...document.querySelectorAll('.remote-team-board .board-layout-switch button')]
         .find((item) => item.textContent === 'Tabelle')?.click();
       return false; })()`), 'member table proposal action');
   } catch (error) {
     const state = await member.page.evaluate(`({ table: Boolean(document.querySelector('.team-planner-table')),
-      card: Boolean(document.querySelector('.team-planner-table [data-card-id=${JSON.stringify(card.id)}]')),
+      card: Boolean(${plannerRow}),
       actions: [...document.querySelectorAll('.team-planner-table-action button')].map((item) => item.textContent),
       boardText: document.querySelector('.remote-team-board')?.textContent.slice(0, 500) })`);
     throw new Error(`${error.message} ${JSON.stringify(state)}`);
