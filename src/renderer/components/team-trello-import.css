@@ -5,9 +5,15 @@
 .tt-result > div { flex: 1 1 280px; }
 .tt-result strong { color: var(--text); font-weight: 560; }
 .tt-result p { margin: 4px 0 0; font-size: 13px; }
+.pp-dialog.tt-dialog[data-compact] { height: fit-content; }
 .tt-dialog:not([data-compact]) { width: min(932px, calc(100vw - 32px)); }
 .tt-dialog .tt-intro { padding: 20px 24px; line-height: 1.5; }
-.tt-dialog .tt-intro p + p { color: var(--muted); margin-top: 8px; }
+.tt-dialog .tt-intro > p:last-child { color: var(--muted); margin-top: 12px; }
+.tt-dialog .tt-account, .tt-dialog .tt-file { display: flex; gap: 6px; align-items: center; }
+.tt-dialog .tt-account { justify-content: space-between; margin-bottom: 8px; }
+.tt-dialog .tt-account .icon-button, .tt-dialog .tt-file svg { flex: none; }
+.tt-dialog .tt-intro select { min-height: 38px; text-overflow: ellipsis; }
+.tt-dialog[data-compact] > footer button { white-space: normal; }
 .tt-dialog .pp-caption > span { display: flex; gap: 5px; align-items: center; }
 .tt-dialog .pp-caption svg { flex: none; }
 .tt-dialog .pp-summary { line-height: 1.45; padding-block: 12px; }

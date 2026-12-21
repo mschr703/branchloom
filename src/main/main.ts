@@ -1198,8 +1198,8 @@ function installIpc(): void {
   bind('saveIdeaSynthesis', (input: Parameters<StudioAPI['saveIdeaSynthesis']>[0]) => saveIdeaSynthesis(db, input));
   bind('previewIdeaCardConversion', (input: Parameters<StudioAPI['previewIdeaCardConversion']>[0]) => previewIdeaCardConversion(db, input));
   bind('convertIdeaToCard', (input: Parameters<StudioAPI['convertIdeaToCard']>[0]) => convertIdeaToCard(db, input));
-  bind('previewTeamTrelloIdeas', (input: Parameters<StudioAPI['previewTeamTrelloIdeas']>[0]) => previewTeamTrelloIdeas(teamRemoteClient, input));
-  bind('acceptTeamTrelloIdeas', (input: Parameters<StudioAPI['acceptTeamTrelloIdeas']>[0]) => acceptTeamTrelloIdeas(teamRemoteClient, input));
+  bind('previewTeamTrelloIdeas', (input: Parameters<StudioAPI['previewTeamTrelloIdeas']>[0]) => previewTeamTrelloIdeas(teamRemoteClient, input, trello));
+  bind('acceptTeamTrelloIdeas', (input: Parameters<StudioAPI['acceptTeamTrelloIdeas']>[0]) => acceptTeamTrelloIdeas(teamRemoteClient, input, trello));
   bind('previewTrelloIdeas', (input: Parameters<StudioAPI['previewTrelloIdeas']>[0]) => previewTrelloIdeas(db, input));
   bind('acceptTrelloIdeas', (input: Parameters<StudioAPI['acceptTrelloIdeas']>[0]) => acceptTrelloIdeas(db, input));
   bind('compareTrelloIdea', (input: Parameters<StudioAPI['compareTrelloIdea']>[0]) => compareTrelloIdea(db, input));

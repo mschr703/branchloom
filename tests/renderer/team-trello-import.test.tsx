@@ -28,6 +28,18 @@ const teamWorkspace = vi.fn();
 const inspect = vi.fn();
 const accept = vi.fn();
 const plan = vi.fn();
+const status = vi.fn();
+const boards = vi.fn();
+const login = vi.fn();
+const cancel = vi.fn();
+const available = vi.fn();
+const account = { connected: true, memberName: 'Demo Trello User' };
+const boardList = [{ id: 'a'.repeat(24), name: 'Board A' }, { id: 'b'.repeat(24), name: 'Board B' }];
+const selectBoard = async (id: string) => act(async () => {
+  const field = get<HTMLSelectElement>('.tt-intro select');
+  field.value = id;
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+});
 let root: Root;
 
 function get<T extends HTMLElement = HTMLElement>(selector: string) {
@@ -54,7 +66,13 @@ async function render(role = 'owner', project = rights) {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', { teamWorkspace, agents: async () => [], previewTeamTrelloIdeas: inspect,
-    acceptTeamTrelloIdeas: accept, projectPlanning: plan });
+    acceptTeamTrelloIdeas: accept, projectPlanning: plan, trelloConnectionStatus: status, trelloBoards: boards,
+    trelloSignInAvailable: available, signInWithTrello: login, cancelTrelloSignIn: cancel });
+  status.mockResolvedValue(account);
+  available.mockResolvedValue(true);
+  login.mockResolvedValue(account);
+  boards.mockResolvedValue(boardList);
+  cancel.mockResolvedValue(undefined);
   inspect.mockResolvedValue(preview);
   accept.mockResolvedValue({ created: 41, skipped: 0 });
   root = createRoot(document.body.appendChild(document.createElement('main')));
@@ -64,6 +82,140 @@ afterEach(async () => {
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+});
+
+it('opens the saved account, previews the chosen board and shares only after confirmation', async () => {
+  await render();
+  await click('.team-trello-trigger');
+  expect(login).not.toHaveBeenCalled();
+  expect(boards).toHaveBeenCalledOnce();
+  expect(get('.tt-intro').textContent).toContain(account.memberName);
+  const boardId = boardList[1].id;
+  await selectBoard(boardId);
+  expect(inspect).not.toHaveBeenCalled();
+  await click(primary);
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ ...scope, boardId });
+  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  await click('.tt-dialog .pp-row input');
+  await click(primary);
+  expect(accept).not.toHaveBeenCalled();
+  expect(get('.tt-dialog .pp-title p').textContent).toBe(description);
+  await click(primary);
+  expect(accept).toHaveBeenCalledExactlyOnceWith({ ...scope, boardId, fingerprint: preview.fingerprint,
+    confirmed: true, sourceIds: ['s-0'] });
+  expect(get('.tt-result .pp-open')).toBeTruthy();
+  expect(plan).not.toHaveBeenCalled();
+});
+
+it('cancels the browser login, ignores a late result and lets an admin try again', async () => {
+  status.mockResolvedValue({ connected: false, memberName: null });
+  const first = Promise.withResolvers<typeof account>();
+  login.mockReturnValueOnce(first.promise);
+  await render('admin');
+  await click('.team-trello-trigger');
+  expect(get(primary).textContent).toContain('Mit Trello anmelden');
+  await click(primary);
+  expect(get('.tt-intro [role=status]').textContent).toContain('Browser');
+  await click('.tt-dialog footer .secondary-button');
+  expect(cancel).toHaveBeenCalledOnce();
+  await act(async () => first.resolve(account));
+  expect(boards).not.toHaveBeenCalled();
+  await click(primary);
+  expect(get<HTMLSelectElement>('.tt-intro select').options).toHaveLength(2);
+  expect(inspect).not.toHaveBeenCalled();
+});
+
+it('closes an outstanding browser login with the dialog and offers JSON without a browser key', async () => {
+  status.mockResolvedValue({ connected: false, memberName: null });
+  login.mockReturnValueOnce(new Promise(() => {}));
+  await render();
+  await click('.team-trello-trigger');
+  await click(primary);
+  await click('.tt-dialog header button');
+  expect(cancel).toHaveBeenCalledOnce();
+  available.mockResolvedValue(false);
+  await click('.team-trello-trigger');
+  expect(document.querySelector(primary)).toBeNull();
+  expect(get<HTMLButtonElement>('.tt-dialog .tt-file').disabled).toBe(false);
+  await choose();
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ ...scope, json });
+});
+
+it('recovers from expired and unavailable board lists without rendering raw errors', async () => {
+  boards.mockRejectedValueOnce(new Error('Trello-Zugriff abgelaufen. private data'))
+    .mockRejectedValueOnce(new Error('private data'));
+  await render();
+  await click('.team-trello-trigger');
+  expect(get('.tt-dialog [role=alert]').textContent).toContain('erneut an');
+  await click(primary);
+  expect(login).toHaveBeenCalledOnce();
+  expect(get('.tt-dialog [role=alert]').textContent).not.toContain('private data');
+  await click(primary);
+  expect(get<HTMLSelectElement>('.tt-intro select').options).toHaveLength(2);
+  expect(accept).not.toHaveBeenCalled();
+});
+
+it('discards the previous selection when switching boards, retrying a failed preview or using a file', async () => {
+  await render();
+  await click('.team-trello-trigger');
+  await click(primary);
+  await click('.tt-dialog .pp-row input');
+  await click('.tt-dialog footer .text-button');
+  await selectBoard(boardList[1].id);
+  inspect.mockRejectedValueOnce(new Error('private data'));
+  await click(primary);
+  expect(get('.tt-dialog [role=alert]').textContent).not.toContain('private data');
+  await click(primary);
+  expect(inspect).toHaveBeenLastCalledWith({ ...scope, boardId: boardList[1].id });
+  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  await click('.tt-dialog .pp-row input');
+  await click('.tt-dialog footer .text-button');
+  await choose();
+  expect(inspect).toHaveBeenLastCalledWith({ ...scope, json });
+  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  expect(accept).not.toHaveBeenCalled();
+});
+
+it('requires a new selection after a changed board or an expired connection at confirmation', async () => {
+  accept.mockRejectedValueOnce(new Error('Review the Trello selection again.'))
+    .mockRejectedValueOnce(new Error('Trello-Zugriff abgelaufen'));
+  await render();
+  await click('.team-trello-trigger');
+  await selectBoard(boardList[1].id);
+  await click(primary);
+  await click('.tt-dialog .pp-row input');
+  await click(primary);
+  await click(primary);
+  expect(get('.tt-dialog [role=alert]').textContent).toContain('nicht mehr aktuell');
+  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  await click('.tt-dialog .pp-message button');
+  expect(inspect).toHaveBeenLastCalledWith({ ...scope, boardId: boardList[1].id });
+  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  await click('.tt-dialog .pp-row input');
+  await click(primary);
+  await click(primary);
+  expect(get('.tt-dialog [role=alert]').textContent).toContain('erneut an');
+  expect(document.querySelector('.tt-dialog .pp-row')).toBeNull();
+  await click(primary);
+  await click(primary);
+  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  expect(accept).toHaveBeenCalledTimes(2);
+});
+
+it('keeps JSON available during a slow board lookup and ignores its late authorization error', async () => {
+  const request = Promise.withResolvers<typeof boardList>();
+  boards.mockReturnValueOnce(request.promise);
+  await render();
+  await click('.team-trello-trigger');
+  expect(get<HTMLButtonElement>('.tt-dialog .tt-file').disabled).toBe(false);
+  await choose();
+  await click('.tt-dialog .pp-row input');
+  await act(async () => request.reject(new Error('Trello-Zugriff abgelaufen')));
+  expect(document.querySelector('.tt-dialog [role=alert]')).toBeNull();
+  await click(primary);
+  await click(primary);
+  expect(accept).toHaveBeenCalledExactlyOnceWith({ ...scope, json, fingerprint: preview.fingerprint,
+    confirmed: true, sourceIds: ['s-0'] });
 });
 
 it('reads a file, excludes archived and blocked cards from bulk selection and confirms full descriptions for the intended team', async () => {

@@ -136,6 +136,32 @@ describe('read-only Trello connection', () => {
     store.close();
   });
 
+  it('walks a large connected board by descending ID, retaining descriptions across page boundaries', async () => {
+    const { root, store } = fixture();
+    const id = (value: number) => value.toString(16).padStart(24, '0');
+    const cursors: (string | null)[] = [];
+    const api = service(url => {
+      if (url.pathname === '/1/members/me') return reply({ id: ids.member, fullName: 'Demo' });
+      if (url.pathname === `/1/boards/${ids.board}`) return reply({ id: ids.board, name: 'Large board' });
+      if (!url.pathname.endsWith('/cards/all')) return reply([]);
+      expect(url.searchParams.get('sort')).toBe('-id');
+      expect(url.searchParams.get('fields')?.split(',')).toContain('desc');
+      const before = url.searchParams.get('before');
+      cursors.push(before);
+      const start = before ? parseInt(before, 16) - 1 : 2001;
+      return reply(Array.from({ length: Math.min(start, 1000) }, (_, i) =>
+        ({ id: id(start - i), name: 'Card', desc: 'Description ' + (start - i) })));
+    });
+    const trello = new TrelloConnection(root, secure, api.fetcher);
+    await trello.connect({ key, token });
+    const board = JSON.parse(await trello.boardJson(ids.board));
+    expect(cursors).toEqual([null, id(1002), id(2)]);
+    expect(board.cards).toHaveLength(2001);
+    expect(board.cards[1000]).toMatchObject({ id: id(1001), desc: 'Description 1001' });
+    expect(board.cards.at(-1)).toMatchObject({ id: id(1), desc: 'Description 1' });
+    store.close();
+  });
+
   it('refuses incomplete paginated results rather than silently dropping cards', async () => {
     const { root, store } = fixture();
     const good = service();

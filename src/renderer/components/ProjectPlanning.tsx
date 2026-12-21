@@ -72,7 +72,7 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
   const callback = useRef(onApplied);
   callback.current = onApplied;
 
-  const request = useCallback(async (action: Action) => {
+  const request = useCallback(async (action: Action, revise?: ProjectPlanningState) => {
     // A slow status read must never prevent stopping, or replace a newer stop response.
     if (lock.current && !(lock.current === 'status' && action.action === 'stop')) return;
     const token = ++generation.current;
@@ -86,6 +86,16 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
       setError(undefined);
       setState(result);
       if (result.status === 'idle') {
+        if (revise && action.action === 'discard' && revise.jobId === action.jobId && result.canPlan) {
+          // A changed inventory requires a fresh selection. Never silently include
+          // ideas added by another member or re-enable sending descriptions.
+          setSources(new Set(result.digest === revise.digest ? revise.cards.map(card => card.id) : []));
+          setGoal(revise.jobGoal ?? '');
+          setDescriptions(!!revise.descriptions);
+          selectAgent(result.agents.find(a => a.id === revise.jobAgentId)?.id ?? '');
+          setDirty(false);
+          return;
+        }
         setSources(new Set());
         selectAgent(previous => result.agents.find(a => a.id === previous)?.id ??
           result.agents.find(a => a.id === result.preferredAgentId)?.id ?? (result.agents.length === 1 ? result.agents[0]!.id : ''));
@@ -171,7 +181,8 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
     {state && state.status === 'ready' && jobId && <ProjectPlanningDraft key={jobId} language={language} state={state} busy={busy}
       onApply={(edits, reorder, columnId) => void request({ action: 'apply', jobId, digest: state.digest,
         edits, reorder, confirmed: true, ...(columnId ? { columnId } : {}) })}
-      discard={reset} onEdit={() => setDirty(true)} />}
+      discard={reset} onEdit={() => setDirty(true)}
+      revise={ideas && state.canPlan ? () => void request({ action: 'discard', jobId }, state) : undefined} />}
     {state && finished && <>
       <div className="pp-center" role="status">
         {state.status === 'applied' && <Check size={26} aria-hidden />}

@@ -38,6 +38,37 @@ it('does not send an export or unconfirmed contents and binds the preview to the
     description:'Place the glowing sign on the pier',listName:'Map'}]});
 });
 
+it('re-reads only the locally connected board and never sends an unreviewed revision to the team',async()=>{
+  const scope={workspaceId:randomUUID(),projectId:randomUUID(),expectedMemberId:randomUUID()};
+  const live={...scope,boardId:id(75)};
+  const calls: TeamTrelloChange[]=[];
+  const remote={teamTrelloIdeas:async(target:unknown,change:TeamTrelloChange)=>{
+    expect(target).toEqual(scope);
+    calls.push(change);
+    return {known:[],skipped:0,created:change.action==='check'?0:1};
+  }};
+  let current=board;
+  const reads:string[]=[];
+  const trello={boardJson:async(boardId:string)=>{reads.push(boardId);return current;}};
+  await expect(previewTeamTrelloIdeas(remote,live)).rejects.toThrow();
+  await expect(previewTeamTrelloIdeas(remote,{...live,json:board} as never,trello)).rejects.toThrow();
+  await expect(previewTeamTrelloIdeas(remote,{...live,boardId:'invalid'},trello)).rejects.toThrow();
+  expect(reads).toEqual([]);
+  const preview=await previewTeamTrelloIdeas(remote,live,trello);
+  expect(preview.cards[0]).toMatchObject({title:'Landing',listName:'Map',description:'Place the glowing sign on the pier'});
+  const approval={confirmed:true as const,sourceIds:[id(1)],fingerprint:preview.fingerprint};
+  await expect(acceptTeamTrelloIdeas(remote,{...scope,json:board,...approval},trello)).rejects.toThrow();
+  await expect(acceptTeamTrelloIdeas(remote,{...live,boardId:id(76),...approval},trello)).rejects.toThrow();
+  current=board.replace('glowing','newly edited');
+  await expect(acceptTeamTrelloIdeas(remote,{...live,...approval},trello)).rejects.toThrow();
+  expect(calls).toEqual([{action:'check',sourceIds:[id(1),id(2),id(3)]}]);
+  current=board;
+  expect(await acceptTeamTrelloIdeas(remote,{...live,...approval},trello)).toEqual({created:1,skipped:0});
+  expect(reads).toEqual([id(75),id(76),id(75),id(75)]);
+  expect(calls[1]).toEqual({action:'collect',confirmed:true,items:[{sourceId:id(1),title:'Landing',
+    description:'Place the glowing sign on the pier',listName:'Map'}]});
+});
+
 it('retains the beginning and acceptance conditions, and scans the entire source before excerpting',()=>{
   expect(planningDescription('first\n'+'abc '.repeat(800)+'\nlast')).toMatchObject({
     description:expect.stringMatching(/^first[\s\S]{1,1590}last$/),descriptionTruncated:true});

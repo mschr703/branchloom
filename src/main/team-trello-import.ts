@@ -4,12 +4,26 @@ import type { TrelloImportPreview } from '../shared/types';
 import type { TeamRemoteClient } from './team-remote-client';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { parseTrelloBoard } from './trello-import';
+import type { TrelloConnection } from './trello-connection';
 
 type Remote = Pick<TeamRemoteClient, 'teamTrelloIdeas'>;
-function inspect({workspaceId,projectId,expectedMemberId,json}: TeamTrelloInput) {
+type Reader = Pick<TrelloConnection, 'boardJson'>;
+
+// Use the local read-only connection. The renderer and coordinator never
+// receive credentials or the raw response from the connected board.
+async function inspect(input: TeamTrelloInput, trello?: Reader) {
+  const {workspaceId,projectId,expectedMemberId,boardId}=input;
   const scope = {workspaceId,projectId,expectedMemberId};
+  let json: string;
+  if ('boardId' in input) {
+    if ('json' in input || !trello || typeof boardId !== 'string' || !/^[a-f0-9]{24}$/i.test(boardId))
+      throw Error('Choose a single Trello source.');
+    json = await trello.boardJson(boardId);
+  } else {
+    json = input.json;
+  }
   const board = parseTrelloBoard(json);
-  const fingerprint = createHash('sha256').update(JSON.stringify([scope,board.fingerprint])).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify([scope,boardId ?? null,board.fingerprint])).digest('hex');
   const cards = board.cards.map(card=>{
     const {sourceId,title,description}=card;
     const listName=card.listName?.trim() || null;
@@ -26,9 +40,9 @@ function inspect({workspaceId,projectId,expectedMemberId,json}: TeamTrelloInput)
   return {scope,fingerprint,cards,boardName:board.boardName};
 }
 
-/** A local file preview only looks up stable source IDs. No board export crosses the network. */
-export async function previewTeamTrelloIdeas(remote:Remote,input:TeamTrelloInput):Promise<TrelloImportPreview> {
-  const {scope,fingerprint,cards,boardName}=inspect(input);
+/** Only source IDs go to the coordinator during preview. */
+export async function previewTeamTrelloIdeas(remote:Remote,input:TeamTrelloInput,trello?: Reader):Promise<TrelloImportPreview> {
+  const {scope,fingerprint,cards,boardName}=await inspect(input,trello);
   const ids = cards.map(c=>c.sourceId);
   const known = ids.length ? new Set((await remote.teamTrelloIdeas(scope,{action:'check',sourceIds:ids})).known) : new Set<string>();
   return {fingerprint,boardName,total:cards.length,duplicates:known.size,
@@ -36,11 +50,13 @@ export async function previewTeamTrelloIdeas(remote:Remote,input:TeamTrelloInput
     cards:cards.map(c=>({...c,importedIdeaId:known.has(c.sourceId)?c.sourceId:null}))};
 }
 
-export async function acceptTeamTrelloIdeas(remote:Remote,input:TeamTrelloAccept) {
-  const {scope,fingerprint,cards}=inspect(input);
+export async function acceptTeamTrelloIdeas(remote:Remote,input:TeamTrelloAccept,trello?: Reader) {
   const selection=input.sourceIds;
-  if (input.confirmed!==true || fingerprint!==input.fingerprint || !Array.isArray(selection) || !selection.length ||
-      selection.length>cards.length || new Set(selection).size!==selection.length) throw Error('Review the Trello selection again.');
+  if (input.confirmed!==true || !Array.isArray(selection) || !selection.length || selection.length>5000 ||
+      new Set(selection).size!==selection.length) throw Error('Review the Trello selection again.');
+  // Re-read Trello at confirmation so changed descriptions cannot be silently shared.
+  const {scope,fingerprint,cards}=await inspect(input,trello);
+  if (fingerprint!==input.fingerprint || selection.length>cards.length) throw Error('Review the Trello selection again.');
   const sources=new Map(cards.map(c=>[c.sourceId,c]));
   const items:TeamTrelloItem[]=Array.from(selection,sourceId=>{
     const card=sources.get(sourceId);

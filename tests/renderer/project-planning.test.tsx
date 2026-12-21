@@ -267,6 +267,30 @@ it('budgets and sends only deliberately selected idea sources including entire i
   expect(document.querySelector('.pp-actions')).toBeNull();
 });
 
+it.each([true, false])('lets the manager plan again without adding new sources or opting back into notes (same inventory %s)', async unchanged => {
+  const scope = { ...team, source: 'ideas' } as const;
+  state = { ...ready, ideaColumns, cards: cards.slice(0, 2), suggestions: [make(0), make(1)], unclassified: [] };
+  await open(scope);
+  const consent = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await click('.pp-revise');
+  expect(api).toHaveBeenCalledTimes(1);
+  api.mockResolvedValueOnce({ ...initial, ideaColumns, digest: unchanged ? 'first' : 'different' });
+  await click('.pp-revise');
+  expect(consent).toHaveBeenCalledTimes(2);
+  expect(api).toHaveBeenLastCalledWith({ ...scope, action: 'discard', jobId: 'job' });
+  expect(get<HTMLTextAreaElement>('.pp-field textarea').value).toBe('Release');
+  expect(get<HTMLSelectElement>('.pp-field select').value).toBe('B');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · ' + (unchanged ? 2 : 0));
+  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(!unchanged);
+  expect(api).toHaveBeenCalledTimes(2);
+  if (!unchanged) return;
+  await input('.pp-field textarea', 'First playable round');
+  api.mockResolvedValueOnce({ ...running, ideaColumns, cards: cards.slice(0, 2) });
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...scope, action: 'start', agentId: 'B', goal: 'First playable round',
+    digest: 'first', confirmed: true, includeDescriptions: false, ideaIds: ['card0', 'card1'] });
+});
+
 it('creates cards only after destination confirmation and warns about unselected prerequisites', async () => {
   state = { ...ready, ideaColumns, suggestions: [{ ...make(2), after: ['card1', 'card0'] }, make(1), make(0), make(3)] };
   const notes = vi.fn(async () => []);

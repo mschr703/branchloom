@@ -100,15 +100,20 @@ export class TrelloConnection {
     const cards: unknown[] = [];
     let before: string | null = null;
     while (true) {
-      const page = await this.get(`${base}/cards/all`, { fields: 'name,desc,idList,closed,idLabels', limit: '1000', ...(before ? { before } : {}) }, credential);
-      if (!Array.isArray(page)) throw new Error('Trello hat keine gültige Kartenliste geliefert.');
+      // The cursor is a creation ID, not the position of a card on its list.
+      const page = await this.get(`${base}/cards/all`, { fields: 'name,desc,idList,closed,idLabels', sort: '-id', limit: '1000', ...(before ? { before } : {}) }, credential);
+      if (!Array.isArray(page) || page.length > 1000) throw new Error('Trello hat keine gültige Kartenliste geliefert.');
+      if (cards.length + page.length > 5000) throw new Error('Ein Trello-Board darf höchstens 5.000 Karten enthalten.');
+      if (before || page.length === 1000) {
+        for (const item of page) {
+          const next = record(item)?.id;
+          if (typeof next !== 'string' || !TRELLO_ID.test(next) || (before && next.toLowerCase() >= before))
+            throw new Error('Trello-Karten konnten nicht vollständig gelesen werden.');
+          before = next.toLowerCase();
+        }
+      }
       cards.push(...page);
-      if (cards.length > 5000) throw new Error('Mehr als 5.000 Karten: Bitte den Trello-JSON-Export verwenden.');
       if (page.length < 1000) break;
-      const last = record(page.at(-1));
-      const next = last?.id;
-      if (typeof next !== 'string' || !TRELLO_ID.test(next) || next === before) throw new Error('Trello-Karten konnten nicht vollständig gelesen werden.');
-      before = next;
     }
     const raw = JSON.stringify({ id: boardId, name: board.name, lists, labels, cards });
     if (Buffer.byteLength(raw, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('Das Board ist größer als 8 MiB. Bitte den Trello-JSON-Export verwenden.');

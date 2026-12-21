@@ -10,13 +10,14 @@ import { PlanningSearch, usePlanPages } from './ProjectPlanningList';
 
 type Props = {
   state: ProjectPlanningState; language: LanguagePreference; busy: boolean;
+  revise?: () => void;
   onApply: (edits: PlanningEdit[], reorder: boolean, columnId?: string) => void; discard: () => void; onEdit: () => void;
 };
 
 const priorities = ['none', 'low', 'medium', 'high', 'urgent'] as const;
 const filters = ['selected', 'changes', 'similarOnly', 'links', 'reviewer', 'fallback'] as const;
 
-export function ProjectPlanningDraft({ state, language, onApply, discard, busy, onEdit }: Props) {
+export function ProjectPlanningDraft({ state, language, onApply, discard, revise, busy, onEdit }: Props) {
   const ideas = !!state.ideaColumns;
   const [columnId, setColumnId] = useState(state.ideaColumns?.[0]?.id ?? '');
   const target = state.ideaColumns?.find(column => column.id === columnId);
@@ -203,6 +204,8 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, busy, 
     <footer>
       <button type="button" className="text-button" disabled={busy}
         onClick={() => { if (window.confirm(t('discardConfirm'))) discard(); }}>{t('discard')}</button>
+      {revise && <button type="button" className="secondary-button pp-revise" disabled={busy}
+        onClick={() => { if (window.confirm(t('reviseConfirm'))) revise(); }}>{t('revise')}</button>}
       {state.canApply && <>
         <span role="status">{t('selected')} · {selected.size}{selected.size > preview.edits.length &&
           ' / ' + t('same') + ' · ' + (selected.size - preview.edits.length)}</span>

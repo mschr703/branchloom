@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownToLine, ArrowLeft, ArrowRight, FileJson2, X } from 'lucide-react';
-import type { TeamTrelloInput } from '../../shared/team-trello';
-import type { TrelloImportCard, TrelloImportPreview } from '../../shared/types';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, Columns3, FileJson2, RefreshCw, X } from 'lucide-react';
+import type { TeamTrelloInput, TeamTrelloScope } from '../../shared/team-trello';
+import type { TrelloBoardSummary, TrelloConnectionStatus, TrelloImportCard, TrelloImportPreview } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { boardLabels, boardCount } from '../board-language';
 import { reviewCopy } from './board-review-language';
@@ -14,12 +14,15 @@ import './team-trello-import.css';
 
 export type TeamTrelloReceipt = { created: number; skipped: number };
 type Props = {
-  scope: Omit<TeamTrelloInput, 'json'>;
+  scope: TeamTrelloScope;
   destination: string;
   disabled: boolean;
   onShared: (receipt: TeamTrelloReceipt) => void;
 };
-type Source = { json: string; filename: string; preview: TrelloImportPreview };
+type Source = { input: TeamTrelloInput; name: string; preview: TrelloImportPreview };
+type Issue = 'tooLarge' | 'failed' | 'uncertain' | 'expired' | 'connectFailed' | 'boardsFailed' | 'boardFailed' | 'changed';
+const needsLogin = (error: unknown) =>
+  /Trello-Zugriff abgelaufen|neu verbinden|Trello ist noch nicht verbunden|TRELLO_AUTH|TRELLO_EXPIRED/i.test(String(error));
 const duplicate = (card: TrelloImportCard) => !!(card.importedIdeaId || card.importedCardId);
 const valid = (card: TrelloImportCard) => card.eligible && !card.reason && !duplicate(card);
 
@@ -39,7 +42,8 @@ export function TeamTrelloImport(props: Props) {
   return <>
     <button className="secondary-button team-trello-trigger" type="button" disabled={props.disabled} aria-haspopup="dialog"
       onClick={() => setOpen(true)}><ArrowDownToLine size={16} aria-hidden />{t('title')}</button>
-    {open && createPortal(<TeamImportDialog {...props} close={() => setOpen(false)} />, document.body)}
+    {open && createPortal(<TeamImportDialog {...props}
+      key={JSON.stringify([props.scope.workspaceId, props.scope.projectId, props.scope.expectedMemberId])} close={() => setOpen(false)} />, document.body)}
   </>;
 }
 
@@ -52,8 +56,15 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
   const alive = useRef(false);
   const lock = useRef(false);
   const [source, setSource] = useState<Source>();
-  const [pending, setPending] = useState<'loading' | 'sharing'>();
-  const [error, setError] = useState<'tooLarge' | 'failed' | 'uncertain'>();
+  const [pending, setPending] = useState<'loading' | 'sharing' | 'boards' | 'signIn' | 'cancel'>();
+  const [error, setError] = useState<Issue>();
+  const [connection, setConnection] = useState<TrelloConnectionStatus>();
+  const [available, setAvailable] = useState(false);
+  const [boards, setBoards] = useState<TrelloBoardSummary[]>([]);
+  const [boardId, setBoardId] = useState('');
+  const board = boards.find(item => item.id === boardId);
+  const request = useRef(0);
+  const signingIn = useRef(false);
   const [selected, setSelected] = useState(new Set<string>());
   const [query, search] = useState('');
   const [list, setList] = useState('');
@@ -61,6 +72,7 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
   const [checking, setChecking] = useState(false);
   const sharing = pending === 'sharing';
   const busy = !!pending || disabled;
+  const fileDisabled = disabled || (!!pending && pending !== 'boards');
   const cards = source?.preview.cards ?? [];
   const lists = new Set(cards.map(card => card.listName).filter((name): name is string => !!name));
   const eligible = cards.filter(valid);
@@ -82,22 +94,87 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
     const node = dialog.current!;
     alive.current = true;
     if (node.showModal) node.showModal(); else node.open = true;
-    return () => { alive.current = false; if (node.open) node.close?.(); };
+    void connect(false);
+    return () => {
+      alive.current = false;
+      request.current++;
+      if (signingIn.current) void window.studio.cancelTrelloSignIn().catch(() => {});
+      if (node.open) node.close?.();
+    };
   }, []);
 
-  async function load(file?: File) {
-    if (busy || lock.current || !file && !source) return;
-    if (file && file.size > 8 * 1024 * 1024) { setError('tooLarge'); setSource(undefined); return; }
-    lock.current = true;
-    setError(undefined); setPending('loading'); setChecking(false); setSource(undefined);
+  function reset() {
+    setError(undefined); setChecking(false); setSource(undefined);
     setSelected(new Set()); search(''); setFilter(''); setList('');
+  }
+
+  function expire() {
+    reset(); setConnection(undefined); setBoards([]); setBoardId(''); setError('expired');
+  }
+
+  async function connect(login: boolean) {
+    if (!window.studio.trelloConnectionStatus) return;
+    const id = ++request.current;
+    signingIn.current = login;
+    setError(undefined); setBoards([]); setBoardId('');
+    setPending(login ? 'signIn' : 'boards');
     try {
-      const json = file ? await readExport(file) : source!.json;
+      if (!login) {
+        const canSignIn = await window.studio.trelloSignInAvailable().catch(() => false);
+        if (request.current !== id) return;
+        setAvailable(canSignIn);
+      }
+      const account = login ? await window.studio.signInWithTrello() : await window.studio.trelloConnectionStatus();
+      if (request.current !== id) return;
+      signingIn.current = false;
+      setConnection(account);
+      if (!account.connected) return;
+      setPending('boards');
+      const items = await window.studio.trelloBoards();
+      if (request.current !== id) return;
+      setBoards(items);
+      setBoardId(items[0]?.id ?? '');
+    } catch (reason) {
+      if (request.current !== id) return;
+      if (needsLogin(reason)) expire();
+      else if (!String(reason).includes('abgebrochen')) setError(signingIn.current ? 'connectFailed' : 'boardsFailed');
+    } finally {
+      if (request.current === id) { signingIn.current = false; setPending(undefined); }
+    }
+  }
+
+  async function cancelLogin() {
+    if (!signingIn.current) return;
+    signingIn.current = false;
+    const id = ++request.current;
+    setPending('cancel');
+    try { await window.studio.cancelTrelloSignIn(); }
+    catch { if (id === request.current) setError('connectFailed'); }
+    finally { if (id === request.current) setPending(undefined); }
+  }
+
+  async function load(choice: File | TrelloBoardSummary | Source) {
+    if (lock.current || (choice instanceof File ? fileDisabled : busy)) return;
+    if (pending === 'boards') {
+      // A late board list must not replace a file preview or its error.
+      request.current++; setPending(undefined);
+    }
+    reset();
+    if (choice instanceof File && choice.size > 8 * 1024 * 1024) { setError('tooLarge'); return; }
+    lock.current = true;
+    setPending('loading');
+    try {
+      const input: TeamTrelloInput = 'input' in choice ? choice.input : choice instanceof File
+        ? { ...scope, json: await readExport(choice) } : { ...scope, boardId: choice.id };
       if (!alive.current) return;
-      const preview = await window.studio.previewTeamTrelloIdeas({ ...scope, json });
-      if (alive.current) setSource({ filename: file?.name ?? source!.filename, json, preview });
-    } catch { if (alive.current) setError('failed'); }
-    finally { lock.current = false; if (alive.current) setPending(undefined); }
+      const preview = await window.studio.previewTeamTrelloIdeas(input);
+      if (alive.current) setSource({ name: choice.name, input, preview });
+    } catch (reason) {
+      if (!alive.current) return;
+      const live = 'input' in choice ? !!choice.input.boardId : !(choice instanceof File);
+      if (live && needsLogin(reason)) expire();
+      else setError(live ? 'boardFailed' : 'failed');
+    } finally { lock.current = false; if (alive.current) setPending(undefined); }
   }
 
   function mark(items: TrelloImportCard[], checked: boolean) {
@@ -113,11 +190,14 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
     if (busy || error || lock.current || !source || !checking || !chosen.length) return;
     lock.current = true; setPending('sharing');
     try {
-      const result = await window.studio.acceptTeamTrelloIdeas({ ...scope, json: source.json,
+      const result = await window.studio.acceptTeamTrelloIdeas({ ...source.input,
         fingerprint: source.preview.fingerprint, sourceIds: chosen.map(card => card.sourceId), confirmed: true });
       if (alive.current) { onShared(result); close(); }
-    } catch { if (alive.current) setError('uncertain'); }
-    finally { lock.current = false; if (alive.current) setPending(undefined); }
+    } catch (reason) {
+      if (!alive.current) return;
+      if (source.input.boardId && needsLogin(reason)) expire();
+      else setError(source.input.boardId && String(reason).includes('Review the Trello selection again') ? 'changed' : 'uncertain');
+    } finally { lock.current = false; if (alive.current) setPending(undefined); }
   }
 
   return <dialog ref={dialog} className="pp-dialog tt-dialog" aria-labelledby="team-trello-title" data-compact={!source || undefined}
@@ -126,31 +206,53 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
       <div>
         <h2 id="team-trello-title">{checking ? t('review') : t('title')}</h2>
         <div className="pp-caption"><bdi>{destination}</bdi>
-          {source && <span><FileJson2 size={14} aria-hidden /> <bdi>{source.preview.boardName || source.filename}</bdi></span>}
+          {source && <span>{source.input.boardId ? <Columns3 size={14} aria-hidden /> : <FileJson2 size={14} aria-hidden />}
+            <bdi>{source.preview.boardName || source.name}</bdi></span>}
         </div>
       </div>
       <button className="icon-button" disabled={sharing} type="button" aria-label={closeLabel} onClick={close}>
         <X size={18} aria-hidden />
       </button>
     </header>
-    <input ref={chooser} type="file" accept=".json,application/json" hidden aria-label={t('file')}
+    {!source && <input ref={chooser} type="file" disabled={fileDisabled} accept=".json,application/json" hidden aria-label={t('file')}
       onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
         if (file) void load(file);
-      }} />
+      }} />}
     {error && <div className="pp-message" role="alert">{t(error)}
-      {source && <button className="text-button" type="button" disabled={busy} onClick={() => void load()}>{b('reload')}</button>}
+      {source && <button className="text-button" type="button" disabled={busy} onClick={() => void load(source)}>{b('reload')}</button>}
     </div>}
     {!source ? <>
       <div className="tt-intro">
-        <p>{t('hint')}</p><p>{t('preview')}</p>
+        {pending ? <p role="status">{t(pending === 'loading' ? 'loading' : pending === 'boards' ? 'boardsLoading' : 'waiting')}</p>
+          : connection?.connected ? <>
+            <div className="tt-account">
+              <span>{t('connected')}{connection.memberName && <> · <bdi>{connection.memberName}</bdi></>}</span>
+              {board && <button className="icon-button" disabled={disabled} onClick={() => void connect(false)} type="button"
+                title={b('reload')} aria-label={b('reload')}><RefreshCw size={16} aria-hidden /></button>}
+            </div>
+            {boards.length ? <label className="pp-field">{t('board')}
+              <select value={boardId} disabled={disabled} onChange={event => { setError(undefined); setBoardId(event.target.value); }}>
+                {boards.map(item => <option key={item.id} value={item.id}>{item.name || t('untitled')}</option>)}
+              </select>
+            </label> : !error && <p role="status">{t('noBoards')}</p>}
+          </> : <p>{t(available ? 'browser' : 'unavailable')}</p>}
+        <p>{t('preview')}</p>
       </div>
       <footer>
-        <button className="secondary-button" type="button" onClick={close}>{b('cancel')}</button>
-        <button className="primary-button" type="button" disabled={busy} onClick={() => chooser.current?.click()}>
-          <FileJson2 size={16} aria-hidden />{pending ? t('loading') : t('file')}
+        <button className="text-button tt-file" type="button" disabled={fileDisabled} title={t('hint')} onClick={() => chooser.current?.click()}>
+          <FileJson2 size={16} aria-hidden />{t('file')}
         </button>
+        {pending === 'signIn' ? <button className="secondary-button" type="button" onClick={() => void cancelLogin()}>
+          {t('cancelLogin')}
+        </button> : !pending && (board ? <button className="primary-button" type="button" disabled={disabled} onClick={() => void load(board)}>
+          {t('show')}
+        </button> : error === 'boardsFailed' || connection?.connected ? <button className="primary-button" type="button"
+          disabled={disabled} onClick={() => void connect(false)}>{b('reload')}</button>
+          : available && <button className="primary-button" type="button" disabled={disabled} onClick={() => void connect(true)}>
+            {t('login')}
+          </button>)}
       </footer>
     </> : <>
       <div className="pp-summary">
@@ -215,7 +317,7 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
             {sharing ? t('sharing') : t('share') + ' (' + chosen.length + ')'}
           </button>
         </> : <>
-          <button type="button" className="text-button" disabled={busy} onClick={() => chooser.current?.click()}>{t('change')}</button>
+          <button type="button" className="text-button" disabled={busy} onClick={reset}>{t('change')}</button>
           <button type="button" className="primary-button" disabled={busy || !!error || !chosen.length} onClick={() => setChecking(true)}>
             {t('review')} ({chosen.length})<ArrowRight size={16} aria-hidden />
           </button>
