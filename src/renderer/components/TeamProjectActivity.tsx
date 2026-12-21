@@ -393,7 +393,7 @@ function ActivitySession(props: Props) {
   const { board, offline, boardReadAt } = props;
   const [blocked, setBlocked] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [hidden, setHidden] = useState(() => document.hidden);
+  const [hidden, setHidden] = useState(() => typeof document === 'undefined' || document.hidden);
   const [, tick] = useState(0);
   const onDenied = useCallback(() => setBlocked(true), []);
   useEffect(() => {

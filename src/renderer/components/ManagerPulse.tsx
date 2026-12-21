@@ -36,7 +36,7 @@ export function ManagerPulseLevel({ pulse, language }: { pulse: Settings; langua
  * establishes its own baseline. Only the feed itself records visits. */
 export function ManagerPulse(props: Props) {
   const { pulse } = props.feed;
-  const [visible, setVisible] = useState(!document.hidden);
+  const [visible, setVisible] = useState(() => typeof document !== 'undefined' && !document.hidden);
   useLayoutEffect(() => {
     const change = () => setVisible(!document.hidden);
     document.addEventListener('visibilitychange', change);
