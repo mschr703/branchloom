@@ -2116,6 +2116,16 @@ export class TeamRemoteClient {
     return checkedTeamHandoffPreview(data, projectId, cardId);
   }
 
+  async boardReviewContext(scope: { workspaceId:string; expectedMemberId:string; projectId:string },
+    {id,version,revision}: {id:string; version:string; revision:number}) {
+    if (![scope.workspaceId, scope.expectedMemberId, scope.projectId, id].every(coordinationId)) throw Error(invalidCoordination);
+    const value = await this.projectRead(scope, '/v1/projects/' + scope.projectId + '/board-reviews',
+      {action:'consult-context',id,revision,version}, 6_000, 4096) as {title?:unknown;version?:unknown};
+    if (!value || value.version !== version || typeof value.title !== 'string' ||
+      !value.title.trim() || value.title.length > 500) throw Error(invalidCoordination);
+    return value.title;
+  }
+
   async boardReviews(input: { workspaceId: string; expectedMemberId: string; projectId: string },
     change: BoardReviewChange) {
     if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(invalidCoordination);

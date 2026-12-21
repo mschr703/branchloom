@@ -59,6 +59,8 @@
   border-radius: 7px; box-shadow: 0 5px 16px #211a1533;
 }
 
+.card-overview-reviewers .text-button { padding: 0; min-height: 24px; }
+.card-overview-reviewers .review-marks { padding: 0; }
 .review-marks { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 9px; }
 :root[data-theme] .board-card-wrap:has(> .review-marks) {
   gap: 0; border-radius: 8px; background: var(--surface);
@@ -106,6 +108,7 @@
 }
 .review-batch, .review-toast { box-shadow: 0 8px 28px #29231a24; overflow-wrap: anywhere; flex-wrap: wrap; }
 .review-batch > div { flex: 1 1 132px; }
+:root:has(.card-drawer, .remote-team-card-detail, .extension-library[open]) .review-toast { display: none; }
 .review-toast { padding: 6px 14px; background: var(--accent); color: var(--surface); border-color: transparent; }
 .review-toast button { text-decoration: underline; text-underline-offset: 3px; padding-inline: 4px; }
 .review-error { background: var(--surface); color: var(--danger); padding: 8px 16px; font-size: 13px; }

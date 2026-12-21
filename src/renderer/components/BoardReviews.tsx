@@ -32,10 +32,16 @@ export function ReviewFilter({ model }: { model: ReviewData }) {
   </label>;
 }
 
-export function ReviewCardLink({ id }: { id: string }) {
+export function ReviewCardLink({ id, asFact }: { id: string; asFact?: boolean }) {
   const ui = useContext(Reviews);
   if (!ui?.model.data) return null;
   const count = ui.model.byCard.get(id)?.length;
+  if (!count && !ui.model.data.canEdit) return null;
+  if (asFact) return <div className="card-overview-reviewers">
+    <dt>{ui.model.t('reviewers')}</dt><dd>{count ? <ReviewMarks id={id} /> :
+      <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => ui.open(id)}>
+        <UserRoundCheck size={15} aria-hidden />{ui.model.t('add')}</button>}</dd>
+  </div>;
   return <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => ui.open(id)}>
     <UserRoundCheck size={16} aria-hidden />{ui.model.t('reviewers')}{count ? ' · ' + count : ''}</button>;
 }

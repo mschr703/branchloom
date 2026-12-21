@@ -510,7 +510,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
               JSON.stringify(labels) !== JSON.stringify(card.labels) || labelDraft.trim() || prompt.trim();
             if (!dirty || window.confirm(board('discard'))) onOpenHistory(card.id);
           }}>{viewName('changelog', language)}</button>}
-          <ReviewCardLink id={card.id} />
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
             focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}
@@ -529,6 +528,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}
+          reviewerContent={!card.archivedAt && <ReviewCardLink id={card.id} asFact />}
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
         <CardPlanningEditor card={card} mutate={mutate} />

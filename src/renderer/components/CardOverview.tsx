@@ -8,11 +8,12 @@ interface Props {
   columnAgent: AgentPreset | undefined;
   latestSession: Session | null;
   assigneeContent: ReactNode;
+  reviewerContent?: ReactNode;
   whiteboardContent?: ReactNode;
   sourceContent?: ReactNode;
 }
 
-export function CardOverview({ card, column, columnAgent, latestSession, assigneeContent, whiteboardContent, sourceContent }: Props) {
+export function CardOverview({ card, column, columnAgent, latestSession, assigneeContent, reviewerContent, whiteboardContent, sourceContent }: Props) {
   const stage = column?.name ?? 'Spalte unbekannt';
   const runState = latestSession?.state === 'running' ? 'Agent läuft'
     : latestSession?.state === 'failed' ? 'Letzter Lauf fehlgeschlagen'
@@ -32,6 +33,7 @@ export function CardOverview({ card, column, columnAgent, latestSession, assigne
     <dl className="card-overview-facts">
       <div><dt>Stand</dt><dd>{card.archivedAt ? `${stage} · Archiviert` : runState ? `${stage} · ${runState}` : stage}</dd></div>
       <div><dt>Zuständigkeit</dt><dd>{assigneeContent}{columnAgent ? <small>Spaltenagent für einen Start: <AgentIdentity agent={columnAgent} /></small> : null}</dd></div>
+      {reviewerContent}
       {whiteboardContent}
       {sourceContent}
       {card.nextStep ? <div><dt>Geplanter Schritt</dt><dd>{card.nextStep}</dd></div> : null}

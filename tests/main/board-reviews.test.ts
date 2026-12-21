@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setProjectRunPause } from '../../src/main/project-pause';
 import { StudioStore } from '../../src/main/store';
 import { boardReviewData, requireBoardReviews } from '../../src/main/board-reviews';
 import { BoardReviewService } from '../../src/main/board-review-service';
@@ -121,6 +122,42 @@ it('round trips the same assignments between two profiles, rejects guest changes
     await expect(member()).rejects.toThrow();
   } finally {await server.close();}
 });
+
+it('observes remote pause before and during a private consultation, including with a separate device database',async()=>{
+  const {store,a,projectId}=fixture();
+  const device=new StudioStore(':memory:');
+  const server=new TeamCoordinatorHttp(store);
+  const owner=createTeamWorkspace(store.db,{workspaceName:'Team',projectId,ownerName:'Owner'});
+  const workspaceId=owner.workspaceId;
+  const coordinatorUrl=await server.start();
+  const team={workspaceId,expectedMemberId:owner.owner.id};
+  const client=new TeamRemoteClient({get:async()=>({coordinatorUrl,credential:owner.credential,memberId:owner.owner.id})} as never,{} as never);
+  const agentId=device.saveAgent({kind:'codex',enabled:true,name:'Verifier',command:'codex',args:[],model:null}).id;
+  let calls=0;
+  let cancel=false;
+  const service=new BoardReviewService(device,client,async (_agent,signal,_schema,_prompt,parse)=>{
+    calls++;
+    setProjectRunPause(store,{projectId,paused:true});
+    if (cancel) await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}));
+    return parse({text:'Late advice'});
+  });
+  try {
+    const row=(await service.handle({projectId,team,action:'assign',role:'ux',revision:0,cardIds:[a],required:true})).reviews[0]!;
+    await service.handle({projectId,team,action:'profile',role:'ux',agentId});
+    const ask={projectId,team,action:'consult' as const,id:row.id,version:row.version,revision:1,agentId,confirmed:true as const};
+    setProjectRunPause(store,{projectId,paused:true});
+    await expect(service.handle(ask)).rejects.toThrow();
+    expect(calls).toBe(0);
+    setProjectRunPause(store,{projectId,paused:false});
+    await expect(service.handle(ask)).rejects.toThrow();
+    expect(calls).toBe(1);
+    setProjectRunPause(store,{projectId,paused:false});
+    cancel=true;
+    await expect(service.handle(ask)).rejects.toThrow();
+    expect(calls).toBe(2);
+    expect((await service.handle({projectId,team,action:'list'})).opinions).toEqual([]);
+  } finally {service.dispose();await server.close();device.close();}
+},20000);
 
 it('never carries an invisible private requirement into a new or existing team',()=>{
   const {store,projectId,a}=fixture();

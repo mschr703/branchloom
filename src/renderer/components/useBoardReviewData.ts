@@ -76,6 +76,10 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
   }, [identity, marker, request]);
 
   useEffect(() => {
+    if ((paused || !editable) && pending?.action === 'consult') void request({action:'stop',id:pending.id});
+  },[paused,editable,pending,request]);
+
+  useEffect(() => {
     if (!identity || error) return;
     const refresh = () => {
       if (!document.hidden && !document.querySelector('.review-record[data-dirty], .review-send')) void request({ action: 'list' });

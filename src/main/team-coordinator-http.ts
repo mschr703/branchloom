@@ -70,7 +70,7 @@ import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
-import { boardReviewData } from './board-reviews';
+import { boardReviewData, reviewContext } from './board-reviews';
 import type { BoardReviewChange } from '../shared/board-reviews';
 import { changeWorkArea } from './team-work-areas';
 import { AREA_CHANGED, WORK_AREAS_HEADER } from '../shared/team-work-areas';
@@ -86,7 +86,7 @@ import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
-import { PROJECT_PAUSE_MESSAGE } from './project-pause';
+import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
 import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
 
 const LOOPBACK = '127.0.0.1';
@@ -1108,6 +1108,11 @@ export class TeamCoordinatorHttp {
         const canEdit = member.role === 'owner' || member.role === 'admin' &&
           teamMemberHasProjectCapability(this.store.db, member.id, id, 'accept_plan');
         if (request.method !== 'GET' && !canEdit) return reply(response, 403, {error:'Team action is not permitted'});
+        if (input.action === 'consult-context') {
+          requireTeamProjectCapability(this.store.db, actorCredential, id, 'start_agent');
+          assertProjectCanStart(this.store, id);
+          return reply(response, 200, reviewContext(this.store.db,id,input));
+        }
         return reply(response, 200, boardReviewData(this.store.db,id,input as BoardReviewChange,canEdit,member.id));
       }
       const workAreas = /^\/v1\/projects\/([0-9a-f-]{36})\/work-areas$/.exec(path);

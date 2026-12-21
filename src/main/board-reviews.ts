@@ -82,6 +82,20 @@ function summarize(row: Entry, card: CardFact): BoardReview {
     ...(status === 'approved' && row.signed_at ? { approvedAt:row.signed_at } : {}) };
 }
 
+/** Validate a single, current assignment without returning unrelated cards or private roles. */
+export function reviewContext(db: Database.Database, projectId: string, input: unknown) {
+  const x = input as {id: string; version:string; revision:number};
+  if (!x || Object.keys(x).some(k => !['action','id','version','revision'].includes(k)) ||
+    typeof x.id !== 'string' || !idPattern.test(x.id) || !Number.isSafeInteger(x.revision)) throw Error(invalid);
+  const row = db.prepare(`SELECT b.* FROM board_reviews b
+    JOIN board_review_revisions r ON b.project_id=r.project_id
+    WHERE b.id=? AND b.project_id=? AND r.revision=?`).get(x.id,projectId,x.revision) as Entry | undefined;
+  if (!row || !boardRoles.some(k=>k===row.role)) throw Error(changed);
+  const card = db.prepare(facts + ' AND c.id=?').get(projectId,row.card_id) as CardFact | undefined;
+  if (!card || x.version !== summarize(row,card).version || row.approved === x.version) throw Error(changed);
+  return {title:card.title, version:x.version};
+}
+
 const pendingReview = 'Eine Pflichtprüfung ist noch offen. Öffne die Prüfer der Karte und bestätige den aktuellen Stand.';
 
 export function requireMemberResultReviews(db: Database.Database, projectId: string, cardId: string, runId: string) {

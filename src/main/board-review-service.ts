@@ -10,7 +10,7 @@ import { runIsolatedTextReview } from './device-manager-cli';
 import { assertSafeModelContext } from './sensitive-content';
 import { projectPauseRequested } from './project-pause';
 
-type Remote = Pick<TeamRemoteClient, 'boardReviews' | 'checkoutSession' | 'workspace' | 'board'>;
+type Remote = Pick<TeamRemoteClient, 'boardReviews' | 'checkoutSession' | 'workspace' | 'boardReviewContext'>;
 type Opinion = BoardReviewState['opinions'][number];
 type Active = { id: string; projectId: string; key: string; controller: AbortController };
 const roleNames = { design:'Design', ux:'Nutzertest', qa:'Funktion', security:'Sicherheit' };
@@ -102,8 +102,8 @@ export class BoardReviewService {
       const guard = () => {
         if (controller.signal.aborted || this.closed || projectPauseRequested(this.store,projectId)) throw Error(changed);
       };
+      let monitor: ReturnType<typeof setInterval> | undefined;
       try {
-        const board = team && await this.remote.board({ ...team, projectId });
         const before = await this.snapshot(scope,{action:'list'});
         guard();
         const item = before.reviews.find(r=>r.id===request.id);
@@ -112,8 +112,24 @@ export class BoardReviewService {
         const bound = this.fingerprint(before,request.id);
         if (!bound || !item || !role || !agent || role.agentId !== agent.id || !before.canEdit ||
           request.revision !== before.revision || item.version !== request.version || item.status === 'approved') throw Error(changed);
-        const title = board ? board.cards.find(c=>c.id===item.cardId)?.title : this.store.card(item.cardId).title;
+        // A remote team pause may be requested on another device. Recheck at the coordinator,
+        // never include the local excerpt in these probes, and allow at most one probe in flight.
+        const check = () => team ? this.remote.boardReviewContext({ ...team,projectId },{
+          id:item.id,version:item.version,revision:before.revision,
+        }) : Promise.resolve(this.store.card(item.cardId).title);
+        const title = await check();
+        guard();
         if (!title || title.length > 500) throw Error(changed);
+        if (team) {
+          let probing = false;
+          monitor = setInterval(async () => {
+            if (probing || controller.signal.aborted) return;
+            probing = true;
+            try { if (await check() !== title) controller.abort(); }
+            catch { controller.abort(); }
+            finally { probing = false; }
+          }, 3000);
+        }
         const context = JSON.stringify({ title, discipline:role.name, mission:role.mission, instruction:item.instruction, excerpt });
         assertSafeModelContext([{ field:'Review',text:context }]);
         const text = await this.run(agent, controller.signal, modelSchema,
@@ -124,13 +140,15 @@ export class BoardReviewService {
         guard();
         const after = await this.snapshot(scope,{action:'list'});
         guard();
-        if (!after.canEdit || this.fingerprint(after,item.id)!==bound || after.revision!==before.revision) throw Error(changed);
+        if (!after.canEdit || this.fingerprint(after,item.id)!==bound || after.revision!==before.revision ||
+          (team && await check() !== title)) throw Error(changed);
+        guard();
         const opinion = {id:item.id,text,agentName:agent.name,at:new Date().toISOString()};
         this.store.db.prepare(`INSERT INTO device_review_opinions(scope,review_id,fingerprint,response) VALUES(?,?,?,?)
           ON CONFLICT(scope,review_id) DO UPDATE SET fingerprint=excluded.fingerprint,response=excluded.response`)
           .run(key,item.id,bound,JSON.stringify(opinion));
         return {...after,opinions:[...after.opinions.filter(op=>op.id!==item.id),opinion]};
-      } finally { clearTimeout(deadline); this.active=undefined; }
+      } finally { clearTimeout(deadline); if (monitor) clearInterval(monitor); this.active=undefined; }
     }
     if (request.action === 'profile') {
       const data = await this.snapshot(scope,{action:'list'});
