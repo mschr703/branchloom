@@ -1,6 +1,9 @@
 .project-stage:has(> .project-result-view[open]) > .view-area { display: none; }
 .project-stage:has(> .project-result-view[open]) .agent-feed-header .agent-open-project { display: none; }
+.main-area:has(> .project-stage > .project-result-view[open]) { min-height: 0; }
 .project-stage > dialog.project-result-view {
+  /* Let the inline dialog stretch to its row even with the chat docked. */
+  height: auto;
   position: relative; inset: auto; margin: 0; flex: 1; min-height: 0; min-width: 0; width: auto;
   max-height: none; border: 0; border-radius: 0; box-shadow: none; background: var(--bg, var(--surface));
   container: result-page / inline-size;
@@ -14,7 +17,11 @@
 .result-preview-bar, .result-preview-switch, .result-preview-tools, .result-preview-choices {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
 }
-.result-preview-bar { justify-content: space-between; margin-bottom: 12px; }
+.result-preview-bar {
+  flex: none; justify-content: space-between; width: 100%; max-width: 1440px; margin-inline: auto;
+  padding: 12px var(--result-gutter) 0; max-height: 35vh; overflow: auto;
+}
+.result-preview-bar + .project-result-content { position: relative; }
 .result-preview-switch { gap: 20px; }
 .result-preview-switch button, .result-preview-tools button, .result-preview-tools select, .result-preview-choices button {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; font: inherit; font-size: 13px;
@@ -45,7 +52,6 @@
 .result-preview-choices button { color: var(--text); }
 .result-preview-stage > p { padding-bottom: 12px; }
 .result-checks > * + *, .result-website > * + * { margin-top: 20px; }
-.result-checks { scroll-margin-block: 12px; }
 .result-checks:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
 @container result-page (max-width: 640px) {
   .project-result-view > .project-result-content { padding-inline: 14px; }
@@ -53,5 +59,5 @@
   .result-preview-tools, .result-preview-switch { gap: 12px; }
   .result-preview-tools { max-width: 100%; gap: 4px; }
   .result-preview-tools button, .result-preview-switch button, .result-preview-tools select { min-height: 44px; }
-  .result-preview-bar { gap: 4px; }
+  .result-preview-bar { gap: 4px; padding-inline: 14px; }
 }

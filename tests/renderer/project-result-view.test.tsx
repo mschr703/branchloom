@@ -106,10 +106,10 @@ function setup(api: ReturnType<typeof studio>) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', api);
   const proto = HTMLDialogElement.prototype;
-  const restore = (['showModal', 'close'] as const).map(method => {
+  const restore = (['show', 'showModal', 'close'] as const).map(method => {
     const saved = Object.getOwnPropertyDescriptor(proto, method);
     Object.defineProperty(proto, method, { configurable: true, value(this: HTMLDialogElement) {
-      this.open = method === 'showModal';
+      this.open = method !== 'close';
     } });
     return () => saved ? Object.defineProperty(proto, method, saved) : Reflect.deleteProperty(proto, method);
   });
@@ -136,6 +136,26 @@ async function mount(api = studio(), options: Partial<Props> = {}) {
   await render();
   return { api, render, ...callbacks };
 }
+
+it.each([false, true])('keeps the toolbar in place on repeated Checks clicks (team: %s)', async team => {
+  await mount(studio(), team ? { inline: true, remote, snapshot: null } : { inline: true });
+  const pane = node('.project-result-content')!;
+  const button = node('.result-preview-checks')!;
+  const checks = node('.result-checks')!;
+  expect(pane.contains(button)).toBe(false);
+  expect(pane.contains(checks)).toBe(true);
+  Object.defineProperty(checks, 'offsetTop', { value: 680 });
+  const moveAncestors = vi.fn();
+  checks.scrollIntoView = moveAncestors;
+  for (let i = 0; i < 2; i++) {
+    await act(async () => button.click());
+    expect(document.activeElement).toBe(checks);
+    expect(pane.scrollTop).toBe(668);
+    expect(moveAncestors).not.toHaveBeenCalled();
+  }
+  await act(async () => node('.result-preview-switch button')!.click());
+  expect(pane.scrollTop).toBe(0);
+});
 
 it('links separate Git and draft evidence and opens only the selected static revision on request', async () => {
   const { api, onOpenCard, onClose, onFeed, onChanges } = await mount();

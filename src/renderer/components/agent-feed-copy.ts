@@ -8,7 +8,7 @@ function line(de: string, en: string, fr: string, zh: string, ru: string) {
 
 const labels = {
   agents: line('Agenten', 'Agents', 'Agents', '智能体', 'Агенты'),
-  project: line('Projekt öffnen', 'Open project', 'Ouvrir le projet', '打开项目', 'Открыть проект'),
+  project: line('Ergebnisse', 'Results', 'Résultats', '结果', 'Результаты'),
   brief: line('Projektüberblick', 'Project brief', 'Point sur le projet', '项目概览', 'Обзор проекта'),
   missed: line('Was habe ich verpasst?', 'What did I miss?', 'Qu’ai-je manqué ?', '我错过了什么？', 'Что я пропустил?'),
   revise: line('Änderung wünschen', 'Request a change', 'Demander une modification', '请求修改', 'Запросить изменение'),

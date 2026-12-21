@@ -92,7 +92,7 @@ function Dialog({ props, refresh, busy, children, showLinks = true }: {
         <X size={19} aria-hidden="true" />
       </button>
     </header>
-    <div className="project-result-content">{children}</div>
+    {children}
     {showLinks && <footer>
       {onChanges && <button type="button" className="text-button project-result-history" onClick={onChanges}>
         <History size={16} aria-hidden="true" />{t.history}</button>}
@@ -174,7 +174,9 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
   }, [workspaceId, projectId, language, version]);
 
   return <Dialog props={props} refresh={reload} showLinks={!!history}>
-    {!history ? history === null ? <p role="alert">{t.denied}</p> : <p role="status">{t.loading}</p> : <ResultPreview {...props} remote={history.scope}
+    {!history ? <div className="project-result-content">
+      {history === null ? <p role="alert">{t.denied}</p> : <p role="status">{t.loading}</p>}
+    </div> : <ResultPreview {...props} remote={history.scope}
       version={version} website={<LiveProject projectId={projectId} language={language} remote={history.scope} />}>
       <section>
         <h3>{t.sharedProofs}</h3>
@@ -468,5 +470,7 @@ export function ProjectResultView(props: Props) {
   if (remote?.projectId === projectId) return <TeamResults {...props} remote={remote} t={t}
     key={JSON.stringify([remote.workspaceId, projectId, remote.expectedMemberId])} />;
   if (!remote && snapshot?.project.id === projectId) return <LocalResults key={projectId} {...props} snapshot={snapshot} t={t} />;
-  return <Dialog props={{ ...props, t }} showLinks={false}><p role="alert">{t.denied}</p></Dialog>;
+  return <Dialog props={{ ...props, t }} showLinks={false}>
+    <div className="project-result-content"><p role="alert">{t.denied}</p></div>
+  </Dialog>;
 }

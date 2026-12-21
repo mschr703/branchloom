@@ -109,6 +109,7 @@ export function ResultPreview(props: Props) {
   const [setup, setSetup] = useState(false);
   const [targets, setTargets] = useState<StudioTarget[]>();
   const [finding, setFinding] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLDivElement>(null);
   const sources = drafts(props);
   const selected = card ? sources.get(card)?.draft : undefined;
@@ -127,63 +128,76 @@ export function ResultPreview(props: Props) {
     finally { setFinding(false); }
   }
 
+  function showPreview(next: 'models' | 'web') {
+    setTab(next);
+    if (content.current) content.current.scrollTop = 0;
+  }
+
+  function showChecks() {
+    const pane = content.current;
+    const checks = details.current;
+    if (!pane || !checks) return;
+    // scrollIntoView can move the app shell as well as this pane, clipping the header.
+    checks.focus({ preventScroll: true });
+    pane.scrollTop = checks.offsetTop - 12;
+  }
+
   return <>
-    <div className="result-preview" aria-busy={busy}>
-      <div className="result-preview-bar">
-        <div className="result-preview-switch" role="group" aria-label={t('title')}>
-          <button type="button" aria-pressed={showModels} onClick={() => setTab('models')}><Box size={17} />{t('models')}</button>
-          <button type="button" aria-pressed={!showModels} onClick={() => setTab('web')}><Globe size={17} />{t('web')}</button>
-        </div>
-        <div className="result-preview-tools">
-          {showModels && sources.size > 0 && <select aria-label={t('source')} value={draft?.cardId ?? ''} onChange={e => {
-            setSetup(false); setCard(e.target.value); setTab('models');
-          }}>
-            <option value="">{t(remote ? 'team' : 'current')}</option>
-            {[...sources].map(([id, entry]) => <option key={id} value={id}>{t('draft')} · {entry.title}</option>)}
-          </select>}
-          {showModels && !draft && !failed && <button type="button" aria-expanded={setup} onClick={() => setSetup(!setup)}>
-            <Plug size={15} />{results?.studio ? 'Studio' : t('connect')}</button>}
-          <button className="result-preview-checks" type="button" onClick={() => {
-            details.current?.focus({ preventScroll: true });
-            details.current?.scrollIntoView?.({ block: 'start' });
-          }}><ListChecks size={16} />{t('checks')}</button>
-        </div>
+    <div className="result-preview-bar">
+      <div className="result-preview-switch" role="group" aria-label={t('title')}>
+        <button type="button" aria-pressed={showModels} onClick={() => showPreview('models')}><Box size={17} />{t('models')}</button>
+        <button type="button" aria-pressed={!showModels} onClick={() => showPreview('web')}><Globe size={17} />{t('web')}</button>
       </div>
-      <div hidden={!showModels} className="result-preview-stage">
-        {failed && <p role="status">{t('denied')}</p>}
-        {!failed && !draft && (setup || (!models?.length && !busy)) && <div className="result-preview-setup">
-          <p>{t('files')} <code>BranchloomPreview/</code>. {shared && t('shared')}</p>
-          <p>{t('hint')}</p>
-          <div className="result-preview-choices">
-            {results?.studio && <button type="button" disabled={busy} onClick={() => { setTargets(undefined); void read(null); }}>
-              <bdi>{results.studio.file}</bdi> · {t('disconnect')}<X size={14} /></button>}
-            <button type="button" disabled={finding || busy} onClick={() => void find()}>{finding ? t('loading') : t('search')}</button>
-            {targets?.map(target => <button key={target.id} type="button" disabled={busy || finding}
-              onClick={() => { setTargets(undefined); setSetup(false); void read(target.id); }}>
-              <bdi>{target.file}</bdi></button>)}
-          </div>
-          {targets?.length === 0 && !finding && <p role="status">{t('missing')}</p>}
-        </div>}
-        {busy && !results && <p role="status">{t('loading')}</p>}
-        {results?.issue && <p role="status">{t(results.issue)}</p>}
-        {results?.noCheckout && <p role="status">{t('denied')}</p>}
-        {results && (results.rejected > 0 || !!results.missingTextures || results.models.some(m => m.skipped > 0)) &&
-          <p role="status">{t('partial')}</p>}
-        {draft && results && !models?.length && <p role="status">{t('folder')}</p>}
-        {!!models?.length && <Suspense fallback={<p role="status">{t('loading')}</p>}>
-          <Viewer models={models} active={showModels} language={language} draft={!!draft} />
-        </Suspense>}
-      </div>
-      <div className="result-website" hidden={showModels}>
-        {props.webHead && !remote && typeof window.studio.resultWebsiteFrame === 'function' && (!busy || results) &&
-          <ResultSite key={props.webHead} head={props.webHead} projectId={props.projectId}
-            language={language} active={!showModels} />}
-        {website}
+      <div className="result-preview-tools">
+        {showModels && sources.size > 0 && <select aria-label={t('source')} value={draft?.cardId ?? ''} onChange={e => {
+          setSetup(false); setCard(e.target.value); showPreview('models');
+        }}>
+          <option value="">{t(remote ? 'team' : 'current')}</option>
+          {[...sources].map(([id, entry]) => <option key={id} value={id}>{t('draft')} · {entry.title}</option>)}
+        </select>}
+        {showModels && !draft && !failed && <button type="button" aria-expanded={setup} onClick={() => { showPreview('models'); setSetup(!setup); }}>
+          <Plug size={15} />{results?.studio ? 'Studio' : t('connect')}</button>}
+        <button className="result-preview-checks" type="button" onClick={showChecks}><ListChecks size={16} />{t('checks')}</button>
       </div>
     </div>
-    <ResultActivity {...props} />
-    <div className="result-checks" tabIndex={-1} ref={details} aria-label={t('checks')} role="region">
-      {children}
+    <div className="project-result-content" ref={content}>
+      <div className="result-preview" aria-busy={busy}>
+        <div hidden={!showModels} className="result-preview-stage">
+          {failed && <p role="status">{t('denied')}</p>}
+          {!failed && !draft && (setup || (!models?.length && !busy)) && <div className="result-preview-setup">
+            <p>{t('files')} <code>BranchloomPreview/</code>. {shared && t('shared')}</p>
+            <p>{t('hint')}</p>
+            <div className="result-preview-choices">
+              {results?.studio && <button type="button" disabled={busy} onClick={() => { setTargets(undefined); void read(null); }}>
+                <bdi>{results.studio.file}</bdi> · {t('disconnect')}<X size={14} /></button>}
+              <button type="button" disabled={finding || busy} onClick={() => void find()}>{finding ? t('loading') : t('search')}</button>
+              {targets?.map(target => <button key={target.id} type="button" disabled={busy || finding}
+                onClick={() => { setTargets(undefined); setSetup(false); void read(target.id); }}>
+                <bdi>{target.file}</bdi></button>)}
+            </div>
+            {targets?.length === 0 && !finding && <p role="status">{t('missing')}</p>}
+          </div>}
+          {busy && !results && <p role="status">{t('loading')}</p>}
+          {results?.issue && <p role="status">{t(results.issue)}</p>}
+          {results?.noCheckout && <p role="status">{t('denied')}</p>}
+          {results && (results.rejected > 0 || !!results.missingTextures || results.models.some(m => m.skipped > 0)) &&
+            <p role="status">{t('partial')}</p>}
+          {draft && results && !models?.length && <p role="status">{t('folder')}</p>}
+          {!!models?.length && <Suspense fallback={<p role="status">{t('loading')}</p>}>
+            <Viewer models={models} active={showModels} language={language} draft={!!draft} />
+          </Suspense>}
+        </div>
+        <div className="result-website" hidden={showModels}>
+          {props.webHead && !remote && typeof window.studio.resultWebsiteFrame === 'function' && (!busy || results) &&
+            <ResultSite key={props.webHead} head={props.webHead} projectId={props.projectId}
+              language={language} active={!showModels} />}
+          {website}
+        </div>
+      </div>
+      <ResultActivity {...props} />
+      <div className="result-checks" tabIndex={-1} ref={details} aria-label={t('checks')} role="region">
+        {children}
+      </div>
     </div>
   </>;
 }

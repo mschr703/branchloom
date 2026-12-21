@@ -14,7 +14,11 @@
 }
 .topbar-actions .project-result-launcher:hover, .agent-open-project:hover { background: var(--surface-3); }
 .topbar:has(.topbar-search-slot.is-open) .project-result-launcher { visibility: hidden; }
-@media (max-width: 1370px) {
+@media (min-width: 1201px) and (max-width: 1370px) {
+  .topbar-actions .project-result-launcher svg { display: none; }
+  .topbar:has(.project-result-launcher) .topbar-search-slot:not(.is-open) { width: min(500px, calc(100% - 650px)); }
+}
+@media (max-width: 1200px) {
   .topbar-actions .project-result-launcher span { display: none; }
   .topbar-actions .project-result-launcher { min-width: 34px; padding: 0; border-color: transparent; background: transparent; }
 }

@@ -90,7 +90,7 @@ it('opens the project, card, session and QA report using their own references', 
   const ui = panel();
   ui.render([{ ...local, qaReportId: 'qa87', checks: 'Browser QA passed' }]);
   expect(ui.entries()).toContain('Browser QA passed');
-  ui.click('Open project'); ui.click('CSV import'); ui.click('View run'); ui.click('Open check');
+  ui.click('Results'); ui.click('CSV import'); ui.click('View run'); ui.click('Open check');
   expect(ui.onProject).toHaveBeenCalledOnce();
   expect(ui.onCard).toHaveBeenCalledWith(local.cardId);
   expect(ui.onRun).toHaveBeenCalledWith(local.sessionId);
