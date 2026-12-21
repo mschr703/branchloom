@@ -796,6 +796,9 @@ export interface StudioAPI {
   integrateResultBatch(input: import('./result-batch').ResultBatchApproval): Promise<import('./result-batch').ResultBatchReceipt>;
   livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
   liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;
+  resultWebsiteFrame(input: { projectId: string; head: string; mobile: boolean }): Promise<import('./team-joint-project').JointProjectFrame>;
+  resultStudioTargets(scope: import('./result-models').ModelScope): Promise<import('./result-models').StudioTarget[]>;
+  resultModels(input: import('./result-models').ModelRequest): Promise<import('./result-models').ModelResults>;
   projectStaticPreviewStatus(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview | null>;
   openResultDirectory(projectId: string): Promise<void>;
   projectStaticPreviewAvailability(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreviewAvailability>;

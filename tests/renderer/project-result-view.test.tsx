@@ -7,6 +7,56 @@ import { CardCaptureCompare } from '../../src/renderer/components/ProjectResultC
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 type Props = ComponentProps<typeof ProjectResultView>;
+
+it('discovers Studio only on request, binds a window explicitly and keeps the model and site tabs separate', async () => {
+  const choice = { id: 'window', file: 'Harbor.rbxlx' };
+  const api = Object.assign(studio(), {
+    resultModels: vi.fn(async (input: { studioId?: string | null }) => ({ models: [], rejected: 0,
+      ...(input.studioId && { studio: choice, issue: 'empty' }) })),
+    resultStudioTargets: vi.fn().mockResolvedValue([choice]),
+    resultWebsiteFrame: vi.fn().mockResolvedValue({ kind: 'image', image: png, width: 1024, height: 768 }),
+  });
+  await mount(api);
+  expect(api.resultStudioTargets).not.toHaveBeenCalled();
+  expect(api.resultModels).toHaveBeenCalledWith(expect.objectContaining({ projectId }));
+  expect(node('.result-site-image img')).toBeTruthy();
+  await act(async () => node('.result-preview-switch button')!.click());
+  expect(node('.result-website')!.hidden).toBe(true);
+  await act(async () => node('.result-preview-choices button')!.click());
+  expect(api.resultStudioTargets).toHaveBeenCalledTimes(1);
+  expect(api.resultModels).toHaveBeenCalledTimes(1);
+  await act(async () => node('.result-preview-choices button:last-child')!.click());
+  expect(api.resultModels).toHaveBeenLastCalledWith(expect.objectContaining({ projectId, studioId: 'window' }));
+  expect(text()).toContain('Workspace.BranchloomPreview');
+  await act(async () => node('.result-preview-choices button')!.click());
+  expect(api.resultModels).toHaveBeenLastCalledWith(expect.objectContaining({ projectId, studioId: null }));
+  await act(async () => node('.result-preview-switch button:last-child')!.click());
+  expect(node('.result-website')!.hidden).toBe(false);
+  expect(api.startProjectStaticPreview).not.toHaveBeenCalled();
+  expect(api.resultWebsiteFrame).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes for confirmed run changes and rechecks only the latest local worktree, without guessing a Studio target', async () => {
+  const api = Object.assign(studio(), { resultModels: vi.fn().mockResolvedValue({ models: [], rejected: 0 }) });
+  const { render } = await mount(api);
+  await render({ snapshot: { ...snapshot, sessions: [{ id: 'run', cardId, projectId, worktreePath: 'worktree' }] } as ProjectSnapshot,
+    items: [{ id: 'event', projectId, cardId, sessionId: 'run', source: 'local', state: 'finished',
+      cardTitle: 'Harbor', agentName: 'Agent', label: 'Done', at }] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(api.resultModels).toHaveBeenLastCalledWith({ projectId, draft: { cardId } });
+  expect(api.resultModels.mock.calls.every(([request]) => !request.studioId)).toBe(true);
+});
+
+it('never queries a personal checkout for a remote project and clears model access on revocation', async () => {
+  const api = Object.assign(studio(), { resultModels: vi.fn().mockResolvedValue({ models: [], rejected: 0 }) });
+  await mount(api, { remote, snapshot: null });
+  expect(api.resultModels).toHaveBeenCalledWith(expect.objectContaining({ projectId, remote }));
+  api.teamWorkspace.mockRejectedValue(new Error('revoked'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(node('.result-preview')).toBeNull();
+  expect(node('[role=alert]')).toBeTruthy();
+  expect(api.resultModels.mock.calls.every(([request]) => request.remote?.expectedMemberId === remote.expectedMemberId)).toBe(true);
+});
 const projectId = 'project';
 const at = '2026-03-10T12:00:00Z';
 const head = 'a'.repeat(40);

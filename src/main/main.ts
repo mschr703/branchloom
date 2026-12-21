@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
+import { ResultModelService } from './result-model-service';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
@@ -98,7 +99,8 @@ import { integrationResultFolder } from './integration-results';
 import { LivePresentation } from './live-presentation';
 import { resultBatchHistory } from './result-batch';
 import { batchWorker } from './result-batch-worker';
-import { ProjectStaticPreviewManager } from './project-static-preview';
+import { ProjectStaticPreviewManager, staticSnapshot, repositoryHead } from './project-static-preview';
+import { captureJointPage } from './team-joint-project-capture';
 import { runG02VisibleSmoke } from './smoke-g02';
 import { runG02StagedSmoke } from './smoke-g02-staged';
 import { runG02AutoSmoke } from './smoke-g02-auto';
@@ -1606,6 +1608,20 @@ function installIpc(): void {
   bind('reviewProjectConflicts', (projectId: string) => reviewProjectConflicts(db, projectId));
   bind('integrationQueue', (projectId: string) => integrationQueue(db, projectId));
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
+  const resultModels = new ResultModelService(db, agentSetup);
+  bind('resultWebsiteFrame', async ({ projectId, head, mobile }: Parameters<StudioAPI['resultWebsiteFrame']>[0]) => {
+    const root = db.project(projectId).path;
+    const verify = async () => {
+      if (root !== db.project(projectId).path || await repositoryHead(root) !== head) throw Error('Project changed');
+    };
+    await verify();
+    const { files } = await staticSnapshot(root, head);
+    const frame = await captureJointPage(files, 'index.html', mobile ? 'mobile' : 'desktop', false);
+    await verify();
+    return frame;
+  });
+  bind('resultStudioTargets', (scope: Parameters<StudioAPI['resultStudioTargets']>[0]) => resultModels.list(scope));
+  bind('resultModels', (input: Parameters<StudioAPI['resultModels']>[0]) => resultModels.read(input));
   bind('projectStaticPreviewStatus', async (projectId: string) => {
     const state = await projectStaticPreviewManager!.status(projectId);
     if (state && state.state !== 'live') closeProjectStaticPreviewWindow(projectId, state.id);

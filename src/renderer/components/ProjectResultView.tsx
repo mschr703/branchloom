@@ -8,6 +8,9 @@ import type { ProjectStaticPreview, ProjectStaticPreviewAvailability } from '../
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
 import { MEMBER_RUN_STALE_AFTER_MS } from '../../shared/member-run-freshness';
 import type { AgentFeedItem } from '../agent-feed-types';
+import type { AgentFeed } from '../use-agent-feed';
+import { ResultPreview } from './ResultPreview';
+import { resultPreviewCopy } from './result-preview-copy';
 import type { LanguagePreference } from '../language';
 import { openCurrentCardPreview } from '../card-preview-open';
 import { readTeamHistory, type TeamHistory } from '../team-changelog';
@@ -26,6 +29,10 @@ interface Props {
   snapshot: ProjectSnapshot | null;
   remote?: TeamAgentScope;
   items: AgentFeedItem[];
+  feed?: AgentFeed;
+  onWork?: (item: AgentFeedItem, intent: 'why' | 'revise') => void;
+  onQuestion?: (id: string) => void;
+  inline?: boolean;
   language: LanguagePreference;
   onClose: () => void;
   onOpenCard: (id: string) => void;
@@ -52,7 +59,7 @@ function CardLink({ title, open }: { title: string; open?: () => void }) {
 function Rows<T>({ values, t, children }: { values: T[]; t: Copy; children: (value: T) => ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   return <>
-    <ul>{(expanded ? values : values.slice(0, 3)).map(children)}</ul>
+    <ul className="project-evidence-list">{(expanded ? values : values.slice(0, 3)).map(children)}</ul>
     {values.length > 3 && <button className="text-button project-result-more" type="button" aria-expanded={expanded}
       onClick={() => setExpanded(!expanded)}>{expanded ? t.less : t.more + ' (' + (values.length - 3) + ')'}</button>}
   </>;
@@ -66,14 +73,19 @@ function Dialog({ props, refresh, busy, children, showLinks = true }: {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const node = dialog.current!;
-    node.showModal();
+    if (props.inline) node.show(); else node.showModal();
     node.querySelector('h2')?.focus({ preventScroll: true });
     return () => node.close();
   }, []);
-  return <dialog ref={dialog} className="project-result-view" aria-modal="true" aria-labelledby={title}
+  return <dialog ref={dialog} className="project-result-view" aria-modal={!props.inline} aria-labelledby={title}
+    onKeyDown={e => {
+      if (props.inline && e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal')) {
+        e.preventDefault(); e.stopPropagation(); onClose();
+      }
+    }}
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <header>
-      <h2 tabIndex={-1} id={title}><span>{t.title}</span><bdi title={projectName}>{projectName}</bdi></h2>
+      <h2 tabIndex={-1} id={title}><bdi title={projectName}>{projectName}</bdi><span>/</span>{resultPreviewCopy(props.language)('title')}</h2>
       {refresh && <button className="icon-button project-result-refresh" type="button" title={t.refresh}
         aria-label={t.refresh} disabled={busy} onClick={refresh}><RefreshCw size={16} aria-hidden="true" /></button>}
       <button className="icon-button project-result-close" type="button" aria-label={t.close} onClick={onClose}>
@@ -142,11 +154,12 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
       }
     }
     const reset = () => { void read(); };
+    const refocus = () => { void read(true); };
     reset();
     const timer = window.setInterval(() => { void read(true); }, 30_000);
     document.addEventListener('visibilitychange', reset);
     window.addEventListener('branchloom:team-base-changed', reset);
-    window.addEventListener('focus', reset);
+    window.addEventListener('focus', refocus);
     window.addEventListener('offline', expire);
     window.addEventListener('online', reset);
     return () => {
@@ -154,15 +167,15 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', reset);
       window.removeEventListener('branchloom:team-base-changed', reset);
-      window.removeEventListener('focus', reset);
+      window.removeEventListener('focus', refocus);
       window.removeEventListener('offline', expire);
       window.removeEventListener('online', reset);
     };
   }, [workspaceId, projectId, language, version]);
 
   return <Dialog props={props} refresh={reload} showLinks={!!history}>
-    {expectedMemberId && <LiveProject projectId={projectId} language={language} remote={{ workspaceId, projectId, expectedMemberId }} />}
-    {!history ? history === null ? <p role="alert">{t.denied}</p> : <p role="status">{t.loading}</p> : <>
+    {!history ? history === null ? <p role="alert">{t.denied}</p> : <p role="status">{t.loading}</p> : <ResultPreview {...props} remote={history.scope}
+      version={version} website={<LiveProject projectId={projectId} language={language} remote={history.scope} />}>
       <section>
         <h3>{t.sharedProofs}</h3>
         <div className="project-result-source">
@@ -190,7 +203,7 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
       })}
       {(history.basesMissing || history.reportsMissing || history.partial) && <p role="status">{t.partial}</p>}
       {!history.entries.length && !history.basesMissing && !history.reportsMissing && <p>{t.noGit}</p>}
-    </>}
+    </ResultPreview>}
   </Dialog>;
 }
 
@@ -362,6 +375,7 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
   }).map(item => item.cardId)]);
 
   return <Dialog props={props} refresh={() => setVersion(v => v + 1)} busy={!!action}>
+    <ResultPreview {...props} version={version} webHead={available && head ? head : undefined} website={<>
     <section>
       {preview === undefined ? <p role="status">{t.loading}</p> : <>
         <h3>{commit ? <bdi>{commit.subject}</bdi> : head ? t.local : t.noHead}</h3>
@@ -392,6 +406,7 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
     </section>
     <LiveProject projectId={projectId} language={props.language}
       source={live && !stale ? { kind: 'window', id: receipt.id, commit: receipt.head } : undefined} />
+    </>}>
     {!snapshot.team && <BatchResults projectId={projectId} language={props.language} version={version}
       onIntegrated={() => setVersion(v => v + 1)} />}
     {!snapshot.team && cards.size > 0 && <SavedCaptures key={JSON.stringify([version, ...cards.keys()])}
@@ -443,6 +458,7 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
         </li>;
       }}</Rows>
     </section>}
+    </ResultPreview>
   </Dialog>;
 }
 

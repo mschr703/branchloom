@@ -45,6 +45,7 @@ import type { WorkTarget } from './components/WorkHub';
 import { useAgentFeed } from './use-agent-feed';
 import type { AgentFeedItem } from './agent-feed-types';
 import { feedCopy } from './components/agent-feed-copy';
+import { resultPreviewCopy } from './components/result-preview-copy';
 import './components/agent-feed.css';
 import { ProjectChatHost } from './components/ProjectChatHost';
 import { managerEntry, type ManagerNavigate } from './components/ManagerNavigation';
@@ -126,6 +127,8 @@ export function App() {
     if (currentView.current !== 'chat' && guards.current.chat && !guards.current.chat()) return false;
     return guards.current[currentView.current]?.() ?? true;
   }, []);
+  const [resultsFor, setResultsFor] = useState<string | null>(null);
+  const [resultChat, setResultChat] = useState(false);
   const [chatDockOpen, setChatDockOpen] = useState(false);
   const chatWindow = useChatPlacement(chatDockOpen);
   const setView = useCallback((destination: View): boolean => {
@@ -137,6 +140,7 @@ export function App() {
     }
     if (destination !== currentView.current && !canLeaveCurrentView()) return false;
     if (destination === currentView.current && guards.current.chat && !guards.current.chat()) return false;
+    setResultsFor(null);
     currentView.current = destination;
     setCurrentView(destination);
     return true;
@@ -147,7 +151,9 @@ export function App() {
   const [teamDraftWork, setTeamDraftWork] = useState(false);
   const [publicQuestionWork, setPublicQuestionWork] = useState(false);
   const [handoffFocus, setHandoffFocus] = useState<{ workspaceId: string; projectId: string; memberId: string }>();
-  const closeChat = () => { if (!guards.current.chat || guards.current.chat()) setChatDockOpen(false); };
+  const closeChat = () => {
+    if (!guards.current.chat || guards.current.chat()) { setResultChat(false); setChatDockOpen(false); }
+  };
   const [workTarget, setWorkTarget] = useState<WorkTarget>();
   const [localChatScope, setChatScope] = useState<'private' | 'team' | 'agents'>('agents');
   const chatScope = remoteBoard && localChatScope !== 'agents' ? 'team' : localChatScope;
@@ -792,13 +798,14 @@ export function App() {
   };
   const pageKey = shared ? JSON.stringify([shared.workspaceId, shared.projectId, shared.expectedMemberId]) : projectId;
   const [feedQuestion, setFeedQuestion] = useState<{ projectId: string; id: string }>();
-  const [resultsFor, setResultsFor] = useState<string | null>(null);
   const resultPage = Boolean(pageKey && pageKey === resultsFor && !accessLost && (localSnapshot || shared));
-  const feedVisible = chatScope === 'agents' && (chatDockOpen || view === 'chat') && !accessLost;
+  const besideResults = resultPage && resultChat && !!chatWindow.onSideChange;
+  const chatVisible = chatDockOpen || besideResults;
+  const feedVisible = chatScope === 'agents' && (chatVisible || view === 'chat') && !accessLost;
   const teamTarget = selectedWorkspace && selectedProject && !accessLost && (!remoteBoard || remoteMemberId)
     ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: remoteMemberId } : null;
   const feed = useAgentFeed(localSnapshot, teamTarget, language, feedVisible && !workTarget && !resultPage,
-    resultPage || (feedVisible && !!workTarget), (chatDockOpen || view === 'chat') && !accessLost);
+    resultPage || (feedVisible && !!workTarget), (chatVisible || view === 'chat') && !accessLost);
   const feedText = feedCopy(language);
   const [followUp, setFollowUp] = useState<string>();
   const [followRun, setFollowRun] = useState<ProjectChatRun>();
@@ -845,7 +852,15 @@ export function App() {
     return true;
   }
   function showProject() {
-    if (pageKey && !accessLost) setResultsFor(pageKey);
+    if (!pageKey || accessLost || resultPage) return;
+    setResultsFor(pageKey);
+    setResultChat(true);
+    if (!chatDockOpen && !guards.current.chat) setChatScope('agents');
+  }
+  function closeResults() {
+    setResultsFor(null);
+    if (besideResults && guards.current.chat) setChatDockOpen(true);
+    document.querySelector<HTMLButtonElement>('.project-result-launcher')?.focus();
   }
   function discussResults(rows: AgentFeedItem[], overview: boolean) {
     const first = rows[0];
@@ -879,6 +894,19 @@ export function App() {
       if (!chatWindow.onSideChange) setChatDockOpen(false);
     }
   }
+  function openFeedQuestion(id: string) {
+    goFromResults(() => {
+      if (!localSnapshot || !setView('decisions')) return false;
+      setFeedQuestion({ projectId: localSnapshot.project.id, id });
+    });
+  }
+  const showWorkItem = localChatReady || workTeam ? (item: AgentFeedItem, intent: 'why' | 'revise') => {
+    if (besideResults) {
+      if (guards.current.chat && !guards.current.chat()) return;
+      setWorkTarget(undefined); setChatScope('agents');
+      openWorkItem(item, intent);
+    } else if (showFeed()) openWorkItem(item, intent);
+  } : undefined;
   const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme };
   const common = {
     // The persistent chat host below also holds unsent messages while docked.
@@ -1040,7 +1068,7 @@ export function App() {
     <main className="main-area">
       <header className={projectId || remoteBoard ? view === 'board' ? 'topbar topbar-board' : 'topbar topbar-context' : 'topbar'}>
         <div className="topbar-title">{welcoming && <div className="welcome-brand"><BranchloomMark />Branchloom
-          {showCloud && <span className="brand-cloud"><Cloud size={14} aria-hidden="true" />Cloud</span>}</div>}<h1>{remoteBoard ? <><span>{remoteBoard.projectName}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{sharedViewName(view, language)}</> : projectId && view === 'board' ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{viewName('board', language)}</> : projectId ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span><span className="topbar-project-name">{currentProjectName}</span></> : view === 'team' ? viewName('team', language) : view === 'settings' ? ui('settings') : ui('start')}</h1></div>
+          {showCloud && <span className="brand-cloud"><Cloud size={14} aria-hidden="true" />Cloud</span>}</div>}<h1>{resultPage ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{resultPreviewCopy(language)('title')}</> : remoteBoard ? <><span>{remoteBoard.projectName}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{sharedViewName(view, language)}</> : projectId && view === 'board' ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{viewName('board', language)}</> : projectId ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span><span className="topbar-project-name">{currentProjectName}</span></> : view === 'team' ? viewName('team', language) : view === 'settings' ? ui('settings') : ui('start')}</h1></div>
         <div className="topbar-actions">
           {selectedProject && <div className={searchOpen ? 'topbar-search-slot is-open' : 'topbar-search-slot'}>
             <button ref={searchButtonRef} className="search-trigger" type="button" title={`${ui('searchProject')} (${text.ctrl}+K)`}
@@ -1053,14 +1081,16 @@ export function App() {
           </div>}
           {projectId && view !== 'board' ? <button className="project-pause-button" type="button"
             title={pauseLabel} aria-label={pauseLabel} disabled={!snapshot || snapshot.project.id !== projectId || snapshot.runPause.state === 'requested'} onClick={() => snapshot && void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: snapshot.runPause.state === 'active' }))}>{snapshot?.runPause.state === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{pauseLabel}</span></button> : null}
-          {selectedProject && (localSnapshot || shared) && !accessLost && <button type="button" className="project-result-launcher" aria-haspopup="dialog"
-            onClick={showProject} title={feedText('project')} aria-label={feedText('project')}>
-            <PanelsTopLeft size={16} aria-hidden /><span>{feedText('project')}</span>
+          {selectedProject && (localSnapshot || shared) && !accessLost && <button type="button" className="project-result-launcher" aria-haspopup="dialog" aria-expanded={resultPage}
+            onClick={resultPage ? closeResults : showProject}
+            title={resultPage ? viewName(view, language) : feedText('project')} aria-label={resultPage ? viewName(view, language) : feedText('project')}>
+            <PanelsTopLeft size={16} aria-hidden /><span>{resultPage ? viewName(view, language) : feedText('project')}</span>
           </button>}
           {selectedProject && <button className="icon-button project-chat-launcher" type="button" aria-haspopup="dialog" title={ui('projectConversation')}
-            aria-label={ui('projectConversation')} aria-description={feed.unread ? feedText('new') + ' · ' + feed.unread : undefined} aria-expanded={view === 'chat' || chatDockOpen}
+            aria-label={ui('projectConversation')} aria-description={feed.unread ? feedText('new') + ' · ' + feed.unread : undefined} aria-expanded={view === 'chat' || chatVisible}
             disabled={!remoteBoard && (!snapshot || snapshot.project.id !== projectId)} onClick={() => {
-              if (chatDockOpen) closeChat();
+              if (chatVisible) closeChat();
+              else if (resultPage && chatWindow.onSideChange) setResultChat(true);
               else if (feed.unread && !guards.current.chat) showFeed();
               else setView('chat');
             }}><MessageCircle size={17} aria-hidden="true" />
@@ -1113,13 +1143,25 @@ export function App() {
         onOpenCard={id => navigateToEntity('card', id)} />}
       {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={text.dismissError}>×</button></div> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
-      <div className={chatWindow.side ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
+      <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
       <CardChatLayout.Provider value={chatWindow.cardLayout}>{projectPage()}</CardChatLayout.Provider>
+    {resultPage && selectedProject && <Suspense fallback={null}><ProjectResultView key={pageKey} inline
+      projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? ''}
+      snapshot={localSnapshot} remote={shared || undefined} items={feed.items} language={language}
+      feed={feed} onQuestion={openFeedQuestion} onWork={showWorkItem}
+      onClose={closeResults} onFeed={showFeed} onOpenCard={openFeedCard}
+      onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
+      onBrowser={localSnapshot ? () => goFromResults(() => setView('browser')) : undefined}
+      onChanges={() => goFromResults(() => setView('changelog'))}
+      onDesign={() => goFromResults(() => setView('design'))} /></Suspense>}
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
-        page={view === 'chat'} open={chatDockOpen} onClose={closeChat}
-        side={chatWindow.side} onSideChange={chatWindow.onSideChange}
+        page={view === 'chat' && !resultPage} open={chatVisible} onClose={closeChat}
+        side={chatWindow.side || besideResults} onSideChange={besideResults ? undefined : chatWindow.onSideChange}
         projectName={remoteBoard?.projectName ?? currentProjectName ?? ''} scope={chatScope}
-        onAgents={accessLost ? undefined : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread}
+        onAgents={accessLost ? undefined : besideResults ? () => {
+          if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
+          setWorkTarget(undefined); setChatScope('agents');
+        } : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread}
         privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
@@ -1166,7 +1208,7 @@ export function App() {
               onOpenCard={id => {
                 if (openProjectCard(id) && !chatWindow.onSideChange) setChatDockOpen(false);
               }}
-              active={chatScope === 'team' && (chatDockOpen || view === 'chat')}
+              active={chatScope === 'team' && (chatVisible || view === 'chat')}
               onDeviceManager={openTeamManager} />
           </Suspense>
         </div>
@@ -1174,11 +1216,7 @@ export function App() {
           <WorkHub key={JSON.stringify([pageKey, selectedWorkspace, reader])} active={feedVisible} target={workTarget} onTarget={setWorkTarget} onDraftChange={markAgentDraft}
             snapshot={localChatReady ? localSnapshot : null} items={feed.items} team={workTeam} evidence={feed.evidence}
             onOpenAgents={() => goFromResults(() => setView('agents'))}
-            onQuestion={id => {
-              if (localSnapshot && setView('decisions')) {
-                setFeedQuestion({ projectId: localSnapshot.project.id, id }); setChatDockOpen(false);
-              }
-            }} onTeam={(id, text, run) =>
+            onQuestion={openFeedQuestion} onTeam={(id, text, run) =>
               openTeamWork(id, text, run, id && text && run ? (/[?？]$/.test(text.trim()) ? 'why' : 'revise') : undefined)}
             refresh={refresh} onTime={previewTime} onAsk={askPrivately} onCard={openFeedCard} onProject={showProject}
             onRun={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }}>
@@ -1186,11 +1224,7 @@ export function App() {
             onWork={localChatReady || workTeam ? openWorkItem : undefined}
             onProject={showProject} onDiscuss={discussResults} onCard={openFeedCard}
             onBoard={() => goFromResults(() => setView('board'))}
-            onQuestion={id => {
-              if (localSnapshot && setView('decisions')) {
-                setFeedQuestion({ projectId: localSnapshot.project.id, id }); setChatDockOpen(false);
-              }
-            }}
+            onQuestion={openFeedQuestion}
             onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
             onRun={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }} />}
           </WorkHub>
@@ -1199,17 +1233,9 @@ export function App() {
       </div>
     </main>
     <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}
-      onWork={localChatReady || workTeam ? (item, intent) => { if (showFeed()) openWorkItem(item, intent); } : undefined}
+      onWork={showWorkItem}
       hidden={!selectedProject || accessLost || chatDockOpen || view === 'chat' || resultPage ||
         creatingProject || searchOpen || !!identity.target || view === 'browser'} />
-    {resultPage && selectedProject && <Suspense fallback={null}><ProjectResultView key={pageKey}
-      projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? ''}
-      snapshot={localSnapshot} remote={shared || undefined} items={feed.items} language={language}
-      onClose={() => setResultsFor(null)} onFeed={showFeed} onOpenCard={openFeedCard}
-      onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
-      onBrowser={localSnapshot ? () => goFromResults(() => setView('browser')) : undefined}
-      onChanges={() => goFromResults(() => setView('changelog'))}
-      onDesign={() => goFromResults(() => setView('design'))} /></Suspense>}
     {identity.target && <Suspense fallback={null}><AccountHub key={JSON.stringify([identity.target.page, identity.target.projectId])}
       target={identity.target} personal={identity.personal} replace={identity.replace} reload={identity.reload}
       projects={projects} activeId={projectId} connections={teamProjects.connections} teamProjects={teamProjects.projects}

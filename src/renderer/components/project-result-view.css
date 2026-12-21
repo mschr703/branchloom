@@ -1,6 +1,6 @@
 dialog.project-result-view {
   --result-gutter: 24px;
-  width: min(644px, calc(100vw - 32px));
+  width: min(1080px, calc(100vw - 32px));
   max-width: none;
   max-height: min(820px, calc(100dvh - 48px));
   padding: 0;
@@ -18,22 +18,22 @@ dialog.project-result-view {
 .project-result-view[open] { display: flex; flex-direction: column; }
 .project-result-view::backdrop { background: rgb(21 20 18 / 39%); }
 .project-result-view :is(h2,h3,p,ul) { margin: 0; }
-.project-result-view :is(header,footer) {
+.project-result-view > :is(header,footer) {
   display: flex; flex: none; align-items: center; gap: 8px; padding: 16px var(--result-gutter);
 }
-.project-result-view header { border-bottom: 1px solid var(--border); }
-.project-result-view h2 { flex: 1; min-width: 0; line-height: 1.28; font-size: 22px; font-weight: 570; letter-spacing: -.02em; }
-.project-result-view h2 span { display: block; color: var(--muted); font-size: 14px; font-weight: 480; letter-spacing: 0; margin-bottom: 4px; }
+.project-result-view > header { border-bottom: 1px solid var(--border); }
+.project-result-view > header h2 { display:flex; align-items:center; gap:12px; flex: 1; min-width: 0; line-height: 1.28; font-size: 22px; font-weight: 570; letter-spacing: -.02em; }
+.project-result-view > header h2 span { color: var(--muted); font-weight: 400; }
 .project-result-view h2 bdi { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .project-result-view .icon-button { flex: 0 0 36px; width: 36px; height: 36px; }
 .project-result-content { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 20px var(--result-gutter); }
 .project-result-content > * + * { margin-top: 20px; }
-.project-result-content section + section { padding-top: 16px; border-top: 1px solid var(--border); }
+.project-result-content :is(.result-checks,.result-website) section + section { padding-top: 16px; border-top: 1px solid var(--border); }
 .project-result-content h3 { font-size: 16px; font-weight: 580; letter-spacing: -.01em; line-height: 1.36; }
 .project-result-content h3 span { font-size: 13px; font-weight: 450; color: var(--muted); margin-left: 12px; }
-.project-result-content section:first-child h3 { font-size: 18px; }
+.project-result-content .result-website section:first-child h3 { font-size: 18px; }
 .project-result-content p { max-width: 72ch; color: var(--muted); }
-.project-result-content :is(h3,div) + p { margin-top: 8px; }
+.project-result-content :is(.result-checks,.result-website) :is(h3,div) + p { margin-top: 8px; }
 .project-result-content p[role="alert"] { color: var(--danger); }
 .project-result-actions, .project-result-source, .project-result-links {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
@@ -59,11 +59,11 @@ dialog.project-result-view {
 .project-result-capture[aria-expanded=true] img { height: auto; max-height: 52dvh; }
 .project-result-capture bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .project-result-capture time { font-size: 13px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
-.project-result-view ul { padding: 0; list-style: none; margin-top: 12px; }
-.project-result-view li { min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
-.project-result-view li + li { margin-top: 12px; }
+.project-result-view .project-evidence-list { padding: 0; list-style: none; margin-top: 12px; }
+.project-result-view .project-evidence-list li { min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
+.project-result-view .project-evidence-list li + li { margin-top: 12px; }
 .project-result-more { margin: 4px 0 -4px -8px; }
-.project-result-view li > div { min-width: 0; flex: 1; }
+.project-result-view .project-evidence-list li > div { min-width: 0; flex: 1; }
 .project-result-view .project-result-mark { color: var(--muted); margin-top: 4px; flex: none; }
 .project-result-mark[data-state="present"] { color: var(--positive); }
 .project-result-mark[data-state="missing"] { color: var(--warning); }
@@ -80,7 +80,7 @@ dialog.project-result-view {
 .project-result-view button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .project-result-view button:disabled { opacity: .58; cursor: default; }
 .project-result-view button:enabled:active { transform: scale(.97); }
-.project-result-view footer {
+.project-result-view > footer {
   border-top: 1px solid var(--border); background: var(--surface-2);
   flex-wrap: wrap; padding: 8px calc(var(--result-gutter) - 8px);
 }
