@@ -968,6 +968,34 @@ it('lets a read-only member mute one topic without hiding its messages', async (
   } finally { await view.unmount(); }
 });
 
+it.each(['', 'General draft'])('keeps the card draft separate when a general outbox entry clears during the topic switch (general draft: "%s")', async general => {
+  vi.useFakeTimers();
+  const pendingTeamProjectMessages = vi.fn().mockResolvedValue([]);
+  const postTeamProjectMessage = vi.fn();
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), pendingTeamProjectMessages, postTeamProjectMessage },
+    true, [{ id: 'card-a', title: 'Card A' }]);
+  const body = () => view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+  const openCard = () => act(async () => view.host.querySelector<HTMLButtonElement>('.team-discussion-channels button[title="Card A"]')!.click());
+  try {
+    await act(async () => view.root.render(view.view()));
+    if (general) await typeInto(body(), general);
+    await openCard();
+    await typeInto(body(), 'Correction for card A');
+    // A concurrent whiteboard share completes between the poll and the general topic read.
+    pendingTeamProjectMessages.mockClear().mockResolvedValueOnce([{ workspaceId, projectId, memberId,
+      mutationId: 'whiteboard-share', body: TEAM_WHITEBOARD_AI_MESSAGE_PREFIX + 'Shared plan', topicCardId: null }])
+      .mockResolvedValueOnce([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(pendingTeamProjectMessages).toHaveBeenCalledTimes(2);
+    expect(view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')?.value).toBe('');
+    expect(body().value).toBe(general);
+    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose [type=submit]')?.disabled).toBe(!general);
+    await openCard();
+    expect(body().value).toBe('Correction for card A');
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+  } finally { await view.unmount(); vi.useRealTimers(); }
+});
+
 it('restores a pending card-topic send in its original thread without automatic replay', async () => {
   const cardId = 'card-pending';
   const postTeamProjectMessage = vi.fn();

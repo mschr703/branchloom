@@ -11,6 +11,8 @@ export interface AgentFeedItem {
   agentId?: string;
   sessionId?: string;
   runId?: string;
+  /** Confirmed team transition, even if it is added after the original success event. */
+  reviewMovedAt?: string;
   at: string;
   state: FeedState;
   /** Human-readable event label in the selected UI language. */
@@ -21,7 +23,10 @@ export interface AgentFeedItem {
   commit?: string;
   checks?: string;
   questionId?: string;
+  /** Preferred action target, with errors taking precedence over later passing checks. */
   qaReportId?: string;
+  /** Stable set of linked report identities for unread markers and proactive notices. */
+  qaReportIds?: string[];
   superseded?: boolean;
   checkFailed?: boolean;
   nextStep?: string;

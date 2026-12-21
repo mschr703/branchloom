@@ -796,6 +796,13 @@ const labels = {
     'zh-CN': '请填写 00:00 至 23:59 之间的有效时间。',
     ru: 'Укажите время от 00:00 до 23:59.',
   },
+  dateSkipped: {
+    de: 'Diese Uhrzeit entfällt an diesem Tag durch die Zeitumstellung. Wähle eine andere Uhrzeit.',
+    en: 'This local time does not exist on the selected day. Choose another time.',
+    fr: 'Cette heure n’existe pas ce jour-là en raison du changement d’heure. Choisissez une autre heure.',
+    'zh-CN': '由于时钟调整，所选日期没有这个时间。请选择其他时间。',
+    ru: 'Из-за перевода часов такого времени в этот день нет. Выберите другое время.',
+  },
   dateRange: {
     de: 'Die Endzeit muss in den nächsten 24 Stunden liegen.',
     en: 'The deadline must be within the next 24 hours.',
@@ -814,4 +821,16 @@ export function workflowLabels(language: LanguagePreference) {
     const text = labels[key][language];
     return values.length ? text.replace(/\{(\d+)\}/g, (_, index: string) => String(values[Number(index)] ?? '')) : text;
   };
+}
+
+export function deadlineError(reason: unknown, language: LanguagePreference): string {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  const t = workflowLabels(language);
+  switch (message) {
+    case 'Use a time such as “bis 20 Uhr” or “bis morgen 08:30 Uhr”.': return t('dateFormat');
+    case 'Enter a valid time between 00:00 and 23:59.': return t('dateInvalid');
+    case 'The deadline must be within the next 24 hours.': return t('dateRange');
+    case 'This local time does not exist on the selected day. Choose another time.': return t('dateSkipped');
+    default: return message;
+  }
 }

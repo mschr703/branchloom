@@ -1,5 +1,5 @@
 import { useUiLanguage } from '../ui-language';
-import { workflowLabels } from './workflow-language';
+import { deadlineError, workflowLabels } from './workflow-language';
 import { AgentIdentity } from './AgentIdentity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, GitBranch, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
@@ -42,17 +42,6 @@ export function workflowPauseDescription(workflow: Workflow, language: LanguageP
   return workflow.startError
     ? t('startError', workflow.startError.message)
     : workflowPauseCopy(workflow.pauseReason, language).description;
-}
-
-function deadlineError(reason: unknown, language: LanguagePreference): string {
-  const message = reason instanceof Error ? reason.message : String(reason);
-  const t = workflowLabels(language);
-  switch (message) {
-    case 'Use a time such as “bis 20 Uhr” or “bis morgen 08:30 Uhr”.': return t('dateFormat');
-    case 'Enter a valid time between 00:00 and 23:59.': return t('dateInvalid');
-    case 'The deadline must be within the next 24 hours.': return t('dateRange');
-    default: return message;
-  }
 }
 
 export function QueuePreview({ language: preference, cards, loading, error, skipBlocked = false }: { language?: LanguagePreference; cards: Card[]; loading: boolean; error: string | null; skipBlocked?: boolean }) {

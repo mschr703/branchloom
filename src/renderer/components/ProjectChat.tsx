@@ -10,6 +10,7 @@ import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../s
 import type { ProjectChatRun, ProjectChatReply, ProjectChatSuggestion, ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
+import { deadlineError } from './workflow-language';
 import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
 import { HostedDraftPreview } from './HostedDraftPreview';
 import { BranchloomMark } from './BranchloomMark';
@@ -194,7 +195,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
         if (queueDurationHours(message) === null) parseQueueDeadline(message);
         if (onQueueCommand(message.trim()) === false) return;
         setQueueOnly(false); setMessage(''); setError('');
-      } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+      } catch (reason) { setError(deadlineError(reason, language)); }
       return;
     }
     if (!agentReady) return;

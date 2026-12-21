@@ -56,10 +56,22 @@ it('keeps saved answers separate from observed Git and linked QA, even for an al
   }, linkedQa: [qa, { ...qa, status: 'passed', reportId: 'last', endedAt },
     { ...qa, status: 'error', reportId: 'before', startedAt: '2025-12-01T10:00:00Z' }] }]);
   expect(entry).toMatchObject({ state: 'finished', label: 'Prozess beendet', report: 'Search added. Tests pending.',
-    agentName: 'At launch', commit: 'b'.repeat(40), qaReportId: 'first' });
+    agentName: 'At launch', commit: 'b'.repeat(40), qaReportId: 'first', qaReportIds: ['first', 'last'] });
   expect(entry?.detail).toContain('Änderungen schon vor dem Start');
   expect(entry?.checks).toBe('Verknüpfte Browser-QA · 1 ohne erfasste Fehler · 1 mit Fehlern');
   expect(JSON.stringify(entry)).not.toContain('DO-NOT-SHOW');
+});
+
+it('preserves every valid QA identity in stable order while the original error remains actionable', () => {
+  const project = (linkedQa: RunLinkedQa[]) => agentRunReports(snapshot, 'en', [{ ...receipt, linkedQa }])[0]!;
+  const pass: RunLinkedQa = { ...qa, reportId: 'another', status: 'passed', endedAt };
+  const invalid = { ...qa, reportId: 'invalid', endedAt: '2026-01-03T08:13:00Z' };
+  expect(project([qa])).toMatchObject({ qaReportId: 'first', qaReportIds: ['first'] });
+  const latest = project([pass, qa, invalid]);
+  expect(latest).toMatchObject({ qaReportId: 'first', qaReportIds: ['another', 'first'], checkFailed: true });
+  expect(project([invalid, qa, pass])).toEqual(latest);
+  expect(project([invalid]).qaReportIds).toBeUndefined();
+  expect(JSON.stringify(latest)).not.toContain('DO-NOT-SHOW');
 });
 
 it('never upgrades a JSON claim to a passed test, commit or integration receipt', () => {

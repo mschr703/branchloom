@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours, validateQueueDeadline } from '../../src/shared/queue-deadline';
 
 describe('queue deadline commands', () => {
@@ -49,5 +49,43 @@ describe('queue deadline commands', () => {
     expect(validateQueueDeadline(valid, now.getTime())).toBe(valid);
     expect(() => validateQueueDeadline(valid.replace('.000Z', 'Z'), now.getTime())).toThrow();
     expect(() => validateQueueDeadline(new Date(now.getTime() + 25 * 3_600_000).toISOString(), now.getTime())).toThrow();
+  });
+});
+
+describe('local clock changes', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('resolves tomorrow on its own calendar date even when today skipped that time', () => {
+    vi.stubEnv('TZ', 'Europe/Berlin');
+    const now = new Date('2027-03-28T15:00:00+02:00');
+    for (const command of ['Arbeite bis morgen 02:30', 'Work until 02:30']) {
+      expect(parseQueueDeadline(command, now)).toBe('2027-03-29T00:30:00.000Z');
+    }
+  });
+
+  it('rejects a missing local time instead of moving it into a later hour or day', () => {
+    vi.stubEnv('TZ', 'Europe/Berlin');
+    const before = new Date('2027-03-27T15:00:00+01:00');
+    const today = new Date('2027-03-28T01:45:00+01:00');
+    expect(() => parseQueueDeadline('Work until tomorrow 02:30', before)).toThrow('does not exist');
+    expect(() => parseQueueDeadline('bis heute 02:30', today)).toThrow('does not exist');
+    expect(() => parseQueueDeadline('Arbeite bis 02:30', today)).toThrow('does not exist');
+  });
+
+  it('chooses the next occurrence before, between and after the two local times', () => {
+    vi.stubEnv('TZ', 'Europe/Berlin');
+    const command = 'Arbeite bis heute 02:30';
+    expect(parseQueueDeadline(command, new Date('2027-10-31T02:15:00+02:00'))).toBe('2027-10-31T00:30:00.000Z');
+    expect(parseQueueDeadline('Work until 02:30', new Date('2027-10-31T02:45:00+02:00'))).toBe('2027-10-31T01:30:00.000Z');
+    expect(parseQueueDeadline(command, new Date('2027-10-31T02:15:00+01:00'))).toBe('2027-10-31T01:30:00.000Z');
+    const after = new Date('2027-10-31T02:45:00+01:00');
+    expect(() => parseQueueDeadline(command, after)).toThrow('24 hours');
+    expect(parseQueueDeadline('bis 02:30', after)).toBe('2027-11-01T01:30:00.000Z');
+  });
+
+  it('respects a half-hour rollback', () => {
+    vi.stubEnv('TZ', 'Australia/Lord_Howe');
+    expect(parseQueueDeadline('Work until 01:45', new Date('2027-04-04T01:55:00+11:00')))
+      .toBe('2027-04-03T15:15:00.000Z');
   });
 });

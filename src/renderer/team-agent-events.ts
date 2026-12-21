@@ -24,6 +24,7 @@ export interface TeamFeedFact {
   state: FeedState;
   label: keyof ActivityLabels;
   detail?: 'movedAfter' | 'moved';
+  reviewMovedAt?: string;
   superseded?: boolean;
   canOpenCard: boolean;
 }
@@ -87,12 +88,13 @@ export function teamAgentEvents(scope: Required<TeamReadScope>, events: TeamMemb
         if (event?.kind !== run.state) at = run.updatedAt;
       }
     }
-    const move = event?.kind === 'succeeded' && event.reviewMove;
-    const detail = move && valid(move.movedAt) && Date.parse(move.movedAt) >= Date.parse(at)
-      ? move.afterGroupCheck ? 'movedAfter' : 'moved' : undefined;
+    const move = event?.kind === 'succeeded' ? event.reviewMove : undefined;
+    const reviewed = move && valid(move.movedAt) && Date.parse(move.movedAt) >= Date.parse(at);
     facts.push({
       id: ['team', workspaceId, projectId, expectedMemberId, runId, label].join(':'),
-      projectId, runId, cardId, cardTitle, worker: workers.get(runId)?.actorName, at, state, label, detail,
+      projectId, runId, cardId, cardTitle, worker: workers.get(runId)?.actorName, at, state, label,
+      ...(reviewed && { detail: move.afterGroupCheck ? 'movedAfter' : 'moved',
+        reviewMovedAt: new Date(move.movedAt).toISOString() }),
       // Active reports are read from a scoped endpoint. A deep link also needs an explicit project receipt.
       canOpenCard: !!event || !!known,
     });
@@ -103,8 +105,11 @@ export function teamAgentEvents(scope: Required<TeamReadScope>, events: TeamMemb
   for (const fact of facts) {
     if (seen.has(fact.cardId)) fact.superseded = true;
     seen.add(fact.cardId);
+    // Date the update by its receipt only after choosing the current attempt.
+    // A delayed review of an earlier run must never replace a newer run.
+    if (fact.reviewMovedAt) fact.at = fact.reviewMovedAt;
   }
-  return facts;
+  return facts.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 export function teamAgentItems(facts: TeamFeedFact[], language: LanguagePreference): AgentFeedItem[] {

@@ -58,10 +58,15 @@ export function acceptsNotice(item: AgentFeedItem, level: PulseLevel) {
   return !item.superseded && priority(item) <= pulseLevels.indexOf(level);
 }
 
-// Team IDs include the reader and transition. Heartbeats, translated labels and enriched
-// receipts may change while the transition itself stays the same.
+/** Keep the old single-check key. Only the complete ID set or a confirmed review
+ * transition can change the evidence key, never free text, URLs or heartbeats. */
+export function eventEvidence(item: AgentFeedItem) {
+  if (item.source === 'team') return item.reviewMovedAt;
+  return item.qaReportIds && item.qaReportIds.length > 1 ? item.qaReportIds : item.qaReportId;
+}
+
 export function noticeKey(item: AgentFeedItem) {
-  return JSON.stringify([item.source, item.projectId, item.id, item.state, item.questionId, item.qaReportId]);
+  return JSON.stringify([item.source, item.projectId, item.id, item.state, item.questionId, eventEvidence(item)]);
 }
 
 /** Show a card once in the compact notice. Keep every distinct source for follow-ups. */

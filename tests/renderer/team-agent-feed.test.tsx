@@ -219,3 +219,34 @@ it('marks superseded results and keeps the latest independent status for each wo
   expect(teamAgentItems(facts, 'en').map(item => [item.agentName, item.state, !!item.superseded]))
     .toEqual([['Ben', 'attention', false], ['Ada', 'running', false], ['Ada', 'finished', true]]);
 });
+
+it('dates a review added after the initial success without making a prior attempt current again', async () => {
+  const f = setup();
+  await f.render();
+  const initial = f.current().items[0]!;
+  const reviewMove = { movedAt: at(-2), afterGroupCheck: true, committedRevision: 7 };
+  f.api.teamMemberRunEvents.mockResolvedValue(page(event(1, 'succeeded', { reviewMove })));
+  await f.tick();
+  const moved = f.current().items[0]!;
+  expect(moved).toMatchObject({ id: initial.id, runId: initial.runId, at: reviewMove.movedAt,
+    reviewMovedAt: reviewMove.movedAt, detail: 'Moved to review after a joint check' });
+  expect(moved.at).not.toBe(initial.at);
+  await f.render(target, 'de');
+  expect(f.current().items[0]).toMatchObject({ id: initial.id, reviewMovedAt: reviewMove.movedAt });
+  const attempts = teamAgentEvents(target, [event(1, 'succeeded', { reviewMove }),
+    event(2, 'running', { runId: 'next' })], { ...active, runs: [{ ...running, runId: 'next' }] }, 0);
+  expect(attempts.find(row => row.runId === 'run')?.superseded).toBe(true);
+  expect(attempts.find(row => row.runId === 'next')?.superseded).toBeUndefined();
+});
+
+it('ignores future, pre-success and non-success review annotations', () => {
+  const move = { movedAt: at(-1), afterGroupCheck: false, committedRevision: 7 };
+  for (const row of [event(1, 'failed', { reviewMove: move }),
+    event(1, 'succeeded', { reviewMove: { ...move, movedAt: at(1) } }),
+    event(1, 'succeeded', { reviewMove: { ...move, movedAt: at(-21) } })]) {
+    const [item] = teamAgentItems(teamAgentEvents(target, [row], active, 0), 'en');
+    expect(item?.at).toBe(row.occurredAt);
+    expect(item?.reviewMovedAt).toBeUndefined();
+    expect(item?.detail).toBeUndefined();
+  }
+});

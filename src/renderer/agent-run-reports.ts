@@ -87,7 +87,8 @@ function linkedChecks(rows: RunLinkedQa[], startedAt: string, t: Copy) {
     const count = reports.filter(row => row.status === status).length;
     if (count) checks.push(count + ' ' + (status === 'failed' ? t.failedQa : t[status]));
   }
-  return { checks: checks.join(' · '), qaReportId: selected.reportId, checkFailed: selected.status !== 'passed' };
+  const qaReportIds = [...new Set(reports.map(row => row.reportId))].sort();
+  return { checks: checks.join(' · '), qaReportId: selected.reportId, qaReportIds, checkFailed: selected.status !== 'passed' };
 }
 
 function gitObservation(session: Session, receipt: SessionRunEvidence | undefined, t: Copy) {

@@ -5,7 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import type { AgentFeedItem } from '../../src/renderer/agent-feed-types';
 import type { AgentFeed } from '../../src/renderer/use-agent-feed';
 import { ManagerPulse } from '../../src/renderer/components/ManagerPulse';
-import { acceptsNotice, groupUpdates, noticeKey } from '../../src/renderer/manager-pulse';
+import { acceptsNotice, eventEvidence, groupUpdates, noticeKey } from '../../src/renderer/manager-pulse';
 
 const target = { workspaceId: 'ws', projectId: 'p', expectedMemberId: 'alice' };
 const local: AgentFeedItem = {
@@ -64,6 +64,43 @@ it('uses evidence to separate questions, problems, results and activity, indepen
   const duplicateTitle = { ...team, id: 'other', cardTitle: local.cardTitle };
   expect(groupUpdates([same, question, same, duplicateTitle, { ...local, superseded: true }]))
     .toEqual([[question, same], [duplicateTitle]]);
+});
+
+it('notifies once for newly linked QA even when the previous failure stays the action target', async () => {
+  const f = setup();
+  const failed = { ...local, qaReportId: 'failed', checkFailed: true, checks: 'PRIVATE check' };
+  const other = { ...failed, qaReportIds: ['failed', 'passed'] };
+  expect(eventEvidence({ ...failed, qaReportIds: ['failed'] })).toBe(failed.qaReportId);
+  expect(noticeKey(other)).not.toBe(noticeKey(failed));
+  expect(noticeKey(other)).not.toContain('PRIVATE');
+  await f.render([failed]);
+  await f.render([other]);
+  await f.tick();
+  expect(f.host.textContent).toContain(local.cardTitle);
+  expect(f.host.textContent).not.toContain('PRIVATE');
+  act(() => f.host.querySelector<HTMLButtonElement>('.manager-pulse-close')!.click());
+  await f.render([{ ...other, checks: 'Localized summary' }]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+});
+
+it('distinguishes a later team review from the same success without replaying on relabeling', async () => {
+  const f = setup();
+  const reviewMovedAt = '2026-03-16T08:40:00.000Z';
+  const moved = { ...team, at: reviewMovedAt, reviewMovedAt, detail: 'Moved to review' };
+  expect(eventEvidence(moved)).toBe(reviewMovedAt);
+  expect(noticeKey(moved)).not.toBe(noticeKey(team));
+  expect(noticeKey(moved)).not.toContain(moved.detail);
+  await f.render([team]);
+  await f.render([moved]);
+  await f.tick();
+  expect(f.host.textContent).toContain(team.cardTitle);
+  expect(f.api.listTeamTopicMutes).toHaveBeenCalledExactlyOnceWith(target);
+  act(() => f.host.querySelector<HTMLButtonElement>('.manager-pulse-close')!.click());
+  await f.render([{ ...moved, detail: 'In Review verschoben' }]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  expect(f.api.listTeamTopicMutes).toHaveBeenCalledTimes(1);
 });
 
 it('seeds silently, groups a burst, opens without marking read and does not replay dismissed notices', async () => {

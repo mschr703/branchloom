@@ -304,6 +304,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       if (canPost && queued && queued.topicCardId !== topicCardId) {
         appliedFocus.current = null;
         drafts.current.set(topicCardId ?? '', bodyRef.current);
+        // The outbox may clear before the next read. Switch the draft with the topic now.
+        setBody(drafts.current.get(queued.topicCardId ?? '') ?? '');
         setMessages([]); setLoading(true); setTopicCardId(queued.topicCardId ?? null);
         return;
       }

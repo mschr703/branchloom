@@ -20,6 +20,24 @@ export function isQueueTimeCommand(text: string) {
   return /^(?:arbeite bis|work until)\b/.test(commandText(text)) || queueDurationHours(text) !== null;
 }
 
+/** Date chooses the first occurrence of a repeated local time and shifts missing times forward. */
+function localDeadline(now: Date, hour: number, minute: number, daysAhead: number) {
+  const year = now.getFullYear(), month = now.getMonth(), date = now.getDate() + daysAhead;
+  const wallTime = Date.UTC(year, month, date, hour, minute);
+  const matches = (time: Date) => Date.UTC(time.getFullYear(), time.getMonth(), time.getDate(),
+    time.getHours(), time.getMinutes()) === wallTime;
+  const first = new Date(year, month, date, hour, minute);
+  if (!matches(first)) return undefined;
+  if (first > now) return first;
+  // A rollback can repeat a clock time by a different interval than one hour.
+  const offsetChange = new Date(year, month, date + 1).getTimezoneOffset() - first.getTimezoneOffset();
+  if (offsetChange > 0) {
+    const second = new Date(first.getTime() + offsetChange * 60_000);
+    if (matches(second)) return second;
+  }
+  return first;
+}
+
 /** Interpret a short local-time request without granting any agent permission. */
 export function parseQueueDeadline(text: string, now = new Date()): string {
   const command = commandText(text);
@@ -30,10 +48,11 @@ export function parseQueueDeadline(text: string, now = new Date()): string {
   const hour = Number(hourText);
   const minute = Number(minuteText ?? '0');
   if (hour > 23 || minute > 59) throw new Error('Enter a valid time between 00:00 and 23:59.');
-  const deadline = new Date(now);
-  deadline.setHours(hour, minute, 0, 0);
-  if (day === 'morgen' || day === 'tomorrow') deadline.setDate(deadline.getDate() + 1);
-  else if (!day && deadline.getTime() <= now.getTime()) deadline.setDate(deadline.getDate() + 1);
+  const tomorrow = day === 'morgen' || day === 'tomorrow';
+  let deadline = localDeadline(now, hour, minute, tomorrow ? 1 : 0);
+  const clockPassed = hour * 60 + minute <= now.getHours() * 60 + now.getMinutes();
+  if (!day && clockPassed && (!deadline || deadline <= now)) deadline = localDeadline(now, hour, minute, 1);
+  if (!deadline) throw new Error('This local time does not exist on the selected day. Choose another time.');
   const remaining = deadline.getTime() - now.getTime();
   if (remaining < 1_000 || remaining > 24 * 60 * 60 * 1_000)
     throw new Error('The deadline must be within the next 24 hours.');

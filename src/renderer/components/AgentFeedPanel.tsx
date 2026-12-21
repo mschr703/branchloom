@@ -108,10 +108,12 @@ function FeedEntry({ item, props, recap = false, grouped = false, excerpt }: {
 export function AgentFeedPanel(props: Props) {
   const { language, feed, onProject, onDiscuss, target } = props;
   const t = feedCopy(language);
-  const [filter, setFilter] = useState<'all' | 'attention' | 'active' | 'ready' | 'missed'>('all');
+  const [appliedRequest, setAppliedRequest] = useState(props.request);
+  const [filter, setFilter] = useState<'all' | 'attention' | 'active' | 'ready' | 'missed'>(props.request?.kind ?? 'all');
   const [count, setCount] = useState(24);
   const scroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    setAppliedRequest(props.request);
     if (!props.request) return;
     setFilter(props.request.kind); setCount(24);
     if (scroll.current) scroll.current.scrollTop = 0;
@@ -129,6 +131,11 @@ export function AgentFeedPanel(props: Props) {
   const lead = props.local && selected === 'all' && done.length === 1 && done[0]?.source === 'local' ? done[0] : undefined;
   const excerpt = lead?.report ? reportTeaser(lead.report) : undefined;
   const visible = categories[selected];
+  const page = visible.slice(0, count);
+  useLayoutEffect(() => {
+    // A changed question must take effect before we acknowledge its results.
+    if (appliedRequest === props.request) feed.markRead?.(page);
+  });
   const briefCards = requested ? groupUpdates(visible).length : 0;
   const briefText = requested?.kind === 'active' ? t(briefCards === 1 ? 'progressOne' : 'progressMany')
     : requested?.kind === 'attention' ? t(briefCards === 1 ? 'actionOne' : 'actionMany')
@@ -188,10 +195,10 @@ export function AgentFeedPanel(props: Props) {
           {selected === 'all' ? <span>{t('recent')}</span> : <button className="agent-feed-action" type="button" onClick={() => setFilter('all')}>{t('all')}</button>}
         </div>
         {selected === 'missed' ? <div className="manager-recap-lines">
-          {groupUpdates(visible.slice(0, count)).map(group => <section key={group[0]!.id} aria-label={group[0]!.cardTitle}>
+          {groupUpdates(page).map(group => <section key={group[0]!.id} aria-label={group[0]!.cardTitle}>
             {group.map((item, index) => <FeedEntry key={item.id} item={item} props={props} recap grouped={index > 0} />)}
           </section>)}
-        </div> : visible.slice(0, count).map(item =>
+        </div> : page.map(item =>
           <FeedEntry key={item.id} item={item} props={props} excerpt={item === lead ? excerpt : undefined} />)}
         {visible.length > count && <button className="agent-feed-action agent-feed-more" type="button" onClick={() => { feed.loadMore?.(); setCount(count + 24); }}>{t('more')}</button>}
       </>}

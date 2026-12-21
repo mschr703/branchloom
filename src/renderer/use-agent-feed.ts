@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectSnapshot } from '../shared/types';
 import type { AgentQuestion } from '../shared/agent-questions';
 import type { SessionRunEvidence } from '../shared/session-evidence';
@@ -7,7 +7,7 @@ import type { AgentFeedItem } from './agent-feed-types';
 import { agentRunReports } from './agent-run-reports';
 import { useTeamAgentFeed } from './use-team-agent-feed';
 import type { TeamReadScope } from './components/useTeamProjectRead';
-import { useManagerPulseLevel } from './manager-pulse';
+import { eventEvidence, useManagerPulseLevel } from './manager-pulse';
 
 type ReadState = { at: string; seen: string[] };
 type Receipts = { id: string; evidence: SessionRunEvidence[]; questions: AgentQuestion[]; partial: boolean };
@@ -16,7 +16,7 @@ const empty: ReadState = { at: '', seen: [] };
 export function eventKey(item: AgentFeedItem) {
   // An active team's timestamp can be the latest heartbeat. Its scoped ID
   // already encodes the run and transition, including the stale-run state.
-  return JSON.stringify([item.id, item.state, item.source === 'team' ? null : item.at, item.questionId, item.qaReportId]);
+  return JSON.stringify([item.id, item.state, item.source === 'team' ? null : item.at, item.questionId, eventEvidence(item)]);
 }
 
 function readState(key: string) {
@@ -34,38 +34,48 @@ function useReadState(key: string, items: AgentFeedItem[], viewing: boolean, cha
   useLayoutEffect(() => {
     const update = () => setVisible(!document.hidden);
     document.addEventListener('visibilitychange', update);
-    setLast({ key, value: readState(key) });
+    setLast(current => current.key === key ? current : { key, value: readState(key) });
     return () => document.removeEventListener('visibilitychange', update);
   }, [key]);
   const previous = last.key === key ? last.value : empty;
   const baseline = viewing && visible && visit?.key === key ? visit.value : previous;
-  // A read QA result also covers its underlying run, which can load before the
-  // linked evidence on restart. A different QA ID must still count as new.
-  const signatures = items.flatMap(item => item.qaReportId
-    ? [eventKey(item), eventKey({ ...item, qaReportId: undefined })] : [eventKey(item)]);
-  const version = JSON.stringify(signatures);
-  // Freeze the comparison for this visit. Only identifiers and event states stay on disk.
+  const lastPage = useRef('');
+  // Freeze the comparison during this visit, even across a private follow-up.
+  // A mounted chat may be hidden, loading or filtered to a different set of runs.
   useLayoutEffect(() => {
-    // Reading a card or asking a private follow-up is still the same visit.
-    // Keep the original cutoff but do not acknowledge unseen events in those views.
     if (!viewing || !visible) {
+      lastPage.current = '';
       if (!chatOpen || !visible || visit?.key !== key) setVisit(undefined);
       return;
     }
-    if (!key || last.key !== key) return;
-    if (visit?.key !== key) setVisit({ key, value: last.value });
+    if (key && last.key === key && visit?.key !== key) setVisit({ key, value: last.value });
+  }, [key, last.key, viewing, visible, chatOpen]);
+
+  function markRead(page: AgentFeedItem[]) {
+    if (!viewing || !visible || document.hidden || !key || last.key !== key || !page.length) return;
+    // The enriched row also covers its base event, which can load before the
+    // associated checks or review move on restart. Store only IDs and states.
+    const signatures = page.flatMap(item => eventEvidence(item)
+      ? [eventKey(item), eventKey({ ...item, qaReportId: undefined, qaReportIds: undefined, reviewMovedAt: undefined })]
+      : [eventKey(item)]);
+    const version = JSON.stringify([key, signatures]);
+    if (lastPage.current === version) return;
+    lastPage.current = version;
     const seen = [...new Set([...signatures, ...last.value.seen])].slice(0, 800);
     const value = { seen, at: new Date().toISOString() };
     setLast({ key, value });
     try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Retain this session's marker. */ }
-  }, [key, last.key, viewing, visible, version, chatOpen]);
-  const known = new Set(baseline.seen);
-  const fresh = new Set(items.filter(item => !known.has(eventKey(item)) &&
+  }
+
+  const isNew = (item: AgentFeedItem, known: Set<string>) => !known.has(eventKey(item)) &&
     // Older visit markers included the team timestamp.
-    !(item.source === 'team' && known.has(JSON.stringify([item.id, item.state, item.at, null, null])))).map(item => item.id));
-  const unread = viewing && visible ? 0 : items.filter(item => fresh.has(item.id) && !item.superseded &&
-    (item.state !== 'running' || item.questionId)).length;
-  return { fresh, unread, since: baseline.at };
+    !(item.source === 'team' && !item.reviewMovedAt && known.has(JSON.stringify([item.id, item.state, item.at, null, null])));
+  const known = new Set(baseline.seen);
+  const acknowledged = baseline === previous ? known : new Set(previous.seen);
+  const fresh = new Set(items.filter(item => isNew(item, known)).map(item => item.id));
+  const unread = items.filter(item => !item.superseded && (item.state !== 'running' || item.questionId) &&
+    isNew(item, acknowledged)).length;
+  return { fresh, unread, since: baseline.at, markRead };
 }
 
 function useReceipts(snapshot: ProjectSnapshot | null, enabled: boolean, limit: number) {
@@ -141,4 +151,4 @@ export function useAgentFeed(snapshot: ProjectSnapshot | null, target: TeamReadS
 }
 
 type LiveFeed = ReturnType<typeof useAgentFeed>;
-export type AgentFeed = Omit<LiveFeed, 'loadMore' | 'pulse'> & Partial<Pick<LiveFeed, 'loadMore' | 'pulse'>>;
+export type AgentFeed = Omit<LiveFeed, 'loadMore' | 'pulse' | 'markRead'> & Partial<Pick<LiveFeed, 'loadMore' | 'pulse' | 'markRead'>>;

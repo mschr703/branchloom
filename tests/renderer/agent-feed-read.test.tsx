@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { AgentFeedPanel } from '../../src/renderer/components/AgentFeedPanel';
+import type { BriefRequest } from '../../src/renderer/work-target';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { TeamActiveMemberRunPage } from '../../src/main/team-workspace';
@@ -34,7 +36,7 @@ function receipt({ projectId, sessionId }: { projectId: string; sessionId: strin
       promptDelivery: 'argv', sources: [], git: { scope: 'project', head: null, dirty: null, checkedAt: startedAt },
       version: null, versionCheck: 'unchecked', versionCheckedAt: null, recordedAt: startedAt } };
 }
-type View = { snapshot?: ProjectSnapshot | null; target?: TeamReadScope; viewing?: boolean; chatOpen?: boolean; results?: boolean; mount?: number };
+type View = { request?: BriefRequest; snapshot?: ProjectSnapshot | null; target?: TeamReadScope; viewing?: boolean; chatOpen?: boolean; results?: boolean; mount?: number };
 function setup() {
   localStorage.clear();
   vi.useFakeTimers();
@@ -53,11 +55,14 @@ function setup() {
     teamActiveMemberRuns: vi.fn(async (): Promise<TeamActiveMemberRunPage> => ({ observedAt: endedAt, runs: [], truncated: false })),
   };
   vi.stubGlobal('studio', api);
-  const root = createRoot(document.createElement('div'));
+  const host = document.createElement('div');
+  const root = createRoot(host);
   let current: AgentFeed;
-  function Reader({ snapshot = null, target, viewing = false, results = false, chatOpen }: View) {
+  function Reader({ request, snapshot = null, target, viewing = false, results = false, chatOpen }: View) {
     current = useAgentFeed(snapshot, target ?? null, 'en', viewing, results, chatOpen);
-    return null;
+    const noop = () => {};
+    return viewing ? <AgentFeedPanel request={request} language="en" target={null} local={!!snapshot} feed={current}
+      onProject={noop} onBoard={noop} onCard={noop} onDiscuss={noop} onRun={noop} onQuestion={noop} onCheck={noop} /> : null;
   }
   onTestFinished(async () => {
     await act(async () => { root.unmount(); });
@@ -67,7 +72,7 @@ function setup() {
     localStorage.clear();
   });
   return {
-    api, read: () => current, stored: () => JSON.stringify({ ...localStorage }),
+    api, host, read: () => current, stored: () => JSON.stringify({ ...localStorage }),
     render: (view: View) => act(async () => {
       memberId = view.target?.expectedMemberId ?? 'reader';
       root.render(<Reader key={view.mount ?? 0} {...view} />);
@@ -246,5 +251,88 @@ it('never promotes a refreshed heartbeat to a missed team event', async () => {
   update('2026-03-16T08:39:59Z');
   await f.render({ target, mount: 2 });
   expect(f.read().fresh.size).toBe(0);
+  expect(f.stored()).not.toContain('PRIVATE');
+});
+
+
+it('keeps a completion outside the active filter unread across a restart', async () => {
+  const f = setup();
+  const request = { kind: 'active', question: 'What is running?' } as const;
+  await f.render({ snapshot: project([running]), viewing: true, request });
+  expect(f.host.querySelectorAll('.agent-entry')).toHaveLength(1);
+  await f.render({ snapshot: project(), viewing: true, request });
+  expect(f.host.querySelectorAll('.agent-entry')).toHaveLength(0);
+  expect(f.read().unread).toBe(1);
+  await f.render({ snapshot: project(), mount: 1 });
+  expect(f.read().fresh).toEqual(new Set(['local:one']));
+  await f.render({ snapshot: project(), mount: 1, viewing: true });
+  expect(f.read().unread).toBe(0);
+  await f.render({ snapshot: project(), mount: 2 });
+  expect(f.read().fresh.size).toBe(0);
+});
+
+it('does not acknowledge the previous filter when a question changes with the snapshot', async () => {
+  const f = setup();
+  await f.render({ snapshot: project([]), viewing: true });
+  await f.render({ snapshot: project([running, second]), viewing: true,
+    request: { kind: 'active', question: 'Running?' } });
+  expect(f.host.querySelectorAll('.agent-entry')).toHaveLength(1);
+  await f.render({ snapshot: project([running, second]), mount: 1 });
+  expect(f.read().fresh).toEqual(new Set(['local:two']));
+});
+
+it('acknowledges the next page of jobs only when it is opened', async () => {
+  const f = setup();
+  const ids = Array.from({ length: 25 }, (_, n) => 'id-' + n);
+  const snapshot = project(ids.map(id => ({ ...run, cardId: id, id })));
+  snapshot.cards = ids.map(id => ({ ...snapshot.cards[0]!, id }));
+  await f.render({ snapshot, viewing: true });
+  expect(f.host.querySelectorAll('.agent-entry')).toHaveLength(24);
+  expect(f.read().unread).toBe(1);
+  await f.render({ snapshot, mount: 1 });
+  expect(f.read().unread).toBe(1);
+  await f.render({ snapshot, mount: 1, viewing: true });
+  await act(async () => { f.host.querySelector<HTMLButtonElement>('.agent-feed-more')!.click(); });
+  expect(f.host.querySelectorAll('.agent-entry')).toHaveLength(25);
+  await f.render({ snapshot, mount: 2 });
+  expect(f.read().unread).toBe(0);
+});
+
+it('highlights a later passing check even while the failure remains the action target', async () => {
+  const f = setup();
+  const snapshot = project();
+  let extra = false;
+  f.api.sessionRunEvidence.mockImplementation(async input => ({
+    ...receipt(input), linkedQa: (extra ? ['failed', 'passed'] as const : ['failed'] as const).map(status => ({
+      reportId: status, status, startedAt, endedAt, linkedAt: endedAt, requestedUrl: 'https://example.test',
+      viewportWidth: 800, viewportHeight: 600,
+    })),
+  }));
+  await f.render({ snapshot, viewing: true });
+  expect(f.read().items[0]?.qaReportId).toBe('failed');
+  extra = true;
+  await f.render({ snapshot, mount: 1, results: true });
+  expect(f.read().items[0]?.qaReportId).toBe('failed');
+  expect(f.read().unread).toBe(1);
+  await f.render({ snapshot, mount: 1, viewing: true });
+  await f.render({ snapshot, mount: 2, results: true });
+  expect(f.read().unread).toBe(0);
+  expect(f.stored()).not.toContain('PRIVATE');
+});
+
+it('counts a confirmed review move after a previously read success exactly once', async () => {
+  const f = setup();
+  const target = { workspaceId: 'w', projectId: 'remote', expectedMemberId: 'reader' };
+  const page = await f.api.teamMemberRunEvents();
+  await f.render({ target, viewing: true });
+  const moved = page.events.map(event => ({ ...event,
+    reviewMove: { movedAt: endedAt, afterGroupCheck: true, committedRevision: 7 } }));
+  f.api.teamMemberRunEvents.mockResolvedValue({ events: moved });
+  await f.render({ target, mount: 1 });
+  expect(f.read().items[0]?.reviewMovedAt).toBe(new Date(endedAt).toISOString());
+  expect(f.read().unread).toBe(1);
+  await f.render({ target, mount: 1, viewing: true });
+  await f.render({ target, mount: 2 });
+  expect(f.read().unread).toBe(0);
   expect(f.stored()).not.toContain('PRIVATE');
 });

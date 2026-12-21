@@ -1,3 +1,4 @@
+import { projectActivityText } from '../team-project-language';
 import type { LanguagePreference } from '../language';
 import type { AgentFeedItem } from '../agent-feed-types';
 
@@ -107,6 +108,10 @@ export const feedCopy = (language: LanguagePreference) => (key: keyof typeof lab
 /** Status wording is also safe outside chat. Never interpolate a private answer, question or path. */
 export function managerStatus(item: AgentFeedItem, language: LanguagePreference, progress?: 'changesReported' | 'responseReceived') {
   const t = feedCopy(language);
+  if (item.source === 'team' && item.reviewMovedAt) {
+    const { moved, movedAfter } = projectActivityText[language];
+    return item.agentName + ' · ' + (item.detail === movedAfter ? movedAfter : moved);
+  }
   const verb = progress ?? (item.questionId ? 'hasQuestion' : item.state === 'running' ? 'working' :
     item.state === 'finished' && item.source === 'team' ? 'teamEnded' : item.report ? 'hasReport' : undefined);
   if (item.checkFailed) return item.agentName + ' · ' + t('checkFailed');
