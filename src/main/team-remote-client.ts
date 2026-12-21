@@ -1,5 +1,7 @@
 import { pendingReview, teamReviewPayload } from './board-reviews';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
+import { checkedPlanningChange, planningDigest, PLANNING_LIMIT } from './project-planning-store';
+import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
 import { checkedData, type Change as RepoChange } from './project-repository-data';
 import { checkedRunRepository, repositoryChanged, requireRunRepository, type RunRepository } from './project-repository-run';
 import type { RepoScope } from '../shared/project-repositories';
@@ -259,6 +261,45 @@ function record(value: unknown): Record<string, unknown> | null {
 const invalidCoordination = 'Ungültige Team-Absprache.';
 const MAX_COORDINATION_RESPONSE = 64 * 1024;
 const coordinationId = (id: unknown): id is string => typeof id === 'string' && UUID.test(id);
+type PlanningScope = { workspaceId: string; expectedMemberId: string; projectId: string };
+function projectPlanningPath(scope: PlanningScope) {
+  if (![scope.workspaceId, scope.expectedMemberId, scope.projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+  return '/v1/projects/' + scope.projectId + '/project-planning';
+}
+
+function checkedPlanningInventory(value: unknown, command: PlanningChange): PlanningInventory {
+  const data = record(value);
+  const excluded = record(data?.excluded);
+  const ideas = command.source === 'ideas';
+  const creating = ideas && command.action === 'apply';
+  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) || !planningDigest(data.digest) ||
+      typeof data.canPlan !== 'boolean' || typeof data.canApply !== 'boolean' || (data.canPlan && !data.canApply) ||
+      !excluded || Object.keys(excluded).length !== 3 ||
+      ![excluded.archived, excluded.completed, excluded.locked].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) ||
+      !Array.isArray(data.cards) || data.cards.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
+  if (ideas) {
+    if (!Array.isArray(data.ideaColumns) || data.ideaColumns.length > PLANNING_LIMIT ||
+        (creating && data.created !== command.edits.length)) throw Error(TEAM_ORDER_INVALID);
+    const targets = new Set<string>();
+    for (const raw of data.ideaColumns) {
+      const col = record(raw);
+      if (!col || Object.keys(col).length !== 2 || !coordinationId(col.id) || targets.has(col.id) ||
+          !validPlanningText(col.name, 200, true)) throw Error(TEAM_ORDER_INVALID);
+      targets.add(col.id);
+    }
+  }
+  const ids = new Set<string>();
+  for (const raw of data.cards) {
+    const card = record(raw);
+    if (!card || Object.keys(card).length !== 6 || !coordinationId(card.id) || ids.has(card.id) ||
+        (ideas ? card.columnId !== 'ideas' : !coordinationId(card.columnId)) || !validPlanningText(card.column, 200, true) ||
+        !validPlanningText(card.title, 200, true) || typeof card.priority !== 'string' || !PRIORITIES.includes(card.priority) ||
+        !Array.isArray(card.after) || card.after.length > 8 || !card.after.every(coordinationId) ||
+        card.after.includes(card.id) || new Set(card.after).size !== card.after.length) throw Error(TEAM_ORDER_INVALID);
+    ids.add(card.id);
+  }
+  return value as PlanningInventory;
+}
 const coordinationTime = (date: unknown): date is string => typeof date === 'string' && date.length <= 40 &&
   Number.isFinite(Date.parse(date)) && new Date(date).toISOString() === date;
 function coordinationText(text: unknown, limit: number): string {
@@ -2129,6 +2170,20 @@ export class TeamRemoteClient {
     return value.title;
   }
 
+  async projectPlanning(input: PlanningScope, change: PlanningChange): Promise<PlanningInventory> {
+    const command = checkedPlanningChange(change);
+    // Independent of the paged team board. Bound the full inventory, including multilingual labels.
+    const data = await this.projectRead(input, projectPlanningPath(input),
+      command.action === 'read' && !command.source ? undefined : command, 30_000, 13 * 1024 * 1024);
+    return checkedPlanningInventory(data, command);
+  }
+
+  async checkProjectPlanning(input: PlanningScope, digest: string, source?: 'ideas'): Promise<void> {
+    if (!planningDigest(digest)) throw Error(TEAM_ORDER_INVALID);
+    const data = record(await this.projectRead(input, projectPlanningPath(input), { action: 'check', digest, ...(source && { source }) }, 15_000, 256));
+    if (!data || Object.keys(data).length !== 1 || data.digest !== digest) throw Error(TEAM_ORDER_INVALID);
+  }
+
   async boardReviews(input: { workspaceId: string; expectedMemberId: string; projectId: string },
     change: BoardReviewChange) {
     if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(invalidCoordination);
@@ -3155,6 +3210,11 @@ export class TeamRemoteClient {
     if (!response.ok && path.endsWith('/plan-snapshot')) {
       if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');
       if (response.status === 413) throw Error(SNAPSHOT_TOO_LARGE);
+    }
+    if (!response.ok && path.endsWith('/project-planning')) {
+      if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
+      if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
+      if (response.status === 400) throw Error(TEAM_ORDER_INVALID);
     }
     if (!response.ok && (path.includes('/workflow-plans') || path.endsWith('/manager/predecessor') ||
       path.endsWith('/manager/review-task'))) {

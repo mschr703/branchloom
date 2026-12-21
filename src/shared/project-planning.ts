@@ -1,0 +1,81 @@
+import type { RoleScope } from './custom-roles';
+import type { CardPriority } from './types';
+
+export const planningBatchSize = 80;
+export const planningFanIn = 8;
+export const planningBatches = (count: number) => Math.ceil(count / planningBatchSize);
+
+export function planningCallCount(count: number) {
+  let n = planningBatches(count), calls = n;
+  while (n > 1) { n = Math.ceil(n / planningFanIn); calls += n; }
+  return calls;
+}
+
+export type PlanningScope = RoleScope & { source?: 'ideas' };
+export type PlanningCard = {
+  id: string;
+  title: string;
+  columnId: string;
+  column: string;
+  priority: CardPriority;
+  /** Existing prerequisites. Always retained. */
+  after: string[];
+};
+export type PlanningInventory = {
+  digest: string;
+  cards: PlanningCard[];
+  /** Counts on the server, including items we will never write. */
+  excluded: { archived: number; completed: number; locked: number };
+  canPlan: boolean;
+  canApply: boolean;
+  /** Present only for drafts. The user must choose a safe destination before creating cards. */
+  ideaColumns?: { id: string; name: string }[];
+  created?: number;
+};
+export type PlanningEdit = {
+  id: string;
+  priority: CardPriority;
+  /** Only new links. Existing links cannot be removed here. */
+  after: string[];
+};
+export type PlanningChange = { action:'read'; source?:'ideas' } | ({
+  action:'apply'; digest:string; confirmed:true;
+  /** Proposed relative order. Only selected slots move, within their own column. */
+  edits: PlanningEdit[]; reorder:boolean;
+} & ({ source?:undefined; columnId?:never } | { source:'ideas'; columnId:string }));
+export type PlanningRole = 'design' | 'code' | 'test' | 'planning' | 'general';
+export type PlanningReview = 'design' | 'ux' | 'qa' | 'security';
+export type PlanningSuggestion = PlanningEdit & {
+  phase: string;
+  reason: string;
+  role: PlanningRole;
+  agentName?:string;
+  reviewerName?:string;
+  reviewer: PlanningReview | null;
+  /** Advisory only. Nothing here can merge or remove cards. */
+  duplicateOf: string | null;
+};
+export type ProjectPlanningRequest = PlanningScope & (
+  {action:'read'} |
+  {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]} |
+  {action:'status' | 'stop' | 'discard'; jobId:string} |
+  {action:'apply'; jobId:string; digest:string; edits:PlanningEdit[]; reorder:boolean; confirmed:true; columnId?:string}
+);
+export type ProjectPlanningState = PlanningInventory & {
+  agents: {id:string; name:string; model:string|null}[];
+  preferredAgentId?:string;
+  jobId?:string;
+  jobAgentId?:string;
+  jobGoal?:string;
+  status:'idle' | 'running' | 'ready' | 'stopped' | 'failed' | 'applied' | 'stale';
+  /** Actual completed batches and maximum CLI calls, including synthesis. */
+  batches?:number;
+  completed:number;
+  total:number;
+  covered:number;
+  suggestions:PlanningSuggestion[];
+  /** Cards whose placement uses the local fallback because the model returned no classification. */
+  unclassified:string[];
+  error?:'agent'|'changed'|'unsafe'|'unavailable';
+  applied?:number;
+};

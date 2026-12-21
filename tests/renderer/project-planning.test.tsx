@@ -1,0 +1,348 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { PlanningCard, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../../src/shared/project-planning';
+import { planningLimitation, ProjectPlanningButton } from '../../src/renderer/components/ProjectPlanning';
+import { IdeasView } from '../../src/renderer/components/IdeasView';
+import { SharedIdeasView } from '../../src/renderer/components/SharedIdeasView';
+import type { ProjectSnapshot } from '../../src/shared/types';
+import { planningPreview } from '../../src/renderer/components/project-planning-preview';
+
+const local = { projectId: 'private-project' };
+const team = { ...local, team: { workspaceId: 'workspace', expectedMemberId: 'member' } };
+const cards = ['Keyboard', 'Check tab order', 'Colour options', 'Device check'].map((title, i): PlanningCard => ({
+  id: 'card' + i, title, column: i === 3 ? 'Review' : 'To do', columnId: i === 3 ? 'review' : 'todo',
+  priority: 'none', after: i === 3 ? ['card1'] : [],
+}));
+const make = (n: number): PlanningSuggestion => ({
+  id: cards[n]!.id, priority: 'none', after: [], phase: n === 3 ? '' : 'Accessibility', reason: n === 3 ? '' : 'Verify navigation.',
+  role: 'test', reviewer: null, duplicateOf: null,
+});
+const initial: ProjectPlanningState = {
+  status: 'idle', digest: 'first', cards, completed: 0, covered: 0, batches: 2, total: 3, excluded: { archived: 3, completed: 2, locked: 1 },
+  canApply: true, canPlan: true, agents: [{ id: 'A', name: 'Planner', model: 'example-model' },
+    { id: 'B', name: 'Second', model: null }], preferredAgentId: 'A', suggestions: [], unclassified: [],
+};
+const ideaColumns = [{ id: 'todo', name: 'To do' }, { id: 'triage', name: 'Triage' }];
+const ideaScope = { ...local, source: 'ideas' } as const;
+const running: ProjectPlanningState = { ...initial, status: 'running', jobId: 'job', jobAgentId: 'B', jobGoal: 'Release' };
+const ready: ProjectPlanningState = { ...running, status: 'ready', completed: 3, covered: 4, unclassified: ['card3'],
+  suggestions: [{ ...make(2), priority: 'high', after: ['card1'], agentName: 'Test agent', reviewer: 'qa',
+    reviewerName: 'Reviewer', duplicateOf: 'card0' }, make(1), make(0), make(3)] };
+
+let root: Root, state: ProjectPlanningState;
+const applied = vi.fn();
+const api = vi.fn(async (request: ProjectPlanningRequest): Promise<ProjectPlanningState> => {
+  if (request.action === 'start') state = running;
+  if (request.action === 'stop') state = { ...running, status: 'stopped' };
+  if (request.action === 'discard') state = initial;
+  if (request.action === 'apply') state = { ...initial, status: 'applied', applied: request.edits.length };
+  return state;
+});
+function get<T extends HTMLElement = HTMLElement>(selector: string) {
+  const element = document.querySelector<T>(selector);
+  if (!element) throw Error('Missing ' + selector);
+  return element;
+}
+const click = (selector: string) => act(async () => get(selector).click());
+function input(selector: string, value: string) {
+  return act(async () => {
+    const field = get<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(selector);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+}
+async function open(scope: typeof local | typeof team = local, language: 'de' | 'en' | 'fr' | 'ru' | 'zh-CN' = 'de') {
+  await act(async () => root.render(<ProjectPlanningButton scope={scope} language={language} onApplied={applied} />));
+  await click('.pp-open');
+}
+const tick = () => act(async () => { vi.advanceTimersByTime(1501); });
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { projectPlanning: api } });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  state = initial;
+  api.mockClear(); applied.mockClear();
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  Reflect.deleteProperty(window, 'studio');
+  document.body.replaceChildren();
+  vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
+});
+
+it('previews the complete source, profile, exclusions and call limit before authorizing a team request', async () => {
+  await open(team);
+  expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, action: 'read' });
+  expect(get('.pp-dialog').textContent).toContain('Maximale Aufrufe · 3');
+  expect(get('.pp-budget').textContent).toContain('Kartenabschnitte · 2 / Abgleiche · 1');
+  expect(get('.pp-inspector').textContent).toContain('Archiviert · 3');
+  expect(get('.pp-scroll').textContent).toContain('Bestehende Vorgänger · #2');
+  expect(get('.pp-scroll').textContent).not.toContain('card1');
+  expect(get<HTMLSelectElement>('.pp-field select').value).toBe('A');
+  await input('.pp-field select', 'B');
+  await input('.pp-field textarea', ' Release ');
+  await input('.pp-search input', 'Keyboard');
+  expect(document.querySelectorAll('.pp-row')).toHaveLength(1);
+  expect(api).toHaveBeenCalledTimes(1);
+  await click('footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'start', digest: 'first', goal: 'Release', confirmed: true, agentId: 'B' });
+  state = { ...running, completed: 1, covered: 2 };
+  await tick();
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'status', jobId: 'job' });
+  expect(get('.pp-inspector').textContent).toContain('Bearbeitete Karten · 2 / 4');
+  expect(get('.pp-counts').textContent).toContain('Kartenabschnitte · 1 / 2');
+  state = { ...running, completed: 2, covered: 4 };
+  await tick();
+  expect(get('.pp-counts').textContent).toContain('Abgleiche · 0 / 1');
+  await click('footer .primary-button');
+  expect(document.querySelector('.pp-dialog')).toBeNull();
+  state = ready;
+  await click('.pp-open');
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'read' });
+  expect(get('.pp-edit').textContent).toContain('Accessibility');
+  expect(get('.pp-edit').textContent).toContain('Ohne KI-Zuordnung');
+  expect(document.querySelectorAll('.pp-row input:checked')).toHaveLength(0);
+});
+
+it('distinguishes proposals, review and read-only access without fetching any restricted cards', async () => {
+  const rights = { canManageTask: true, canProposePlan: true, canAcceptPlan: true, canStartAgent: true };
+  for (const [limitation, text] of [
+    [planningLimitation(false, rights), 'Planänderung vorzuschlagen'],
+    [planningLimitation(false, { ...rights, canProposePlan: false }), 'Änderungsvorschläge fehlen'],
+    [planningLimitation(true, { ...rights, canStartAgent: false }), 'einzelner Karten freigeben'],
+  ] as const) {
+    await act(async () => root.render(<ProjectPlanningButton scope={team} language="de" limitation={limitation} />));
+    await click('.pp-open');
+    expect(get('.pp-center').textContent).toContain(text);
+    expect(document.querySelector('.pp-field')).toBeNull();
+    await click('footer .primary-button');
+  }
+  expect(api).not.toHaveBeenCalled();
+  await act(async () => root.render(<ProjectPlanningButton scope={team} language="de" limitation={planningLimitation(true, rights)} />));
+  await click('.pp-open');
+  expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, action: 'read' });
+  await act(async () => root.render(<ProjectPlanningButton scope={team} language="de" limitation="proposal" />));
+  expect(document.querySelector('.pp-dialog')).toBeNull();
+});
+
+it('can stop while a poll is outstanding and ignores the late reply', async () => {
+  state = running;
+  await open();
+  const delayed = Promise.withResolvers<ProjectPlanningState>();
+  api.mockImplementationOnce(() => delayed.promise);
+  await tick();
+  await click('footer .secondary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...local, action: 'stop', jobId: 'job' });
+  await act(async () => delayed.resolve(ready));
+  expect(get('.pp-dialog').textContent).toContain('Planung gestoppt');
+  await click('footer .secondary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...local, action: 'discard', jobId: 'job' });
+  expect(get('.pp-dialog textarea')).toBeTruthy();
+});
+
+it('leaves the running job reachable if status fails and allows closing', async () => {
+  state = running;
+  await open();
+  api.mockRejectedValueOnce(new Error('private service detail'));
+  await tick();
+  expect(get('[role="alert"]').textContent).not.toContain('private service detail');
+  await click('.pp-dialog header button');
+  expect(document.querySelector('.pp-dialog')).toBeNull();
+  await click('.pp-open');
+  expect(get('.pp-inspector progress')).toBeTruthy();
+});
+
+it('reviews selected positions only and excludes unchanged cards and advisory data from the confirmed edits', async () => {
+  state = ready;
+  await open(team);
+  expect(get('.pp-inspector').textContent).toContain('Test agent');
+  expect(get('.pp-inspector').textContent).toContain('Funktion · Reviewer');
+  expect(get('.pp-inspector').textContent).toContain('Keyboard');
+  await click('.pp-actions label:first-child input');
+  await input('.pp-inspector select', 'urgent');
+  await click('.pp-links input');
+  await click('footer .primary-button');
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(document.querySelectorAll('.pp-confirm [data-unchanged]')).toHaveLength(2);
+  expect(get('.pp-confirm').textContent).toContain('3 → 1');
+  expect(get('.pp-confirm').textContent).toContain('Keine → Dringend');
+  await click('footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'apply', jobId: 'job', confirmed: true, digest: 'first',
+    reorder: true, edits: [{ id: 'card2', priority: 'urgent', after: [] }, { id: 'card0', priority: 'none', after: [] }] });
+  expect(applied).toHaveBeenCalledOnce();
+  expect(get('.pp-dialog').textContent).toContain('Board aktualisiert');
+});
+
+it('filters and edits a single card without adding its unselected prerequisite to the change list', async () => {
+  state = ready;
+  await open();
+  await input('.pp-tools select', 'similarOnly');
+  expect(document.querySelectorAll('.pp-card')).toHaveLength(1);
+  await input('.pp-inspector select', 'none');
+  await click('.pp-links input');
+  expect(get('.pp-inspector').textContent).toContain('Bleibt unverändert');
+  expect(get<HTMLButtonElement>('footer .primary-button').disabled).toBe(true);
+  await click('.pp-links input');
+  await click('footer .primary-button');
+  expect(get('.pp-confirm').textContent).toContain('Check tab order');
+  await click('footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...local, action: 'apply', jobId: 'job', confirmed: true, digest: 'first',
+    reorder: false, edits: [{ id: 'card2', priority: 'none', after: ['card1'] }] });
+});
+
+it('permits manual ordering and opting out, while rejecting a stale apply without clearing the selection', async () => {
+  state = ready;
+  await open();
+  await click('.pp-actions label:first-child input');
+  await click('.pp-order button:last-child');
+  expect(get('.pp-card').textContent).toContain('Check tab order');
+  await click('.pp-actions label:last-child input');
+  await click('footer .primary-button');
+  expect(get('.pp-confirm').textContent).toContain('Positionen · 0');
+  api.mockRejectedValueOnce(new Error('stale'));
+  await click('footer .primary-button');
+  expect(applied).not.toHaveBeenCalled();
+  expect(get('[role="alert"]').textContent).toContain('Übernahme fehlgeschlagen');
+  await click('footer .secondary-button');
+  expect(document.querySelectorAll('.pp-row input:checked')).toHaveLength(4);
+  state = { ...running, status: 'stale' };
+  await click('.pp-message button');
+  expect(get('.pp-center').textContent).toContain('Das Board hat sich geändert');
+});
+
+it('keeps large inventories searchable beyond their first page and requires an eligible profile', async () => {
+  state = { ...initial, agents: [], preferredAgentId: undefined, cards: Array.from({ length: 5000 }, (_, i) =>
+    ({ ...cards[0]!, id: 'n' + i, title: 'Source ' + i })) };
+  await open(local, 'en');
+  expect(document.querySelectorAll('.pp-row')).toHaveLength(40);
+  await input('.pp-search input', 'Source 4999');
+  expect(get('.pp-scroll').textContent).toContain('#5000');
+  expect(get<HTMLButtonElement>('footer .primary-button').disabled).toBe(true);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it('keeps focus on the same proposal when a manual move crosses a page boundary', async () => {
+  const source = Array.from({ length: 41 }, (_, i) => ({ ...cards[0]!, id: 'n' + i, title: 'Source ' + i }));
+  state = { ...ready, cards: source, unclassified: [], suggestions: source.map(c => ({ ...make(0), id: c.id })) };
+  await open();
+  await click('.pp-actions label:first-child input');
+  await click('.pp-scroll > :last-child .pp-card');
+  await click('.pp-order button:last-child');
+  expect(get('.pp-inspector h3').textContent).toBe('Source 39');
+  expect(get('.pp-pages').textContent).toContain('2 / 2');
+  expect(get('.pp-order').textContent).toContain('40 → 41');
+  await click('.pp-order button:first-child');
+  expect(get('.pp-pages').textContent).toContain('1 / 2');
+  expect(get('.pp-inspector h3').textContent).toBe('Source 39');
+});
+
+it('budgets and sends only deliberately selected idea sources including entire imported lists', async () => {
+  const sources = Array.from({ length: 83 }, (_, index) =>
+    ({ ...cards[0]!, id: 'note' + index, title: 'Source ' + index, columnId: 'ideas', column: index < 81 ? 'Inbox' : 'Other' }));
+  state = { ...initial, ideaColumns, cards: sources };
+  await open(ideaScope);
+  expect(api).toHaveBeenCalledExactlyOnceWith({ ...ideaScope, action: 'read' });
+  expect(get('.pp-dialog').textContent).toContain('Ideen durchplanen');
+  expect(get('.pp-budget').textContent).toContain('Maximale Aufrufe · 0');
+  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(true);
+  await input('.pp-tools select', 'Inbox');
+  await click('.pp-actions input');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 81 / Maximale Aufrufe · 3');
+  await click('.pp-row input');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 80 / Maximale Aufrufe · 1');
+  await input('.pp-tools select', 'Other');
+  expect(get('.pp-pages').textContent).toContain('Quellen · 2');
+  await click('.pp-actions button');
+  expect(get('.pp-pages').textContent).toContain('Quellen · 80');
+  expect(get('.pp-row .pp-title').textContent).toBe('Source 1');
+  expect(api).toHaveBeenCalledTimes(1);
+  api.mockResolvedValueOnce({ ...running, cards: sources.slice(1, 81), ideaColumns, total: 1, batches: 1 });
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'start', agentId: 'A', goal: '', digest: 'first',
+    confirmed: true, ideaIds: sources.slice(1, 81).map(row => row.id) });
+  expect(get('.pp-caption').textContent).toContain('Offene Ideen · 80');
+  expect(document.querySelector('.pp-actions')).toBeNull();
+});
+
+it('creates cards only after destination confirmation and warns about unselected prerequisites', async () => {
+  state = { ...ready, ideaColumns, suggestions: [{ ...make(2), after: ['card1', 'card0'] }, make(1), make(0), make(3)] };
+  const notes = vi.fn(async () => []);
+  Object.assign(window.studio, { ideas: notes });
+  const snapshot = { project: { id: local.projectId }, columns: [], cards: [], agents: [] } as unknown as ProjectSnapshot;
+  await act(async () => root.render(<IdeasView snapshot={snapshot} onOpenCard={vi.fn()} onPlanApplied={applied}
+    mutate={async action => action()} language="de" />));
+  await click('.ideas-import-actions .pp-open');
+  expect(get<HTMLSelectElement>('.pp-target select').value).toBe('todo');
+  expect(document.querySelectorAll('.pp-actions input')).toHaveLength(1);
+  await input('.pp-target select', 'triage');
+  await click('.pp-row input');
+  await click('.pp-scroll > :nth-child(2) .pp-row input');
+  expect(get('.pp-inspector').textContent).toContain('Diese Vorgänger fehlen');
+  await click('.pp-order button:last-child');
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenCalledExactlyOnceWith({ ...ideaScope, action: 'read' });
+  expect(get('.pp-summary').textContent).toContain('Zielspalte · Triage');
+  expect(get('.pp-summary').textContent).toContain('Vorgänger nicht ausgewählt · 1');
+  expect(get('.pp-confirm .pp-row').textContent).toContain('#1 · Check tab order');
+  expect(get('.pp-confirm').textContent).toContain('Neue Vorgänger · Check tab order');
+  expect(get('.pp-confirm .pp-diff .pp-skipped').textContent).toContain('Keyboard');
+  api.mockResolvedValueOnce({ ...initial, status: 'applied', created: 2, ideaColumns });
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'apply', jobId: 'job', digest: 'first',
+    columnId: 'triage', reorder: true, confirmed: true,
+    edits: [{ id: 'card1', priority: 'none', after: [] }, { id: 'card2', priority: 'none', after: ['card1'] }] });
+  expect(get('.pp-center').textContent).toContain('Karten angelegt');
+  expect(notes).toHaveBeenCalledTimes(2);
+  expect(applied).toHaveBeenCalledOnce();
+});
+
+it('uses the pinned team identity and refreshes shared drafts on explicit creation', async () => {
+  const { workspaceId, expectedMemberId } = team.team;
+  const teamWhiteboard = vi.fn(async () => ({ projectId: team.projectId, nodes: [] }));
+  const ideas = vi.fn();
+  Object.assign(window.studio, { teamWhiteboard, ideas, agents: async () => [],
+    teamWorkspace: async () => ({ member: { workspaceId, id: expectedMemberId, role: 'owner', revokedAt: null },
+      projects: [{ id: team.projectId, canEditDraft: true, canAcceptPlan: true, canManageTask: true, canStartAgent: true }] }) });
+  state = { ...initial, ideaColumns };
+  await act(async () => root.render(<SharedIdeasView {...team.team} projectId={team.projectId} onOpenWhiteboard={vi.fn()} />));
+  await click('.shared-idea-entry .pp-open');
+  expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, source: 'ideas', action: 'read' });
+  expect(get('.pp-advice').textContent).toContain('Whiteboard');
+  expect(document.querySelectorAll('.pp-row input:checked')).toHaveLength(0);
+  await click('.pp-row input');
+  api.mockResolvedValueOnce({ ...ready, cards: cards.slice(0, 1), ideaColumns, suggestions: [make(0)] });
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ ...team, source: 'ideas', action: 'start', ideaIds: ['card0'] }));
+  await click('.pp-row input');
+  await click('.pp-dialog footer .primary-button');
+  expect(teamWhiteboard).toHaveBeenCalledOnce();
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ ...team, source: 'ideas', action: 'apply',
+    columnId: 'todo', reorder: true, edits: [{ id: 'card0', priority: 'none', after: [] }] }));
+  expect(teamWhiteboard).toHaveBeenCalledTimes(2);
+  expect(ideas).not.toHaveBeenCalled();
+});
+
+it('rejects missing idea mode and blocks planning without an eligible destination', async () => {
+  await open(ideaScope);
+  expect(get('.pp-message[role="alert"]')).toBeTruthy();
+  expect(document.querySelector('.pp-field')).toBeNull();
+  state = { ...initial, ideaColumns: [], canApply: false, canPlan: false };
+  await click('.pp-message button');
+  await click('.pp-row input');
+  expect(get('.pp-inspector').textContent).toContain('Spalte ohne automatischen Start');
+  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(true);
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it('computes selected slots separately in each column, even when a plan mixes columns', () => {
+  const extra = { ...cards[3]!, id: 'other' };
+  const draft = [{ ...make(3), id: 'other' }, make(2), make(3), make(1), make(0)];
+  const chosen = new Set(['other','card0','card2','card3']);
+  const view = planningPreview([...cards, extra], draft, chosen, true);
+  expect(view.rows.map(row => [row.from, row.to])).toEqual([[2,1],[3,1],[1,2],[1,3]]);
+  expect(planningPreview([...cards, extra], draft, chosen, false).edits).toEqual([]);
+});

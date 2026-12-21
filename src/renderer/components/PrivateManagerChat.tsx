@@ -42,6 +42,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
   }, [held, onPrivateWork]);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [failed, setFailed] = useState(false);
+  const [planRevision, refreshPlan] = useState(0);
   const [runChanged, setRunChanged] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -88,7 +89,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
     const timer = setInterval(refresh, 8000);
     document.addEventListener('visibilitychange', refresh);
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [workspaceId, projectId, memberId, deputy?.id, deputy?.expiresAt, deputyRevision, topicCardId, initialRunId, agentQuestion]);
+  }, [workspaceId, projectId, memberId, deputy?.id, deputy?.expiresAt, deputyRevision, topicCardId, initialRunId, agentQuestion, planRevision]);
 
   return <section className="manager-in-chat" aria-label={t.privateChat} inert={transferring}>
     <nav>
@@ -115,6 +116,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
     </section> : <p role="status">{label('changed')}</p>)}
     {board ? (!agentQuestion || evidence?.status === 'open') && <DeviceTeamManager initialQuestion={initialQuestion}
       topicCardId={topicCardId} runId={initialRunId} agentQuestion={agentQuestion}
+      onPlanApplied={() => refreshPlan(revision => revision + 1)}
       onPrepareReply={agentQuestion || initialRunId ? undefined : onPrepareReply}
       board={board} workspaceId={workspaceId} projectId={projectId}
       profileAssignment={deputy && deputyRevision ? { id: deputy.id, revision: deputyRevision } : undefined}

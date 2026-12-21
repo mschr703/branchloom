@@ -30,6 +30,12 @@ function scopeKey(scope: RoleScope) {
   return hash(keys);
 }
 
+export function boardReviewProfiles(store:StudioStore,scope:RoleScope) {
+  if (!store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='device_review_agents'").get()) return [];
+  return store.db.prepare('SELECT role,agent_id FROM device_review_agents WHERE scope=?')
+    .all(scopeKey(scope)) as {role:string;agent_id:string}[];
+}
+
 /** Keep profile bindings and advisory responses on the requesting device. */
 export class BoardReviewService {
   private active?: Active;
@@ -53,8 +59,7 @@ export class BoardReviewService {
       boardReviewData(this.store.db,projectId,change,true,null,localRoles.map(r=>r.id));
     if (this.closed) throw Error(changed);
     const agents = this.store.agents().filter(isVisualReviewer).map(({ id,name,kind,model }) => ({ id,name,kind,model }));
-    const mappings = this.store.db.prepare('SELECT role,agent_id FROM device_review_agents WHERE scope=?')
-      .all(key) as {role:string;agent_id:string}[];
+    const mappings = boardReviewProfiles(this.store,scope);
     const reviewers: BoardReviewer[] = boardRoles.map(kind => {
       const id = mappings.find(m=>m.role===kind)?.agent_id;
       return {id:kind, kind, name:roleNames[kind], agentId:agents.find(a=>a.id===id)?.id};

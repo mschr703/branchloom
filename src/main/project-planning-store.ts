@@ -1,0 +1,241 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { localIdeaPlanning } from './project-planning-ideas';
+import { teamIdeaPlanning } from './project-planning-team-ideas';
+import { CARD_PRIORITIES } from '../shared/card-metadata';
+import type { PlanningCard, PlanningChange, PlanningEdit, PlanningInventory } from '../shared/project-planning';
+import { obviousTerminalColumnName } from '../shared/review-destination';
+import { TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
+import { occupiedSessions, pendingExits } from './local-session-occupancy';
+import { insertManualRunDependency, runDependencyRows } from './parallel-runs';
+import { projectPauseRequested } from './project-pause';
+import { scanModelContext, sharedTeamTitle } from './sensitive-content';
+import type { StudioStore } from './store';
+import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
+
+export const PLANNING_CHANGED = 'Team data changed. Reload before retrying.';
+export const PLANNING_LIMIT = 5000;
+const uuid = (id: unknown): id is string => typeof id === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+export const planningDigest = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+/** Rebuild the wire payload before a connection is opened. Never forward a proposal's model text. */
+export function checkedPlanningChange(change: PlanningChange): PlanningChange {
+  if (!change || typeof change !== 'object' || Array.isArray(change)) throw Error(TEAM_ORDER_INVALID);
+  if (change.action === 'read' && Object.keys(change).length === 1) return { action: 'read' };
+  const ideas = change.source === 'ideas';
+  if (ideas && change.action === 'read' && Object.keys(change).length === 2) return { action: 'read', source: 'ideas' };
+  if (change.action !== 'apply' || Object.keys(change).length !== (ideas ? 7 : 5) || change.confirmed !== true ||
+      (ideas && (!uuid(change.columnId) || change.reorder !== true)) ||
+      typeof change.reorder !== 'boolean' || !planningDigest(change.digest) || !Array.isArray(change.edits) ||
+      !change.edits.length || change.edits.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
+  const ids = new Set<string>();
+  const edits = Array.from(change.edits, edit => {
+    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || Object.keys(edit).length !== 3 ||
+        !uuid(edit.id) || ids.has(edit.id) || !CARD_PRIORITIES.some(p => p.value === edit.priority) ||
+        !Array.isArray(edit.after) || edit.after.length > 8) throw Error(TEAM_ORDER_INVALID);
+    ids.add(edit.id);
+    const after = Array.from(edit.after);
+    if (!after.every(uuid) || after.includes(edit.id) || new Set(after).size !== after.length)
+      throw Error(TEAM_ORDER_INVALID);
+    return { id: edit.id, priority: edit.priority, after };
+  });
+  if (change.source === 'ideas') {
+    // Every prerequisite must be in this same confirmed selection. Resolve all IDs before inserting a card.
+    if (edits.some(edit => edit.after.some(parent => !ids.has(parent)))) throw Error(TEAM_ORDER_INVALID);
+    checkCycles(new Map(edits.map(edit => [edit.id, new Set(edit.after)])));
+    return { action: 'apply', source: 'ideas', confirmed: true, digest: change.digest, columnId: change.columnId,
+      edits, reorder: true };
+  }
+  return { action: 'apply', confirmed: true, digest: change.digest, edits, reorder: change.reorder };
+}
+
+type Row = Pick<PlanningCard, 'id' | 'columnId' | 'column' | 'priority' | 'title'> & {
+  revision: number; position: number; archived: string | null; completed: string | null;
+};
+
+function access(store: StudioStore, projectId: string, credential?: string) {
+  const { db } = store;
+  if (credential === undefined) {
+    if (db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)) throw Error(TEAM_ORDER_DENIED);
+    store.project(projectId);
+    return null;
+  }
+  const member = requireTeamProjectCapability(db, credential, projectId, 'manage_task');
+  if ((member.role !== 'owner' && member.role !== 'admin') ||
+      !teamMemberHasProjectCapability(db, member.id, projectId, 'accept_plan')) throw Error(TEAM_ORDER_DENIED);
+  return { id: member.id, role: member.role, workspaceId: member.workspaceId,
+    start: teamMemberHasProjectCapability(db, member.id, projectId, 'start_agent') };
+}
+
+/** Include finished runs in the digest too. A short run can both start and finish during a preview. */
+function activity(store: StudioStore, projectId: string) {
+  const { db } = store;
+  return db.prepare(`SELECT 'session' AS kind, card_id AS card, id, state, ended_at AS stamp,
+      id IN (SELECT id FROM ${occupiedSessions} WHERE project_id=@projectId) AS busy
+      FROM sessions WHERE project_id=@projectId
+    UNION ALL SELECT 'member', card_id, id, state, updated_at,
+      state IN ('dispatching','running') OR (state='reserved' AND expires_at>@now)
+      FROM team_member_runs WHERE project_id=@projectId
+    UNION ALL SELECT 'launch', card_id, mutation_id, state, created_at, state IN ('pending','dispatching')
+      FROM team_agent_launches WHERE project_id=@projectId
+    UNION ALL SELECT 'workflow', c.value, w.id, w.state, w.updated_at, w.state IN ('running','paused')
+      FROM workflows w, json_each(w.card_ids_json) c WHERE w.project_id=@projectId
+    UNION ALL SELECT 'round', m.card_id, r.id, r.run_id, r.ended_at, r.ended_at IS NULL
+      FROM workflow_rounds r JOIN workflow_plan_members m ON m.run_id=r.run_id WHERE r.project_id=@projectId
+    UNION ALL SELECT 'integration', card_id, id, state, updated_at, state='integrating'
+      FROM integration_items WHERE project_id=@projectId
+    UNION ALL SELECT 'test', t.card_id, t.id, t.state, t.started_at, t.state='running'
+      FROM integration_test_runs t JOIN integration_items i ON i.id=t.item_id WHERE i.project_id=@projectId
+    UNION ALL SELECT 'follow', card_id, id, revoked, expires_at, revoked=0 AND run_id IS NULL AND expires_at>@now
+      FROM team_follow_starts WHERE project_id=@projectId
+    ORDER BY kind, card, id`).all({ projectId, ...pendingExits(db), now: new Date().toISOString() }) as
+      { card: string; busy: number }[];
+}
+
+function teamLabel(text: string) {
+  // A token at the truncation boundary must not reach a remote model even partially.
+  return scanModelContext([{ field: 'label', text }]).length ? '[Sensitive title hidden]' : sharedTeamTitle(text);
+}
+
+function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeof access>) {
+  const { db } = store;
+  const rows = db.prepare(`SELECT c.id, c.column_id AS columnId, col.name AS "column", col.position AS columnPosition,
+      col.auto_start, c.title, c.priority, c.position, c.content_revision AS revision, c.updated_at, c.archived_at AS archived,
+      c.completed_at AS completed FROM cards c JOIN columns col ON col.id=c.column_id AND col.project_id=c.project_id
+      WHERE c.project_id=? ORDER BY col.position, col.id, c.position, c.created_at, c.id`).all(projectId) as Row[];
+  const runs = activity(store, projectId);
+  const locked = new Set(runs.filter(r => r.busy).map(r => r.card));
+  const excluded = { archived: 0, completed: 0, locked: 0 };
+  const active = new Map<string, Row>();
+  const graph = new Map<string, Set<string>>();
+  for (const row of rows) {
+    graph.set(row.id, new Set());
+    if (row.archived !== null) excluded.archived++;
+    else if (row.completed !== null || obviousTerminalColumnName(row.column)) excluded.completed++;
+    else if (locked.has(row.id)) excluded.locked++;
+    else active.set(row.id, row);
+  }
+  if (active.size > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
+  // Keep the entire graph, including paths through locked or completed cards.
+  const edges = runDependencyRows(store, [...graph.keys()], true);
+  const routes = db.prepare(`SELECT child.card_id AS child, parent.card_id AS parent, w.id AS plan
+      FROM workflows w JOIN workflow_plan_members child ON child.workflow_id=w.id
+      JOIN json_each(child.after_json) link JOIN workflow_plan_members parent ON parent.workflow_id=link.value
+      WHERE w.project_id=? AND w.state NOT IN ('done','cancelled')
+    UNION ALL SELECT b.card_id, edge.value, b.plan_id FROM team_workflow_bindings b
+      JOIN cards c ON c.id=b.card_id JOIN json_each(b.after_json) edge WHERE c.project_id=?
+    ORDER BY child, parent, plan`).all(projectId, projectId) as { child: string; parent: string }[];
+  const add = (child: string, parent: string) => {
+    if (!graph.has(child) || !graph.has(parent)) throw Error(TEAM_ORDER_INVALID);
+    graph.get(child)!.add(parent);
+  };
+  for (const edge of edges) add(edge.child_card_id, edge.prerequisite_id);
+  for (const route of routes) add(route.child, route.parent);
+  const queue = store.projectQueue(projectId);
+  const canApply = !projectPauseRequested(store, projectId) && queue.state !== 'running';
+  const canPlan = canApply && (!actor || actor.start);
+  const digest = createHash('sha256').update(JSON.stringify([projectId, actor, rows, edges, routes, runs,
+    queue.state, queue.updatedAt, canApply])).digest('hex');
+  const cards = Array.from(active.values(), ({ id, title, columnId, column, priority }) => ({
+    id, title: actor ? teamLabel(title) : title, columnId, column: actor ? teamLabel(column) : column,
+    priority, after: [...graph.get(id)!],
+  }));
+  return { rows, graph, active, inventory: { digest, cards, excluded, canPlan, canApply } };
+}
+
+/** One non-recursive topological pass over the final graph, even for chains thousands of cards long. */
+function checkEdges({ graph, active }: ReturnType<typeof snapshot>, edits: PlanningEdit[]) {
+  if (!edits.some(edit => edit.after.length)) return;
+  for (const edit of edits) {
+    const parents = graph.get(edit.id)!;
+    for (const id of edit.after) {
+      if (!active.has(id) || parents.has(id) || parents.size >= 8) throw Error(TEAM_ORDER_INVALID);
+      parents.add(id);
+    }
+  }
+  checkCycles(graph);
+}
+
+function checkCycles(graph: Map<string, Set<string>>) {
+  const degree = new Map<string, number>();
+  for (const parents of graph.values()) for (const id of parents) degree.set(id, (degree.get(id) ?? 0) + 1);
+  const ready = [...graph.keys()].filter(id => !degree.has(id));
+  for (const id of ready) for (const parent of graph.get(id)!) {
+    const count = degree.get(parent)! - 1;
+    degree.set(parent, count);
+    if (!count) ready.push(parent);
+  }
+  if (ready.length !== graph.size) throw Error(TEAM_ORDER_CYCLE);
+}
+
+/** The selected slots belong to their original column. Never renumber unselected or archived rows. */
+function reorder(rows: Row[], active: Map<string, Row>, edits: PlanningEdit[]) {
+  const selected = new Set(edits.map(e => e.id));
+  const columns = new Map<string, string[]>();
+  for (const { id } of edits) {
+    const key = active.get(id)!.columnId;
+    if (!columns.has(key)) columns.set(key, []);
+    columns.get(key)!.push(id);
+  }
+  const positions = new Map<string, number>();
+  for (const ids of columns.values()) ids.reverse();
+  const expected = rows.map(row => {
+    if (!selected.has(row.id)) return row.id;
+    const id = columns.get(row.columnId)!.pop()!;
+    positions.set(id, row.position);
+    return id;
+  });
+  return { positions, expected };
+}
+
+export function projectPlanningData(store: StudioStore, projectId: string, change: PlanningChange,
+  credential?: string): PlanningInventory {
+  const { db } = store;
+  const input = checkedPlanningChange(change);
+  const transaction = db.transaction(() => {
+    const actor = access(store, projectId, credential);
+    if (input.source === 'ideas') {
+      const result = credential === undefined ? localIdeaPlanning(store, projectId, input) :
+        teamIdeaPlanning(store, projectId, input, credential);
+      if (result.cards.length > PLANNING_LIMIT || !result.ideaColumns) throw Error(TEAM_ORDER_INVALID);
+      if (input.action === 'apply' && result.created !== input.edits.length) throw Error(PLANNING_CHANGED);
+      return actor && !actor.start ? { ...result, canPlan: false } : result;
+    }
+    const before = snapshot(store, projectId, actor);
+    if (input.action === 'read') return before.inventory;
+    if (!before.inventory.canApply) throw Error(TEAM_ORDER_LOCKED);
+    if (input.digest !== before.inventory.digest) throw Error(PLANNING_CHANGED);
+    if (input.edits.some(edit => !before.active.has(edit.id))) throw Error(TEAM_ORDER_INVALID);
+    checkEdges(before, input.edits);
+    const order = input.reorder ? reorder(before.rows, before.active, input.edits) : null;
+    const stamp = new Date().toISOString();
+    const update = db.prepare(`UPDATE cards SET priority=?, position=?, updated_at=?,
+      content_revision=content_revision+? WHERE project_id=? AND id=? AND content_revision=?`);
+    const move = db.prepare('UPDATE cards SET position=? WHERE project_id=? AND id=?');
+    const log = db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
+      command, payload_json, base_revision, committed_revision, created_at)
+      VALUES (?, ?, ?, ?, ?, 'project_planning', ?, ?, ?, ?)`);
+    for (const edit of input.edits) {
+      const row = before.active.get(edit.id)!;
+      const position = order?.positions.get(row.id) ?? row.position;
+      const content = row.priority !== edit.priority || edit.after.length > 0;
+      if (!content && position === row.position) continue;
+      for (const id of edit.after) insertManualRunDependency(store, row.id, id);
+      // Priority changes already increment the revision via card_content_revision_update.
+      // A pure move must preserve evidence. An edge-only change needs one explicit increment.
+      const result = content
+        ? update.run(edit.priority, position, stamp, Number(row.priority === edit.priority), projectId, row.id, row.revision)
+        : move.run(position, projectId, row.id);
+      if (result.changes !== 1) throw Error(PLANNING_CHANGED);
+      if (actor) log.run(actor.workspaceId, randomUUID(), actor.id, projectId, row.id,
+        JSON.stringify({ priority: edit.priority, after: edit.after, position }), row.revision, row.revision + Number(content), stamp);
+    }
+    const after = snapshot(store, projectId, actor);
+    // Legacy duplicate positions may not be able to express the requested permutation.
+    // Roll back the entire batch if a tie would silently change a different slot.
+    if (order && after.rows.some((row, i) => order.expected[i] !== row.id)) throw Error(PLANNING_CHANGED);
+    return after.inventory;
+  });
+  return input.action === 'read' ? transaction() : transaction.immediate();
+}

@@ -1,0 +1,159 @@
+/* One board list and one inspector. The dialog lives in the top layer, including inside the chat. */
+.project-chat-prompts .pp-open svg { margin-left: 0; }
+.ideas-heading .pp-open { font-size: 13px; min-height: 36px; }
+.pp-dialog {
+  width: min(1112px, calc(100vw - 48px)); height: min(800px, calc(100dvh - 48px));
+  max-width: 100vw; max-height: 100dvh; padding: 0; margin: auto;
+  border: 1px solid var(--border); border-radius: 12px; color: var(--text);
+  background: var(--surface); box-shadow: 0 16px 70px #100f112b;
+  font: inherit; font-size: 14px; font-variant-numeric: tabular-nums;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.pp-dialog[open] { display: flex; flex-direction: column; }
+.pp-dialog[data-compact] { width: min(492px, calc(100vw - 24px)); height: auto; overflow: auto; }
+.pp-dialog::backdrop { background: rgb(24 23 25 / 38%); }
+.pp-dialog * { min-width: 0; }
+.pp-dialog :is(h2,h3,p,dl,dd) { margin: 0; }
+.pp-dialog :is(button,input,textarea,select):focus-visible {
+  outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px;
+}
+.pp-dialog button:enabled { cursor: pointer; }
+.pp-dialog button:disabled { cursor: default; opacity: .55; }
+.pp-dialog :is(button,select,input[type="search"],textarea) { font: inherit; font-size: 14px; }
+.pp-dialog :is(select,textarea) { padding: 8px; width: 100%; color: var(--text); background: var(--surface); }
+.pp-dialog textarea { min-height: 104px; resize: vertical; max-height: 25dvh; line-height: 1.45; }
+.pp-dialog :is(input[type="checkbox"],progress) { accent-color: var(--accent); margin: 0; }
+.pp-dialog input[type="checkbox"] { width: 16px; height: 16px; flex: none; }
+.pp-dialog progress { width: 100%; }
+.pp-dialog small { display: block; font-size: 13px; color: var(--muted); line-height: 1.4; }
+.pp-dialog > header, .pp-dialog > footer, .pp-dialog .pp-tools, .pp-dialog .pp-actions,
+.pp-dialog .pp-pages, .pp-dialog .pp-card, .pp-dialog .pp-row, .pp-choice, .pp-search,
+.pp-dialog .pp-summary p, .pp-caption, .pp-title small span, .pp-dialog .pp-order {
+  display: flex; align-items: center; gap: 8px;
+}
+.pp-dialog > header, .pp-dialog > footer {
+  flex: none; justify-content: space-between; padding: 16px 24px; gap: 12px;
+}
+.pp-dialog > header { border-bottom: 1px solid var(--border); }
+.pp-dialog h2 { font-size: 21px; line-height: 1.3; font-weight: 600; }
+.pp-dialog > header .icon-button, .pp-card svg { flex: none; }
+.pp-dialog .pp-caption { gap: 4px 16px; margin-top: 4px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
+.pp-dialog > footer { border-top: 1px solid var(--border); flex-wrap: wrap; }
+.pp-dialog > footer .primary-button { font-weight: 550; margin-left: auto; }
+.pp-dialog > footer .text-button { padding-inline: 0; }
+.pp-dialog > footer span { color: var(--muted); margin-left: auto; }
+.pp-dialog > footer span + button.primary-button { margin-left: 4px; }
+.pp-dialog .pp-center { margin: auto; padding: 32px; text-align: center; }
+.pp-center h3 { font-weight: 550; margin-block: 12px; }
+.pp-dialog .pp-message { padding: 8px 24px; background: var(--surface-2); }
+.pp-dialog .pp-message[role="alert"] { color: var(--danger); }
+.pp-dialog .pp-message button { margin-left: 8px; }
+.pp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(304px, 34%, 376px); }
+.pp-list { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pp-inspector, .pp-scroll { min-height: 0; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+.pp-inspector {
+  padding: 24px; background: var(--surface-2); border-left: 1px solid var(--border);
+  line-height: 1.45;
+}
+.pp-inspector > * + *, .pp-dialog .pp-inspector > * + p { margin-top: 16px; }
+.pp-inspector > h3 { font-size: 18px; font-weight: 600; line-height: 1.3; }
+.pp-inspector > small + h3 { margin-top: 4px; }
+.pp-inspector .pp-back + small { margin-top: 0; }
+.pp-inspector b, .pp-summary h3 { font-weight: 600; }
+.pp-inspector .pp-back { display: none; }
+.pp-field { display: flex; flex-direction: column; gap: 6px; font-weight: 550; }
+.pp-dialog .pp-field :is(textarea,select) { font-weight: 400; }
+.pp-counts, .pp-budget { display: grid; gap: 4px; }
+.pp-advice { border-top: 1px solid var(--border); padding-top: 16px; }
+.pp-advice p, .pp-advice small, .pp-note small { margin-top: 6px; }
+.pp-note { font-size: 13px; color: var(--muted); }
+.pp-advice dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; }
+.pp-advice dt { color: var(--muted); }
+.pp-advice dd { font-weight: 550; }
+.pp-choice { cursor: pointer; line-height: 1.35; min-height: 32px; }
+.pp-order, .pp-actions { flex-wrap: wrap; justify-content: space-between; }
+.pp-order small { flex-basis: 100%; }
+.pp-dialog .pp-target { display: flex; align-items: center; gap: 8px; }
+.pp-dialog .pp-target select { font-size: 13px; width: min(174px, 42vw); min-height: 32px; padding: 4px; }
+.pp-dialog .pp-skipped { color: var(--danger); line-height: 1.4; }
+.pp-dialog .pp-tools { flex: none; gap: 12px; padding: 16px 20px; }
+.pp-dialog .pp-tools > select { width: min(42%, 230px); }
+.pp-dialog .pp-tools:has(+ .pp-actions) { padding-bottom: 4px; }
+.pp-search { flex: 1; border: 1px solid var(--border); border-radius: 7px; color: var(--muted); padding-left: 10px; }
+.pp-search svg { flex: none; }
+.pp-dialog .pp-search input { margin: 0; width: 100%; padding: 8px 8px 8px 0; border: 0; background: transparent; }
+.pp-dialog .pp-actions { padding: 0 20px 8px; gap: 2px 12px; font-size: 13px; }
+.pp-scroll { flex: 1; padding-inline: 20px; }
+.pp-scroll h3 {
+  position: sticky; top: 0; z-index: 1; padding: 12px 0 8px;
+  background: var(--surface); color: var(--muted); border-bottom: 1px solid var(--border);
+  font-weight: 600; font-size: 14px; line-height: 1.35;
+}
+.pp-dialog .pp-row { gap: 12px; padding-block: 12px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.pp-number { flex: 0 0 48px; color: var(--muted); font-size: 13px; }
+.pp-title { flex: 1; font-weight: 510; line-height: 1.4; overflow-wrap: anywhere; }
+.pp-title small { display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; margin-top: 4px; font-weight: 400; }
+.pp-title small span { gap: 4px; }
+.pp-priority { flex: none; font-size: 13px; color: var(--muted); }
+.pp-priority[data-level="high"] { color: #9c4c17; }
+:root[data-theme="dark"] .pp-priority[data-level="high"] { color: #ffba82; }
+.pp-priority[data-level="urgent"] { color: var(--danger); font-weight: 600; }
+.pp-edit .pp-row { padding-block: 0; gap: 0; align-items: stretch; }
+.pp-select { display: flex; align-items: center; padding-inline: 4px 12px; cursor: pointer; }
+.pp-dialog .pp-card { scroll-margin-block: 46px; flex: 1; text-align: left; padding: 12px 4px; border: 0; background: transparent; color: inherit; }
+.pp-edit .pp-row:hover, .pp-edit .pp-row[data-current] { background: var(--surface-2); }
+.pp-edit .pp-row[data-current] { box-shadow: inset 3px 0 var(--focus, var(--accent)); }
+.pp-edit .pp-row[data-current] .pp-select { padding-left: 8px; padding-right: 8px; }
+.pp-dialog .pp-pages { padding: 8px 20px; flex: none; font-size: 13px; color: var(--muted); min-height: 38px; }
+.pp-pages span:first-child { margin-right: auto; }
+.pp-dialog .pp-summary { padding: 16px 24px; background: var(--surface-2); }
+.pp-dialog .pp-summary h3 { font-size: 17px; }
+.pp-dialog .pp-summary p { margin-block: 4px; flex-wrap: wrap; gap: 4px 16px; }
+.pp-confirm .pp-scroll { padding-inline: 24px; }
+.pp-confirm .pp-row[data-unchanged] { color: var(--muted); }
+.pp-diff { flex: 0 1 50%; display: grid; gap: 6px; }
+
+@media (max-height: 750px) {
+  .pp-dialog > header, .pp-dialog > footer { padding-block: 10px; }
+  .pp-dialog .pp-inspector { padding: 16px; }
+  .pp-inspector > * + *, .pp-dialog .pp-inspector > * + p { margin-top: 12px; }
+  .pp-inspector .pp-advice { padding-top: 12px; }
+}
+@media (max-width: 780px) {
+  .project-chat-prompts .pp-open svg { margin-left: 0; }
+.ideas-heading .pp-open { font-size: 13px; min-height: 36px; }
+.pp-dialog { width: calc(100vw - 16px); height: calc(100dvh - 16px); }
+  .pp-dialog > header, .pp-dialog > footer { padding: 12px 16px; gap: 8px; }
+  .pp-dialog h2 { font-size: 18px; }
+  .pp-dialog .pp-body { display: flex; flex-direction: column; }
+  .pp-body:not(.pp-edit) { overflow: auto; }
+  .pp-body:not(.pp-edit) > .pp-list { flex: 0 0 36dvh; min-height: 208px; }
+  .pp-body:not(.pp-edit) > .pp-list:has(.pp-actions) { min-height: 280px; }
+  .pp-dialog .pp-target select { min-height: 44px; }
+  .pp-inspector { flex: none; overflow: visible; border: 0; padding: 16px; }
+  .pp-edit:not([data-detail]) > .pp-inspector, .pp-edit[data-detail] > .pp-list { display: none; }
+  .pp-edit[data-detail] > .pp-inspector { flex: 1; overflow: auto; }
+  .pp-inspector .pp-back { display: inline-flex; padding-left: 0; margin-bottom: 8px; }
+  .pp-dialog :is(button,select,input[type="search"],.pp-choice) { min-height: 44px; }
+  .pp-dialog .icon-button { min-width: 44px; }
+  .pp-dialog .pp-select, .pp-edit .pp-row[data-current] .pp-select { padding-inline: 12px 16px; }
+  .pp-dialog .pp-scroll { padding-inline: 12px; }
+  .pp-dialog .pp-tools { padding: 12px; gap: 8px; }
+  .pp-dialog .pp-actions { padding-inline: 12px; }
+  .pp-dialog .pp-pages { padding: 4px 12px; }
+  .pp-dialog .pp-summary { padding: 12px; max-height: 27dvh; overflow: auto; }
+  .pp-dialog .pp-summary p { gap: 2px 8px; }
+  .pp-dialog .pp-budget { font-size: 13px; }
+  .pp-dialog .pp-confirm .pp-row { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .pp-dialog .pp-edit .pp-card { flex-wrap: wrap; }
+  .pp-dialog .pp-edit .pp-card .pp-title { flex-basis: 100%; }
+  .pp-dialog .pp-edit .pp-card svg:last-child { margin-left: auto; }
+  .pp-dialog > footer span { margin-left: 0; }
+  .pp-dialog > footer span + button.primary-button { flex: 1 0 100%; margin-left: 0; }
+}
+@media (max-height: 520px) {
+  .project-chat-prompts .pp-open svg { margin-left: 0; }
+.ideas-heading .pp-open { font-size: 13px; min-height: 36px; }
+.pp-dialog { overflow: auto; }
+  .pp-dialog .pp-body, .pp-dialog .pp-confirm { min-height: 250px; }
+}

@@ -146,6 +146,7 @@ export function installIdeas(db: Database.Database): void {
       source_body TEXT,
       PRIMARY KEY (project_id, source_id)
     );
+    CREATE INDEX IF NOT EXISTS idx_trello_idea_imports_idea ON trello_idea_imports(project_id, idea_id);
   `);
   const sourceColumns = db.pragma('table_info(trello_idea_imports)') as Array<{ name: string }>;
   if (!sourceColumns.some((column) => column.name === 'source_title')) db.exec('ALTER TABLE trello_idea_imports ADD COLUMN source_title TEXT');

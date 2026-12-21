@@ -30,6 +30,7 @@ import { managerEntry, type ManagerNavigate } from './ManagerNavigation';
 import { questionLabel } from './manager-question-language';
 import type { DeviceManagerScope } from '../../shared/device-manager';
 import { DeviceTeamManager } from './DeviceTeamManager';
+import { planningLimitation, ProjectPlanningButton } from './ProjectPlanning';
 import { taskLabels } from './review-task-language';
 import { TeamManagerDeputyPanel, useTeamManagerDeputy } from './TeamManagerDeputy';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
@@ -654,6 +655,9 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           {selectedProject && <div className="team-workspace-switches"><span>{selectedProject.name}{archived && ' ' + t.archivedTag}</span></div>}
         </div>
         <div className="team-workspace-header-actions">
+          {selectedProject && memberId && !localOwner && !error && !archived && (workArea !== 'manager' || !deviceManager) &&
+            <ProjectPlanningButton scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
+              limitation={planningLimitation(admin, selectedProject)} onApplied={refreshMembers} />}
           {identity && <button className="text-button" type="button" onClick={() => identity.open({ page: 'teams' })}>{a('teams')}</button>}
           {identity && localOwner && owner && selectedProject && <button className="text-button" type="button"
             onClick={() => identity.open({ page: 'devices', projectId })}>{a('devices')}</button>}
@@ -697,7 +701,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             ? <DeviceTeamManager key={JSON.stringify([memberId, currentMember?.roleRevision, deputy.acting?.id])}
               {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard} onOpenRun={openManagerRun}
               members={members ?? []} onPrivateAnswers={setPrivateAnswers}
-              onPrivateWork={setPrivateWork} onManagerNavigate={onManagerNavigate}
+              onPrivateWork={setPrivateWork} onManagerNavigate={onManagerNavigate} onPlanApplied={refreshMembers}
               onFocusHandoffs={openHandoffs && handoffFocus?.memberId === memberId ? () => setOpenHandoffs(false) : undefined}
               profileAssignment={deputy.acting && deputy.current ? { id: deputy.acting.id, revision: deputy.current.revision } : undefined}
               offline={managerOffline} onEditing={setManagerEditing} />

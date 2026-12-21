@@ -71,6 +71,8 @@ import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
 import { boardReviewData, reviewContext } from './board-reviews';
+import { PLANNING_CHANGED, planningDigest, projectPlanningData } from './project-planning-store';
+import type { PlanningChange } from '../shared/project-planning';
 import type { BoardReviewChange } from '../shared/board-reviews';
 import { changeWorkArea } from './team-work-areas';
 import { AREA_CHANGED, WORK_AREAS_HEADER } from '../shared/team-work-areas';
@@ -320,15 +322,16 @@ export class TeamCoordinatorHttp {
       const requestUrl = new URL(request.url ?? '/', `http://${LOOPBACK}`);
       const path = requestUrl.pathname;
       const live = /^\/v1\/projects\/([0-9a-f-]{36})\/live-preview(?:\/([0-9a-f-]{36}))?$/.exec(path);
+      const projectPlanning = /^\/v1\/projects\/([0-9a-f-]{36})\/project-planning$/.exec(path);
       // Check again after reading the body. Project access can change while a
       // client is still sending bytes, even if the request was valid on arrival.
       // Live reads also require a verified revision so an archived and restored project loses its old frames.
-      const target = request.method === 'GET' ? live?.[1] : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
+      const target = request.method === 'GET' ? (live ?? projectPlanning)?.[1] : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
       const assertWritable = () => {
         if (!target || !this.allowProjectWrite) return;
         const revision = request.headers['x-branchloom-project-revision'];
         try {
-          if (!Array.isArray(revision) && (!live || revision?.trim()) &&
+          if (!Array.isArray(revision) && (!(live || projectPlanning) || revision?.trim()) &&
             this.allowProjectWrite(target, revision) === true) return revision;
         } catch { /* An unavailable guard cannot authorize a write. */ }
         throw new ProjectWriteDenied();
@@ -360,6 +363,42 @@ export class TeamCoordinatorHttp {
       }
       const actorCredential = credential(request);
       const hostedAccount = this.hostedAccountsRequired ? requireHostedAccount(this.store.db, actorCredential) : null;
+      if (projectPlanning && (request.method === 'GET' || request.method === 'POST')) {
+        const id = projectPlanning[1]!;
+        if (!UUID.test(id) || request.url !== path) throw Error('Invalid request body');
+        if (request.method === 'GET') {
+          if (request.headers['transfer-encoding'] || Number(request.headers['content-length'] ?? 0) !== 0)
+            throw Error('Invalid request body');
+          return reply(response, 200, projectPlanningData(this.store, id, { action: 'read' }, actorCredential));
+        }
+        // 5,000 edits, each with at most eight UUID predecessors. No global limit change.
+        const input = await body(request, 2 * 1024 * 1024);
+        const ideas = input.source === 'ideas';
+        const read: PlanningChange = ideas ? { action: 'read', source: 'ideas' } : { action: 'read' };
+        if (ideas && input.action === 'read' && Object.keys(input).length === 2)
+          return reply(response, 200, projectPlanningData(this.store, id, read, actorCredential));
+        if (input.action === 'check') {
+          if (Object.keys(input).length !== (ideas ? 3 : 2) || !planningDigest(input.digest)) throw Error('Invalid request body');
+          const current = projectPlanningData(this.store, id, read, actorCredential);
+          if (!current.canPlan) throw Error(TEAM_ORDER_LOCKED);
+          if (current.digest !== input.digest) throw Error(PLANNING_CHANGED);
+          return reply(response, 200, { digest: current.digest });
+        }
+        if (input.action !== 'apply') throw Error('Invalid request body');
+        const change = input as Extract<PlanningChange, { action: 'apply' }>;
+        const result = projectPlanningData(this.store, id, change, actorCredential);
+        reply(response, 200, result);
+        // New cards have fresh IDs. There are no subscribers to these new cards yet.
+        if (ideas) return;
+        const selected = new Set(change.edits.map(edit => edit.id));
+        const subscribed = new Set([...this.liveState.subscribers].filter(s => s.projectId === id).map(s => s.cardId));
+        for (const cardId of subscribed) if (selected.has(cardId)) {
+          const revision = this.store.db.prepare('SELECT content_revision FROM cards WHERE project_id=? AND id=?')
+            .pluck().get(id, cardId) as number;
+          this.broadcastCard(id, cardId, revision);
+        }
+        return;
+      }
       const planSnapshot = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-snapshot$/.exec(path);
       if (planSnapshot && request.method === 'GET') {
         if (!UUID.test(planSnapshot[1]!) || request.url !== path || request.headers['transfer-encoding'] ||
@@ -1524,7 +1563,7 @@ export class TeamCoordinatorHttp {
         message === 'Team agent start permission is locked while this member has an active run.' ||
         message === 'Team card is active. Pause the queue and finish its run before starting another agent.') {
         reply(response, 423, { error: message });
-      } else if (message === STEP_CHANGED || message === 'Team coordination needs review.') {
+      } else if (message === PLANNING_CHANGED || message === STEP_CHANGED || message === 'Team coordination needs review.') {
         reply(response, 409, { error: message });
       } else if (message === repositoryChanged ||
         message === 'Host Git base changed. Reserve again after review.' ||

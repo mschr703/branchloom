@@ -26,6 +26,7 @@ import { effectiveTeamBoardAssigneeFilter, readTeamBoardAssigneeFilter, saveTeam
 import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
 import { TeamCardCreateControl, type TeamCardCreateHandle } from './TeamCardCreateControl';
 import { useTeamBoardMetadataFilters } from './TeamBoardMetadataFilters';
+import { planningLimitation, ProjectPlanningButton } from './ProjectPlanning';
 import { BoardReviews, ReviewCardLink, ReviewMarks, ReviewRail, ReviewTarget, ReviewToggle } from './BoardReviews';
 import { useBoardReviewData } from './useBoardReviewData';
 import { useTeamBoardSelection } from './TeamBoardSelection';
@@ -688,6 +689,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       {archiveScope && <TeamCardArchive key={'archive:' + archiveScope.expectedMemberId} scope={archiveScope} language={language}
         disabled={!canManage || selection.selecting || positions.busy || moving} pending={board?.pendingArchiveRequests}
         onSaved={() => { void reload().catch(() => undefined); }} />}
+      {editable && ownMemberId && rights &&
+        <ProjectPlanningButton limitation={planningLimitation(canApplyPlanning, rights)} scope={{ projectId, team: { workspaceId, expectedMemberId: ownMemberId } }}
+          language={language} disabled={selection.selecting || positions.busy || moving || tableSaving} onApplied={reload} />}
       <button className="text-button" type="button" onClick={() => onTeam()}>{t('rights')}</button>
       {board && rights && ownMemberId && (rights.canCreateCard || (!offline && rights.canProposePlan && onOpenWhiteboard)) ?
         <TeamCardCreateControl expectedMemberId={ownMemberId} workspaceId={workspaceId} projectId={projectId} board={board}

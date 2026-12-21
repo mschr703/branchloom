@@ -20,6 +20,7 @@ import { TeamSpecialistChoices, TeamSpecialistResults } from './TeamManagerSpeci
 import { ManagerPlanAction, type PrerequisiteStatus } from './ManagerPlanAction';
 import { ManagerMeeting } from './ManagerMeeting';
 import { managerPlanLabels } from './manager-plan-language';
+import { ProjectPlanningButton } from './ProjectPlanning';
 import { ConversationPlanButton } from './ConversationPlan';
 import { ManagerDelegationControls } from './ManagerDelegationControls';
 import type { ManagerDelegation } from '../../shared/manager-delegation';
@@ -40,6 +41,7 @@ export type ReplySource = { agentId: string; revision: number; current: () => bo
 
 interface Props extends DeviceManagerScope {
   onBoardDiscussion?: () => void;
+  onPlanApplied?: () => unknown;
   board: CollaborativeTeamBoard;
   members?: TeamProjectMember[];
   onPrivateAnswers?: (held: boolean) => void;
@@ -157,7 +159,7 @@ export function DeviceTeamManager(props: Props) {
 }
 
 function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAnswers, profileOnly, profileAssignment, initialQuestion, topicCardId, agentQuestion, runId,
-  onPrepareReply, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, onBoardDiscussion, offline = false }: Props) {
+  onPrepareReply, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, onBoardDiscussion, onPlanApplied, offline = false }: Props) {
   const language = useUiLanguage();
   const entry = managerEntry[language];
   const plan = managerPlanLabels(language);
@@ -440,6 +442,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             topic={topic?.id} openCard={onOpenCard}
             handoffs={!agentQuestion && !runId && !onOpenRun && !!available && !!board.cards.length && board.queueState !== 'running'} />}
       </header>
+      {!profileOnly && !agentQuestion && !runId && !offline && !projection && !selectedTopic &&
+        <ProjectPlanningButton scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
+          disabled={blocked} onApplied={onPlanApplied} />}
       {settings?.deputy && <p><DeputyIdentity assignment={settings.deputy} /> · {deputyLabels(language)('personal')}</p>}
       {settings ? <>
         {(settings.profiles.length > 0 || settings.agentId) && <div className="device-manager-profile">

@@ -20,10 +20,12 @@ import './project-chat.css';
 import { mentionsBoard } from './chat-board-context';
 import { ProjectChatInfo } from './ProjectChatInfo';
 import { CardCaptureCompare } from './ProjectResultCaptures';
+import { ProjectPlanningButton } from './ProjectPlanning';
 import { ConversationPlanButton } from './ConversationPlan';
 
 interface Props {
   snapshot: ProjectSnapshot;
+  onPlanApplied?: () => unknown;
   onOpenCard?: (cardId: string) => void;
   onOpenSession?: (sessionId: string) => void;
   onOpenIdea?: (ideaId: string, placement?: NonNullable<IdeaReply['suggestedPlacement']>) => void;
@@ -50,7 +52,7 @@ const chatError = (reason: unknown): string => {
     ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
 };
 
-export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
+export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const locale = languageLocale(language);
@@ -399,6 +401,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
             <h3>{t.empty}</h3>
             <p><LockKeyhole size={13} aria-hidden="true" />{t.privateHint}</p>
             <div className="project-chat-prompts" aria-label={t.examples}>
+              {!runScope && !snapshot.team && <ProjectPlanningButton scope={{ projectId }} disabled={busy} onApplied={onPlanApplied} />}
               <button type="button" disabled={busy || !!message.trim()} onClick={() => suggestQuestion(t.decisionsPrompt)}>
                 <ListChecks size={17} aria-hidden="true" />{t.decisions}<ArrowUpLeft size={15} aria-hidden="true" />
               </button>

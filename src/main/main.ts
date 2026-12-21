@@ -61,6 +61,7 @@ import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
+import { ProjectPlanningService } from './project-planning-service';
 import { BoardReviewService } from './board-review-service';
 import { CustomRoles, cardRoleContext } from './custom-roles';
 import { DeviceExtensions } from './extensions';
@@ -1567,6 +1568,7 @@ function installIpc(): void {
     const state = setProjectRunPause(db, input);
     if (input.paused) {
       boardReviewService.cancelProject(input.projectId);
+      projectPlanningService.cancelProject(input.projectId);
       specialists.cancelProject(input.projectId);
       visualChecks.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
@@ -1668,8 +1670,10 @@ function installIpc(): void {
   bind('reviewProjectConflicts', (projectId: string) => reviewProjectConflicts(db, projectId));
   bind('integrationQueue', (projectId: string) => integrationQueue(db, projectId));
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
+  const projectPlanningService = new ProjectPlanningService(db, teamRemoteClient, deviceManager);
+  bind('projectPlanning', (input: Parameters<StudioAPI['projectPlanning']>[0]) => projectPlanningService.handle(input));
   const boardReviewService = new BoardReviewService(db, teamRemoteClient);
-  app.once('before-quit', () => boardReviewService.dispose());
+  app.once('before-quit', () => { projectPlanningService.dispose(); boardReviewService.dispose(); });
   const roles = new CustomRoles(db, teamRemoteClient);
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));

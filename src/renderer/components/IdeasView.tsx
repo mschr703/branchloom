@@ -8,6 +8,7 @@ import { currentIdeaPlacement, type Idea, type IdeaCategory, type IdeaReply } fr
 import type { IdeaCardConversionPreview, ProjectSnapshot } from '../../shared/types';
 import { languageLocale, type LanguagePreference } from '../language';
 import type { Mutate } from './shared';
+import { ProjectPlanningButton } from './ProjectPlanning';
 import { TrelloImportPanel } from './TrelloImportPanel';
 import { IdeaMatchPanel } from './IdeaMatchPanel';
 import { IdeaSelectionDiscussion } from './IdeaSelectionDiscussion';
@@ -59,9 +60,9 @@ export function ideaFromDrop(ideas: Idea[], projectId: string, id: string): Idea
   return ideas.find((item) => item.id === id && item.projectId === projectId) ?? null;
 }
 
-interface Props { workspaceId?: string; snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; openIdeaId?: string | null; openPlacement?: NonNullable<IdeaReply['suggestedPlacement']> | null; onIdeaOpened?: () => void; onNavigate?: (view: PlanningView) => void; onOpenAgents?: () => void; registerLeaveGuard?: (guard: () => boolean) => () => void; language?: LanguagePreference }
+interface Props { onPlanApplied?: () => unknown; workspaceId?: string; snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; openIdeaId?: string | null; openPlacement?: NonNullable<IdeaReply['suggestedPlacement']> | null; onIdeaOpened?: () => void; onNavigate?: (view: PlanningView) => void; onOpenAgents?: () => void; registerLeaveGuard?: (guard: () => boolean) => () => void; language?: LanguagePreference }
 
-export function IdeasView({ workspaceId, snapshot, mutate, onOpenCard, onOpenWhiteboard, openIdeaId, openPlacement, onIdeaOpened, onNavigate, onOpenAgents, registerLeaveGuard, language: explicitLanguage }: Props) {
+export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpenCard, onOpenWhiteboard, openIdeaId, openPlacement, onIdeaOpened, onNavigate, onOpenAgents, registerLeaveGuard, language: explicitLanguage }: Props) {
   const uiLanguage = useUiLanguage();
   const language = explicitLanguage ?? uiLanguage;
   const t = ideasCopy[language];
@@ -369,13 +370,35 @@ export function IdeasView({ workspaceId, snapshot, mutate, onOpenCard, onOpenWhi
     requestAnimationFrame(() => { editor.current?.scrollIntoView?.({ block: 'start' }); noteField.current?.focus(); });
   }
 
+  async function reloadIdeas() {
+    const refreshed = await window.studio.ideas(projectId);
+    if (!activeProject.current) return;
+    setIdeas(refreshed);
+    const selected = refreshed.find((item) => item.id === draft.id);
+    if (selected && !dirty) {
+      const next: Draft = { id: selected.id, title: selected.title, body: selected.body, category: selected.category, turns: selected.turns, cardId: selected.cardId };
+      setDraft(next); setBaseline(signature(next));
+    }
+  }
+
   return <section className="ideas-page" aria-label={t.ideas}>
     {workspaceId && preview?.workspaceId === workspaceId && preview.idea.projectId === projectId && onOpenWhiteboard &&
       <HostedDraftPreview key={workspaceId + '/' + preview.idea.id} workspaceId={workspaceId} projectId={projectId}
         title={preview.idea.title} body={preview.idea.body} onDismiss={() => setPreview(null)}
         onShared={id => { setPreview(null); onOpenWhiteboard(id); }} />}
     <ProjectViewTabs active="ideas" onNavigate={navigateTo} disabled={busy || !onNavigate} language={language} />
-    <header className="ideas-heading"><p>{t.intro}</p><button className="secondary-button ideas-trello-entry" type="button" onClick={() => setShowTrelloImport(true)} disabled={busy || dirty} title={dirty ? t.saveTrello : t.importTrello}><ArrowDownToLine size={15} aria-hidden="true" /> {t.trello}</button></header>
+    <header className="ideas-heading"><p>{t.intro}</p>
+      <div className="ideas-import-actions">
+        <button className="secondary-button ideas-trello-entry" type="button" onClick={() => setShowTrelloImport(true)}
+          disabled={busy || dirty} title={dirty ? t.saveTrello : t.importTrello}><ArrowDownToLine size={15} aria-hidden="true" /> {t.trello}</button>
+        {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} className="secondary-button"
+          disabled={busy || dirty || loading || selectionMessagePending || !!message.trim()}
+          onApplied={async () => {
+            setConversionPreview(null);
+            await Promise.all([reloadIdeas(), onPlanApplied?.()]);
+          }} />}
+      </div>
+    </header>
     <form ref={editor} className="ideas-editor" onSubmit={(event) => void save(event)}>
       <div className="ideas-editor-head"><h3>{selectedLocked ? t.usedNote : draft.id ? t.edit : t.newNote}</h3><div className="ideas-editor-meta"><label>{t.area} <select aria-label={t.noteArea} value={draft.category} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, category: event.target.value as IdeaCategory }))}>{categories.map((category) => <option key={category} value={category}>{t[category]}</option>)}</select></label>{draft.id ? <button className="text-button" type="button" disabled={busy} onClick={() => switchTo()}><Plus size={15} /> {t.newNote}</button> : null}</div></div>
       <label className="ideas-note-field"><span className="sr-only">{t.note}</span><textarea ref={noteField} rows={3} maxLength={8_000} value={draft.body} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, body: event.target.value }))} placeholder={t.placeholder} /></label>
@@ -440,14 +463,6 @@ export function IdeasView({ workspaceId, snapshot, mutate, onOpenCard, onOpenWhi
       <details className="ideas-similar"><summary>{t.similar}</summary><IdeaMatchPanel key={`matches-${draft.id}-${ideas.find((item) => item.id === draft.id)?.updatedAt ?? ''}`} projectId={projectId} ideaId={draft.id} dirty={dirty} onOpenIdea={(id) => { const item = ideas.find((entry) => entry.id === id); if (item) switchTo(item); }} onOpenCard={onOpenCard} onLinksChanged={async () => setIdeas(await window.studio.ideas(projectId))} /></details></> : null}
     {error ? <p role="alert" className="ideas-feedback error">{error}</p> : null}
     {notice ? <p role="status" className="ideas-feedback">{notice}</p> : null}
-    {showTrelloImport ? <TrelloImportPanel key={`ideas-${projectId}`} projectId={projectId} columns={snapshot.columns} mutate={mutate} destination="ideas" onBoardImported={() => { setShowTrelloImport(false); onNavigate?.('board'); }} onIdeasImported={async () => {
-      const refreshed = await window.studio.ideas(projectId);
-      setIdeas(refreshed);
-      const selected = refreshed.find((item) => item.id === draft.id);
-      if (selected && !dirty) {
-        const next: Draft = { id: selected.id, title: selected.title, body: selected.body, category: selected.category, turns: selected.turns, cardId: selected.cardId };
-        setDraft(next); setBaseline(signature(next));
-      }
-    }} onClose={() => setShowTrelloImport(false)} /> : null}
+    {showTrelloImport ? <TrelloImportPanel key={`ideas-${projectId}`} projectId={projectId} columns={snapshot.columns} mutate={mutate} destination="ideas" onBoardImported={() => { setShowTrelloImport(false); onNavigate?.('board'); }} onIdeasImported={reloadIdeas} onClose={() => setShowTrelloImport(false)} /> : null}
   </section>;
 }

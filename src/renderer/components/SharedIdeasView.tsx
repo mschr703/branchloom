@@ -10,6 +10,7 @@ import type { AgentPreset } from '../../shared/types';
 import { BrainstormConversation, BrainstormDisclosure, useBrainstorm } from './BrainstormConversation';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { HostedDraftPreview } from './HostedDraftPreview';
+import { ProjectPlanningButton, planningLimitation } from './ProjectPlanning';
 import { SharedIdeaList } from './SharedIdeaList';
 import { useTeamConversationAccess, type ConversationAccessProps } from './useTeamConversationAccess';
 import './ideas.css';
@@ -19,7 +20,8 @@ interface Props extends ConversationAccessProps {
   onOpenWhiteboard?: (nodeId: string) => void;
   onOpenCard?: (cardId: string) => void;
 }
-interface Access { memberId: string; writable: boolean; propose: boolean; plan: boolean }
+interface Access { memberId: string; writable: boolean; propose: boolean; plan: boolean;
+  archived: boolean; limitation: ReturnType<typeof planningLimitation> }
 const questions = new Map<string, string>();
 
 function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, access, registerLeaveGuard }: Props & { access: Access }) {
@@ -85,10 +87,15 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     } catch { setProblem(true); }
     finally { setBusy(false); }
   }
+  const planner = !access.archived && <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }}
+    disabled={busy || writing || !!proposal} limitation={access.limitation} className="secondary-button"
+    onApplied={() => { setShared(undefined); setPublished(crypto.randomUUID()); }} />;
   return <section className="shared-ideas" aria-label={t.ideas}>
+    {!access.writable && planner}
     {access.writable && <div className="shared-idea-entry">
       <button type="button" className="secondary-button shared-idea-new" aria-haspopup="dialog" disabled={busy}
         onClick={() => setWriting(true)}><PenLine size={16} aria-hidden />{t.write}</button>
+      {planner}
       {shared ? <div className="shared-idea-saved" role="status" data-node-id={shared.id}>
         <span><bdi>{shared.title}</bdi> {t.shared}</span>
         {onOpenWhiteboard && <button type="button" className="text-button" disabled={busy}
@@ -133,6 +140,7 @@ export function SharedIdeasView(props: Props) {
     const plan = !project.archived && (workspace.member.role === 'owner' || workspace.member.role === 'admin')
       && project.canAcceptPlan && project.canManageTask;
     return { memberId: workspace.member.id, writable: !project.archived && project.canEditDraft, plan,
+      archived: !!project.archived, limitation: planningLimitation(plan, project),
       propose: !plan && !project.archived && project.canProposePlan };
   });
   if (error) return <div className="shared-ideas" role="alert">{error}

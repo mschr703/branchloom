@@ -1,0 +1,237 @@
+import { randomUUID } from 'node:crypto';
+import { conversationProfile } from './conversation-agent';
+import type { PlanningChange, PlanningScope } from '../shared/project-planning';
+import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
+import type { AgentPreset, CardPriority } from '../shared/types';
+import type { StudioStore } from './store';
+import type { TeamRemoteClient } from './team-remote-client';
+import type { DeviceManagerService } from './device-manager';
+import { boardReviewProfiles } from './board-review-service';
+import { projectPlanningData } from './project-planning-store';
+import { isVisualReviewer } from './visual-review-cli';
+import { runIsolatedTextReview } from './device-manager-cli';
+import { projectPauseRequested } from './project-pause';
+import { assertSafeModelContext } from './sensitive-content';
+import { designProjectPlan, planningBatches, planningCallCount, planningRows, type PlannerRunner } from './project-planning-model';
+
+type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'>;
+type Manager = Pick<DeviceManagerService,'settings'>;
+type Job = {
+  id:string; scope:PlanningScope; data:PlanningInventory; digest:string; created:number; agent:AgentPreset; goal:string;
+  controller:AbortController; completed:number; covered:number;
+  status: ProjectPlanningState['status']; error?: ProjectPlanningState['error'];
+  suggestions:PlanningSuggestion[]; unclassified:string[];
+};
+const unavailable = 'Project planning unavailable.';
+const invalid = 'Invalid project planning request.';
+const stale = 'Team data changed. Reload before retrying.';
+const validId = (id:unknown) => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+
+function scopeOf({projectId,team,source}: PlanningScope):PlanningScope {
+  if ((source !== undefined && source !== 'ideas') || !validId(projectId) || team !== undefined && (!team || !validId(team.workspaceId) || !validId(team.expectedMemberId)))
+    throw Error(invalid);
+  return {projectId, ...(source && {source}), ...(team && {team:{workspaceId:team.workspaceId,expectedMemberId:team.expectedMemberId}})};
+}
+
+function sameScope(a:PlanningScope,b:PlanningScope) {
+  return a.source===b.source && a.projectId===b.projectId && a.team?.workspaceId===b.team?.workspaceId &&
+    a.team?.expectedMemberId===b.team?.expectedMemberId;
+}
+
+/** Never forward a model answer, device profile, private goal or card title to the coordinator. */
+function selectedEdits(job:Job,edits:PlanningEdit[]) {
+  const available=new Map(job.suggestions.map(row=>[row.id,row]));
+  const known:CardPriority[]=['none','low','medium','high','urgent'];
+  if (!Array.isArray(edits) || !edits.length || edits.length>available.size) throw Error(invalid);
+  return Array.from(edits,edit=>{
+    const row=available.get(edit?.id);
+    if (!row || !known.includes(edit.priority) || !Array.isArray(edit.after) || edit.after.length>8 ||
+        new Set(edit.after).size!==edit.after.length || [...edit.after].some(id=>!row.after.includes(id))) throw Error(invalid);
+    available.delete(row.id);
+    return {id:row.id,priority:edit.priority,after:[...edit.after]};
+  });
+}
+
+/** One bounded local model job. The only write path is the distinct, user-confirmed apply request. */
+export class ProjectPlanningService {
+  private job?:Job;
+  private running?:Job;
+  private closed=false;
+  private applying=false;
+  constructor(private store:StudioStore, private remote:Remote, private manager?:Manager,
+    private run:PlannerRunner=runIsolatedTextReview) {}
+
+  private async inventory(scope:PlanningScope):Promise<PlanningInventory> {
+    const {projectId,team,source}=scope;
+    const change:PlanningChange = source ? {action:'read',source} : {action:'read'};
+    if (this.closed) throw Error(unavailable);
+    const data=team ? await this.remote.projectPlanning({projectId,...team},change) :
+      projectPlanningData(this.store,projectId,change);
+    if (this.closed || data.cards.length>5000) throw Error(unavailable);
+    if (projectPauseRequested(this.store,projectId)) return {...data,canPlan:false,canApply:false};
+    return data;
+  }
+
+  private async preferred({projectId,team,source}:PlanningScope) {
+    try {
+      const manager = team ? (await this.manager?.settings({projectId,workspaceId:team.workspaceId,memberId:team.expectedMemberId}))?.agentId :
+        this.store.workflowAgentSettings().agentId;
+      return manager ?? (source ? conversationProfile(this.store,{projectId,team,role:'ideas'}).settings.agentId : undefined);
+    } catch { return undefined; }
+  }
+
+  private state(data:PlanningInventory,job?:Job,preferred?:string|null):ProjectPlanningState {
+    const agents=this.store.agents().filter(isVisualReviewer).map(({id,name,model})=>({id,name,model}));
+    return {...data,agents,preferredAgentId:agents.find(a=>a.id===preferred)?.id,
+      status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,
+      batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallCount(data.cards.length),covered:job?.covered??0,
+      suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error};
+  }
+
+  private stop(job:Job,reason:'stopped'|'stale') {
+    job.controller.abort();
+    job.status=reason;
+    job.suggestions=[];
+    job.unclassified=[];
+    if (reason==='stale') { job.error='changed'; job.goal=''; }
+  }
+
+  private async current(job:Job) {
+    const {team,projectId}=job.scope;
+    if (this.closed || job.controller.signal.aborted || this.job!==job || projectPauseRequested(this.store,projectId))
+      throw Error(unavailable);
+    const agent=this.store.agents().find(a=>a.id===job.agent.id);
+    if (!agent || !isVisualReviewer(agent) || JSON.stringify(agent)!==JSON.stringify(job.agent)) throw Error(unavailable);
+    if (team) await this.remote.checkProjectPlanning({projectId,...team},job.digest,job.scope.source);
+    else {
+      const current=await this.inventory(job.scope);
+      if (!current.canPlan || current.digest!==job.digest) throw Error(stale);
+    }
+    job.controller.signal.throwIfAborted();
+  }
+
+  private async execute(job:Job,data:PlanningInventory,rows:ReturnType<typeof planningRows>) {
+    let checking=false;
+    const watch=setInterval(async()=>{
+      if (checking || job.status!=='running') return;
+      checking=true;
+      try { await this.current(job); }
+      catch { if(job.status==='running') this.stop(job,'stale'); }
+      finally { checking=false; }
+    },4_000);
+    const deadline=setTimeout(()=>this.stop(job,'stopped'),45*60_000);
+    try {
+      const answer=await designProjectPlan({cards:data.cards,rows,agent:job.agent,goal:job.goal,
+        signal:job.controller.signal,run:this.run,before:()=>this.current(job),
+        progress:covered=>{ job.completed++; job.covered=covered; }});
+      await this.current(job);
+      job.controller.signal.throwIfAborted();
+      const agents=this.store.agents().filter(agent=>agent.enabled);
+      const mappings=boardReviewProfiles(this.store,job.scope);
+      const names={code:'coding',planning:'planning',test:'testing',design:'design',general:null};
+      job.suggestions=answer.suggestions.map(row=>{
+        const matches=agents.filter(a=>a.role && a.role===names[row.role]);
+        const reviewer=mappings.find(m=>m.role===row.reviewer);
+        return {...row, agentName:matches.length===1 ? matches[0]!.name : undefined,
+          reviewerName:reviewer ? agents.find(a=>a.id===reviewer.agent_id && isVisualReviewer(a))?.name : undefined };
+      });
+      job.unclassified=answer.unclassified;
+      job.status='ready';
+    } catch (reason) {
+      if (!job.controller.signal.aborted) {
+        if (reason instanceof Error && reason.message===stale) this.stop(job,'stale');
+        else { job.status='failed'; job.error='agent'; }
+      }
+    } finally {
+      clearInterval(watch);
+      clearTimeout(deadline);
+      if(this.running===job) this.running=undefined;
+    }
+  }
+
+  async handle(request:ProjectPlanningRequest):Promise<ProjectPlanningState> {
+    if (this.closed || !request) throw Error(unavailable);
+    const scope=scopeOf(request);
+    const tracked=this.job;
+    const job=tracked && sameScope(tracked.scope,scope) ? tracked : undefined;
+    if ('jobId' in request && (!job || job.id!==request.jobId)) throw Error(stale);
+    if (request.action==='stop' && job?.status==='running') this.stop(job,'stopped');
+    if (request.action==='apply') {
+      if (this.applying || !job || job.status!=='ready' || job.id!==request.jobId ||
+          request.confirmed!==true || typeof request.reorder!=='boolean' || request.digest!==job.digest ||
+          Date.now()-job.created>60*60_000 || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
+      const edits=selectedEdits(job,request.edits);
+      const base = {action:'apply' as const,digest:job.digest,edits,reorder:request.reorder,confirmed:true as const};
+      if (scope.source && (!request.reorder || !job.data.ideaColumns?.some(col=>col.id===request.columnId))) throw Error(invalid);
+      if (!scope.source && request.columnId !== undefined) throw Error(invalid);
+      const change:PlanningChange=scope.source ? {...base,source:scope.source,columnId:request.columnId!} : base;
+      this.applying=true;
+      try {
+        const {projectId,team}=scope;
+        const result=team ? await this.remote.projectPlanning({projectId,...team},change) :
+          projectPlanningData(this.store,projectId,change);
+        this.job=undefined;
+        return {...this.state(result),status:'applied',applied:edits.length};
+      } finally { this.applying=false; }
+    }
+    if (request.action==='discard') {
+      if (!job || job.id!==request.jobId || job.status==='running' || this.applying) throw Error(stale);
+      this.job=undefined;
+    }
+    // The full board can exceed several megabytes. Poll only the authenticated
+    // digest while this device still holds that exact snapshot.
+    if (request.action==='status' && scope.team && job?.status==='running') {
+      try { await this.current(job); }
+      catch { if (job.status==='running') this.stop(job,'stale'); }
+      if (!job.controller.signal.aborted && job===this.job) return this.state(job.data,job,job.agent.id);
+    }
+    let data=await this.inventory(scope);
+    if (request.action==='start') {
+      if (this.running || this.applying || !data.canPlan || !data.cards.length || request.confirmed!==true ||
+          request.digest!==data.digest || typeof request.goal!=='string' || request.goal.length>1000 ||
+          request.goal.includes('\0') || typeof request.agentId!=='string') throw Error(stale);
+      if (scope.source==='ideas') {
+        const ids = request.ideaIds;
+        if (!Array.isArray(ids) || !ids.length || ids.length>data.cards.length || !data.ideaColumns?.length)
+          throw Error(invalid);
+        const selected = new Set(ids);
+        const cards = data.cards.filter(card=>selected.has(card.id));
+        if (cards.length!==ids.length) throw Error(invalid);
+        data = {...data,cards};
+      } else if (request.ideaIds!==undefined) throw Error(invalid);
+      const agent=this.store.agents().find(a=>a.id===request.agentId);
+      if (!agent || !isVisualReviewer(agent)) throw Error(invalid);
+      const next:Job={ id:randomUUID(), scope, data, digest:data.digest,created:Date.now(),agent,goal:request.goal.trim(),
+        status:'running',controller:new AbortController(),completed:0,covered:0,suggestions:[],unclassified:[] };
+      let rows:ReturnType<typeof planningRows>;
+      try {
+        assertSafeModelContext([{field:'Goal',text:next.goal}]);
+        rows=planningRows(data.cards);
+      } catch {
+        return {...this.state(data),status:'failed',error:'unsafe'};
+      }
+      this.job=this.running=next;
+      void this.execute(next,data,rows);
+      return this.state(data,next,agent.id);
+    }
+    if (!['read','status','stop','discard'].includes(request.action)) throw Error(invalid);
+    const active=this.job;
+    const current=active && sameScope(active.scope,scope) ? active : undefined;
+    if (current && (data.digest!==current.digest || !data.canPlan || Date.now()-current.created>60*60_000))
+      this.stop(current,'stale');
+    const preferred=request.action==='read' || request.action==='discard' ? await this.preferred(scope) : current?.agent.id;
+    if (this.closed) throw Error(unavailable);
+    // Never add ideas to an in-progress or ready preview when the user selected only a subset.
+    if (current && current.digest===data.digest && scope.source && data.canPlan) data=current.data;
+    return this.state(data,current,preferred);
+  }
+
+  cancelProject(projectId:string) {
+    if (this.job?.scope.projectId===projectId) this.stop(this.job,'stale');
+  }
+  dispose() {
+    this.closed=true;
+    if(this.job) this.stop(this.job,'stopped');
+    this.job=undefined;
+  }
+}
