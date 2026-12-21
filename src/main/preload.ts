@@ -609,6 +609,7 @@ const studio: StudioAPI = {
   livePresentation: input => invoke('livePresentation', input),
   liveDevicePage: input => invoke('liveDevicePage', input),
   resultWebsiteFrame: scope => invoke('resultWebsiteFrame', scope),
+  boardReviews: input => invoke('boardReviews', input),
   customRoles: input => invoke('customRoles', input),
   extensionCatalog: () => invoke('extensionCatalog'),
   changeExtension: input => invoke('changeExtension', input),

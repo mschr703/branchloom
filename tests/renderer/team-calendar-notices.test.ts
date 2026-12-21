@@ -32,6 +32,47 @@ function installStudio(events: TeamCalendarEvent[] = [event]) {
 afterEach(() => { Reflect.deleteProperty(window, 'studio'); window.localStorage.clear(); });
 
 describe('authorized team calendar notices', () => {
+  it.each([15, 0] as const)('catches a %i-minute reminder that becomes due while reopening the calendar', async leadMinutes => {
+    const api = installStudio();
+    const due = Date.parse(event.startsAt) - leadMinutes * 60_000;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(due - 1_000);
+      api.teamCalendarEvents.mockImplementationOnce(async () => {
+        vi.setSystemTime(due);
+        return { projectId, events: [event], observedAt: new Date().toISOString(), truncated: false };
+      });
+      const page = await loadTeamCalendarNotices(projectId, { ...noQuiet, leadMinutes },
+        window.localStorage, undefined, { workspaceId, memberId });
+      expect(page.items).toMatchObject([{ dueAt: new Date(due).toISOString(), late: false }]);
+      expect(api.teamCalendarEvents).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('respects quiet hours starting during the calendar request', async () => {
+    const start = new Date(2026, 11, 5, 22, 5);
+    const appointment = { ...event, startsAt: start.toISOString(),
+      endsAt: new Date(start.getTime() + 30 * 60_000).toISOString() };
+    const api = installStudio();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 5, 21, 59, 59));
+      api.teamCalendarEvents.mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date(2026, 11, 5, 22, 0));
+        return { projectId, events: [appointment], observedAt: new Date().toISOString(), truncated: false };
+      });
+      expect(await loadTeamCalendarNotices(projectId, DEFAULT_TEAM_REMINDER_PREFERENCES, window.localStorage))
+        .toEqual({ items: [], limited: false });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('marks a partial calendar as limited even when no reminder is visible', async () => {
+    const api = installStudio();
+    api.teamCalendarEvents.mockResolvedValueOnce({ projectId, events: [], observedAt: now.toISOString(), truncated: true });
+    expect(await loadTeamCalendarNotices(projectId, noQuiet, window.localStorage, now))
+      .toEqual({ items: [], limited: true });
+  });
+
   it('derives a due reminder from a fresh coordinator read without persisting event text', async () => {
     const api = installStudio();
     const page = await loadTeamCalendarNotices(projectId, noQuiet,

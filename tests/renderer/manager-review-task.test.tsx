@@ -25,8 +25,14 @@ async function open(language: LanguagePreference = 'de', mode = 'normal') {
     projectAccess: 'edit', canManageTask: false, canEditDraft: true, canStartAgent: false };
   const members: TeamProjectMember[] = [member, { ...member, id: 'bob', displayName: 'Bob', projectAccess: 'read' }];
   const question = 'Ist der Fokus sichtbar?';
+  const recheck = { taskId: 'review-card', title: 'Tastatur prüfen', sourceRunId: source.runId,
+    role: 'design', expiresAt: Date.now() + 600_000, approval: 'only-this-card' };
+  if (mode === 'recheck') board.cards.push({ ...board.cards[0]!, id: recheck.taskId, title: recheck.title,
+    columnId: 'todo', assigneeMemberId: member.id, reviewSource: source });
   const inspect = vi.fn(async (cmd: FollowupRequest) => cmd.action === 'stop' ? null : {
     ...scope, viewId: cmd.viewId, managerId: 'Lou', managerRevision: 1, attempts: 5, limit: 5, automaticAttempts: 1, offers: [],
+    ...(mode === 'recheck' && { attempts: 1, recheck, approval: 'general',
+      delegation: { used: 1, revision: 1, recent: [], policy: { roles: ['design'], actions: ['handoff'], repeats: 1, seconds: 30, calls: 2 } } }),
     profiles: [{ name: 'Private profile', role: 'design', model: null, criteria: ['Private criterion'] }],
     opinions: [{ ...source, title: 'Shop', question, observation: 'Private observation', focus: 'keyboard', role: 'design',
       trigger: 'title', finishedAt: source.occurredAt, automatic: true }] });
@@ -112,6 +118,37 @@ it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('previews only the chosen pu
   await ui.click('open');
   expect(ui.onOpenCard).toHaveBeenCalledExactlyOnceWith('review-card');
   expect(ui.inspect).toHaveBeenCalledOnce();
+});
+
+it('prepares an editable, evidence-specific correction and only submits the confirmed fields', async () => {
+  const ui = await open();
+  await ui.click('correction');
+  const text = ui.host.querySelector<HTMLTextAreaElement>('textarea')!;
+  expect(text.value).toContain('Tab-Reihenfolge');
+  expect(text.value).not.toContain(ui.question);
+  expect(ui.button('preview').disabled).toBe(true);
+  const select = ui.host.querySelector('select')!;
+  await act(async () => { select.value = select.options[1]!.value; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await ui.click('preview');
+  expect(ui.task.mock.calls[0]![0]).toMatchObject({ action: 'prepare', fields: { assigneeMemberId: 'alice',
+    title: 'Nachbesserung · Tastatur und Fokus · Shop', nextStep: text.value } });
+  expect(ui.task).toHaveBeenCalledOnce();
+  await ui.click('confirm');
+  expect(ui.host.textContent).toContain('Teamkarte angelegt · Alice');
+  expect(ui.host.textContent).toContain(ui.t('recheckHint'));
+  expect(ui.inspect.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect']);
+  expect(ui.task.mock.calls.map(([cmd]) => cmd.action)).toEqual(['prepare', 'create']);
+});
+
+it('offers one scoped second opinion and never silently enables the general handoff window', async () => {
+  const ui = await open('de', 'recheck');
+  const arm = [...ui.host.querySelectorAll('button')].find(button => button.textContent === 'Nur diese Nachbesserung erneut besprechen');
+  expect(ui.inspect).toHaveBeenCalledOnce();
+  expect(arm?.parentElement?.textContent).toContain('Tastatur prüfen · Private profile · 1 Aufruf · 30 s');
+  await act(async () => arm!.click());
+  expect(ui.inspect).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'arm', attempts: 1, role: 'design',
+    taskId: 'review-card', confirmed: true, approval: 'only-this-card' }));
+  expect(ui.task).not.toHaveBeenCalled();
 });
 
 it('retains the chosen check and recipient when local approval expires before sending', async () => {

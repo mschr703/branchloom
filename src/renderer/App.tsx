@@ -13,7 +13,7 @@ import { ProjectSettingsView, type SettingsSection } from './components/ProjectS
 import { TeamPresenceReporter } from './components/TeamPresenceReporter';
 import { RemoteTeamBoardView } from './components/RemoteTeamBoardView';
 import { ConversationPlanProvider } from './components/ConversationPlan';
-import { ExtensionCatalog } from './components/ExtensionCatalog';
+import { ExtensionCatalog, type LibraryPanel } from './components/ExtensionCatalog';
 import { ProjectCalendarView, TeamProjectCalendarView } from './components/ProjectCalendarView';
 import { CommandTerminalView } from './components/CommandTerminalView';
 import { MilestonesView } from './components/MilestonesView';
@@ -131,6 +131,7 @@ export function App() {
     return guards.current[currentView.current]?.() ?? true;
   }, []);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [libraryTarget, setLibraryTarget] = useState<{ panel: LibraryPanel }>();
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [resultChat, setResultChat] = useState(false);
   const [chatDockOpen, setChatDockOpen] = useState(false);
@@ -145,6 +146,7 @@ export function App() {
     if (destination !== currentView.current && !canLeaveCurrentView()) return false;
     if (destination === currentView.current && guards.current.chat && !guards.current.chat()) return false;
     setResultsFor(null);
+    if (destination !== 'agents') setLibraryTarget(undefined);
     currentView.current = destination;
     setCurrentView(destination);
     return true;
@@ -974,7 +976,7 @@ export function App() {
       milestones: () => <TeamMilestonesView {...scope} onOpenCard={openProjectCard} />,
       activity: () => collaboration('activity'),
       changelog: () => <TeamChangelogView {...scope} cardId={historyCardId} onOpenCard={openProjectCard} />,
-      agents: () => <SharedAgentView {...scope} onOpenConversation={setView} onNavigate={setView} onOpenManager={openTeamManager} />,
+      agents: () => <SharedAgentView {...scope} libraryTarget={libraryTarget} onOpenConversation={setView} onNavigate={setView} onOpenManager={openTeamManager} />,
       terminal: () => <TeamTerminalView {...scope} onOpenTeam={() => setView('team')} onOpenAgents={openAgents} registerLeaveGuard={register.terminal} />,
       settings: () => <ProjectSettingsView {...settings} sharedProject={{ ...scope, projectName: target.projectName }}
         onOpenAgents={openAgents} onOpenTeam={() => setView('team')} onOpenWorkflows={() => setView('workflows')} />,
@@ -1004,7 +1006,7 @@ export function App() {
       whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} registerLeaveGuard={register.whiteboard} />,
       memory: () => <MemoryView key={snapshot.project.id} workspaceId={localLink?.workspaceId} registerLeaveGuard={register.memory} snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} />,
       milestones: () => <MilestonesView key={snapshot.project.id} projectId={snapshot.project.id} />,
-      agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView snapshot={snapshot} mutate={mutate} onOpenConversation={target => {
+      agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView libraryTarget={libraryTarget} snapshot={snapshot} mutate={mutate} onOpenConversation={target => {
         if (setView(target) && target === 'design') setStartDesignChat(true);
       }} onOpenBrowserSettings={() => openSettings('browser')} /></>,
       settings: () => <ProjectSettingsView project={snapshot.project} language={language} onLanguageChange={setLanguage} initialSection={settingsSection} onOpenAgents={() => setView('agents')} theme={theme} onThemeChange={setTheme} />,
@@ -1081,7 +1083,13 @@ export function App() {
         : <button type="button" className="nav-item" onClick={() => setView('team')}>{ui('openTeam')}</button>}
     </aside>
 
-    {extensionsOpen && <ExtensionCatalog language={language} onClose={() => setExtensionsOpen(false)} />}
+    {extensionsOpen && <ExtensionCatalog language={language} onClose={() => setExtensionsOpen(false)}
+      onManage={(remoteBoard || localSnapshot) && !accessLost ? panel => {
+        if (setView('agents')) {
+          setLibraryTarget({panel});
+          setExtensionsOpen(false);
+        }
+      } : undefined} />}
     <main className="main-area">
       <header className={projectId || remoteBoard ? view === 'board' ? 'topbar topbar-board' : 'topbar topbar-context' : 'topbar'}>
         <div className="topbar-title">{welcoming && <div className="welcome-brand"><BranchloomMark />Branchloom

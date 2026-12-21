@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { boardReviewData } from '../../src/main/board-reviews';
 import { prepareEmptyTeamCheckout } from '../../src/main/team-agent-checkout';
 import { TeamAgentSetupService } from '../../src/main/team-agent-setup-service';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
@@ -215,6 +216,28 @@ it('prepares the same approved commit on two devices, protects local changes and
   const { run } = await guest.remote.reserveMemberRun({ ...project, deviceId, cardId, mutationId: randomUUID(), expectedRevision: 0 });
   expect(run.baseCommit).toBe(result.commit);
   await guest.remote.claimMemberRun({ ...project, deviceId, runId: run.id });
+}, 90_000);
+
+it('rechecks required reviews on every contributing run at promotion, even after the owner preview', async () => {
+  const f = await pair();
+  const { serverStore, credential, owner, project: { projectId } } = f;
+  const { selection } = await owner.local.overview(f.target);
+  const request = { ...f.target, selection, deviceId: owner.device.deviceId() };
+  const { proof } = jointResultRequest(serverStore, credential, projectId, true,
+    { ...request, action: 'review-base' }) as { proof: string };
+  const promote = () => jointResultRequest(serverStore, credential, projectId, true,
+    { ...request, action: 'promote-base', proof, expectedRevision: 1 });
+  let revision = 0;
+  for (const cardId of [f.shop.run.cardId, f.inventory.run.cardId]) {
+    const assigned = boardReviewData(serverStore.db, projectId,
+      { action: 'assign', role: 'qa', cardIds: [cardId], required: true, revision }, true, f.ownerId);
+    const { id, version } = assigned.reviews.find(review => review.cardId === cardId)!;
+    expect(promote).toThrow('Pflichtprüfung');
+    expect(reviewBaseHistory(serverStore, credential, projectId).entries).toEqual([]);
+    revision = boardReviewData(serverStore.db, projectId,
+      { action: 'sign', id, version, revision: assigned.revision, confirmed: true }, true, f.ownerId).revision;
+  }
+  expect(promote()).toMatchObject({ commit: f.result.commit, revision: 2 });
 }, 90_000);
 
 it('supports explicit owner-only promotion, but the partner must already have the exact commit locally', async () => {

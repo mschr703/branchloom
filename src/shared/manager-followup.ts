@@ -9,7 +9,7 @@ export type FollowupFocus = NonNullable<TeamSpecialistTask['focus']>;
 export type FollowupScope = DeviceManagerScope & { viewId: string };
 export type FollowupAction =
   | { action: 'inspect' | 'stop' | 'suspend' }
-  | { action: 'arm'; approval: string; confirmed: true; role: FollowupRole; minutes: 15; attempts: 1 | 2 }
+  | { action: 'arm'; approval: string; confirmed: true; role: FollowupRole; minutes: 15; attempts: 1 | 2; taskId?: string }
   | { action: 'poll'; permit: string }
   | { action: 'ask'; approval: string; confirmed: true };
 export type FollowupRequest = FollowupScope & FollowupAction;
@@ -27,6 +27,8 @@ export interface FollowupSource {
   grouped: boolean;
 }
 export interface FollowupOpinion extends FollowupSource {
+  /** Local attribution, not an acceptance decision or evidence that the underlying issue is fixed. */
+  recheckOf?: string;
   automatic: boolean;
   observation: string;
   question: string;
@@ -46,5 +48,6 @@ export interface FollowupView extends FollowupScope {
   offers: (FollowupSource & { approval: string })[];
   opinions: FollowupOpinion[];
   approval?: string;
-  window?: { permit: string; role: FollowupRole; remaining: number; expiresAt: number };
+  recheck?: { taskId: string; title: string; role: FollowupRole; sourceRunId: string; expiresAt: number; approval: string };
+  window?: { permit: string; role: FollowupRole; remaining: number; expiresAt: number; taskId?: string };
 }

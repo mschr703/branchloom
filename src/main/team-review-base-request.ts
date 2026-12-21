@@ -3,6 +3,7 @@ import type { JointOverview, JointScope } from '../shared/team-joint-result';
 import type { ReviewBaseSharing } from '../shared/team-review-base';
 import type { TeamAgentBase } from '../shared/team-agent-setup';
 import { validManagerId as uuid } from '../shared/team-manager-check-validation';
+import { requireMemberResultReviews } from './board-reviews';
 import { assertProjectCanStart } from './project-pause';
 import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
@@ -87,6 +88,7 @@ export function reviewBaseRequest(store: StudioStore, credential: string, hosted
     // consents so a pending transfer can never silently become an owner-only promotion.
     if (!state?.stageId && store.db.prepare('SELECT 1 FROM team_review_base_consents WHERE scope = ? AND granted = 1')
       .get(scopeKey)) throw Error(JOINT_CHANGED);
+    for (const run of runs) requireMemberResultReviews(store.db, projectId, run.cardId, run.id);
     // Re-decode and validate each still-authorized byte inside the same transaction. The old
     // contributions and consents are invalidated by the existing base-change trigger.
     validatedFiles();

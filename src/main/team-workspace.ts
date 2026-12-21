@@ -1,3 +1,4 @@
+import { requireReviewableLaunch, requireShareableBoardReviews } from './board-reviews';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { profileNameKey, validProfileName } from '../shared/team-profile';
@@ -683,6 +684,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     assertProjectCanStart(store, input.projectId);
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
+    requireReviewableLaunch(store.db,card.id,store.column(card.columnId).name);
     const planningContext = savedCardPlanningContext(card);
     assertSafeMemberPrompt(card.title, card.description, planningContext);
     const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?').get(card.id) as { revision: number };
@@ -1336,6 +1338,7 @@ export function createTeamWorkspace(db: Database.Database, input: { workspaceNam
   db.transaction(() => {
     const project = db.prepare('SELECT id FROM projects WHERE id = ?').get(input.projectId);
     if (!project) throw new Error('Project is unavailable.');
+    requireShareableBoardReviews(db,input.projectId);
     db.prepare('INSERT INTO team_workspaces (id, name, created_at) VALUES (?, ?, ?)').run(workspaceId, workspaceName, createdAt);
     db.prepare("INSERT INTO team_members (id, workspace_id, display_name, role, credential_hash, created_at) VALUES (?, ?, ?, 'owner', ?, ?)")
       .run(ownerId, workspaceId, ownerName, hash(credential), createdAt);
@@ -1633,6 +1636,7 @@ export function addTeamProject(db: Database.Database, actorCredential: string, p
   db.transaction(() => {
     if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(projectId)) throw new Error('Project is unavailable.');
     if (db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId)) throw new Error('Project already belongs to a team.');
+    requireShareableBoardReviews(db,projectId);
     db.prepare('INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, ?, ?)')
       .run(projectId, actor.workspaceId, new Date().toISOString());
     if (privateByDefault) db.prepare('INSERT INTO team_project_defaults (project_id, access) VALUES (?, ?)')

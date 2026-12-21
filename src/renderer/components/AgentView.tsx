@@ -18,7 +18,7 @@ import { AgentProgramHelp } from './AgentProgramHelp';
 import { TeamManagerDialog, TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import type { Mutate } from './shared';
 
-interface Props { snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void; onOpenConversation?: OpenConversation }
+interface Props { libraryTarget?: { panel:'roles'|'skills' }; snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void; onOpenConversation?: OpenConversation }
 export function AgentCapabilityRows({ agent, evidence }: { agent: AgentPreset; evidence: AgentCapabilityEvidence[] }) {
   const language = useUiLanguage();
   const t = agentLabels(language);
@@ -72,7 +72,7 @@ export function AgentView(props: Props) {
   return <LocalAgentView key={props.snapshot.project.id} {...props} />;
 }
 
-function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConversation }: Props) {
+function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings, onOpenConversation }: Props) {
   const language = useUiLanguage();
   const t = agentLabels(language);
   const board = boardLabels(language);
@@ -167,8 +167,8 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
       workspaceId={snapshot.team.workspaceId} isOwner profiles={snapshot.agents} />}
     <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} detections={detections}
       profileRevision={profileRevision} onOpen={onOpenConversation} />
-    <RoleLibraryPanel key={snapshot.project.id} projectId={snapshot.project.id} reload={profileRevision} />
-    <ReviewSkills projectId={snapshot.project.id} onDesignChange={() => setProfileRevision(value => value + 1)} />
+    <RoleLibraryPanel reveal={libraryTarget?.panel === 'roles' ? libraryTarget : undefined} key={snapshot.project.id} projectId={snapshot.project.id} reload={profileRevision} />
+    <ReviewSkills reveal={libraryTarget?.panel === 'skills' ? libraryTarget : undefined} projectId={snapshot.project.id} onDesignChange={() => setProfileRevision(value => value + 1)} />
     <section className="agent-project-profiles" aria-label={t('profiles')}>
       <div className="agent-profiles-head"><h3>{t('saved')}</h3>
         <button className="text-button" type="button" aria-label={t('detect')}

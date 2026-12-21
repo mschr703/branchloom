@@ -15,6 +15,7 @@ import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import type { Mutate } from './shared';
+import { ReviewCardLink } from './BoardReviews';
 import { CardChecks } from './CardChecks';
 import { CardAttachments } from './CardAttachments';
 import { CardContextPanel } from './CardContextPanel';
@@ -509,6 +510,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
               JSON.stringify(labels) !== JSON.stringify(card.labels) || labelDraft.trim() || prompt.trim();
             if (!dirty || window.confirm(board('discard'))) onOpenHistory(card.id);
           }}>{viewName('changelog', language)}</button>}
+          <ReviewCardLink id={card.id} />
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
             focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}

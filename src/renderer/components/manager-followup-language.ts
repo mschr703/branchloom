@@ -2,6 +2,14 @@ import type { LanguagePreference } from '../language';
 
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const labels = {
+  recheck: line('Nur diese Nachbesserung erneut besprechen', 'Recheck only this correction', 'Réexaminer seulement cette correction',
+    '仅复查此修正任务', 'Повторно обсудить только это исправление'),
+  recheckOf: line('Zweite Fachfrage zur Übergabe', 'Follow-up on handoff', 'Seconde consultation sur la remise',
+    '交接复查', 'Повторный вопрос о передаче'),
+  recheckTerms: line('Eine Fachfrage nach der nächsten belegten Übergabe dieser Karte. Das Fenster endet beim Verlassen, bei Änderungen oder spätestens um',
+    'One consultation after this card’s next verified handoff. Leaving or changing the task ends the window. It expires at',
+    'Une consultation à la prochaine remise vérifiée de cette carte. Quitter ou modifier la tâche termine la période. Fin à',
+    '此卡片下次交接验证后咨询一次。离开或更改任务会结束授权，最晚结束时间', 'Один запрос после следующей подтверждённой передачи этой карточки. Выход или изменение задачи завершает ожидание. Срок до'),
   title: line('Fachfragen nach der Übergabe', 'Follow-up after handoff', 'Questions après remise', '交接后的专项问题', 'Вопросы после передачи'),
   pin: line('Dieses Profil fest auswählen', 'Select this profile explicitly', 'Choisir ce profil explicitement', '明确选择此配置', 'Закрепить этот профиль'),
   scope: line('Nur erfolgreiche Teamläufe mit belegtem Wechsel in Review in den letzten 15 Minuten. Codex erhält Prüfthema, Übergabestatus und Kriterien. Karte, Code und Bilder bleiben privat. Die Antwort ist keine Freigabe.',
@@ -34,6 +42,8 @@ const labels = {
   keyboard: line('Tastatur und Fokus', 'Keyboard and focus', 'Clavier et focus', '键盘与焦点', 'Клавиатура и фокус'),
   legibility: line('Lesbarkeit und Kontrast', 'Readability and contrast', 'Lisibilité et contraste', '可读性与对比度', 'Читаемость и контраст'),
   access: line('Zugriffsgrenzen', 'Access boundaries', 'Limites d’accès', '访问边界', 'Границы доступа'),
+  duplicatePayment: line('Schutz vor doppelter Abbuchung', 'Duplicate charge prevention', 'Prévention des doubles débits',
+    '防止重复扣款', 'Защита от двойного списания'),
   data: line('Sichtbarkeit persönlicher Daten', 'Visibility of personal data', 'Visibilité des données personnelles',
     '个人数据的可见性', 'Видимость персональных данных'),
   label: line('Hinweis im Label', 'Label match', 'Indice dans l’étiquette', '标签匹配', 'По метке'),

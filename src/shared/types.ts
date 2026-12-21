@@ -798,6 +798,7 @@ export interface StudioAPI {
   livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
   liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;
   resultWebsiteFrame(input: { projectId: string; head: string; mobile: boolean }): Promise<import('./team-joint-project').JointProjectFrame>;
+  boardReviews(input: import('./board-reviews').BoardReviewRequest): Promise<import('./board-reviews').BoardReviewState>;
   customRoles(input: import('./custom-roles').RoleRequest): Promise<import('./custom-roles').RoleLibrary>;
   extensionCatalog(): Promise<import('./extensions').ExtensionState[]>;
   changeExtension(input: import('./extensions').ExtensionChange): Promise<import('./extensions').ExtensionState[]>;

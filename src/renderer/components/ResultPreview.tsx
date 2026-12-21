@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Box, Globe, ListChecks, Plug, X } from 'lucide-react';
-import { studioPathNames, type ModelRequest, type ModelResults, type StudioTarget } from '../../shared/result-models';
+import { studioPathNames, type ModelRequest, type ModelResults, type ModelScope, type StudioTarget } from '../../shared/result-models';
 import type { TeamHistory } from '../team-changelog';
 import { resultActivity, type ActivityRow } from './result-activity';
 import { studioPathOffers, type StudioPathOffer } from './studio-path-offer';
@@ -145,13 +145,42 @@ function useStudioExtension() {
   return enabled;
 }
 
-function StudioPicker({ t, cards, offers, scope, busy, initial, choose }: {
+// Store only the editable object path in this device profile. A linked local
+// board without a confirmed member must never fall back to a personal key.
+function useStudioPath(scope: ModelScope, enabled: boolean) {
+  const { projectId, remote } = scope;
+  const key = enabled && (!remote || remote.workspaceId && remote.expectedMemberId)
+    ? 'branchloom:studio-path:v1:' + JSON.stringify([projectId, remote?.workspaceId, remote?.expectedMemberId]) : undefined;
+  const [revision, refresh] = useState(0);
+  const [error, setError] = useState<string>();
+  const saved = useMemo(() => {
+    if (!key) return;
+    try {
+      const path = localStorage.getItem(key);
+      return path && studioPathNames(path) ? path : undefined;
+    } catch { return; }
+  }, [key, revision]);
+
+  function save(path?: string) {
+    if (!key || (path !== undefined && !studioPathNames(path))) return false;
+    try {
+      if (path === undefined) localStorage.removeItem(key);
+      else localStorage.setItem(key, path);
+      refresh(value => value + 1);
+      setError(undefined);
+      return true;
+    } catch { setError(key); return false; }
+  }
+  return { key, saved, save, failed: !!key && error === key };
+}
+
+function StudioPicker({ t, cards, offers, scope, busy, initial, memory, choose }: {
   t: ReturnType<typeof resultPreviewCopy>; cards: { id: string; title: string }[];
-  offers: StudioPathOffer[];
+  offers: StudioPathOffer[]; memory?: ReturnType<typeof useStudioPath>;
   scope: ReturnType<typeof useModels>['scope']; busy: boolean; initial: ModelResults['studio'];
   choose: (target: StudioTarget, objectPath: string, cardId?: string) => void;
 }) {
-  const [path, setPath] = useState(initial?.objectPath ?? '');
+  const [path, setPath] = useState(initial?.objectPath ?? memory?.saved ?? '');
   const [cardId, setCardId] = useState(initial?.cardId ?? '');
   const [picked, setPicked] = useState<StudioPathOffer>();
   const [targets, setTargets] = useState<StudioTarget[] | null>();
@@ -172,6 +201,12 @@ function StudioPicker({ t, cards, offers, scope, busy, initial, choose }: {
 
   return <div className="result-preview-setup">
     <p>{t('hint')}</p>
+    {memory?.saved && <div className="result-preview-tools result-studio-saved">
+      {t('savedPath')} <code><bdi>{memory.saved}</bdi></code>
+      <button type="button" disabled={busy || finding} onClick={() => {
+        if (memory.save() && !initial && !picked && path === memory.saved) { setPath(''); setTarget(undefined); }
+      }}>{t('forgetPath')}</button>
+    </div>}
     {offers.length > 0 && <div className="result-studio-offers">
       <span>{t('fromReport')}</span>
       {offers.map(offer => <button key={offer.sessionId} type="button" className="text-button"
@@ -230,6 +265,7 @@ export function ResultPreview(input: Props) {
   const recent = !remote && card === undefined ? props.items.find(item => item.source === 'local' &&
     item.projectId === projectId && !item.superseded && item.state === 'finished' && sources.has(item.cardId)) : undefined;
   const { scope, results, busy, failed, read, suggested, connect } = useModels(props, selected, recent?.cardId);
+  const memory = useStudioPath(scope, enabled && (!!remote || !snapshot?.team));
   const draft = selected ?? (suggested ? sources.get(suggested)?.draft : undefined);
   const offers = enabled ? studioPathOffers(props, history, draft?.cardId) : [];
   const canConnect = enabled && (!draft || offers.length > 0);
@@ -270,16 +306,22 @@ export function ResultPreview(input: Props) {
       </div>
     </div>
     <div className="project-result-content" ref={content}>
-      {canConnect && setup && <StudioPicker key={draft?.cardId ?? ''} t={t} cards={cards} offers={offers}
-        scope={scope} busy={busy} initial={studio} choose={(target, path, id) => {
+      {canConnect && setup && <StudioPicker key={JSON.stringify([memory.key, draft?.cardId])} t={t} cards={cards} offers={offers}
+        scope={scope} busy={busy} initial={studio} memory={draft ? undefined : memory} choose={(target, path, id) => {
           setSetup(false); setCard(''); connect(target.id, path, id);
         }} />}
       {studio && <div className="result-studio-binding result-preview-tools">
         <bdi>{studio.file}</bdi><code><bdi>{studio.objectPath}</bdi></code>
         {linked && <button type="button" onClick={() => props.onOpenCard(linked.id)}><bdi>{linked.title}</bdi></button>}
+        {!setup && memory.key && (memory.saved === studio.objectPath
+          ? <button type="button" onClick={() => memory.save()}>{t('forgetPath')}</button>
+          : !results?.issue && models?.some(model => model.source === 'studio') &&
+            <button type="button" disabled={busy} onClick={() => memory.save(studio.objectPath)}>
+              {t(memory.saved ? 'replacePath' : 'savePath')}</button>)}
         <button className="result-studio-disconnect" type="button" onClick={() => { setSetup(false); void read(null); }}>
           {t('disconnect')}<X size={14} /></button>
       </div>}
+      {memory.failed && (setup || studio) && <p role="alert">{t('savePathError')}</p>}
       <ResultOverview {...props} />
       <div className="result-preview" aria-busy={busy}>
         {showStage && <div ref={stage} className="result-preview-stage" role="region" aria-label={t('models')} tabIndex={-1}>

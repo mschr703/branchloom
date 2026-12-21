@@ -1,3 +1,4 @@
+import { ReviewMarks, useReviewTargets } from './BoardReviews';
 import { boardLabels, boardCount } from '../board-language';
 import { Fragment } from 'react';
 import { useTeamTableEditing, type TableAccess } from './TeamTableEditing';
@@ -90,6 +91,7 @@ export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, 
   canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
   onOpenProposal, onReviewRequest, edit, registerLeaveGuard }: Props) {
   const t = boardLabels(language);
+  const reviewTarget = useReviewTargets();
   const groups = groupTeamPlannerCards(board, groupBy, sortBy);
   const edits = useTeamTableEditing(board.supportsTableEdits ? edit : undefined, allCards, language, registerLeaveGuard);
   return <section className="team-planner-table" aria-label={t('teamTasksTable')}>
@@ -114,33 +116,34 @@ export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, 
               const owner = memberLabel(card, members, language);
               const people = presence?.get(card.id);
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
-              return <Fragment key={card.id}><tr data-card-id={card.id}>
+              const review = reviewTarget(card);
+              return <Fragment key={card.id}><tr {...review.target} data-card-id={card.id}>
                 <td className="team-planner-table-task">{checkbox?.(card)}<button type="button" aria-describedby={[
                   card.labels?.length ? 'team-labels-' + card.id : null,
                   card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
                   people?.length ? 'team-card-presence-' + card.id : null,
-                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`}><span className="team-planner-table-id">#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="team-planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
                   <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
                   <TeamRunBlocker card={card} cards={allCards} language={language} />
                   <TeamQuestionHint cardId={card.id} link={card.coordination} language={language} />
                   <CardPresenceLines cardId={card.id} people={people} members={members} language={language} />
-                </button></td>
+                </button><ReviewMarks id={card.id} table /></td>
                 <td data-label={t('responsibility')}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
                 <td data-label={t('nextStep')} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>
-                  <div className="planner-table-next-cell"><span>{card.nextStep?.trim() || t('notSet')}</span>{edits.trigger(card, 'area')}</div>
+                  <div className="planner-table-next-cell"><span>{card.nextStep?.trim() || t('notSet')}</span>{!review.check && edits.trigger(card, 'area')}</div>
                 </td>
                 <td data-label={t('plannedDay')} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>
-                  <div className="planner-table-date-cell"><span>{plannedDayLabel(card.plannedDueDate, language)}</span>{edits.trigger(card, 'date')}</div>
+                  <div className="planner-table-date-cell"><span>{plannedDayLabel(card.plannedDueDate, language)}</span>{!review.check && edits.trigger(card, 'date')}</div>
                 </td>
-                <td data-label={t('priority')}>{edits.priority(card) ??
+                <td data-label={t('priority')}>{(review.check ? null : edits.priority(card)) ??
                   <span className={`team-planner-table-priority is-${card.priority}`}>{t(card.priority)}</span>}</td>
                 <td data-label={t('planning')} className="team-planner-table-action">
-                  {canReview && reviewCoverage !== 'complete' ? <button type="button" onClick={() => onOpenCard(card.id)}>
+                  {!review.check && canReview && reviewCoverage !== 'complete' ? <button type="button" onClick={() => onOpenCard(card.id)}>
                     {t('checkTask')}
-                  </button> : pending.length && onReviewRequest ? <button type="button" onClick={() => onReviewRequest(card.id, pending[0]!.requestId)}>
+                  </button> : !review.check && pending.length && onReviewRequest ? <button type="button" onClick={() => onReviewRequest(card.id, pending[0]!.requestId)}>
                     {t('reviewCount', boardCount(language, 'proposals', pending.length))}
-                  </button> : canPropose && onOpenProposal ? <button type="button" onClick={() => onOpenProposal(card.id)}>
+                  </button> : !review.check && canPropose && onOpenProposal ? <button type="button" onClick={() => onOpenProposal(card.id)}>
                     {t('propose')}
                   </button> : <span className="team-planner-table-muted">—</span>}
                 </td>

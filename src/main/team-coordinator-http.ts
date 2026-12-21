@@ -70,6 +70,8 @@ import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { teamManagerCoordination } from './team-manager-coordination';
+import { boardReviewData } from './board-reviews';
+import type { BoardReviewChange } from '../shared/board-reviews';
 import { changeWorkArea } from './team-work-areas';
 import { AREA_CHANGED, WORK_AREAS_HEADER } from '../shared/team-work-areas';
 import { MANAGER_CHECKS_ACCEPT } from '../shared/team-manager-joint-checks';
@@ -1096,6 +1098,18 @@ export class TeamCoordinatorHttp {
       const memberEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/events$/.exec(path);
       const activeMemberRuns = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/active$/.exec(path);
       const cardRunEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/member-run-events$/.exec(path);
+      const reviews = /^\/v1\/projects\/([0-9a-f-]{36})\/board-reviews$/.exec(path);
+      if (reviews && (request.method === 'GET' || request.method === 'POST')) {
+        const id = reviews[1]!;
+        if (!UUID.test(id) || requestUrl.search) throw Error('Invalid request body');
+        const input = request.method === 'GET' ? { action: 'list' as const } : await body(request, 8192);
+        if (request.method === 'POST' && (!input || input.action === 'list')) throw Error('Invalid request body');
+        const member = requireTeamProjectCapability(this.store.db, actorCredential, id, 'read');
+        const canEdit = member.role === 'owner' || member.role === 'admin' &&
+          teamMemberHasProjectCapability(this.store.db, member.id, id, 'accept_plan');
+        if (request.method !== 'GET' && !canEdit) return reply(response, 403, {error:'Team action is not permitted'});
+        return reply(response, 200, boardReviewData(this.store.db,id,input as BoardReviewChange,canEdit,member.id));
+      }
       const workAreas = /^\/v1\/projects\/([0-9a-f-]{36})\/work-areas$/.exec(path);
       if (workAreas && request.method === 'POST') {
         if (!UUID.test(workAreas[1]!) || requestUrl.search) throw Error('Invalid request body');
@@ -1409,6 +1423,8 @@ export class TeamCoordinatorHttp {
         reply(response, 429, { error: message });
       } else if (message === 'Team calendar is full.') {
         reply(response, 429, { error: message });
+      } else if (message.startsWith('Eine Pflichtprüfung ist noch offen.')) {
+        reply(response, 409, { error: 'Required review pending.' });
       } else if (message === 'Card changed. Reload before applying this team action.') {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });
       } else if (message === 'Only a project owner or admin may apply card planning directly.' ||

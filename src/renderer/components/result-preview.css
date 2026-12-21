@@ -53,11 +53,19 @@
 .result-overview li p { color: var(--text); }
 .result-overview li p span { color: var(--muted); }
 .result-overview .project-result-source[data-failed=true] { color: var(--danger); }
+.result-run-comparison { margin-top: 4px; }
+.result-run-comparison summary {
+  width: fit-content; padding-block: 8px; color: var(--muted); font-size: 13px;
+  cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.result-run-comparison summary:hover, .result-run-comparison[open] summary { color: var(--text); }
+.result-run-comparison summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .result-overview-actions { display: flex; flex-direction: column; align-items: flex-start; }
 .result-overview-actions:empty { display: none; }
 .result-files { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); margin-top: 4px; font-size: 13px; }
 .result-files code { color: var(--text); }
-.result-studio-binding { color: var(--muted); font-size: 13px; }
+.result-studio-binding, .result-studio-saved { color: var(--muted); font-size: 13px; }
+.result-studio-saved { margin-top: 8px; }
 .result-studio-binding button { color: var(--text); border-color: var(--border); }
 .result-studio-offers {
   display: grid; gap: 4px; max-height: 24vh; overflow: auto; margin-block: 12px;
@@ -82,7 +90,7 @@
 @container result-cards (max-width: 700px) {
   .result-overview li { grid-template-columns: minmax(0, 1fr); }
   .result-overview-actions { flex-direction: row; flex-wrap: wrap; }
-  .result-overview button[type] { min-height: 44px; }
+  .result-overview button[type], .result-run-comparison summary { min-height: 44px; }
 }
 .result-site { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); }
 .result-site .result-preview-tools { padding: 4px 8px; border-bottom: 1px solid var(--border); }

@@ -12,6 +12,8 @@ import { TeamRemoteClient, checkedTeamManagerReplySource } from '../../src/main/
 import { installTeamManagerReplies, listTeamManagerReplies, requestTeamManagerReply,
   teamManagerReplySource } from '../../src/main/team-manager-replies';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
+import { saveTeamCoordination } from '../../src/main/team-coordination';
+import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
@@ -158,6 +160,31 @@ it.each([
     });
     expect(result.reply.citedCards).toMatchObject([{ id: cards[0]!.id, title: cards[0]!.title }]);
     expect(f.store.snapshot(f.project.id).cards).toHaveLength(cards.length);
+  } finally { f.dispose(); }
+});
+
+it('answers a project change question from current shared links and drops replies when the agreement changes', async () => {
+  const f = fixture();
+  try {
+    const projectId = f.project.id, columnId = f.store.snapshot(projectId).columns[0]!.id;
+    const [a, b] = ['Automat', 'Kontostand'].map(title => f.store.createCard({ projectId, columnId, title,
+      description: 'Private implementation' }).id);
+    setCardRunDependencies(f.store, { cardId: b!, prerequisiteCardIds: [a!] });
+    const command = { projectId, workspaceId: f.owner.workspaceId, credential: f.owner.credential,
+      cardIds: [a!, b!], cardId: a!, agreement: 'Private agreement', groupId: null, expectedRevision: 0 };
+    const group = saveTeamCoordination(f.store, command).group!;
+    const input = { projectId, credential: f.owner.credential, sourceMessageId: f.second.id,
+      question: 'Was wurde zuletzt geändert?', mutationId: randomUUID() };
+    await expect(requestTeamManagerReply(f.store, input, async call => {
+      const memory = JSON.parse(call.stdin!.split('Project memory: ')[1]!.split('\n')[0]!);
+      expect(memory.latest).toEqual(expect.arrayContaining([a, b]));
+      expect(memory.dependencies).toEqual([{ cardId: b, requires: a }]);
+      expect(memory.agreements).toEqual([{ cards: [a, b], revision: 1, stale: false, openQuestions: 0 }]);
+      expect(call.stdin).not.toMatch(/Private agreement|Private implementation/);
+      saveTeamCoordination(f.store, { ...command, expectedRevision: 1, groupId: group.id, agreement: 'Changed' });
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'Die Karten sind verbunden.',
+        citedMessageIds: [f.second.id], citedCardIds: [a, b] }));
+    })).rejects.toThrow('cards changed');
   } finally { f.dispose(); }
 });
 

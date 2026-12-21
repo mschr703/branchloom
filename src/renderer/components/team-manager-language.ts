@@ -1,6 +1,10 @@
 import type { LanguagePreference } from '../language';
 
 const labels = {
+  memory: {
+    de: 'Projektstand aus den angezeigten Karten · Auszug', en: 'Project status from the cards shown · Excerpt',
+    fr: 'État du projet selon les cartes affichées · Extrait', 'zh-CN': '所示卡片的项目进展摘要', ru: 'Сводка по показанным карточкам',
+  },
   cardHelp: {
     de: 'Was blockiert diese Karte und welche Klärung hilft als Nächstes?', en: 'What blocks this card and what needs clarification next?',
     fr: 'Que manque-t-il pour débloquer cette carte ?', 'zh-CN': '此卡片被什么阻碍？下一步需要澄清什么？', ru: 'Что блокирует карточку и что нужно уточнить?',

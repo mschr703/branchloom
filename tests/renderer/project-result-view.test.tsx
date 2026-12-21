@@ -49,6 +49,7 @@ it('discovers Studio only on request, binds an existing path and a card, and kee
     projectId, studioId: 'window', studioPath: 'Workspace/Dock/Crane', studioCardId: cardId,
   }));
   expect(text()).toContain('Objekt nicht gefunden');
+  expect(node('.result-studio-binding')?.textContent).not.toContain('Pfad auf diesem Gerät merken');
   expect(text()).not.toContain('BranchloomPreview');
   await act(async () => node('.result-studio-binding button')!.click());
   expect(onOpenCard).toHaveBeenCalledWith(cardId);
@@ -97,6 +98,88 @@ function studioForSuggestions() {
     resultStudioTargets: vi.fn().mockResolvedValue([{ id: 'window', file: 'Harbor.rbxlx' }]),
   });
 }
+
+it.each([false, true])('remembers only a confirmed path on request and never reuses Studio access (team %s)', async team => {
+  const api = studioForSuggestions();
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  onTestFinished(() => { context.mockRestore(); });
+  const objectPath = 'Workspace/Dock/Crane';
+  const model = { id: 'studio:crane', source: 'studio', revision: 'v1', name: 'Crane',
+    skipped: 0, data: { kind: 'parts', parts: [] } };
+  api.resultModels.mockImplementation(async ({ studioId }) => studioId
+    ? { models: [model], rejected: 0, studio: { id: studioId, file: 'Harbor.rbxlx', objectPath, cardId } }
+    : { models: [], rejected: 0 });
+  const key = 'branchloom:studio-path:v1:' + JSON.stringify([projectId,
+    team ? remote.workspaceId : null, team ? remote.expectedMemberId : null]);
+  onTestFinished(() => { localStorage.removeItem(key); });
+  const { render } = await mount(api, team ? { remote, snapshot: null } : {});
+  const open = () => act(async () => node('.result-studio-connect')!.click());
+  const field = () => node('.result-preview-choices input') as HTMLInputElement;
+  await open();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), objectPath);
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+    const select = node('.result-preview-choices select') as HTMLSelectElement;
+    select.value = cardId;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => node('.result-preview-choices button')!.click());
+  await act(async () => node('.result-preview-choices button:last-child')!.click());
+  await act(async () => node('.result-studio-approval button')!.click());
+  expect(localStorage.getItem(key)).toBeNull();
+  const remember = node('.result-studio-binding button:nth-last-child(2)')!;
+  expect(remember.textContent).toBe('Pfad auf diesem Gerät merken');
+  await act(async () => remember.click());
+  expect(localStorage.getItem(key)).toBe(objectPath);
+  await act(async () => node('.result-studio-disconnect')!.click());
+  api.resultModels.mockClear();
+  api.resultStudioTargets.mockClear();
+  if (team) {
+    const another = { ...remote, expectedMemberId: 'other' };
+    const otherMember = { projects: [{ id: projectId, canStartAgent: true }],
+      member: { id: another.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null } };
+    api.teamWorkspace.mockResolvedValueOnce(otherMember).mockResolvedValueOnce(otherMember);
+    await render({ remote: another });
+  } else {
+    await render({ projectId: 'other', snapshot: { ...snapshot, project: { ...snapshot.project, id: 'other' } } });
+  }
+  await open();
+  expect(field().value).toBe('');
+  expect(node('.result-studio-saved')).toBeNull();
+  await render();
+  await open();
+  expect(field().value).toBe(objectPath);
+  expect((node('.result-preview-choices select') as HTMLSelectElement).value).toBe('');
+  expect(node('.result-studio-approval')).toBeNull();
+  expect(api.resultStudioTargets).not.toHaveBeenCalled();
+  expect(api.resultModels.mock.calls.every(([request]) => !request.studioId && !request.studioPath && !request.studioCardId)).toBe(true);
+  await act(async () => node('.result-studio-saved button')!.click());
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(field().value).toBe('');
+  expect(node('.result-studio-saved')).toBeNull();
+});
+
+it('ignores malformed Studio preferences and drops the private prefill on a linked board', async () => {
+  const api = studioForSuggestions();
+  const key = 'branchloom:studio-path:v1:' + JSON.stringify([projectId, null, null]);
+  onTestFinished(() => { localStorage.removeItem(key); });
+  localStorage.setItem(key, 'Workspace/../Crane');
+  const { render } = await mount(api);
+  await act(async () => node('.result-studio-connect')!.click());
+  const field = () => node('.result-preview-choices input') as HTMLInputElement;
+  expect(field().value).toBe('');
+  localStorage.setItem(key, 'Workspace/Private');
+  const linked = { snapshot: { ...snapshot, team: { workspaceId: 'space', revisions: {} } } };
+  await render(linked);
+  expect(field().value).toBe('');
+  await render();
+  expect(field().value).toBe('Workspace/Private');
+  await render(linked);
+  expect(field().value).toBe('');
+  expect(node('.result-studio-saved')).toBeNull();
+  expect(api.resultStudioTargets).not.toHaveBeenCalled();
+  expect(api.resultModels.mock.calls.every(([request]) => !request.studioId && !request.studioPath)).toBe(true);
+});
 
 it.each([false, true])('fills the card and editable path locally and waits for separate window and path approval (draft %s)', async draft => {
   const api = studioForSuggestions();

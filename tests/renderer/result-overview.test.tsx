@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { agentRunReports } from '../../src/renderer/agent-run-reports';
+import { ResultOverview } from '../../src/renderer/components/ResultOverview';
+import type { ProjectSnapshot } from '../../src/shared/types';
+import type { SessionRunEvidence } from '../../src/shared/session-evidence';
+
+type Props = ComponentProps<typeof ResultOverview>;
+const projectId = 'project', cardId = 'card';
+const at = (minute: number) => new Date(Date.UTC(2026, 2, 1, 10, minute)).toISOString();
+const git = (digit: string, minute: number) => ({
+  scope: 'card-worktree' as const, dirty: false, head: digit.repeat(40), checkedAt: at(minute),
+});
+
+function local() {
+  const sessions = ['first', 'earlier', 'latest'].map((id, i) => ({
+    id, projectId, cardId, agentId: 'agent', state: 'exited', exitCode: 0, output: 'PRIVATE LOG',
+    startedAt: at(i * 5), endedAt: at(i * 5 + 2), worktreePath: 'worktree',
+  }));
+  const snapshot = { project: { id: projectId }, sessions, cards: [{ id: cardId, projectId, title: 'Map' }],
+    agents: [] } as ProjectSnapshot;
+  const evidence = sessions.map(({ id: sessionId, startedAt, endedAt }, i) => ({
+    projectId, cardId, sessionId, finalMessage: sessionId + ' answer',
+    launch: { sessionId, agentKind: 'codex', mode: 'one-shot', agentName: sessionId, git: git('a', i * 5) },
+    gitResult: { git: git(String(i + 1), i * 5 + 2), truncated: false, preexistingChanges: false,
+      fileCount: 2, files: [sessionId + '.ts', 'shared.ts'] },
+    linkedQa: [{ startedAt, endedAt, linkedAt: endedAt, reportId: sessionId + '-qa', status: i === 1 ? 'failed' : 'passed' }],
+  })) as SessionRunEvidence[];
+  const props = () => ({ snapshot, items: agentRunReports(snapshot, 'en', evidence), feed: { evidence } as Props['feed'] });
+  return { snapshot, evidence, props };
+}
+
+function setup() {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  onTestFinished(() => { act(() => root.unmount()); vi.unstubAllGlobals(); });
+  const check = vi.fn();
+  const render = (props: Partial<Props>) => act(() => {
+    root.render(<ResultOverview projectId={projectId} snapshot={null} language="en" items={[]}
+      onOpenCard={vi.fn()} onCheck={check} {...props} />);
+  });
+  return { render, host, check };
+}
+
+it('compares the nearest earlier run, distinguishes file lists from content, and opens the right QA report', () => {
+  const { render, host, check } = setup();
+  const { props, evidence } = local();
+  render(props());
+  const earlier = host.querySelector('details')!;
+  expect(earlier.open).toBe(false);
+  act(() => earlier.querySelector('summary')!.click());
+  expect(earlier.open).toBe(true);
+  expect(earlier.querySelector('time')?.dateTime).toBe(at(7));
+  expect(earlier.textContent).toContain('earlier answer');
+  expect(earlier.textContent).toContain('1 with errors');
+  expect(earlier.textContent).toContain('a'.repeat(12));
+  expect(earlier.textContent).toContain('2'.repeat(12));
+  expect(earlier.textContent).toContain('Latest run onlylatest.ts');
+  expect(earlier.textContent).toContain('Earlier run onlyearlier.ts');
+  expect(earlier.textContent).not.toMatch(/first|shared.ts|PRIVATE LOG|without recorded errors/);
+  act(() => earlier.querySelector('button')!.click());
+  expect(check).toHaveBeenLastCalledWith(cardId, 'earlier-qa');
+  act(() => host.querySelector<HTMLButtonElement>('.result-overview-actions button')!.click());
+  expect(check).toHaveBeenLastCalledWith(cardId, 'latest-qa');
+  evidence[1]!.gitResult!.files = ['shared.ts', 'latest.ts'];
+  render(props());
+  expect(earlier.textContent).toContain('Both file lists match.');
+  expect(earlier.textContent).not.toContain('run only');
+});
+
+it.each(['truncated', 'different start', 'other checkout', 'missing receipt'])(
+  'keeps records separate without comparable Git evidence (%s)', reason => {
+    const { render, host } = setup();
+    const { props, evidence, snapshot } = local();
+    const prior = evidence[1]!;
+    if (reason === 'truncated') Object.assign(prior.gitResult!, { truncated: true, fileCount: 17 });
+    if (reason === 'different start') prior.launch!.git = git('b', 5);
+    if (reason === 'other checkout') snapshot.sessions[1]!.worktreePath = 'different';
+    if (reason === 'missing receipt') prior.cardId = 'wrong';
+    render(props());
+    const earlier = host.querySelector('details')!;
+    expect(earlier.textContent).not.toMatch(/File differences from|run only|Both file lists/);
+    if (reason === 'missing receipt') {
+      expect(earlier.textContent).not.toMatch(/earlier.ts|earlier answer|1 with errors/);
+      expect(earlier.textContent).toContain('No check recorded');
+    } else {
+      expect(earlier.textContent).toContain('earlier.ts');
+      expect(earlier.textContent).toContain('1 with errors');
+      if (reason === 'truncated') expect(earlier.textContent).toContain('+15');
+    }
+  });
+
+it('separates sources, filters hidden runs and uses only checks shared for each team run', () => {
+  const { render, host } = setup();
+  const data = local().props();
+  const remote = { workspaceId: 'space', projectId, expectedMemberId: 'member' };
+  const items = ['prior', 'current'].map((runId, i) => ({
+    id: 'team:' + runId, source: 'team' as const, runId, projectId, cardId, agentName: runId,
+    cardTitle: 'Map', at: at(15 + i), superseded: i === 0, state: 'finished' as const, label: 'Done',
+    report: 'NOT SHARED', checks: 'LOCAL CHECK', qaReportId: 'other',
+  }));
+  const options = {
+    remote, items: [...data.items, ...items], snapshot: data.snapshot,
+    feed: { ...data.feed, pulse: { team: remote } } as Props['feed'],
+    teamHistory: { scope: remote, resultCards: [{ id: cardId, title: 'Map' }],
+      entries: ['prior', 'current', 'unrelated'].map(runId => ({
+        title: runId + ' check', commit: 'e'.repeat(40), links: [{ cardId, runId }],
+      })) } as Props['teamHistory'],
+  };
+  render(options);
+  const earlier = host.querySelector('details')!;
+  expect(earlier.textContent).toContain('prior check');
+  expect(earlier.textContent).not.toContain('current check');
+  expect(host.textContent).toContain('current check');
+  expect(host.textContent).not.toMatch(/answer|\.ts|unrelated|NOT SHARED|LOCAL CHECK/);
+  render({ ...options, items: [{ ...items[0]!, canOpenCard: false }, items[1]!] });
+  expect(host.querySelector('details')).toBeNull();
+  render({ ...options, teamHistory: { ...options.teamHistory!, scope: { ...remote, workspaceId: 'other' } } });
+  expect(host.textContent).toBe('');
+  render({ ...options, remote: { ...remote, expectedMemberId: 'other' } });
+  expect(host.textContent).toBe('');
+});

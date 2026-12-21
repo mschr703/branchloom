@@ -52,6 +52,21 @@ afterEach(() => {
 });
 
 describe('device manager input boundary', () => {
+  it('only sends the exact bounded project facts from the numbered consent preview', async () => {
+    const memory = [{ kind: 'questions' as const, cards: [1, 2], count: 2, body: 'Private question', toJSON: () => 'Private' }];
+    const pending = runDeviceManager({ ...input, memory });
+    const row = fake.start.mock.calls[0]![2].stdin.split('\n').at(-1);
+    expect(JSON.parse(row).memory).toEqual(['#1, #2 · Offene Rückfragen zur Absprache · 2']);
+    expect(deviceManagerPromptSize(input.question, input.cards, undefined, memory)).toBe(Buffer.byteLength(row));
+    fake.data(valid);
+    fake.exit({ exitCode: 0 });
+    await pending;
+    await expect(runDeviceManager({ ...input, memory, runOnly: true })).rejects.toThrow();
+    for (const change of [{ count: 0 }, { cards: [1, 1] }, { cards: [1, 4] }, { kind: 'Private' }]) {
+      await expect(runDeviceManager({ ...input, memory: [{ ...memory[0], ...change }] as never })).rejects.toThrow();
+    }
+    expect(fake.start).toHaveBeenCalledOnce();
+  });
   it('keeps the approved blocker separate from the manager question and strips every run field', async () => {
     const blocker = { topic: 'design' as const, text: 'Welche Mindestbreite gilt?', runId: 'private', otherQuestions: ['private'] };
     const pending = runDeviceManager({ ...input, focused: true, blocker });

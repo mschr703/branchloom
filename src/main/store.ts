@@ -91,6 +91,7 @@ import { installTeamBoard } from './team-board';
 import { guardSharedArchive } from './team-card-archive';
 import { installTeamArchiveRequests } from './team-archive-requests';
 import { installTeamWorkAreas } from './team-work-area-store';
+import { installBoardReviews, requireBoardReviews, requireReviewableLaunch, requireReviewedColumn } from './board-reviews';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
 import { installHostedAccounts } from './team-hosted-accounts';
 import { installBugReplay, installDesignInspection } from './browser-schema';
@@ -325,6 +326,7 @@ export class StudioStore {
     installBugReplay(this.db);
     installQaCoverage(this.db);
     installCardAcceptance(this.db);
+    installBoardReviews(this.db);
     installCardSplits(this.db);
     installQaFixCards(this.db);
     installReviewInbox(this.db);
@@ -839,6 +841,7 @@ export class StudioStore {
       const old = this.column(input.id);
       const name = input.name === undefined ? old.name : trimmed(input.name, 'Column name');
       if (name !== old.name) {
+        requireReviewedColumn(this.db,old.projectId,old.id,name);
         const others = this.db.prepare('SELECT name FROM columns WHERE project_id = ? AND id <> ?').all(old.projectId, old.id) as Array<{ name: string }>;
         if (others.some((item) => item.name.toLocaleLowerCase('de-DE') === name.toLocaleLowerCase('de-DE'))) throw new Error('Spaltenname existiert in diesem Projekt bereits.');
         if (old.name.toLocaleLowerCase('de-DE') === 'to do' && name.toLocaleLowerCase('de-DE') !== 'to do' && this.projectQueue(old.projectId).state !== 'off') throw new Error('To-Do-Spalte erst nach Ausschalten der Warteschlange umbenennen.');
@@ -924,6 +927,7 @@ export class StudioStore {
       const old = this.card(input.id);
       if (old.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
       if (Boolean(old.completedAt) === input.completed) return old;
+      if (input.completed) requireBoardReviews(this.db, old.projectId, old.id);
       assertNoTeamMemberRun(this.db, old.id);
       const stamp = now();
       const completedAt = input.completed ? stamp : null;
@@ -945,6 +949,7 @@ export class StudioStore {
     const destination = this.column(input.columnId);
     if (destination.projectId !== old.projectId) throw new Error('Cannot move a card to another project');
     return this.db.transaction(() => {
+      if (destination.id !== old.columnId) requireBoardReviews(this.db, old.projectId, old.id, destination.name);
       const value = { ...old, columnId: destination.id, position: (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination.id) as { next: number }).next, updatedAt: now() };
       this.db.prepare('UPDATE cards SET column_id = ?, position = ?, updated_at = ? WHERE id = ?').run(value.columnId, value.position, value.updatedAt, input.id);
       if (old.columnId !== destination.id) {
@@ -997,6 +1002,7 @@ export class StudioStore {
         const record = this.db.prepare('INSERT INTO card_column_events (id, card_id, from_column_id, to_column_id, from_column_name, to_column_name, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
         let position = (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination!.id) as { next: number }).next;
         for (const item of cards) if (item.columnId !== destination!.id) {
+          requireBoardReviews(this.db, input.projectId, item.id, destination!.name);
           update.run(destination!.id, position++, stamp, shared ? 1 : 0, item.id);
           record.run(randomUUID(), item.id, item.columnId, destination!.id, this.column(item.columnId).name, destination!.name, stamp);
         }
@@ -1305,6 +1311,7 @@ export class StudioStore {
   createSession(input: { cardId: string; agentId: string; worktreePath?: string | null; codexThreadId?: string | null; codexEphemeral?: boolean }): Session {
     const source = this.card(input.cardId);
     if (source.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+    requireReviewableLaunch(this.db,source.id,this.column(source.columnId).name);
     const selectedAgent = this.agent(input.agentId);
     if (input.codexEphemeral !== undefined && typeof input.codexEphemeral !== 'boolean') throw new Error('Ungültiger Codex-Laufmodus.');
     if (input.codexEphemeral && (selectedAgent.kind !== 'codex' || input.codexThreadId)) throw new Error('Ein ephemerer Codex-Lauf braucht ein neues Codex-Gespräch.');

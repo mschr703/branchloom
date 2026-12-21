@@ -1,7 +1,7 @@
 import type { Card, CardPriority } from '../shared/types';
 
 export type BoardVisibility = 'active' | 'archived' | 'all';
-export interface BoardFilters { query: string; columnId: string; visibility: BoardVisibility; priority?: CardPriority | ''; label?: string }
+export interface BoardFilters { query: string; columnId: string; visibility: BoardVisibility; priority?: CardPriority | ''; label?: string; matchesReviewer?: (id: string, query: string) => boolean | undefined }
 
 export function filterBoardCards(cards: Card[], filters: BoardFilters): Card[] {
   const query = filters.query.trim().toLocaleLowerCase('de-DE');
@@ -11,6 +11,6 @@ export function filterBoardCards(cards: Card[], filters: BoardFilters): Card[] {
     if (filters.columnId && card.columnId !== filters.columnId) return false;
     if (filters.priority && card.priority !== filters.priority) return false;
     if (filters.label && !card.labels.some((label) => label.toLocaleLowerCase('de-DE') === filters.label!.toLocaleLowerCase('de-DE'))) return false;
-    return !query || `${card.title} ${card.description} ${card.labels.join(' ')}`.toLocaleLowerCase('de-DE').includes(query);
+    return !query || filters.matchesReviewer?.(card.id, query) || `${card.title} ${card.description} ${card.labels.join(' ')}`.toLocaleLowerCase('de-DE').includes(query);
   });
 }

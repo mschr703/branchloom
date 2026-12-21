@@ -21,8 +21,17 @@ it('requires a separate access decision before installing on a device', async ()
   const el=document.createElement('div');
   const root=createRoot(el);
   onTestFinished(()=>{ act(()=>root.unmount()); restore.forEach(clean=>clean());vi.unstubAllGlobals(); });
-  await act(async()=>root.render(<ExtensionCatalog language="en" onClose={vi.fn()} />));
+  const manage = vi.fn();
+  await act(async()=>root.render(<ExtensionCatalog language="en" onClose={vi.fn()} onManage={manage} />));
   const click=async (name:string)=>act(async()=>Array.from(el.querySelectorAll('button')).find(b=>b.textContent===name)!.click());
+  await click('Skills');
+  expect(el.textContent).not.toContain('Studio Models');
+  await click('Open in project');
+  expect(manage).toHaveBeenLastCalledWith('skills');
+  await click('Roles');await click('Open in project');
+  expect(manage).toHaveBeenLastCalledWith('roles');
+  await click('Plugins');
+  expect(el.querySelector('[data-library-panel]')).toBeNull();
   await click('Install');
   expect(change).not.toHaveBeenCalled();
   expect(el.textContent).toContain('fixed read-only Luau');

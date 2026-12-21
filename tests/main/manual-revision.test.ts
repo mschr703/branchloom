@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ensureCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { applyManualRevision, captureManualRevision, manualRevisionFiles, manualRevisions, previewManualRevision, setManualRevisionConflictChoice } from '../../src/main/manual-revision';
 import { StudioStore } from '../../src/main/store';
+import { boardReviewData } from '../../src/main/board-reviews';
+import { CustomRoles } from '../../src/main/custom-roles';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 
 const roots: string[] = [];
 const stores: StudioStore[] = [];
@@ -48,6 +51,69 @@ function commitAgent(worktree: string, content: string) {
 }
 
 describe('manual file revisions', () => {
+  it.each([false, true])('requires the approved worktree result before writing a changed file (new commit=%s)', async newer => {
+    const { store, card, project, repo, worktree, base } = fixture();
+    const profile = store.agents().find(a => a.enabled)!;
+    const session = store.createSession({ cardId: card.id, agentId: profile.id, worktreePath: worktree.path });
+    recordSessionLaunch(store, { sessionId: session.id, agentName: profile.name, agentKind: profile.kind, mode: 'one-shot',
+      configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: ['manual-prompt'],
+      promptDelivery: 'argv', git: captureRunGit(worktree.path, 'card-worktree') });
+    commitAgent(worktree.path, base.replace('validation=none', 'validation=required'));
+    store.finishSession(session.id, 'exited', 0);
+    expect(await recordSessionGitResult(store, session.id, worktree.path)).toBe(true);
+    const manual = base.replace('title=Old', 'title=Clear');
+    writeFileSync(join(repo, 'form.txt'), manual);
+    const revision = captureManualRevision(store, { cardId: card.id, path: 'form.txt' });
+    const check = boardReviewData(store.db, project.id, {
+      action: 'assign', revision: 0, role: 'qa', cardIds: [card.id], required: true,
+    }, true, null).reviews[0]!;
+    const initial = previewManualRevision(store, revision.id);
+    const apply = (preview = initial) => applyManualRevision(store, { revisionId: revision.id,
+      confirm: true, previewToken: preview.previewToken });
+    expect(() => apply()).toThrow('Pflichtprüfung');
+    expect(readFileSync(join(repo, 'form.txt'), 'utf8')).toBe(manual);
+    expect(manualRevisions(store, card.id)[0]?.appliedAt).toBeNull();
+    boardReviewData(store.db, project.id, {
+      action: 'sign', revision: 1, id: check.id, version: check.version, confirmed: true,
+    }, true, null);
+    if (newer) {
+      // The new preview is fresh, but the approval belongs to a different commit.
+      commitAgent(worktree.path, base.replace('validation=none', 'validation=strict'));
+      const fresh = previewManualRevision(store, revision.id);
+      expect(fresh.sourceHead).not.toBe(initial.sourceHead);
+      expect(() => apply(fresh)).toThrow('Pflichtprüfung');
+      expect(readFileSync(join(repo, 'form.txt'), 'utf8')).toBe(manual);
+      expect(manualRevisions(store, card.id)[0]?.appliedAt).toBeNull();
+    } else {
+      expect(apply().appliedAt).toBeTruthy();
+      expect(readFileSync(join(repo, 'form.txt'), 'utf8')).toBe(manual.replace('validation=none', 'validation=required'));
+    }
+  });
+
+  it('enforces project role checks for agent edits while keeping an unchanged manual resolution available', async () => {
+    const { store, card, project, repo, worktree, base } = fixture();
+    const roles = new CustomRoles(store, {} as never);
+    await roles.handle({ projectId: project.id, action: 'save', revision: 0, role: {
+      agentId: store.agents().find(a => a.enabled)!.id, name: 'Reviewer', mission: 'Check the form.',
+      mode: 'required', advisor: null, tools: [], skills: [],
+    } });
+    commitAgent(worktree.path, base.replace('title=Old', 'title=Agent'));
+    const manual = base.replace('title=Old', 'title=Manual');
+    writeFileSync(join(repo, 'form.txt'), manual);
+    const revision = captureManualRevision(store, { cardId: card.id, path: 'form.txt' });
+    const preview = previewManualRevision(store, revision.id);
+    const choose = (choice: 'manual' | 'agent') => {
+      const result = setManualRevisionConflictChoice(store, { revisionId: revision.id, previewToken: preview.previewToken,
+        conflictId: preview.conflicts[0]!.id, choice });
+      return applyManualRevision(store, { revisionId: revision.id, previewToken: preview.previewToken,
+        resolutionToken: result.resolutionToken, confirm: true });
+    };
+    expect(() => choose('agent')).toThrow('integration test');
+    expect(readFileSync(join(repo, 'form.txt'), 'utf8')).toBe(manual);
+    expect(choose('manual').appliedAt).toBeTruthy();
+    expect(readFileSync(join(repo, 'form.txt'), 'utf8')).toBe(manual);
+  });
+
   it('captures an explicit target revision and applies non-overlapping agent edits to one file', () => {
     const { store, card, repo, worktree, base } = fixture();
     commitAgent(worktree.path, base.replace('validation=none', 'validation=required'));

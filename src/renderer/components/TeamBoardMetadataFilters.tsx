@@ -5,11 +5,14 @@ import { boardLabels } from '../board-language';
 import { languageLocale, type LanguagePreference } from '../language';
 import './team-board-metadata-filters.css';
 
+import type { ReviewData } from './useBoardReviewData';
+import { ReviewFilter } from './BoardReviews';
+
 type Metadata = Pick<CollaborativeTeamBoard['cards'][number], 'priority' | 'labels'>;
 const labelKey = (name: string) => name.toLocaleLowerCase('de-DE');
 
 /** Match only the current authenticated projection. Never persist project text as a preference. */
-export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefined, language: LanguagePreference) {
+export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefined, language: LanguagePreference, reviews?: ReviewData) {
   const t = boardLabels(language);
   const [priority, setPriority] = useState<Metadata['priority'] | ''>('');
   const [selected, setSelected] = useState('');
@@ -26,7 +29,7 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
     if (selected && !label) setSelected('');
   }, [selected, label]);
 
-  const active = Boolean(priority || label);
+  const active = Boolean(priority || label || reviews?.filter);
   const matches = (card: Metadata) => (!priority || priority === card.priority)
     && (!label || Boolean(card.labels?.some(name => labelKey(name) === selected)));
   const controls = <details className="board-filter-options remote-team-metadata-filter"
@@ -57,7 +60,8 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
           {labels.map(name => <option key={name} value={name}>{name}</option>)}
         </select>
       </label>}
+      {reviews && <ReviewFilter model={reviews} />}
     </div>
   </details>;
-  return { active, matches, controls, scopeKey: JSON.stringify([priority, label]) };
+  return { active, matches, controls, scopeKey: JSON.stringify(reviews?.filter ? [priority, label, reviews.filter] : [priority, label]) };
 }

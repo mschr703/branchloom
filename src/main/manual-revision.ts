@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { ManualMergePreview, ManualRevision } from '../shared/manual-revision';
 import { reviewCardWorktree } from './git-worktree';
+import { requireRoleChecks } from './custom-roles';
 import type { StudioStore } from './store';
 
 const MAX_TEXT = 128 * 1024;
@@ -268,20 +269,24 @@ export function applyManualRevision(store: StudioStore, input: { revisionId: str
     const target = safePath(review.targetPath, preview.revision.path);
     const original = readFileSync(target);
     if (hash(original) !== preview.revision.targetHash) throw new Error('Target file changed; no file was written.');
-    const temporary = join(dirname(target), `.branchloom-manual-${randomUUID()}.tmp`);
-    const handle = openSync(temporary, 'wx', lstatSync(target).mode);
-    try {
-      try { writeFileSync(handle, preview.resolvedCombined, 'utf8'); fsyncSync(handle); }
-      finally { closeSync(handle); }
-      if (hash(readFileSync(safePath(review.targetPath, preview.revision.path))) !== preview.revision.targetHash)
-        throw new Error('Target file changed during preparation; no file was written.');
-      const finalReview = reviewCardWorktree(store, preview.revision.cardId);
-      if (!finalReview || finalReview.targetBranch !== preview.revision.targetBranch || finalReview.targetHead !== preview.targetHead
-        || finalReview.sourceHead !== preview.sourceHead || finalReview.sourceStatus.length
-        || mergeBase(finalReview.targetPath, finalReview.targetHead, finalReview.sourceHead) !== preview.revision.baseHead)
-        throw new Error('Git changed during preparation; no file was written.');
-      renameSync(temporary, target);
-    } finally { try { unlinkSync(temporary); } catch { /* Renamed or failed temporary file. */ } }
+    // Keeping the existing manual bytes records the decision without adopting or rewriting a file.
+    if (preview.resolvedCombined !== preview.manual) {
+      requireRoleChecks(store, preview.revision.projectId, preview.revision.cardId, review.sourceHead);
+      const temporary = join(dirname(target), `.branchloom-manual-${randomUUID()}.tmp`);
+      const handle = openSync(temporary, 'wx', lstatSync(target).mode);
+      try {
+        try { writeFileSync(handle, preview.resolvedCombined, 'utf8'); fsyncSync(handle); }
+        finally { closeSync(handle); }
+        if (hash(readFileSync(safePath(review.targetPath, preview.revision.path))) !== preview.revision.targetHash)
+          throw new Error('Target file changed during preparation; no file was written.');
+        const finalReview = reviewCardWorktree(store, preview.revision.cardId);
+        if (!finalReview || finalReview.targetBranch !== preview.revision.targetBranch || finalReview.targetHead !== preview.targetHead
+          || finalReview.sourceHead !== preview.sourceHead || finalReview.sourceStatus.length
+          || mergeBase(finalReview.targetPath, finalReview.targetHead, finalReview.sourceHead) !== preview.revision.baseHead)
+          throw new Error('Git changed during preparation; no file was written.');
+        renameSync(temporary, target);
+      } finally { try { unlinkSync(temporary); } catch { /* Renamed or failed temporary file. */ } }
+    }
     const appliedAt = stamp();
     store.db.prepare('UPDATE manual_file_revisions SET applied_at = ?, applied_hash = ? WHERE id = ? AND applied_at IS NULL')
       .run(appliedAt, hash(preview.resolvedCombined), preview.revision.id);

@@ -36,6 +36,8 @@ export function RepositoryReport({ projectId, language }: { projectId: string; l
   if (!report) return null;
   return <details className="repository-report">
     <summary>{label} <code>{report.head.slice(0, 8)}</code> · {report.total}</summary>
+    {report.formats?.length ? <ul>{report.formats.map(({tool,count}) =>
+      <li key={tool}><strong>{tool}</strong> · {count}</li>)}</ul> : null}
     <ul>{report.groups.map(group => <li key={group.extension}>{group.extension || other} · {group.count}</li>)}
       {report.total > report.groups.reduce((n,x)=>n+x.count,0) &&
         <li>+ {report.total - report.groups.reduce((n,x)=>n+x.count,0)}</li>}

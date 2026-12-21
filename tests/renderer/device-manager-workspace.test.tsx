@@ -333,12 +333,19 @@ it('uses one dialog from Team and the top bar and keeps the unsent public draft 
   expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
-it('opens verified handoffs from project chat and ends an armed window before showing another manager', async () => {
+it.each([false, true])('opens handoffs from project chat and respects the project permission (delegated: %s)', async delegated => {
   const { host, service, click, confirm } = await load('owner', true);
+  const delegation = { revision: 1, policy: { actions: ['handoff'], roles: ['design'], calls: 1, seconds: 30, repeats: 0 },
+    recent: [], used: 0 };
+  if (delegated) {
+    const settings = await service.deviceManagerSettings();
+    service.deviceManagerSettings.mockResolvedValue({ ...settings, delegation });
+  }
   const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) => {
     const data = { ...cmd, managerId: 'planner', managerRevision: 1, limit: 5, attempts: 0, automaticAttempts: 0,
+      ...(delegated && { delegation }),
       profiles: [{ role: 'design', name: 'Louise', criteria: [] }], offers: [], opinions: [] };
-    if (cmd.action === 'inspect') return { ...data, approval: 'activation' };
+    if (cmd.action === 'inspect') return { ...data, ...(delegated && { approval: 'activation' }) };
     if (cmd.action === 'arm') return { ...data, window: { role: 'design', remaining: 1, permit: 'permit', expiresAt: Date.now() + 900_000 } };
     return null;
   });
@@ -354,13 +361,25 @@ it('opens verified handoffs from project chat and ends an armed window before sh
   expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect']);
   const toggle = host.querySelector('.manager-followups button');
   expect(document.activeElement).toBe(toggle);
+  if (!delegated) {
+    expect(host.querySelector('.manager-followups select')).toBeNull();
+    await click(chatButton);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect', 'stop']);
+    return;
+  }
+  await click('.manager-followups summary');
   const [role, count] = host.querySelectorAll<HTMLSelectElement>('.manager-followups select');
+  expect([...role!.options].map(option => option.value)).toEqual(['', 'design']);
+  expect([...count!.options].map(option => option.value)).toEqual(['', '1']);
   for (const [select, value] of [[role, 'design'], [count, '1']] as const) await act(async () => {
     select!.value = value;
     select!.dispatchEvent(new Event('change', { bubbles: true }));
   });
   const enable = [...host.querySelectorAll<HTMLButtonElement>('.manager-followups button')].find(item => item.textContent === 'Für 15 Minuten aktivieren');
   await act(async () => enable!.click());
+  expect(followup).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'arm', role: 'design', minutes: 15,
+    attempts: 1, confirmed: true, approval: 'activation' }));
   await click(chatButton);
   expect(confirm).toHaveBeenCalledOnce();
   expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect', 'arm']);

@@ -61,6 +61,7 @@ import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
+import { BoardReviewService } from './board-review-service';
 import { CustomRoles, cardRoleContext } from './custom-roles';
 import { DeviceExtensions } from './extensions';
 import { TeamRemoteClient } from './team-remote-client';
@@ -1565,6 +1566,7 @@ function installIpc(): void {
   bind('setProjectRunPause', (input: Parameters<StudioAPI['setProjectRunPause']>[0]) => {
     const state = setProjectRunPause(db, input);
     if (input.paused) {
+      boardReviewService.cancelProject(input.projectId);
       specialists.cancelProject(input.projectId);
       visualChecks.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
@@ -1666,7 +1668,10 @@ function installIpc(): void {
   bind('reviewProjectConflicts', (projectId: string) => reviewProjectConflicts(db, projectId));
   bind('integrationQueue', (projectId: string) => integrationQueue(db, projectId));
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
+  const boardReviewService = new BoardReviewService(db, teamRemoteClient);
+  app.once('before-quit', () => boardReviewService.dispose());
   const roles = new CustomRoles(db, teamRemoteClient);
+  bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
   const extensions = new DeviceExtensions(db);
   const resultModels = new ResultModelService(db, agentSetup, undefined, undefined,
@@ -6766,12 +6771,14 @@ app.on('before-quit', () => {
   devAccountBrowser = null;
   apiContractHttp?.dispose();
   apiContractHttp = null;
-  store?.close();
-  store = null;
 });
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('will-quit', () => {
+  // The final renderer polls and the before-quit cancellation handlers still use the store.
+  // Close it once every window is gone, before removing any disposable profile.
+  store?.close();
+  store = null;
   if (smokeDataDirectory) {
     try { rmSync(smokeDataDirectory, { recursive: true, force: true }); } catch { /* OS may still hold a cache file briefly. */ }
   }

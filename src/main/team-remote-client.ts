@@ -1,3 +1,4 @@
+import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedData, type Change as RepoChange } from './project-repository-data';
 import { checkedRunRepository, repositoryChanged, requireRunRepository, type RunRepository } from './project-repository-run';
 import type { RepoScope } from '../shared/project-repositories';
@@ -2113,6 +2114,14 @@ export class TeamRemoteClient {
     const data = await this.projectRead(input, `/v1/projects/${projectId}/cards/${cardId}/handoff-preview`,
       undefined, 15_000, MAX_COORDINATION_RESPONSE);
     return checkedTeamHandoffPreview(data, projectId, cardId);
+  }
+
+  async boardReviews(input: { workspaceId: string; expectedMemberId: string; projectId: string },
+    change: BoardReviewChange) {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(invalidCoordination);
+    const data = await this.projectRead(input, '/v1/projects/' + input.projectId + '/board-reviews',
+      change.action === 'list' ? undefined : { ...change }, 15_000, 1_500_000);
+    return checkedBoardReviewData(data);
   }
 
   async teamCoordination(input: TeamCoordinationTarget): Promise<TeamCoordinationSnapshot> {

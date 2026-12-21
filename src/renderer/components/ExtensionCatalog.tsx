@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, ChartColumn, Search, X } from 'lucide-react';
+import { Box, ChartColumn, Search, BookOpen, UserRoundCheck, X } from 'lucide-react';
 import type { ExtensionChange, ExtensionState } from '../../shared/extensions';
 import type { LanguagePreference } from '../language';
 import { extensionCopy } from './extension-copy';
 import './extensions.css';
 
-export function ExtensionCatalog({ language, onClose }: { language: LanguagePreference; onClose: () => void }) {
+export type LibraryPanel = 'skills' | 'roles';
+export function ExtensionCatalog({ language, onClose, onManage }: {
+  language: LanguagePreference; onClose: () => void; onManage?: (target: LibraryPanel) => void;
+}) {
   const t = extensionCopy(language);
   const dialog = useRef<HTMLDialogElement>(null);
   const [entries, setEntries] = useState<ExtensionState[]>();
-  const [installed, setInstalled] = useState(false);
+  const [tab, setTab] = useState<'catalog'|'installed'|'plugins'|LibraryPanel>('catalog');
   const [query, setQuery] = useState('');
   const [pending, setPending] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -23,8 +26,11 @@ export function ExtensionCatalog({ language, onClose }: { language: LanguagePref
     return () => { current = false; element.close(); };
   }, []);
   const description = (entry: ExtensionState) => t(entry.id === 'studio-models' ? 'studio' : 'report');
-  const visible = entries?.filter(entry => (!installed || entry.installed)
-    && [entry.name, description(entry), entry.publisher].some(text => text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+  const matches = (...fields: string[]) => fields.some(field => field.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const visible = entries?.filter(entry => (tab === 'catalog' || tab === 'plugins' || (tab === 'installed' && entry.installed))
+    && matches(entry.name, description(entry), entry.publisher, t('plugins')));
+  const panels = (['skills','roles'] as const).filter(key => (tab === 'catalog' || tab === key)
+    && matches(t(key), t(key === 'roles' ? 'rolesInfo' : 'skillsInfo')));
   async function change(entry: ExtensionState, action: ExtensionChange['action']) {
     if (busy) return;
     setBusy(true); setFailed(false);
@@ -42,23 +48,25 @@ export function ExtensionCatalog({ language, onClose }: { language: LanguagePref
       <button className="icon-button" aria-label={t('close')} onClick={onClose}><X size={18}/></button>
     </header>
     <div className="extension-filters">
-      {(['catalog','installed'] as const).map(key => <button key={key} type="button" aria-pressed={installed === (key === 'installed')}
-        onClick={() => { setInstalled(key === 'installed'); setPending(undefined); }}>{t(key)}</button>)}
+      {(['catalog','plugins','skills','roles','installed'] as const).map(key => <button key={key} type="button" aria-pressed={tab === key}
+        onClick={() => { setTab(key); setPending(undefined); }}>{t(key)}</button>)}
       <label><Search size={16}/><input type="search" placeholder={t('search')} aria-label={t('search')} value={query}
         onChange={event => { setQuery(event.target.value); setPending(undefined); }}/></label>
     </div>
     {failed && <p role="alert">{t('error')}</p>}
-    {visible?.length === 0 && <p role="status">{t('empty')}</p>}
+    {!panels.length && visible?.length === 0 && <p role="status">{t('empty')}</p>}
     <div aria-busy={busy || (!entries && !failed)} className="extension-list">
       {visible?.map(entry => <article key={entry.id}>
         {entry.id === 'studio-models' ? <Box aria-hidden size={22}/> : <ChartColumn aria-hidden size={22}/>}
         <div>
           <h3>{entry.name}</h3>
           <p>{description(entry)}</p>
-          <small>{entry.publisher} · v{entry.version}</small>
+          <small>{entry.publisher} · {entry.installedVersion && entry.installedVersion !== entry.version &&
+            <>v{entry.installedVersion} → </>}v{entry.version}</small>
+          {entry.review && !entry.blocked && entry.installedVersion !== entry.version && <p>{t('accessSame')}</p>}
         </div>
         <div className="extension-actions">
-          {(!entry.installed || entry.review) ? <button className="secondary-button" disabled={busy}
+          {entry.blocked ? <small role="status">{t('blocked')}</small> : (!entry.installed || entry.review) ? <button className="secondary-button" disabled={busy}
             aria-expanded={pending === entry.id} onClick={() => setPending(pending === entry.id ? undefined : entry.id)}>
             {t(entry.review ? 'review' : 'install')}</button>
             : <button className="secondary-button" disabled={busy}
@@ -66,7 +74,7 @@ export function ExtensionCatalog({ language, onClose }: { language: LanguagePref
           {entry.installed && <button className="text-button" disabled={busy}
             onClick={() => void change(entry, 'remove')}>{t('remove')}</button>}
         </div>
-        {pending === entry.id && <section>
+        {!entry.blocked && pending === entry.id && <section>
           <strong>{t('access')}</strong>
           <ul>{entry.permissions.map(permission => <li key={permission}>
             {t(({ 'studio:discover': 'discovery', 'studio:read-selection': 'selection', 'git:read-tree': 'git' } as const)[permission])}
@@ -74,6 +82,15 @@ export function ExtensionCatalog({ language, onClose }: { language: LanguagePref
           <button className="primary-button" disabled={busy} onClick={() => void change(entry, 'install')}>{t('allow')}</button>
           <button className="text-button" disabled={busy} onClick={() => setPending(undefined)}>{t('cancel')}</button>
         </section>}
+      </article>)}
+      {panels.map(key => <article key={key} data-library-panel={key}>
+        {key === 'roles' ? <UserRoundCheck size={22} aria-hidden /> : <BookOpen size={22} aria-hidden />}
+        <div><h3>{t(key)}</h3><p>{t(key === 'roles' ? 'rolesInfo' : 'skillsInfo')}</p>
+          {!onManage && <small>{t('openProject')}</small>}</div>
+        {onManage && <div className="extension-actions">
+          <button type="button" className="secondary-button" disabled={busy}
+            aria-label={t(key) + ' · ' + t('manage')} onClick={() => onManage(key)}>{t('manage')}</button>
+        </div>}
       </article>)}
     </div>
   </dialog>;

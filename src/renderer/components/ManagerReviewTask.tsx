@@ -7,6 +7,7 @@ import type { CardPriority } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import { useUiLanguage } from '../ui-language';
 import { taskLabels } from './review-task-language';
+import { followupLabels } from './manager-followup-language';
 import { ReviewTaskSource } from './ReviewTaskSource';
 
 type Props = {
@@ -27,6 +28,7 @@ export function ManagerReviewTask({ scope, answer, board, members, editing, susp
   const [assignee, setAssignee] = useState('');
   const [column, setColumn] = useState('');
   const [priority, setPriority] = useState<CardPriority>('none');
+  const [correction, setCorrection] = useState(false);
   const [date, setDate] = useState('');
   const [preview, setPreview] = useState<ReviewTaskPreview>();
   const [receipt, setReceipt] = useState<ReviewTaskReceipt>();
@@ -96,18 +98,27 @@ export function ManagerReviewTask({ scope, answer, board, members, editing, susp
 
   if (suspended) return null;
   if (!editing && taskId) return <div className="device-manager-actions">
-    <strong role="status">{t('created')}</strong>
+    <strong role="status">{t('created')}{receipt && person && <> · <bdi>{person.displayName}</bdi></>}</strong>
+    {correction && receipt && <small>{t('recheckHint')}</small>}
     {onOpenCard && <button className="text-button" type="button" disabled={disabled}
       onClick={() => onOpenCard(taskId)}>{t('open')} · <bdi>{linked?.title ?? title.trim()}</bdi></button>}
   </div>;
+  if (sourceCard?.reviewSource || answer.recheckOf) return null;
   if (!board.supportsReviewTasks || typeof window.studio.managerReviewTask !== 'function') return <small>{t('legacy')}</small>;
   if (!editing) return !destinations.length || !eligible.length ? <small>{t('unavailable')}</small>
-    : <button className="secondary-button small" type="button" disabled={disabled} onClick={() => {
+    : <div className="device-manager-actions"><button className="secondary-button small" type="button" disabled={disabled} onClick={() => {
       setColumn(destination(destinations[0]!)); choose(answer.runId);
-    }}>{t('draft')}</button>;
+    }}>{t('draft')}</button>
+      <button className="text-button" type="button" disabled={disabled} onClick={() => {
+        setCorrection(true);
+        setTitle([t('repair'), followupLabels(language)(answer.focus), answer.title].join(' · ').slice(0, 160));
+        setText(t(answer.focus));
+        setColumn(destination(destinations[0]!)); choose(answer.runId);
+      }}>{t('correction')}</button>
+    </div>;
   const edit = () => { setPreview(undefined); setNotice(undefined); };
   const cancel = () => {
-    edit(); setText(''); setDate(''); setPriority('none'); setAssignee('');
+    edit(); setCorrection(false); setText(''); setDate(''); setPriority('none'); setAssignee('');
     setTitle((t('name') + ' · ' + answer.title).slice(0, 160)); choose();
   };
   return <section className="manager-review-task" aria-label={t('name')}>

@@ -1,5 +1,5 @@
 dialog.extension-library {
-  width: min(680px, calc(100vw - 32px)); max-height: min(740px, 88dvh); padding: 0;
+  width: min(750px, calc(100vw - 32px)); max-height: min(740px, 88dvh); padding: 0;
   background: var(--surface); color: var(--text); border: 1px solid var(--border);
   border-radius: 12px; box-shadow: 0 16px 48px #18161320; font-size: 14px; line-height: 1.5;
 }
@@ -18,7 +18,7 @@ dialog.extension-library {
 .extension-filters button { padding: 12px 0; font: inherit; color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: none; }
 .extension-filters button[aria-pressed=true] { border-color: currentColor; color: var(--text); font-weight: 560; }
 .extension-filters label { display: flex; align-items: center; margin-left: auto; gap: 8px; color: var(--muted); }
-.extension-filters input { font: inherit; background: transparent; padding: 6px; border: 0; color: var(--text); width: min(225px, 58vw); }
+.extension-filters input { font: inherit; background: transparent; padding: 6px; border: 0; color: var(--text); width: min(224px, 58vw); }
 .extension-list { overflow: auto; overscroll-behavior: contain; padding: 0 24px; }
 .extension-library article { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 14px; padding: 22px 0; }
 .extension-library article + article { border-top: 1px solid var(--border); }
@@ -29,6 +29,11 @@ dialog.extension-library {
 .extension-library button, .repository-report summary { cursor: pointer; }
 .extension-library :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .repository-report ul { display: flex; gap: 8px 20px; flex-wrap: wrap; padding: 8px 0; list-style: none; color: var(--muted); }
+.extension-library [data-library-panel] .extension-actions { justify-content: center; }
+@media (max-width: 730px) {
+  .extension-filters { gap: 2px 14px; }
+  .extension-filters label { order: -1; width: 100%; }
+}
 @media (max-width: 580px) {
   .extension-library article { grid-template-columns: auto minmax(0,1fr); }
   .extension-actions { grid-column: 2; flex-flow: row wrap; }

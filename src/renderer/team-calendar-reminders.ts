@@ -163,7 +163,7 @@ export function dueTeamReminders(events: TeamCalendarEvent[], scope: TeamReminde
       ? Math.max(initialMs, new Date(snooze).getTime()) : initialMs;
     const deliveryAt = quietUntil(new Date(scheduledMs), selected);
     if (currentMs < deliveryAt.getTime()) continue;
-    due.push({ key, event, dueAt: deliveryAt.toISOString(), late: currentMs >= startsMs });
+    due.push({ key, event, dueAt: deliveryAt.toISOString(), late: currentMs > startsMs });
   }
   return due.sort((left, right) => left.dueAt.localeCompare(right.dueAt) || left.key.localeCompare(right.key));
 }

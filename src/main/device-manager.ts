@@ -12,6 +12,7 @@ import type { CodexTokenUsage } from '../shared/usage';
 import { memberRunFreshness } from '../shared/member-run-freshness';
 import { validCalendarDate } from '../shared/card-schedule';
 import { recentFailure } from '../shared/manager-recent-run';
+import { deviceManagerMemory } from './device-manager-memory';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../shared/team-manager-coordination';
@@ -98,7 +99,7 @@ function proposals(result: DeviceManagerResult, targets: Target[]): TeamManagerP
   });
 }
 
-function activity(card: CollaborativeTeamBoard['cards'][number], observedAt: string): string {
+function activity(card: CollaborativeTeamBoard['cards'][number], observedAt: string, staleAgreement: boolean): string {
   if (card.memberRun?.stopRequestedAt) return 'Stopp angefordert';
   if (card.memberRun?.state === 'reserved') return 'Lauf reserviert';
   if (card.memberRun?.state === 'dispatching') return 'Start angefordert';
@@ -106,6 +107,7 @@ function activity(card: CollaborativeTeamBoard['cards'][number], observedAt: str
     ? 'Laufend gemeldet' : 'Status ungewiss';
   if (card.runningSince) return 'Laufend gemeldet';
   if (card.completedAt) return 'Als erledigt markiert';
+  if (staleAgreement) return 'Absprache veraltet';
   if (card.coordination?.openQuestions) return 'Offene Rückfragen in der Absprache';
   return 'Kein aktiver Lauf gemeldet';
 }
@@ -182,22 +184,24 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
     for (const card of board.cards) {
       const column = columns.get(card.columnId);
       if (!column || !validManagerId(card.id) || !Number.isSafeInteger(card.revision) || card.revision < 0) fail(errors.input);
-      const group = focused ? overview.groups.find(item => item.cardIds.includes(card.id)) : undefined;
+      const group = runActivity ? undefined : overview.groups.find(item => item.cardIds.includes(card.id));
+      const stale = !!group && (group.stale || group.expectedCards[card.id] !== card.revision);
       const selected = focused && cards.length === 0;
-      const progress = runActivity ?? (selected && recentFailure(board, card) ? 'Zuletzt Fehler gemeldet' : activity(card, board.observedAt));
+      const progress = runActivity ?? (selected && recentFailure(board, card) ? 'Zuletzt Fehler gemeldet' : activity(card, board.observedAt, stale));
       const extra = focused ? topicState[specialistStep(card, group)] : '';
       const due = selected && card.plannedDueDate && validCalendarDate(card.plannedDueDate) ? 'Termin ' + card.plannedDueDate : '';
       const fact = { number: cards.length + 1, title: field(card.title, 160), column: field(column, 80),
         activity: [progress, !progress.startsWith(extra) && extra, due].filter(Boolean).join(' · '),
         linked: Boolean(card.coordination) || linked.has(card.id.toLowerCase()) };
       size += Buffer.byteLength(JSON.stringify(fact)) + Number(cards.length > 0);
-      // Reserve up to 6 KiB for two validated, 660-character opinions and fixed next steps.
-      if (cards.length >= 200 || size > 58 * 1024) { truncated = true; break; }
+      // Reserve 6 KiB for two specialist opinions and 2 KiB for numbered project facts.
+      if (cards.length >= 200 || size > 56 * 1024) { truncated = true; break; }
       cards.push(fact);
       targets.push({ id: card.id, revision: card.revision, available: !fact.linked && !card.memberRun && !card.runningSince
         && !card.completedAt && !obviousTerminalColumnName(column) });
     }
-    return { cards, targets, truncated, bytes: deviceManagerPromptSize(question, cards), mask };
+    const { memory, bindings } = runActivity ? { memory: undefined, bindings: [] } : deviceManagerMemory(board, overview, cards.length);
+    return { cards, targets, truncated, bytes: deviceManagerPromptSize(question, cards, undefined, memory), mask, memory, bindings };
   } catch { fail(errors.input); }
 }
 
@@ -227,7 +231,9 @@ export class DeviceManagerService {
       const active: Active = { scope, controller, agentId: agent.id, offers: [], deputy: facts.deputy, followup: stillCurrent };
       this.active = active;
       const { delegation } = facts.settings;
-      const cardId = facts.events.find(event => event.runId === runId)?.cardId;
+      const currentCardId = facts.events.find(event => event.runId === runId)?.cardId;
+      // Rechecks count against the same source and role as the first automatic consultation.
+      const cardId = facts.board.cards.find(card => card.id === currentCardId)?.reviewSource?.cardId ?? currentCardId;
       let timeout: ReturnType<typeof setTimeout> | undefined;
       let entry: string | undefined;
       try {
@@ -493,7 +499,7 @@ export class DeviceManagerService {
       board = { ...board, cards: relevantTitles(board.cards, question) };
       projection = projectCards(board, overview, question, names, false);
     }
-    const { cards, targets, truncated, bytes, mask } = projection;
+    const { cards, targets, truncated, bytes, mask, memory } = projection;
     const group = focus && !runId ? overview.groups.find(item => item.cardIds.includes(focus.cardId)) : undefined;
     if (agentQuestion) {
       const { ref, includeText, topic } = agentQuestion;
@@ -547,9 +553,10 @@ export class DeviceManagerService {
     // State and freshness have already been checked and remain bound to the preview.
     const runs = group?.runs.map(run => agentQuestion && run.state === 'running' ? { ...run, at: null } : run);
     const digest = hash([membership, settings.revision, settings.delegation?.revision, agent, question, cards, targets, truncated, bindings, specialists, skills.revision,
-      evidence, focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, runs]]);
+      memory, projection.bindings, evidence, focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, runs]]);
     return { agent, connection, digest, targets, mask, specialists, deputy, blocker, preview: { ...settings, cards, question, truncated,
-      bytes: blocker ? deviceManagerPromptSize(question, cards, blocker) : bytes,
+      bytes: blocker ? deviceManagerPromptSize(question, cards, blocker, memory) : bytes,
+      ...(memory && { memory }),
       ...(runId ? { runId } : {}),
       ...(agentQuestion ? { agentQuestion, ...(blocker?.text && { agentQuestionText: blocker.text }) } : {}),
       ...(focus ? { focus: { cardId: focus.cardId, revision: focus.revision },
@@ -721,7 +728,8 @@ export class DeviceManagerService {
       const budget = this.charge(scope);
       let managerTokens: CodexTokenUsage | undefined;
       const result = await this.invoke(active, before.connection, () => this.run({ agent: before.agent, signal, question,
-        cards: before.preview.cards, ...(input.focus ? { focused: true as const } : {}),
+        cards: before.preview.cards, ...(before.preview.memory && { memory: before.preview.memory }),
+        ...(input.focus ? { focused: true as const } : {}),
         ...(before.preview.truncated && { partial: true as const }),
         ...(before.preview.runId ? { runOnly: true as const } : {}),
         ...(before.blocker ? { blocker: before.blocker } : {}),

@@ -39,6 +39,35 @@ it('keeps extension grants local and separates disable, enable, removal and perm
   expect(ext.catalog().every(entry => !entry.installed)).toBe(true);
 });
 
+it('blocks withdrawn releases immediately on client update and keeps removal available',async()=>{
+  const {store,change,projectId}=setup();
+  change('install');
+  const app = new DeviceExtensions(store,['repository-report@1.0.0']);
+  expect(app.catalog().find(x=>x.id==='repository-report')).toMatchObject({
+    installed:true, installedVersion:'1.0.0', enabled:false, blocked:true,
+  });
+  await expect(app.report(projectId)).rejects.toThrow('disabled');
+  for(const action of ['install','enable'] as const) {
+    expect(()=>app.change({id:'repository-report',version:'1.0.0',action})).toThrow('withdrawn');
+  }
+  app.change({id:'repository-report',version:'1.0.0',action:'remove'});
+  expect(new DeviceExtensions(store).enabled('repository-report')).toBe(false);
+});
+
+it('reports recognizable file formats without inferring the engine from generic files',async()=>{
+  const { root, projectId, ext, change } = setup();
+  const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.invalid',
+    '-c','commit.gpgsign=false', ...args], {cwd:root,windowsHide:true});
+  git('init','-q');
+  const names=['wheel.BLEND','shop.prefab','terrain.tscn','sphere.glb','world.gltf','server.cs','robot.gd'];
+  for(const name of names)writeFileSync(join(root,name),'private-content');
+  git('add','--force',...names); git('commit','-qm','Initial');
+  change('install');
+  const result=await ext.report(projectId);
+  expect(result.formats).toEqual([{tool:'Blender',count:1},{tool:'Godot',count:1},{tool:'Unity',count:1},{tool:'glTF',count:2}]);
+  expect(JSON.stringify(result)).not.toMatch(/wheel|terrain|sphere|private-content|server/);
+});
+
 it('counts only files from a committed tree and returns no names, contents or paths', async () => {
   const { root, projectId, ext, change } = setup();
   const git = (...args:string[]) => execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.invalid',

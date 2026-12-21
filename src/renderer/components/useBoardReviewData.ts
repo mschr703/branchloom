@@ -1,0 +1,108 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { BoardReview, BoardReviewRequest, BoardReviewState } from '../../shared/board-reviews';
+import type { RoleScope } from '../../shared/custom-roles';
+import type { LanguagePreference } from '../language';
+import { reviewCopy } from './board-review-language';
+import { agentKindName } from './AgentIdentity';
+
+export type ReviewCard = {
+  id: string; title: string; columnId: string; description?: string;
+  completedAt?: string | null; archivedAt?: string | null;
+  updatedAt?: string; revision?: number;
+};
+
+type WithoutScope<T> = T extends RoleScope ? Omit<T, keyof RoleScope> : never;
+type Action = WithoutScope<BoardReviewRequest>;
+
+export function reviewProfile(agent: BoardReviewState['agents'][number], language: LanguagePreference) {
+  const provider = agentKindName(agent.kind as Parameters<typeof agentKindName>[0], language);
+  return [agent.name, agent.name !== provider && provider].filter(Boolean).join(' · ');
+}
+
+export type ReviewData = ReturnType<typeof useBoardReviewData>;
+
+export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[], language: LanguagePreference, paused: boolean, editable = true) {
+  const [snapshot, setSnapshot] = useState<{ scope: RoleScope; state: BoardReviewState }>();
+  const [error, setError] = useState(false);
+  const [pending, setPending] = useState<Action>();
+  const [filter, setFilter] = useState('');
+  const generation = useRef(0);
+  const lock = useRef<Action | undefined>(undefined);
+  const { projectId, team } = scope ?? {};
+  const identity = useMemo(() => projectId && typeof window !== 'undefined' && typeof window.studio?.boardReviews === 'function'
+    ? { projectId, ...(team && { team }) } : null, [projectId, team?.workspaceId, team?.expectedMemberId]);
+  const stored = snapshot?.scope === identity ? snapshot.state : undefined;
+  const data = stored?.canEdit && !editable ? { ...stored, canEdit: false } : stored;
+  const marker = JSON.stringify(cards.map(c => [c.id, c.completedAt, c.archivedAt, c.updatedAt, c.revision]));
+
+  // Ignore a slow read after a write, and scope every response to the authenticated board.
+  const request = useCallback(async (action: Action) => {
+    if (!identity || (lock.current && !(action.action === 'stop' && lock.current.action === 'consult' && lock.current.id === action.id))) return;
+    const token = ++generation.current;
+    if (action.action !== 'list') { lock.current = action; setPending(action); }
+    try {
+      const result = await window.studio.boardReviews({ ...identity, ...action });
+      if (token !== generation.current) return;
+      setError(false);
+      setSnapshot({ scope: identity, state: result });
+      return result;
+    } catch {
+      if (token === generation.current) {
+        setError(true);
+        if (action.action === 'list') setSnapshot(undefined);
+      }
+    } finally {
+      if (token === generation.current && action.action !== 'list') {
+        lock.current = undefined;
+        setPending(undefined);
+      }
+    }
+  }, [identity]);
+
+  useEffect(() => {
+    setSnapshot(undefined); setError(false); setFilter(''); setPending(undefined);
+    return () => {
+      generation.current++;
+      if (identity && lock.current?.action === 'consult') {
+        void window.studio.boardReviews({ ...identity, action: 'stop', id: lock.current.id }).catch(() => undefined);
+      }
+      lock.current = undefined;
+    };
+  }, [identity]);
+
+  useEffect(() => {
+    if (!identity) return;
+    void request({ action: 'list' });
+  }, [identity, marker, request]);
+
+  useEffect(() => {
+    if (!identity || error) return;
+    const refresh = () => {
+      if (!document.hidden && !document.querySelector('.review-record[data-dirty], .review-send')) void request({ action: 'list' });
+    };
+    const timer = setInterval(refresh, 12_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [identity, error, request]);
+
+  const t = reviewCopy(language);
+  const byCard = new Map<string, BoardReview[]>();
+  const roles = new Map(data?.reviewers.map(role => [role.id, role]));
+  const agents = new Map(data?.agents.map(agent => [agent.id, agent]));
+  const names = new Map(data?.reviewers.map(role => [role.id, role.kind === 'custom' ? role.name : t(role.kind)]));
+  for (const review of data?.reviews ?? []) {
+    const group = byCard.get(review.cardId) ?? [];
+    group.push(review);
+    byCard.set(review.cardId, group);
+  }
+  const matches = (id: string) => !data || !filter || (filter === 'blank' ? !byCard.has(id)
+    : byCard.get(id)?.some(r => r.status === filter));
+  const matchesQuery = (id: string, query: string) => byCard.get(id)?.some(check => {
+    const role = roles.get(check.role);
+    const agent = role?.agentId && agents.get(role.agentId);
+    return [names.get(check.role), agent && reviewProfile(agent, language)].filter(Boolean).join(' ')
+      .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  });
+  return { data, paused, error, pending, request, ready: Boolean(identity), language, t, byCard, roles, agents, names,
+    filter: data ? filter : '', setFilter, matches, matchesQuery };
+}

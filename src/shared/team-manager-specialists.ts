@@ -9,6 +9,7 @@ export const teamSpecialistFocus = {
   legibility: { role: 'design', task: 'Welche Ansicht oder Fenstergröße braucht einen Nachweis zu Kontrast und Lesbarkeit?' },
   access: { role: 'disclosure', task: 'Welche Rolle darf welche Daten lesen oder ändern und welche Berechtigungsgrenze ist noch offen?' },
   data: { role: 'disclosure', task: 'Welche personenbezogenen Daten werden tatsächlich benötigt und wo bleibt ihre Sichtbarkeit ungeklärt?' },
+  duplicatePayment: { role: 'disclosure', task: 'Welcher Nachweis fehlt, dass gleichzeitige Anfragen für denselben Kauf höchstens eine Abbuchung auslösen?' },
 } as const;
 export type TeamSpecialistReason = 'named' | 'unique' | 'blocked' | 'topic';
 export const teamSpecialistSteps = {

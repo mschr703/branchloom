@@ -27,10 +27,16 @@ export const descriptors = [
 ] as const;
 export type Descriptor = typeof descriptors[number];
 export type ExtensionId = Descriptor['id'];
-export type ExtensionState = Descriptor & { enabled: boolean; installed: boolean; review: boolean };
+// Exact releases withdrawn by the catalog owner, delivered with a reviewed client update.
+export const withdrawnReleases: readonly string[] = [];
+export type ExtensionState = Descriptor & {
+  enabled: boolean; installed: boolean; review: boolean;
+  installedVersion?: string; blocked?: boolean;
+};
 export type ExtensionChange = { id: ExtensionId; action: 'install' | 'enable' | 'disable' | 'remove'; version: string };
 export interface RepositoryStats {
   head: string;
   total: number;
+  formats?: Array<{ tool: 'Blender' | 'Godot' | 'Unity' | 'glTF'; count: number }>;
   groups: Array<{ extension: string; count: number }>;
 }

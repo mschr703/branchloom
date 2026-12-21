@@ -8,6 +8,7 @@ import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-
 import { deviceManagerErrors as codes } from '../../shared/device-manager';
 import type { DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerScope, DeviceManagerSettings } from '../../shared/device-manager';
 import { memberRunFreshness } from '../../shared/member-run-freshness';
+import { managerFactLines } from '../../shared/manager-memory';
 import { includeTokens, type TokenTotals } from '../token-usage';
 import { activityFormats, activityText, displayTokens } from './activity-language';
 import { AgentIdentity, agentRoleName } from './AgentIdentity';
@@ -76,15 +77,15 @@ function fingerprint(board: CollaborativeTeamBoard, topicId: string | null | und
   const ids = topicId ? sourceIds(board, topicId, report) : null;
   const cards = ids ? board.cards.filter(c => ids.has(c.id)) : board.cards;
   const columns = new Set(cards.map(c => c.columnId));
-  const groups = ids && report?.groups.filter(g => g.cardIds.some(id => ids.has(id)));
+  const groups = report?.groups.filter(g => !ids || g.cardIds.some(id => ids.has(id)));
   return JSON.stringify([board.projectName, board.truncated, board.projectPauseState, board.queueState, topicId,
     report && [report.workspaceId, report.projectId, report.canManage, report.truncated],
     groups?.map(g => [g.groupId, g.revision, g.cardIds, g.expectedCards, g.expectedMessages, g.state, g.runs, g.stale]),
     board.columns.filter(c => !ids || columns.has(c.id)).map(c => [c.id, c.name, c.startsAgent]),
-    board.recentMemberRuns?.filter(r => !ids || ids.has(r.cardId)).map(r => [r.cardId, r.runId, r.actorId, r.state]),
+    board.recentMemberRuns?.filter(r => !ids || ids.has(r.cardId)).map(r => [r.cardId, r.runId, r.actorId, r.state, r.updatedAt, r.exitCode]),
     cards.map(c => [c.id, c.revision, c.title, c.columnId, c.completedAt, c.coordination?.id, c.planningArea, c.nextStep, c.priority,
       c.coordination?.openQuestions, c.memberRun?.runId, c.memberRun?.actorId, c.memberRun?.actorName, c.memberRun?.state, c.memberRun?.stopRequestedAt,
-      c.assigneeMemberId, c.plannedDueDate, c.labels, c.runGate, c.runningSince, c.memberRun && memberRunFreshness(c.memberRun.state, c.memberRun.updatedAt, board.observedAt)])]);
+      c.assigneeMemberId, c.plannedDueDate, c.labels, c.runGate, c.reviewSource, c.runningSince, c.memberRun && memberRunFreshness(c.memberRun.state, c.memberRun.updatedAt, board.observedAt)])]);
 }
 function same(scope: DeviceManagerScope, value: DeviceManagerScope) {
   return value.workspaceId === scope.workspaceId && value.projectId === scope.projectId && value.memberId === scope.memberId;
@@ -102,6 +103,10 @@ function Projection({ preview }: { preview: DeviceManagerPreview }) {
     {preview.agentQuestion && preview.agentQuestion.topic !== 'coordination' && !preview.specialists?.length &&
       <p role="status">{clarify('unavailable')}</p>}
     {preview.truncated && <p role="status">{t.partial}</p>}
+    {!!preview.memory?.length && <details className="manager-usage" open={preview.memory.length <= 3}>
+      <summary>{t.memory}</summary>
+      {managerFactLines(preview.memory, preview.cards.length).map((line, i) => <p key={i} lang="de">{line}</p>)}
+    </details>}
     {preview.cards.length > 0 && <ol tabIndex={0} aria-label={t.cardsFor}>
       {preview.cards.map(card => <li key={card.number}>
         <span>#{card.number}</span><bdi>{card.title}</bdi>
@@ -330,7 +335,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         if (epoch !== sourceEpoch.current || version !== current.current || next.agentId !== agentId || next.revision !== settings.revision ||
           next.focus?.cardId !== focus?.cardId || next.focus?.revision !== focus?.revision ||
           next.runId !== runId || (runId && (next.question !== requested || next.cards.length !== 1 ||
-            next.specialists?.length || next.specialistDecision)) ||
+            next.specialists?.length || next.specialistDecision || next.memory)) ||
           JSON.stringify(next.agentQuestion) !== JSON.stringify(selected) ||
           next.agentQuestionText !== (includeText ? agentQuestion?.text : undefined) ||
           (selected && (next.question !== requested || next.specialistDecision || next.specialists?.some(offer =>

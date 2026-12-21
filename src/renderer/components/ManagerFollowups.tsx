@@ -154,6 +154,8 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
   const auto = view ? Math.min(left, automaticDailyLimit - view.automaticAttempts, remainingDelegations(permissions)) : 0;
   const allowed = view?.profiles.filter(profile => permissions?.policy?.actions.includes('handoff') &&
     permissions.policy.roles.includes(profile.role)) ?? [];
+  const recheck = view?.recheck;
+  const reviewer = allowed.find(profile => profile.role === recheck?.role);
   const expiring = !!settings.deputy && settings.deputy.expiresAt < Date.now() + followupMinutes * 60_000;
   function source(item: FollowupSource) {
     return <>
@@ -182,6 +184,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
         onClick={() => void send({ action: 'inspect' })}>{task('resume')}</button>}
       {!suspended && (active || busy) && <div>
         {active && <strong>{t(active.role)} · {active.remaining} {t('remaining')} {time(active.expiresAt)}</strong>}
+        {active?.taskId && <p>{t('recheck')} · <bdi>{board.cards.find(card => card.id === active.taskId)?.title}</bdi></p>}
         {active && held && !busy ? <button className="secondary-button small" type="button"
           onClick={() => void send({ action: 'inspect' })}>{task('stop')}</button>
           : <button className="secondary-button small" type="button" onClick={() => stop()}>{t('stop')}</button>}
@@ -205,6 +208,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
           {opinions.map(item => <article key={item.runId} hidden={suspended}>
             {!suspended && <>
               {source(item)}
+              {item.recheckOf && <p>{t('recheckOf')} #{item.recheckOf.slice(0, 8)}</p>}
               <p>{t(item.role)} · <bdi>{view.profiles.find(p => p.role === item.role)?.name}</bdi>
                 {item.automatic && ' · ' + t('automatic')} · {time(item.finishedAt)} · {displayTokens(includeTokens(undefined, item.tokens), 1, language)}</p>
               <SpecialistExchange requester={teamManagerText[language].teamManager}
@@ -213,6 +217,17 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
             </>}
             {!active && <ManagerReviewTask scope={scope} answer={item} board={board} members={members} onOpenCard={onOpenCard}
               suspended={suspended} editing={drafting === item.runId} choose={setDrafting} blocked={!!busy || (!!drafting && drafting !== item.runId)} />}
+            {!active && !suspended && !drafting && recheck && reviewer && recheck.sourceRunId === item.runId &&
+              reviewer.role === item.role && auto > 0 && !!permissions?.policy?.repeats && recheck.expiresAt > Date.now() &&
+              board.cards.some(card => card.id === recheck.taskId && card.title === recheck.title &&
+                card.reviewSource?.runId === item.runId && !card.memberRun && !card.runningSince && !card.completedAt) &&
+              <div>
+                <p><bdi>{recheck.title}</bdi> · <bdi>{reviewer.name}</bdi> · {t('cost')} · {permissions.policy.seconds} s</p>
+                <p>{t('recheckTerms')} {time(recheck.expiresAt)}</p>
+                <button type="button" className="secondary-button small" disabled={!!busy}
+                  onClick={() => void send({ action: 'arm', approval: recheck.approval, taskId: recheck.taskId,
+                    confirmed: true, role: item.role, minutes: followupMinutes, attempts: 1 })}>{t('recheck')}</button>
+              </div>}
           </article>)}
           {!suspended && !drafting && offers.map(item => <article key={item.approval}>
             {source(item)}

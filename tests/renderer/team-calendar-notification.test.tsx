@@ -22,12 +22,12 @@ function event(): TeamCalendarEvent {
 afterEach(() => { document.body.replaceChildren(); window.localStorage.clear(); Reflect.deleteProperty(window, 'studio'); });
 
 describe('team calendar in-app reminders', () => {
-  it('shows an authorized reminder and keeps a ten-minute snooze after remount', async () => {
+  it('catches up once before a meeting on reopen and keeps a ten-minute snooze after remount', async () => {
     saveTeamReminderPreferences(window.localStorage,
       { ...DEFAULT_TEAM_REMINDER_PREFERENCES, quietStart: '00:00', quietEnd: '00:00' });
     const appointment = event();
-    const teamCalendarEvents = vi.fn().mockResolvedValue({ projectId, observedAt: new Date().toISOString(),
-      events: [appointment], truncated: false });
+    const teamCalendarEvents = vi.fn(async () => ({ projectId, observedAt: new Date().toISOString(),
+      events: [appointment], truncated: false }));
     Object.defineProperty(window, 'studio', { configurable: true, value: {
       teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
       teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId },
@@ -42,13 +42,26 @@ describe('team calendar in-app reminders', () => {
     let root = createRoot(host);
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers({ toFake: ['Date'] });
     try {
-      const render = async () => act(async () => { root.render(<NotificationCenter activeProjectId={projectId}
-        onOpenItem={() => undefined} onOpenInbox={() => undefined}
-        onOpenTeamCalendar={() => undefined} />); });
+      const render = (active: string | null = projectId) => act(async () => {
+        root.render(<NotificationCenter activeProjectId={active} reminderAccount={{ workspaceId, memberId }}
+          onOpenItem={() => undefined} onOpenInbox={() => undefined}
+          onOpenTeamCalendar={() => undefined} />);
+      });
+      vi.setSystemTime(Date.parse(appointment.startsAt) - 20 * 60_000);
+      await render();
+      expect(host.querySelector('.notification-count')).toBeNull();
+      await act(async () => { root.unmount(); });
+      vi.setSystemTime(Date.parse(appointment.startsAt) - 5 * 60_000);
+      root = createRoot(host);
       await render();
       expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      await render(null);
+      expect(host.querySelector('.notification-count')).toBeNull();
+      await render();
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      expect(host.querySelectorAll('.notification-reminder')).toHaveLength(1);
       expect(host.textContent).toContain('Synthetic team review');
       await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.notification-reminder-actions button')]
         .find((button) => button.textContent?.includes('Später'))!.click(); });
@@ -59,6 +72,7 @@ describe('team calendar in-app reminders', () => {
       expect(host.querySelector('.notification-count')).toBeNull();
       expect(teamCalendarEvents).toHaveBeenCalled();
     } finally {
+      vi.useRealTimers();
       await act(async () => { root.unmount(); });
       if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
       else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
@@ -104,12 +118,13 @@ describe('team calendar in-app reminders', () => {
     }
   });
 
-  it('navigates to the exact authorized event after a fresh source check', async () => {
+  it.each([false, true])('navigates only while the account remains active during a source check (sign out: %s)', async signOut => {
     saveTeamReminderPreferences(window.localStorage,
       { ...DEFAULT_TEAM_REMINDER_PREFERENCES, quietStart: '00:00', quietEnd: '00:00' });
     const appointment = event();
     const onOpenTeamCalendar = vi.fn();
-    const teamCalendarEvents = vi.fn().mockResolvedValue({ projectId, events: [appointment], truncated: false });
+    const snapshot = { projectId, events: [appointment], truncated: false };
+    const teamCalendarEvents = vi.fn().mockResolvedValue(snapshot);
     Object.defineProperty(window, 'studio', { configurable: true, value: {
       teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId }]),
       teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId },
@@ -125,15 +140,25 @@ describe('team calendar in-app reminders', () => {
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
-      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId}
+      const render = (signedIn: boolean) => act(async () => { root.render(<NotificationCenter activeProjectId={projectId}
+        reminderAccount={signedIn ? { workspaceId, memberId } : null}
         onOpenItem={() => undefined} onOpenInbox={() => undefined}
         onOpenTeamCalendar={onOpenTeamCalendar} />); });
+      await render(true);
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
+      const pending = Promise.withResolvers<typeof snapshot>();
+      teamCalendarEvents.mockReturnValueOnce(pending.promise);
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-reminder-open')!.click(); });
+      if (signOut) await render(false);
+      await act(async () => { pending.resolve(snapshot); });
       // Initial load, bell refresh, and the click-time source recheck.
       expect(teamCalendarEvents).toHaveBeenCalledTimes(3);
       expect(teamCalendarEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId });
-      expect(onOpenTeamCalendar).toHaveBeenCalledWith({ workspaceId, projectId,
+      if (signOut) {
+        expect(host.textContent).not.toContain(appointment.title);
+        expect(host.querySelector('.notification-count')).toBeNull();
+        expect(onOpenTeamCalendar).not.toHaveBeenCalled();
+      } else expect(onOpenTeamCalendar).toHaveBeenCalledWith({ workspaceId, projectId,
         eventId: appointment.id, startsAt: appointment.startsAt });
     } finally {
       await act(async () => { root.unmount(); });

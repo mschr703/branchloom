@@ -51,7 +51,7 @@ export function DesignSkillHint({ projectId, team }: ReviewScope) {
   </details>;
 }
 
-type ScopeProps = ReviewScope & { managerRole?: 'owner' | 'deputy' | 'design-only'; onDesignChange?: () => void };
+type ScopeProps = ReviewScope & { reveal?: object; managerRole?: 'owner' | 'deputy' | 'design-only'; onDesignChange?: () => void };
 
 function Specialist({ profile, role, chosen, disabled, save }: {
   profile: DeviceManagerSettings; role: 'design' | 'disclosure'; chosen?: string | null;
@@ -83,10 +83,17 @@ function Specialist({ profile, role, chosen, disabled, save }: {
   </div>;
 }
 
-function Skills({ managerRole, onDesignChange, ...props }: ScopeProps) {
+function Skills({ reveal, managerRole, onDesignChange, ...props }: ScopeProps) {
   const language = useUiLanguage();
   const t = skillLabels(language);
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    setOpen(true);
+    trigger.current?.focus({preventScroll:true});
+    trigger.current?.scrollIntoView?.({block:'start'});
+  },[reveal]);
   const [role, setRole] = useState<SpecialistRole>('design');
   const [state, setState] = useState<SkillResponse>();
   const [error, setError] = useState<LanguageKey>();
@@ -150,7 +157,7 @@ function Skills({ managerRole, onDesignChange, ...props }: ScopeProps) {
   const visible = active.filter(item => rows.includes(item.role));
   return <section className="review-skills">
     <h3>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={trigger} type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span>{t('title')}</span>
         <small>{visible.length ? visible.map(skill => t(skill.role)).join(' · ') : t(managerRole === 'deputy' ? 'deputy' : managerRole === 'design-only' ? 'designChat' : props.team ? 'team' : 'local')}</small>
         <ChevronDown size={16} aria-hidden />
@@ -245,9 +252,9 @@ function Skills({ managerRole, onDesignChange, ...props }: ScopeProps) {
   </section>;
 }
 
-export function ReviewSkills({ projectId, team, managerRole, assignmentId, assignmentRevision, onDesignChange }: ScopeProps) {
+export function ReviewSkills({ reveal, projectId, team, managerRole, assignmentId, assignmentRevision, onDesignChange }: ScopeProps) {
   if (typeof window !== 'undefined' && !window.studio?.reviewSkills) return null;
   return <Skills key={JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId, managerRole, assignmentId, assignmentRevision])}
     projectId={projectId} team={team} managerRole={managerRole} assignmentId={assignmentId} assignmentRevision={assignmentRevision}
-    onDesignChange={onDesignChange} />;
+    reveal={reveal} onDesignChange={onDesignChange} />;
 }

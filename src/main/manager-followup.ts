@@ -17,6 +17,7 @@ import { safeTaskText } from './team-review-task';
 
 const duration = followupMinutes * 60_000;
 const topics = { keyboard: 'Tastatur und Fokus', legibility: 'Lesbarkeit und Kontrast',
+  duplicatePayment: 'Schutz vor doppelter Abbuchung',
   data: 'Sichtbarkeit persönlicher Daten', access: 'Zugriffsgrenzen' } as const;
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const stale = (): never => { throw Error(errors.changed); };
@@ -38,15 +39,52 @@ type Host = {
 type Window = NonNullable<FollowupView['window']> & {
   cursor: number; after: number; last: number; timer: ReturnType<typeof setTimeout>;
 };
+type Issued = { mutationId: string; runId: string; digest: string;
+  task?: { id: string; revision: number; binding: string; armed: boolean } };
 type Session = {
   scope: FollowupScope; control: AbortController; visible: () => boolean; busy: boolean;
-  identity?: string; approval?: string; until: number; window?: Window; suspended?: boolean;
+  identity?: string; approval?: string; recheckApproval?: string; until: number; window?: Window; suspended?: boolean;
   pending: Map<string, string>; opinions: Array<{ opinion: FollowupOpinion; seal: string }>;
   task?: { approval: string; until: number; command: ReviewTaskCreate };
-  issued?: { mutationId: string; runId: string; digest: string };
+  issued?: Issued;
 };
 
 export const followupRunKey = (team: string, runId: string) => digest([team, runId]);
+
+// Only a task just created and acknowledged in this exact view may get a one-shot recheck.
+// Neither the original opinion nor the private reviewer identity is persisted on the card.
+function taskBinding(source: unknown, fields: Pick<ReviewTaskCreate['fields'], 'title' | 'nextStep' | 'assigneeMemberId'>) {
+  return digest([checkedReviewSource(source), fields.title, fields.nextStep, fields.assigneeMemberId]);
+}
+
+function recheckTarget(session: Session, facts: FollowupFacts, candidates: Candidate[]) {
+  const task = session.issued?.task;
+  const policy = facts.settings.delegation?.policy;
+  if (!task || !policy?.actions.includes('handoff') || !policy.repeats || facts.deputy) return;
+  const original = session.opinions.find(item => item.opinion.runId === session.issued!.runId);
+  if (!original || !candidates.some(item => item.seal === original.seal)) return;
+  const { role, focus, runId, occurredAt } = original.opinion;
+  const card = facts.board.cards.find(item => item.id === task.id);
+  if (!policy.roles.includes(role) || !card?.reviewSource || !card.nextStep || !card.assigneeMemberId ||
+    taskBinding(card.reviewSource, { title: card.title, nextStep: card.nextStep, assigneeMemberId: card.assigneeMemberId }) !== task.binding ||
+    completionFocus(role, card.title, card.labels)?.focus !== focus || card.completedAt || card.coordination ||
+    card.runGate?.canStart === false || (card.supplement && card.supplement.state !== 'available') || facts.muted.includes(task.id) ||
+    !facts.roster.some(member => member.id === card.assigneeMemberId && member.canStartAgent && reviewRecipient(member))) return;
+  const runs = facts.events.filter(event => event.cardId === task.id);
+  const window = session.window;
+  if (!window) {
+    if (task.armed || card.revision !== task.revision || runs.length || card.memberRun || card.runningSince) return;
+  } else {
+    if (window.taskId !== task.id || window.role !== role || new Set(runs.map(event => event.runId)).size > 1 ||
+      card.memberRun && (card.memberRun.actorId !== card.assigneeMemberId || card.memberRun.stopRequestedAt) ||
+      runs.some(event => event.actorId !== card.assigneeMemberId || Date.parse(event.occurredAt) <= window.after ||
+        !['reserved', 'dispatching', 'running', 'succeeded'].includes(event.kind)) ||
+      runs.some(event => event.kind === 'succeeded') && !candidates.some(item => item.source.cardId === task.id &&
+        item.source.role === role && item.source.focus === focus)) return;
+  }
+  const expiresAt = Date.parse(occurredAt) + duration;
+  if (expiresAt > Date.now()) return { taskId: card.id, title: card.title, role, sourceRunId: runId, expiresAt };
+}
 
 function sourceCandidates(facts: FollowupFacts): Candidate[] {
   const { board, overview, muted, events, settings, profiles } = facts;
@@ -112,7 +150,8 @@ function requestValid(input: FollowupRequest) {
   switch (input.action) {
     case 'inspect': case 'stop': case 'suspend': return exact();
     case 'ask': return exact('approval', 'confirmed') && input.confirmed === true && uuid(input.approval);
-    case 'arm': return exact('approval', 'confirmed', 'role', 'minutes', 'attempts') && input.confirmed === true &&
+    case 'arm': return exact('approval', 'confirmed', 'role', 'minutes', 'attempts', 'taskId') && input.confirmed === true &&
+      (input.taskId === undefined || uuid(input.taskId) && input.attempts === 1) &&
       uuid(input.approval) && (input.role === 'design' || input.role === 'disclosure') &&
       (input.attempts === 1 || input.attempts === 2) && input.minutes === followupMinutes;
     case 'poll': return exact('permit') && uuid(input.permit);
@@ -160,7 +199,10 @@ export class ManagerFollowups {
       facts.board.truncated || facts.overview.truncated || facts.board.queueState === 'running' ||
       facts.muted.includes(null) || (session.identity && session.identity !== facts.identity)) stale();
     session.identity = facts.identity;
-    return { facts, observed, candidates: sourceCandidates(facts) };
+    const candidates = sourceCandidates(facts);
+    const recheck = recheckTarget(session, facts, candidates);
+    if (session.window?.taskId && !recheck) stale();
+    return { facts, observed, candidates, recheck };
   }
 
   /** Prepared fields stay in this visible session. Confirmation consumes a one-use approval, never new text. */
@@ -206,6 +248,7 @@ export class ManagerFollowups {
       const { cardId, revision, sequence, occurredAt, grouped } = candidate.source;
       const source = checkedReviewSource({ cardId, revision, sequence, runId, occurredAt, grouped });
       const card = facts.board.cards.find(row => row.id === cardId)!;
+      if (card.reviewSource) stale(); // A review task cannot spawn another review task.
       const columns = facts.board.columns;
       const index = columns.findIndex(c => c.id === fields.columnId && !c.startsAgent && c.name === fields.columnName);
       const member = facts.roster.find(person => person.id === fields.assigneeMemberId);
@@ -222,10 +265,14 @@ export class ManagerFollowups {
       const command = prepared!.command;
       if (digest(source) !== digest(command.source) || prepared!.until <= Date.now() || !current()) stale();
       const expected = digest(checkedReviewCommand(command));
-      session.issued = { mutationId: command.mutationId, runId, digest: expected };
+      const request: Issued = { mutationId: command.mutationId, runId, digest: expected };
+      session.issued = request;
       dispatched = true;
       const receipt = await this.host.submit(command, current, facts.connection);
-      if (!current() || !receipt || receipt.digest !== expected || receipt.source.runId !== runId) stale();
+      if (!current() || !receipt || receipt.digest !== expected || receipt.source.runId !== runId ||
+        receipt.mutationId !== request.mutationId || receipt.projectId !== projectId ||
+        digest(receipt.source) !== digest(command.source)) throw Error(errors.changed);
+      request.task = { id: receipt.cardId, revision: receipt.revision, binding: taskBinding(command.source, fields), armed: false };
       return receipt;
     } catch (reason) {
       if (input.action === 'create' && !dispatched) throw Error(reviewTaskNotSent);
@@ -270,11 +317,16 @@ export class ManagerFollowups {
         policy?.actions.includes('handoff') ? remainingDelegations(delegation) : 0);
       let selected: Candidate[] = [];
       if (input.action === 'arm') {
-        if (!policy?.roles.includes(input.role) || input.approval !== session.approval || !facts.profiles.some(p => p.role === input.role) ||
+        if (!policy?.roles.includes(input.role) || input.approval !== (input.taskId ? session.recheckApproval : session.approval) ||
+          !facts.profiles.some(p => p.role === input.role) ||
           input.attempts > remaining || session.until <= Date.now()) stale();
-        const expiresAt = Math.min(Date.now() + duration, facts.settings.deputy?.expiresAt ?? Infinity);
-        if (expiresAt - Date.now() < duration - 1000) stale();
+        const target = input.taskId ? snapshot.recheck : undefined;
+        if (input.taskId && (!target || target.taskId !== input.taskId || target.role !== input.role)) stale();
+        const expiresAt = Math.min(Date.now() + duration, facts.settings.deputy?.expiresAt ?? Infinity, target?.expiresAt ?? Infinity);
+        if (expiresAt <= Date.now() || !target && expiresAt - Date.now() < duration - 1000) stale();
+        if (target) session.issued!.task!.armed = true;
         session.window = { permit: randomUUID(), role: input.role, expiresAt, remaining: input.attempts, cursor, after: observed,
+          ...(target && { taskId: target.taskId }),
           last: Date.now(), timer: setTimeout(() => {
             if (session !== this.session) return;
             if (session.busy || !session.opinions.length) this.stop(scope);
@@ -284,7 +336,9 @@ export class ManagerFollowups {
         const window = session.window!;
         if (!policy?.roles.includes(window.role) || cursor < window.cursor || (facts.hasMore && !facts.events.some(e => e.sequence === window.cursor)) ||
           observed < window.after || remaining < window.remaining) stale();
-        selected = snapshot.candidates.filter(({ source }) => source.role === window.role && source.sequence > window.cursor &&
+        selected = snapshot.candidates.filter(({ source }) => (window.taskId ? window.taskId === source.cardId :
+          !facts.board.cards.some(card => card.id === source.cardId && card.reviewSource)) &&
+          source.role === window.role && source.sequence > window.cursor &&
           Date.parse(source.occurredAt) > window.after && !facts.used.has(source.runId)).slice(0, window.remaining);
         window.cursor = cursor;
       } else if (input.action === 'ask') {
@@ -294,6 +348,7 @@ export class ManagerFollowups {
       }
       session.pending.clear();
       session.approval = undefined;
+      session.recheckApproval = undefined;
       for (const item of selected) {
         this.assert(session);
         const { source, profile, seal } = item;
@@ -308,7 +363,8 @@ export class ManagerFollowups {
         snapshot = await this.read(session);
         if (!snapshot.candidates.some(candidate => candidate.seal === seal)) stale();
         if (session.window) session.window.remaining--;
-        session.opinions.unshift({ seal, opinion: { ...source, ...advice, automatic, finishedAt: new Date().toISOString() } });
+        session.opinions.unshift({ seal, opinion: { ...source, ...advice, automatic, finishedAt: new Date().toISOString(),
+          ...(session.window?.taskId && { recheckOf: session.issued!.runId }) } });
       }
       if (session.window && session.window.remaining === 0) {
         clearTimeout(session.window.timer);
@@ -322,6 +378,7 @@ export class ManagerFollowups {
       else {
         session.until = Date.now() + 60_000;
         session.approval = settings.delegation?.policy?.actions.includes('handoff') ? randomUUID() : undefined;
+        if (snapshot.recheck && !session.issued?.task?.armed && remaining > 0) session.recheckApproval = randomUUID();
       }
       const offers = session.window ? [] : snapshot.candidates.filter(c => !current.used.has(c.source.runId)).slice(0, 3)
         .map(({ source, seal }) => {
@@ -336,7 +393,9 @@ export class ManagerFollowups {
         profiles: current.profiles.map(({ role, agent, criteria, guidance }) =>
           ({ role, name: agent.name, model: agent.model, criteria, ...(guidance && { guidance }) })),
         offers, opinions: session.opinions.map(entry => entry.opinion), ...(session.approval && { approval: session.approval }),
+        ...(session.recheckApproval && snapshot.recheck && { recheck: { ...snapshot.recheck, approval: session.recheckApproval } }),
         ...(session.window && { window: { role: session.window.role, remaining: session.window.remaining,
+          ...(session.window.taskId && { taskId: session.window.taskId }),
           expiresAt: session.window.expiresAt, permit: session.window.permit } }) };
     } catch (reason) {
       if (session === this.session) this.stop();

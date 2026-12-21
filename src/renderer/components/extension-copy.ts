@@ -7,6 +7,16 @@ function row(de: string, en: string, fr: string, zh: string, ru: string) {
 export const extensionsLabel = row('Erweiterungen','Extensions','Extensions','扩展','Расширения');
 const copy = {
   title: extensionsLabel,
+  plugins: row('Plugins','Plugins','Plugins','插件','Плагины'),
+  skills: row('Skills','Skills','Compétences','技能','Навыки'),
+  roles: row('Rollen','Roles','Rôles','角色','Роли'),
+  manage: row('Im Projekt öffnen','Open in project','Ouvrir dans le projet','在项目中打开','Открыть в проекте'),
+  limited: row('Für diese Einstellungen fehlt dir die Projektfreigabe.','Your project access does not include these settings.','Votre accès au projet ne comprend pas ces réglages.','此项目未授予你这些设置的权限。','Эти настройки недоступны с вашими правами в проекте.'),
+  skillsInfo: row('Lege fest, worauf ein Agent beim Prüfen achtet. Wähle Kriterien aus oder ergänze eigene.','Choose what an agent checks. Select criteria or add your own.','Choisissez les critères à vérifier ou ajoutez les vôtres.','选择智能体要检查的标准，或添加自己的标准。','Выберите критерии проверки или добавьте свои.'),
+  rolesInfo: row('Gib einem Agenten eine Aufgabe, etwa den ersten Kauf aus Nutzersicht zu testen.','Give an agent a job, like testing a first purchase as a new user.','Confiez une mission à un agent, par exemple tester un premier achat.','为智能体指定任务，例如以新用户身份测试首次购买。','Задайте агенту роль, например проверить первую покупку глазами новичка.'),
+  blocked: row('Version gesperrt','Version withdrawn','Version retirée','此版本已撤回','Версия отозвана'),
+  accessSame: row('Neue Version, bitte Zugriff erneut prüfen.','New version. Review access again.','Nouvelle version. Vérifiez les accès.','新版本，请重新检查权限。','Новая версия. Проверьте доступ ещё раз.'),
+  openProject: row('Öffne zuerst ein Projekt.','Open a project first.','Ouvrez d’abord un projet.','请先打开一个项目。','Сначала откройте проект.'),
   close: row('Schließen','Close','Fermer','关闭','Закрыть'),
   device: row('Kostenlos · Auf diesem Gerät','Free · On this device','Gratuit · Sur cet appareil','免费 · 仅限此设备','Бесплатно · На этом устройстве'),
   catalog: row('Alle','All','Toutes','全部','Все'),

@@ -4,22 +4,17 @@ import type { TeamSpecialistPlan, TeamSpecialistReason, TeamSpecialistRole, Team
 import type { AgentPreset } from '../shared/types';
 import type { CollaborativeTeamBoard, TeamProjectMember } from './team-remote-client';
 import { obviousTerminalColumnName } from '../shared/review-destination';
+import { mentionsDuplicatePayment, specialistSignals } from '../shared/specialist-signals';
 import { isVisualReviewer } from './visual-review-cli';
 
 type Card = CollaborativeTeamBoard['cards'][number];
 type Profile = { agent: AgentPreset; plan: TeamSpecialistPlan };
 const roles = ['design', 'disclosure'] as const;
 
-// Signals select a planning question, never a defect or a passing test. Do not search drafts or raw descriptions.
-const signals: Record<TeamSpecialistRole, RegExp> = {
-  design: /(?:^|[^\p{L}\p{N}])(?:ui|ux|design|layout|dialog|navigation|barrierefrei\p{L}*|kontrast|oberfläche|lesbarkeit|tastatur\p{L}*|responsive|accessibility|a11y|screenreader|interface utilisateur|accessibilité|интерфейс|дизайн)(?![\p{L}\p{N}])|界面|设计|无障碍/iu,
-  disclosure: /(?:^|[^\p{L}\p{N}])(?:sicherheit|security|datenschutz|privacy|anmeldung|login|zugriff\p{L}*|berechtigung\p{L}*|rechte|auth|oauth|mfa|totp|authentifi\p{L}*|autorisierung|verschlüsselung|authentication|authorization|permissions?|credentials?|sécurité|confidentialité|безопасность|доступ)(?![\p{L}\p{N}])|隐私|安全|权限|登录/iu,
-};
-
 // A feature such as "Login" in a progress question is not a request for a security assessment.
 const interests: Record<TeamSpecialistRole, RegExp> = {
   design: /(?:^|[^\p{L}])(?:ux|design|bedien\p{L}*|barrierefrei\p{L}*|lesbar\p{L}*|kontrast\p{L}*|tastatur\p{L}*|accessibility|a11y|keyboard|contrast|accessibilité|дизайн)(?!\p{L})|设计|无障碍/iu,
-  disclosure: /(?:^|[^\p{L}])(?:sicher\p{L}*|datenschutz\p{L}*|zugriff\p{L}*|berechtigung\p{L}*|personenbezogen\p{L}*|security|secure|permissions?|privacy|sécurité|безопасность)(?!\p{L})|隐私|安全|权限/iu,
+  disclosure: /(?:^|[^\p{L}])(?:sicherheit\p{L}*|datenschutz\p{L}*|zugriff\p{L}*|berechtigung\p{L}*|personenbezogen\p{L}*|security|secure|permissions?|privacy|sécurité|безопасность)(?!\p{L})|隐私|安全|权限/iu,
 };
 const requestReview = /(?:^|[^\p{L}])(?:prüf\p{L}*|abnahme\p{L}*|risik\p{L}*|blocker|review|risks?|approval|risques?|приёмка)(?!\p{L})|验收|风险/iu;
 const progressQuestion = /(?:^|[^\p{L}])(?:status|stand|wie weit|fertig|wann|termin|fortschritt|deadline|when|progress|avancement|статус)(?!\p{L})|进度/iu;
@@ -30,22 +25,24 @@ function reviewFocus(role: TeamSpecialistRole, question: string): TeamSpecialist
     if (/tastatur|keyboard|fokus|clavier|键盘|клавиатур/u.test(question)) return 'keyboard';
     if (/kontrast|contrast|lesbar|对比度|контраст/u.test(question)) return 'legibility';
   } else {
+    if (mentionsDuplicatePayment(question)) return 'duplicatePayment';
     if (/zugriff|berechtigung|permission|access\b|权限|доступ/u.test(question)) return 'access';
-    if (/personenbezogen|personal data|datenschutz|privacy|隐私/u.test(question)) return 'data';
+    if (/personenbezogen|persönlicher daten|personal data|datenschutz|privacy|données personnelles|隐私|个人数据|личных данных/u.test(question)) return 'data';
   }
 }
 
 /** Match locally. A completed run can send a fixed topic, never a member's title or label. */
 export function completionFocus(role: TeamSpecialistRole, title: string, labels: string[] = []) {
-  const field = [title, ...labels].find(value => signals[role].test(value.normalize('NFKC')));
-  if (!field) return;
+  const trigger = specialistSignals(title, labels)[role];
+  if (!trigger) return;
+  const field = trigger === 'title' ? title : labels.find(label => specialistSignals(title, [label])[role] === 'label') ?? '';
   const focus = reviewFocus(role, normalize(field)) ?? (role === 'design' ? 'legibility' : 'access');
-  return { focus, trigger: field === title ? 'title' as const : 'label' as const };
+  return { focus, trigger };
 }
 
 export function specialistStep(card: Card, group?: TeamManagerGroupStatus): TeamSpecialistTask['blocker'] {
-  if (card.runGate?.canStart === false) return 'prerequisite';
   if (group && (group.stale || group.expectedCards[card.id] !== card.revision)) return 'changed';
+  if (card.runGate?.canStart === false) return 'prerequisite';
   if (card.coordination?.openQuestions) return 'question';
   if (group?.state === 'failed' || group?.state === 'blocked') return group.state;
   if (card.runningSince || card.memberRun || group?.state === 'running') return 'running';
@@ -61,7 +58,9 @@ export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: Tea
   const available = agents.filter(isVisualReviewer);
   const groups = new Map(overview.groups.flatMap(group => group.cardIds.map(id => [id, group] as const)));
   const normalized = normalize(question);
-  const requested = roles.filter(role => interests[role].test(normalized));
+  const subject = specialistSignals(normalized);
+  const requested = roles.filter(role => role === 'design' ? subject.design || interests.design.test(normalized)
+    : (!subject.design || subject.disclosure) && (interests.disclosure.test(normalized) || mentionsDuplicatePayment(normalized)));
   const candidates = cards.flatMap(row => {
     const card = board.cards[row.number - 1];
     if (!card || card.completedAt || obviousTerminalColumnName(row.column)) return [];
@@ -71,21 +70,22 @@ export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: Tea
     const named = topicId ? card.id === topicId :
       title.trim().length >= 3 && !row.title.includes('[…]') && !row.title.endsWith('…') && normalized.includes(title);
     const rank = (named ? 4 : 0) + (blocker === 'planning' ? 0 : blocker === 'running' ? 1 : 2);
-    return [{ card, row, blocker, rank, named }];
+    return [{ card, row, blocker, rank, named, signals: specialistSignals(row.title, card.labels) }];
   }).sort((a, b) => b.rank - a.rank);
   const named = candidates.filter(item => item.named);
   return roles.flatMap(role => {
     if (selectedTopic && selectedTopic !== role) return [];
-    const matches = (text: string) => signals[role].test(text.normalize('NFKC'));
     const interested = requested.includes(role);
-    const eligible = candidates.filter(({ card, row, named }) =>
-      matches(row.title) || card.labels?.some(matches) || (interested && named));
+    if (!selectedTopic && requested.length && !interested) return [];
+    const eligible = (named.length ? named : candidates).filter(candidate =>
+      candidate.signals[role] || (interested && candidate.named));
     const item = selectedTopic ? named.find(candidate => candidate.card.id === topicId) : eligible[0];
     if (!item) return [];
     const { card, row, blocker } = item;
-    const focus = reviewFocus(role, normalized);
+    const focus = reviewFocus(role, normalized) ?? (role === 'disclosure' && mentionsDuplicatePayment(row.title)
+      ? 'duplicatePayment' : undefined);
     const task: TeamSpecialistTask = { role, title: row.title, activity: row.activity, blocker,
-      trigger: matches(row.title) ? 'title' : card.labels?.some(matches) ? 'label' : 'question',
+      trigger: item.signals[role] ?? 'question',
       ...(focus ? { focus } : {}) };
     const eligibleProfiles = available.filter(candidate => candidate.id !== manager.id &&
       candidate.role === (role === 'design' ? 'design' : 'review'));
@@ -97,7 +97,7 @@ export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: Tea
     let automaticReason: TeamSpecialistReason | undefined;
     // Automatic routing never guesses a source, silently substitutes the manager or interprets a suggestion as consent.
     const review = requestReview.test(normalized);
-    if (!selectedTopic && !truncated && agent.id !== manager.id && (!progressQuestion.test(normalized) || review) &&
+    if (!selectedTopic && blocker !== 'changed' && !truncated && agent.id !== manager.id && (!progressQuestion.test(normalized) || review) &&
       (interested || (!requested.length && review))) {
       if (item.named && named.length === 1) {
         if (!topicId) automaticReason = 'named';

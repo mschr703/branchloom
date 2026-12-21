@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { requireBoardReviews } from './board-reviews';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { specialistRoles } from '../shared/card-specialists';
@@ -86,9 +87,13 @@ export class CustomRoles {
       if (request.revision !== library.revision) throw Error('Stale roles');
       if (request.action === 'save') {
         const role = checked(request.role, library, !!request.team, owner);
+        if (request.role.id && !request.team) this.store.db.prepare(
+          'UPDATE board_reviews SET content_token=hex(randomblob(16)) WHERE role=? AND project_id=?').run(role.id,request.projectId);
         library.roles = [...library.roles.filter(item => item.id !== role.id), role];
         if (library.roles.length > 32) throw Error('Too many roles');
       } else if (request.action === 'remove' && library.roles.some(item => item.id === request.id)) {
+        if (!request.team && this.store.db.prepare('SELECT 1 FROM board_reviews WHERE project_id=? AND role=? LIMIT 1')
+          .get(request.projectId,request.id)) throw Error('Remove the card assignments before deleting this role.');
         library.roles = library.roles.filter(item => item.id !== request.id);
       } else throw Error('Invalid operation');
       library.revision++;
@@ -133,6 +138,7 @@ export function managerRoleContext(store: StudioStore, scope: { workspaceId:stri
  * A natural-language opinion can never substitute for this evidence. */
 export function requireRoleChecks(store: StudioStore, projectId: string, cardId: string, source: string | null,
   batchTested = false) {
+  requireBoardReviews(store.db, projectId, cardId, undefined, source);
   const required = stored(store,{projectId}).roles.filter(r=>r.mode==='required');
   if (!required.length) return;
   if (!source || store.card(cardId).projectId !== projectId) throw Error('Missing source revision');

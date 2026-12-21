@@ -10,6 +10,7 @@ export interface DeviceManagerCard {
 }
 
 export interface DeviceManagerInput {
+  memory?: import('./manager-memory').ManagerFact[];
   agent: AgentPreset;
   signal: AbortSignal;
   focused?: true;

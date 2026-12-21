@@ -9,11 +9,18 @@ function toggleChoice<T>(items: T[], key:T) {
   return items.includes(key) ? items.filter(x => x !== key) : [...items, key];
 }
 
-export function RoleLibraryPanel(props: RoleScope & { owner?: boolean; reload: number }) {
+export function RoleLibraryPanel(props: RoleScope & { reveal?: object; owner?: boolean; reload: number }) {
   const { projectId, team, owner, reload } = props;
   const t = roleCopy(useUiLanguage());
   const scope = { projectId, team };
   const [open,setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!props.reveal) return;
+    setOpen(true);
+    trigger.current?.focus({preventScroll:true});
+    trigger.current?.scrollIntoView?.({block:'start'});
+  },[props.reveal]);
   const [draft,setDraft] = useState<RoleDraft>();
   const [library,setLibrary] = useState<RoleLibrary>();
   const [busy,setBusy] = useState(false);
@@ -41,7 +48,7 @@ export function RoleLibraryPanel(props: RoleScope & { owner?: boolean; reload: n
     if (draft) setDraft({...draft,...partial});
   }
   return <section className="role-library">
-    <button className="role-trigger" type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>
+    <button ref={trigger} className="role-trigger" type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>
       <ChevronRight size={16} aria-hidden />{t('title')}
     </button>
     {open && <div aria-busy={busy}>

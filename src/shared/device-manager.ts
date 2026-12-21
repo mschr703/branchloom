@@ -38,6 +38,7 @@ export interface DeviceManagerRequest extends DeviceManagerScope {
 }
 
 export interface DeviceManagerPreview extends DeviceManagerSettings {
+  memory?: import('./manager-memory').ManagerFact[];
   delegationBlocked?: boolean;
   focus?: ManagerFocus;
   runId?: string;

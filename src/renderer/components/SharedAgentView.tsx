@@ -6,6 +6,7 @@ import type { DeviceManagerScope } from '../../shared/device-manager';
 import type { AgentPreset } from '../../shared/types';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
+import { extensionCopy } from './extension-copy';
 import { useUiLanguage } from '../ui-language';
 import { RoleLibraryPanel } from './RoleLibraryPanel';
 import { ReviewSkills } from './ReviewSkills';
@@ -163,15 +164,16 @@ const managerLinks = {
     open: 'Открыть менеджера команды' },
 };
 
-type Props = Scope & { onOpenConversation?: OpenConversation; onNavigate?: Navigate; onOpenManager?: () => void };
+type Props = Scope & { libraryTarget?: { panel:'roles'|'skills' }; onOpenConversation?: OpenConversation; onNavigate?: Navigate; onOpenManager?: () => void };
 
-function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConversation, onNavigate, onOpenManager }: Props) {
+function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId, onOpenConversation, onNavigate, onOpenManager }: Props) {
   const [profileRevision, setProfileRevision] = useState(0);
   const refreshProfiles = () => setProfileRevision(value => value + 1);
   const [access, setAccess] = useState<Access | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const link = managerLinks[useUiLanguage()];
+  const language = useUiLanguage();
+  const link = managerLinks[language];
 
   useEffect(() => {
     let current = true;
@@ -213,6 +215,8 @@ function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConvers
     </header>
     {error ? <p className="inline-error" role="alert">{error}</p> : !access ? <p role="status">Teamzugriff wird geprüft …</p> :
       <div key={JSON.stringify([access.memberId, access.roleRevision])}>
+        {((libraryTarget?.panel === 'roles' && !access.canStart && !access.owner) ||
+          (libraryTarget?.panel === 'skills' && !managerRole)) && <p role="status">{extensionCopy(language)('limited')}</p>}
         {access.deviceManager ? <DeviceTeamManager key={managerKey} workspaceId={workspaceId} projectId={projectId}
           memberId={access.memberId} board={access.board} profileOnly profileAssignment={deputy} /> :
           !deputy && <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={access.memberId} isOwner={access.owner} localOwner={false} />}
@@ -223,9 +227,9 @@ function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConvers
           </button>
         </div>}
         <ConversationAssignments projectId={projectId} team={access} onOpen={onOpenConversation} showPrograms profileRevision={profileRevision} />
-        {(access.canStart || access.owner) && <RoleLibraryPanel projectId={projectId} reload={profileRevision}
+        {(access.canStart || access.owner) && <RoleLibraryPanel reveal={libraryTarget?.panel === 'roles' ? libraryTarget : undefined} projectId={projectId} reload={profileRevision}
           owner={access.owner} team={{ workspaceId, expectedMemberId: access.memberId }} />}
-        {managerRole && <ReviewSkills key={'skills-' + managerKey} projectId={projectId} managerRole={managerRole}
+        {managerRole && <ReviewSkills reveal={libraryTarget?.panel === 'skills' ? libraryTarget : undefined} key={'skills-' + managerKey} projectId={projectId} managerRole={managerRole}
           assignmentId={managerRole === 'deputy' ? deputy?.id : undefined}
           assignmentRevision={managerRole === 'deputy' ? deputy?.revision : undefined}
           team={{ workspaceId, expectedMemberId: access.memberId }} onDesignChange={refreshProfiles} />}

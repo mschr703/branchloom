@@ -19,7 +19,8 @@ export function teamSpecialistPrompt(task: TeamSpecialistTask): string {
     activity: checkedDeviceManagerField(task.activity, 120), trigger,
     next: task.handoff ? 'Bei der manuellen Abnahme einen konkreten Beleg erfragen.' : teamSpecialistSteps[blocker] });
   return [
-    role === 'design' ? task.handoff ? 'Du berätst zur Bedienbarkeit nach der Übergabe einer Änderung zur Prüfung.'
+    task.focus === 'duplicatePayment' ? 'Du berätst ausschließlich zum Schutz vor doppelten Abbuchungen. Keine Annahmen über Konten, Summen, Fehler oder Zahlungen.'
+      : role === 'design' ? task.handoff ? 'Du berätst zur Bedienbarkeit nach der Übergabe einer Änderung zur Prüfung.'
       : 'Du berätst zur Bedienbarkeit einer geplanten Änderung.'
       : 'Du berätst ausschließlich zur defensiven Zugriffsplanung und zum Datenschutz. Keine Angriffsszenarien oder Testanleitungen.',
     ...(task.handoff ? ['Es liegt nur eine Abschlussmeldung vor. Der Titel ist ein festes Prüfthema. Frage nach einem beobachtbaren Nachweis, ohne Annahmen über die Umsetzung.'] : []),

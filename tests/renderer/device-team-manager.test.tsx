@@ -168,6 +168,18 @@ it('drops delayed hint reads after switching account and project', async () => {
   expect(api.previewDeviceManager).not.toHaveBeenCalled();
 });
 
+it('shows the same numbered project facts before the user consents and removes them after a new run report', async () => {
+  const { api, click, host, render } = await setup();
+  api.previewDeviceManager.mockResolvedValueOnce({ ...projection,
+    memory: [{ kind: 'failed', cards: [1], at: '2026-03-01T10:00:00.000Z' }] });
+  await click('Vorschau ansehen');
+  expect(host.querySelector('.device-manager-preview details')?.textContent).toContain('#1 · Lauf meldete Fehler · 2026-03-01 10:00:00 UTC');
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+  await render({ ...board, recentMemberRuns: [{ runId: 'another', actorId: 'owner', actorName: 'Ada', cardId: 'Shop',
+    state: 'succeeded', updatedAt: board.observedAt, exitCode: 0 }] });
+  expect(host.querySelector('.device-manager-preview')).toBeNull();
+});
+
 it('identifies active skill questions before selection without implicitly consenting to a specialist', async () => {
   const { api, click, host } = await setup();
   const criteria = ['Ist die Beschriftung auch bei schmaler Ansicht sichtbar?'];

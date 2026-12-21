@@ -16,6 +16,7 @@ import { busyCards, teamCoordinationBlocker } from './team-coordination';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { REVIEW_PASS_MARKER, queueReviewDiff, recordQueueAgentReview, recordQueueReviewLaunch } from './queue-agent-review';
 import { reviewCardWorktree } from './git-worktree';
+import { requireReviewableLaunch } from './board-reviews';
 
 /** Last-line gate: the marker in the initial instruction or an earlier echo is not completion. */
 export function hasCompletionMarker(output: string): boolean {
@@ -313,6 +314,8 @@ export class WorkflowEngine {
           try {
             // Automatic follow-up steps also use the current profile and occupancy of this card.
             this.checkPlanStep(workflow);
+            // A new run invalidates the signed result. Check before moving the card or spending a round attempt.
+            if (step.agentId) requireReviewableLaunch(this.store.db, card.id, this.store.column(step.columnId).name);
             if (workflow.plan && step.agentId) attempt = this.rounds.reserve(workflow);
             // The round already verified its inputs. Individual and legacy routes must do so
             // before a column move, including a manual step with no process to launch.

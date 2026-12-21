@@ -120,7 +120,7 @@ it('keeps legacy assignments unchanged and routes private role notes only to the
   await expect(f.request(first)).rejects.toThrow(errors.changed);
   const second = await f.preview(f.ask);
   expect(second.specialists![0]!.task.guidance).toContain(mission);
-  expect(second.specialists![1]!.task).not.toHaveProperty('guidance');
+  expect(second.specialists).toHaveLength(1);
   await f.request(second);
   expect(teamSpecialistPrompt(f.review.mock.calls[0]![2])).toContain(mission);
   expect(JSON.stringify(f.run.mock.calls[0])).not.toContain(mission);
@@ -485,13 +485,11 @@ it('delegates for this question only, rejects mixed grants and requires manager 
   expect(offer.specialistDecision).toBeTruthy();
   expect(offer.specialists).toMatchObject([
     { automaticReason: 'named', number: 2, task: { trigger: 'question', focus: 'keyboard' } },
-    { number: 1, task: { role: 'disclosure' } },
   ]);
-  expect(offer.specialists![1]!.automaticReason).toBeUndefined();
   const input = { ...f.scope, question: ask, confirmed: true as const, approval: offer.approval,
     specialistDecision: offer.specialistDecision };
   await expect(service.start({ ...input, specialistDecision: 'forged' })).rejects.toThrow(errors.input);
-  await expect(service.start({ ...input, specialistApprovals: [offer.specialists![1]!.approval] })).rejects.toThrow(errors.input);
+  await expect(service.start({ ...input, specialistApprovals: [offer.specialists![0]!.approval] })).rejects.toThrow(errors.input);
   expect(f.review).not.toHaveBeenCalled();
   await expect(service.start(input)).resolves.toMatchObject({ attempts: 2,
     specialists: [{ cardId: f.board.cards[1]!.id, reviewer: { name: designer.name } }] });
@@ -503,6 +501,18 @@ it('delegates for this question only, rejects mixed grants and requires manager 
   f.run.mockResolvedValueOnce({ ...result, references: [1] });
   await expect(service.start({ ...input, approval: next.approval,
     specialistDecision: next.specialistDecision })).rejects.toThrow(errors.invalidAnswer);
+});
+
+it('restricts a direct visual question to the named card and scopes duplicate charges to a specific review question', async () => {
+  const f = await designerFixture();
+  store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Sicherheit' });
+  const visual = await f.preview('Wie stellen wir sicher, dass der Kontrast bei der Anmeldung ausreicht?');
+  expect(visual.specialists).toMatchObject([{ number: 1, task: { role: 'design', focus: 'legibility' } }]);
+  const payment = await f.preview('Im Shop können Spieler mehrfach gleichzeitig bezahlen. Was fehlt?');
+  expect(payment.specialists).toMatchObject([{ number: 2, task: { role: 'disclosure', focus: 'duplicatePayment' } }]);
+  expect(payment.specialistDecision).toBeUndefined();
+  expect(teamSpecialistPrompt(payment.specialists![0]!.task)).toContain('höchstens eine Abbuchung');
+  expect(f.review).not.toHaveBeenCalled();
 });
 
 it('limits automatic routing to an unambiguous active source, explicit subject and distinct local profile', async () => {
@@ -1258,11 +1268,11 @@ async function followupFixture(role: 'design' | 'disclosure' = 'design', pin = t
   let visible = true;
   const send = async (action: import('../../src/shared/manager-followup').FollowupAction) =>
     (await service.followup({ ...viewer, ...action }, () => visible))!;
-  const finish = (index = 0) => {
+  const finish = (index = 0, title?: string) => {
     vi.setSystemTime(Date.now() + 1000);
     const card = f.board.cards[index]!;
     const runId = randomUUID();
-    card.title = role === 'design' ? 'Tastatur im internen Shop' : 'Datenschutz im internen Shop';
+    card.title = title ?? (role === 'design' ? 'Tastatur im internen Shop' : 'Datenschutz im internen Shop');
     const occurredAt = new Date().toISOString();
     for (const kind of ['reserved', 'dispatching', 'running', 'succeeded'] as const) {
       events.push({ projectId, cardId: card.id, kind, occurredAt, runId, cardTitle: card.title, actorId: f.roster[1]!.id,
@@ -1497,6 +1507,75 @@ async function preparedReviewTask() {
   return { ...f, target, submit, draft, create, preview, recipient };
 }
 
+async function acknowledgedCorrection() {
+  const f = await preparedReviewTask();
+  const receipt = { action: 'created', cardId: randomUUID(), source: f.preview.source, revision: 2,
+    projectId: f.scope.projectId, mutationId: f.preview.mutationId };
+  f.submit.mockImplementationOnce(async command => ({ ...receipt,
+    digest: createHash('sha256').update(JSON.stringify(checkedReviewCommand(command))).digest('hex') }));
+  await service.reviewTask(f.create);
+  const card = { ...f.board.cards[0]!, id: receipt.cardId, revision: receipt.revision, title: f.draft.fields.title,
+    nextStep: f.draft.fields.nextStep, columnId: f.target.id, reviewSource: f.preview.source };
+  f.board.cards.push(card);
+  const view = await f.inspect();
+  expect(view.recheck).toMatchObject({ taskId: card.id, sourceRunId: f.draft.runId, role: 'design' });
+  const arm = { action: 'arm' as const, approval: view.recheck!.approval, confirmed: true as const, minutes: 15 as const,
+    role: 'design' as const, taskId: card.id, attempts: 1 as const };
+  const finishCorrection = () => {
+    card.columnId = f.board.columns[1]!.id;
+    card.revision++;
+    return f.finish(2, card.title);
+  };
+  return { ...f, card, view, consent: arm, finishCorrection };
+}
+
+it('rechecks only the confirmed correction with the same specialist and does not create another task', async () => {
+  const f = await acknowledgedCorrection();
+  const activated = await f.send(f.consent);
+  const permit = activated.window!.permit;
+  expect(activated.window).toMatchObject({ remaining: 1, taskId: f.card.id, expiresAt: f.view.recheck!.expiresAt });
+  f.finish(1);
+  expect((await f.poll(permit)).window?.remaining).toBe(1);
+  expect(f.review).toHaveBeenCalledOnce();
+  const runId = f.finishCorrection();
+  const checked = await f.poll(permit);
+  expect(checked.window).toBeUndefined();
+  expect(checked.recheck).toBeUndefined();
+  expect(checked.opinions[0]).toMatchObject({ runId, cardId: f.card.id, automatic: true, recheckOf: f.draft.runId });
+  expect(f.review).toHaveBeenCalledTimes(2);
+  expect(f.review.mock.calls[1]![0].id).toBe(f.review.mock.calls[0]![0].id);
+  expect(f.review.mock.calls[1]![2]).toEqual(f.review.mock.calls[0]![2]);
+  expect(JSON.stringify(f.review.mock.calls[1]![2])).not.toContain(f.draft.fields.nextStep);
+  await expect(service.reviewTask({ ...f.draft, runId })).rejects.toThrow();
+  expect(f.submit).toHaveBeenCalledOnce();
+  await expect(f.poll(permit)).rejects.toThrow();
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+it.each(['wrong grant', 'other card', 'changed text', 'new source', 'removed link', 'stopped run', 'unrelated window'])(
+  'requires an exact recheck grant and stops safely after %s', async mode => {
+    const f = await acknowledgedCorrection();
+    if (mode === 'wrong grant' || mode === 'other card') {
+      await expect(f.send({ ...f.consent, ...(mode === 'wrong grant' ? { approval: f.view.approval! } :
+        { taskId: randomUUID() }) })).rejects.toThrow();
+    } else if (mode === 'unrelated window') {
+      const permit = await f.arm();
+      f.finishCorrection();
+      expect((await f.poll(permit)).window?.remaining).toBe(1);
+    } else {
+      const permit = (await f.send(f.consent)).window!.permit;
+      f.finishCorrection();
+      if (mode === 'changed text') f.card.nextStep = 'Another request';
+      if (mode === 'new source') f.board.cards[0]!.revision++;
+      if (mode === 'removed link') delete f.board.cards[2]!.reviewSource;
+      if (mode === 'stopped run') f.events.at(-1)!.kind = 'stop_requested';
+      await expect(f.poll(permit)).rejects.toThrow();
+      await expect(f.poll(permit)).rejects.toThrow();
+    }
+    expect(f.review).toHaveBeenCalledOnce();
+    expect(f.submit).toHaveBeenCalledOnce();
+  });
+
 it.each(['source', 'profile', 'assignee', 'role', 'revoked', 'credentials', 'hidden', 'stopped', 'changed target', 'auto',
   'expiry', 'queue', 'mute', 'legacy', 'unconfirmed', 'another preview', 'view', 'unsupported'])(
   'rejects a confirmed review task after %s without another specialist call or sending a command', async mode => {
@@ -1649,6 +1728,32 @@ function openAgentQuestion() {
   f.run.mockResolvedValue({ answer, references: [1], proposals: [] });
   return { ...f, group, subject, report, read, mutes, message, snapshot, workerRead, workerPost, request };
 }
+
+it('previews only current numbered facts, checks their source again and never sends agreement prose', async () => {
+  const f = openAgentQuestion();
+  await f.enable();
+  const first = f.board.cards[0]!;
+  f.subject.runGate = { cardId: f.subject.id, canStart: true, dependencies: [{
+    prerequisiteCardId: first.id, source: 'manual', status: 'approved', detail: 'Private detail', runId: null,
+  }] };
+  const report = { runId: randomUUID(), cardId: first.id, actorId: f.scope.memberId, actorName: 'Owner Example',
+    state: 'succeeded' as const, updatedAt: stamp, exitCode: 0 };
+  f.board.recentMemberRuns = [report];
+  const preview = await f.preview();
+  expect(preview.memory).toEqual([{ kind: 'succeeded', cards: [1], at: stamp }, { kind: 'approved', cards: [2, 1] },
+    { kind: 'questions', cards: [1, 2], count: 1 }]);
+  f.report.revision++;
+  await expect(service.start({ ...f.scope, question, approval: preview.approval, confirmed: true })).rejects.toThrow(errors.changed);
+  expect(f.run).not.toHaveBeenCalled();
+  f.report.stale = true;
+  f.board.recentMemberRuns.push({ ...report, runId: randomUUID() });
+  const next = await f.preview();
+  expect(next.memory).toEqual([{ kind: 'approved', cards: [2, 1] }, { kind: 'stale', cards: [1, 2] }]);
+  expect(next.cards[0]!.activity).toBe('Absprache veraltet');
+  await service.start({ ...f.scope, question, approval: next.approval, confirmed: true });
+  expect(f.run.mock.calls[0]![0].memory).toEqual(next.memory);
+  expect(JSON.stringify(f.run.mock.calls[0]![0])).not.toMatch(/Private|Owner Example|Mindestbreite/);
+});
 
 it.each(['design', 'disclosure'] as const)('uses only the selected real source and an independent %s specialist after manual consent', async topic => {
   const f = openAgentQuestion();

@@ -1,0 +1,294 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { BoardReview, BoardReviewRequest, BoardReviewState } from '../../src/shared/board-reviews';
+import type { ProjectSnapshot } from '../../src/shared/types';
+import { BoardView } from '../../src/renderer/components/BoardView';
+import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+
+const stamp = '2026-03-01T10:00:00Z';
+const projectId = '00000000-0000-4000-8000-000000000001';
+const workspaceId = '00000000-0000-4000-8000-000000000002';
+const memberId = '00000000-0000-4000-8000-000000000003';
+const cards = ['Label color', 'API contract', 'Third card'].map((title, i) => ({
+  id: 'card-' + i, title, projectId, columnId: 'col', description: 'Private description', priority: 'none',
+  labels: [], position: i, createdAt: stamp, updatedAt: stamp, archivedAt: null, revision: i, runningSince: null,
+  assigneeMemberId: null, completedAt: null,
+}));
+const columns = [{ id: 'col', projectId, name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }];
+const snapshot = {
+  project: { id: projectId, name: 'Example', path: 'example', createdAt: stamp },
+  cards, columns, agents: [], sessions: [], notes: [], workflows: [],
+} as ProjectSnapshot;
+const review = (cardId: string, role = 'qa'): BoardReview => ({
+  cardId, role, id: cardId + '-' + role, status: 'planned', required: true,
+  instruction: '', version: 'first', canSign: false,
+});
+const initial = (): BoardReviewState => ({
+  revision: 1, canEdit: true, opinions: [],
+  reviewers: [{ id: 'qa', name: 'Funktion', kind: 'qa', agentId: 'profile' }, { id: 'design', name: 'Design', kind: 'design' }],
+  agents: [{ id: 'profile', name: 'Ada', model: null, kind: 'codex' }],
+  reviews: [review('card-2')],
+  suggestions: [{ cardId: 'card-0', role: 'design', reason: 'visual' }],
+});
+let root: Root;
+let state: BoardReviewState;
+const api = vi.fn(async (request: BoardReviewRequest): Promise<BoardReviewState> => {
+  const { reviews, revision } = state;
+  if (request.action === 'assign') state = { ...state, revision: revision + 1,
+    reviews: [...reviews, ...request.cardIds.map(id => review(id, request.role))] };
+  if (request.action === 'remove') state = { ...state, revision: revision + 1, reviews: reviews.filter(r => !request.ids.includes(r.id)) };
+  if (request.action === 'update') state = { ...state, revision: revision + 1, reviews: reviews.map(r => request.id === r.id ?
+    { ...r, required: request.required, instruction: request.instruction, status: 'planned', version: 'second' } : r) };
+  if (request.action === 'sign') state = { ...state, revision: revision + 1,
+    reviews: reviews.map(r => request.id === r.id ? { ...r, status: 'approved', canSign: false, approvedAt: stamp } : r) };
+  if (request.action === 'profile') state = { ...state, reviewers: state.reviewers.map(r => request.role === r.id ?
+    { ...r, agentId: request.agentId ?? undefined } : r) };
+  return state;
+});
+function element<T extends HTMLElement = HTMLElement>(selector: string) {
+  const found = document.querySelector<T>(selector);
+  if (!found) throw new Error('Missing ' + selector);
+  return found;
+}
+const click = (selector: string) => act(async () => element(selector).click());
+const select = (selector: string, value: string) => act(async () => {
+  const field = element<HTMLSelectElement>(selector);
+  field.value = value;
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+});
+const mount = async (team = false, admin = true) => {
+  const teamWorkspace = vi.fn().mockResolvedValue({
+    member: { id: memberId, displayName: 'Alex', role: admin ? 'owner' : 'viewer' },
+    projects: [{ id: projectId, name: 'Example', canEditDraft: false, canManageTask: admin,
+      canStartAgent: false, canShareResult: false, canProposePlan: false, canAcceptPlan: false }],
+  });
+  const teamBoard = vi.fn().mockResolvedValue({ projectName: 'Example', observedAt: stamp, projectPauseState: 'active',
+    queueState: 'off', recentMemberRuns: [], truncated: false, columns, cards });
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    boardReviews: api, teamWorkspace, teamBoard, teamMemberCheckout: vi.fn().mockResolvedValue(null),
+    teamProjectMembers: vi.fn().mockResolvedValue([]), teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false }),
+    teamConnections: vi.fn().mockResolvedValue([]), localTeamMemberActivity: vi.fn().mockResolvedValue({}),
+    onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined),
+  } });
+  await act(async () => root.render(team ? <RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+    projectName="Example" onTeam={vi.fn()} /> : <BoardView snapshot={snapshot} mutate={vi.fn()} />));
+  await click('.review-toggle');
+};
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  state = initial();
+  api.mockClear();
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  Reflect.deleteProperty(window, 'studio');
+  Reflect.deleteProperty(document, 'elementFromPoint');
+  document.body.replaceChildren();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it.each([false, true])('selects across Kanban and table, prevents duplicates and undoes only new reviews (team=%s)', async team => {
+  await mount(team);
+  expect(element('.review-pick').textContent).toContain('Ada · Codex');
+  await click('.review-pick');
+  await click('[data-review-target="card-2"] .task-card');
+  expect(element('.review-batch button')).toHaveProperty('disabled', true);
+  await click('[data-review-target="card-0"] .task-card');
+  await click('.board-layout-switch button:last-child');
+  expect(element('tr[data-card-id="card-0"]').dataset.reviewPick).toBe('selected');
+  await click('tr[data-card-id="card-1"] td:nth-child(2)');
+  expect(element('.review-batch .primary-button').textContent).toContain('(2)');
+  expect(document.querySelector('.card-drawer, .remote-team-card-detail')).toBeNull();
+  await click('.review-batch .primary-button');
+  const scope = team ? { projectId, team: { workspaceId, expectedMemberId: memberId } } : { projectId };
+  expect(api).toHaveBeenLastCalledWith({ ...scope, action: 'assign', required: true, revision: 1, role: 'qa', cardIds: ['card-0', 'card-1'] });
+  expect(document.querySelectorAll('tr .review-mark')).toHaveLength(3);
+  await click('.review-toast button:last-child');
+  expect(api).toHaveBeenLastCalledWith({ ...scope, action: 'remove', ids: ['card-0-qa', 'card-1-qa'], revision: 2 });
+  expect(document.querySelectorAll('tr .review-mark')).toHaveLength(1);
+});
+
+it.each([false, true])('drops a role using pointer capture without moving the card or arming on the trailing click (table=%s)', async table => {
+  await mount();
+  if (table) await click('.board-layout-switch button:last-child');
+  const source = element('.review-pick');
+  const target = element('[data-card-id="card-0"]');
+  source.setPointerCapture = vi.fn();
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+  await act(async () => {
+    for (const [type, y] of [['pointerdown', 5], ['pointermove', 125], ['pointerup', 125]] as const) {
+      const event = new MouseEvent(type, { bubbles: true, clientX: 20, clientY: y, button: 0 });
+      Object.defineProperties(event, { pointerId: { value: 3 }, isPrimary: { value: true } });
+      source.dispatchEvent(event);
+      if (type === 'pointermove') expect(target.dataset.reviewHover).toBe('qa');
+    }
+    source.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  });
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'assign', role: 'qa', required: true, cardIds: ['card-0'], revision: 1 });
+  expect(target.dataset.reviewHover).toBeUndefined();
+  expect(document.querySelector('.review-batch')).toBeNull();
+  await click('.review-toast button:first-of-type');
+  expect(element('.review-drawer h2').textContent).toBe('Label color');
+});
+
+it('edits the gate and instructions, previews the exact context and stops a private text opinion without approval', async () => {
+  await mount();
+  await click('.review-mark');
+  expect(document.querySelector('.review-record .secondary-button:last-child')?.textContent).toBe('Prüfer fragen');
+  await click('.review-gate input');
+  await act(async () => {
+    const field = element<HTMLTextAreaElement>('.review-record textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, 'Verify keyboard focus.');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.review-record .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'update', id: 'card-2-qa', revision: 1, required: false, instruction: 'Verify keyboard focus.' });
+  await click('.review-record .secondary-button');
+  expect(element('.review-send').textContent).toContain('Verify keyboard focus.');
+  expect(element('.review-send').textContent).not.toContain('Private description');
+  expect(api).toHaveBeenCalledTimes(2);
+  api.mockImplementationOnce(() => new Promise(() => {}));
+  await click('.review-send .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'consult', agentId: 'profile', id: 'card-2-qa', version: 'second', revision: 2, confirmed: true });
+  await click('.review-record .secondary-button');
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'stop', id: 'card-2-qa' });
+  expect(state.reviews[0]?.status).toBe('planned');
+});
+
+it('only signs the ready version after explicit approval and offers no required flag on a completed card', async () => {
+  state.reviews = [{ ...review('card-2'), status: 'ready', canSign: true, canRequire: false, required: false }];
+  await mount();
+  await click('.review-mark');
+  expect(document.querySelector('.review-gate')).toBeNull();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  await click('.review-record > button:last-child');
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(api).toHaveBeenCalledTimes(1);
+  await click('.review-record > button:last-child');
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'sign', id: 'card-2-qa', revision: 1, version: 'first', confirmed: true });
+  expect(element('.review-mark').title).toContain('Geprüft');
+  expect(document.querySelector('.review-record textarea')).toBeNull();
+  await click('.review-record .text-button');
+  expect(element('.review-record').textContent).toContain('hebt die Freigabe auf');
+  await act(async () => {
+    const field = element<HTMLTextAreaElement>('.review-record textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, 'Also check focus.');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('.review-record .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'update', id: 'card-2-qa', revision: 2, required: false, instruction: 'Also check focus.' });
+  expect(element('.review-mark').title).toContain('Vorgemerkt');
+});
+
+it('sends an optional excerpt only on confirmation and never stores the excerpt in the card', async () => {
+  await mount();
+  await click('.review-mark');
+  await click('.review-record .secondary-button');
+  await act(async () => {
+    const field = element<HTMLTextAreaElement>('.review-send textarea');
+    expect(field.maxLength).toBe(1800);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, '  Test 2 failed.  ');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(api).toHaveBeenCalledTimes(1);
+  api.mockResolvedValueOnce({ ...state, opinions: [{ id: 'card-2-qa', text: 'Inspect the focus state.', at: stamp, agentName: 'Ada' }] });
+  await click('.review-send .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'consult', agentId: 'profile', id: 'card-2-qa', version: 'first', revision: 1,
+    confirmed: true, evidence: 'Test 2 failed.' });
+  expect(element('.review-opinion').textContent).toContain('Inspect the focus state.');
+  expect(element('.review-mark').title).toContain('Vorgemerkt');
+  expect(element<HTMLTextAreaElement>('.review-record textarea').value).toBe('');
+});
+
+it('shows only supplied suggestions with a reason, adds one explicitly and filters unassigned cards', async () => {
+  await mount();
+  await click('.review-tools .text-button');
+  expect(element('.review-suggestion').textContent).toContain('visuelle Änderungen');
+  expect(api).toHaveBeenCalledTimes(1);
+  await click('.review-suggestion .secondary-button');
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'assign', role: 'design', required: true, cardIds: ['card-0'], revision: 1 });
+  expect(document.querySelectorAll('.review-suggestion')).toHaveLength(0);
+  await click('.review-top button');
+  await select('.board-filter-fields label:last-child select', 'blank');
+  expect(document.querySelectorAll('.task-card')).toHaveLength(1);
+  expect(element('.task-card').textContent).toContain('API contract');
+});
+
+it('limits profile changes to the device and binds assignments to the returned state', async () => {
+  await mount();
+  await click('.review-tools .icon-button');
+  await select('.review-profile select', '');
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'profile', role: 'qa', agentId: null });
+  await click('.review-top button');
+  expect(element('.review-pick').textContent).toContain('Nicht zugewiesen');
+  await click('.review-mark');
+  expect(element('.review-record').textContent).not.toContain('Prüfer fragen');
+});
+
+it('keeps markers visible to team viewers but disables edits even if a previous response allowed them', async () => {
+  await mount(true, false);
+  expect(element('.review-pick')).toHaveProperty('disabled', true);
+  await click('.review-mark');
+  expect(element('.review-drawer').textContent).toContain('Nur Leserechte');
+  expect(document.querySelector('.review-record button, .review-record textarea, .review-drawer summary')).toBeNull();
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a failed assignment out of the board and allows explicit reload', async () => {
+  await mount();
+  api.mockRejectedValueOnce(new Error('stale'));
+  await click('.review-pick');
+  await click('.task-card');
+  await click('.review-batch .primary-button');
+  expect(element('.review-error')).toBeTruthy();
+  expect(document.querySelectorAll('.review-mark')).toHaveLength(1);
+  expect(document.querySelector('.review-toast')).toBeNull();
+  await click('.review-error button');
+  expect(document.querySelector('.review-error')).toBeNull();
+});
+// Keyboard selection follows the visible cards, including after a filter change.
+it('drops hidden selections, preserves a visible choice across filtering and exits on Escape', async () => {
+  await mount();
+  await click('.review-pick');
+  await click('[data-card-id="card-0"] .task-card');
+  await click('[data-card-id="card-1"] .task-card');
+  await act(async () => {
+    const field = element<HTMLInputElement>('.board-search input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, 'API');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })); });
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'assign', role: 'qa', required: true, cardIds: ['card-1'], revision: 1 });
+  await click('.review-pick');
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+  expect(document.querySelector('.review-batch')).toBeNull();
+  expect(document.activeElement).toBe(element('.review-toggle'));
+});
+
+it('cancels the local consultation when leaving the project and ignores late replies', async () => {
+  await mount();
+  await click('.review-mark');
+  await click('.review-record .secondary-button');
+  const response = Promise.withResolvers<BoardReviewState>();
+  api.mockImplementationOnce(() => response.promise);
+  await click('.review-send .primary-button');
+  await act(async () => { root.render(null); });
+  expect(api).toHaveBeenLastCalledWith({ projectId, action: 'stop', id: 'card-2-qa' });
+  await act(async () => { response.resolve(state); });
+  expect(document.querySelector('.review-feedback')).toBeNull();
+});
+
+it('keeps an unavailable team review service inside its own rail', async () => {
+  api.mockRejectedValueOnce(new Error('unsupported'));
+  await mount(true);
+  expect(document.querySelector('.remote-team-board-error, .review-pick')).toBeNull();
+  expect(document.querySelectorAll('.task-card')).toHaveLength(3);
+  await click('.review-error button');
+  expect(document.querySelectorAll('.review-pick')).toHaveLength(2);
+});
