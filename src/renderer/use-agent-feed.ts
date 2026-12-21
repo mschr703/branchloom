@@ -28,7 +28,7 @@ function readState(key: string) {
 }
 
 function useReadState(key: string, items: AgentFeedItem[], viewing: boolean, chatOpen: boolean) {
-  const [visible, setVisible] = useState(!document.hidden);
+  const [visible, setVisible] = useState(() => typeof document !== 'undefined' && !document.hidden);
   const [last, setLast] = useState(() => ({ key, value: readState(key) }));
   const [visit, setVisit] = useState<{ key: string; value: ReadState }>();
   useLayoutEffect(() => {
