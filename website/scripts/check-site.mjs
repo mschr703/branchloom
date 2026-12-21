@@ -18,6 +18,7 @@ import {
   localizeRoute,
 } from '../src/content/routes-registry.mjs';
 import { computeContentHash, rewriteCssAssetUrls } from './asset-hash.mjs';
+import { inspectHtml } from './html-inspection.mjs';
 import { parseReleaseCheckArgs, verifyReleasePackage } from './check-release-package.mjs';
 import { computeStablePageHash, parseIndexNowArgs, runIndexNow } from './indexnow.mjs';
 
@@ -105,19 +106,6 @@ function hasForbiddenSchemaKey(value, forbiddenKeys) {
   return null;
 }
 
-function extractVisibleBreadcrumbs(html) {
-  const navMatch = html.match(/<nav class="breadcrumb"[^>]*>([\s\S]*?)<\/nav>/i);
-  if (!navMatch) return [];
-  return [...navMatch[1].matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((m) =>
-    m[1]
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&#39;/g, "'")
-      .replace(/&quot;/g, '"')
-      .replace(/\s+/g, ' ')
-      .trim(),
-  );
-}
 
 function runSyncRelease(args) {
   return execFileSync(process.execPath, [syncReleaseScript, ...args], {
@@ -606,23 +594,7 @@ function checkSiteUrlValidation(tempProdOut) {
 }
 
 function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) {
-  // Separation of concerns: no inline style attr, no <style> tag, no inline executable JS
-  assert.equal(/<style[\s>]/i.test(html), false, `${route}: inline <style> block forbidden`);
-  assert.equal(/\sstyle="/i.test(html), false, `${route}: inline style="..." attribute forbidden`);
-  const scriptTags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  for (const [, attrs, content] of scriptTags) {
-    const isJsonLd = /type="application\/ld\+json"/i.test(attrs);
-    const isJsonData = /type="application\/json"/i.test(attrs);
-    const hasSrc = /\bsrc="/i.test(attrs);
-    assert.equal(
-      isJsonLd || isJsonData || (hasSrc && content.trim() === ''),
-      true,
-      `${route}: inline executable <script> forbidden`,
-    );
-    if (isJsonData) {
-      assert.doesNotThrow(() => JSON.parse(content), `${route}: invalid JSON in application/json data block`);
-    }
-  }
+  const { visibleBreadcrumbs, ldBlocks } = inspectHtml(html, route);
 
   // Demo & Docs page-specific CSS/JS must ONLY load on their respective routes
   const isDemoRoute = route === '/demo/' || route.endsWith('/demo/');
@@ -754,14 +726,11 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
 
     // Validate 2026 Google & Schema.org compliance: no deprecated FAQPage rich results, no fabricated prices/ratings/reviews, exact BreadcrumbList parity
     const forbiddenKeys = new Set(['aggregateRating', 'offers', 'review']);
-    const ldBlocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
     assert.ok(ldBlocks.length >= 1, `${route}: expected at least 1 JSON-LD schema`);
 
-    const visibleBreadcrumbs = extractVisibleBreadcrumbs(html);
     let sawBreadcrumbSchema = false;
 
-    for (const rawLd of ldBlocks) {
-      const parsed = JSON.parse(rawLd);
+    for (const parsed of ldBlocks) {
       assert.equal(parsed['@context'], 'https://schema.org', `${route}: invalid JSON-LD @context`);
       assert.notEqual(
         parsed['@type'],
@@ -1663,7 +1632,7 @@ async function main() {
       'OG image whose pixel dimensions disagree with og:image:width/height must fail check-release-package',
     );
 
-    // 6a/6b/6c/6d. Missing indirectly referenced assets (CSS url() font, data-animated GIF, favicon, JSON-LD screenshot) -> ALL MUST fail
+    // 6a/6b/6c/6d. Missing assets (CSS url() font, picture GIF, favicon, JSON-LD screenshot) -> ALL MUST fail
     assert.equal(
       makeMutatedRelease('missing-css-font', (d) => {
         const fontsDir = join(d, 'assets', 'fonts');
@@ -1675,11 +1644,11 @@ async function main() {
       'Missing CSS url() self-hosted font must fail check-release-package',
     );
     assert.equal(
-      makeMutatedRelease('missing-data-animated-gif', (d) => {
+      makeMutatedRelease('missing-recording-gif', (d) => {
         rmSync(join(d, 'assets', 'media', 'atlas-tasks.gif'), { force: true });
       }).ok,
       false,
-      'Missing indirectly referenced data-animated GIF must fail check-release-package',
+      'Missing recording GIF must fail check-release-package',
     );
     assert.equal(
       makeMutatedRelease('missing-favicon', (d) => {

@@ -68,17 +68,8 @@
   // Fast WebP-first static posters with explicit play/pause for real animated GIF recordings
   document.querySelectorAll('[data-media-toggle]').forEach((button) => {
     const stage = button.closest('[data-media-stage]');
-    const picture = stage ? stage.querySelector('picture') : null;
-    const img = stage ? stage.querySelector('img[data-animated][data-still]') : null;
-    if (!img) return;
-
-    const animatedSrc = img.getAttribute('data-animated');
-    const stillSrc = img.getAttribute('data-still');
-    const sources = Array.from(picture?.querySelectorAll('source') || [], (source) => ({
-      source,
-      media: source.getAttribute('media'),
-    }));
-    if (!animatedSrc || !stillSrc) return;
+    const recording = stage?.querySelector('picture > source[data-recording]');
+    if (!recording) return;
 
     const playLabel = button.getAttribute('data-label-play') || 'Play recording';
     const stillLabel = button.getAttribute('data-label-still') || 'Show still image';
@@ -86,12 +77,7 @@
     let playing = false;
 
     const syncState = () => {
-      for (const { source, media } of sources) {
-        if (playing) source.setAttribute('media', 'not all');
-        else if (media === null) source.removeAttribute('media');
-        else source.setAttribute('media', media);
-      }
-      img.setAttribute('src', playing ? animatedSrc : stillSrc);
+      recording.media = playing ? 'all' : 'not all';
       button.setAttribute('aria-pressed', playing ? 'true' : 'false');
       button.textContent = playing ? stillLabel : playLabel;
     };

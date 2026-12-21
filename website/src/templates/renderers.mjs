@@ -126,17 +126,15 @@ function prefixPath(basePrefix, href) {
 function renderMediaFigure(media, { eager = false, darkStage = false, ui = DEFAULT_UI } = {}) {
   const stageClass = darkStage ? 'media-stage media-stage--dark' : 'media-stage';
   const loadingAttr = eager ? 'fetchpriority="high"' : 'loading="lazy"';
-  const dataAttrs = media.animated
-    ? ` data-animated="${escapeHtml(media.animated)}" data-still="${escapeHtml(media.still)}"${media.stillWebp ? ` data-still-webp="${escapeHtml(media.stillWebp)}"` : ''}`
+  const img = `<img src="${escapeHtml(media.still)}" width="${media.width}" height="${media.height}" alt="${escapeHtml(media.alt)}" decoding="async" ${loadingAttr}>`;
+  const recording = media.animated
+    ? `<source data-recording type="image/gif" media="not all" srcset="${escapeHtml(media.animated)}">`
     : '';
-
-  const imgHtml = media.stillWebp
-    ? `<picture>
-        <source type="image/webp" media="(max-width: 480px) and (max-resolution: 2dppx), (max-width: 760px) and (max-resolution: 1dppx)" srcset="${escapeHtml(media.stillWebp.replace(/\.webp$/, '-720.webp'))}">
-        <source type="image/webp" srcset="${escapeHtml(media.stillWebp)}">
-        <img src="${escapeHtml(media.still)}"${dataAttrs} width="${media.width}" height="${media.height}" alt="${escapeHtml(media.alt)}" decoding="async" ${loadingAttr}>
-      </picture>`
-    : `<img src="${escapeHtml(media.still)}"${dataAttrs} width="${media.width}" height="${media.height}" alt="${escapeHtml(media.alt)}" decoding="async" ${loadingAttr}>`;
+  const posters = media.stillWebp
+    ? `<source type="image/webp" media="(max-width: 480px) and (max-resolution: 2dppx), (max-width: 760px) and (max-resolution: 1dppx)" srcset="${escapeHtml(media.stillWebp.replace(/\.webp$/, '-720.webp'))}">
+        <source type="image/webp" srcset="${escapeHtml(media.stillWebp)}">`
+    : '';
+  const imgHtml = recording || posters ? `<picture>${recording}${posters}${img}</picture>` : img;
 
   const toggleHtml = media.animated
     ? `<button class="media-toggle" type="button" data-media-toggle data-label-play="${escapeHtml(ui.playRecording)}" data-label-still="${escapeHtml(ui.showStillImage)}" aria-pressed="false">${escapeHtml(ui.playRecording)}</button>`
