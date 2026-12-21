@@ -7,10 +7,10 @@ import { ArrowUpLeft, ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, Li
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
 import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
-import type { ProjectChatReply, ProjectChatSuggestion, ProjectChatThreadSummary } from '../../shared/project-chat';
+import type { ProjectChatRun, ProjectChatReply, ProjectChatSuggestion, ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
-import { parseQueueDeadline } from '../../shared/queue-deadline';
+import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
 import { HostedDraftPreview } from './HostedDraftPreview';
 import { BranchloomMark } from './BranchloomMark';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
@@ -18,6 +18,7 @@ import { ModelAnswerText } from './ModelAnswerText';
 import './project-chat.css';
 import { mentionsBoard } from './chat-board-context';
 import { ProjectChatInfo } from './ProjectChatInfo';
+import { CardCaptureCompare } from './ProjectResultCaptures';
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -32,6 +33,7 @@ interface Props {
   onOpenAgents?: () => void;
   onBoardDiscussion?: () => void;
   followUp?: string;
+  followRun?: ProjectChatRun;
   onFollowUpUsed?: () => void;
   active?: boolean;
   focusCard?: { cardId: string; token: number } | null;
@@ -46,7 +48,7 @@ const chatError = (reason: unknown): string => {
     ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
 };
 
-export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, onFollowUpUsed, active = true }: Props) {
+export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const locale = languageLocale(language);
@@ -54,7 +56,12 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
   const ideaCategories: Record<IdeaCategory, string> = { idea: t.idea, backlog: t.backlog, roadmap: t.roadmap };
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
-  const [message, setMessage] = useState('');
+  const [message, updateMessage] = useState('');
+  const [runScope, setRunScope] = useState<ProjectChatRun>();
+  function setMessage(text: string) {
+    if (!text.trim()) setRunScope(undefined);
+    updateMessage(text);
+  }
   const [agentReady, setAgentReady] = useState(false);
   const [queueOnly, setQueueOnly] = useState(false);
   const [reply, setReply] = useState<ProjectChatReply | null>(null);
@@ -84,8 +91,10 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     ? snapshot.cards.find(item => item.id === focusCard.cardId && !item.archivedAt) : null;
   const cardIntro = card ? `Zur Karte „${card.title}“ (#${card.id.slice(0, 6)}): ` : '';
   const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
-  const queueRequest = Boolean(onQueueCommand && /^(?:(?:hey[, ]*)?arbeite)\s+bis\b/i.test(message.trim()));
+  const queueRequest = Boolean(!runScope && onQueueCommand && isQueueTimeCommand(message));
   const locked = !agentReady && !(queueOnly && onQueueCommand);
+  const scopedCard = runScope && snapshot.cards.find(row => row.id === runScope.cardId && row.projectId === projectId);
+  const separateDraft = !!message.trim() && !!(followRun || runScope);
   const latest = turns.at(-1);
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
@@ -182,7 +191,7 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     if (busy || !message.trim()) return;
     if (queueRequest && onQueueCommand) {
       try {
-        parseQueueDeadline(message.trim());
+        if (queueDurationHours(message) === null) parseQueueDeadline(message);
         if (onQueueCommand(message.trim()) === false) return;
         setQueueOnly(false); setMessage(''); setError('');
       } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
@@ -191,12 +200,12 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
     if (!agentReady) return;
     if (turns.length >= 200) { setError(t.full); return; }
     if (mentionsBoard(message)) onBoardDiscussion?.();
-    const next: ConversationTurn[] = [...turns.slice(-10), { role: 'user', text: message.trim() }];
+    const next: ConversationTurn[] = [...(runScope ? [] : turns.slice(-10)), { role: 'user', text: message.trim() }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
     const epoch = projectEpoch.current;
     setBusy(true); setError('');
     try {
-      const answer = await window.studio.discussProject({ projectId,
+      const answer = await window.studio.discussProject({ projectId, ...(runScope && { run: runScope }),
         turns: next.map(({ role, text }) => ({ role, text })) });
       if (epoch !== projectEpoch.current) return;
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
@@ -316,13 +325,14 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
   const offered = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!followUp) { offered.current = undefined; return; }
-    if (!active || busy || offered.current === followUp) return;
-    offered.current = followUp;
+    const key = JSON.stringify([followRun?.cardId, followRun?.sessionId, followUp]);
+    if (!active || busy || offered.current === key) return;
+    offered.current = key;
     if (message) return;
-    setMessage(followUp);
+    setMessage(followUp); setRunScope(followRun);
     onFollowUpUsed?.();
     messageField.current?.focus();
-  }, [followUp, active, busy, message, onFollowUpUsed]);
+  }, [followUp, followRun, active, busy, message, onFollowUpUsed]);
 
   function suggestQuestion(question: string) {
     if (busy) return;
@@ -387,10 +397,10 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
             <h3>{t.empty}</h3>
             <p><LockKeyhole size={13} aria-hidden="true" />{t.privateHint}</p>
             <div className="project-chat-prompts" aria-label={t.examples}>
-              <button type="button" disabled={busy} onClick={() => suggestQuestion(t.decisionsPrompt)}>
+              <button type="button" disabled={busy || !!message.trim()} onClick={() => suggestQuestion(t.decisionsPrompt)}>
                 <ListChecks size={17} aria-hidden="true" />{t.decisions}<ArrowUpLeft size={15} aria-hidden="true" />
               </button>
-              <button type="button" disabled={busy} onClick={() => suggestQuestion(t.recentPrompt)}>
+              <button type="button" disabled={busy || !!message.trim()} onClick={() => suggestQuestion(t.recentPrompt)}>
                 <History size={16} aria-hidden="true" />{t.recent}<ArrowUpLeft size={15} aria-hidden="true" />
               </button>
             </div>
@@ -451,14 +461,17 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
         </div>
         {error && <p className="inline-error" role="alert">{error}</p>}
         <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => void ask(event)}>
+          {runScope && <button className="project-chat-card-reference" type="button" disabled={busy}
+            onClick={() => setRunScope(undefined)} title={scopedCard?.title}>{feedCopy(language)('runContext')} · #{runScope.sessionId.slice(0, 8)} ×</button>}
           {followUp && <button className="project-chat-card-reference" type="button"
-            disabled={busy || followUp.length + message.length + 2 > 4_000} onClick={() => {
-              suggestQuestion(followUp + '\n\n' + message); onFollowUpUsed?.();
-            }}>{feedCopy(language)('quote')}</button>}
-          {card && focusCard && <button className="project-chat-card-reference" type="button"
+            disabled={busy || separateDraft || followUp.length + message.length + 2 > 4_000} onClick={() => {
+              suggestQuestion(message ? followUp + '\n\n' + message : followUp); setRunScope(followRun); onFollowUpUsed?.();
+            }}>{feedCopy(language)(separateDraft ? 'previousDraft' : 'quote')}{followRun && ' · #' + followRun.sessionId.slice(0, 8)}</button>}
+          {!runScope && card && focusCard && <button className="project-chat-card-reference" type="button"
             disabled={busy || cardIntro.length + message.length > 4_000} onClick={() => {
               suggestQuestion(cardIntro + message); setUsedFocus(focusCard.token);
             }}>{t.reference} {card.title}</button>}
+          {active && (scopedCard || (!runScope && card)) && !snapshot.team && <CardCaptureCompare projectId={projectId} card={scopedCard || card!} language={language} />}
           <div className="project-chat-input">
             <label htmlFor="project-chat-message" className="chat-sr-only">{t.question}</label>
             <textarea ref={messageField} id="project-chat-message" rows={1} maxLength={4_000}
@@ -473,13 +486,13 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
               <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents}
                 onConfigured={() => { setQueueOnly(false); messageField.current?.focus(); }}
                 disabled={busy} context="project" active={active} />
-              {onQueueCommand && !agentReady && <button type="button" className="project-chat-queue" title={t.queue}
+              {!runScope && onQueueCommand && !agentReady && <button type="button" className="project-chat-queue" title={t.queue}
                 aria-label={t.queue} aria-pressed={queueOnly} disabled={busy}
                 onClick={() => { setQueueOnly(!queueOnly); if (!queueOnly) requestAnimationFrame(() => messageField.current?.focus()); }}>
                 <Clock3 size={16} aria-hidden="true" />
               </button>}
               <div className="project-chat-compose-actions" hidden={locked}>
-                {agentReady && !queueRequest && <button type="button" className="chat-discuss" disabled={busy || !message.trim()}
+                {agentReady && !runScope && !queueRequest && <button type="button" className="chat-discuss" disabled={busy || !message.trim()}
                   onClick={() => void discussCurrentIdea()}><Lightbulb size={15} aria-hidden="true" />{t.discuss}</button>}
                 <button type="submit" className="chat-send" title={queueRequest ? t.queue : t.shortcut}
                   aria-label={busy ? t.checking : queueRequest ? t.queue : t.ask} aria-keyshortcuts="Control+Enter Meta+Enter"

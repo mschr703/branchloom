@@ -32,13 +32,16 @@ import { currentTheme, persistTheme, themeColorScheme, type ThemePreference } fr
 import { UiLanguageContext } from './ui-language';
 import { currentLanguage, languageText, persistLanguage, shellText, type LanguageKey, type LanguagePreference } from './language';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
-import type { ProjectConflictRadarResult } from '../shared/conflict-radar';
 import type { GlobalInboxItem } from '../shared/global-inbox';
 import { useVisibleTeamPresence } from './use-visible-team-presence';
-import { ProjectConflictBanner } from './components/ProjectConflictBanner';
+import { ProjectConflictMonitor } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { NotificationCenter } from './components/NotificationCenter';
 import { hasCompletedWork } from './components/CommunityNotice';
+import { ManagerPulse } from './components/ManagerPulse';
+import type { ProjectChatRun } from '../shared/project-chat';
+import { workCopy } from './components/work-chat-copy';
+import type { WorkTarget } from './components/WorkHub';
 import { useAgentFeed } from './use-agent-feed';
 import type { AgentFeedItem } from './agent-feed-types';
 import { feedCopy } from './components/agent-feed-copy';
@@ -50,7 +53,6 @@ import { SharedProjectNavigation, projectNavigationStatus, WorkspaceNavigation }
 import { sharedViewName, viewName, type View, type ProjectViews } from './project-views';
 import { useTeamProjects, type SharedProjectTarget } from './use-team-projects';
 import './project-collaboration.css';
-import { startConflictRadarRefresh } from './conflict-radar-schedule';
 import { savePreparedChatCanvasNode } from './project-chat-canvas';
 import './theme.css';
 import './brand.css';
@@ -72,6 +74,7 @@ const TeamProjectChatPane = lazy(() => import('./components/TeamProjectChatPane'
 const WorkflowView = lazy(() => import('./components/WorkflowView').then((module) => ({ default: module.WorkflowView })));
 const MemoryView = lazy(() => import('./components/MemoryView').then((module) => ({ default: module.MemoryView })));
 const TeamMemoryView = lazy(() => import('./components/TeamMemoryView').then((module) => ({ default: module.TeamMemoryView })));
+const WorkHub = lazy(() => import('./components/WorkHub').then(m => ({ default: m.WorkHub })));
 const AgentFeedPanel = lazy(() => import('./components/AgentFeedPanel').then(m => ({ default: m.AgentFeedPanel })));
 const ProjectResultView = lazy(() => import('./components/ProjectResultView').then(m => ({ default: m.ProjectResultView })));
 const ProjectChat = lazy(() => import('./components/ProjectChat').then((module) => ({ default: module.ProjectChat })));
@@ -145,10 +148,12 @@ export function App() {
   const [publicQuestionWork, setPublicQuestionWork] = useState(false);
   const [handoffFocus, setHandoffFocus] = useState<{ workspaceId: string; projectId: string; memberId: string }>();
   const closeChat = () => { if (!guards.current.chat || guards.current.chat()) setChatDockOpen(false); };
-  const [localChatScope, setChatScope] = useState<'private' | 'team' | 'agents'>('private');
+  const [workTarget, setWorkTarget] = useState<WorkTarget>();
+  const [localChatScope, setChatScope] = useState<'private' | 'team' | 'agents'>('agents');
   const chatScope = remoteBoard && localChatScope !== 'agents' ? 'team' : localChatScope;
   const [chatCard, setChatCard] = useState<{
     cardId: string | null; runId?: string | null; token: number; memberId?: string; workspaceId?: string;
+    draft?: string; intent?: 'revise' | 'why';
   } | null>(null);
   const [managerFocus, setManagerFocus] = useState(0);
   const [openManagerFor, setOpenManagerFor] = useState<{ workspaceId: string; projectId: string } | null>(null);
@@ -186,7 +191,7 @@ export function App() {
       remoteMemberId && row.memberId !== remoteMemberId) || (!teamProjects.loading && !teamProjects.unavailable &&
       !teamProjects.connections.some(row => row.workspaceId === remoteBoard.workspaceId && row.memberId === remoteMemberId))));
   useLayoutEffect(() => {
-    setPrivateManager(false); setChatDockOpen(false); setChatScope('private'); setChatCard(null); setManagerFocus(0);
+    setPrivateManager(false); setChatDockOpen(false); setChatScope('agents'); setWorkTarget(undefined); setChatCard(null); setManagerFocus(0);
     setHandoffFocus(undefined);
   }, [projectId, remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId]);
   const [teamLink, setTeamLink] = useState<{ projectId: string; workspaceId?: string; error?: string } | null>(null);
@@ -235,14 +240,15 @@ export function App() {
   const [theme, setTheme] = useState<ThemePreference>(currentTheme);
   const [language, setLanguage] = useState<LanguagePreference>(currentLanguage);
   const text = shellText[language];
+  // The hub stays mounted across views and closes. Only a change of identity discards its drafts.
+  const agentDraft = useRef(false);
+  const markAgentDraft = useCallback((dirty: boolean) => { agentDraft.current = dirty; }, []);
+  const canLeaveProject = () => canLeaveCurrentView() &&
+    (!agentDraft.current || window.confirm(workCopy(language)('leaveDraft')));
   useLayoutEffect(() => privateChatWork || publicQuestionWork || teamDraftWork ? register.chat(() =>
     window.confirm(teamDraftWork ? questionLabel(language)('leaveChat')
       : publicQuestionWork ? questionLabel(language)('leave') : managerEntry[language].leave)) : undefined,
     [register, privateChatWork, publicQuestionWork, teamDraftWork, language]);
-  const [projectRadar, setProjectRadar] = useState<ProjectConflictRadarResult | null>(null);
-  const [projectRadarBusy, setProjectRadarBusy] = useState(false);
-  const radarGeneration = useRef(0);
-  const radarInFlight = useRef(false);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const viewAreaRef = useRef<HTMLDivElement>(null);
   const focusBeforeSearch = useRef<HTMLElement | null>(null);
@@ -275,7 +281,7 @@ export function App() {
   }, [view]);
 
   function chooseLocalProject(id: string | null) {
-    if (!canLeaveCurrentView()) return false;
+    if (!(id === projectId && !remoteBoard ? canLeaveCurrentView() : canLeaveProject())) return false;
     teamRequest.current++;
     setPendingGlobalItem(null); setTeamReviewFocus(null); setTeamFocusDiscussion(null);
     setNotice(''); setError('');
@@ -283,7 +289,9 @@ export function App() {
   }
 
   function chooseSharedProject(target: SharedProjectTarget | null, destination: View = 'board') {
-    if (!canLeaveCurrentView()) return;
+    const same = target && remoteBoard && remoteBoard.projectId === target.projectId &&
+      remoteBoard.workspaceId === target.workspaceId && remoteMemberId === target.expectedMemberId;
+    if (!(same ? canLeaveCurrentView() : canLeaveProject())) return;
     return enterSharedProject(target, destination);
   }
 
@@ -426,7 +434,7 @@ export function App() {
       setNotice(text.teamProjectUnavailable);
       return false;
     }
-    if (!canLeaveCurrentView()) return false;
+    if (!(projectId === target.projectId && !remoteBoard ? canLeaveCurrentView() : canLeaveProject())) return false;
     setPendingGlobalItem(null); setTeamReviewFocus(null);
     setRemoteBoard(null); setProjectId(target.projectId);
     currentView.current = destination; setCurrentView(destination);
@@ -472,38 +480,6 @@ export function App() {
     const data = await window.studio.snapshot(projectId);
     if (request === snapshotRequest.current && activeProjectId.current === projectId) setSnapshot(data);
   }, [projectId]);
-
-  const checkProjectRadar = useCallback(async () => {
-    if (!projectId || radarInFlight.current) return;
-    const generation = radarGeneration.current;
-    radarInFlight.current = true;
-    setProjectRadarBusy(true);
-    try {
-      const result = await window.studio.reviewProjectConflicts(projectId);
-      if (generation === radarGeneration.current) setProjectRadar(result);
-    } catch (reason) {
-      if (generation === radarGeneration.current) setProjectRadar({ projectId, checkedAt: new Date().toISOString(), state: 'unknown', runningCount: null,
-        pairCount: 0, pairs: [], issues: [], reason: messageOf(reason) });
-    } finally {
-      if (generation === radarGeneration.current) { radarInFlight.current = false; setProjectRadarBusy(false); }
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    radarGeneration.current += 1;
-    radarInFlight.current = false;
-    setProjectRadar(null);
-    setProjectRadarBusy(false);
-    if (!projectId) return;
-    const stop = startConflictRadarRefresh(true, () => { void checkProjectRadar(); });
-    return () => { radarGeneration.current += 1; radarInFlight.current = false; stop(); };
-  }, [projectId, checkProjectRadar]);
-
-  const runningSessionKey = snapshot?.project.id === projectId
-    ? snapshot.sessions.filter((session) => session.state === 'running').map((session) => session.id).sort().join(':') : '';
-  useEffect(() => {
-    if (snapshot?.project.id === projectId) void checkProjectRadar();
-  }, [projectId, runningSessionKey, checkProjectRadar]);
 
   useEffect(() => {
     let active = true;
@@ -619,7 +595,7 @@ export function App() {
       setError(text.missingProject);
       return;
     }
-    if (projectId !== item.projectId && !canLeaveCurrentView()) return;
+    if (projectId !== item.projectId && !canLeaveProject()) return;
     setPendingGlobalItem(item);
     if (projectId !== item.projectId) { setRemoteBoard(null); setProjectId(item.projectId); }
   }
@@ -704,7 +680,7 @@ export function App() {
 
   async function createProject(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canLeaveCurrentView()) return;
+    if (!canLeaveProject()) return;
     const created = await mutate(() => window.studio.createProject(newProject));
     if (!created) return;
     await loadProjects();
@@ -740,7 +716,7 @@ export function App() {
   async function importProjectPackage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!importPreview) return;
-    if (!canLeaveCurrentView()) return;
+    if (!canLeaveProject()) return;
     const created = await mutate(() => window.studio.importProjectPackage({ fingerprint: importPreview.fingerprint, ...importTarget }));
     if (!created) return;
     await loadProjects();
@@ -821,15 +797,52 @@ export function App() {
   const feedVisible = chatScope === 'agents' && (chatDockOpen || view === 'chat') && !accessLost;
   const teamTarget = selectedWorkspace && selectedProject && !accessLost && (!remoteBoard || remoteMemberId)
     ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: remoteMemberId } : null;
-  const feed = useAgentFeed(localSnapshot, teamTarget, language, feedVisible && !resultPage, resultPage);
+  const feed = useAgentFeed(localSnapshot, teamTarget, language, feedVisible && !workTarget && !resultPage,
+    resultPage || (feedVisible && !!workTarget), (chatDockOpen || view === 'chat') && !accessLost);
   const feedText = feedCopy(language);
   const [followUp, setFollowUp] = useState<string>();
-  useLayoutEffect(() => { setResultsFor(null); setFeedQuestion(undefined); setFollowUp(undefined); }, [pageKey, accessLost]);
+  const [followRun, setFollowRun] = useState<ProjectChatRun>();
+  useLayoutEffect(() => { setResultsFor(null); setFeedQuestion(undefined); setFollowUp(undefined); setFollowRun(undefined); }, [pageKey, accessLost]);
+  const localChatReady = !!(localSnapshot && !localSnapshot.team && localLink && !localLink.error && !localLink.workspaceId);
+  const feedScope = feed.pulse?.team;
+  const reader = remoteMemberId ?? feedScope?.expectedMemberId;
+  const workTeam = selectedWorkspace && selectedProject && reader && !accessLost && !feed.unavailable &&
+    feedScope?.workspaceId === selectedWorkspace && feedScope.projectId === selectedProject && feedScope.expectedMemberId === reader
+    ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: reader } : undefined;
+  function openTeamWork(cardId: string | null, draft?: string, runId?: string, intent?: 'revise' | 'why') {
+    if (!workTeam || (guards.current.chat && !guards.current.chat())) return false;
+    setChatCard(old => ({ cardId, token: (old?.token ?? 0) + 1, memberId: workTeam.expectedMemberId,
+      workspaceId: workTeam.workspaceId, draft, runId, intent }));
+    setChatScope('team');
+    return true;
+  }
+  function askPrivately(message: string, run?: ProjectChatRun) {
+    if (!localSnapshot || activeProjectId.current !== localSnapshot.project.id) return false;
+    if (message) { setFollowUp(message.slice(0, 3600)); setFollowRun(run); }
+    setChatCard(null); setChatScope('private');
+    return true;
+  }
+  function openWorkItem(item: AgentFeedItem, intent: 'revise' | 'why') {
+    if (!selectedProject || item.projectId !== selectedProject || item.superseded || item.canOpenCard === false) return;
+    if (item.source === 'team') {
+      if (item.runId) openTeamWork(item.cardId, undefined, item.runId, intent);
+    } else if (localSnapshot && item.sessionId) {
+      if (intent === 'why') askPrivately(workCopy(language)('why'), { cardId: item.cardId, sessionId: item.sessionId });
+      else setWorkTarget({ cardId: item.cardId, sessionId: item.sessionId });
+    }
+  }
+  function previewTime(text: string) {
+    if (!localSnapshot || activeProjectId.current !== localSnapshot.project.id || !setView('workflows')) return false;
+    setQueueCommand(old => ({ projectId: localSnapshot.project.id, text, token: (old?.token ?? 0) + 1 }));
+    setChatDockOpen(false); setQueueNavigationToken(value => value + 1);
+    return true;
+  }
   function showFeed() {
-    if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
-    if (!chatDockOpen && !setView('chat')) return;
+    if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return false;
+    if (!chatDockOpen && !setView('chat')) return false;
     setResultsFor(null);
-    setChatScope('agents');
+    setWorkTarget(undefined); setChatScope('agents');
+    return true;
   }
   function showProject() {
     if (pageKey && !accessLost) setResultsFor(pageKey);
@@ -852,6 +865,7 @@ export function App() {
         row.nextStep]
         .filter(Boolean).join(' · ')).join('\n');
     if (!context) return;
+    setFollowRun(!overview && first.sessionId && localChatReady ? { cardId: first.cardId, sessionId: first.sessionId } : undefined);
     setFollowUp([feedText(overview ? 'followBrief' : 'follow'), feedText('quote'), context].join('\n\n').slice(0, 3600));
     setChatCard(null);
     setChatScope('private');
@@ -932,7 +946,10 @@ export function App() {
       board: () => <BoardView onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
         teamPresence={navigationPresence?.projectId === projectId && navigationPresence.workspaceId === selectedWorkspace ? navigationPresence.members : []}
         onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
-        onOpenPrivateChat={(id) => openCardChat(id, 'private')} />,
+        onOpenWorkChat={localChatReady ? id => {
+          if (guards.current.chat && !guards.current.chat()) return;
+          setWorkTarget({ cardId: id }); chatWindow.onBoardDiscussion(); setChatScope('agents'); setChatDockOpen(true);
+        } : undefined} onOpenPrivateChat={(id) => openCardChat(id, 'private')} />,
       ideas: () => <IdeasView key={snapshot.project.id} snapshot={snapshot} mutate={mutate} workspaceId={localLink?.workspaceId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenAgents={() => setView('agents')} onOpenWhiteboard={(nodeId) => {
         // IdeasView already checks unsaved text before this explicit action. Placement finishes while its save is still busy.
         setWhiteboardOpenNodeId(nodeId); currentView.current = 'whiteboard'; setCurrentView('whiteboard');
@@ -1091,8 +1108,9 @@ export function App() {
         {snapshot.runPause.state === 'requested' ? <details><summary>{text.finishing(snapshot.runPause.running.length)}</summary><ul>{snapshot.runPause.running.map((item) => <li key={`${item.kind}:${item.id}`}><button type="button" onClick={() => navigateToEntity('card', item.cardId)}>{item.kind === 'agent' ? text.agent : item.kind === 'team-agent' ? text.memberAgent : item.kind === 'integration-test' ? text.integrationTest : text.integration} · {item.title}</button></li>)}</ul></details> : <span>{text.resumeHint}</span>}
       </div> : null}
 
-      {projectRadar?.projectId === projectId ? <ProjectConflictBanner result={projectRadar} busy={projectRadarBusy}
-        onRefresh={() => void checkProjectRadar()} onOpenCard={(id) => navigateToEntity('card', id)} /> : null}
+      {localSnapshot && <ProjectConflictMonitor key={localSnapshot.project.id} projectId={localSnapshot.project.id}
+        sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
+        onOpenCard={id => navigateToEntity('card', id)} />}
       {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={text.dismissError}>×</button></div> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
@@ -1105,7 +1123,7 @@ export function App() {
         privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
-        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} followUp={followUp} onFollowUpUsed={() => setFollowUp(undefined)} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
+        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
           if (showWhiteboard(nodeId)) setChatDockOpen(false);
         }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')}
         onOpenAgents={() => { if (setView('agents')) setChatDockOpen(false); }}
@@ -1117,12 +1135,7 @@ export function App() {
           if (!setView('ideas')) return;
           setChatDockOpen(false); setIdeaOpenId(id);
           setIdeaPlacementDraft(placement ? { projectId: snapshot.project.id, ideaId: id, placement } : null);
-        }} onQueueCommand={text => {
-          if (activeProjectId.current !== snapshot.project.id || !setView('workflows')) return false;
-          setQueueCommand(old => ({ projectId: snapshot.project.id, text, token: (old?.token ?? 0) + 1 }));
-          setChatDockOpen(false); setQueueNavigationToken(value => value + 1);
-          return true;
-        }} onSaveTask={async (title, description) => {
+        }} onQueueCommand={previewTime} onSaveTask={async (title, description) => {
           const sourceProjectId = snapshot.project.id;
           const column = snapshot.columns.find((item) => item.name.trim().toLocaleLowerCase() === 'to do') ?? snapshot.columns[0];
           if (!column) throw new Error(text.noColumn);
@@ -1157,8 +1170,20 @@ export function App() {
               onDeviceManager={openTeamManager} />
           </Suspense>
         </div>
-        {feedVisible && <div className="project-chat-agents"><Suspense fallback={<p role="status">{text.loadingChat}</p>}>
-          <AgentFeedPanel language={language} feed={feed} target={teamTarget} local={!!localSnapshot}
+        {!accessLost && <div className="project-chat-agents" hidden={!feedVisible}><Suspense fallback={<p role="status">{text.loadingChat}</p>}>
+          <WorkHub key={JSON.stringify([pageKey, selectedWorkspace, reader])} active={feedVisible} target={workTarget} onTarget={setWorkTarget} onDraftChange={markAgentDraft}
+            snapshot={localChatReady ? localSnapshot : null} items={feed.items} team={workTeam} evidence={feed.evidence}
+            onOpenAgents={() => goFromResults(() => setView('agents'))}
+            onQuestion={id => {
+              if (localSnapshot && setView('decisions')) {
+                setFeedQuestion({ projectId: localSnapshot.project.id, id }); setChatDockOpen(false);
+              }
+            }} onTeam={(id, text, run) =>
+              openTeamWork(id, text, run, id && text && run ? (/[?？]$/.test(text.trim()) ? 'why' : 'revise') : undefined)}
+            refresh={refresh} onTime={previewTime} onAsk={askPrivately} onCard={openFeedCard} onProject={showProject}
+            onRun={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }}>
+          {request => <AgentFeedPanel request={request} language={language} feed={feed} target={teamTarget} local={localChatReady}
+            onWork={localChatReady || workTeam ? openWorkItem : undefined}
             onProject={showProject} onDiscuss={discussResults} onCard={openFeedCard}
             onBoard={() => goFromResults(() => setView('board'))}
             onQuestion={id => {
@@ -1167,11 +1192,16 @@ export function App() {
               }
             }}
             onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
-            onRun={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }} />
+            onRun={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }} />}
+          </WorkHub>
         </Suspense></div>}
       </ProjectChatHost> : null}
       </div>
     </main>
+    <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}
+      onWork={localChatReady || workTeam ? (item, intent) => { if (showFeed()) openWorkItem(item, intent); } : undefined}
+      hidden={!selectedProject || accessLost || chatDockOpen || view === 'chat' || resultPage ||
+        creatingProject || searchOpen || !!identity.target || view === 'browser'} />
     {resultPage && selectedProject && <Suspense fallback={null}><ProjectResultView key={pageKey}
       projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? ''}
       snapshot={localSnapshot} remote={shared || undefined} items={feed.items} language={language}
@@ -1186,7 +1216,7 @@ export function App() {
       checked={teamProjects.checked}
       activeShared={activeTeamProject && connection ? { ...activeTeamProject, personal: Boolean(connection.personal) } : null}
       close={() => identity.open(null)} refresh={() => setTeamEpoch(v => v + 1)}
-      beforeTransfer={canLeaveCurrentView}
+      beforeTransfer={canLeaveProject}
       onTransferred={target => {
         // The modal already checked the editor's leave guard before preparing the plan.
         // A second cancellation after the receipt would leave an archived local board mounted.

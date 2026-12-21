@@ -17,4 +17,13 @@
 .queue-start-scope small{display:block;margin-top:7px}
 .queue-start-policy{margin:14px 0 0}
 .queue-start-review .dialog-actions{margin-top:18px}
+.queue-start-review .queue-deadline-stop {
+  display: flex; flex-direction: row; align-items: flex-start; gap: 8px; padding-block: 8px;
+  cursor: pointer; color: var(--text); font-size: 13px; font-weight: 520;
+}
+.queue-start-review .queue-deadline-stop input {
+  flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent);
+}
+.queue-deadline-stop input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.queue-deadline-stop:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media(max-width:560px){.queue-start-facts>div{grid-template-columns:1fr;gap:3px}.queue-start-review{max-height:calc(100vh - 20px)}}

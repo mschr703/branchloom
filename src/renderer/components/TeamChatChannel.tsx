@@ -4,6 +4,8 @@ import { TeamProjectDiscussion, type ManagerDraft } from './TeamProjectDiscussio
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import { deviceManagerErrors as codes, type DeviceManagerSettings } from '../../shared/device-manager';
 import { teamPeopleText } from './team-people-language';
+import { teamManagerText } from './team-manager-language';
+import { planningText } from './team-chat-planning-language';
 import { useUiLanguage } from '../ui-language';
 
 type Props = ComponentProps<typeof TeamProjectDiscussion> & {
@@ -22,17 +24,24 @@ export function TeamChatChannel(props: Props) {
 
 function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPrivateWork, onDeviceManager, onRecheck, onOpenCard, ...channel }: Props) {
   const { active, workspaceId, projectId, memberId, canAskManager, canPost, focusTopic, deviceDeputy } = channel;
-  const t = teamPeopleText[useUiLanguage()];
-  const [device, setDevice] = useState<{ name?: string }>();
+  const language = useUiLanguage();
+  const t = teamPeopleText[language];
+  const manager = teamManagerText[language];
+  const plan = planningText(language);
+  const [device, setDevice] = useState<{ name?: string; settings: DeviceManagerSettings }>();
+  const [checking, setChecking] = useState(false);
   const [question, setQuestion] = useState<{ source?: TeamProjectMessage; topicCardId?: string;
     agent?: import('../../shared/manager-agent-question').AgentQuestionSelection }>();
+  const [dismissed, setDismissed] = useState<number>();
+  // Keep the private question out of the team composer even during errors and account rechecks.
+  const run = focusTopic?.intent === 'why' && focusTopic.token !== dismissed ? focusTopic : undefined;
   const [transfer, setTransfer] = useState<{ draft: ManagerDraft; verified: boolean }>();
   const [retry, setRetry] = useState(false);
   const [reveal, setReveal] = useState<import('../../shared/manager-agent-question').AgentQuestionRef>();
   const [version, setVersion] = useState(0);
   const available = !!(active && (canAskManager || deviceDeputy) && deviceMode);
-  const inPrivate = !!(available && deviceMode === 'inline' && question);
-  const draft = inPrivate && transfer?.verified ? transfer.draft : undefined;
+  const inPrivate = !!((active && run) || (available && deviceMode === 'inline' && question));
+  const draft = inPrivate && !run && transfer?.verified ? transfer.draft : undefined;
   const sameManager = (settings: DeviceManagerSettings) =>
     settings.workspaceId === workspaceId && settings.projectId === projectId && settings.memberId === memberId &&
     settings.deputy?.id === deviceDeputy?.id && settings.assignmentRevision === deviceDeputyRevision &&
@@ -40,16 +49,19 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
       settings.deputy.ownerId === deviceDeputy.ownerId && settings.deputy.expiresAt === deviceDeputy.expiresAt &&
       settings.deputy.expiresAt > Date.now()));
   useLayoutEffect(() => {
+    if (focusTopic?.intent !== 'why') setDismissed(undefined);
     setDevice(undefined);
+    setChecking(false);
     setQuestion(undefined);
     setTransfer(undefined); setRetry(false);
     if (!available || !window.studio.supportsDeviceManager?.()) return;
     let live = true;
+    setChecking(true);
     void window.studio.deviceManagerSettings({ workspaceId, projectId, memberId }).then(settings => {
       if (!live || !sameManager(settings)) return;
       const name = settings.profiles.find(profile => profile.id === settings.agentId)?.name;
-      setDevice({ name });
-    }).catch(() => undefined);
+      setDevice({ name, settings });
+    }).catch(() => undefined).finally(() => { if (live) setChecking(false); });
     return () => { live = false; };
   }, [available, workspaceId, projectId, memberId, focusTopic?.token, version, deviceDeputy?.id, deviceDeputyRevision]);
   useLayoutEffect(() => { setTransfer(undefined); setRetry(false); setReveal(undefined); },
@@ -61,6 +73,7 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
   }, [inPrivate, onPrivateChange]);
 
   const back = () => {
+    if (run) setDismissed(run.token);
     setTransfer(undefined); setRetry(false);
     setReveal(question?.agent?.ref);
     setQuestion(undefined);
@@ -84,7 +97,7 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
         !sameManager(settings) || !name || settings.agentId !== sender.agentId || settings.revision !== sender.revision) {
         back(); return;
       }
-      setDevice({ name });
+      setDevice({ name, settings });
       setTransfer({ ...transfer, verified: true });
     }).catch(reason => {
       if (!live) return;
@@ -94,20 +107,30 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
     });
     return () => { live = false; };
   }, [transfer, inPrivate, workspaceId, projectId, memberId, deviceDeputy?.id, deviceDeputyRevision]);
-  const source = question?.source;
+  const source = !run ? question?.source : undefined;
+  const runReady = run && run.cardId && run.runId && (run.draft?.length ?? 0) <= 600 &&
+    channel.focusBoard?.cards.some(card => card.id === run.cardId) && available && deviceMode === 'inline' &&
+    device?.name && sameManager(device.settings);
   return <>
     {inPrivate && (transfer || retry) && <p role="status">{transfer ? t.loading : t.draftRetry}</p>}
-    {inPrivate && <PrivateManagerChat workspaceId={workspaceId} projectId={projectId} memberId={memberId}
+    {inPrivate && (run && !runReady ? <section className="manager-in-chat" aria-label={manager.privateChat}>
+      <nav><button type="button" className="text-button" onClick={back}>{manager.backChat}</button></nav>
+      {checking ? <p role="status">{manager.checkingAccess}</p> : <p role="alert">{plan('privateUnavailable')}</p>}
+    </section> : <PrivateManagerChat key={run?.token} workspaceId={workspaceId} projectId={projectId} memberId={memberId}
       onManage={onDeviceManager} onOpenCard={onOpenCard} onBack={back} deputy={deviceDeputy}
       onPrivateWork={onPrivateWork} onBoardDiscussion={channel.onBoardDiscussion} onManagerNavigate={channel.onManagerNavigate}
-      deputyRevision={deviceDeputyRevision} agentQuestion={question?.agent}
-      topicCardId={source?.topicCardId ?? question?.topicCardId} initialQuestion={source?.body.replace(/\s+/gu, ' ').trim()}
+      deputyRevision={deviceDeputyRevision} agentQuestion={run ? undefined : question?.agent}
+      topicCardId={run?.cardId ?? source?.topicCardId ?? question?.topicCardId}
+      initialRunId={run?.runId ?? undefined}
+      initialQuestion={run ? run.draft?.trim() || plan('whyRun') : source?.body.replace(/\s+/gu, ' ').trim()}
       transferring={!!transfer}
       onPrepareReply={source && canPost ? (answer, sender) => {
         setRetry(false);
         setTransfer({ draft: { source, memberId, workspaceId, answer, sender }, verified: false });
-      } : undefined} />}
+      } : undefined} />)}
     <TeamProjectDiscussion {...channel} active={active && (!inPrivate || !!draft)} onOpenCard={onOpenCard} deviceDeputyRevision={deviceDeputyRevision}
+      checkingDevice={checking} runSettings={available && device?.name && sameManager(device.settings) ? device.settings : undefined}
+      focusTopic={focusTopic?.intent === 'why' ? { cardId: focusTopic.cardId, token: focusTopic.token } : focusTopic}
       revealAgentQuestion={reveal} onRevealed={() => setReveal(undefined)}
       onDeviceManager={available && device ? (deviceMode === 'inline' ? () => setQuestion({}) : onDeviceManager) : undefined}
       onDiscussCard={available && device && deviceMode === 'inline' ? topicCardId => setQuestion({ topicCardId }) : undefined}

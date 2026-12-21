@@ -87,13 +87,98 @@ function fixture(scope = identity(), file = ':memory:') {
 }
 type Fixture = ReturnType<typeof fixture>;
 
+async function runQuestion() {
+  const f = fixture();
+  await f.enable();
+  const card = f.board.cards[0]!;
+  const event = { projectId: f.scope.projectId, cardId: card.id, cardTitle: card.title, runId: randomUUID(), sequence: 10,
+    actorId: f.scope.memberId, actorName: 'Owner Example', occurredAt: stamp, kind: 'succeeded' as const };
+  const page = { events: [event], hasMore: false, observedAt: stamp };
+  const remote = Object.assign(f.remote, { cardRunEvents: vi.fn<TeamRemoteClient['cardRunEvents']>().mockResolvedValue(page) });
+  const request = { ...f.scope, runId: event.runId, focus: { cardId: card.id, revision: card.revision },
+    question: 'Warum '.repeat(99) + 'jetzt?' };
+  const reply = { answer: 'Die genaue Ursache ist offen.', references: [1], proposals: [] };
+  f.run.mockResolvedValue(reply);
+  return { ...f, remote, card, event, page, request, reply };
+}
+
+it('projects only the authenticated report for the chosen UUID, even with a later failure and linked peer', async () => {
+  const f = await runQuestion();
+  f.board.recentMemberRuns = [{ cardId: f.card.id, actorId: f.scope.memberId, actorName: 'Owner Example',
+    updatedAt: f.board.observedAt, state: 'failed', runId: randomUUID(), exitCode: 1 }];
+  f.overview.groups = [{ cardIds: f.board.cards.map(card => card.id) } as TeamManagerCoordinationOverview['groups'][number]];
+  const preview = await service.preview(f.request);
+  expect(preview.runId).toBe(f.event.runId);
+  expect(preview.question).toHaveLength(600);
+  expect(preview.cards).toHaveLength(1);
+  expect(preview.cards[0]?.activity).toBe('Erfolg gemeldet · 2026-01-01 10:00:00 UTC');
+  expect(preview.focusSources).toEqual([f.request.focus]);
+  expect(preview.specialists).toBeUndefined();
+  const reply = await service.start({ ...f.request, approval: preview.approval, confirmed: true });
+  expect(reply).toMatchObject({ runId: f.event.runId, references: [f.card.id], proposals: [] });
+  expect(f.remote.cardRunEvents).toHaveBeenCalledTimes(3);
+  for (const [read] of f.remote.cardRunEvents.mock.calls) expect(read).toEqual({ workspaceId: f.scope.workspaceId,
+    projectId: f.scope.projectId, expectedMemberId: f.scope.memberId, cardId: f.card.id, runId: f.event.runId });
+  const input = f.run.mock.calls[0]![0];
+  expect(input).toMatchObject({ cards: preview.cards, question: f.request.question, runOnly: true });
+  for (const hidden of [f.event.runId, f.card.id, f.event.actorName, f.board.cards[1]!.title, 'Fehler gemeldet'])
+    expect(JSON.stringify(input)).not.toContain(hidden);
+  expect(f.review).not.toHaveBeenCalled();
+});
+
+it.each(['projectId', 'cardId', 'runId', 'empty', 'changed', 'swapped', 'removed', 'active'] as const)(
+  'never replaces missing or changed run evidence with the current card (%s)', async mode => {
+    const f = await runQuestion();
+    const { approval } = await service.preview(f.request);
+    const command: StartDeviceManager = { ...f.request, approval, confirmed: true };
+    if (mode === 'empty') f.remote.cardRunEvents.mockResolvedValue({ ...f.page, events: [] });
+    else if (mode === 'changed') f.event.sequence++;
+    else if (mode === 'swapped') command.runId = f.event.runId = randomUUID();
+    else if (mode === 'removed') delete command.runId;
+    else if (mode === 'active') f.card.memberRun = { runId: randomUUID(), actorId: f.scope.memberId,
+      actorName: f.event.actorName, updatedAt: stamp, state: 'running', stopRequestedAt: null };
+    else f.event[mode] = randomUUID();
+    await expect(service.start(command)).rejects.toThrow(errors.changed);
+    expect(f.run).not.toHaveBeenCalled();
+  });
+
+it('rejects invalid run scopes and discards a reply when the event changes during inference', async () => {
+  const f = await runQuestion();
+  await expect(service.preview({ ...f.request, runId: 'not-an-id' })).rejects.toThrow(errors.input);
+  await expect(service.preview({ ...f.request, focus: undefined })).rejects.toThrow(errors.input);
+  expect(f.remote.cardRunEvents).not.toHaveBeenCalled();
+  const { approval } = await service.preview(f.request);
+  f.run.mockImplementationOnce(async () => { f.event.sequence++; return f.reply; });
+  await expect(service.start({ ...f.request, approval, confirmed: true })).rejects.toThrow(errors.changed);
+  expect(f.run).toHaveBeenCalledTimes(1);
+});
+
+it('does not turn a private run explanation into an editable task', async () => {
+  const f = await runQuestion();
+  const { approval } = await service.preview(f.request);
+  f.run.mockResolvedValue({ ...f.reply, draft: { kind: 'before', target: 1, text: 'Uhrzeit abgleichen' } });
+  await expect(service.start({ ...f.request, approval, confirmed: true })).rejects.toThrow(errors.invalidAnswer);
+});
+
+it('binds a later move to review to the same reported success without inferring an integration', async () => {
+  const f = await runQuestion();
+  const { approval } = await service.preview(f.request);
+  f.remote.cardRunEvents.mockResolvedValue({ ...f.page, events: [{ ...f.event, reviewMove: {
+    movedAt: stamp, committedRevision: 7, afterGroupCheck: true,
+  } }] });
+  await expect(service.start({ ...f.request, approval, confirmed: true })).rejects.toThrow(errors.changed);
+  expect(f.run).not.toHaveBeenCalled();
+  const updated = await service.preview(f.request);
+  expect(updated.cards[0]?.activity).toBe('Erfolg gemeldet · 2026-01-01 10:00:00 UTC · Nach gemeinsamer Prüfung in Review');
+});
+
 it('shows the due date and last reported failure for a focused source before consent, then invalidates changes', async () => {
   const f = fixture();
   await f.enable();
   const target = f.board.cards[1]!;
   target.plannedDueDate = '2026-03-16';
   f.board.recentMemberRuns = [{ cardId: target.id, actorId: f.scope.memberId, actorName: 'Owner Example',
-    updatedAt: f.board.observedAt, state: 'failed', runId: randomUUID() }];
+    updatedAt: f.board.observedAt, state: 'failed', runId: randomUUID(), exitCode: 1 }];
   const request = { ...f.scope, question: 'Welcher Beleg fehlt vor einem neuen Versuch?',
     focus: { cardId: target.id, revision: target.revision } };
   const preview = await service.preview(request);

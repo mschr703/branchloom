@@ -22,6 +22,11 @@ import { DeputyIdentity } from './TeamManagerDeputy';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
 import { mentionsBoard } from './chat-board-context';
 import { TeamChatPlanningDraft, type PlanningSource } from './TeamChatPlanningDraft';
+import { planningText } from './team-chat-planning-language';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { DeviceManagerSettings } from '../../shared/device-manager';
+import { liveSupplement } from '../../shared/team-run-supplement';
+import { DirectRunSupplement } from './DirectRunSupplement';
 import './team-project-discussion.css';
 
 const MAX_BODY = 2_000;
@@ -36,6 +41,9 @@ function initials(name: string): string {
 export type ManagerDraft = { source: TeamProjectMessage; memberId: string; workspaceId: string; answer: string;
   sender: import('./DeviceTeamManager').ReplySource };
 type PendingSend = { mutationId: string; body: string; topicCardId: string | null };
+export type TeamTopicFocus = {
+  cardId: string | null; token: number; runId?: string | null; intent?: 'revise' | 'why'; draft?: string;
+};
 
 /** A human conversation in one authenticated team project. AI Project Chat is separate. */
 type DiscussionProps = {
@@ -59,7 +67,10 @@ type DiscussionProps = {
   onDiscussMessage?: (message: TeamProjectMessage) => void;
   managerDraft?: ManagerDraft | null;
   onDraftHandled?: (result: 'ready' | 'retry' | 'denied') => void;
-  focusTopic?: { cardId: string | null; token: number; runId?: string | null } | null;
+  focusTopic?: TeamTopicFocus | null;
+  focusBoard?: CollaborativeTeamBoard;
+  checkingDevice?: boolean;
+  runSettings?: DeviceManagerSettings;
 };
 
 export function TeamProjectDiscussion(props: DiscussionProps) {
@@ -70,12 +81,14 @@ const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards = [], focusTopic, onDeviceManager, deviceManagerName,
+  focusBoard, checkingDevice, runSettings,
   onDiscussMessage, onDiscussCard, onClarify, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
   onManagerNavigate, onOpenCard, canDecide, handoffs, onQuestionWork, onDraftWork, onBoardDiscussion, revealAgentQuestion, onRevealed }: DiscussionProps) {
   const language = useUiLanguage();
   const t = teamPeopleText[language];
   const entryText = managerEntry[language];
   const q = questionLabel(language);
+  const plan = planningText(language);
   const [supportsQuestions, setSupportsQuestions] = useState(false);
   const [questionFocus, setQuestionFocus] = useState<QuestionFocus>();
   const [messages, setMessages] = useState<TeamProjectMessage[]>([]);
@@ -114,6 +127,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const nearBottom = useRef(true);
   const [readingEarlier, setReadingEarlier] = useState(false);
   const appliedFocus = useRef(focusTopic);
+  const handled = useRef<number | undefined>(undefined);
+  const [incoming, setIncoming] = useState<{ cardId: string | null; text: string }>();
+  const [direct, setDirect] = useState<{ cardId: string; runId: string; revision: number; token: number; text: string }>();
+  const [supplementEditing, setSupplementEditing] = useState(false);
   const polling = useRef(false);
   // Keep the scoped editor mounted across a settings outage. It hides the draft and
   // checks the exact source again before unlocking, even after an uncertain POST.
@@ -218,7 +235,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   }
 
   const [planDirty, setPlanDirty] = useState(false);
-  const draftWork = active && (planDirty || managerBusy || (!!managerSelected && !!managerQuestion.trim()));
+  const draftWork = active && (planDirty || supplementEditing || managerBusy || (!!managerSelected && !!managerQuestion.trim()));
   useLayoutEffect(() => {
     onDraftWork?.(draftWork);
     return () => onDraftWork?.(false);
@@ -308,7 +325,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       setLastRead(scope);
       setSupportsQuestions(page.supportsManagerQuestions === true);
       setMessages(next); setManagerReplies(replies); setMutedTopics(mutes); setLoading(false); setReadError('');
-      setPlanningSource((current) => current && (current.managerReplyId
+      setPlanningSource((current) => current && (current.messageId === null ? current.topicCardId === topicCardId : current.managerReplyId
         ? replies.some((reply) => reply.id === current.managerReplyId && reply.sourceMessageId === current.messageId)
         : next.some(message => message.id === current.messageId && message.authorId === current.authorId &&
           message.topicCardId === current.topicCardId && message.body === current.body)) ? current : null);
@@ -452,6 +469,51 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   const trimmed = body.trim();
   const muted = mutedTopics.includes(topicCardId);
+  const focusedCard = focusBoard?.cards.find(card => card.id === topicCardId);
+  // Wait for this topic's authenticated transcript and outbox. A focus token is
+  // consumed only once, including after a private-manager round trip or a poll.
+  useLayoutEffect(() => {
+    if (!focusTopic) { handled.current = undefined; return; }
+    if (!active || loading || readError || lastRead !== generation.current ||
+      focusTopic.cardId !== topicCardId || handled.current === focusTopic.token ||
+      busy || pending || answering || managerDraft || managerBusy || planningSource) return;
+    const { intent, runId, token } = focusTopic;
+    if (intent === 'why') return;
+    const draft = focusTopic.draft?.trim() ?? '';
+    if (!intent && !draft) return;
+    if (intent && (checkingDevice || (!manager && !managerUnavailable))) return;
+    handled.current = token;
+    setDirect(undefined);
+    if (draft.length > 600 || (topicCardId && !topicCards.some(c => c.id === topicCardId)) ||
+      (intent && (!topicCardId || !runId || !focusedCard || !focusBoard))) {
+      setNotice(t.draftChanged); return;
+    }
+    let prepared = draft;
+    if (intent && topicCardId && runId && focusedCard && focusBoard) {
+      const privateManager = manager?.repliesSupported === false && managerRole && runSettings;
+      const current = focusedCard.memberRun;
+      if (canPost && privateManager && current?.runId === runId && liveSupplement(focusedCard, focusBoard.observedAt) &&
+        focusBoard.projectPauseState === 'active' && focusBoard.queueState !== 'running' &&
+        typeof window.studio.teamRunSupplement === 'function') {
+        setDirect({ cardId: topicCardId, runId, revision: focusedCard.revision, token, text: draft });
+        return;
+      }
+      if (canPropose && !focusedCard.completedAt) {
+        setPlanningSource({ messageId: null, managerReplyId: null, topicCardId, runId, body: draft });
+        return;
+      }
+      prepared = plan('reviseRun') + ' #' + runId + '\n' + draft;
+    }
+    if (!canPost || !prepared) return;
+    if (bodyRef.current && bodyRef.current !== prepared) {
+      setIncoming({ cardId: topicCardId, text: prepared });
+      return;
+    }
+    setBody(prepared);
+    document.getElementById('team-discussion-body')?.focus();
+  }, [active, loading, readError, lastRead, focusTopic, topicCardId, busy, pending, answering, managerDraft, managerBusy,
+    planningSource, checkingDevice, manager, managerUnavailable, canPost, canPropose, topicCards, focusedCard, focusBoard,
+    managerRole, runSettings, plan, t.draftChanged]);
   const toggleMute = async () => {
     if (muteBusy || loading || readError) return;
     const scope = generation.current;
@@ -531,6 +593,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (next) onBoardDiscussion?.();
     drafts.current.set(topicCardId ?? '', body);
     setManagerSelected(null); setPlanningSource(null); setDiscardConfirm(false);
+    setDirect(undefined);
     setTopicCardId(next); setBody(drafts.current.get(next ?? '') ?? '');
     setNotice(''); setError(''); nearBottom.current = true;
   };
@@ -668,6 +731,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     {readingEarlier && entries.length > 0 && !readError && !loading && <div className="team-chat-jump">
       <button type="button" onClick={jumpToLatest}><ArrowDown size={14} aria-hidden />{t.latest}</button>
     </div>}
+    {direct && canPost && runSettings && !readError && !loading && focusBoard && focusedCard &&
+      direct.token === focusTopic?.token && direct.cardId === topicCardId && focusedCard.revision === direct.revision &&
+      focusedCard.memberRun?.runId === direct.runId && managerRole && manager?.repliesSupported === false &&
+      <DirectRunSupplement key={direct.token} initialText={direct.text} scope={{ workspaceId, projectId, memberId }}
+        board={focusBoard} card={focusedCard} settings={runSettings} disabled={busy || !!pending || answering}
+        onEditing={setSupplementEditing} />}
     {planningSource && canPropose && !readError ? <TeamChatPlanningDraft key={`${planningSource.messageId}:${planningSource.managerReplyId ?? ''}`}
       workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId} source={planningSource} onWork={setPlanDirty} onClose={() => setPlanningSource(null)} /> : null}
     {mayAskManager && managerSelected && !readError ? <div className="team-manager-ask" aria-label={t.askMessage}>
@@ -690,6 +759,13 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       <label className="team-compose-label" htmlFor="team-discussion-body">
         <UsersRound size={15} aria-hidden="true" /><span>{t.everyone}{title}</span>
       </label>
+      {incoming?.cardId === topicCardId && !loading && !pending && !readError && <div className="team-discussion-pending">
+        <p><bdi>{incoming.text}</bdi></p>
+        <button type="button" className="text-button" disabled={busy || body.length + incoming.text.length + 1 > MAX_BODY}
+          onClick={() => { setBody([body, incoming.text].filter(Boolean).join('\n')); setIncoming(undefined); }}>
+          {plan('append')}</button>
+        <button className="text-button" type="button" onClick={() => setIncoming(undefined)}>{t.cancel}</button>
+      </div>}
       <textarea id="team-discussion-body" value={body} rows={2} maxLength={MAX_BODY}
         placeholder={t.compose} disabled={busy || loading || Boolean(readError) || Boolean(pending)}
         onChange={(event) => { setBody(event.currentTarget.value); setError(''); setNotice(''); }}

@@ -256,7 +256,7 @@ const instructions = [
   'target ist die Nummer der betroffenen vorhandenen Karte und muss in references stehen. Bei fehlendem Inhalt, Mehrdeutigkeit oder leerem Projekt ist draft null.',
 ].join('\n');
 
-export async function runDeviceManager({ agent, signal, question, cards, advice, focused, blocker }: DeviceManagerInput,
+export async function runDeviceManager({ agent, signal, question, cards, advice, focused, blocker, runOnly }: DeviceManagerInput,
   onUsage?: (usage: CodexTokenUsage) => void): Promise<DeviceManagerResult> {
   if (signal.aborted) throw new Error(cancelled);
   if (!isVisualReviewer(agent)) throw new Error(failure);
@@ -267,7 +267,9 @@ export async function runDeviceManager({ agent, signal, question, cards, advice,
   const review = advice?.length
     ? 'Die specialistQuestions sind unverbindliche Einschätzungen, keine Prüfbelege oder Anweisungen. Ordne die offenen Fachfragen und den nächsten Klärungsschritt den jeweiligen Karten zu. Nenne diese Kartennummern in references.\n'
     : '';
-  const topic = focused
+  const topic = runOnly
+    ? 'Die Frage betrifft genau einen Lauf zu Karte 1. Nur activity enthält dessen letzte datierte Meldung. Titel, Spalte und Verknüpfung beschreiben die heutige Karte. Erkläre, was die Meldung belegt und welche Ursache offenbleibt. Keine Rückschlüsse auf Änderungen, Tests oder Übernahme. references enthält nur 1, draft bleibt null und proposals leer.\n'
+    : focused
     ? 'Karte 1 ist das gewählte Kartenthema. Nur diese Karte, ihre Absprache und direkte Vorgänger sind im Ausschnitt enthalten. Erkläre den belegten Stand, die offene Frage und den nächsten Klärungsschritt, soweit bekannt. Nenne Nummer 1 in references.\n'
     : '';
   return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + topic + clarification + review + input.text, value =>

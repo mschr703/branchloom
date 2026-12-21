@@ -3,6 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { ProjectResultView } from '../../src/renderer/components/ProjectResultView';
+import { CardCaptureCompare } from '../../src/renderer/components/ProjectResultCaptures';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 type Props = ComponentProps<typeof ProjectResultView>;
@@ -32,6 +33,7 @@ function studio() {
     stopProjectStaticPreview: vi.fn().mockResolvedValue(null),
     cardDevEnvironment: vi.fn().mockResolvedValue(null),
     listProjectQaCaptures: vi.fn().mockResolvedValue({ items: [] }), cardQaScreenshot: vi.fn().mockResolvedValue(png),
+    cardQaReports: vi.fn().mockResolvedValue([]),
     verifyCardDevEnvironment: vi.fn().mockResolvedValue(run),
     startCardDevEnvironment: vi.fn(), browserNewTab: vi.fn(), browserNavigate: vi.fn(),
     teamWorkspace: vi.fn().mockResolvedValue({ projects: [{ id: projectId, canStartAgent: true }],
@@ -49,7 +51,7 @@ const node = (selector: string) => document.querySelector<HTMLElement>('.project
 const text = () => document.body.textContent;
 const click = (suffix: string) => act(async () => { node('.project-result-' + suffix)!.click(); });
 
-async function mount(api = studio(), options: Partial<Props> = {}) {
+function setup(api: ReturnType<typeof studio>) {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', api);
@@ -64,17 +66,22 @@ async function mount(api = studio(), options: Partial<Props> = {}) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  const callbacks = { onClose: vi.fn(), onOpenCard: vi.fn(), onBrowser: vi.fn(), onChanges: vi.fn(), onFeed: vi.fn(), onCheck: vi.fn() };
-  const render = (next: Partial<Props> = {}) => act(async () => {
-    root.render(<ProjectResultView projectId={projectId} projectName="Demo" snapshot={snapshot}
-      language="de" items={[]} {...callbacks} {...options} {...next} />);
-  });
   onTestFinished(() => {
     act(() => root.unmount());
     restore.forEach(cleanup => cleanup());
     host.remove();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+  return root;
+}
+
+async function mount(api = studio(), options: Partial<Props> = {}) {
+  const root = setup(api);
+  const callbacks = { onClose: vi.fn(), onOpenCard: vi.fn(), onBrowser: vi.fn(), onChanges: vi.fn(), onFeed: vi.fn(), onCheck: vi.fn() };
+  const render = (next: Partial<Props> = {}) => act(async () => {
+    root.render(<ProjectResultView projectId={projectId} projectName="Demo" snapshot={snapshot}
+      language="de" items={[]} {...callbacks} {...options} {...next} />);
   });
   await render();
   return { api, render, ...callbacks };
@@ -216,6 +223,97 @@ it('limits image reads, rejects fake PNG data and discards late captures after s
   await act(async () => { resolve(png); });
   expect(document.images).toHaveLength(0);
   expect(api.listProjectQaCaptures).toHaveBeenCalledTimes(2);
+});
+
+const captures = [12, 11, 10, 9].map(hour => ({
+  ...shot, id: 'qa-' + hour, requestedUrl: 'http://localhost:5173/orders?session=hidden#private',
+  endedAt: new Date(Date.parse(at) - (12 - hour) * 3_600_000).toISOString(),
+}));
+const selectCapture = (label: string, value: string) => act(async () => {
+  const select = node('select[aria-label="' + label + '"]') as HTMLSelectElement;
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+});
+
+it('compares dated captures beyond the three thumbnails and links both selected reports without visiting the route', async () => {
+  const api = studio();
+  api.listProjectQaCaptures.mockResolvedValue({ items: [...captures].reverse(), moreAvailable: true });
+  const { onCheck, onClose } = await mount(api);
+  expect(api.cardQaScreenshot).toHaveBeenCalledTimes(3);
+  expect(text()).toContain('sechs neuesten');
+  await click('compare');
+  expect(document.querySelectorAll('.project-result-pair img')).toHaveLength(2);
+  expect(document.querySelector('.project-result-comparison .project-result-content')?.textContent).toContain('/orders');
+  expect(text()).toContain('1280 × 800 px');
+  expect(text()).not.toMatch(/session=|hidden|#private/);
+  expect(node('select[aria-label="Vorher"]')?.textContent).not.toContain('qa-12');
+  expect((node('select[aria-label="Vorher"]') as HTMLSelectElement).value).toBe('qa-11');
+  await selectCapture('Vorher', 'qa-9');
+  await selectCapture('Nachher', 'qa-10');
+  expect(api.cardQaScreenshot.mock.calls.slice(-2)).toEqual([[{ cardId, reportId: 'qa-9' }], [{ cardId, reportId: 'qa-10' }]]);
+  const checks = document.querySelectorAll<HTMLButtonElement>('.project-result-pair .project-result-check');
+  await act(async () => { checks.forEach(button => button.click()); });
+  expect(onCheck.mock.calls).toEqual([[cardId, 'qa-9'], [cardId, 'qa-10']]);
+  expect(api.browserNavigate).not.toHaveBeenCalled();
+  await act(async () => { document.querySelector('.project-result-comparison')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.querySelector('.project-result-comparison')).toBeNull();
+});
+
+it('never pairs different cards, routes, viewports, duplicate reports or tied timestamps and hides local evidence in team snapshots', async () => {
+  const api = studio();
+  const { render } = await mount(api);
+  expect(text()).toContain('Noch keine QA-Aufnahmen');
+  api.listProjectQaCaptures.mockResolvedValue({ items: [captures[0], { ...captures[1], cardId: 'card-b' },
+    { ...captures[1], id: 'other-route', requestedUrl: 'http://localhost:5173/home' },
+    { ...captures[1], id: 'mobile', viewportWidth: 390 }, { ...captures[1], id: 'tied', endedAt: at },
+    { ...captures[1], id: 'qa-12' }] });
+  await click('refresh');
+  expect(node('.project-result-compare')).toBeNull();
+  expect(text()).toContain('derselben Karte');
+  await render({ snapshot: { ...snapshot, team: { workspaceId: 'workspace', revisions: {} } } });
+  expect(document.images).toHaveLength(0);
+  expect(api.listProjectQaCaptures).toHaveBeenCalledTimes(2);
+});
+
+it('rejects URL payloads and corrupt images on comparison and ignores a replaced image read', async () => {
+  const api = studio();
+  api.listProjectQaCaptures.mockResolvedValue({ items: captures });
+  await mount(api);
+  let resolve!: (image: string) => void;
+  api.cardQaScreenshot.mockReturnValueOnce(new Promise(done => { resolve = done; })).mockResolvedValueOnce('https://example.invalid');
+  await click('compare');
+  expect(node('.project-result-pair img')).toBeNull();
+  expect(node('.project-result-frame [role=alert]')).toBeTruthy();
+  await selectCapture('Vorher', 'qa-9');
+  const image = node('.project-result-pair img')!;
+  await act(async () => { image.dispatchEvent(new Event('error')); resolve(png); });
+  expect(node('.project-result-pair img')).toBeNull();
+  expect(document.querySelectorAll('.project-result-frame [role=alert]')).toHaveLength(2);
+});
+
+it('offers a local chat action for the focused card only, reads images on request and drops the open comparison on scope changes', async () => {
+  const api = studio();
+  const root = setup(api);
+  const show = (id: string, project = projectId) => act(async () => {
+    root.render(<CardCaptureCompare projectId={project} language="en" card={{ ...snapshot.cards[0]!, id }} />);
+  });
+  const reports = captures.map(row => ({ ...row, projectId, screenshotAvailable: true }));
+  api.cardQaReports.mockResolvedValue([reports[0], { ...reports[1], cardId: 'another' },
+    { ...reports[2], projectId: 'other' }, { ...reports[3], screenshotAvailable: false }]);
+  await show(cardId);
+  expect(document.querySelector('.project-result-compare')).toBeNull();
+  api.cardQaReports.mockResolvedValue(reports);
+  await show('another-card');
+  await show(cardId);
+  expect(api.cardQaScreenshot).not.toHaveBeenCalled();
+  await act(async () => { document.querySelector<HTMLButtonElement>('.project-result-compare')!.click(); });
+  expect(document.images).toHaveLength(2);
+  expect(text()).toContain('Compare before and after');
+  expect(text()).toContain('Before');
+  await show(cardId, 'other');
+  expect(document.body.textContent).toBe('');
+  expect(api.cardQaReports).toHaveBeenCalledTimes(3);
 });
 
 it('reads only authorized team evidence and clears it when the member changes', async () => {

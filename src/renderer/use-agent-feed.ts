@@ -7,13 +7,16 @@ import type { AgentFeedItem } from './agent-feed-types';
 import { agentRunReports } from './agent-run-reports';
 import { useTeamAgentFeed } from './use-team-agent-feed';
 import type { TeamReadScope } from './components/useTeamProjectRead';
+import { useManagerPulseLevel } from './manager-pulse';
 
 type ReadState = { at: string; seen: string[] };
 type Receipts = { id: string; evidence: SessionRunEvidence[]; questions: AgentQuestion[]; partial: boolean };
 const empty: ReadState = { at: '', seen: [] };
 
 export function eventKey(item: AgentFeedItem) {
-  return JSON.stringify([item.id, item.state, item.at, item.questionId, item.qaReportId]);
+  // An active team's timestamp can be the latest heartbeat. Its scoped ID
+  // already encodes the run and transition, including the stale-run state.
+  return JSON.stringify([item.id, item.state, item.source === 'team' ? null : item.at, item.questionId, item.qaReportId]);
 }
 
 function readState(key: string) {
@@ -24,7 +27,7 @@ function readState(key: string) {
   return empty;
 }
 
-function useReadState(key: string, items: AgentFeedItem[], viewing: boolean) {
+function useReadState(key: string, items: AgentFeedItem[], viewing: boolean, chatOpen: boolean) {
   const [visible, setVisible] = useState(!document.hidden);
   const [last, setLast] = useState(() => ({ key, value: readState(key) }));
   const [visit, setVisit] = useState<{ key: string; value: ReadState }>();
@@ -43,16 +46,23 @@ function useReadState(key: string, items: AgentFeedItem[], viewing: boolean) {
   const version = JSON.stringify(signatures);
   // Freeze the comparison for this visit. Only identifiers and event states stay on disk.
   useLayoutEffect(() => {
-    if (!viewing || !visible) { setVisit(undefined); return; }
+    // Reading a card or asking a private follow-up is still the same visit.
+    // Keep the original cutoff but do not acknowledge unseen events in those views.
+    if (!viewing || !visible) {
+      if (!chatOpen || !visible || visit?.key !== key) setVisit(undefined);
+      return;
+    }
     if (!key || last.key !== key) return;
     if (visit?.key !== key) setVisit({ key, value: last.value });
     const seen = [...new Set([...signatures, ...last.value.seen])].slice(0, 800);
     const value = { seen, at: new Date().toISOString() };
     setLast({ key, value });
     try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Retain this session's marker. */ }
-  }, [key, last.key, viewing, visible, version]);
+  }, [key, last.key, viewing, visible, version, chatOpen]);
   const known = new Set(baseline.seen);
-  const fresh = new Set(items.filter(item => !known.has(eventKey(item))).map(item => item.id));
+  const fresh = new Set(items.filter(item => !known.has(eventKey(item)) &&
+    // Older visit markers included the team timestamp.
+    !(item.source === 'team' && known.has(JSON.stringify([item.id, item.state, item.at, null, null])))).map(item => item.id));
   const unread = viewing && visible ? 0 : items.filter(item => fresh.has(item.id) && !item.superseded &&
     (item.state !== 'running' || item.questionId)).length;
   return { fresh, unread, since: baseline.at };
@@ -111,8 +121,9 @@ function useReceipts(snapshot: ProjectSnapshot | null, enabled: boolean, limit: 
 }
 
 export function useAgentFeed(snapshot: ProjectSnapshot | null, target: TeamReadScope | null, language: LanguagePreference,
-  viewing: boolean, resultsOpen: boolean) {
+  viewing: boolean, resultsOpen: boolean, chatOpen = viewing) {
   const team = useTeamAgentFeed(target, language);
+  const preference = useManagerPulseLevel();
   const [limit, setLimit] = useState(40);
   useEffect(() => { setLimit(40); }, [snapshot?.project.id]);
   const receipts = useReceipts(snapshot, viewing || resultsOpen, limit);
@@ -122,9 +133,12 @@ export function useAgentFeed(snapshot: ProjectSnapshot | null, target: TeamReadS
   }, [snapshot, language, receipts, team.items]);
   const key = snapshot || target ? 'branchloom:run-visit:v1:' + JSON.stringify([
     snapshot?.project.id, ...(!snapshot && target ? [target.workspaceId, target.projectId, target.expectedMemberId] : [])]) : '';
-  const status = useReadState(key, items, viewing);
-  return { ...status, items, loadMore: () => setLimit(n => n + 24), evidence: receipts?.evidence ?? [], loading: team.loading,
+  const status = useReadState(key, items, viewing, chatOpen);
+  const pulse = { ...preference, key: JSON.stringify([key, target?.workspaceId, target?.projectId, target?.expectedMemberId]),
+    team: team.scope };
+  return { ...status, items, pulse, loadMore: () => setLimit(n => n + 24), evidence: receipts?.evidence ?? [], loading: team.loading,
     partial: !!receipts?.partial, unavailable: team.unavailable };
 }
 
-export type AgentFeed = Omit<ReturnType<typeof useAgentFeed>, 'loadMore'> & { loadMore?: () => void };
+type LiveFeed = ReturnType<typeof useAgentFeed>;
+export type AgentFeed = Omit<LiveFeed, 'loadMore' | 'pulse'> & Partial<Pick<LiveFeed, 'loadMore' | 'pulse'>>;

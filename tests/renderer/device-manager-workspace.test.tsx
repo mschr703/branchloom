@@ -277,6 +277,12 @@ it('guards the paid private specialist answer before opening a run or leaving Te
 });
 
 const chatButton = '.topbar-actions .project-chat-launcher';
+async function switchToTeam(host: HTMLElement) {
+  const team = [...host.querySelectorAll<HTMLButtonElement>('.project-chat-scope button')]
+    .find(button => button.textContent?.trim() === 'Team');
+  expect(team).toBeTruthy();
+  await act(async () => { team!.click(); await vi.dynamicImportSettled(); });
+}
 async function chooseManagerDestination(host: HTMLElement, value: string) {
   const routes = host.querySelector<HTMLSelectElement>('.project-chat-layer .manager-navigation')!;
   expect(routes).toBeTruthy();
@@ -339,6 +345,7 @@ it('opens verified handoffs from project chat and ends an armed window before sh
   Object.assign(service, { deviceManagerFollowup: followup });
   await click(chatButton);
   await act(async () => vi.dynamicImportSettled());
+  await switchToTeam(host);
   await click('.team-discussion-manager button');
   await chooseManagerDestination(host, 'handoffs');
   expect(host.querySelector('[data-area=manager]')?.getAttribute('aria-current')).toBe('page');
@@ -375,6 +382,7 @@ it('guards the private question on Escape, close, manage and a same-project shor
   const { host, service, click, confirm } = await load('owner', true);
   await click(chatButton);
   await act(async () => vi.dynamicImportSettled());
+  await switchToTeam(host);
   await click('.team-discussion-manager button');
   const field = host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')!;
   await act(async () => {

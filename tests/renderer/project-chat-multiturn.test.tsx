@@ -117,3 +117,39 @@ it('saves a retained canvas with the evidence from its original answer', async (
     mount.remove();
   }
 });
+
+it('keeps a second run separate and sends only the question bound to that run', async () => {
+  const mount = document.createElement('div'); document.body.append(mount);
+  const root = createRoot(mount);
+  const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
+  const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  const runA = { cardId: 'first', sessionId: 'run-a' };
+  const runB = { cardId: 'second', sessionId: 'run-b' };
+  const discussProject = vi.fn(async () => ({ ...answer('first', 'task'), suggestion: null }));
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject, workflowAgentSettings } });
+  try {
+    const field = () => mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+    const submit = () => act(async () => { field().form!.requestSubmit(); });
+    await act(async () => root.render(<ProjectChat snapshot={snapshot} followRun={runA} followUp="Why?" />));
+    expect(field().value).toBe('Why?');
+    await act(async () => { setValue(field(), 'Unsent question A'); });
+    await act(async () => root.render(<ProjectChat snapshot={snapshot} followRun={runB} followUp="Why?" />));
+    expect(field().value).toBe('Unsent question A');
+    const pending = () => mount.querySelector<HTMLButtonElement>('.project-chat-card-reference:last-of-type')!;
+    expect(pending().disabled).toBe(true);
+    expect(mount.querySelector('.chat-discuss')).toBeNull();
+    await submit();
+    expect(discussProject).toHaveBeenLastCalledWith({ projectId: 'project-1', run: runA,
+      turns: [{ role: 'user', text: 'Unsent question A' }] });
+    await act(async () => { pending().click(); });
+    await submit();
+    expect(discussProject).toHaveBeenLastCalledWith({ projectId: 'project-1', run: runB,
+      turns: [{ role: 'user', text: 'Why?' }] });
+  } finally {
+    await act(async () => root.unmount());
+    if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
+    if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    mount.remove();
+  }
+});

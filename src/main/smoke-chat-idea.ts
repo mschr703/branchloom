@@ -36,6 +36,8 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
     chatNav.click();
+    const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
+    privateScope.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'private project chat');
     const field = chat.querySelector('#project-chat-message');
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
@@ -120,6 +122,8 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
     chatNav.click();
+    const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
+    privateScope.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'private project chat');
     const field = chat.querySelector('#project-chat-message');
     const setText = (element, value) => {

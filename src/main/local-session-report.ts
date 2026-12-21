@@ -23,7 +23,7 @@ function safeText(value: unknown): string | undefined {
 }
 
 /** Keep the same answer fields displayed in the local feed. Never persist an arbitrary JSON envelope. */
-function projectReport(message: string | null | undefined): string | undefined {
+export function projectReport(message: string | null | undefined): string | undefined {
   if (!message || message.length > 64_000 || /\x1b\]|\x9d/.test(message)) return;
   const text = clean(message);
   const body = text.replace(/^`{3}(?:json)?\s*\n([\s\S]+)\n`{3}$/i, '$1').trim();

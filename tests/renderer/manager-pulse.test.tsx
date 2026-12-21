@@ -1,0 +1,239 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import type { AgentFeedItem } from '../../src/renderer/agent-feed-types';
+import type { AgentFeed } from '../../src/renderer/use-agent-feed';
+import { ManagerPulse } from '../../src/renderer/components/ManagerPulse';
+import { acceptsNotice, groupUpdates, noticeKey } from '../../src/renderer/manager-pulse';
+
+const target = { workspaceId: 'ws', projectId: 'p', expectedMemberId: 'alice' };
+const local: AgentFeedItem = {
+  source: 'local', projectId: 'p', cardId: 'card', sessionId: 's', id: 'local:s', cardTitle: 'CSV import',
+  agentName: 'Ada', state: 'finished', label: 'Process exited', at: '2026-03-16T08:30:00Z',
+  report: 'PRIVATE report', detail: 'PRIVATE detail',
+};
+const team: AgentFeedItem = {
+  source: 'team', projectId: 'p', cardId: 'team-card', id: 'team:t', runId: 't', cardTitle: 'Shared work',
+  agentName: 'Kim', state: 'finished', label: 'Success reported', at: local.at,
+};
+const start: AgentFeedItem = { ...local, state: 'running', label: 'Running', report: undefined };
+const question = { ...start, questionId: 'q', label: 'Open question' };
+const workspace = () => ({
+  member: { workspaceId: 'ws', id: 'alice', role: 'viewer' },
+  projects: [{ id: 'p', archived: false }],
+});
+
+function setup() {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const api = {
+    teamWorkspace: vi.fn(async () => workspace()),
+    listTeamTopicMutes: vi.fn(async (): Promise<string[]> => []),
+    teamManagerSettings: vi.fn(async () => ({ workspaceId: 'ws', initiative: 'attentive' })),
+  };
+  vi.stubGlobal('studio', api);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const open = vi.fn();
+  const work = vi.fn();
+  const pulse: NonNullable<AgentFeed['pulse']> = {
+    key: 'p', team: target, level: 'balanced', choose: vi.fn(), temporary: false,
+  };
+  onTestFinished(() => { act(() => root.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); });
+  return {
+    api, host, pulse, open, work,
+    render: (items: AgentFeedItem[], extra: Partial<AgentFeed> = {}, hidden = false) => act(async () => {
+      const feed: AgentFeed = { items, evidence: [], fresh: new Set(items.map(item => item.id)),
+        unread: items.length, since: '', loading: false, unavailable: false, partial: false, pulse, ...extra };
+      root.render(<ManagerPulse feed={feed} language="en" hidden={hidden} onOpen={open} onWork={work} />);
+    }),
+    tick: (ms = 1200) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }),
+  };
+}
+
+it('uses evidence to separate questions, problems, results and activity, independent of text or heartbeats', () => {
+  const events = [question, { ...local, checkFailed: true }, local, team, start, { ...local, superseded: true }];
+  expect(events.filter(row => acceptsNotice(row, 'quiet'))).toEqual(events.slice(0, 2));
+  expect(events.filter(row => acceptsNotice(row, 'balanced'))).toEqual(events.slice(0, 4));
+  expect(events.filter(row => acceptsNotice(row, 'live'))).toEqual(events.slice(0, 5));
+  expect(noticeKey({ ...start, at: 'later', label: 'Läuft' })).toBe(noticeKey(start));
+  expect(noticeKey({ ...local, qaReportId: 'second' })).not.toBe(noticeKey(local));
+  expect(noticeKey(question)).not.toBe(noticeKey(start));
+  const same = { ...team, cardId: local.cardId };
+  const duplicateTitle = { ...team, id: 'other', cardTitle: local.cardTitle };
+  expect(groupUpdates([same, question, same, duplicateTitle, { ...local, superseded: true }]))
+    .toEqual([[question, same], [duplicateTitle]]);
+});
+
+it('seeds silently, groups a burst, opens without marking read and does not replay dismissed notices', async () => {
+  const f = setup();
+  const another = { ...local, id: 'other', cardId: 'another', cardTitle: 'Export' };
+  await f.render([start]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  await f.render([question]);
+  await f.tick(300);
+  await f.render([local, another]);
+  await f.tick(1000);
+  expect(f.host.textContent).toBe('');
+  await f.tick();
+  expect(f.host.querySelectorAll('aside')).toHaveLength(1);
+  expect(f.host.textContent).toMatch(/CSV import.*Export/);
+  expect(f.host.textContent).not.toMatch(/PRIVATE|has a question|Request a change/);
+  act(() => f.host.querySelector<HTMLButtonElement>('.manager-pulse-open')!.click());
+  expect(f.open).toHaveBeenCalledOnce();
+  act(() => f.host.querySelector<HTMLButtonElement>('.manager-pulse-close')!.click());
+  await f.render([{ ...local, label: 'Prozess beendet' }, another]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  expect(f.api.teamWorkspace).not.toHaveBeenCalled();
+  expect(localStorage.length).toBe(0);
+});
+
+it('respects quiet mode, hides while chatting and expires without replaying on an identical poll', async () => {
+  const f = setup();
+  f.pulse.level = 'quiet';
+  await f.render([]);
+  await f.render([local]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  await f.render([question], {}, true);
+  await f.render([question]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  const second = { ...question, questionId: 'again' };
+  await f.render([second]);
+  await f.tick();
+  expect(f.host.textContent).toContain('Ada has a question.');
+  expect(f.host.querySelector('.manager-pulse-revise')).toBeNull();
+  await f.tick(10_000);
+  await f.render([second]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+});
+
+it('offers a precise follow-up for a single verified target without projecting local text into the notice', async () => {
+  const f = setup();
+  await f.render([]);
+  await f.render([local]);
+  await f.tick();
+  expect(f.host.textContent).toContain('Ada submitted a report.');
+  expect(f.host.textContent).not.toContain('PRIVATE');
+  act(() => f.host.querySelector<HTMLButtonElement>('.manager-pulse-revise')!.click());
+  expect(f.work).toHaveBeenCalledExactlyOnceWith(local, 'revise');
+  expect(f.open).not.toHaveBeenCalled();
+  await f.render([{ ...local, id: 'old', canOpenCard: false }]);
+  await f.tick();
+  expect(f.host.querySelector('.manager-pulse-revise')).toBeNull();
+  await f.render([team, { ...local, cardId: team.cardId, id: 'same-card' }]);
+  await f.tick();
+  expect(f.host.querySelectorAll('.manager-pulse-line')).toHaveLength(1);
+  expect(f.host.querySelector('.manager-pulse-revise')).toBeNull();
+});
+
+it('uses only fresh progress on the exact live run, even after its start was read, at most once per minute', async () => {
+  const f = setup();
+  f.pulse.level = 'live';
+  const progress = (kind: 'file-change' | 'turn-completed' | 'command-finished', cardId = local.cardId) => ({
+    fresh: new Set<string>(), unread: 0, evidence: [{
+      projectId: local.projectId, sessionId: local.sessionId!, cardId, launch: null, linkedQa: [],
+      finalMessage: 'PRIVATE', recentEvents: [{ at: new Date().toISOString(), kind,
+        result: kind === 'turn-completed' ? null : 'completed' as const, fileCount: 1 }],
+    }],
+  });
+  await f.render([start], progress('file-change'));
+  await f.tick();
+  await f.render([start], progress('file-change', 'other-card'));
+  await f.tick();
+  await f.render([start], progress('command-finished'));
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  await f.render([start], progress('file-change'));
+  await f.tick();
+  expect(f.host.textContent).toContain('Ada reported file changes.');
+  expect(f.host.textContent).not.toContain('PRIVATE');
+  await f.tick(10_000);
+  await f.render([start], progress('file-change'));
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  await f.tick(60_000);
+  const next = progress('turn-completed');
+  await f.render([start], next);
+  await f.tick();
+  expect(f.host.textContent).toContain('Ada finished a turn.');
+  await f.tick(70_000);
+  await f.render([start], next);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  expect(f.api.teamWorkspace).not.toHaveBeenCalled();
+});
+
+it('drops read events, superseded results and pending work across a project switch', async () => {
+  const f = setup();
+  await f.render([]);
+  await f.render([question], { fresh: new Set() });
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  await f.render([local]);
+  await f.render([{ ...local, superseded: true }]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  await f.render([question]);
+  await f.render([local], { pulse: { ...f.pulse, key: 'other' } });
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+});
+
+it('waits for the initial authorized team page, checks topic mutes and clears live notices on access loss', async () => {
+  const f = setup();
+  const denied = { pulse: { ...f.pulse, team: undefined } };
+  await f.render([], { ...denied, loading: true });
+  await f.render([team]);
+  await f.tick();
+  expect(f.api.listTeamTopicMutes).not.toHaveBeenCalled();
+  const muted = { ...team, id: 'muted', cardId: 'silent', cardTitle: 'Hidden' };
+  const newRun = { ...team, id: 'new', cardTitle: 'New result' };
+  f.api.listTeamTopicMutes.mockResolvedValue(['silent']);
+  await f.render([team, muted, newRun]);
+  await f.tick();
+  expect(f.api.listTeamTopicMutes).toHaveBeenCalledExactlyOnceWith(target);
+  expect(f.host.textContent).toContain('New result');
+  expect(f.host.textContent).not.toMatch(/Hidden|Shared work/);
+  f.api.listTeamTopicMutes.mockResolvedValue([]);
+  await f.render([team, muted, newRun, local]);
+  await f.tick();
+  expect(f.host.textContent).toContain('CSV import');
+  expect(f.host.textContent).not.toContain('Hidden');
+  await f.render([], { ...denied, unavailable: true });
+  expect(f.host.textContent).toBe('');
+  await f.render([newRun]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+});
+
+it('does not show team notices on reader changes, failed preferences, reduced initiative or late responses', async () => {
+  const f = setup();
+  await f.render([]);
+  f.api.teamWorkspace.mockResolvedValueOnce(workspace()).mockResolvedValueOnce({
+    ...workspace(), member: { ...workspace().member, id: 'bob' },
+  });
+  await f.render([team]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  f.api.listTeamTopicMutes.mockRejectedValueOnce(Error('failed'));
+  await f.render([{ ...team, id: 'next' }]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  f.api.teamManagerSettings.mockResolvedValueOnce({ workspaceId: 'ws', initiative: 'quiet' });
+  await f.render([{ ...team, id: 'restricted' }]);
+  await f.tick();
+  expect(f.host.textContent).toBe('');
+  let release!: (v: string[]) => void;
+  f.api.listTeamTopicMutes.mockReturnValueOnce(new Promise(done => { release = done; }));
+  await f.render([{ ...team, id: 'late' }]);
+  await f.tick();
+  await f.render([], { unavailable: true });
+  await act(async () => { release([]); });
+  expect(f.host.textContent).toBe('');
+});

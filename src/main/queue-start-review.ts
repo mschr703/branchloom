@@ -9,7 +9,7 @@ import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { ProjectQueueEngine } from './queue';
 import type { StudioStore } from './store';
 
-export function queueStartPreview(store: StudioStore, input: { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string }): QueueStartReview {
+export function queueStartPreview(store: StudioStore, input: { projectId: string; templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string; requestStopAtDeadline?: true }): QueueStartReview {
   if (!input || typeof input.projectId !== 'string' || typeof input.templateWorkflowId !== 'string')
     throw new Error('Choose a project and workflow route before starting the queue.');
   if (![0, 1, 4, 8].includes(input.durationHours)) throw new Error('Choose a valid queue duration.');
@@ -48,6 +48,11 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const codex = projectCodexWorkflowAccess(store, input.projectId);
   const integration = integrationPolicy(store, input.projectId);
   const review = queueStartReview(snapshot, input.templateWorkflowId, candidates, codex, integration, input.durationHours, '', input.endAt ?? null);
+  if (input.requestStopAtDeadline !== undefined) {
+    if (input.requestStopAtDeadline !== true || !review.canRequestStopAtDeadline)
+      throw new Error('A stop request requires a new time-limited local queue activation.');
+    review.requestStopAtDeadline = true;
+  }
   review.gitDependencyWarning = !snapshot.queue.continueBlocked && candidates[0]
     ? queueUnintegratedDependencies(store, candidates[0].id).join(' ') || null : null;
   const dependencies = store.db.prepare(`SELECT d.child_card_id, d.prerequisite_card_id, d.created_at
@@ -71,7 +76,7 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
 /** Compare and start synchronously in one main-process event turn; a changed review never claims a card. */
 export function startReviewedProjectQueue(store: StudioStore, engine: ProjectQueueEngine,
   input: { projectId: string; state: ProjectQueue['state']; templateWorkflowId?: string; runUntil?: string | null;
-    durationHours?: 0 | 1 | 4 | 8; endAt?: string; reviewToken?: string }): ProjectQueue {
+    durationHours?: 0 | 1 | 4 | 8; endAt?: string; reviewToken?: string; requestStopAtDeadline?: true }): ProjectQueue {
   if (!input || typeof input.projectId !== 'string') throw new Error('Choose a project before changing its queue.');
   if (input.state !== 'running') return engine.setState(input);
   if (typeof input.reviewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.reviewToken) || !input.templateWorkflowId)
@@ -83,10 +88,11 @@ export function startReviewedProjectQueue(store: StudioStore, engine: ProjectQue
     validateQueueDeadline(input.endAt);
   }
   const current = queueStartPreview(store, { projectId: input.projectId, templateWorkflowId: input.templateWorkflowId,
-    durationHours: input.durationHours!, endAt: input.endAt });
+    durationHours: input.durationHours!, endAt: input.endAt, requestStopAtDeadline: input.requestStopAtDeadline });
   if (current.token !== input.reviewToken)
     throw new Error('Project, route or queue settings changed. Reload the start review before starting.');
   if (current.queueState === 'running') throw new Error('The queue is already running. Pause it before reviewing a new start.');
   const runUntil = input.endAt ?? (input.durationHours ? new Date(Date.now() + input.durationHours * 60 * 60 * 1_000).toISOString() : null);
-  return engine.setState({ projectId: input.projectId, state: 'running', templateWorkflowId: input.templateWorkflowId, runUntil });
+  return engine.setState({ projectId: input.projectId, state: 'running', templateWorkflowId: input.templateWorkflowId, runUntil,
+    ...(current.requestStopAtDeadline && { requestStopAtDeadline: true }) });
 }

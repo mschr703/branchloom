@@ -1,7 +1,8 @@
 import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
 
-export interface ProjectChatInput { projectId: string; turns: DraftTurn[] }
+export interface ProjectChatRun { cardId: string; sessionId: string }
+export interface ProjectChatInput { projectId: string; turns: DraftTurn[]; run?: ProjectChatRun }
 export interface ProjectChatSuggestion {
   kind: 'task' | 'canvas';
   title: string;

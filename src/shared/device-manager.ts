@@ -28,12 +28,15 @@ export interface ManagerFocus { cardId: string; revision: number }
 
 export interface DeviceManagerRequest extends DeviceManagerScope {
   focus?: ManagerFocus;
+  /** Private reference to the selected team event stream. Never part of the model question. */
+  runId?: string;
   agentQuestion?: import('./manager-agent-question').AgentQuestionAdvice;
   question: string;
 }
 
 export interface DeviceManagerPreview extends DeviceManagerSettings {
   focus?: ManagerFocus;
+  runId?: string;
   agentQuestion?: import('./manager-agent-question').AgentQuestionAdvice;
   agentQuestionText?: string;
   /** Device-side binding for a focused preview. Never sent to a specialist or a model. */
@@ -56,6 +59,7 @@ export interface StartDeviceManager extends DeviceManagerRequest {
 
 /** All references are real card IDs resolved by Main from the confirmed numbered projection. */
 export interface DeviceManagerAnswer extends DeviceManagerScope {
+  runId?: string;
   answer: string;
   draft?: { kind: 'before' | 'supplement'; text: string } & (ManagerFocus | { cardId?: never; revision?: never });
   /** A partial or ambiguous source set needs a user choice, even if the model picked a number. */

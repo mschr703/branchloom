@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import type { TeamActiveMemberRunPage } from '../../src/main/team-workspace';
 import type { TeamReadScope } from '../../src/renderer/components/useTeamProjectRead';
 import { useAgentFeed, type AgentFeed } from '../../src/renderer/use-agent-feed';
 import type { AgentQuestion } from '../../src/shared/agent-questions';
@@ -33,7 +34,7 @@ function receipt({ projectId, sessionId }: { projectId: string; sessionId: strin
       promptDelivery: 'argv', sources: [], git: { scope: 'project', head: null, dirty: null, checkedAt: startedAt },
       version: null, versionCheck: 'unchecked', versionCheckedAt: null, recordedAt: startedAt } };
 }
-type View = { snapshot?: ProjectSnapshot | null; target?: TeamReadScope; viewing?: boolean; results?: boolean; mount?: number };
+type View = { snapshot?: ProjectSnapshot | null; target?: TeamReadScope; viewing?: boolean; chatOpen?: boolean; results?: boolean; mount?: number };
 function setup() {
   localStorage.clear();
   vi.useFakeTimers();
@@ -49,13 +50,13 @@ function setup() {
     })),
     teamMemberRunEvents: vi.fn(async () => ({ events: [{ projectId: 'remote', cardId: 'first', cardTitle: 'PRIVATE team card',
       sequence: 1, kind: 'succeeded', actorId: 'worker', actorName: 'PRIVATE worker', runId: 'one', occurredAt: startedAt }] })),
-    teamActiveMemberRuns: vi.fn(async () => ({ observedAt: endedAt, runs: [], truncated: false })),
+    teamActiveMemberRuns: vi.fn(async (): Promise<TeamActiveMemberRunPage> => ({ observedAt: endedAt, runs: [], truncated: false })),
   };
   vi.stubGlobal('studio', api);
   const root = createRoot(document.createElement('div'));
   let current: AgentFeed;
-  function Reader({ snapshot = null, target, viewing = false, results = false }: View) {
-    current = useAgentFeed(snapshot, target ?? null, 'en', viewing, results);
+  function Reader({ snapshot = null, target, viewing = false, results = false, chatOpen }: View) {
+    current = useAgentFeed(snapshot, target ?? null, 'en', viewing, results, chatOpen);
     return null;
   }
   onTestFinished(async () => {
@@ -77,6 +78,23 @@ function setup() {
     }),
   };
 }
+
+it('preserves the original recap through a card conversation and leaves new arrivals unread while it is open', async () => {
+  const f = setup();
+  const original = project([run]);
+  const later = project([run, second]);
+  await f.render({ snapshot: original, viewing: true, chatOpen: true });
+  expect(f.read().fresh.has('local:one')).toBe(true);
+  const marker = f.stored();
+  await f.render({ snapshot: later, results: true, chatOpen: true });
+  expect(f.read().unread).toBe(1);
+  expect(f.stored()).toBe(marker);
+  await f.render({ snapshot: later, viewing: true, chatOpen: true });
+  expect(f.read().fresh).toEqual(new Set(['local:one', 'local:two']));
+  await f.render({ snapshot: later, chatOpen: false });
+  await f.render({ snapshot: later, viewing: true, chatOpen: true });
+  expect(f.read().fresh.size).toBe(0);
+});
 
 it('counts same-title cards separately, excludes earlier attempts and reads only on a feed visit', async () => {
   const f = setup();
@@ -201,4 +219,32 @@ it('does not re-count read items while hidden and highlights only arrivals on re
   expect(f.read().fresh).toEqual(new Set(['local:two']));
   await f.render({ snapshot: project([run, second]), mount: 1 });
   expect(f.read().unread).toBe(0);
+});
+
+it('keeps the notice level on this device independently of visit state and project names', async () => {
+  const f = setup();
+  await f.render({ snapshot: project() });
+  expect(f.read().pulse?.level).toBe('balanced');
+  await act(async () => { f.read().pulse?.choose('quiet'); });
+  expect(f.read().unread).toBe(1);
+  expect(f.stored()).not.toContain('PRIVATE');
+  await f.render({ snapshot: project([run], 'other'), mount: 2 });
+  expect(f.read().pulse?.level).toBe('quiet');
+  expect(f.read().since).toBe('');
+});
+
+it('never promotes a refreshed heartbeat to a missed team event', async () => {
+  const f = setup();
+  const target = { workspaceId: 'workspace', projectId: 'remote', expectedMemberId: 'alice' };
+  const update = (updatedAt: string) => f.api.teamActiveMemberRuns.mockResolvedValue({
+    observedAt: endedAt, truncated: false, runs: [{ runId: 'active', cardId: 'second', cardTitle: 'PRIVATE',
+      actorId: 'worker', actorName: 'PRIVATE', state: 'running', updatedAt, stopRequestedAt: null }],
+  });
+  update('2026-03-16T08:39:57Z');
+  await f.render({ target, viewing: true });
+  expect(f.read().items.find(item => item.runId === 'active')?.state).toBe('running');
+  update('2026-03-16T08:39:59Z');
+  await f.render({ target, mount: 2 });
+  expect(f.read().fresh.size).toBe(0);
+  expect(f.stored()).not.toContain('PRIVATE');
 });

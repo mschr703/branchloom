@@ -2,6 +2,7 @@ import { AgentIdentity } from './AgentIdentity';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
 import { languageLocale } from '../language';
+import { workCopy } from './work-chat-copy';
 import { useUiLanguage } from '../ui-language';
 import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
 import { SessionTerminal } from './LazySessionTerminal';
@@ -67,6 +68,7 @@ const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => 
 
 interface Props {
   focusDisclosureReview?: { id: string; token: number } | null;
+  onOpenWorkChat?: (cardId: string) => void;
   onOpenPrivateChat?: (cardId: string) => void;
   onOpenTeamChat?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
@@ -85,11 +87,14 @@ export function inactiveInteractiveMinutes(session: Session | null, inputMode: S
   return minutes >= 15 ? minutes : null;
 }
 
-export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamChat }:
-  Pick<Props, 'card' | 'onOpenPrivateChat' | 'onOpenTeamChat'>) {
-  const t = cardPanelCopy[useUiLanguage()];
+export function CardConversationActions({ card, onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat }:
+  Pick<Props, 'card' | 'onOpenWorkChat' | 'onOpenPrivateChat' | 'onOpenTeamChat'>) {
+  const language = useUiLanguage();
+  const t = cardPanelCopy[language];
   if (card.archivedAt) return null;
   return <>
+    {onOpenWorkChat && <button className="text-button" type="button" onClick={() => onOpenWorkChat(card.id)}>
+      <Bot size={15} aria-hidden /> {workCopy(language)('chat')}</button>}
     {onOpenPrivateChat && <button className="text-button" type="button" onClick={() => onOpenPrivateChat(card.id)}>
       <LockKeyhole size={15} aria-hidden="true" /> {t.privateChat}</button>}
     {onOpenTeamChat && <button className="text-button" type="button" onClick={() => onOpenTeamChat(card.id)}>
@@ -97,7 +102,7 @@ export function CardConversationActions({ card, onOpenPrivateChat, onOpenTeamCha
   </>;
 }
 
-export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
   const besideChat = useChatBesideCard(true);
@@ -495,7 +500,7 @@ export function CardPanel({ onOpenPrivateChat, onOpenTeamChat, coordinationByCar
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}><header className="drawer-header"><div><small title={card.id}>{t.card} #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ` · ${t.archived}` : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
-          <CardConversationActions card={card} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
+          <CardConversationActions card={card} onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
             focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}

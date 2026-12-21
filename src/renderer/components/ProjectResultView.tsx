@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, FolderOpen, GitCommitHorizontal, GitMerge, History, MessagesSquare, PanelsTopLeft, RefreshCw, X } from 'lucide-react';
-import type { Card, ProjectQaCapture, ProjectSnapshot } from '../../shared/types';
+import type { ProjectSnapshot } from '../../shared/types';
 import type { ProjectChangelog } from '../../shared/changelog';
 import type { IntegrationItem } from '../../shared/integration-queue';
 import type { CardDevEnvironment } from '../../shared/dev-environment';
@@ -14,6 +14,7 @@ import { readTeamHistory, type TeamHistory } from '../team-changelog';
 import { projectActivityText } from '../team-project-language';
 import { readConfirmedProject } from './useTeamProjectRead';
 import { projectResultCopy } from './project-result-copy';
+import { SavedCaptures } from './ProjectResultCaptures';
 import './project-result-view.css';
 import { TeamJointResults } from './TeamJointResults';
 import { LiveProject } from './LiveProject';
@@ -216,58 +217,6 @@ async function runningPreviews(projectId: string, snapshot: ProjectSnapshot, upd
   return runs.filter((run): run is CardDevEnvironment => !!run);
 }
 
-// Match the card QA byte limit. Reject URLs, other formats and oversized rasters before decoding in an image.
-function capturePng(value: string) {
-  const prefix = 'data:image/png;base64,';
-  if (!value.startsWith(prefix) || value.length > prefix.length + 1_333_336) return false;
-  const bytes = atob(value.slice(prefix.length));
-  if (bytes.length > 1_000_000 || !bytes.startsWith('\x89PNG\r\n\x1a\n\0\0\0\rIHDR') ||
-      !bytes.endsWith('IEND\xae\x42\x60\x82')) return false;
-  const size = new DataView(Uint8Array.from(bytes.slice(16, 24), c => c.charCodeAt(0)).buffer);
-  const width = size.getUint32(0), height = size.getUint32(4);
-  return width > 0 && height > 0 && width <= 4096 && height <= 4096;
-}
-
-function SavedCaptures({ projectId, cards, t, onCheck }: Pick<ViewProps, 'projectId' | 't' | 'onCheck'> & { cards: Map<string, Card> }) {
-  const [images, setImages] = useState<Array<ProjectQaCapture & { png: string }>>([]);
-  const [zoom, setZoom] = useState('');
-  useEffect(() => {
-    let active = true;
-    async function read() {
-      const { items } = await window.studio.listProjectQaCaptures(projectId);
-      if (!active) return;
-      const visible = items.filter(row => row.id && cards.has(row.cardId) && Number.isFinite(Date.parse(row.endedAt)));
-      const loaded = await Promise.all(visible.slice(0, 3).map(async row => {
-        try {
-          const png = await window.studio.cardQaScreenshot({ cardId: row.cardId, reportId: row.id });
-          if (active && capturePng(png)) return { ...row, png };
-        } catch { /* Missing or malformed saved image. */ }
-      }));
-      if (active) setImages(loaded.filter(row => row !== undefined));
-    }
-    if (cards.size) void read().catch(() => {});
-    return () => { active = false; };
-  }, [projectId]);
-  if (!images.length) return null;
-  return <section>
-    <h3>{t.captures}<span>{t.historical}</span></h3>
-    <div className="project-result-captures">{images.map(({ id, cardId, png, endedAt }) => {
-      const card = cards.get(cardId);
-      if (!card || (zoom && zoom !== id)) return null;
-      const time = t.longDate.format(Date.parse(endedAt));
-      return <div key={id}>
-        <button type="button" className="project-result-capture" aria-expanded={zoom === id}
-          aria-label={[zoom ? t.shrink : t.enlarge, card.title, time].join(' · ')} onClick={() => setZoom(zoom ? '' : id)}>
-          <img alt={card.title} src={png} onError={() => { setZoom(''); setImages(old => old.filter(row => row.id !== id)); }} />
-          <bdi>{card.title}</bdi><time dateTime={endedAt}>{time}</time>
-        </button>
-        {onCheck && <button type="button" className="project-result-link project-result-check" onClick={() => onCheck(cardId, id)}>
-          {t.check}<ArrowUpRight size={14} aria-hidden="true" /></button>}
-      </div>;
-    })}</div>
-  </section>;
-}
-
 function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
   const { t, projectId, snapshot, items, onOpenCard, onBrowser } = props;
   const [version, setVersion] = useState(0);
@@ -445,7 +394,8 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
       source={live && !stale ? { kind: 'window', id: receipt.id, commit: receipt.head } : undefined} />
     {!snapshot.team && <BatchResults projectId={projectId} language={props.language} version={version}
       onIntegrated={() => setVersion(v => v + 1)} />}
-    <SavedCaptures key={JSON.stringify([version, ...cards.keys()])} projectId={projectId} cards={cards} t={t} onCheck={props.onCheck} />
+    {!snapshot.team && cards.size > 0 && <SavedCaptures key={JSON.stringify([version, ...cards.keys()])}
+      projectId={projectId} cards={cards} t={t} onCheck={props.onCheck} />}
     <section>
       <h3>{t.integrations}<span>{t.week}</span></h3>
       {history === undefined ? <p role="status">{t.reading}</p> : !history ? <p role="alert">{t.unavailable}</p>

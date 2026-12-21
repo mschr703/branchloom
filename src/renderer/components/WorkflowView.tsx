@@ -17,7 +17,7 @@ import { WorkflowStepHaltpointControl } from './WorkflowStepHaltpointControl';
 import { QueueResultsPanel } from './QueueResultsPanel';
 import { QueueStartPreview } from './QueueStartPreview';
 import { ProjectViewTabs, type PlanningView } from './ProjectViewTabs';
-import { parseQueueDeadline } from '../../shared/queue-deadline';
+import { parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
 import '../queue-preview.css';
 import './workflow-workbench.css';
 
@@ -151,10 +151,11 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   useEffect(() => {
     if (!queueCommand) return;
     try {
-      const endAt = parseQueueDeadline(queueCommand.text);
-      setQueueHours(-1); setQueueUntilText(queueCommand.text); setQueueUntilError('');
+      const hours = queueDurationHours(queueCommand.text);
+      const endAt = hours === null ? parseQueueDeadline(queueCommand.text) : undefined;
+      setQueueHours(hours ?? -1); setQueueUntilText(endAt ? queueCommand.text : ''); setQueueUntilError('');
       if (queueTemplateId && hasTodoColumn && snapshot.queue.state !== 'running')
-        setQueueStartRequest({ projectId: snapshot.project.id, templateId: queueTemplateId, hours: 0, endAt });
+        setQueueStartRequest({ projectId: snapshot.project.id, templateId: queueTemplateId, hours: hours ?? 0, endAt });
       else setQueueUntilError(snapshot.queue.state === 'running' ? t('alreadyRunning') : t('routeRequired'));
     } catch (reason) { setQueueUntilError(deadlineError(reason, language)); }
     onQueueCommandHandled?.();
@@ -263,7 +264,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     </details>
 
     {skipWorkflowId ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSkipWorkflowId(null); }}><form className="dialog" onSubmit={(event) => void skipQueuedCard(event)}><div className="dialog-heading"><div><small>{t('queueDecision')}</small><h2>{t('skip')}</h2></div><button className="icon-button" type="button" onClick={() => setSkipWorkflowId(null)} aria-label={t('close')}>×</button></div><p><strong>{skipCardTitle}</strong></p><p>{t('skipInfo')}</p><label>{t('reason')}<textarea autoFocus required minLength={3} maxLength={500} rows={3} value={skipReason} onChange={(event) => setSkipReason(event.target.value)} placeholder={t('reasonHint')} /></label><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setSkipWorkflowId(null)}>{t('cancel')}</button><button className="primary-button" type="submit" disabled={skipReason.trim().length < 3}>{t('skip')}</button></div></form></div> : null}
-    {queueStartRequest?.projectId === snapshot.project.id ? <QueueStartPreview {...queueStartRequest} mutate={mutate} onClose={closeQueueStart} /> : null}
+    {queueStartRequest?.projectId === snapshot.project.id ? <QueueStartPreview {...queueStartRequest} language={language} mutate={mutate} onClose={closeQueueStart} /> : null}
     {deleteWorkflow ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteWorkflowId(null); }}><div className="dialog" role="dialog" aria-modal="true" aria-label={t('deleteTitle')}><div className="dialog-heading"><div><small>{t('deleteHeading')}</small><h2>{t('deleteQuestion')}</h2></div><button className="icon-button" type="button" onClick={() => setDeleteWorkflowId(null)} aria-label={t('close')}>×</button></div><p><strong>{deleteWorkflow.name}</strong></p><p>{t('deleteHint')}</p><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDeleteWorkflowId(null)}>{t('cancel')}</button><button className="danger-button" type="button" onClick={() => void deleteDraftWorkflow()}>{t('deleteForever')}</button></div></div></div> : null}
 
     <details ref={queueSection} id="workflow-queue" key={snapshot.project.id} className="wf-queue-disclosure" aria-label={t('queue')}>
@@ -275,7 +276,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       <label className="field-label">{t('stopAfter')}<select value={queueHours} disabled={snapshot.queue.state === 'running'} onChange={(event) => { setQueueHours(Number(event.target.value)); setQueueUntilError(''); }}><option value={0}>{t('unlimited')}</option><option value={1}>{t('hour')}</option><option value={4}>{t('fourHours')}</option><option value={8}>{t('eightHours')}</option><option value={-1}>{t('setTime')}</option></select></label>
       {queueHours === -1 && snapshot.queue.state !== 'running' ? <label className="field-label">{t('until')}<input value={queueUntilText} onChange={(event) => { setQueueUntilText(event.target.value); setQueueUntilError(''); }} placeholder={t('exampleTime')} aria-describedby="queue-until-help" /><small id="queue-until-help">{t('timeHint')}</small></label> : null}
       {queueUntilError ? <p className="inline-error" role="alert">{queueUntilError}</p> : null}
-      {snapshot.queue.state === 'running' ? <p className="section-copy" role="status">{snapshot.queue.runUntil ? t('cutoff', new Date(snapshot.queue.runUntil).toLocaleString(languageLocale(language))) : t('noDeadline')} {t('noInterrupt')}</p> : <p className="section-copy">{t('duration')}</p>}
+      {snapshot.queue.state === 'running' ? <p className="section-copy" role="status">{snapshot.queue.runUntil ? t('cutoff', new Date(snapshot.queue.runUntil).toLocaleString(languageLocale(language))) : t('noDeadline')} {t(snapshot.queue.requestStopAtDeadline ? 'deadlineStopHint' : 'noInterrupt')}</p> : <p className="section-copy">{t('duration')}</p>}
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.continueBlocked === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueContinueBlocked({ projectId: snapshot.project.id, enabled })); }} /><span>{t('continueBlocked')}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoResumeIdle === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoResumeIdle({ projectId: snapshot.project.id, enabled })); }} /><span>{t('autoNetwork')}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoResumeAfterRestart === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoResumeAfterRestart({ projectId: snapshot.project.id, enabled })); }} /><span>{t('autoRestart')}</span></label>

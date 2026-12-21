@@ -87,6 +87,7 @@ import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
 import { passiveAgentLookup } from './agent-availability';
 import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './task-revisions';
+import { cardConversation, createConversationCard, sendCardMessage } from './card-conversation';
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
@@ -440,7 +441,7 @@ function installIpc(): void {
   devEnvironmentRunner = devRunner;
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
-    (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId));
+    (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner);
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
     (projectId) => queueEngine.pauseForConnectionLoss(projectId), () => queueEngine.resumeIdleAfterReconnect());
   recoveryMonitor.start();
@@ -1228,6 +1229,12 @@ function installIpc(): void {
   bind('setCardCompleted', (input: Parameters<StudioAPI['setCardCompleted']>[0]) => db.setCardCompleted(input));
   bind('cardScheduleEvents', (cardId: string) => db.cardScheduleEvents(cardId));
   bind('taskRevisionHistory', (input: Parameters<StudioAPI['taskRevisionHistory']>[0]) => taskRevisionHistory(db, input));
+  bind('cardConversation', (input: Parameters<StudioAPI['cardConversation']>[0]) => cardConversation(db, runner, input));
+  bind('createConversationCard', (input: Parameters<StudioAPI['createConversationCard']>[0]) => createConversationCard(db, input));
+  bind('sendCardMessage', (input: Parameters<StudioAPI['sendCardMessage']>[0]) => {
+    if (!runner) throw new Error('Agent runner is unavailable');
+    return sendCardMessage(db, runner, input);
+  });
   bind('previewTaskRevisionCleanup', (input: Parameters<StudioAPI['previewTaskRevisionCleanup']>[0]) => previewTaskRevisionCleanup(db, input));
   bind('confirmTaskRevision', (input: Parameters<StudioAPI['confirmTaskRevision']>[0]) => confirmTaskRevision(db, input));
   bind('submitTaskRevision', (input: Parameters<StudioAPI['submitTaskRevision']>[0]) => {
@@ -3249,12 +3256,14 @@ function createWindow(): void {
                 .find(button => button.textContent.trim() === 'Privat besprechen');
               const reviewTrigger = keyboardDialog.querySelector('.card-header-tools .card-check-trigger[aria-haspopup="dialog"]');
               const replayJump = keyboardDialog.querySelector('.card-header-tools .card-replay-jump');
-              const expectedHeader = [privateChat, reviewTrigger, replayJump, keyboardClose];
+              const workChat = [...keyboardDialog.querySelectorAll('.card-header-tools button')]
+                .find(button => button.textContent.trim() === 'Kartengespräch');
+              const expectedHeader = [workChat, privateChat, reviewTrigger, replayJump, keyboardClose];
               const headerControls = keyboardControls.filter(item => item.closest('.drawer-header'));
               if (!keyboardLast || keyboardFirst === keyboardLast || headerControls.length !== expectedHeader.length ||
                 expectedHeader.some((button, index) => !(button instanceof HTMLButtonElement) || button.type !== 'button' ||
                   button.tabIndex !== 0 || headerControls[index] !== button || keyboardControls[index] !== button))
-                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Privat besprechen, Zweitmeinung, Fehlerabläufe, Schließen.');
+                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Kartengespräch, Privat besprechen, Zweitmeinung, Fehlerabläufe, Schließen.');
               for (const button of expectedHeader) {
                 button.focus();
                 if (document.activeElement !== button) throw new Error('Karten-Tastaturtest: Kein Fokus auf ' +
@@ -3447,8 +3456,13 @@ function createWindow(): void {
               const projectChatNav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Projektgespräch'));
               if (!projectChatNav) throw new Error('Projektgespräch fehlt in der Navigation.');
               projectChatNav.click();
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat textarea'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.project-chat[aria-label="Projektgespräch"] textarea') || !(await sessionsUnchanged())) throw new Error('Projektgespräch wurde nicht als lesende Arbeitsfläche geöffnet.');
+              const visible = (selector) => document.querySelector(selector)?.checkVisibility();
+              for (let attempt = 0; attempt < 100 && !visible('.project-chat-agents:not([hidden]) .work-hub'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!visible('.agent-feed-tab[aria-current="page"]') || !visible('.project-chat-agents:not([hidden]) .work-hub') || !(await sessionsUnchanged()))
+                throw new Error('Das Projektgespräch startet nicht in der Agentenübersicht.');
+              document.querySelector('.project-chat-scope button:first-child')?.click();
+              for (let attempt = 0; attempt < 100 && !visible('.project-chat'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!visible('.project-chat[aria-label="Projektgespräch"]') || !(await sessionsUnchanged())) throw new Error('Projektgespräch wurde nicht als lesende Arbeitsfläche geöffnet.');
               const conversationField = document.querySelector('.project-chat textarea');
 
               for (let attempt = 0; attempt < 100 && !document.querySelector('.project-chat-host.dock:not([hidden])'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));

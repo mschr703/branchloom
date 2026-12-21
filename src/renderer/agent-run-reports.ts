@@ -48,6 +48,10 @@ function visibleText(value: string) {
 }
 
 /** Project only final-answer fields. Model claims never populate the Git or QA receipts. */
+export function readableCardReply(message: string | null, language: LanguagePreference) {
+  return finalReport(message ?? undefined, copy[language]);
+}
+
 function finalReport(message: string | undefined, t: Copy): string | undefined {
   if (!message) return;
   const body = message.replace(/^[ \t]*\[(?:JARVIS_STEP_DONE|BRANCHLOOM_REVIEW_PASS)\][ \t]*$/gm, '').trim();

@@ -38,6 +38,8 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
     const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
     chatNav.click();
+    const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
+    privateScope.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'project chat');
     const floating = await wait(() => document.querySelector('.project-chat-layer.dock[open]:not(:modal)'), 'floating chat');
     if (getComputedStyle(floating).pointerEvents !== 'none' || getComputedStyle(chat).pointerEvents !== 'auto' ||
@@ -107,6 +109,8 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
     const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation after reload');
     chatNav.click();
+    const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
+    privateScope.click();
     await wait(() => document.querySelector('.project-chat-transcript')?.textContent?.includes('The saved source is task:'), 'saved conversation after reload');
     const threads = await window.studio.listProjectChatThreads(projectId);
     if (threads.length !== 1) throw new Error('The saved project conversation was not listed after reload.');

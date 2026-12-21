@@ -18,7 +18,7 @@ import { assertBasisResume } from './worktree-basis-receipts';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { cardRunGate, reserveCardSession } from './parallel-runs';
 import { buildAntigravityArgs } from './antigravity';
-import { projectCodexWorkflowAccess } from './project-agent-rights';
+import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
@@ -108,35 +108,6 @@ export async function detectAgents(profiles: AgentPreset[] = [], env: NodeJS.Pro
     }
     return { ...await check, ...item };
   }));
-}
-
-function codexWorkflowProfileArgs(profileArgs: string[]): string[] {
-  const normalized: string[] = [];
-  for (let index = 0; index < profileArgs.length; index += 1) {
-    const arg = profileArgs[index]!;
-    if (arg === '--dangerously-bypass-approvals-and-sandbox') {
-      throw new Error('Unbeaufsichtigte Codex-Workflows erlauben keinen Sandbox-Bypass.');
-    }
-    if (arg === '--approve-for-me') continue;
-    if (arg === '--sandbox' || arg === '-s') {
-      const mode = profileArgs[++index];
-      if (mode !== 'workspace-write') throw new Error('Codex-Workflows mit automatischer Freigabe benötigen die workspace-write-Sandbox.');
-      continue;
-    }
-    if (arg.startsWith('--sandbox=') || arg.startsWith('-s=')) {
-      if (arg.slice(arg.indexOf('=') + 1) !== 'workspace-write') throw new Error('Codex-Workflows mit automatischer Freigabe benötigen die workspace-write-Sandbox.');
-      continue;
-    }
-    // A stored interactive profile may contain --cd, --add-dir or -c options
-    // that broaden an unattended run. Only these path-neutral flags carry over;
-    // model and effort are supplied by the validated step/column settings.
-    if (arg === '--ignore-user-config' || arg === '--skip-git-repo-check') {
-      normalized.push(arg);
-      continue;
-    }
-    throw new Error(`Unbeaufsichtigter Codex-Workflow unterstützt Profilargument ${arg} nicht. Modell und Effort in den Schritt-Einstellungen setzen.`);
-  }
-  return normalized;
 }
 
 export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'interactive' | 'one-shot', finalMessagePath?: string,
@@ -690,6 +661,12 @@ export class SessionRunner {
 
   /** An in-memory PTY handle proves only that this app still owns the local process. */
   hasLiveProcess(sessionId: string): boolean { return this.processes.has(sessionId); }
+
+  /** Show the same short-lived checkout hold before a user confirms another turn. */
+  hasPendingSessionCapture(sessionId: string): boolean {
+    const checkout = this.sessionCheckoutKeys.get(sessionId);
+    return checkout !== undefined && this.pendingGitCaptures.has(checkout);
+  }
 
   stop(sessionId: string): void {
     const child = this.processes.get(sessionId);

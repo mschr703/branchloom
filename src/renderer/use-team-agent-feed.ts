@@ -4,10 +4,10 @@ import { readConfirmedProject, type TeamReadScope } from './components/useTeamPr
 import type { LanguagePreference } from './language';
 import { teamAgentEvents, teamAgentItems, type TeamFeedFact } from './team-agent-events';
 
-interface FeedPage { key: string; facts: TeamFeedFact[] | null }
+interface FeedPage { key: string; facts: TeamFeedFact[] | null; scope?: Required<TeamReadScope> }
 
 export function useTeamAgentFeed(target: TeamReadScope | null, language: LanguagePreference):
-  { items: AgentFeedItem[]; loading: boolean; unavailable: boolean } {
+  { items: AgentFeedItem[]; loading: boolean; unavailable: boolean; scope?: Required<TeamReadScope> } {
   const { workspaceId, projectId, expectedMemberId } = target ?? {};
   const key = target && JSON.stringify({ workspaceId, projectId, expectedMemberId });
   const [page, setPage] = useState<FeedPage>();
@@ -62,7 +62,7 @@ export function useTeamAgentFeed(target: TeamReadScope | null, language: Languag
             return { scope, events, active };
           });
         if (hosted && current() && (await window.studio.teamProjectLink(projectId))?.workspaceId !== workspaceId) throw Error();
-        if (current()) setPage({ key, facts: teamAgentEvents(data.scope, data.events, data.active, Date.now() - started) });
+        if (current()) setPage({ key, scope: data.scope, facts: teamAgentEvents(data.scope, data.events, data.active, Date.now() - started) });
       } catch {
         if (current()) setPage({ key, facts: null });
       } finally {
@@ -99,5 +99,5 @@ export function useTeamAgentFeed(target: TeamReadScope | null, language: Languag
 
   const facts = page?.key === key ? page.facts : undefined;
   const items = useMemo(() => facts ? teamAgentItems(facts, language) : [], [facts, language]);
-  return { items, loading: !!key && facts === undefined, unavailable: facts === null };
+  return { items, loading: !!key && facts === undefined, unavailable: facts === null, ...(facts && { scope: page?.scope }) };
 }

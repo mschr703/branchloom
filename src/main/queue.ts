@@ -4,7 +4,8 @@ import type { IntegrationTestEvidence } from '../shared/integration-evidence';
 import { StudioStore } from './store';
 import { WorkflowEngine } from './workflows';
 import { detectQueueFailureLoop } from './loop-guard';
-import { AgentSpawnError } from './cli';
+import { AgentSpawnError, type SessionRunner } from './cli';
+import { currentDeadlineStop, deadlineStopTarget, newDeadlineStop, type QueueDeadlineStop } from './queue-deadline-stop';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { teamCoordinationBlocker } from './team-coordination';
@@ -72,19 +73,22 @@ export class ProjectQueueEngine {
     private readonly deviceOnline: () => boolean = () => true,
     private readonly postCheck: typeof testCompletedQueueCard = testCompletedQueueCard,
     private readonly autoQaCheck: (store: StudioStore, projectId: string, workflowId: string, cardId: string) => Promise<void>
-      = async () => { throw new Error('Automatic browser QA runner is unavailable.'); }) {}
+      = async () => { throw new Error('Automatic browser QA runner is unavailable.'); },
+    private readonly deadlineRunner?: Pick<SessionRunner, 'hasLiveProcess' | 'stop'>) {}
 
   dispose(): void {
     this.disposed = true;
     for (const timer of this.retryTimers.values()) clearTimeout(timer);
     this.retryTimers.clear();
-    for (const timer of this.deadlineTimers.values()) clearTimeout(timer);
-    this.deadlineTimers.clear();
+    for (const projectId of this.deadlineTimers.keys()) this.clearDeadline(projectId);
   }
 
-  cancelProjectRetry(projectId: string): void { this.clearLaunchRetry(projectId); }
+  cancelProjectRetry(projectId: string): void {
+    this.clearLaunchRetry(projectId);
+    if (this.store.projectQueue(projectId).state !== 'running') this.clearDeadline(projectId);
+  }
 
-  setState(input: { projectId: string; state: QueueState; templateWorkflowId?: string; runUntil?: string | null }): ProjectQueue {
+  setState(input: { projectId: string; state: QueueState; templateWorkflowId?: string; runUntil?: string | null; requestStopAtDeadline?: true }): ProjectQueue {
     const current = this.store.projectQueue(input.projectId);
     const templateWorkflowId = input.templateWorkflowId ?? current.templateWorkflowId;
     if (input.state === 'running') {
@@ -121,8 +125,19 @@ export class ProjectQueueEngine {
         }
         if (active.state === 'done' && active.currentStep < active.steps.length) throw new Error('Aktiver Workflow wurde vorzeitig als erledigt markiert; bitte prüfen.');
       }
-      this.store.saveProjectQueue({ projectId: input.projectId, state: 'running', templateWorkflowId, activeWorkflowId: current.activeWorkflowId, pauseReason: null, runUntil });
-      this.scheduleDeadline(input.projectId);
+      const start = () => this.store.saveProjectQueue({ projectId: input.projectId, state: 'running', templateWorkflowId,
+        activeWorkflowId: current.activeWorkflowId, pauseReason: null, runUntil });
+      let grant: QueueDeadlineStop | undefined;
+      if (input.requestStopAtDeadline !== undefined) {
+        if (input.requestStopAtDeadline !== true || !input.runUntil || current.state === 'running' ||
+          current.activeWorkflowId || !this.deadlineRunner || this.disposed)
+          throw Error('A stop request requires a new time-limited local queue activation.');
+        grant = this.store.db.transaction(() => {
+          start();
+          return newDeadlineStop(this.store, template, input.runUntil!);
+        }).immediate();
+      } else start();
+      this.scheduleDeadline(input.projectId, grant);
       this.pump(input.projectId);
       return this.store.projectQueue(input.projectId);
     }
@@ -286,6 +301,7 @@ export class ProjectQueueEngine {
   }
 
   private clearDeadline(projectId: string): void {
+    this.store.queueDeadlineStops.delete(projectId);
     const timer = this.deadlineTimers.get(projectId);
     if (timer) clearTimeout(timer);
     this.deadlineTimers.delete(projectId);
@@ -304,26 +320,61 @@ export class ProjectQueueEngine {
     const unbound = requiresBoundDeadline && !queueDeadlineMatchesActiveStart(this.store.db, projectId, until);
     if (!unbound && (deadline === null || deadline > Date.now())) return false;
     const activeId = current.activeWorkflowId;
-    if (activeId && this.store.workflow(activeId).state === 'running') {
-      // Keep the PTY alive, but prevent WorkflowEngine.onSessionFinished from launching its next step.
-      this.store.setWorkflowState(activeId, 'paused');
+    let sessionId: string | undefined;
+    if (activeId) {
+      const linked = this.store.db.prepare(`SELECT 1 FROM queue_runs q JOIN workflows w ON w.id=q.workflow_id
+        WHERE q.project_id=? AND w.project_id=q.project_id AND q.workflow_id=?`).get(projectId, activeId);
+      if (!linked) {
+        this.pause(projectId, 'Zuordnung des Queue-Workflows fehlt. Kein Agentenstopp angefordert.', activeId);
+        return true;
+      }
+      const workflow = this.store.workflow(activeId);
+      if (workflow.state === 'running') {
+        if (current.requestStopAtDeadline && !unbound && deadline !== null && Number.isFinite(deadline)) {
+          try { sessionId = deadlineStopTarget(this.store, projectId, workflow); }
+          catch { /* Missing provenance: pause scheduling only. */ }
+        }
+        // Block advancement before any request to the agent. Do not use the generic workflow stop.
+        this.store.setWorkflowState(activeId, 'paused');
+      }
     }
     const reason = deadline === null ? 'Freigegebene Queue-Endzeit fehlt.'
       : !Number.isFinite(deadline) ? 'Gespeicherte Queue-Endzeit ist ungültig.'
         : unbound ? 'Queue-Endzeit stimmt nicht mit dem freigegebenen Start überein.'
           : `Queue-Endzeit ${new Date(deadline).toLocaleString('de-DE')} erreicht.`;
-    this.pause(projectId, `${reason} Ein bereits laufender Agent darf seinen Schritt beenden; es starten keine weiteren Schritte oder Karten. Danach Ergebnis prüfen, Workflow und Queue ausdrücklich fortsetzen.`);
+    let outcome = this.store.queueDeadlineStops.has(projectId)
+      ? 'Kein eindeutig zugeordneter laufender Agent. Kein Stopp angefordert.'
+      : 'Ein bereits laufender Agent darf seinen Schritt beenden.';
+    this.clearDeadline(projectId);
+    if (sessionId && this.deadlineRunner) {
+      try {
+        if (this.deadlineRunner.hasLiveProcess(sessionId)) {
+          this.deadlineRunner.stop(sessionId);
+          outcome = 'Stopp des Queue-Agenten angefordert. Das Prozessende ist noch nicht bestätigt.';
+        }
+      } catch { outcome = 'Stopp des Queue-Agenten konnte nicht bestätigt werden. Sitzung prüfen.'; }
+    }
+    this.pause(projectId, `${reason} ${outcome} Es starten keine weiteren Schritte oder Karten. Danach Ergebnis prüfen, Workflow und Queue ausdrücklich fortsetzen.`);
     return true;
   }
 
-  private scheduleDeadline(projectId: string): void {
+  private scheduleDeadline(projectId: string, grant?: QueueDeadlineStop): void {
     this.clearDeadline(projectId);
     const until = this.store.projectQueue(projectId).runUntil;
     if (!until) return;
-    this.deadlineTimers.set(projectId, setTimeout(() => {
-      this.deadlineTimers.delete(projectId);
-      if (this.store.projectQueue(projectId).state === 'running') this.deadlineReached(projectId);
-    }, Math.max(0, Date.parse(until) - Date.now())));
+    if (grant) this.store.queueDeadlineStops.set(projectId, grant);
+    const timer = setTimeout(() => {
+      if (this.deadlineTimers.get(projectId) !== timer || this.disposed) return;
+      const current = this.store.projectQueue(projectId);
+      // A backward adjustment of the wall clock can make the timer fire early.
+      if (current.state === 'running' && current.runUntil === until && Date.parse(until) > Date.now()) {
+        this.scheduleDeadline(projectId, currentDeadlineStop(this.store, projectId));
+        return;
+      }
+      if (current.state === 'running') this.deadlineReached(projectId);
+      if (this.deadlineTimers.get(projectId) === timer) this.clearDeadline(projectId);
+    }, Math.max(0, Date.parse(until) - Date.now()));
+    this.deadlineTimers.set(projectId, timer);
   }
 
   private scheduleLaunchRetry(projectId: string, workflowId: string, error: AgentSpawnError): void {
@@ -474,6 +525,8 @@ export class ProjectQueueEngine {
           return;
         }
         const flow = this.store.claimQueueCard(projectId, next.id, queue.templateWorkflowId);
+        const grant = currentDeadlineStop(this.store, projectId);
+        if (grant) grant.claim = { workflowId: flow.id, cardId: next.id, steps: JSON.stringify(flow.steps) };
         try { this.workflows.setState({ id: flow.id, state: 'running' }); }
         catch (error) {
           if (error instanceof AgentSpawnError) this.scheduleLaunchRetry(projectId, flow.id, error);

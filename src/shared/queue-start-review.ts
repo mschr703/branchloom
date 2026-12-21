@@ -20,6 +20,8 @@ export interface QueueStartReview {
   pauseReason: string | null;
   durationHours: 0 | 1 | 4 | 8;
   endAt: string | null;
+  canRequestStopAtDeadline?: true;
+  requestStopAtDeadline?: true;
   token: string;
 }
 
@@ -51,6 +53,8 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
     autoApproveRouteSteps: snapshot.queue.autoApproveRouteSteps === true,
     queueState: snapshot.queue.state,
     pauseReason: snapshot.queue.pauseReason,
+    ...(!snapshot.team && snapshot.queue.state !== 'running' && !snapshot.queue.activeWorkflowId &&
+      (durationHours || endAt) && route.steps.some(step => step.agentId) && { canRequestStopAtDeadline: true as const }),
     durationHours,
     endAt,
     token,

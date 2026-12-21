@@ -17,12 +17,12 @@ function panel() {
   const host = document.createElement('div');
   const root = createRoot(host);
   const actions = { onProject: vi.fn(), onBoard: vi.fn(), onCard: vi.fn(), onDiscuss: vi.fn(),
-    onRun: vi.fn(), onQuestion: vi.fn(), onCheck: vi.fn() };
+    onRun: vi.fn(), onQuestion: vi.fn(), onCheck: vi.fn(), onWork: vi.fn() };
   onTestFinished(() => { act(() => root.unmount()); vi.unstubAllGlobals(); });
-  const render = (items: AgentFeedItem[], extra: Partial<AgentFeed> = {}) => act(() => {
+  const render = (items: AgentFeedItem[], extra: Partial<AgentFeed> = {}, request?: import('../../src/renderer/work-target').BriefRequest) => act(() => {
     const feed: AgentFeed = { items, evidence: [], fresh: new Set(), since: '', unread: 0,
       loading: false, unavailable: false, partial: false, ...extra };
-    root.render(<AgentFeedPanel language="en" target={null} local={items.some(row => row.source === 'local')}
+    root.render(<AgentFeedPanel request={request} language="en" target={null} local={items.some(row => row.source === 'local')}
       feed={feed} {...actions} />);
   });
   const button = (label: string) => [...host.querySelectorAll('button')].find(el => el.textContent?.includes(label));
@@ -30,6 +30,25 @@ function panel() {
   const entries = () => [...host.querySelectorAll('article')].map(entry => entry.textContent).join(' ');
   return { host, render, click, button, entries, ...actions };
 }
+
+it('answers a standalone status request from current evidence and never substitutes unrelated old results', () => {
+  const ui = panel();
+  const request = { kind: 'active' as const, question: "What's running?" };
+  ui.render([local], {}, request);
+  expect(ui.host.textContent).toContain(request.question);
+  expect(ui.host.textContent).toContain('No agents are running here.');
+  expect(ui.entries()).not.toContain('CSV import');
+  ui.render([local], { partial: true }, request);
+  expect(ui.host.textContent).not.toContain('No agents are running here.');
+  ui.render([local, { ...team, state: 'running' }], {}, request);
+  expect(ui.entries()).toContain('Search');
+  expect(ui.host.textContent).toContain('One card is in progress.');
+  expect(ui.entries()).not.toContain('CSV import');
+  expect(ui.onDiscuss).not.toHaveBeenCalled();
+  ui.click('All');
+  expect(ui.entries()).toContain('CSV import');
+  expect(ui.host.textContent).not.toContain(request.question);
+});
 
 it('filters unanswered questions separately from active work and only highlights unread results', () => {
   const ui = panel();
@@ -76,6 +95,16 @@ it('opens the project, card, session and QA report using their own references', 
   expect(ui.onCard).toHaveBeenCalledWith(local.cardId);
   expect(ui.onRun).toHaveBeenCalledWith(local.sessionId);
   expect(ui.onCheck).toHaveBeenCalledWith(local.cardId, 'qa87');
+});
+
+it('does not make the reader expand a report just to see inline formatting', () => {
+  const ui = panel();
+  ui.render([{ ...local, report: 'Saved **one** file, `menu.txt`.' }], { fresh: new Set([local.id]) });
+  expect(ui.host.textContent).toContain('Saved one file, menu.txt.');
+  expect(ui.button('Show more')).toBeUndefined();
+  ui.click('What did I miss?');
+  expect(ui.entries()).toContain('Saved one file, menu.txt.');
+  expect(ui.button('Show more')).toBeUndefined();
 });
 
 it('expands a long answer without turning text in a report into navigation', () => {
@@ -129,7 +158,73 @@ it('prevents discussion and card navigation when a team event has no confirmed c
   ui.render([{ ...team, canOpenCard: false }]);
   expect(ui.entries()).toContain(team.cardTitle);
   expect(ui.button('Discuss in team')).toBeUndefined();
+  expect(ui.button('Request a change')).toBeUndefined();
+  expect(ui.button('Why?')).toBeUndefined();
   act(() => { ui.button(team.cardTitle)?.click(); });
   expect(ui.onCard).not.toHaveBeenCalled();
   expect(ui.onDiscuss).not.toHaveBeenCalled();
+});
+
+it('recaps only fresh, current results and passes exactly one source to each work action', () => {
+  const ui = panel();
+  const old = { ...local, id: 'old', cardTitle: 'Old attempt', superseded: true };
+  const seen = { ...local, id: 'seen', cardTitle: 'Already seen', cardId: 'read' };
+  const own = { ...local, report: 'Saved CSV.' };
+  const problem: AgentFeedItem = { ...team, state: 'attention', label: 'Run failed' };
+  ui.render([seen, own, old, problem], { fresh: new Set([own.id, old.id, problem.id]), since: at });
+  ui.click('What did I miss?');
+  expect(ui.host.querySelector('.manager-recap-lines')?.textContent).toMatch(/Kim.*Run failed.*Saved CSV/);
+  expect(ui.entries()).not.toMatch(/Old attempt|Already seen/);
+  expect(ui.entries()).toMatch(/Run failed.*Saved CSV/);
+  ui.click('Why?');
+  expect(ui.onWork).toHaveBeenLastCalledWith(problem, 'why');
+  act(() => { ui.host.querySelector<HTMLButtonElement>('[data-source="local"] .agent-entry-revise')!.click(); });
+  expect(ui.onWork).toHaveBeenLastCalledWith(own, 'revise');
+  expect(ui.onDiscuss).not.toHaveBeenCalled();
+  ui.click('All');
+  expect(ui.entries()).toContain('Already seen');
+  expect(ui.host.querySelectorAll('.agent-entry-revise')).toHaveLength(3);
+});
+
+it('keeps notices separate from the visit marker and shows temporary preference feedback', () => {
+  const ui = panel();
+  const choose = vi.fn();
+  ui.render([], { pulse: { key: 'p', team: undefined, level: 'balanced', choose, temporary: true } });
+  expect(ui.host.textContent).toContain('until restart');
+  expect(ui.host.textContent).toContain('Describe what');
+  const select = ui.host.querySelector('select')!;
+  expect(select.value).toBe('balanced');
+  act(() => { select.value = 'live'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(choose).toHaveBeenCalledWith('live');
+});
+
+it('groups the same card once, summarizes the actual report once and keeps details available', () => {
+  const ui = panel();
+  const own = { ...local, report: '**Exported** the CSV.\nAdditional context' };
+  ui.render([{ ...team, cardId: own.cardId, cardTitle: own.cardTitle }, own], { fresh: new Set([team.id, own.id]) });
+  ui.click('What did I miss?');
+  expect(ui.host.querySelectorAll('.agent-entry-card')).toHaveLength(1);
+  expect(ui.host.textContent?.match(/Exported/g)).toHaveLength(1);
+  expect(ui.host.textContent).toContain('Ada submitted a report.');
+  expect(ui.host.textContent).toContain('Kim reported a successful run.');
+  expect(ui.entries()).not.toContain('Additional context');
+  ui.click('Show more');
+  expect(ui.entries()).toContain('Additional context');
+  expect(ui.host.querySelector('details .agent-entry-actions')?.textContent).toContain('View run');
+});
+
+it('does not present an exited process as a report, successful integration or verified change', () => {
+  const ui = panel();
+  ui.render([local], { fresh: new Set([local.id]) });
+  expect(ui.host.textContent).toContain('The run by Ada ended.');
+  expect(ui.host.textContent).not.toMatch(/successful|report|integrat/i);
+});
+
+it('attributes a concise report to the named agent once in the default overview', () => {
+  const ui = panel();
+  ui.render([{ ...local, agentName: 'Felix', report: 'Saved menu.txt with apple juice.' }], { fresh: new Set([local.id]) });
+  expect(ui.host.querySelector('.manager-quote')?.textContent).toBe('Felix wrote “Saved menu.txt with apple juice.”');
+  expect(ui.host.textContent?.match(/apple juice/g)).toHaveLength(1);
+  ui.click('New report');
+  expect(ui.entries()).toContain('Saved menu.txt with apple juice.');
 });

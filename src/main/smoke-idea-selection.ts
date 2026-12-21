@@ -437,6 +437,10 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
   if (store.snapshot(project.id).sessions.length || store.snapshot(project.id).cards.length !== 3
     || listIdeas(store, project.id).find((idea) => idea.id === placementIdea.id)?.cardId !== inserted)
     throw new Error('Card source navigation changed the board, intake source, or agent state.');
+  // The idea action appears only after setup. This smoke never submits the form.
+  const agent = store.snapshot(project.id).agents.find(row => row.enabled && row.kind === 'codex');
+  if (!agent) throw new Error('The isolated profile needs a Codex preset.');
+  store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
   await window.webContents.executeJavaScript(`(() => {
     const nav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch');
@@ -446,10 +450,18 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
   })()`);
   await window.webContents.executeJavaScript(`(async () => {
     for (let attempt = 0; attempt < 120; attempt++) {
+      const tab = document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child');
+      if (tab && tab.getAttribute('aria-current') !== 'page') tab.click();
       const notice = document.querySelector('.project-chat-idea-disclosure');
       const action = [...document.querySelectorAll('.project-chat-compose-actions button')]
         .find((button) => button.textContent?.includes('Als Idee besprechen'));
-      if (notice && action) {
+      if (notice && action && action.getClientRects().length) {
+        const info = document.querySelector('.project-chat-info');
+        if (info?.getAttribute('aria-expanded') === 'false') {
+          info.click();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          continue;
+        }
         const disclosure = notice.closest('details.project-chat-disclosure');
         if (!disclosure?.open) disclosure?.querySelector('summary')?.click();
         if (!disclosure?.open || !notice.getClientRects().length)
@@ -477,8 +489,11 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
         if (document.documentElement.dataset.theme !== wanted) toggle.click();
         for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 50));
+        const info = document.querySelector('.project-chat-info');
+        if (info?.getAttribute('aria-expanded') === 'false') info.click();
+        await new Promise((resolve) => setTimeout(resolve, 50));
         const notice = document.querySelector('.project-chat-idea-disclosure');
-        if (!notice) throw new Error('Preflight disclosure disappeared.');
+        if (!notice?.getClientRects().length) throw new Error('Preflight disclosure disappeared.');
         notice.scrollIntoView({ block: 'center' });
         await new Promise((resolve) => setTimeout(resolve, 250));
         const bounds = notice.getBoundingClientRect();

@@ -35,6 +35,39 @@ function fixture() {
 }
 
 describe('reviewed project queue start', () => {
+  it('binds an optional stop request to the exact time-limited review and rejects changing it after preview', () => {
+    const { store, project, template, engine, setState } = fixture();
+    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 4 as const };
+    const stop = { ...input, requestStopAtDeadline: true as const };
+    const regular = queueStartPreview(store, input);
+    const approved = queueStartPreview(store, stop);
+    expect(regular.requestStopAtDeadline).toBeUndefined();
+    expect(approved.requestStopAtDeadline).toBe(true);
+    expect(regular.token).not.toBe(approved.token);
+    expect(() => startReviewedProjectQueue(store, engine, { ...stop, reviewToken: regular.token })).toThrow('changed');
+    expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: approved.token })).toThrow('changed');
+    expect(() => queueStartPreview(store, { ...stop, durationHours: 0 })).toThrow();
+    expect(() => queueStartPreview(store, { ...stop, requestStopAtDeadline: 1 as never })).toThrow();
+    expect(setState).not.toHaveBeenCalled();
+    startReviewedProjectQueue(store, engine, { ...stop, reviewToken: approved.token });
+    expect(setState).toHaveBeenCalledWith(expect.objectContaining({ requestStopAtDeadline: true }));
+    store.close();
+  });
+
+  it('starts the reviewed four hours at confirmation even after a delayed decision', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-26T05:00:00.000Z'));
+    const { store, project, template, engine, setState } = fixture();
+    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 4 as const };
+    const review = queueStartPreview(store, input);
+    expect(review.endAt).toBeNull();
+    expect(setState).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date('2026-11-26T05:45:00.000Z'));
+    startReviewedProjectQueue(store, engine, { ...input, reviewToken: review.token });
+    expect(setState).toHaveBeenCalledWith(expect.objectContaining({ runUntil: '2026-11-26T09:45:00.000Z' }));
+    store.close();
+  });
+
   it('discloses a sixth eligible card so the preview can flag more work beyond its five visible rows', () => {
     const { store, project, queued, template } = fixture();
     const todoId = store.snapshot(project.id).columns[0]!.id;
