@@ -1,0 +1,26 @@
+.role-library { border-block: 1px solid var(--border); font-size: 14px; color: var(--text); }
+.role-library > div { padding: 0 0 16px 24px; }
+.role-library p { margin: 0 0 10px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.role-library p[role=alert] { color: var(--danger); }
+.role-trigger,.role-line {
+  background: none; display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 0;
+  border: 0; color: inherit; font: inherit; font-weight: 560; text-align: left; cursor: pointer;
+}
+.role-trigger[aria-expanded=true] svg { transform: rotate(90deg); }
+.role-line { border-top: 1px solid var(--border); flex-wrap: wrap; }
+.role-line strong { overflow-wrap: anywhere; }
+.role-line span { margin-right: auto; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.role-library :is(.role-trigger,.role-line):hover { background: var(--surface-2); }
+.role-library form,.role-library form label { display: grid; gap: 6px; min-width: 0; }
+.role-library form { max-width: 800px; row-gap: 14px; }
+.role-library form :is(input:not([type=checkbox]),textarea,select) {
+  width: 100%; min-width: 0; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); padding: 8px 10px; font: inherit;
+}
+.role-library .role-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); gap: 16px; }
+.role-library fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.role-library legend { margin-bottom: 6px; }
+.role-library fieldset label { display: inline-flex; align-items: center; margin: 4px 16px 4px 0; }
+.role-library .role-actions, .role-library .role-examples { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.role-library .role-actions button:nth-child(3) { margin-left: auto; color: var(--danger); }
+.role-library :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

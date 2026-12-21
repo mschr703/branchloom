@@ -24,14 +24,16 @@ it('shows only fresh authenticated viewing locations from the same authorized pr
     const endpoint = (id = project.id) => `${base}/v1/projects/${id}/presence`;
     const ownerClient = randomUUID();
     const guestClient = randomUUID();
+    // Keep requests independent of other test servers reusing a loopback port on busy CI workers.
+    // The test covers presence and expiry, not keep-alive socket reuse.
     const publish = (credential: string, view: string | null, id = project.id,
       clientId = credential === owner.credential ? ownerClient : guestClient,
       cardId?: string) => fetch(endpoint(id), {
-      method: 'POST', headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
+      method: 'POST', headers: { Connection: 'close', Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ view, clientId, ...(cardId ? { cardId } : {}) }),
     });
     const read = (credential: string, id = project.id) => fetch(endpoint(id),
-      { headers: { Authorization: `Bearer ${credential}` } });
+      { headers: { Connection: 'close', Authorization: `Bearer ${credential}` } });
 
     expect((await publish(owner.credential, 'board')).status).toBe(200);
     expect((await publish(guest.credential, 'workflows')).status).toBe(200);

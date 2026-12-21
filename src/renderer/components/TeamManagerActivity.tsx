@@ -4,7 +4,9 @@ import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import type { TeamManagerBrief } from '../../main/team-manager-brief';
 import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { recentMemberRunCounts, visibleTeamManagerActivity } from '../team-manager-activity';
-import { teamManagerCalendarOutlook, type TeamManagerCalendarOutlook } from '../team-manager-calendar';
+import { managerReminderIds, teamManagerCalendarOutlook, type TeamManagerCalendarOutlook } from '../team-manager-calendar';
+import { meetingCopy } from './meeting-language';
+import { useUiLanguage } from '../ui-language';
 import { activityAccessDenied, activityTimeline, type ActivityCard, type ActivityRow } from '../team-activity-timeline';
 import { useTeamActivityGroups } from '../use-team-activity-groups';
 import { TeamActiveMemberRuns } from './TeamActiveMemberRuns';
@@ -71,10 +73,20 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
   const [briefBusy, setBriefBusy] = useState(false);
   const [lastActivityRead, setLastActivityRead] = useState(0);
   const [briefActivityRead, setBriefActivityRead] = useState(0);
-  const [calendar, setCalendar] = useState<TeamManagerCalendarOutlook | null>(null);
+  const meeting = meetingCopy(useUiLanguage());
+  const [calendar, setCalendar] = useState<(TeamManagerCalendarOutlook & { due: string[] }) | null>(null);
   const [calendarError, setCalendarError] = useState('');
   const [calendarBusy, setCalendarBusy] = useState(false);
   const calendarRequest = useRef(0);
+  useEffect(() => {
+    const clear = () => { calendarRequest.current++; setCalendar(null); setCalendarBusy(false); };
+    window.addEventListener('branchloom:calendar-changed', clear);
+    window.addEventListener('branchloom:calendar-reminders-changed', clear);
+    return () => {
+      window.removeEventListener('branchloom:calendar-changed', clear);
+      window.removeEventListener('branchloom:calendar-reminders-changed', clear);
+    };
+  }, []);
   const briefRequest = useRef(0);
   const activityRead = useRef(0);
   const settingsRevision = useRef<number | null>(null);
@@ -218,7 +230,10 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
     setCalendarBusy(true); setCalendarError(''); setCalendar(null);
     try {
       const snapshot = await window.studio.teamCalendarEvents({ workspaceId, projectId, expectedMemberId });
-      if (request === calendarRequest.current) setCalendar(teamManagerCalendarOutlook(snapshot, settings.initiative));
+      if (request !== calendarRequest.current) return;
+      if (snapshot.projectId !== projectId) throw Error('Teamkalender nicht verfügbar.');
+      const outlook = teamManagerCalendarOutlook(snapshot, settings.initiative);
+      setCalendar({ ...outlook, due: managerReminderIds(outlook.events, { workspaceId, projectId, memberId: expectedMemberId }) });
     } catch (reason) {
       if (request === calendarRequest.current) {
         if (activityAccessDenied(reason)) onDenied(reason);
@@ -301,6 +316,7 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
             {event.kind === 'review' ? 'Review' : 'Meeting'} · {event.title}</button>
             : <span>{event.kind === 'review' ? 'Review' : 'Meeting'} · {event.title}</span>}
           <time dateTime={event.startsAt}>{calendarTime(event.startsAt, event.timeZone)}</time>
+          {calendar.due.includes(event.id) && <small>{meeting('reminder')}</small>}
         </li>)}</ol> : <p>Keine laufenden oder bevorstehenden Teamtermine in diesem Zeitraum.</p>}
         {calendar.remaining ? <p>Weitere {calendar.remaining} Termine in diesem Zeitraum stehen im Teamkalender.</p> : null}
         {calendar.truncated ? <p>Der Kalenderabruf ist auf 500 Einträge begrenzt; weitere Termine können fehlen.</p> : null}

@@ -30,6 +30,7 @@ import { useTeamBoardSelection } from './TeamBoardSelection';
 import { useTeamBoardPositions, TeamCardActions } from './TeamBoardPositions';
 import { useTeamBoardMoves } from './TeamBoardMoves';
 import { BoardScroll } from './BoardScroll';
+import { BoardAgentExchange } from './BoardAgentExchange';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
@@ -64,6 +65,7 @@ import { TeamPlannerTableView } from './TeamPlannerTableView';
 import './team-workspace-view.css';
 import './remote-team-board.css';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
+import { viewName } from '../project-views';
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
@@ -99,6 +101,7 @@ interface RemoteTeamBoardProps {
   workspaceId: string; projectId: string; projectName: string;
   teamPresence?: TeamPresenceMember[];
   onOpenChat?: (cardId: string) => void;
+  onOpenHistory?: (cardId: string) => void;
   onOpenDesignProofs?: (cardId: string, memberId: string) => void;
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
   focusCardId?: string; focusToken?: number;
@@ -144,7 +147,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
   return <MemberBoard key={session.epoch} {...props} initialCardId={session.cardId} restart={restart} />;
 }
 
-function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, onOpenWhiteboard, teamPresence,
+function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, onOpenHistory, onOpenWhiteboard, teamPresence,
   focusCardId, focusToken, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
@@ -667,6 +670,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         {boardCount(language, 'cards', board.cards.length, board.truncated)}
         {' · '}{boardCount(language, 'columns', board.columns.length)}
       </> : t('connection')}</span></div>
+      {board && ownMemberId && !error && !rights?.archived && <BoardAgentExchange language={language}
+        workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId} cards={board.cards}
+        events={runEventsError ? [] : runEvents} observedAt={board.observedAt}
+        animate={boardLayout === 'kanban' && !selected && !drag.draggingCardId} onOpenCard={selectCard} />}
       {board && ownMemberId && presence.size > 0 && <BoardPresenceJump language={language} key={'presence:' + ownMemberId} board={board}
         presence={presence} members={members} onOpenCard={switchDetail} />}
       {board && ownMemberId && !offline && !rights?.archived && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
@@ -795,6 +802,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       <header><div><small>{t('sharedId')}{teamCardNumbers(board.cards).get(selected.id)?.slice(1)}{!matching.includes(selected) && t('outside')}</small><h3 ref={detailTitle} tabIndex={-1}>{selected.title}</h3>
         {onOpenChat && !rights.archived && <button className="text-button" type="button" disabled={offline} onClick={() => { if (!hasDraft || window.confirm(t('discard'))) onOpenChat(selected.id); }}>
           <MessageCircle size={15} aria-hidden="true" /> {t('discuss')}</button>}
+        {onOpenHistory && !offline && <button className="text-button" type="button"
+          onClick={() => onOpenHistory(selected.id)}>{viewName('changelog', language)}</button>}
         {onOpenDesignProofs && ownMemberId && !offline && !rights.archived && <button className="text-button remote-card-proofs"
           type="button" onClick={() => onOpenDesignProofs(selected.id, ownMemberId)}>
           <Images size={15} aria-hidden="true" /> {previewLabels(language)('cardProofs')}</button>}

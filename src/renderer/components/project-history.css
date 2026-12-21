@@ -1,0 +1,28 @@
+.project-history-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  padding-inline: clamp(16px, 2vw, 28px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.project-history-nav button {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  padding: 8px 0;
+  min-height: 40px;
+}
+.project-history-nav button[aria-current] { border-color: currentColor; color: var(--text); }
+.project-history-nav .history-card-filter { margin-inline-start: auto; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.project-history-nav button:hover { color: var(--text); }
+.project-history-nav button:active { color: var(--focus); }
+.project-history-nav button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (max-width: 520px), (pointer: coarse) {
+  .project-history-nav { column-gap: 16px; }
+  .project-history-nav button { min-height: 44px; }
+}

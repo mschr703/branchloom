@@ -7,7 +7,8 @@ it('keeps ordinary tasks and already specified preview locations free of extra t
   }
   for (const task of ['A new MeshPart', '3D-Modell erstellen', 'Roblox Studio', 'A .glTF file']) {
     const hint = resultModelHint(task);
-    expect(hint).toContain('Workspace.BranchloomPreview');
+    expect(hint).not.toContain('Workspace.BranchloomPreview');
+    expect(hint).toContain('intended Workspace paths');
     expect(hint).toContain('already authorized');
     expect(hint).toContain('no specified destination');
   }

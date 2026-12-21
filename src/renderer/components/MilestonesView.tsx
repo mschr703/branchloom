@@ -1,5 +1,6 @@
 import { useWorkspaceText } from '../workspace-language';
 import { useUiLanguage } from '../ui-language';
+import { viewName } from '../project-views';
 import { languageLocale } from '../language';
 import { useEffect, useRef, useState } from 'react';
 import { GitCommitHorizontal, GitCompare, FolderOpen, Plus } from 'lucide-react';
@@ -11,7 +12,8 @@ const messageOf = (reason: unknown): string => reason instanceof Error ? reason.
 
 export function MilestonesView({ projectId }: { projectId: string }) {
   const tx = useWorkspaceText();
-  const locale = languageLocale(useUiLanguage());
+  const language = useUiLanguage();
+  const locale = languageLocale(language);
   const comparisonRef = useRef<HTMLElement>(null);
   const [items, setItems] = useState<ProjectMilestone[]>([]);
   const [label, setLabel] = useState('');
@@ -86,8 +88,8 @@ export function MilestonesView({ projectId }: { projectId: string }) {
     finally { setPreviewBusy(false); }
   }
 
-  return <section className="milestones-page" aria-label={tx('Zeitmaschine')}>
-    <header className="milestones-heading"><h2>{tx('Zeitmaschine')}</h2>
+  return <section className="milestones-page" aria-label={viewName('milestones', language)}>
+    <header className="milestones-heading"><h2>{viewName('milestones', language)}</h2>
       <p>{tx('Gib dem aktuellen Git-Commit einen Namen. So kannst du später die Änderungen vergleichen oder den Stand in einem eigenen Ordner wiederherstellen.')}</p>
     </header>
     <div className="milestones-layout">

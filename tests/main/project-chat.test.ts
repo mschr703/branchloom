@@ -77,6 +77,40 @@ describe('project conversation', () => {
       'Was haben wir in dem Projekt für diese Karte?', 'Hey, was haben wir eigentlich im Projekt zu Zahlungen?'])
       expect(asksForProjectPlan(question)).toBe(false);
   });
+  it('matches short technical names and scopes explicit card IDs to the current project', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const columnId = store.snapshot(project.id).columns[0]!.id;
+      const card = store.createCard({ projectId: project.id, columnId, title: 'API' });
+      store.createCard({ projectId: project.id, columnId, title: 'Billing' });
+      for (const text of ['API?', '#' + card.id.slice(0, 6), 'Status ' + card.id]) {
+        const { sources } = await projectChatSources(store, project.id, text);
+        expect(sources.map(item => item.sourceId)).toEqual([card.id]);
+      }
+      expect((await projectChatSources(store, project.id, 'Status #00000000')).sources).toEqual([]);
+    } finally { store.close(); }
+  });
+
+  it('reports the inventory cap and retains named cards even at the end of a large board', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const columnId = store.snapshot(project.id).columns[0]!.id;
+      const cards = store.db.transaction(() => Array.from({ length: 304 }, (_, index) =>
+        store.createCard({ projectId: project.id, columnId, title: 'Feature ' + index, description: 'Plan ' + index })))();
+      const target = cards[0]!;
+      const result = await discussProject(store, { projectId: project.id,
+        turns: [{ role: 'user', text: 'Project plan including Feature 0?' }] }, async call => {
+        expect(call.stdin).toContain('Only a selection');
+        expect(call.stdin).not.toContain('covers every saved card');
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'First task.', citedSourceIds: ['task:' + target.id],
+          suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+      });
+      expect(result.supplied?.items).toHaveLength(300);
+      expect(result.supplied?.totalCards).toBe(304);
+      expect(result.sources[0]?.snippet).toContain('Plan 0');
+    } finally { store.close(); }
+  });
+
   it('uses bounded local evidence, cites it and leaves the board unchanged', async () => {
     const { root, store, project } = fixture();
     const before = store.snapshot(project.id).cards;

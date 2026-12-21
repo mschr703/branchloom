@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { TEAM_ORDER_CHANGED } from '../../src/shared/team-run-order';
 import { TeamWorkflowView } from '../../src/renderer/components/TeamWorkflowView';
+import { ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
+import { DeviceTeamManager } from '../../src/renderer/components/DeviceTeamManager';
+import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 
 const scope = { workspaceId: 'ws', projectId: 'project', expectedMemberId: 'reader' };
 const suggestion = { cardIds: ['first', 'next'], expectedCards: { first: 2, next: 3 },
@@ -51,7 +54,7 @@ function setup(role = 'admin') {
   });
   const button = (text: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text));
   const click = (text: string) => act(async () => button(text)!.click());
-  return { api, board, member, workspace, project, host, render, click, button, select, open, leave: () => guard?.() };
+  return { api, root, board, member, workspace, project, host, render, click, button, select, open, leave: () => guard?.() };
 }
 
 it('previews a manager agreement and its optional dependency, then saves them in one confirmed command', async () => {
@@ -214,6 +217,49 @@ function templates(role = 'admin') {
   return { ...f, plans: api, selected };
 }
 
+
+it.each([false, true])('transfers a manager goal with an optional private answer to the team plan editor (%s)', async answered => {
+  const f = templates('owner');
+  const managerScope = { workspaceId: scope.workspaceId, projectId: scope.projectId, memberId: scope.expectedMemberId };
+  const profile = { ...managerScope, revision: 1, agentId: 'local', attempts: 0, limit: 5,
+    profiles: [{ id: 'local', name: 'Lou', model: null }] };
+  const question = 'Eine neue Seite entwickeln';
+  const answer = 'Die Abnahme gehört zum letzten Schritt.';
+  f.api.teamManagerCoordination.mockResolvedValue({ ...scope, groups: [], proposals: [], canManage: true, canAnalyze: false });
+  const start = vi.fn(async () => ({ ...managerScope, answer, attempts: 1, limit: 5, references: [], proposals: [] }));
+  const suggest = vi.fn().mockResolvedValue({ status: 'ready', plan: f.selected.plan });
+  Object.assign(f.api, { deviceManagerSettings: async () => profile, startDeviceManager: start, suggestWorkflowPlan: suggest,
+    previewDeviceManager: async () => ({ ...profile, question, truncated: false, approval: 'scope', cards: [], bytes: 80 }) });
+  function Manager() {
+    const [workflows, show] = useState(false);
+    return <ConversationPlanProvider workflows={workflows} open={() => { show(true); return true; }}
+      pageKey={JSON.stringify([scope.workspaceId, scope.projectId, scope.expectedMemberId])}>
+      {workflows ? <TeamWorkflowView {...scope} onOpenCard={f.open} onOpenAgents={vi.fn()} onOpenDecisions={vi.fn()} /> :
+        <DeviceTeamManager {...managerScope} initialQuestion={question} board={f.board as unknown as CollaborativeTeamBoard} />}
+    </ConversationPlanProvider>;
+  }
+  await act(async () => f.root.render(<Manager />));
+  if (answered) {
+    await f.click('Vorschau ansehen');
+    await f.click('An Codex senden');
+  }
+  await f.click('Gespräch als Plan entwerfen');
+  const request = answered ? question + '\n\n' + answer : question;
+  expect(f.host.querySelector<HTMLTextAreaElement>('.wf-plan-editor textarea')?.value).toBe(request);
+  expect(suggest).not.toHaveBeenCalled();
+  expect(start).toHaveBeenCalledTimes(answered ? 1 : 0);
+  await f.click('Plan vorschlagen');
+  expect(suggest).toHaveBeenCalledExactlyOnceWith({ projectId: scope.projectId, team: { workspaceId: scope.workspaceId,
+    expectedMemberId: scope.expectedMemberId }, requestId: expect.any(String), language: 'de', request });
+  await f.click('In Entwurf übernehmen');
+  expect(f.plans.mock.calls.every(([call]) => call.operation.action === 'read')).toBe(true);
+  await f.click('Vorlage speichern');
+  expect(f.host.querySelector('.wf-plan-review')).toBeTruthy();
+  expect(f.plans).toHaveBeenLastCalledWith({ ...scope, operation: { action: 'save', confirmed: true, mutationId: expect.any(String),
+    previous: null, plan: f.selected.plan } });
+  expect(f.api.startWorkflow).not.toHaveBeenCalled();
+  expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+});
 
 it('sends only an explicit goal and the team scope to the local planner, then waits for a separate team save', async () => {
   const f = templates();

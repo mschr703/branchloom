@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import type { ModelResults, StudioTarget } from '../shared/result-models';
-import { READ_STUDIO_MODELS } from './studio-preview-script';
+import type { ModelResults, StudioBinding, StudioTarget } from '../shared/result-models';
+import { studioPreviewScript } from './studio-preview-script';
 import { parseStudioModels } from './studio-models';
 
 type Tool = 'list_roblox_studios' | 'get_studio_state' | 'execute_luau';
@@ -24,8 +24,9 @@ async function executable() {
 }
 
 /** One bounded stdio exchange per discovery or snapshot. No agent prompts, shell, or credentials. */
-async function session<T>(run: (call: Call) => Promise<T>): Promise<T> {
+async function session<T>(run: (call: Call) => Promise<T>, signal?: AbortSignal): Promise<T> {
   const command = await executable();
+  signal?.throwIfAborted();
   const env = Object.fromEntries(['LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP']
     .map(key => [key, process.env[key]]));
   const child = spawn(command, [], { cwd: dirname(command), windowsHide: true, env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -40,6 +41,7 @@ async function session<T>(run: (call: Call) => Promise<T>): Promise<T> {
     child.kill();
   }
   const timer = setTimeout(stop, 16000);
+  signal?.addEventListener('abort', stop, { once: true });
   child.once('error', stop);
   child.once('exit', stop);
   child.stdin.on('error', stop);
@@ -78,7 +80,7 @@ async function session<T>(run: (call: Call) => Promise<T>): Promise<T> {
       if (typeof value !== 'string' || value.length === 0) throw offline();
       return value;
     });
-  } finally { clearTimeout(timer); stop(); }
+  } finally { signal?.removeEventListener('abort', stop); clearTimeout(timer); stop(); }
 }
 
 export function localStudios(raw: string): StudioTarget[] {
@@ -105,16 +107,18 @@ async function list(call: Call, selected?: StudioTarget) {
   return [];
 }
 
-export const discoverStudios = () => session(call => list(call));
+export const discoverStudios = (signal?: AbortSignal) => session(call => list(call), signal);
 
-export async function inspectStudio(target: StudioTarget, call: Call): Promise<ModelResults> {
+export async function inspectStudio(target: StudioBinding, call: Call): Promise<ModelResults> {
+  const code = studioPreviewScript(target.objectPath);
   await list(call, target);
   const scope = { studio_id: target.id };
   const state = await call('get_studio_state', scope);
   if (!/^\s*(?:-\s*)?Current Studio Mode: Edit\s*$/m.test(state) || state.split('Current Studio Mode:').length !== 2) throw offline();
-  const raw = await call('execute_luau', { ...scope, datamodel_type: 'Edit', code: READ_STUDIO_MODELS });
+  const raw = await call('execute_luau', { ...scope, datamodel_type: 'Edit', code });
+  if (raw === 'missingPath') return { models: [], rejected: 0, issue: 'missingPath' };
   try { return parseStudioModels(raw); }
   catch { return { models: [], rejected: 0, issue: 'invalid' }; }
 }
 
-export const captureStudio = (target: StudioTarget) => session(call => inspectStudio(target, call));
+export const captureStudio = (target: StudioBinding, signal?: AbortSignal) => session(call => inspectStudio(target, call), signal);

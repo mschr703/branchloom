@@ -2,6 +2,14 @@ import type { LanguagePreference } from '../language';
 
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const copy = {
+  received: line('Antwort erhalten', 'Answer received', 'Réponse reçue', '已收到回复', 'Ответ получен'),
+  close: line('Schließen', 'Close', 'Fermer', '关闭', 'Закрыть'),
+  partial: line('Einige Absprachen konnten nicht bestätigt werden.', 'Some agreements could not be verified.',
+    'Certains accords n’ont pas pu être vérifiés.', '部分约定无法确认。', 'Часть соглашений не удалось подтвердить.'),
+  subset: line('Angezeigte Absprachen', 'Agreements shown', 'Accords affichés', '显示的约定', 'Показано соглашений'),
+  loading: line('Absprachen werden aktualisiert …', 'Refreshing agreements…', 'Actualisation des accords…', '正在刷新约定…', 'Обновление соглашений…'),
+  noProof: line('Eine Antwort allein belegt keine Umsetzung.', 'A reply alone does not prove implementation.',
+    'Une réponse seule ne prouve pas la mise en œuvre.', '仅凭回复无法证明已落实。', 'Сам ответ не подтверждает выполнение.'),
   heading: line('Agentenabstimmung', 'Agent coordination', 'Coordination des agents', '智能体协作', 'Обсуждение агентов'),
   activity: line('Lauf', 'Run', 'Exécution', '运行', 'Запуск'),
   question: line('Frage', 'Question', 'Question', '问题', 'Вопрос'),

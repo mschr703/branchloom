@@ -5,6 +5,8 @@ import { visualCheckErrors } from '../../shared/card-checks';
 import type { CardProofCheck, VisualCheckPreview, VisualCheckSource } from '../../shared/card-checks';
 import { specialistLabels, type SpecialistRole } from '../../shared/card-specialists';
 import { CardSpecialists, useCardSpecialists } from './CardSpecialists';
+import { useUiLanguage } from '../ui-language';
+import { roleCopy } from './role-copy';
 import { notifyInboxChanged } from '../decision-navigation';
 import { CardDisclosurePanel } from './CardDisclosurePanel';
 import { DesignReviewNotices } from './DesignReviewNotices';
@@ -25,6 +27,7 @@ type Props = {
   hasPrompt?: boolean;
   onDraft: (question: string, agentId: string) => void;
   onOpenQa: () => void;
+  onOpenTests?: () => void;
 };
 const labels = { missing: 'Nachweis fehlt', stale: 'Stand prüfen', failed: 'Fehler gemeldet', documented: 'Nachweise verknüpft' };
 const timestamp = (value: string) => new Date(value).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
@@ -121,7 +124,8 @@ type DialogProps = Props & { auto: boolean; proof?: CardProofCheck; problem: str
   onDismiss: () => void; onRefresh: () => void; onAuto: (value: boolean) => void };
 
 function CheckDialog({ card, agents, agentId, paused, focusReportId, request, hasPrompt, onDismiss, onDraft, onOpenQa, auto, onAuto,
-  proof, problem, onRefresh, specialists }: DialogProps) {
+  proof, problem, onRefresh, specialists, onOpenTests }: DialogProps) {
+  const role = roleCopy(useUiLanguage());
   const ref = useRef<HTMLDialogElement>(null);
   const running = useRef<VisualCheckSource | null>(null);
   const serial = useRef(0);
@@ -316,6 +320,9 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
         <RefreshCw size={15} aria-hidden="true" /></button>}
     </div>
 
+    {onOpenTests && (mode === 'specialists' || mode === 'proof') &&
+      <button className="text-button" type="button" disabled={busy} onClick={() => { onDismiss(); onOpenTests(); }}>
+        {role('user')} · {role('verifier')} <ArrowUpRight size={15} aria-hidden="true" /></button>}
     {mode === 'specialists' ? <CardSpecialists control={specialists} disabled={busy} paused={paused} questionRole={finding?.role}
       onQuestion={role => {
         if (finding?.role === role) setFollowUp(undefined);

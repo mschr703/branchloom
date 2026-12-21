@@ -13,7 +13,7 @@ export function workflowPlanAssignment(role: AgentRole | null, agents?: AgentPre
   return { role: assigned, requireApproval: !!assigned, ...(agent ? { agentId: agent.id } : {}) };
 }
 
-export const WORKFLOW_GOAL_LIMIT = 1800;
+export const WORKFLOW_GOAL_LIMIT = 6000;
 export type WorkflowSuggestionScope = {
   projectId: string;
   team?: { workspaceId: string; expectedMemberId: string };
@@ -21,11 +21,15 @@ export type WorkflowSuggestionScope = {
 export type WorkflowSuggestionInput = WorkflowSuggestionScope & {
   requestId: string;
   request: string;
+  /** Separate explicit consent for the workflow profile, independent of any previous chat. */
+  includeTitles?: true;
   language: 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
 };
 export interface SuggestedRole { taskId: string; step: number; role: AgentRole }
+export interface SuggestedCard { taskId: string; cardId: string; title: string }
 export type WorkflowSuggestion =
-  | { status: 'ready'; plan: WorkflowPlan; usage?: import('./usage').AdvisoryUsage; unassigned?: SuggestedRole[] }
+  | { status: 'ready'; plan: WorkflowPlan; usage?: import('./usage').AdvisoryUsage; unassigned?: SuggestedRole[];
+      board?: { matches: SuggestedCard[]; partial: boolean; count: number } }
   | { status: 'profile' | 'invalid' | 'changed' | 'failed' | 'cancelled' };
 
 export interface WorkflowPlan {

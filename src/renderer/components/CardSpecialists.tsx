@@ -4,6 +4,7 @@ import type { Card } from '../../shared/types';
 import type { CardSpecialistPreview, SpecialistRole, SpecialistFinding } from '../../shared/card-specialists';
 import { specialistErrors, specialistFacts, specialistLabels, specialistRoles } from '../../shared/card-specialists';
 import { CardSpecialistContract } from './CardSpecialistContract';
+import { SpecialistExchange } from './SpecialistExchange';
 import './card-specialists.css';
 
 type Reviewer = CardSpecialistPreview['reviewers'][number];
@@ -184,7 +185,7 @@ export function CardSpecialists({ control, disabled, paused, questionRole, onQue
       {opinion ? <>
         <h3>Codex zu „{specialistLabels[opinion.role]}“</h3>
         <small>{opinion.reviewerName} · {opinion.model || 'CLI-Standard'} · {stamp(opinion.finishedAt)}</small>
-        <p>{opinion.observation}</p><p>{opinion.question}</p>
+        <SpecialistExchange requester="Fachprüfung" assignment={facts.find(item => item.role === opinion.role)?.observation} reply={opinion} />
         <small>Gespeicherte Einschätzung der Kurzbefunde. Nur zur Ansicht.</small>
       </> : !facts.length ? <small>Für eine zweite Einschätzung braucht Codex mindestens einen zugeordneten Beleg.</small>
         : attempts >= limit ? <p role="status">Alle {limit} Textanfragen für dieses Projekt in den letzten 24 Stunden sind verbraucht.</p>

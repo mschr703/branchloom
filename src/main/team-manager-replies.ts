@@ -118,12 +118,13 @@ function teamCardContext(store: StudioStore, projectId: string, question: string
   const safePlanning = (value: string | null) => { if (!value) return null;
     const checked = redactSensitiveText(value);
     return checked.redacted ? '[Sensitive planning text hidden]' : checked.text; };
-  return planningCardCatalog(chosen, snapshot.columns, question).map((card) => ({
+  const cards = planningCardCatalog(chosen, snapshot.columns, question + ' ' + (topicCardId ?? '')).map((card) => ({
     id: card.id, title: sharedTeamTitle(card.title), column: sharedTeamTitle(card.column),
     planningArea: safePlanning(card.planningArea), nextStep: safePlanning(card.nextStep),
     detailsIncluded: card.detailsIncluded, plannedDueDate: card.plannedDueDate,
     priority: card.priority, archived: card.archived, updatedAt: card.updatedAt,
   }));
+  return { cards, partial: cards.length < chosen.length };
 }
 
 /** Reading a reply always checks current project access. No reply is a command or approval. */
@@ -292,7 +293,8 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
       source.sequence, MAX_CONTEXT * 4) as HumanRow[]).reverse()
     .filter((message) => !message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX))
     .slice(-MAX_CONTEXT);
-  const cards = teamCardContext(store, input.projectId, input.question, source.body, source.topic_card_id);
+  const catalog = teamCardContext(store, input.projectId, input.question, source.body, source.topic_card_id);
+  const { cards } = catalog;
   assertSafeModelContext([{ field: 'Manager question', text: input.question },
     ...context.flatMap((message) => [
       { field: `Team message ${message.id} author`, text: message.author_name },
@@ -308,13 +310,14 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
       'Answer the team member’s explicit question using the selected same-topic human messages and the current project card catalog. Decide which cards are relevant to the question.',
       'You may suggest next questions or a plan, but never claim that a task, approval, calendar event, test, or code change was made.',
       'Do not inspect files, use web/network tools, or execute actions. Be concise and state uncertainty when context is thin.',
-      `Reply in German. Include the selected message ID among citedMessageIds and cite only supplied message IDs. Cite relevant card IDs in citedCardIds when making claims about cards. The card catalog contains saved planning metadata, not code or private chat. Longer inventories include planningArea and nextStep for up to ${MAX_DETAILED_PLANNING_CARDS} cards: explicitly named cards first, then recently changed active cards, then archived cards. A card with detailsIncluded=false has omitted planning fields, not an empty plan. State when detail is unavailable. Do not claim to have read full card descriptions.`,
+      `Reply in German. Include the selected message ID among citedMessageIds and cite only supplied message IDs. Cite relevant card IDs in citedCardIds when making claims about cards. The card catalog contains saved planning metadata. Longer inventories include planningArea and nextStep for up to ${MAX_DETAILED_PLANNING_CARDS} cards, prioritizing named and relevant cards. A card with detailsIncluded=false has omitted planning fields. State when detail is unavailable. Do not claim to have read full card descriptions.`,
       'Return JSON matching the schema without a Markdown fence.',
       `Selected message ID: ${source.id}`,
       `Team question: ${JSON.stringify(input.question)}`,
       `Team messages: ${JSON.stringify(context.map((message) => ({ id: message.id,
         authorName: message.author_name, body: message.body, createdAt: message.created_at })))}`,
-      `Project cards (${cards.length}, ${asksForProjectPlan(input.question) ? 'complete compact inventory' : 'selected matches'}): ${JSON.stringify(cards)}`,
+      ...(catalog.partial ? ['Only a subset of the board fits in this overview. Disclose that limit. Never infer that omitted cards do not exist.'] : []),
+      `Project cards (${cards.length}, ${catalog.partial ? 'partial inventory' : asksForProjectPlan(input.question) ? 'complete compact inventory' : 'selected matches'}): ${JSON.stringify(cards)}`,
     ].join('\n\n');
     const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec',
       '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
@@ -379,7 +382,7 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
           currentMessage.created_at !== supplied.created_at)
           throw new Error('Team context changed. Request a fresh reply.');
       }
-      if (JSON.stringify(teamCardContext(store, input.projectId, input.question, source.body, source.topic_card_id)) !== JSON.stringify(cards))
+      if (JSON.stringify(teamCardContext(store, input.projectId, input.question, source.body, source.topic_card_id)) !== JSON.stringify(catalog))
         throw new Error('Team cards changed while the manager answered. Request a fresh reply.');
       const old = oldReply(store, actor.workspaceId, input.mutationId);
       if (old) {

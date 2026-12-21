@@ -1,4 +1,6 @@
-import type { ModelRequest, ModelResults, ModelScope, StudioTarget } from '../shared/result-models';
+import { studioPathNames, type ModelRequest, type ModelResults, type ModelScope, type StudioBinding,
+  type StudioTarget } from '../shared/result-models';
+import type { TeamRemoteClient } from './team-remote-client';
 import type { StudioStore } from './store';
 import type { TeamAgentSetupService } from './team-agent-setup-service';
 import { captureStudio, discoverStudios } from './studio-model-bridge';
@@ -17,13 +19,25 @@ function requireScope(scope: ModelScope) {
 /** A selected Studio window belongs to exactly one project and device session.
  * Neither a checkout nor an agent response can select a target or supply a program. */
 export class ResultModelService {
-  private offered?: { key: string; expires: number; choices: StudioTarget[] };
-  private selected?: { key: string; target: StudioTarget };
-  private reading?: { target: StudioTarget; promise: Promise<ModelResults> };
+  private offered?: { key: string; base: string | null; expires: number; choices: StudioTarget[] };
+  private selected?: { key: string; base: string | null; target: StudioBinding };
+  private reading?: { target: StudioBinding; promise: Promise<ModelResults> };
+  private studioSession = new AbortController();
 
   constructor(private store: Pick<StudioStore, 'project' | 'card' | 'cardWorktree' | 'worktreeBase'>,
     private setup: Pick<TeamAgentSetupService, 'localCheckout' | 'ownedWorktree'>,
-    private discover = discoverStudios, private capture = captureStudio) {}
+    private discover = discoverStudios, private capture = captureStudio,
+    private enabled: () => boolean = () => false, private team?: Pick<TeamRemoteClient, 'board'>) {}
+
+  clearStudio() {
+    this.studioSession.abort();
+    this.studioSession = new AbortController();
+    this.selected = this.offered = this.reading = undefined;
+  }
+
+  private requireEnabled(signal: AbortSignal) {
+    if (!this.enabled() || signal.aborted) throw Error('Studio extension unavailable');
+  }
 
   private async checkout(scope: ModelScope) {
     if (!scope.remote) return this.store.project(scope.projectId).path;
@@ -34,11 +48,30 @@ export class ResultModelService {
 
   async list(scope: ModelScope) {
     const key = requireScope(scope);
-    await this.checkout(scope);
-    const choices = await this.discover();
-    await this.checkout(scope);
-    this.offered = { key, choices, expires: Date.now() + 60_000 };
+    const { signal } = this.studioSession;
+    this.requireEnabled(signal);
+    this.offered = undefined;
+    const base = await this.checkout(scope);
+    this.requireEnabled(signal);
+    const choices = await this.discover(signal);
+    if (base !== await this.checkout(scope)) throw Error('Source changed');
+    this.requireEnabled(signal);
+    this.offered = { key, base, choices, expires: Date.now() + 60_000 };
     return choices;
+  }
+
+  private async verifyCard({ projectId, remote }: ModelScope, cardId?: string) {
+    if (cardId === undefined) return;
+    if (!cardId || typeof cardId !== 'string' || cardId.length > 128) throw Error('Invalid card');
+    if (remote) {
+      // Only public scope and card identity go to the board. The object path stays local.
+      const board = await this.team?.board({ workspaceId: remote.workspaceId, projectId,
+        expectedMemberId: remote.expectedMemberId, focusCardId: cardId });
+      if (!board?.cards.some(card => card.id === cardId)) throw Error('Card unavailable');
+    } else {
+      const card = this.store.card(cardId);
+      if (card.id !== cardId || card.archivedAt || card.projectId !== projectId) throw Error('Card unavailable');
+    }
   }
 
   private async draftRoot(input: ModelRequest, base: string | null) {
@@ -60,9 +93,9 @@ export class ResultModelService {
     return join(await verifiedCardWorktree(this.store as StudioStore, record, root, common, deadline), prefix ?? '');
   }
 
-  private snapshot(target: StudioTarget) {
+  private snapshot(target: StudioBinding) {
     if (this.reading?.target === target) return this.reading.promise;
-    const promise = this.capture(target).catch((): ModelResults => ({ models: [], rejected: 0, issue: 'offline' }))
+    const promise = this.capture(target, this.studioSession.signal).catch((): ModelResults => ({ models: [], rejected: 0, issue: 'offline' }))
       .finally(() => { if (this.reading?.target === target) this.reading = undefined; });
     this.reading = { target, promise };
     return promise;
@@ -71,24 +104,43 @@ export class ResultModelService {
   async read(input: ModelRequest): Promise<ModelResults> {
     const key = requireScope(input);
     if (input.draft && input.studioId !== undefined) throw Error('Choose a single model source');
-    const base = await this.checkout(input);
-    if (input.studioId === null) {
-      if (this.selected?.key === key) this.selected = undefined;
-    } else if (input.studioId !== undefined) {
+    if (typeof input.studioId !== 'string' && (input.studioPath !== undefined || input.studioCardId !== undefined))
+      throw Error('Select Studio again');
+    if (!this.enabled() || (input.studioId === null && (this.selected?.key === key || this.offered?.key === key)))
+      this.clearStudio();
+    const { signal } = this.studioSession;
+    const base = await this.checkout(input).catch(error => {
+      if (this.selected?.key === key) this.clearStudio();
+      throw error;
+    });
+    if (input.studioId != null) {
+      this.requireEnabled(signal);
       const offer = this.offered;
       const target = offer?.choices.find(row => row.id === input.studioId);
-      if (!target || !offer || offer.key !== key || offer.expires < Date.now()) throw Error('Select Studio again');
-      this.offered = undefined;
-      this.selected = { key, target };
+      if (!target || !offer || offer.key !== key || offer.base !== base || offer.expires < Date.now() ||
+        !input.studioPath || !studioPathNames(input.studioPath)) throw Error('Select Studio again');
+      this.clearStudio();
+      this.selected = { key, base, target: { ...target, objectPath: input.studioPath, cardId: input.studioCardId } };
     }
-    const root = await this.draftRoot(input, base);
     const studio = !input.draft && this.selected?.key === key ? this.selected.target : undefined;
+    const verify = async () => {
+      if (!studio) return;
+      try {
+        await this.verifyCard(input, studio.cardId);
+        if (!this.enabled() || this.selected?.target !== studio || this.selected.base !== base) throw Error('Source changed');
+      } catch (error) {
+        if (this.selected?.target === studio) this.clearStudio();
+        throw error;
+      }
+    };
+    const root = await this.draftRoot(input, base);
+    await verify();
     const [project, live] = await Promise.all([
       root ? readProjectModels(root) : { models: [], rejected: 0 },
       studio ? this.snapshot(studio) : undefined,
     ]);
-    if (base !== await this.checkout(input) || (studio && this.selected?.target !== studio) ||
-      (input.draft && root !== await this.draftRoot(input, base))) throw Error('Source changed');
+    if (base !== await this.checkout(input) || (input.draft && root !== await this.draftRoot(input, base))) throw Error('Source changed');
+    await verify();
     return { models: [...(live?.models ?? []), ...project.models], rejected: (live?.rejected ?? 0) + project.rejected,
       studio, issue: live?.issue, missingTextures: live?.missingTextures, noCheckout: !root };
   }

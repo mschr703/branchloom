@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { WorkflowPlanEditor } from '../../src/renderer/components/WorkflowPlanEditor';
 import { WorkflowPlanLibrary } from '../../src/renderer/components/WorkflowPlanLibrary';
+import { ConversationPlanButton, ConversationPlanProvider } from '../../src/renderer/components/ConversationPlan';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { ProjectSnapshot, Workflow } from '../../src/shared/types';
 import type { SavedWorkflowPlan } from '../../src/shared/workflow-plan';
 
@@ -48,7 +50,7 @@ function setup() {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
     field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
   });
-  return { host, api, render, click, change, snapshot, leave: () => leave?.() };
+  return { host, root, api, render, click, change, snapshot, leave: () => leave?.() };
 }
 
 
@@ -119,6 +121,50 @@ function goalSuggestion() {
     task, { ...task, id: 'page', title: 'Page' }, { ...task, id: 'check', title: 'Inspect', after: ['api', 'page'] },
   ] } };
 }
+
+it('edits a conversation before sending and requires a deliberate match before creating any draft', async () => {
+  const f = setup();
+  const goal = 'Search by name. Private discussion for the owner.';
+  const suggest = vi.fn().mockResolvedValue({ ...goalSuggestion(), board: { count: 1, partial: false,
+    matches: [{ taskId: 'api', cardId: 'existing', title: 'Board card' }] } });
+  Object.assign(f.api, { suggestWorkflowPlan: suggest });
+  function Conversation() {
+    const [workflows, show] = useState(false);
+    return <UiLanguageContext.Provider value="en">
+      <ConversationPlanProvider pageKey={projectId} workflows={workflows} open={() => { show(true); return true; }}>
+        {workflows ? <WorkflowPlanLibrary language="en" snapshot={f.snapshot} mutate={fn => fn()}
+          pauseCopy={() => ({ action: 'Allow', description: 'Confirm' })} /> :
+          <ConversationPlanButton scope={{ projectId }} goal={goal} />}
+      </ConversationPlanProvider>
+    </UiLanguageContext.Provider>;
+  }
+  await act(async () => f.root.render(<Conversation />));
+  await f.click('Plan from this conversation');
+  expect(f.host.querySelector<HTMLTextAreaElement>('.wf-plan-editor textarea')?.value).toBe(goal);
+  expect(suggest).not.toHaveBeenCalled();
+  const checkbox = f.host.querySelector<HTMLInputElement>('.wf-plan-editor input[type=checkbox]')!;
+  expect(checkbox.checked).toBe(false);
+  await act(async () => checkbox.click());
+  await f.change('.wf-plan-editor textarea', 'Search by name.');
+  await f.click('Suggest a plan');
+  expect(suggest).toHaveBeenCalledExactlyOnceWith({ projectId, requestId: expect.any(String), language: 'en',
+    request: 'Search by name.', includeTitles: true });
+  expect(f.host.textContent).toContain('Board card');
+  await f.click('Use in draft');
+  expect(f.api.saveWorkflowPlan).not.toHaveBeenCalled();
+  await f.click('Save template');
+  expect(JSON.stringify(f.api.saveWorkflowPlan.mock.calls)).not.toMatch(/Private discussion|existing/);
+  const apply = () => f.host.querySelector<HTMLButtonElement>('.wf-plan-review .primary-button')!;
+  expect(apply().disabled).toBe(true);
+  expect(f.api.applyWorkflowPlan).not.toHaveBeenCalled();
+  await f.change('.wf-plan-binding select', 'existing');
+  expect(apply().disabled).toBe(false);
+  await f.click('Create drafts');
+  expect(f.api.applyWorkflowPlan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    bindings: [{ taskId: 'api', card: { id: 'existing', updatedAt: time } }, { taskId: 'page', card: null },
+      { taskId: 'check', card: null }] }));
+  expect(f.api.setWorkflowState).not.toHaveBeenCalled();
+});
 
 it('keeps the sentence proposal private and editable until an explicit template save', async () => {
   const f = setup();

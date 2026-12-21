@@ -14,6 +14,7 @@ import { IdeaSelectionDiscussion } from './IdeaSelectionDiscussion';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { BrainstormConversation, BrainstormDisclosure, useBrainstorm } from './BrainstormConversation';
+import { ConversationPlanButton } from './ConversationPlan';
 import { BRAINSTORM_QUESTION } from '../../shared/brainstorm';
 import { ProjectViewTabs, type PlanningView } from './ProjectViewTabs';
 import { HostedDraftPreview } from './HostedDraftPreview';
@@ -404,6 +405,8 @@ export function IdeasView({ workspaceId, snapshot, mutate, onOpenCard, onOpenWhi
           ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} agentReady={agentReady} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft} /> : <>
         {singleDiscussion ? <>
           <p className="ideas-conversation-subject">{draft.title}</p>
+          <ConversationPlanButton scope={{ projectId }} disabled={busy || dirty}
+            goal={[draft.title, draft.body, ...draft.turns.slice(-2).map(turn => turn.text)].join('\n\n')} />
           <button type="button" className="text-button" disabled={busy} onClick={() => {
             if (message.trim() && !window.confirm(t.discardMessage)) return;
             setDiscussionIdeaId(null); setMessage(''); setSuggestion(null);

@@ -20,6 +20,7 @@ import './project-chat.css';
 import { mentionsBoard } from './chat-board-context';
 import { ProjectChatInfo } from './ProjectChatInfo';
 import { CardCaptureCompare } from './ProjectResultCaptures';
+import { ConversationPlanButton } from './ConversationPlan';
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -407,6 +408,10 @@ export function ProjectChat({ snapshot, workspaceId, onSharedDraft, focusCard, o
             </div>
           </div> : null}
         </div>
+        {!runScope && !queueRequest && <ConversationPlanButton scope={{ projectId }} disabled={busy}
+          goal={ideaDraft ? [ideaDraft.title, ideaDraft.body].join('\n\n') : message.trim() ||
+            (latest?.role === 'assistant' && !latest.restored && !latest.sources?.some(row => row.sessionId)
+              ? [turns.at(-2)?.text, latest.text].join('\n\n') : '')} />}
         {(draft || ideaDraft) && <aside className="project-chat-preview" aria-label={t.evidence}>
         {ideaDraft ? <div className="project-chat-idea-draft" aria-label={t.ideaPreview}>
           <div className="project-chat-draft-head"><h3>{t.ideaPreview}</h3><span>{savedIdeaId ? t.saved : t.draft}</span></div>

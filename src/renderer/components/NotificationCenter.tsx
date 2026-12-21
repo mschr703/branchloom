@@ -294,6 +294,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     };
     calendarRefresh.current = refresh;
     refresh();
+    window.addEventListener('branchloom:calendar-changed', refresh);
     const timer = setInterval(refresh, 30_000);
     const visible = () => {
       if (document.hidden) { generation++; setCalendarNotices([]); }
@@ -301,6 +302,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     };
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; generation++; clearInterval(timer); calendarRefresh.current = null;
+      window.removeEventListener('branchloom:calendar-changed', refresh);
       document.removeEventListener('visibilitychange', visible); };
   }, [reminderIdentity, Boolean(onOpenTeamCalendar), reminderPreferences]);
 
@@ -495,6 +497,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   function changeReminderPreferences(patch: Partial<TeamReminderPreferences>) {
     setReminderPreferences((current) => saveTeamReminderPreferences(availableStorage(),
       { ...current, ...patch }));
+    window.dispatchEvent(new Event('branchloom:calendar-reminders-changed'));
   }
   function clearReminder(item: TeamCalendarNotice, action: 'dismiss' | 'snooze') {
     const storage = availableStorage();
@@ -502,6 +505,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     const until = Date.now() + 10 * 60_000;
     if (action === 'dismiss') dismissTeamReminder(storage, item.scope, state, item.key);
     else snoozeTeamReminder(storage, item.scope, state, item.key, new Date(until));
+    window.dispatchEvent(new Event('branchloom:calendar-reminders-changed'));
     setCalendarNotices((current) => current.filter((entry) =>
       !(entry.scope.workspaceId === item.scope.workspaceId &&
         entry.scope.memberId === item.scope.memberId && entry.key === item.key)));

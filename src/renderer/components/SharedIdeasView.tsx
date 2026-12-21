@@ -2,7 +2,10 @@ import { useUiLanguage } from '../ui-language';
 import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { ArrowUpRight, PenLine, Send } from 'lucide-react';
-import { BRAINSTORM_QUESTION } from '../../shared/brainstorm';
+import { BRAINSTORM_QUESTION, type FeatureRequest } from '../../shared/brainstorm';
+import type { TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
+import { readConfirmedProject } from './useTeamProjectRead';
+import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import type { AgentPreset } from '../../shared/types';
 import { BrainstormConversation, BrainstormDisclosure, useBrainstorm } from './BrainstormConversation';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
@@ -16,7 +19,7 @@ interface Props extends ConversationAccessProps {
   onOpenWhiteboard?: (nodeId: string) => void;
   onOpenCard?: (cardId: string) => void;
 }
-interface Access { memberId: string; writable: boolean }
+interface Access { memberId: string; writable: boolean; propose: boolean; plan: boolean }
 const questions = new Map<string, string>();
 
 function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, access, registerLeaveGuard }: Props & { access: Access }) {
@@ -29,6 +32,8 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
   const [writing, setWriting] = useState(false);
   const [shared, setShared] = useState<{ id: string; title: string }>();
   const [published, setPublished] = useState('');
+  const [proposal, setProposal] = useState<{ snapshot: TeamWhiteboardSnapshot; id: string }>();
+  const [problem, setProblem] = useState(false);
   // A slow profile lookup must not block writing or delay a change in project access.
   useEffect(() => {
     let active = true;
@@ -46,9 +51,9 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
   useLayoutEffect(() => {
     if (!access.writable) { setWriting(false); setShared(undefined); }
   }, [access.writable]);
-  useLayoutEffect(() => registerLeaveGuard?.(() => !busy && !writing && (!message.trim() ||
+  useLayoutEffect(() => registerLeaveGuard?.(() => !busy && !writing && !proposal && (!message.trim() ||
     window.confirm(t.leave))),
-  [registerLeaveGuard, busy, writing, message, t]);
+  [registerLeaveGuard, busy, writing, proposal, message, t]);
   const team = { workspaceId, expectedMemberId: access.memberId };
   const chat = useBrainstorm({ projectId, team }, setBusy, async feature => {
     const id = await window.studio.shareBrainstormFeature({ ...team, projectId, title: feature.title.trim(), body: feature.body.trim(), mutationId: feature.id });
@@ -64,6 +69,21 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
   async function send() {
     if (!ready || busy || !message.trim()) return;
     if (await chat.ask(message)) remember('');
+  }
+  async function propose(item: FeatureRequest & { savedId: string }) {
+    if (busy || !access.propose) return;
+    setBusy(true); setProblem(false);
+    try {
+      const { data } = await readConfirmedProject({ projectId, ...team }, async (scope, { project }) => {
+        if (project.archived || !project.canProposePlan) throw Error();
+        return window.studio.teamWhiteboard(scope);
+      });
+      const node = data.nodes.find(row => row.id === item.savedId);
+      if (data.projectId !== projectId || node?.projectId !== projectId || node.title !== item.title ||
+        node.description !== item.body || node.planState !== 'draft') throw Error();
+      setProposal({ snapshot: data, id: item.savedId });
+    } catch { setProblem(true); }
+    finally { setBusy(false); }
   }
   return <section className="shared-ideas" aria-label={t.ideas}>
     {access.writable && <div className="shared-idea-entry">
@@ -86,7 +106,12 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     {agents ? <ConversationAgentSetup scope={{ role: 'ideas', projectId, team }} agents={agents} onReadyChange={setReady}
       onOpenAgents={onOpenAgents} disabled={busy} /> : <p role="status">{agents === null
         ? t.agentError : t.loadingAgents}</p>}
-    <BrainstormConversation chat={chat} busy={busy} onOpen={onOpenWhiteboard} canSave={access.writable} />
+    <BrainstormConversation chat={chat} busy={busy} onOpen={onOpenWhiteboard} canSave={access.writable}
+      canPlan={access.plan} onPropose={access.propose ? item => void propose(item) : undefined} />
+    {problem && <p role="alert">{t.missing}</p>}
+    {proposal && access.propose && <TeamWhiteboardBatch workspaceId={workspaceId} projectId={projectId}
+      memberId={access.memberId} snapshot={proposal.snapshot} ids={[proposal.id]} accept={false} disabled={false}
+      onClose={() => setProposal(undefined)} onBusyChange={setBusy} refresh={async () => setPublished(crypto.randomUUID())} />}
     <form className="ideas-ask" onSubmit={event => { event.preventDefault(); void send(); }}>
       <label>{t.message}<textarea rows={3} value={message} maxLength={BRAINSTORM_QUESTION} onChange={event => remember(event.target.value)}
         placeholder={t.brainstorm} disabled={busy} /></label>
@@ -105,11 +130,14 @@ export function SharedIdeasView(props: Props) {
     const workspace = await window.studio.teamWorkspace(workspaceId);
     const project = workspace.projects.find(item => item.id === projectId);
     if (!project || workspace.member.workspaceId !== workspaceId || workspace.member.revokedAt) throw new Error();
-    return { memberId: workspace.member.id, writable: project.canEditDraft };
+    const plan = !project.archived && (workspace.member.role === 'owner' || workspace.member.role === 'admin')
+      && project.canAcceptPlan && project.canManageTask;
+    return { memberId: workspace.member.id, writable: !project.archived && project.canEditDraft, plan,
+      propose: !plan && !project.archived && project.canProposePlan };
   });
   if (error) return <div className="shared-ideas" role="alert">{error}
     <button type="button" className="text-button" onClick={refresh}>{t.retry}</button>
   </div>;
   if (!access) return <p className="shared-ideas" role="status">{t.access}</p>;
-  return <TeamIdeas key={JSON.stringify([workspaceId, projectId, access.memberId])} {...props} access={access} />;
+  return <TeamIdeas key={JSON.stringify([workspaceId, projectId, access.memberId, access.propose, access.plan])} {...props} access={access} />;
 }

@@ -13,7 +13,7 @@ export interface ProjectChatReply {
   answer: string;
   sources: ProjectMemoryHit[];
   /** This turn only. History persists cited references without the excerpts. */
-  supplied?: { messages: number; items: (ProjectMemoryHit & { column: string | null })[] };
+  supplied?: { messages: number; totalCards?: number; items: (ProjectMemoryHit & { column: string | null })[] };
   index: ProjectMemoryIndexStatus;
   suggestion: ProjectChatSuggestion | null;
 }

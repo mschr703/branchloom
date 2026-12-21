@@ -10,6 +10,7 @@ import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { StudioStore } from '../../src/main/store';
 import { ProjectQueueEngine, testCompletedQueueCard } from '../../src/main/queue';
+import { CustomRoles } from '../../src/main/custom-roles';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { queueResults } from '../../src/main/queue-results';
 import type { SessionRunner } from '../../src/main/cli';
@@ -49,6 +50,31 @@ function fixture(script = 'node -e "process.stdout.write(\'verified\\n\')"', que
 }
 
 describe('commit-bound integration evidence', () => {
+  it('requires the current configured test for a mandatory role even with a manual review', async () => {
+    const { store, project, card, repo, sourceHead } = fixture();
+    try {
+      const projectId = project.id;
+      const roles = new CustomRoles(store, {} as never);
+      const agentId = store.agents().find(agent => agent.enabled)!.id;
+      await roles.handle({ projectId, action: 'save', revision: 0, role: {
+        name: 'Verifier', mission: 'Check the prepared change.', mode: 'required',
+        agentId, tools: [], skills: [], advisor: null,
+      } });
+      const merge = () => approveIntegration(store, { cardId: card.id, confirm: true });
+      attestIntegrationReview(store, { cardId: card.id, confirm: true });
+      expect(merge).toThrow('Required role check');
+      setIntegrationTestScript(store, { projectId, scriptName: 'verify' });
+      const receipt = await runIntegrationTest(store, card.id);
+      expect(receipt.state).toBe('passed');
+      setIntegrationTestScript(store, { projectId, scriptName: '' });
+      expect(merge).toThrow('Required role check');
+      expect(git(repo, ['rev-parse', 'HEAD'])).not.toBe(sourceHead);
+      setIntegrationTestScript(store, { projectId, scriptName: 'verify' });
+      expect(merge().state).toBe('integrated');
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
+    } finally { store.close(); }
+  });
+
   it('adds queue provenance to an existing test history without changing old receipts', () => {
     const { store, dbPath } = fixture();
     store.db.exec('ALTER TABLE integration_test_runs DROP COLUMN queue_activation_id');

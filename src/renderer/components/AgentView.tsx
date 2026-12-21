@@ -1,4 +1,5 @@
 import { languageLocale, type LanguagePreference } from '../language';
+import { RoleLibraryPanel } from './RoleLibraryPanel';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -166,6 +167,7 @@ function LocalAgentView({ snapshot, mutate, onOpenBrowserSettings, onOpenConvers
       workspaceId={snapshot.team.workspaceId} isOwner profiles={snapshot.agents} />}
     <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} detections={detections}
       profileRevision={profileRevision} onOpen={onOpenConversation} />
+    <RoleLibraryPanel key={snapshot.project.id} projectId={snapshot.project.id} reload={profileRevision} />
     <ReviewSkills projectId={snapshot.project.id} onDesignChange={() => setProfileRevision(value => value + 1)} />
     <section className="agent-project-profiles" aria-label={t('profiles')}>
       <div className="agent-profiles-head"><h3>{t('saved')}</h3>

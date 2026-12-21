@@ -10,6 +10,7 @@ import { MEMBER_RUN_STALE_AFTER_MS } from '../../shared/member-run-freshness';
 import type { AgentFeedItem } from '../agent-feed-types';
 import type { AgentFeed } from '../use-agent-feed';
 import { ResultPreview } from './ResultPreview';
+import { ResultFiles } from './ResultOverview';
 import { resultPreviewCopy } from './result-preview-copy';
 import type { LanguagePreference } from '../language';
 import { openCurrentCardPreview } from '../card-preview-open';
@@ -176,7 +177,7 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
   return <Dialog props={props} refresh={reload} showLinks={!!history}>
     {!history ? <div className="project-result-content">
       {history === null ? <p role="alert">{t.denied}</p> : <p role="status">{t.loading}</p>}
-    </div> : <ResultPreview {...props} remote={history.scope}
+    </div> : <ResultPreview {...props} remote={history.scope} teamHistory={history}
       version={version} website={<LiveProject projectId={projectId} language={language} remote={history.scope} />}>
       <section>
         <h3>{t.sharedProofs}</h3>
@@ -385,7 +386,8 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
           <GitCommitHorizontal size={17} aria-hidden="true" />Git HEAD <Revision hash={head} />
           {commit && <time dateTime={commit.committedAt}>{t.longDate.format(Date.parse(commit.committedAt))}</time>}
         </div>}
-        {stale ? <p role="alert">{t.stale}</p> : preview ? <p>{available ? t.staticHint : t.fallback}</p>
+        <ResultFiles files={commit?.files?.map(file => file.path)} label={resultPreviewCopy(props.language)('commitFiles')} />
+        {stale ? <p role="alert">{t.stale}</p> : preview ? available && <p>{t.staticHint}</p>
           : <p role="alert">{t.previewError}</p>}
         {(available || live || typeof window.studio.openResultDirectory === 'function') && <div className="project-result-actions">
           {available && <button className="primary-button project-result-static" type="button" disabled={!!action}
@@ -427,6 +429,9 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
                 <span>{t[status]}</span><bdi>{row.targetBranch}</bdi>
                 {row.integratedHead && <Revision hash={row.integratedHead} />}
                 <time dateTime={row.integratedAt}>{t.longDate.format(Date.parse(row.integratedAt))}</time>
+                {row.test?.matchesSnapshot && row.integratedHead ?
+                  <span><bdi>{row.test.scriptName}</bdi> · {row.test.state}{row.test.exitCode !== null && ' · Exit ' + row.test.exitCode}</span>
+                  : <span>{resultPreviewCopy(props.language)('noTest')}</span>}
               </div>
             </div>
           </li>;

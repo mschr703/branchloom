@@ -98,9 +98,18 @@ async function mount(api = studio(), options: Partial<TeamHistoryProps> = {}, Vi
   return { api, render, onOpenCard };
 }
 
+it('filters team history by recorded source cards without reading local milestones', async () => {
+  const { api, render } = await mount(studio(), { cardId: 'different-card' });
+  expect(rows()).toEqual([]);
+  await render({ cardId: cards[0]!.id });
+  expect(rows()).toHaveLength(3);
+  expect(api.listMilestones).not.toHaveBeenCalled();
+  expect(api.projectChangelog).not.toHaveBeenCalled();
+});
+
 it('reads distinct Git evidence and links only the matching source runs without a local checkout', async () => {
   const { api, onOpenCard } = await mount();
-  expect(node('h2').textContent).toBe('Changelog');
+  expect(node('h2').textContent).toBe('Verlauf');
   for (const call of [api.teamBoard, api.reviewBaseHistory, api.teamManagerCoordination]) expect(call).toHaveBeenCalledWith(scope);
   expect(api.teamJointOverview).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project',
     memberId: 'member', groupId: 'group', revision: 7 });
@@ -290,7 +299,7 @@ it('does not present a superseded own run as the current result or reopen a with
 
 it('keeps the team time machine useful for viewers and never opens a local project by remote ID', async () => {
   const { api, onOpenCard } = await mount(studio(), {}, TeamMilestonesView);
-  expect(text()).toContain('Zeitmaschine');
+  expect(text()).toContain('Meilensteine');
   expect(rows().map(row => row.dataset.commit)).toEqual([receipt.commit]);
   expect(node('.team-agent-setup')).toBeNull();
   expect(api.reviewBaseHistory).toHaveBeenCalledWith(scope);

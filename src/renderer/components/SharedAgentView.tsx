@@ -7,6 +7,7 @@ import type { AgentPreset } from '../../shared/types';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
 import { useUiLanguage } from '../ui-language';
+import { RoleLibraryPanel } from './RoleLibraryPanel';
 import { ReviewSkills } from './ReviewSkills';
 import { ConversationAssignments, type OpenConversation } from './ConversationAssignments';
 import { AgentIdentity } from './AgentIdentity';
@@ -222,6 +223,8 @@ function ProjectAgents({ workspaceId, projectId, expectedMemberId, onOpenConvers
           </button>
         </div>}
         <ConversationAssignments projectId={projectId} team={access} onOpen={onOpenConversation} showPrograms profileRevision={profileRevision} />
+        {(access.canStart || access.owner) && <RoleLibraryPanel projectId={projectId} reload={profileRevision}
+          owner={access.owner} team={{ workspaceId, expectedMemberId: access.memberId }} />}
         {managerRole && <ReviewSkills key={'skills-' + managerKey} projectId={projectId} managerRole={managerRole}
           assignmentId={managerRole === 'deputy' ? deputy?.id : undefined}
           assignmentRevision={managerRole === 'deputy' ? deputy?.revision : undefined}

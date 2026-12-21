@@ -72,7 +72,8 @@ export function resultActivity({ projectId, language, snapshot, remote, items, f
       ? t(progress.kind === 'changesReported' ? 'file-change' : 'turn-completed')
       : item.source === 'team' && item.detail ? item.detail : item.label;
     const ended = !needsAttention(item) && (completed(item) || item.state === 'stopped');
-    return [{ item, kind, provider, at, report, status, question, live, ended }];
+    const files = item.commit && proof?.gitResult?.git.head === item.commit ? proof.gitResult.files : undefined;
+    return [{ item, kind, provider, at, report, status, question, live, ended, files, draft: !!session?.worktreePath }];
   }).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const numbers = teamCardNumbers([...new Set(events.map(row => row.item.cardId))].map(id => ({ id })));
   const history = events.map(row => ({ ...row, number: numbers.get(row.item.cardId)! }));

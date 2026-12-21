@@ -317,6 +317,64 @@ it('does not silently select the sole remaining target when another revision is 
   expect(submit).not.toHaveBeenCalled();
 });
 
+it('allows a named role and action separately and can return to manual without starting a call', async () => {
+  const { host, api, click, button } = await setup();
+  const policy = { roles: ['design'], actions: ['question'], calls: 1, seconds: 60, repeats: 0 } as const;
+  const save = vi.fn(async () => ({ ...settings, delegation: { revision: 1, policy, used: 0, recent: [] } }));
+  Object.assign(api, { saveDeviceManager: save });
+  const open = () => act(async () => host.querySelector<HTMLButtonElement>('.manager-delegation button')!.click());
+  await open();
+  const inputs = host.querySelectorAll<HTMLInputElement>('.manager-delegation input');
+  expect([...inputs].every(field => !field.checked)).toBe(true);
+  await act(async () => inputs[0]!.click());
+  expect(button('Für dieses Projekt erlauben').disabled).toBe(true);
+  await act(async () => inputs[2]!.click());
+  await click('Für dieses Projekt erlauben');
+  expect(save).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedRevision: 1, agentId: settings.agentId,
+    delegation: { confirmed: true, revision: 0, policy } });
+  await open();
+  await click('Auf manuell umstellen');
+  expect(save).toHaveBeenLastCalledWith({ ...scope, expectedRevision: 1, agentId: settings.agentId,
+    delegation: { confirmed: true, revision: 1, policy: null } });
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+});
+
+it.each(['confirmed', 'new run', 'changed member'])('only offers the specialist question to the reviewed run (%s)', async mode => {
+  const { api, click, host, render } = await setup();
+  const snapshot = structuredClone(board);
+  const run = { runId: 'running-1', actorId: 'worker', actorName: 'Jo', state: 'running' as const,
+    updatedAt: snapshot.observedAt, stopRequestedAt: null };
+  Object.assign(snapshot.cards[0]!, { memberRun: run, nextStep: 'Private next step',
+    supplement: { runId: run.runId, state: 'available' } });
+  const fresh = structuredClone(snapshot);
+  if (mode === 'changed member') fresh.cards[0]!.memberRun!.actorId = 'other';
+  await render(snapshot);
+  const send = vi.fn(async (command: { requestId?: string }) => ({ ...command, requestId: command.requestId ?? 'sample',
+    state: 'offered', actorId: run.actorId, senderId: scope.memberId, text: reply.question, createdAt: snapshot.observedAt }));
+  Object.assign(api, { teamBoard: vi.fn(async () => fresh), teamRunSupplement: send });
+  api.startDeviceManager.mockResolvedValueOnce({ ...answer, specialists: [{ ...reply,
+    sourceRunId: mode === 'new run' ? 'older-run' : run.runId, cardRevision: 2 }] });
+  await click('Vorschau ansehen');
+  await click('An Codex senden');
+  const follow = host.querySelector<HTMLButtonElement>('.manager-follow-question');
+  if (mode === 'new run') {
+    expect(follow).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    return;
+  }
+  await act(async () => follow!.click());
+  expect(host.querySelector<HTMLSelectElement>('.manager-plan-action select')!.disabled).toBe(true);
+  await click('Änderung prüfen');
+  expect(host.querySelector('.manager-plan-action')!.textContent).toContain(reply.question);
+  expect(send).not.toHaveBeenCalled();
+  await click('Bitte an Mitglied senden');
+  if (mode === 'confirmed') expect(send.mock.calls[0]![0]).toEqual({ workspaceId: 'team', projectId: 'game',
+    expectedMemberId: 'owner', cardId: 'Shop', runId: run.runId, actorId: run.actorId, action: 'offer',
+    requestId: expect.any(String), revision: 2, text: reply.question, confirmed: true });
+  else expect(send).not.toHaveBeenCalled();
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
 it.each(['confirmed', 'changed', 'stopped'])('previews exactly the single-run request and binds its recipient (%s)', async mode => {
   const { api, click, host, render } = await setup();
   const snapshot = structuredClone(board);
@@ -857,13 +915,15 @@ it.each([
 });
 
 async function afterHandoff(language: LanguagePreference = 'de') {
-  const ui = await setup(false, settings, language);
+  const delegation = { used: 0, recent: [], revision: 1, policy: { actions: ['handoff' as const], roles: ['design' as const],
+    calls: 2, seconds: 60, repeats: 0 } };
+  const ui = await setup(false, { ...settings, delegation }, language);
   const row = { cardId: 'Shop', title: 'Shop', revision: 2, runId: 'abcdefgh-1', grouped: false, role: 'design',
     trigger: 'label', sequence: 81, focus: 'keyboard', occurredAt: board.observedAt };
   const profile = { role: 'design', name: 'Kim', model: 'fixed', criteria: ['Wie bewegt sich der Fokus?'] };
   const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) => {
     const data = { ...scope, viewId: cmd.viewId, managerId: 'fixed', managerRevision: 1, limit: 5, attempts: 0,
-      automaticAttempts: 0, profiles: [profile], offers: [], opinions: [] };
+      automaticAttempts: 0, profiles: [profile], offers: [], opinions: [], delegation };
     if (cmd.action === 'inspect') return { ...data, approval: 'activation', offers: [{ ...row, approval: 'one' }] };
     if (cmd.action === 'ask') return { ...data, attempts: 1, opinions: [{ ...row, automatic: false,
       observation: 'Ansicht offen.', question: 'Ist der Fokus sichtbar?', finishedAt: board.observedAt }] };

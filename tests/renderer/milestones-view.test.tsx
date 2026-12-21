@@ -18,8 +18,8 @@ it('compares a named commit before confirming an isolated checkout', async () =>
   const root = createRoot(host);
   try {
     await act(async () => root.render(<MilestonesView projectId="p" />));
-    expect(host.querySelector('h2')?.textContent).toBe('Zeitmaschine');
-    expect(host.textContent).not.toContain('Meilenstein');
+    expect(host.querySelector('h2')?.textContent).toBe('Meilensteine');
+    expect(host.textContent).toContain('Gespeicherte Stände');
     expect(compareMilestone).not.toHaveBeenCalled();
     await act(async () => host.querySelector<HTMLButtonElement>('.milestones-item')!.click());
     expect(compareMilestone).toHaveBeenCalledWith({ projectId: 'p', milestoneId: 'one' });

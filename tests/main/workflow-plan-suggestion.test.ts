@@ -85,6 +85,33 @@ it('plans independent cards, per-card routes, a join and a final manual gate wit
   expect(sessions).toHaveLength(0);
 });
 
+it('sends opted-in titles without IDs and rejects unknown, duplicate or stale model matches', async () => {
+  const f = setup();
+  const input = { ...f.input, includeTitles: true as const };
+  const card = f.store.snapshot(input.projectId).cards[0]!;
+  const answer = { ...f.answer, tasks: f.answer.tasks.map((task, i) => ({ ...task, existing: i ? 0 : 1 })) };
+  f.review.mockImplementation(async (_agent, _signal, _schema, _prompt, validate) => validate(answer));
+  const result = await f.service.suggest(input);
+  expect(result.status).toBe('ready');
+  if (result.status !== 'ready') throw Error(result.status);
+  expect(result.board).toEqual({ matches: [{ cardId: card.id, title: card.title, taskId: result.plan.tasks[0]!.id }], count: 1, partial: false });
+  const prompt = f.review.mock.calls[0]![3];
+  expect(prompt).toContain(card.title);
+  expect(prompt).not.toContain(card.id);
+  expect(prompt).not.toMatch(/Private body|readme|Private project name/i);
+  expect(JSON.stringify(result.plan)).not.toContain(card.id);
+  answer.tasks[1]!.existing = 2;
+  expect(await f.service.suggest(input)).toEqual({ status: 'failed' });
+  answer.tasks[1]!.existing = 1;
+  expect(await f.service.suggest(input)).toEqual({ status: 'failed' });
+  answer.tasks[1]!.existing = 0;
+  f.review.mockImplementationOnce(async (_agent, _signal, _schema, _prompt, validate) => {
+    f.store.createCard({ projectId: input.projectId, title: 'New card', description: '', columnId: f.columns[0]!.id });
+    return validate(answer);
+  });
+  expect(await f.service.suggest(input)).toEqual({ status: 'changed' });
+});
+
 it('limits team data to passive column names and never binds a local profile', async () => {
   const f = setup();
   const result = await f.service.suggest({ ...f.input, team: f.team });

@@ -2,6 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ModelAnswerText } from './ModelAnswerText';
+import { ConversationPlanButton } from './ConversationPlan';
 import { BRAINSTORM_HISTORY, BRAINSTORM_LIMIT, FEATURE_BODY, FEATURE_TITLE,
   type BrainstormInput, type BrainstormReply, type FeatureRequest } from '../../shared/brainstorm';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -80,6 +81,7 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     finally { if (request === generation.current) { pending.current = false; setBusy(false); } }
   }
   return { ...current, ask, accept, changeFeature, team: Boolean(scope.team),
+    scope: { projectId: scope.projectId, team: scope.team },
     error: failure?.key === key ? failure.message : '',
     reset: () => { if (window.confirm(t.discardChat)) { invalidate(); update(blank()); setFailure(undefined); } },
     include: (includeProject: boolean) => {
@@ -90,12 +92,18 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     } };
 }
 
-export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave = true }: {
+export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onPropose }: {
   chat: ReturnType<typeof useBrainstorm>; busy: boolean; noteTitle?: string; onOpen?: (id: string) => void; canSave?: boolean;
+  canPlan?: boolean;
+  onPropose?: (draft: FeatureRequest & { savedId: string }) => void;
 }) {
   const t = ideasCopy[useUiLanguage()];
   const log = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string>();
+  const latest = chat.rounds.at(-1);
+  // Keep the latest correction and proposals together. No note body, source, ID or hidden transcript.
+  const goal = latest ? [latest.question, ...latest.features.map(feature => feature.title + '\n' + feature.body),
+    latest.reply, ...chat.rounds.slice(0, -1).reverse().map(round => round.question)].join('\n\n') : '';
   useEffect(() => {
     const node = log.current;
     if (node) node.scrollTop = node.lastElementChild instanceof HTMLElement ? node.lastElementChild.offsetTop : node.scrollHeight;
@@ -125,11 +133,16 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
                 {feature.savedId ? <button type="button" className="text-button" disabled={busy || !onOpen}
                   onClick={() => onOpen?.(feature.savedId!)}>{chat.team ? t.openDraft : t.openSaved}</button>
                   : canSave && <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(feature.id)}>{t.review}</button>}
+                {feature.savedId && onPropose && <button type="button" className="secondary-button" disabled={busy}
+                  onClick={() => onPropose({ title: feature.title.trim(), body: feature.body.trim(), savedId: feature.savedId! })}>{t.requestReview}</button>}
               </>}
             </div>)}
           </article>)}
         </div>
-        <button type="button" className="text-button" disabled={busy} onClick={chat.reset}>{t.deleteChat}</button>
+        <div className="brainstorm-actions">
+          {canPlan && <ConversationPlanButton scope={chat.scope} disabled={busy} goal={goal} />}
+          <button type="button" className="text-button" disabled={busy} onClick={chat.reset}>{t.deleteChat}</button>
+        </div>
       </>}
     <label className="brainstorm-context"><input type="checkbox" checked={chat.includeProject} disabled={busy}
       onChange={event => chat.include(event.currentTarget.checked)} />

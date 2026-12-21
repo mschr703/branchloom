@@ -8,6 +8,7 @@ import { divergentIntegration, divergentPreviewToken, installDivergentIntegratio
 import { memberIntegrationSource, mergeMemberIntegrationSource } from './member-integration-source';
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import type { StudioStore } from './store';
+import { requireRoleChecks } from './custom-roles';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAgentReviewMatches } from './queue-agent-review';
@@ -393,6 +394,7 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
 }
 
 function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true): void {
+  requireRoleChecks(store, row.project_id, row.card_id, row.source_head);
   const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256 FROM integration_reviews WHERE item_id = ?')
     .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string;
       transfer_id: string | null; manifest_sha256: string | null } | undefined;

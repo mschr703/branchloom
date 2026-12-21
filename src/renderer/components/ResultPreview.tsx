@@ -1,7 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Globe, ListChecks, Plug, X } from 'lucide-react';
-import type { ModelRequest, ModelResults, StudioTarget } from '../../shared/result-models';
-import type { ActivitySource } from './result-activity';
+import { studioPathNames, type ModelRequest, type ModelResults, type StudioTarget } from '../../shared/result-models';
+import type { TeamHistory } from '../team-changelog';
+import { resultActivity, type ActivityRow } from './result-activity';
+import { studioPathOffers, type StudioPathOffer } from './studio-path-offer';
+import { ResultOverview } from './ResultOverview';
+import { RepositoryReport } from './RepositoryReport';
 import { resultPreviewCopy } from './result-preview-copy';
 import { ResultActivity } from './ResultActivity';
 import './result-preview.css';
@@ -10,16 +14,16 @@ import { ResultSite } from './ResultSite';
 const Viewer = lazy(() => import('./ResultModelViewer').then(m => ({ default: m.ResultModelViewer })));
 
 type Props = React.ComponentProps<typeof ResultActivity> & {
-  version: number; website: ReactNode; children: ReactNode; webHead?: string;
+  version: number; website: ReactNode; children: ReactNode; webHead?: string; teamHistory?: TeamHistory;
 };
 
 // Keep card worktree choices separate from both the project checkout and the attached Studio window.
-function drafts({ projectId, remote, items, snapshot }: ActivitySource) {
+function drafts(history: ActivityRow[], remote: Props['remote']) {
   const sources = new Map<string, { title: string; draft: NonNullable<ModelRequest['draft']> }>();
-  for (const item of items) {
-    if (item.projectId !== projectId || item.superseded || item.canOpenCard === false || sources.has(item.cardId)) continue;
+  for (const { item, draft } of history) {
+    if (item.superseded || item.canOpenCard === false || sources.has(item.cardId)) continue;
     if (remote ? item.source !== 'team' || !item.runId || !['finished','integrated'].includes(item.state)
-      : item.source !== 'local' || !snapshot?.sessions?.some(s => s.id === item.sessionId && s.cardId === item.cardId && s.worktreePath)) continue;
+      : item.source !== 'local' || !draft) continue;
     sources.set(item.cardId, { title: item.cardTitle, draft: { cardId: item.cardId, ...(remote && { runId: item.runId }) } });
   }
   return sources;
@@ -32,6 +36,7 @@ function useModels(props: Props, draft: ModelRequest['draft'], suggest?: string)
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
+  const pending = useRef<Pick<ModelRequest, 'studioId' | 'studioPath' | 'studioCardId'> | undefined>(undefined);
   const scope = { projectId, ...(remote && { remote: { workspaceId: remote.workspaceId, projectId, expectedMemberId: remote.expectedMemberId } }) };
   const key = JSON.stringify([projectId, remote?.workspaceId, remote?.expectedMemberId, draft, suggest]);
   const running = items.some(item => item.projectId === projectId && !item.superseded && item.state === 'running');
@@ -39,12 +44,12 @@ function useModels(props: Props, draft: ModelRequest['draft'], suggest?: string)
     (!remote || item.source === 'team') && (!draft || item.cardId === draft.cardId))
     .slice(0, 12).map(item => [item.id, item.state, item.at].join('/')).join('|');
 
-  async function read(studioId?: string | null) {
+  async function read(studioId?: string | null, studioPath?: string, studioCardId?: string) {
     if (!window.studio.resultModels) return;
     const token = ++request.current;
     setBusy(true);
     try {
-      let current = await window.studio.resultModels({ ...scope, draft, studioId });
+      let current = await window.studio.resultModels({ ...scope, draft, studioId, studioPath, studioCardId });
       let found: string | undefined;
       if (request.current !== token) return;
       // Only a confirmed local card with its own worktree is eligible for automatic preview.
@@ -80,13 +85,23 @@ function useModels(props: Props, draft: ModelRequest['draft'], suggest?: string)
       window.clearTimeout(timer);
       if (!document.hidden) timer = window.setTimeout(() => void read(), 550);
     }
-    if (delayed) schedule(); else void read();
+    const approval = pending.current;
+    pending.current = undefined;
+    if (approval && !draft && !suggest) void read(approval.studioId, approval.studioPath, approval.studioCardId);
+    else if (delayed) schedule(); else void read();
+    const reset = (change: Event) => {
+      if (change instanceof CustomEvent && change.detail !== 'studio-models') return;
+      setResults(undefined);
+      void read();
+    };
+    window.addEventListener('branchloom:extensions-changed', reset);
     window.addEventListener('focus', schedule);
     document.addEventListener('visibilitychange', schedule);
     return () => {
       request.current++;
       window.clearTimeout(timer);
       window.removeEventListener('focus', schedule);
+      window.removeEventListener('branchloom:extensions-changed', reset);
       document.removeEventListener('visibilitychange', schedule);
     };
   }, [key, version, event]);
@@ -98,101 +113,192 @@ function useModels(props: Props, draft: ModelRequest['draft'], suggest?: string)
     return () => window.clearInterval(timer);
   }, [running, busy, failed, key]);
 
-  return { scope, results, busy, failed, read, suggested };
+  function connect(studioId: string, studioPath: string, studioCardId?: string) {
+    // The user explicitly switches from a worktree to Studio. Consume the
+    // approval once, when the project source replaces the draft in this view.
+    if (draft || suggest) pending.current = { studioId, studioPath, studioCardId };
+    else void read(studioId, studioPath, studioCardId);
+  }
+  return { scope, results, busy, failed, read, suggested, connect };
 }
 
-export function ResultPreview(props: Props) {
-  const { language, remote, snapshot, website, children } = props;
-  const t = resultPreviewCopy(language);
-  const [tab, setTab] = useState<'models' | 'web'>();
-  const [card, setCard] = useState<string>();
-  const [setup, setSetup] = useState(false);
-  const [targets, setTargets] = useState<StudioTarget[]>();
+function useStudioExtension() {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    let epoch = 0;
+    async function read() {
+      const current = ++epoch;
+      setEnabled(false);
+      if (!window.studio.extensionCatalog) return;
+      try {
+        const entries = await window.studio.extensionCatalog();
+        if (epoch === current) setEnabled(entries.some(entry => entry.id === 'studio-models' && entry.enabled));
+      } catch { /* Optional extensions stay hidden until confirmed. */ }
+    }
+    const refresh = (event: Event) => {
+      if (!(event instanceof CustomEvent) || event.detail === 'studio-models') void read();
+    };
+    void read();
+    window.addEventListener('branchloom:extensions-changed', refresh);
+    return () => { epoch++; window.removeEventListener('branchloom:extensions-changed', refresh); };
+  }, []);
+  return enabled;
+}
+
+function StudioPicker({ t, cards, offers, scope, busy, initial, choose }: {
+  t: ReturnType<typeof resultPreviewCopy>; cards: { id: string; title: string }[];
+  offers: StudioPathOffer[];
+  scope: ReturnType<typeof useModels>['scope']; busy: boolean; initial: ModelResults['studio'];
+  choose: (target: StudioTarget, objectPath: string, cardId?: string) => void;
+}) {
+  const [path, setPath] = useState(initial?.objectPath ?? '');
+  const [cardId, setCardId] = useState(initial?.cardId ?? '');
+  const [picked, setPicked] = useState<StudioPathOffer>();
+  const [targets, setTargets] = useState<StudioTarget[] | null>();
+  const [target, setTarget] = useState<StudioTarget>();
   const [finding, setFinding] = useState(false);
-  const content = useRef<HTMLDivElement>(null);
-  const details = useRef<HTMLDivElement>(null);
-  const sources = drafts(props);
-  const selected = card ? sources.get(card)?.draft : undefined;
-  const recent = !remote && card === undefined ? props.items.find(item => item.source === 'local' &&
-    item.projectId === props.projectId && !item.superseded && item.state === 'finished' && sources.has(item.cardId)) : undefined;
-  const { scope, results, busy, failed, read, suggested } = useModels(props, selected, recent?.cardId);
-  const draft = selected ?? (suggested ? sources.get(suggested)?.draft : undefined);
-  const models = results?.models;
-  const showModels = tab ? tab === 'models' : !!models?.length || !!results?.studio;
-  const shared = !!remote || !!snapshot?.team;
+  const valid = !!studioPathNames(path);
+  const allowed = (!cardId || cards.some(card => card.id === cardId)) && (!picked || offers.some(row =>
+    row.sessionId === picked.sessionId && row.cardId === picked.cardId && row.path === picked.path));
 
   async function find() {
     setFinding(true);
+    setTarget(undefined);
+    setTargets(undefined);
     try { setTargets(await window.studio.resultStudioTargets(scope)); }
-    catch { setTargets([]); }
+    catch { setTargets(null); }
     finally { setFinding(false); }
   }
 
-  function showPreview(next: 'models' | 'web') {
-    setTab(next);
-    if (content.current) content.current.scrollTop = 0;
-  }
+  return <div className="result-preview-setup">
+    <p>{t('hint')}</p>
+    {offers.length > 0 && <div className="result-studio-offers">
+      <span>{t('fromReport')}</span>
+      {offers.map(offer => <button key={offer.sessionId} type="button" className="text-button"
+        disabled={busy || finding} onClick={() => {
+          setPath(offer.path); setCardId(offer.cardId); setPicked(offer); setTarget(undefined);
+        }}><bdi>{cards.find(card => card.id === offer.cardId)?.title}</bdi>
+        <code><bdi>{offer.path}</bdi></code></button>)}
+    </div>}
+    <div className="result-preview-choices">
+      <label>{t('path')}
+        <input value={path} placeholder="Workspace/Shop/Counter" autoComplete="off" spellCheck={false}
+          aria-invalid={!!path && !valid} maxLength={512} onChange={event => {
+            setPath(event.currentTarget.value); setPicked(undefined); setTarget(undefined);
+          }} />
+      </label>
+      {cards.length > 0 && <label>{t('card')}
+        <select value={cardId} onChange={event => {
+          setCardId(event.currentTarget.value); setPicked(undefined); setTarget(undefined);
+        }}>
+          <option value="">{t('unlinked')}</option>
+          {cards.map(card => <option value={card.id} key={card.id}>{card.title}</option>)}
+        </select>
+      </label>}
+      <button type="button" disabled={finding || busy} onClick={() => void find()}>{finding ? t('loading') : t('search')}</button>
+      {targets?.map(row => <button key={row.id} type="button" disabled={busy || finding || !valid || !allowed}
+        aria-pressed={target?.id === row.id} onClick={() => setTarget(row)}><bdi>{row.file}</bdi></button>)}
+    </div>
+    {target && allowed && valid && <div className="result-preview-tools result-studio-approval">
+      <bdi>{target.file}</bdi><code><bdi>{path}</bdi></code>
+      <button type="button" disabled={busy || finding} onClick={() => choose(target, path, cardId || undefined)}>
+        {t('approve')}</button>
+    </div>}
+    {!!path && !valid && <p role="status">{t('pathError')}</p>}
+    {(targets === null || !allowed) && <p role="status">{t('refused')}</p>}
+    {targets?.length === 0 && <p role="status">{t('missing')}</p>}
+  </div>;
+}
 
-  function showChecks() {
+export function ResultPreview(input: Props) {
+  const { language, remote, snapshot, website, children, teamHistory, projectId } = input;
+  const t = resultPreviewCopy(language);
+  const enabled = useStudioExtension();
+  const [card, setCard] = useState<string>();
+  const [setup, setSetup] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+  const details = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const site = useRef<HTMLDivElement>(null);
+  const cards = remote ? teamHistory?.resultCards ?? [] :
+    snapshot?.cards.filter(card => card.projectId === projectId && !card.archivedAt) ?? [];
+  const visible = new Set(cards.map(row => row.id));
+  const props = remote ? { ...input, items: input.items.filter(item => item.source === 'team' && visible.has(item.cardId)) } : input;
+  const history = resultActivity(props).history;
+  const sources = drafts(history, remote);
+  const selected = card ? sources.get(card)?.draft : undefined;
+  const recent = !remote && card === undefined ? props.items.find(item => item.source === 'local' &&
+    item.projectId === projectId && !item.superseded && item.state === 'finished' && sources.has(item.cardId)) : undefined;
+  const { scope, results, busy, failed, read, suggested, connect } = useModels(props, selected, recent?.cardId);
+  const draft = selected ?? (suggested ? sources.get(suggested)?.draft : undefined);
+  const offers = enabled ? studioPathOffers(props, history, draft?.cardId) : [];
+  const canConnect = enabled && (!draft || offers.length > 0);
+  const linked = cards.find(row => row.id === results?.studio?.cardId);
+  const studio = enabled && (!results?.studio?.cardId || linked) ? results?.studio : undefined;
+  const models = studio ? results?.models : results?.models.filter(model => model.source !== 'studio');
+  const hasModels = !!models?.length;
+  const partial = !!results?.rejected || !!results?.missingTextures || models?.some(model => model.skipped > 0);
+  const showStage = hasModels || partial || !!draft || !!studio || failed || results?.noCheckout;
+
+  function jump(target?: HTMLDivElement | null) {
     const pane = content.current;
-    const checks = details.current;
-    if (!pane || !checks) return;
-    // scrollIntoView can move the app shell as well as this pane, clipping the header.
-    checks.focus({ preventScroll: true });
-    pane.scrollTop = checks.offsetTop - 12;
+    if (!pane) return;
+    // scrollIntoView also moves the app shell and can clip the header on repeated clicks.
+    target?.focus({ preventScroll: true });
+    pane.scrollTop = target ? target.offsetTop - 12 : 0;
   }
 
   return <>
     <div className="result-preview-bar">
       <div className="result-preview-switch" role="group" aria-label={t('title')}>
-        <button type="button" aria-pressed={showModels} onClick={() => showPreview('models')}><Box size={17} />{t('models')}</button>
-        <button type="button" aria-pressed={!showModels} onClick={() => showPreview('web')}><Globe size={17} />{t('web')}</button>
+        <button type="button" onClick={() => jump()}>{t('overview')}</button>
+        {props.webHead && <button type="button" onClick={() => jump(site.current)}><Globe size={17} />{t('web')}</button>}
+        {hasModels && <button type="button" onClick={() => jump(stage.current)}><Box size={17} />{t('models')}</button>}
       </div>
       <div className="result-preview-tools">
-        {showModels && sources.size > 0 && <select aria-label={t('source')} value={draft?.cardId ?? ''} onChange={e => {
-          setSetup(false); setCard(e.target.value); showPreview('models');
+        {sources.size > 0 && <select aria-label={t('source')} value={draft?.cardId ?? ''} onChange={e => {
+          setSetup(false); setCard(e.target.value); jump();
         }}>
-          <option value="">{t(remote ? 'team' : 'current')}</option>
+          <option value="">{t('source')} · {t(remote ? 'team' : 'current')}</option>
           {[...sources].map(([id, entry]) => <option key={id} value={id}>{t('draft')} · {entry.title}</option>)}
         </select>}
-        {showModels && !draft && !failed && <button type="button" aria-expanded={setup} onClick={() => { showPreview('models'); setSetup(!setup); }}>
-          <Plug size={15} />{results?.studio ? 'Studio' : t('connect')}</button>}
-        <button className="result-preview-checks" type="button" onClick={showChecks}><ListChecks size={16} />{t('checks')}</button>
+        {canConnect && <button type="button" className="result-studio-connect" aria-expanded={setup}
+          onClick={() => { jump(); setSetup(!setup); }}>
+          <Plug size={15} />{studio ? 'Studio' : t('connect')}</button>}
+        <button className="result-preview-checks" type="button" onClick={() => jump(details.current)}>
+          <ListChecks size={16} />{t('checks')}</button>
       </div>
     </div>
     <div className="project-result-content" ref={content}>
+      {canConnect && setup && <StudioPicker key={draft?.cardId ?? ''} t={t} cards={cards} offers={offers}
+        scope={scope} busy={busy} initial={studio} choose={(target, path, id) => {
+          setSetup(false); setCard(''); connect(target.id, path, id);
+        }} />}
+      {studio && <div className="result-studio-binding result-preview-tools">
+        <bdi>{studio.file}</bdi><code><bdi>{studio.objectPath}</bdi></code>
+        {linked && <button type="button" onClick={() => props.onOpenCard(linked.id)}><bdi>{linked.title}</bdi></button>}
+        <button className="result-studio-disconnect" type="button" onClick={() => { setSetup(false); void read(null); }}>
+          {t('disconnect')}<X size={14} /></button>
+      </div>}
+      <ResultOverview {...props} />
       <div className="result-preview" aria-busy={busy}>
-        <div hidden={!showModels} className="result-preview-stage">
-          {failed && <p role="status">{t('denied')}</p>}
-          {!failed && !draft && (setup || (!models?.length && !busy)) && <div className="result-preview-setup">
-            <p>{t('files')} <code>BranchloomPreview/</code>. {shared && t('shared')}</p>
-            <p>{t('hint')}</p>
-            <div className="result-preview-choices">
-              {results?.studio && <button type="button" disabled={busy} onClick={() => { setTargets(undefined); void read(null); }}>
-                <bdi>{results.studio.file}</bdi> · {t('disconnect')}<X size={14} /></button>}
-              <button type="button" disabled={finding || busy} onClick={() => void find()}>{finding ? t('loading') : t('search')}</button>
-              {targets?.map(target => <button key={target.id} type="button" disabled={busy || finding}
-                onClick={() => { setTargets(undefined); setSetup(false); void read(target.id); }}>
-                <bdi>{target.file}</bdi></button>)}
-            </div>
-            {targets?.length === 0 && !finding && <p role="status">{t('missing')}</p>}
-          </div>}
-          {busy && !results && <p role="status">{t('loading')}</p>}
-          {results?.issue && <p role="status">{t(results.issue)}</p>}
-          {results?.noCheckout && <p role="status">{t('denied')}</p>}
-          {results && (results.rejected > 0 || !!results.missingTextures || results.models.some(m => m.skipped > 0)) &&
-            <p role="status">{t('partial')}</p>}
-          {draft && results && !models?.length && <p role="status">{t('folder')}</p>}
-          {!!models?.length && <Suspense fallback={<p role="status">{t('loading')}</p>}>
-            <Viewer models={models} active={showModels} language={language} draft={!!draft} />
+        {showStage && <div ref={stage} className="result-preview-stage" role="region" aria-label={t('models')} tabIndex={-1}>
+          {failed && <p role="status">{t(enabled && !draft ? 'refused' : 'denied')}</p>}
+          {studio && results?.issue && <p role="status">{t(results.issue)}</p>}
+          {results?.noCheckout && !studio && <p role="status">{t('denied')}</p>}
+          {partial && <p role="status">{t('partial')}</p>}
+          {draft && results && !hasModels && <p role="status">{t('folder')}</p>}
+          {hasModels && <Suspense fallback={<p role="status">{t('loading')}</p>}>
+            <Viewer models={models!} active language={language} draft={!!draft} />
           </Suspense>}
-        </div>
-        <div className="result-website" hidden={showModels}>
-          {props.webHead && !remote && typeof window.studio.resultWebsiteFrame === 'function' && (!busy || results) &&
-            <ResultSite key={props.webHead} head={props.webHead} projectId={props.projectId}
-              language={language} active={!showModels} />}
+        </div>}
+        {busy && (enabled || draft) && <p role="status">{t('loading')}</p>}
+        <div ref={site} className="result-website" tabIndex={-1}>
           {website}
+          {props.webHead && !remote && typeof window.studio.resultWebsiteFrame === 'function' &&
+            <ResultSite key={props.webHead} head={props.webHead} projectId={projectId} language={language} active />}
         </div>
+        {!remote && !snapshot?.team && <RepositoryReport key={projectId} language={language} projectId={projectId} />}
       </div>
       <ResultActivity {...props} />
       <div className="result-checks" tabIndex={-1} ref={details} aria-label={t('checks')} role="region">

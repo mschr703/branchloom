@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DeviceManagerService } from '../../src/main/device-manager';
 import type { runDeviceManager } from '../../src/main/device-manager-cli';
-import type { runTeamSpecialist } from '../../src/main/team-manager-specialist-cli';
+import { runTeamSpecialist, teamSpecialistPrompt } from '../../src/main/team-manager-specialist-cli';
+import { CustomRoles } from '../../src/main/custom-roles';
 import { StudioStore } from '../../src/main/store';
 import { TeamConnectionStore, type TeamConnectionSecret } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
@@ -86,6 +87,159 @@ function fixture(scope = identity(), file = ':memory:') {
   return { scope, connections, connection, workspace, roster, manager, board, overview, remote, run, agent, review, enable, preview, approval };
 }
 type Fixture = ReturnType<typeof fixture>;
+async function delegate(f: Fixture, patch: Partial<import('../../src/shared/manager-delegation').ManagerDelegation> = {}) {
+  return service.save({ ...f.scope, agentId: f.agent.id, expectedRevision: 1, delegation: { confirmed: true,
+    revision: 0, policy: { roles: ['design', 'disclosure'], actions: ['question', 'handoff'], calls: 5, repeats: 1, seconds: 90, ...patch } } });
+}
+
+const mission = 'Achte bei der Tastaturbedienung auf den sichtbaren Fokus.';
+async function addDesignGuidance(f: Fixture, agentId: string) {
+  const { workspaceId, memberId, projectId } = f.scope;
+  const roles = new CustomRoles(store, { ...f.remote, checkoutSession: async () => ({ memberId }) } as unknown as TeamRemoteClient);
+  return roles.handle({ team: { workspaceId, expectedMemberId: memberId }, projectId, revision: 0, action: 'save',
+    role: { agentId, advisor: 'design', mode: 'context', name: 'Fokusprüfung', mission, tools: [], skills: [] } });
+}
+
+async function designerFixture() {
+  const f = fixture();
+  await f.enable();
+  await delegate(f, { calls: 1, repeats: 0, roles: ['design'], actions: ['question'], seconds: 180 });
+  const designer = store.saveAgent({ ...f.agent, id: undefined, role: 'design', name: 'Design' });
+  f.board.cards[1]!.title = 'Shop';
+  const ask = 'Wie lässt sich die Tastaturbedienung im Shop prüfen?';
+  const request = (preview: Awaited<ReturnType<Fixture['preview']>>) => service.start({
+    ...f.scope, question: ask, confirmed: true, approval: preview.approval, specialistDecision: preview.specialistDecision });
+  return { ...f, designer, request, ask };
+}
+
+it('keeps legacy assignments unchanged and routes private role notes only to their assigned reviewer', async () => {
+  const f = await designerFixture();
+  const first = await f.preview(f.ask);
+  expect(first.specialists![0]!.task).not.toHaveProperty('guidance');
+  await addDesignGuidance(f, f.designer.id);
+  await expect(f.request(first)).rejects.toThrow(errors.changed);
+  const second = await f.preview(f.ask);
+  expect(second.specialists![0]!.task.guidance).toContain(mission);
+  expect(second.specialists![1]!.task).not.toHaveProperty('guidance');
+  await f.request(second);
+  expect(teamSpecialistPrompt(f.review.mock.calls[0]![2])).toContain(mission);
+  expect(JSON.stringify(f.run.mock.calls[0])).not.toContain(mission);
+  store.saveAgent({ ...f.designer, enabled: false });
+  store.saveAgent({ ...f.agent, id: undefined, role: 'design', name: 'Another designer' });
+  expect((await f.preview(f.ask)).specialists![0]!.task).not.toHaveProperty('guidance');
+});
+
+it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('consults a real bounded specialist with private project guidance', async () => {
+  const f = await designerFixture();
+  await addDesignGuidance(f, f.designer.id);
+  f.review.mockImplementationOnce(runTeamSpecialist);
+  const offer = await f.preview(f.ask);
+  expect(offer.specialistDecision).toBeTruthy();
+  expect(offer.specialists![0]!.task.guidance).toContain(mission);
+  const response = await f.request(offer);
+  expect(response.specialists![0]!.question).toMatch(/\?$/);
+  expect(response.delegation).toMatchObject({ used: 1, recent: [{ action: 'question', role: 'design', status: 'answered' }] });
+  expect(f.review).toHaveBeenCalledOnce();
+  expect(JSON.stringify(f.run.mock.calls[0])).not.toContain(mission);
+}, 210_000);
+
+it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('answers with a real specialist and real device manager under a single grant', async () => {
+  const f = await designerFixture();
+  await addDesignGuidance(f, f.designer.id);
+  const original = structuredClone(f.board);
+  service.dispose();
+  // Synthetic remote reads and an in-memory profile library. Both CLI calls use the production runner.
+  service = new DeviceManagerService(store, f.connections, f.remote, origin);
+  const offer = await f.preview(f.ask);
+  expect(offer.specialistDecision).toBeTruthy();
+  const response = await f.request(offer);
+  expect(response.answer.trim().length).toBeGreaterThan(10);
+  expect(response.references).toContain(original.cards[1]!.id);
+  expect(response.specialists).toHaveLength(1);
+  expect(response.specialists![0]!.question).toMatch(/\?$/);
+  expect(response.attempts).toEqual(2);
+  expect(response.delegation).toMatchObject({ used: 1, recent: [{ action: 'question', role: 'design', status: 'answered' }] });
+  expect(f.board).toEqual(original);
+  expect(f.run).not.toHaveBeenCalled();
+  expect(f.review).not.toHaveBeenCalled();
+  console.info(JSON.stringify({ specialist: response.specialists![0]!.question, manager: response.answer,
+    attempts: response.attempts, cited: response.references.length, usage: [response.specialists![0]!.tokens, response.managerTokens] }));
+}, 210_000);
+
+it('keeps delegation off by default and enforces project, discipline, rolling budget and repeat limits independently', async () => {
+  const f = fixture();
+  await f.enable();
+  store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Specialist' });
+  const ask = 'Wer braucht Zugriff?';
+  const manual = await f.preview(ask);
+  expect(manual.specialists).toHaveLength(1);
+  expect(manual.specialistDecision).toBeUndefined();
+  await expect(service.start({ ...f.scope, question: ask, confirmed: true, approval: manual.approval,
+    specialistDecision: randomUUID() })).rejects.toThrow(errors.input);
+  await expect(delegate(f, { calls: 10 })).rejects.toThrow(errors.input);
+  await expect(delegate(f, { euros: 1 } as never)).rejects.toThrow(errors.input);
+  const other = { ...f.scope, projectId: randomUUID() };
+  f.workspace.projects.push({ ...f.workspace.projects[0]!, id: other.projectId });
+  await delegate(f, { calls: 2, roles: ['disclosure'], actions: ['question'], repeats: 0 });
+  f.remote.teamManagerCoordination.mockResolvedValueOnce({ ...f.overview, projectId: other.projectId });
+  expect((await service.settings(other)).delegation).toBeUndefined();
+  await expect(delegate(f)).rejects.toThrow(errors.changed);
+  const request = async () => {
+    const preview = await f.preview(ask);
+    expect(preview.specialistDecision).toBeTruthy();
+    return service.start({ ...f.scope, question: ask, confirmed: true, approval: preview.approval,
+      specialistDecision: preview.specialistDecision });
+  };
+  expect((await request()).delegation).toMatchObject({ used: 1, recent: [{ action: 'question', role: 'disclosure', status: 'answered' }] });
+  expect((await f.preview(ask)).delegationBlocked).toBe(true);
+  await expect(request()).rejects.toThrow(errors.limit);
+  f.board.cards[0]!.id = randomUUID();
+  expect((await f.preview(ask)).delegationBlocked).toBeUndefined();
+  expect((await request()).delegation?.used).toBe(2);
+  await expect(request()).rejects.toThrow(errors.limit);
+  expect(f.review).toHaveBeenCalledTimes(2);
+  expect(f.run).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify((await service.settings(f.scope)).delegation)).not.toContain('Anmeldung');
+  await service.save({ ...f.scope, expectedRevision: 1, agentId: f.agent.id, delegation: { confirmed: true, revision: 1, policy: null } });
+  expect((await f.preview(ask)).specialistDecision).toBeUndefined();
+});
+
+it('cancels the live specialist on the project deadline and starts no manager or retry', async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  await f.enable();
+  await delegate(f, { seconds: 15 });
+  store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Specialist' });
+  f.review.mockImplementationOnce((_agent, signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error(errors.cancelled)), { once: true });
+  }));
+  const ask = 'Wer braucht Zugriff?';
+  const preview = await f.preview(ask);
+  const outcome = expect(service.start({ ...f.scope, confirmed: true, question: ask, approval: preview.approval,
+    specialistDecision: preview.specialistDecision })).rejects.toThrow(errors.timeout);
+  await vi.advanceTimersByTimeAsync(15_001);
+  await outcome;
+  expect((await service.settings(f.scope)).delegation?.recent[0]?.status).toBe('stopped');
+  expect(f.run).not.toHaveBeenCalled();
+  expect(f.review).toHaveBeenCalledTimes(1);
+});
+
+it('keeps named cards in the byte-bounded preview and resolves citations against the reordered board', async () => {
+  const f = fixture();
+  await f.enable();
+  const base = f.board.cards[0]!;
+  f.board.cards = Array.from({ length: 200 }, () => ({ ...base, title: '設計'.repeat(70), id: randomUUID() }));
+  const last = f.board.cards.at(-1)!;
+  last.title = 'Rechnungsexport';
+  const ask = 'Wie läuft der Rechnungsexport?';
+  const preview = await f.preview(ask);
+  expect(preview.truncated).toBe(true);
+  expect(preview.cards[0]!.title).toBe(last.title);
+  f.run.mockResolvedValueOnce({ answer: 'Eine Planung ist sichtbar.', references: [1], proposals: [] });
+  const result = await service.start({ ...f.scope, question: ask, confirmed: true, approval: preview.approval });
+  expect(result.references).toEqual([last.id]);
+  expect(f.run.mock.calls[0]![0].partial).toBe(true);
+});
 
 async function runQuestion() {
   const f = fixture();
@@ -321,6 +475,7 @@ it('binds distinct usage to the private replies only, keeping missing reports un
 it('delegates for this question only, rejects mixed grants and requires manager input to cite the reviewed card', async () => {
   const f = fixture();
   await f.enable();
+  await delegate(f);
   const designer = store.saveAgent({ ...f.agent, id: undefined, role: 'design', name: 'Design' });
   store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Security' });
   f.board.cards[0]!.title = 'Anmeldung';
@@ -353,6 +508,7 @@ it('delegates for this question only, rejects mixed grants and requires manager 
 it('limits automatic routing to an unambiguous active source, explicit subject and distinct local profile', async () => {
   const f = fixture();
   await f.enable();
+  await delegate(f);
   const ask = 'Wer braucht Zugriff?';
   expect((await f.preview(ask)).specialistDecision).toBeUndefined();
   store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Security' });
@@ -375,6 +531,7 @@ it('limits automatic routing to an unambiguous active source, explicit subject a
 it('narrows a topic to the current card and its recorded dependencies, with no arbitrary chat or agent text', async () => {
   const f = fixture();
   await f.enable();
+  await delegate(f);
   const [first, second] = f.board.cards;
   const reviewer = store.saveAgent({ ...f.agent, id: undefined, role: 'review', name: 'Review' });
   second!.title = 'Shop';
@@ -1092,6 +1249,7 @@ async function followupFixture(role: 'design' | 'disclosure' = 'design', pin = t
   f.roster[1] = { ...f.roster[1]!, role: 'admin', canStartAgent: true, canManageTask: true, projectAccess: 'edit' };
   const agent = store.saveAgent({ ...f.agent, id: undefined, name: 'Specialist', role: role === 'design' ? 'design' : 'review' });
   await f.enable();
+  await delegate(f, { roles: [role], actions: ['handoff'] });
   const skills = new ReviewSkillsService(store, { workspace: async () => f.workspace, checkoutSession: async () => ({ memberId }) } as
     unknown as TeamRemoteClient, () => service.cancelProject(projectId), fetch, scope => service.settings(scope));
   const team = { workspaceId, expectedMemberId: memberId };
@@ -1143,6 +1301,20 @@ it.each(['design', 'disclosure'] as const)('uses exactly one explicitly chosen %
   await expect(f.send(command)).rejects.toThrow(errors.changed);
   expect((await f.inspect()).offers).toEqual([]);
   expect(f.review).toHaveBeenCalledOnce();
+});
+
+it('binds a private handoff assignment to the reviewed role notes and invalidates stale offers', async () => {
+  const f = await followupFixture();
+  f.finish();
+  const initial = await f.inspect();
+  expect(initial.profiles[0]).not.toHaveProperty('guidance');
+  await addDesignGuidance(f, f.agent.id);
+  const ask = (approval: string) => f.send({ action: 'ask', confirmed: true, approval });
+  await expect(ask(initial.offers[0]!.approval)).rejects.toThrow(errors.changed);
+  const next = await f.inspect();
+  expect(next.profiles[0]!.guidance).toContain(mission);
+  await ask(next.offers[0]!.approval);
+  expect(f.review.mock.calls[0]![2].guidance).toContain(mission);
 });
 
 it('does not interpret the only matching profile as permission or accept a crafted activation', async () => {

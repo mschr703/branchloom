@@ -76,3 +76,8 @@
   .project-calendar-legend small { display: none; }
 }
 @container project-calendar (max-width: 650px) { .project-calendar-day { min-height: 57px; padding: 5px; } .project-calendar-day-counts { margin-top: 3px; font-size: 10px; } .project-calendar-day-counts span { font-size: 0; height: 5px; width: 16px; border-radius: 2px; background: currentColor; } .project-calendar-legend small { width: 100%; margin-left: 0; } }
+.project-calendar-legend .calendar-outcomes {
+  display: inline-flex; gap: 6px; align-items: center; min-height: 36px; cursor: pointer; color: var(--text); font-size: 13px;
+}
+.calendar-outcomes input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.calendar-outcomes input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

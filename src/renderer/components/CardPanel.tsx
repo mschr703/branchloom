@@ -1,6 +1,7 @@
 import { AgentIdentity } from './AgentIdentity';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
+import { viewName } from '../project-views';
 import { languageLocale } from '../language';
 import { workCopy } from './work-chat-copy';
 import { useUiLanguage } from '../ui-language';
@@ -35,6 +36,7 @@ import type { CardRunGate } from '../../shared/parallel-runs';
 import type { CardCriterionEvidenceKind } from '../../shared/card-acceptance';
 import { CardQaPanel } from './CardQaPanel';
 import { CardBugReplayPanel } from './CardBugReplayPanel';
+import { roleCopy } from './role-copy';
 import { PrDraftPanel } from './PrDraftPanel';
 import { OutputErrorPanel } from './OutputErrorPanel';
 import { ConflictRadarNotice } from './ConflictRadarNotice';
@@ -69,6 +71,7 @@ const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => 
 interface Props {
   focusDisclosureReview?: { id: string; token: number } | null;
   onOpenWorkChat?: (cardId: string) => void;
+  onOpenHistory?: (cardId: string) => void;
   onOpenPrivateChat?: (cardId: string) => void;
   onOpenTeamChat?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
@@ -102,7 +105,7 @@ export function CardConversationActions({ card, onOpenWorkChat, onOpenPrivateCha
   </>;
 }
 
-export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
   const besideChat = useChatBesideCard(true);
@@ -141,7 +144,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, c
   const [agentId, setAgentId] = useState('');
   const [prompt, setPrompt] = useState('');
   const promptField = useRef<HTMLTextAreaElement>(null);
-  const [checkFocus, setCheckFocus] = useState<{ cardId: string; field: 'prompt' | 'qa' } | null>(null);
+  const [checkFocus, setCheckFocus] = useState<{ cardId: string; field: 'prompt' | 'qa' | 'replay' } | null>(null);
   const [memoryChoice, setMemoryChoice] = useState<{ key: string; selection: CardMemorySelection } | null>(null);
   const [memoryRevision, setMemoryRevision] = useState(0);
   const [memoryNotice, setMemoryNotice] = useState<'' | 'memoryChanged' | 'memoryStale' | 'memoryUnknown'>('');
@@ -213,10 +216,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, c
     if (!checkFocus) return;
     setCheckFocus(null);
     if (checkFocus.cardId !== card.id) return;
-    const field = checkFocus.field === 'prompt' ? promptField.current
+    const field = checkFocus.field === 'prompt' ? promptField.current : checkFocus.field === 'replay' ? bugReplayRef.current
       : drawerRef.current?.querySelector<HTMLInputElement>('.card-qa input[type="url"]');
     field?.focus({ preventScroll: true });
-    if (field && field === promptField.current) field.setSelectionRange(field.value.length, field.value.length);
+    if (field && field === promptField.current) promptField.current.setSelectionRange(promptField.current.value.length, promptField.current.value.length);
     field?.scrollIntoView?.({ block: 'center' });
   }, [checkFocus, card.id]);
   useEffect(() => { setSessionChoice(focusSessionId ?? null); }, [card.id, focusSessionId]);
@@ -501,19 +504,25 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, c
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}><header className="drawer-header"><div><small title={card.id}>{t.card} #{card.id.slice(0, 6)} · {snapshot.columns.find((column) => column.id === card.columnId)?.name}{card.archivedAt ? ` · ${t.archived}` : ''}</small><h2 id={`card-dialog-title-${card.id}`}>{card.title}</h2><div className="card-header-tools">
           <CardConversationActions card={card} onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
+          {onOpenHistory && <button className="text-button" type="button" onClick={() => {
+            const dirty = teamEditing || description !== card.description || title !== card.title || priority !== card.priority ||
+              JSON.stringify(labels) !== JSON.stringify(card.labels) || labelDraft.trim() || prompt.trim();
+            if (!dirty || window.confirm(board('discard'))) onOpenHistory(card.id);
+          }}>{viewName('changelog', language)}</button>}
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
             focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
             focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}
             focusReportId={(criterionQaFocus ?? focusQaReport)?.id} hasPrompt={Boolean(prompt.trim())}
             paused={snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'}
             onOpenQa={() => setCheckFocus({ cardId: card.id, field: 'qa' })}
+            onOpenTests={workspaceId === null ? () => setCheckFocus({ cardId: card.id, field: 'replay' }) : undefined}
             onDraft={(question, target) => {
               if (lastCard.current.id !== card.id) return;
               setAgentId(target);
               setPrompt(old => old.includes(question) ? old : [old, question].filter(Boolean).join('\n\n'));
               setCheckFocus({ cardId: card.id, field: 'prompt' });
             }} />
-          <button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>{t.replays}</button></div></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label={t.close} onClick={closePanel}><X size={19} /></button></header>
+          <button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>{workspaceId === null ? roleCopy(language)('user') : t.replays}</button></div></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label={t.close} onClick={closePanel}><X size={19} /></button></header>
       <div className="drawer-content">
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
@@ -644,7 +653,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, c
         <div className="drawer-divider" />
         <CardQaPanel key={`qa-${card.id}`} card={card} onOpenDesignOverview={onOpenDesignOverview}
           onCheckDesign={id => setDirectDesign({ id, cardId: card.id, token: Date.now() })} focusReport={criterionQaFocus ?? focusQaReport} />
-        <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef} />
+        <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef}
+          localCard={workspaceId === null ? card : undefined} unsaved={workspaceId === null && unsavedCard} />
         <div className="drawer-divider" />
         <div className="section-heading" tabIndex={-1} ref={basisRef}><h3>{t.review}</h3></div>
         <p className="section-copy">{t.reviewHint}</p>

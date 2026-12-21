@@ -1,4 +1,5 @@
 import type { DeviceManagerCard } from './device-manager-cli';
+import type { DelegationState } from './manager-delegation';
 import type { TeamManagerProposal, TeamManagerScope } from './team-manager-coordination';
 
 /** Expected identity is a precondition. Main authenticates it independently for every request. */
@@ -7,6 +8,7 @@ export interface DeviceManagerScope extends TeamManagerScope {
 }
 
 export interface DeviceManagerSettings extends DeviceManagerScope {
+  delegation?: DelegationState;
   agentId: string | null;
   deputy?: import('./team-manager-deputy').DeputyAssignment;
   /** Acceptance changes when a deputy moves the same assignment between devices. */
@@ -18,6 +20,7 @@ export interface DeviceManagerSettings extends DeviceManagerScope {
 }
 
 export interface SaveDeviceManager extends DeviceManagerScope {
+  delegation?: Pick<DelegationState, 'revision' | 'policy'> & { confirmed: true };
   agentId: string | null;
   expectedRevision: number;
   assignmentId?: string;
@@ -35,6 +38,7 @@ export interface DeviceManagerRequest extends DeviceManagerScope {
 }
 
 export interface DeviceManagerPreview extends DeviceManagerSettings {
+  delegationBlocked?: boolean;
   focus?: ManagerFocus;
   runId?: string;
   agentQuestion?: import('./manager-agent-question').AgentQuestionAdvice;
@@ -59,6 +63,7 @@ export interface StartDeviceManager extends DeviceManagerRequest {
 
 /** All references are real card IDs resolved by Main from the confirmed numbered projection. */
 export interface DeviceManagerAnswer extends DeviceManagerScope {
+  delegation?: DelegationState;
   runId?: string;
   answer: string;
   draft?: { kind: 'before' | 'supplement'; text: string } & (ManagerFocus | { cardId?: never; revision?: never });

@@ -12,11 +12,14 @@ import { AgentView } from './components/AgentView';
 import { ProjectSettingsView, type SettingsSection } from './components/ProjectSettingsView';
 import { TeamPresenceReporter } from './components/TeamPresenceReporter';
 import { RemoteTeamBoardView } from './components/RemoteTeamBoardView';
+import { ConversationPlanProvider } from './components/ConversationPlan';
+import { ExtensionCatalog } from './components/ExtensionCatalog';
 import { ProjectCalendarView, TeamProjectCalendarView } from './components/ProjectCalendarView';
 import { CommandTerminalView } from './components/CommandTerminalView';
 import { MilestonesView } from './components/MilestonesView';
 import { SearchPalette, TeamSearchPalette } from './components/SearchPalette';
 import { ActivityView } from './components/ActivityView';
+import { ProjectHistoryNavigation } from './components/ProjectHistoryNavigation';
 import { DecisionInbox } from './components/DecisionInbox';
 import { ChangelogView } from './components/ChangelogView';
 import { ProjectPackageDialog } from './components/ProjectPackageDialog';
@@ -127,6 +130,7 @@ export function App() {
     if (currentView.current !== 'chat' && guards.current.chat && !guards.current.chat()) return false;
     return guards.current[currentView.current]?.() ?? true;
   }, []);
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [resultChat, setResultChat] = useState(false);
   const [chatDockOpen, setChatDockOpen] = useState(false);
@@ -797,6 +801,14 @@ export function App() {
     setChatDockOpen(false);
   };
   const pageKey = shared ? JSON.stringify([shared.workspaceId, shared.projectId, shared.expectedMemberId]) : projectId;
+  const [historyTarget, setHistoryTarget] = useState<{ page: string; cardId: string }>();
+  const historyCardId = historyTarget && historyTarget.page === pageKey && !accessLost ? historyTarget.cardId : undefined;
+  useLayoutEffect(() => {
+    if (view !== 'changelog' || !historyCardId) setHistoryTarget(undefined);
+  }, [view, historyCardId]);
+  function openCardHistory(cardId: string) {
+    if (pageKey && !accessLost && setView('changelog')) setHistoryTarget({ page: pageKey, cardId });
+  }
   const [feedQuestion, setFeedQuestion] = useState<{ projectId: string; id: string }>();
   const resultPage = Boolean(pageKey && pageKey === resultsFor && !accessLost && (localSnapshot || shared));
   const besideResults = resultPage && resultChat && !!chatWindow.onSideChange;
@@ -941,6 +953,7 @@ export function App() {
     return {
       ...common,
       board: () => <RemoteTeamBoardView {...target} language={language} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
+        onOpenHistory={openCardHistory}
         registerLeaveGuard={register.board}
         onOpenDesignProofs={!scope.expectedMemberId || accessLost ? undefined : (cardId, memberId) => {
           if (!accessLost && memberId === scope.expectedMemberId && setView('design'))
@@ -960,7 +973,7 @@ export function App() {
       design: () => <SharedDesignView {...scope} initialProofCardId={proofCardId} onOpenCard={openProjectCard} onOpenAgents={openAgents} registerLeaveGuard={register.design} />,
       milestones: () => <TeamMilestonesView {...scope} onOpenCard={openProjectCard} />,
       activity: () => collaboration('activity'),
-      changelog: () => <TeamChangelogView {...scope} onOpenCard={openProjectCard} />,
+      changelog: () => <TeamChangelogView {...scope} cardId={historyCardId} onOpenCard={openProjectCard} />,
       agents: () => <SharedAgentView {...scope} onOpenConversation={setView} onNavigate={setView} onOpenManager={openTeamManager} />,
       terminal: () => <TeamTerminalView {...scope} onOpenTeam={() => setView('team')} onOpenAgents={openAgents} registerLeaveGuard={register.terminal} />,
       settings: () => <ProjectSettingsView {...settings} sharedProject={{ ...scope, projectName: target.projectName }}
@@ -974,6 +987,7 @@ export function App() {
       board: () => <BoardView onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
         teamPresence={navigationPresence?.projectId === projectId && navigationPresence.workspaceId === selectedWorkspace ? navigationPresence.members : []}
         onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
+        onOpenHistory={openCardHistory}
         onOpenWorkChat={localChatReady ? id => {
           if (guards.current.chat && !guards.current.chat()) return;
           setWorkTarget({ cardId: id }); chatWindow.onBoardDiscussion(); setChatScope('agents'); setChatDockOpen(true);
@@ -983,7 +997,7 @@ export function App() {
         setWhiteboardOpenNodeId(nodeId); currentView.current = 'whiteboard'; setCurrentView('whiteboard');
           }} openIdeaId={ideaOpenId} openPlacement={ideaPlacementDraft?.projectId === snapshot.project.id && ideaPlacementDraft.ideaId === ideaOpenId ? ideaPlacementDraft.placement : null} onIdeaOpened={() => { setIdeaOpenId(null); setIdeaPlacementDraft(null); }} onNavigate={setView} registerLeaveGuard={register.ideas} language={language} />,
       activity: () => <ActivityView snapshot={snapshot} openSession={navigationTarget?.kind === 'session' ? navigationTarget : null} onSessionClosed={() => setNavigationTarget((old) => old?.kind === 'session' ? null : old)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onSaveSessionAsNote={saveSessionAsNote} />,
-      changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards}
+      changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards} cardId={historyCardId}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
       workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={navigateToWorktree} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} />,
       decisions: () => <DecisionInbox focusQuestion={feedQuestion?.projectId === snapshot.project.id ? feedQuestion.id : undefined} onFocusConsumed={() => setFeedQuestion(undefined)} teamReviews={selectedWorkspace && collaboration('reviews')} snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={navigateToQueue} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { if (setView('workflows')) setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={async (target) => { if (await openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} />,
@@ -1014,6 +1028,8 @@ export function App() {
     if (render) {
       const title = shared ? sharedViewName(view, language) : viewName(view, language);
       return <div className="view-area" ref={viewAreaRef} key={pageKey}>
+        <ProjectHistoryNavigation view={view} language={language} onView={setView}
+          cardId={historyCardId} onClearCard={() => setHistoryTarget(undefined)} />
         <Suspense fallback={<div className="content-message" role="status">{text.loadingView(title)}</div>}>
           {render()}
         </Suspense>
@@ -1060,11 +1076,12 @@ export function App() {
       <select id="project-select" hidden aria-hidden="true" tabIndex={-1} value={projectId ?? ''} onChange={(event) => chooseLocalProject(event.target.value || null)}>
         {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select>
-      {projectId ? <WorkspaceNavigation activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(localSnapshot, projectId)} teammates={teammates} /> : remoteBoard && remoteBoard.projectId ?
-        <SharedProjectNavigation activeView={view} language={language} teammates={teammates} onView={setView} />
+      {projectId ? <WorkspaceNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} onExtensions={() => setExtensionsOpen(true)} activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(localSnapshot, projectId)} teammates={teammates} /> : remoteBoard && remoteBoard.projectId ?
+        <SharedProjectNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} onExtensions={() => setExtensionsOpen(true)} activeView={view} language={language} teammates={teammates} onView={setView} />
         : <button type="button" className="nav-item" onClick={() => setView('team')}>{ui('openTeam')}</button>}
     </aside>
 
+    {extensionsOpen && <ExtensionCatalog language={language} onClose={() => setExtensionsOpen(false)} />}
     <main className="main-area">
       <header className={projectId || remoteBoard ? view === 'board' ? 'topbar topbar-board' : 'topbar topbar-context' : 'topbar'}>
         <div className="topbar-title">{welcoming && <div className="welcome-brand"><BranchloomMark />Branchloom
@@ -1144,6 +1161,12 @@ export function App() {
       {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={text.dismissError}>×</button></div> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
+      <ConversationPlanProvider pageKey={accessLost ? null : pageKey} workflows={view === 'workflows'} open={() => {
+        if ((currentView.current === 'workflows' && !canLeaveCurrentView()) || !setView('workflows')) return false;
+        setTeamWorkflowFocus(null);
+        setChatDockOpen(false);
+        return true;
+      }}>
       <CardChatLayout.Provider value={chatWindow.cardLayout}>{projectPage()}</CardChatLayout.Provider>
     {resultPage && selectedProject && <Suspense fallback={null}><ProjectResultView key={pageKey} inline
       projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? ''}
@@ -1230,6 +1253,7 @@ export function App() {
           </WorkHub>
         </Suspense></div>}
       </ProjectChatHost> : null}
+      </ConversationPlanProvider>
       </div>
     </main>
     <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}

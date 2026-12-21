@@ -3,6 +3,7 @@ import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Plus, RefreshCw
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
 import { calendarMonthDays, localDateKey } from '../calendar-model';
 import { teamCardCompletions, type TeamCalendarCard } from '../team-calendar-progress';
+import type { MeetingProposal } from '../meeting-proposal';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
 import { useUiLanguage } from '../ui-language';
@@ -57,6 +58,13 @@ const fromEvent = (event: TeamCalendarEvent): Form => ({ kind: event.kind, title
   participantIds: event.participantIds, cardId: event.cardId });
 const eventDay = (event: TeamCalendarEvent): string => localDateKey(new Date(event.startsAt));
 
+function proposedForm(proposal?: MeetingProposal): Form {
+  if (!proposal) return emptyForm();
+  const { original, title, kind, participantIds, cardId, startLocal, endLocal } = proposal;
+  if (original && proposal.action === 'cancel') return fromEvent(original);
+  return { ...emptyForm(), title, kind, participantIds, cardId, startLocal, endLocal, agenda: original?.agenda ?? '' };
+}
+
 type TimeField = 'start' | 'end';
 type TimePart = 'date' | 'time';
 function CalendarTime({ label, value, instants, instant, onChange, onOccurrence }: {
@@ -98,6 +106,8 @@ interface TeamCalendarProps {
   focusEvent?: { id: string; startsAt: string; token: number | string } | null;
   onOpenCard: (cardId: string) => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
+  proposal?: MeetingProposal;
+  onConfirmed?: (event: TeamCalendarEvent) => void;
 }
 
 export function TeamCalendarView(props: TeamCalendarProps) {
@@ -108,7 +118,7 @@ export function TeamCalendarView(props: TeamCalendarProps) {
 }
 
 function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, members, cards,
-  boardObservedAt, boardTruncated, focusEvent, onOpenCard, registerLeaveGuard }: TeamCalendarProps) {
+  boardObservedAt, boardTruncated, focusEvent, onOpenCard, registerLeaveGuard, proposal, onConfirmed }: TeamCalendarProps) {
   const language = useUiLanguage();
   const t = calendarCopy[language];
   const format = useMemo(() => calendarFormat(language), [language]);
@@ -120,8 +130,12 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   const [stale, setStale] = useState(false);
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [editing, setEditing] = useState<TeamCalendarEvent | null>(null);
-  const [form, setForm] = useState<Form>(emptyForm);
+  const [editing, setEditing] = useState<TeamCalendarEvent | null>(proposal?.original ?? null);
+  const [form, setForm] = useState<Form>(() => proposedForm(proposal));
+  const cancelOnly = proposal?.action === 'cancel';
+  const conflict = !!editing && !editing.cancelledAt && !!snapshot && !snapshot.events.some(event =>
+    event.id === editing.id && event.projectId === projectId && !event.cancelledAt &&
+    event.revision === editing.revision && event.startsAt === editing.startsAt);
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const detail = useRef<HTMLElement>(null);
@@ -159,6 +173,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     try {
       const next = await window.studio.teamCalendarEvents(scope);
       if (!current()) return;
+      if (next.projectId !== scope.projectId) { clearAccess(); setError({ key: 'staleLink' }); return; }
       setSnapshot(next); setStale(false);
       setError((previous) => source === 'poll' && previous === STALE_FOCUS_ERROR ? previous : '');
     } catch (reason) {
@@ -208,6 +223,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     setNotice(''); setError('');
     void window.studio.teamCalendarEvents(scope).then((current) => {
       if (!active || requestEpoch !== snapshotRequestEpoch.current) return;
+      if (current.projectId !== projectId) { clearAccess(); setError(STALE_FOCUS_ERROR); return; }
       setSnapshot(current); setStale(false);
       const target = current.events.find((event) => event.id === focusEvent.id &&
         event.startsAt === focusEvent.startsAt && !event.cancelledAt);
@@ -304,7 +320,8 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     detail.current?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.focus({ preventScroll: true });
   }
   async function save(cancelled = false) {
-    if (!snapshot || !canManage || busy || stale) return;
+    if (!snapshot || !canManage || busy || stale || conflict || (cancelled && !editing) ||
+      (proposal && (!!editing !== !!proposal.original || cancelled !== cancelOnly))) return;
     const epoch = editorEpoch.current;
     if (!form.title.trim() || [form.startLocal, form.endLocal].some((value) => !value.split('T')[0] || !value.split('T')[1])) {
       setError({ key: 'required' }); return;
@@ -322,12 +339,20 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     setBusy(true); setError(''); setNotice('');
     try {
       mutationId.current ??= crypto.randomUUID();
+      // A manager cancellation retains the exact original times, including zone and seconds.
+      const source = cancelOnly && editing ? editing : form;
       const result = await window.studio.saveTeamCalendarEvent({ ...scope,
         eventId: editing?.id ?? null, expectedRevision: editing?.revision ?? 0,
-        mutationId: mutationId.current, kind: form.kind, title: form.title,
-        startsAt: start.toISOString(), endsAt: end.toISOString(), timeZone: zone,
-        agenda: form.agenda, participantIds: form.participantIds, cardId: form.cardId, cancelled });
+        mutationId: mutationId.current, kind: source.kind, title: source.title,
+        startsAt: cancelOnly && editing ? editing.startsAt : start.toISOString(),
+        endsAt: cancelOnly && editing ? editing.endsAt : end.toISOString(),
+        timeZone: cancelOnly && editing ? editing.timeZone : zone,
+        agenda: source.agenda, participantIds: source.participantIds, cardId: source.cardId, cancelled });
       if (epoch !== editorEpoch.current) return;
+      if (result.event.projectId !== projectId || (editing && result.event.id !== editing.id) ||
+        Boolean(result.event.cancelledAt) !== cancelled) { clearAccess(); setError({ key: 'eventChanged' }); return; }
+      window.dispatchEvent(new Event('branchloom:calendar-changed'));
+      if (proposal && onConfirmed) { onConfirmed(result.event); return; }
       beginForm(result.event);
       const day = new Date(result.event.startsAt);
       setMonth(new Date(day.getFullYear(), day.getMonth(), 1));
@@ -356,17 +381,19 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   }
 
   return <section className="team-calendar" aria-label={t.teamCalendar}>
-    <header className="team-calendar-header"><div><h3>{t.teamCalendar}</h3><p>{t.meetings}</p></div>
+    {!proposal && <header className="team-calendar-header"><div><h3>{t.teamCalendar}</h3><p>{t.meetings}</p></div>
       <div className="team-calendar-top-actions">
         <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh} onClick={() => void refresh('manual')}><RefreshCw size={16} /><span className="sr-only">{t.refresh}</span></button>
         {canManage && snapshot && <button type="button" className="primary-button" aria-label={t.newEvent} disabled={busy} onClick={startNew}><Plus size={16} />{t.newItem}</button>}
-      </div></header>
+      </div></header>}
     {error ? <p className="inline-error" role="alert">{typeof error === 'string' ? error : t[error.key]}</p> : null}
+    {conflict && !error && <p className="inline-error" role="alert">{t.eventChanged}</p>}
+    {proposal && !snapshot && !error && <p role="status">{t.loadingCalendar}</p>}
     {stale && snapshot ? <p className="team-calendar-stale" role="status">{t.stale.replace('{time}', new Date(snapshot.observedAt).toLocaleTimeString(format.locale))}</p> : null}
     {notice ? <p className="inline-note" role="status">{t[notice]}</p> : null}
     {snapshot?.truncated ? <p className="inline-note">{t.truncated}</p> : null}
     <div className="team-calendar-layout">
-      <div className="team-calendar-main">
+      {!proposal && <div className="team-calendar-main">
         <div className="team-calendar-month"><button type="button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button>
           <strong>{format.month(month)}</strong>
           <button type="button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button>
@@ -400,11 +427,11 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
               <div><small>{t.done}</small><button type="button" onClick={() => onOpenCard(item.cardId)}>{item.title}</button></div>
             </li>)}</ol></section> : null}
         </div>
-      </div>
+      </div>}
       {snapshot && <aside ref={detail} className="team-calendar-detail" aria-label={t.details}>
         <div className="team-calendar-detail-head"><h4>{editing ? t.event : canManage ? t.newEvent : t.details}</h4></div>
         {!canManage && !editing ? <p>{t.selectEvent}</p> : <>
-          <fieldset disabled={!canManage || busy || Boolean(editing?.cancelledAt)}><div className="calendar-title-row"><label>{t.kind}<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">{t.meeting}</option><option value="review">{t.review}</option></select></label>
+          <fieldset disabled={!canManage || busy || cancelOnly || Boolean(editing?.cancelledAt)}><div className="calendar-title-row"><label>{t.kind}<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">{t.meeting}</option><option value="review">{t.review}</option></select></label>
             <label>{t.title}<input value={form.title} maxLength={160} onChange={(event) => change({ title: event.currentTarget.value })} /></label></div>
             <div className="team-calendar-time">
               <CalendarTime label={t.start} value={form.startLocal} instants={startInstants} instant={form.startInstant}
@@ -427,8 +454,13 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
               {members && members.length > 1 && <p>{t.accounts}</p>}
             </fieldset>
           </fieldset>
-          {canManage && !editing?.cancelledAt ? <div className="team-calendar-actions"><button type="button" className="primary-button small" disabled={busy || stale} onClick={() => void save()}>{busy ? t.saving : editing ? t.save : t.create}</button>
-            {editing ? <button type="button" className="text-button" disabled={busy || stale} onClick={() => { if (confirmCancel) void save(true); else setConfirmCancel(true); }}>{confirmCancel ? t.confirmCancel : t.cancel}</button> : null}</div> : null}
+          {canManage && !editing?.cancelledAt && <div className="team-calendar-actions">
+            <button type="button" className="primary-button small" disabled={busy || stale || conflict}
+              onClick={() => void save(cancelOnly)}>{busy ? t.saving : cancelOnly ? t.confirmCancel : editing ? t.save : t.create}</button>
+            {editing && !proposal && <button type="button" className="text-button" disabled={busy || stale || conflict}
+              onClick={() => { if (confirmCancel) void save(true); else { mutationId.current = null; setConfirmCancel(true); } }}>
+              {confirmCancel ? t.confirmCancel : t.cancel}</button>}
+          </div>}
         </>}
       </aside>}
     </div>

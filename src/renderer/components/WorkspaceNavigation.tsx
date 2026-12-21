@@ -1,14 +1,19 @@
 import { useLayoutEffect, useRef } from 'react';
 import { AgentIdentity } from './AgentIdentity';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, PanelsTopLeft, Puzzle } from 'lucide-react';
+import { resultPreviewCopy } from './result-preview-copy';
+import { extensionsLabel } from './extension-copy';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { TeamPresenceMember, TeamPresenceView } from '../../shared/team-presence';
 import { russianCountForm, type LanguagePreference } from '../language';
-import { navigationGroups, sharedViewName, viewName, type View, type views } from '../project-views';
+import { navigationDestination, navigationGroups, sharedViewName, viewName, type View, type views } from '../project-views';
 export { sharedViewName, viewName, views, type View } from '../project-views';
 
 interface Props {
   activeView: View;
+  onResults?: () => void;
+  resultsActive?: boolean;
+  onExtensions?: () => void;
   language?: LanguagePreference;
   decisionCount: number | null;
   decisionHasMore?: boolean;
@@ -91,9 +96,9 @@ export function projectNavigationStatus(snapshot: ProjectSnapshot | null, projec
   };
 }
 
-type NavigationProps = Pick<Props, 'activeView' | 'language' | 'teammates' | 'onView'>;
+type NavigationProps = Pick<Props, 'activeView' | 'language' | 'teammates' | 'onView' | 'onResults' | 'resultsActive' | 'onExtensions'>;
 
-function useNavigationRail(activeView: View) {
+function useNavigationRail(activeView: View | 'results') {
   const rail = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const reveal = () => {
@@ -108,7 +113,7 @@ function useNavigationRail(activeView: View) {
   return rail;
 }
 
-function navigationItem({ activeView, language = 'de', decisionCount, decisionHasMore = false, onView, status, teammates = [] }:
+function navigationItem({ activeView, resultsActive, language = 'de', decisionCount, decisionHasMore = false, onView, status, teammates = [] }:
   NavigationProps & Partial<Pick<Props, 'decisionCount' | 'decisionHasMore' | 'status'>>, nameFor = viewName) {
   const text = navigationText[language];
   return ({ id, icon: Icon }: typeof views[number]) => {
@@ -119,8 +124,8 @@ function navigationItem({ activeView, language = 'de', decisionCount, decisionHa
       : id === 'decisions' && decisionCount ? `${name}: ${decisionHasMore ? text.minimum : ''}${text.open(decisionCount)}`
       : runningOnBoard ? `${name}: ${text.running(status!.runningSessions)}` : name;
     return (
-    <button key={id} type="button" className={activeView === id ? 'nav-item active' : 'nav-item'}
-      onClick={() => onView(id)} aria-current={activeView === id ? 'page' : undefined}
+    <button key={id} type="button" className={!resultsActive && activeView === id ? 'nav-item active' : 'nav-item'}
+      onClick={() => onView(id)} aria-current={!resultsActive && activeView === id ? 'page' : undefined}
       aria-label={viewers ? `${baseLabel} · ${viewers}` : baseLabel} title={viewers ? `${name} · ${viewers}` : name}>
       <Icon size={18} aria-hidden="true" /><span className="nav-label">{name}</span>
       {runningOnBoard ? <span className="nav-running-indicator" aria-hidden="true" /> : null}
@@ -135,19 +140,29 @@ function ProjectNavigation(props: NavigationProps & Partial<Props> & { shared?: 
   const language = props.language ?? 'de';
   const text = navigationText[language];
   const planning = navigationGroups.find(group => group.id === 'planning')!;
-  const item = navigationItem(props, props.shared ? sharedViewName : viewName);
-  const rail = useNavigationRail(props.activeView);
+  const item = navigationItem({ ...props, activeView: navigationDestination(props.activeView),
+    teammates: props.teammates?.map(member => ({ ...member, view: navigationDestination(member.view) })) },
+    props.shared ? sharedViewName : viewName);
+  const rail = useNavigationRail(props.resultsActive ? 'results' : props.activeView);
   const label = props.shared ? text.shared : text.main;
   return <nav ref={rail} className="side-nav" aria-label={label}>
     <div className="nav-primary" role="group" aria-label={planning[language]}>
       <span className="nav-other-title" aria-hidden="true">{planning[language]}</span>
-      {planning.items.map(item)}
+      {planning.items.flatMap(entry => entry.id === 'board' && props.onResults ? [item(entry),
+        <button key="results" className={props.resultsActive ? 'nav-item active' : 'nav-item'} type="button"
+          aria-current={props.resultsActive ? 'page' : undefined} onClick={props.onResults}>
+          <PanelsTopLeft size={18} aria-hidden /><span className="nav-label">{resultPreviewCopy(language)('title')}</span>
+        </button>] : [item(entry)])}
     </div>
     <div className="nav-other" role="group" aria-label={text.more}>
       {navigationGroups.filter(group => group.id !== 'planning').map(group =>
         <div key={group.id} className="nav-other-group" role="group" aria-label={group[language]}>
           <span className="nav-other-title" aria-hidden="true">{group[language]}</span>
-          <div className="nav-other-items">{group.items.map(item)}</div>
+          <div className="nav-other-items">{group.items.map(item)}
+            {group.id === 'tools' && props.onExtensions && <button className="nav-item" type="button" onClick={props.onExtensions}>
+              <Puzzle size={18} aria-hidden /><span className="nav-label">{extensionsLabel[language]}</span>
+            </button>}
+          </div>
         </div>)}
     </div>
   </nav>;

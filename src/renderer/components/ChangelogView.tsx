@@ -1,8 +1,10 @@
 import { useWorkspaceText } from '../workspace-language';
+import { useUiLanguage } from '../ui-language';
+import { viewName } from '../project-views';
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import { AgentCaption } from './AgentCaption';
-import { Activity, ArrowUpFromLine, ArrowUpRight, CheckCircle2, Clipboard, GitCommitHorizontal, GitMerge, Monitor, RefreshCw, SlidersHorizontal, SquareCheck } from 'lucide-react';
+import { Activity, ArrowUpFromLine, ArrowUpRight, CheckCircle2, Clipboard, Flag, GitCommitHorizontal, GitMerge, Monitor, RefreshCw, SlidersHorizontal, SquareCheck } from 'lucide-react';
 import { cardLabel, fullTime, shortTime, type HistoryDetail } from '../changelog-layout';
 import { ChangelogLanes } from './ChangelogLanes';
 import { ChangelogCommits } from './ChangelogCommits';
@@ -10,12 +12,20 @@ import { ChangelogReversals } from './ChangelogReversals';
 import { ChangelogInspector } from './ChangelogInspector';
 import type { ChangelogCommit, ChangelogPeriod, ChangelogScope, ChangelogSource, ProjectChangelog } from '../../shared/changelog';
 import type { IntegrationItem } from '../../shared/integration-queue';
-import { changelogDigest, type ChangelogEventFilter, type DigestEntry } from '../changelog-digest';
+import { changelogDigest, type ChangelogEventFilter, type DigestEntry, type HistoryMilestone } from '../changelog-digest';
 import { changelogCardStories } from '../changelog-card-stories';
 import { ProjectStaticPreviewPanel } from './ProjectStaticPreviewPanel';
 import { IntegrationResultFolder } from './IntegrationResultFolder';
 import '../integration-queue.css';
 import './changelog.css';
+
+const milestoneText = {
+  de: ['Meilenstein', 'Die gespeicherten Meilensteine konnten nicht geladen werden.', 'Zuletzt gespeicherte Meilensteine'],
+  en: ['Milestone', 'Saved milestones could not be loaded.', 'Most recently saved milestones'],
+  fr: ['Jalon', 'Impossible de charger les jalons enregistrés.', 'Derniers jalons enregistrés'],
+  'zh-CN': ['里程碑', '无法加载已保存的里程碑。', '最近保存的里程碑'],
+  ru: ['Веха', 'Не удалось загрузить сохранённые вехи.', 'Последние сохранённые вехи'],
+} as const;
 
 function displayTime(value: string): string {
   return new Date(value).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
@@ -232,14 +242,14 @@ function EventRow({ entry, result, onOpenCard, onOpenQaReport, onOpenSession, on
 }) {
   const commit = entry.commitHash && result.commits.find((item) => item.hash === entry.commitHash);
   const completed = entry.kind === 'card' && result.cardEvents?.some((event) => 'card:' + event.id === entry.id && event.kind === 'completed');
-  const Icon = entry.push ? ArrowUpFromLine : commit ? GitCommitHorizontal : completed ? CheckCircle2
+  const Icon = entry.kind === 'milestone' ? Flag : entry.push ? ArrowUpFromLine : commit ? GitCommitHorizontal : completed ? CheckCircle2
     : entry.kind === 'integration' ? GitMerge : entry.kind === 'qa' ? SquareCheck : Activity;
   const action = entry.push ? { label: 'Push ansehen', open: () => onDetail({ kind: 'push', push: entry.push! }) }
     : commit ? { label: 'Commit ansehen', open: () => onDetail({ kind: 'commit', commit }) }
     : entry.sessionId && onOpenSession ? { label: 'Sitzung öffnen', open: () => onOpenSession(entry.sessionId!) }
     : entry.qaReportId && entry.cardId && onOpenQaReport ? { label: 'QA-Bericht öffnen', open: () => onOpenQaReport(entry.cardId!, entry.qaReportId!) }
     : entry.cardId && onOpenCard ? { label: 'Karte öffnen', open: () => onOpenCard(entry.cardId!) } : null;
-  const explanation = [eventKindLabel(entry.kind), entry.source, entry.detail, action?.label].filter(Boolean).join(' · ');
+  const explanation = entry.kind === 'milestone' ? entry.detail : [eventKindLabel(entry.kind), entry.source, entry.detail, action?.label].filter(Boolean).join(' · ');
   const run = entry.kind === 'run' && result.agentRuns.find(({ id }) => id === entry.sessionId);
   const pusher = entry.push?.mainUpdate?.pushedBy;
   const caption = pusher ? <><AgentIdentity name={pusher.agentName} sessionId={pusher.sessionId} agentId={pusher.agentId} /> · {entry.detail}</>
@@ -264,7 +274,7 @@ function EventRow({ entry, result, onOpenCard, onOpenQaReport, onOpenSession, on
 function eventKindLabel(kind: DigestEntry['kind']): string {
   return kind === 'push' ? 'Git-Push' : kind === 'head' ? 'Projekt-HEAD' : kind === 'worktree' ? 'Karten-Branch' : kind === 'qa' ? 'Browser-QA'
     : kind === 'review' ? 'Diff-Review' : kind === 'run' ? 'Agentenlauf' : kind === 'codex' ? 'Codex-Ereignis'
-      : kind === 'card' ? 'Karte' : 'Karten-Übernahme';
+      : kind === 'card' ? 'Karte' : kind === 'milestone' ? 'Meilenstein' : 'Karten-Übernahme';
 }
 
 function EvidenceTimeline({ result, onDetail, days, incomplete, selectedBucket, clearBucket, eventFilter, gitAuthor, agentName, onOpenCard, onOpenQaReport, onOpenSession }: {
@@ -290,7 +300,8 @@ function EvidenceTimeline({ result, onDetail, days, incomplete, selectedBucket, 
   </section>;
 }
 
-export function ChangelogReport({ result, preview, integrationItems = null, integrationError = '', cardTitles = [], onOpenCard, onOpenQaReport, onOpenSession, onRefresh, eventFilter = 'all', gitAuthor = '', agentName = '' }: { result: ProjectChangelog;
+export function ChangelogReport({ result, preview, integrationItems = null, integrationError = '', cardTitles = [], onOpenCard, onOpenQaReport, onOpenSession, onRefresh, eventFilter = 'all', gitAuthor = '', agentName = '', milestones, cardId }: { result: ProjectChangelog;
+  milestones?: HistoryMilestone[]; cardId?: string;
   onRefresh?: () => void;
   preview?: React.ReactNode;
   integrationItems?: IntegrationItem[] | null; integrationError?: string; cardTitles?: Array<{ id: string; title: string }>;
@@ -299,10 +310,11 @@ export function ChangelogReport({ result, preview, integrationItems = null, inte
   const [detail, setDetail] = useState<HistoryDetail | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [selectedBucket, setSelectedBucket] = useState<number | null>(null);
-  useEffect(() => { setSelectedBucket(null); }, [result.period, result.scope, eventFilter, gitAuthor, agentName]);
+  useEffect(() => { setSelectedBucket(null); }, [result.period, result.scope, eventFilter, gitAuthor, agentName, cardId]);
   const overview = changelogOverview(result);
   const stories = changelogCardStories(result);
-  const digest = changelogDigest(result, 1_000, { kind: eventFilter, gitAuthor, agentName });
+  const digest = changelogDigest(result, 1_000, { kind: eventFilter, gitAuthor, agentName, milestones, cardId,
+    milestoneLabel: milestoneText[useUiLanguage()][0] });
   const availableEntries = digest.days.flatMap((day) => day.entries);
   const buckets = changelogActivityBuckets(result, availableEntries);
   const selected = selectedBucket === null ? availableEntries : availableEntries.filter((entry) => {
@@ -322,7 +334,7 @@ export function ChangelogReport({ result, preview, integrationItems = null, inte
   const headCount = overview.head.length;
   return <div className="changelog-report">
     {result.issues.length ? <div className="changelog-issues" role="status"><strong>Quellen nur teilweise verfügbar</strong><ul>{result.issues.map((issue, index) => <li key={`${issue.cardId ?? 'all'}:${index}`}><span>{issue.cardTitle || issue.cardId || 'Weitere Karten-Worktrees'}:</span> {issue.reason}</li>)}</ul></div> : null}
-    <ChangelogLanes result={result} agentName={agentName} gitAuthor={gitAuthor} onDetail={setDetail} />
+    {!cardId && <><ChangelogLanes result={result} agentName={agentName} gitAuthor={gitAuthor} onDetail={setDetail} />
     <div className="cl-disclosures">
       {!agentName && !gitAuthor && (eventFilter === 'all' || eventFilter === 'code' || eventFilter === 'run') &&
         <ChangelogReversals report={result} onOpenCommit={commit => setDetail({ kind: 'commit', commit })}
@@ -409,8 +421,9 @@ export function ChangelogReport({ result, preview, integrationItems = null, inte
     <p className="changelog-scope">QA beobachtet eine lokale Vorschau; der vom Dev-Server ausgelieferte Code ist keinem Commit nachgewiesen zugeordnet. Diff-Kommentare sind keine Review-Freigabe. Unversionierte Änderungen{result.scope === 'head' ? ' und andere Branches' : ' und nicht gespeicherte Branches'} sind nicht enthalten.</p>
       </details>
     </div>
+    </>}
     <div className="cl-columns">
-      <ChangelogCommits result={result} gitAuthor={gitAuthor} cardLabel={cardLabel} onOpenCommit={(commit) => setDetail({ kind: 'commit', commit })} />
+      <ChangelogCommits result={result} cardId={cardId} gitAuthor={gitAuthor} cardLabel={cardLabel} onOpenCommit={(commit) => setDetail({ kind: 'commit', commit })} />
       <div className="cl-feed">
         <EvidenceTimeline onDetail={setDetail} result={result} days={timeline} incomplete={Boolean(digest.hidden || result.moreAvailable || result.agentRunTotal > result.agentRuns.length || (result.cardEventTotal ?? 0) > (result.cardEvents?.length ?? 0) || (result.codexEventTotal ?? 0) > (result.codexEvents?.length ?? 0) || result.qaTotal > result.qaObservations.length || result.reviewTotal > result.reviewActivity.reduce((sum, item) => sum + item.count, 0) || result.integrationTotal > result.integrationReceipts.length)} selectedBucket={selectedBucket === null ? null : buckets[selectedBucket] ?? null} clearBucket={() => setSelectedBucket(null)} eventFilter={eventFilter} gitAuthor={gitAuthor} agentName={agentName} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} />
         {(hidden > 0 || showAll) && <button className="cl-more" type="button" onClick={() => setShowAll(!showAll)}>
@@ -422,10 +435,12 @@ export function ChangelogReport({ result, preview, integrationItems = null, inte
   </div>;
 }
 
-export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQaReport, onOpenSession }: { projectId: string;
+export function ChangelogView({ projectId, cardTitles = [], cardId, onOpenCard, onOpenQaReport, onOpenSession }: { projectId: string;
+  cardId?: string;
   cardTitles?: Array<{ id: string; title: string }>;
   onOpenCard?: (cardId: string) => void; onOpenQaReport?: (cardId: string, reportId: string) => void; onOpenSession?: (sessionId: string) => void }) {
   const tx = useWorkspaceText();
+  const language = useUiLanguage();
   const filterPanel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     function closeOutside(event: PointerEvent) {
@@ -447,12 +462,23 @@ export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQa
     };
   }, []);
   const [period, setPeriod] = useState<ChangelogPeriod>('week');
-  const [scope, setScope] = useState<ChangelogScope>('head');
+  const [scope, setScope] = useState<ChangelogScope>(cardId ? 'saved-worktrees' : 'head');
   const [eventFilter, setEventFilter] = useState<ChangelogEventFilter>('all');
   const [gitAuthor, setGitAuthor] = useState('');
   const [agentName, setAgentName] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<ProjectChangelog | null>(null);
+  const [marks, setMarks] = useState<{ projectId: string; items: HistoryMilestone[] | null }>();
+  const milestones = marks?.projectId === projectId ? marks.items : undefined;
+  useEffect(() => {
+    let active = true;
+    if (typeof window.studio.listMilestones !== 'function') return;
+    void window.studio.listMilestones(projectId).then(rows => {
+      if (active) setMarks({ projectId, items: rows.filter(row => row.projectId === projectId)
+        .map(({ id, projectId, label, commit, createdAt }) => ({ id, projectId, label, commit, createdAt })) });
+    }).catch(() => { if (active) setMarks({ projectId, items: null }); });
+    return () => { active = false; };
+  }, [projectId, refresh]);
   const [integration, setIntegration] = useState<{ projectId: string; items: IntegrationItem[] | null; error: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -517,14 +543,15 @@ export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQa
     catch { setError('Changelog konnte nicht in die Zwischenablage kopiert werden.'); }
   }
 
-  const running = currentResult?.agentRuns.filter((run) => run.state === 'running' && (!effectiveAgent || run.agentName === effectiveAgent));
+  const running = currentResult?.agentRuns.filter((run) => (!cardId || run.cardId === cardId) &&
+    run.state === 'running' && (!effectiveAgent || run.agentName === effectiveAgent));
   const preview = <details className="changelog-preview">
     <summary><Monitor size={15} aria-hidden="true" /> {tx('Projektvorschau')}</summary>
     <ProjectStaticPreviewPanel key={projectId} projectId={projectId} head={currentResult?.head ?? null} />
   </details>;
-  return <section className="standard-page changelog-page" aria-label="Changelog">
+  return <section className="standard-page changelog-page" aria-label={viewName('changelog', language)}>
     <div className="cl-heading">
-      <div className="cl-title"><h2>Changelog</h2>
+      <div className="cl-title"><h2>{viewName('changelog', language)}</h2>
         {running?.length ? <span title={tx('Stand ') + fullTime(currentResult!.checkedAt)}>{currentResult!.agentRunTotal > currentResult!.agentRuns.length ? tx('Mindestens ') : ''}{running.length} {running.length === 1 ? tx('aktiver Lauf') : tx('aktive Läufe')}</span> : null}
       </div>
       <div className="changelog-controls">
@@ -537,15 +564,17 @@ export function ChangelogView({ projectId, cardTitles = [], onOpenCard, onOpenQa
           <summary title={tx('Filter und Export')} aria-label={tx('Filter und Export')}><SlidersHorizontal size={15} />{eventFilter !== 'all' || scope !== 'head' ? tx(' Filter aktiv') : null}</summary>
           <div>
             <label>{tx('Quellen')}<select value={scope} onChange={(event) => setScope(event.target.value as ChangelogScope)}><option value="head">{tx('Nur Projekt-HEAD')}</option><option value="saved-worktrees">{tx('Projekt-HEAD + Karten-Worktrees')}</option></select></label>
-            <label>{tx('Verlauf · Ereignisse')}<select aria-label={tx('Ereignisse')} value={eventFilter} onChange={(event) => { const kind = event.target.value as ChangelogEventFilter; setEventFilter(kind); if (kind !== 'run' && kind !== 'codex' && kind !== 'all') setAgentName(''); if (kind !== 'code') setGitAuthor(''); }}><option value="all">{tx('Alle Ereignisse')}</option><option value="run">{tx('Agentenläufe')}</option><option value="codex">{tx('Codex-Ereignisse')}</option><option value="card">{tx('Kartenwechsel')}</option><option value="code">Git-Commits</option><option value="push">Git-Pushes</option><option value="integration">{tx('Karten-Übernahmen')}</option><option value="qa">{tx('Browser-QA')}</option><option value="review">{tx('Diff-Reviews')}</option></select></label>
+            <label>{tx('Verlauf · Ereignisse')}<select aria-label={tx('Ereignisse')} value={eventFilter} onChange={(event) => { const kind = event.target.value as ChangelogEventFilter; setEventFilter(kind); if (kind !== 'run' && kind !== 'codex' && kind !== 'all') setAgentName(''); if (kind !== 'code') setGitAuthor(''); }}><option value="all">{tx('Alle Ereignisse')}</option><option value="run">{tx('Agentenläufe')}</option><option value="codex">{tx('Codex-Ereignisse')}</option><option value="card">{tx('Kartenwechsel')}</option><option value="code">Git-Commits</option><option value="milestone">{viewName('milestones', language)}</option><option value="push">Git-Pushes</option><option value="integration">{tx('Karten-Übernahmen')}</option><option value="qa">{tx('Browser-QA')}</option><option value="review">{tx('Diff-Reviews')}</option></select></label>
             {gitAuthors.length ? <label>{tx('Verlauf · Git-Autor')}<select aria-label={tx('Git-Autor')} value={effectiveAuthor} onChange={(event) => { setGitAuthor(event.target.value); if (event.target.value) { setAgentName(''); setEventFilter('code'); } }}><option value="">{tx('Alle Git-Autoren')}</option>{gitAuthors.map((author) => <option key={author} value={author}>{author}</option>)}</select></label> : null}
-            <button type="button" className="secondary-button" onClick={() => void copy()} disabled={!currentResult || loading}><Clipboard size={15} aria-hidden="true" /> {copied ? tx('Gesamter Bericht kopiert') : tx('Gesamten Bericht kopieren')}</button>
+            {!cardId && <button type="button" className="secondary-button" onClick={() => void copy()} disabled={!currentResult || loading}><Clipboard size={15} aria-hidden="true" /> {copied ? tx('Gesamter Bericht kopiert') : tx('Gesamten Bericht kopieren')}</button>}
           </div>
         </details>
       </div>
     </div>
     {error ? <p className="changelog-error" role="alert">{error}{currentResult ? tx(' Der letzte geprüfte Stand bleibt sichtbar.') : ''}</p> : null}
+    {milestones === null && <p role="status">{milestoneText[language][1]}</p>}
+    {milestones && milestones.length >= 100 && <p role="status">{milestoneText[language][2]} · {milestones.length}</p>}
     {currentResult && currentResult.period === period && currentResult.scope === scope ? <ChangelogReport key={projectId} preview={preview} result={currentResult} integrationItems={currentIntegration?.items ?? null} integrationError={currentIntegration?.error ?? ''} cardTitles={cardTitles} onOpenCard={onOpenCard} onOpenQaReport={onOpenQaReport} onOpenSession={onOpenSession} eventFilter={eventFilter} gitAuthor={effectiveAuthor} agentName={effectiveAgent}
-      onRefresh={error ? undefined : () => setRefresh(value => value + 1)} /> : loading ? <p role="status">{tx('Projektverlauf wird gelesen…')}</p> : null}
+      cardId={cardId} milestones={milestones ?? undefined} onRefresh={error ? undefined : () => setRefresh(value => value + 1)} /> : loading ? <p role="status">{tx('Projektverlauf wird gelesen…')}</p> : null}
   </section>;
 }

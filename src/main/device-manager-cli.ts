@@ -256,7 +256,7 @@ const instructions = [
   'target ist die Nummer der betroffenen vorhandenen Karte und muss in references stehen. Bei fehlendem Inhalt, Mehrdeutigkeit oder leerem Projekt ist draft null.',
 ].join('\n');
 
-export async function runDeviceManager({ agent, signal, question, cards, advice, focused, blocker, runOnly }: DeviceManagerInput,
+export async function runDeviceManager({ agent, signal, question, cards, advice, focused, blocker, runOnly, partial }: DeviceManagerInput,
   onUsage?: (usage: CodexTokenUsage) => void): Promise<DeviceManagerResult> {
   if (signal.aborted) throw new Error(cancelled);
   if (!isVisualReviewer(agent)) throw new Error(failure);
@@ -272,7 +272,8 @@ export async function runDeviceManager({ agent, signal, question, cards, advice,
     : focused
     ? 'Karte 1 ist das gewählte Kartenthema. Nur diese Karte, ihre Absprache und direkte Vorgänger sind im Ausschnitt enthalten. Erkläre den belegten Stand, die offene Frage und den nächsten Klärungsschritt, soweit bekannt. Nenne Nummer 1 in references.\n'
     : '';
-  return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + topic + clarification + review + input.text, value =>
+  const coverage = partial ? 'Die Kartenübersicht ist gekürzt. Benenne diese Grenze und folgere aus fehlenden Karten keine Lücken im Projekt.\n' : '';
+  return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + coverage + topic + clarification + review + input.text, value =>
     checkedDeviceManagerResult(value, input.rows), onUsage);
 }
 

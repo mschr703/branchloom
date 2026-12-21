@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { DeviceManagerAnswer, DeviceManagerScope, DeviceManagerSettings } from '../../shared/device-manager';
+import type { TeamSpecialistReply } from '../../shared/team-manager-specialists';
 import { obviousTerminalColumnName } from '../../shared/review-destination';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED, type TeamCardBefore } from '../../shared/team-run-order';
 import { TeamJointReview } from './TeamJointResults';
@@ -51,6 +52,7 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
     candidates.some(card => card.id === draft.cardId && card.revision === draft.revision)) ? draft : undefined;
   const [kind, setKind] = useState<Kind | null>(suggested?.kind ?? null);
   const [live, setLive] = useState(false);
+  const [follow, setFollow] = useState<TeamSpecialistReply>();
   const [sentRun, setSentRun] = useState<{ cardId: string; link: SupplementLink }>();
   const [cardId, setCardId] = useState(!needsChoice && candidates.length === 1 ? candidates[0]!.id : '');
   const [columnId, setColumnId] = useState(safeColumns(board)[0]?.id ?? '');
@@ -77,10 +79,15 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
 
   const canInsert = typeof window.studio.insertTeamCardBefore === 'function';
   const canPropose = typeof window.studio.proposeTeamCardPlanning === 'function';
-  const canSend = !!(target && typeof window.studio.teamRunSupplement === 'function' &&
-    liveSupplement(target, board.observedAt) && board.queueState !== 'running');
+  const availableRun = (card: Card) => typeof window.studio.teamRunSupplement === 'function' &&
+    liveSupplement(card, board.observedAt) && board.queueState !== 'running';
+  // The specialist can suggest a question for the exact run reviewed. It cannot pick a different recipient.
+  const questions = answer.specialists?.filter(reply => reply.sourceRunId && reply.question.length <= 240 &&
+    answer.references.includes(reply.cardId) && candidates.some(card => card.id === reply.cardId &&
+      card.revision === reply.cardRevision && card.memberRun?.runId === reply.sourceRunId && availableRun(card))) ?? [];
+  const canSend = !!(target && availableRun(target) && (!follow || questions.includes(follow) && target.id === follow.cardId));
   const canCheck = typeof window.studio.teamJointOverview === 'function' && groups.size > 0;
-  if ((!canCheck && !(candidates.length && (canInsert || canPropose))) || !settings) return null;
+  if ((!canCheck && !questions.length && !follow && !sentRun && !(candidates.length && (canInsert || canPropose))) || !settings) return null;
   const before = kind === 'before';
   const blocked = disabled || busy || board.projectPauseState !== 'active';
   const next = [target?.nextStep, text.trim()].filter(Boolean).join(' · ');
@@ -90,6 +97,7 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
     : live ? !canSend || text.trim().length > 240 : (!canPropose || target.nextStep === hidden || target.planningArea === hidden));
 
   function choose(action: Kind | null) {
+    setFollow(undefined);
     setLive(false);
     setKind(action); setReview(undefined); setNotice(''); setUncertain(false);
     if (needsChoice) setCardId('');
@@ -189,10 +197,14 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
         onClick={() => choose('before')}>{t('before')}</button>}
       {candidates.length > 0 && canPropose && <button type="button" className="text-button" disabled={blocked}
         onClick={() => choose('supplement')}>{t('supplement')}</button>}
+      {questions.map(reply => <button key={reply.task.role} type="button" className="text-button manager-follow-question"
+        disabled={blocked} onClick={() => {
+          choose('supplement'); setFollow(reply); setLive(true); setCardId(reply.cardId); setText(reply.question);
+        }}>{t('follow')} · <bdi>{reply.reviewer.name}</bdi> · <bdi>{reply.task.title}</bdi></button>)}
     </div> : <>
       <strong>{live ? s('title') : review ? t('visible') : t('heading')} · {t(kind)}</strong>
       {needsChoice && !target && <p role="status">{t('clarify')}</p>}
-      <label>{t('target')}<select value={cardId} disabled={blocked || !!review} onChange={event => {
+      <label>{t('target')}<select value={cardId} disabled={blocked || !!review || !!follow} onChange={event => {
         setCardId(event.target.value); setLive(false); setNotice('');
       }}>
         <option value="" disabled>{t('pick')}</option>
@@ -207,7 +219,7 @@ export function ManagerPlanAction({ scope, settings, answer, board, topicCardId,
         {safeColumns(board).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>}
       {!before && (canSend || live) && <label className="run-supplement-choice">
-        <input type="checkbox" checked={live} disabled={blocked || !!review}
+        <input type="checkbox" checked={live} disabled={blocked || !!review || !!follow}
           onChange={event => { setLive(event.target.checked); setNotice(''); }} />
         <span>{s('direct')} · <bdi>{target?.memberRun?.actorName}</bdi> · {s('run')} #{target?.memberRun?.runId.slice(0, 8)}</span>
       </label>}

@@ -32,6 +32,35 @@ const previewApi = {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe('changelog filters', () => {
+  it('limits card history to linked commits and their in-period project milestones', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const mark = { id: 'm', projectId: report.projectId, label: 'Saved milestone', commit: report.head,
+      createdAt: '2026-01-03T11:38:00Z', previewSource: 'private-url' };
+    const projectChangelog = vi.fn().mockResolvedValue({ ...report, scope: 'saved-worktrees', commits: [
+      { ...report.commits[0], linkedRuns: [{ sessionId: 'run-1', cardId: 'card-1', cardTitle: 'Agent card', agentName: 'Codex' }] },
+      { ...report.commits[1], sources: [{ kind: 'project-head' }, { kind: 'card-worktree', cardId: 'card-1' }] },
+    ] });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { ...previewApi, projectChangelog, listMilestones: vi.fn().mockResolvedValue([
+      mark, { ...mark, id: 'foreign', projectId: 'other', label: 'Foreign mark' },
+      { ...mark, id: 'old', createdAt: '2024-01-01T10:00:00Z', label: 'Old mark' },
+      { ...mark, id: 'unlinked', commit: report.commits[1]!.hash, label: 'Unlinked mark' },
+    ]) });
+    try {
+      await act(async () => root.render(<ChangelogView projectId="synthetic" cardId="card-1" />));
+      const chronology = host.querySelector('.changelog-timeline')?.textContent;
+      expect(chronology).toContain('Saved milestone');
+      expect(chronology).toContain('Agent card');
+      expect(chronology).toContain('Alex commit');
+      expect(host.textContent).not.toMatch(/Jo commit|Foreign mark|Old mark|Unlinked mark|private-url/);
+      expect([...host.querySelectorAll<HTMLElement>('[data-commit]')].map(row => row.dataset.commit)).toEqual([report.head]);
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('opens the exact pending integration from the project summary after a second card run', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

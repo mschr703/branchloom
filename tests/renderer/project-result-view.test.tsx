@@ -4,36 +4,163 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { ProjectResultView } from '../../src/renderer/components/ProjectResultView';
 import { CardCaptureCompare } from '../../src/renderer/components/ProjectResultCaptures';
+import { agentRunReports } from '../../src/renderer/agent-run-reports';
+import { reportedStudioPath } from '../../src/renderer/components/studio-path-offer';
+import type { SessionRunEvidence } from '../../src/shared/session-evidence';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 type Props = ComponentProps<typeof ProjectResultView>;
 
-it('discovers Studio only on request, binds a window explicitly and keeps the model and site tabs separate', async () => {
+it('discovers Studio only on request, binds an existing path and a card, and keeps the site available', async () => {
   const choice = { id: 'window', file: 'Harbor.rbxlx' };
   const api = Object.assign(studio(), {
+    extensionCatalog: vi.fn().mockResolvedValue([{ id: 'studio-models', enabled: true }]),
     resultModels: vi.fn(async (input: { studioId?: string | null }) => ({ models: [], rejected: 0,
-      ...(input.studioId && { studio: choice, issue: 'empty' }) })),
+      ...(input.studioId && { studio: { ...choice, objectPath: 'Workspace/Dock/Crane', cardId }, issue: 'missingPath' }) })),
     resultStudioTargets: vi.fn().mockResolvedValue([choice]),
     resultWebsiteFrame: vi.fn().mockResolvedValue({ kind: 'image', image: png, width: 1024, height: 768 }),
   });
-  await mount(api);
+  const { onOpenCard } = await mount(api);
   expect(api.resultStudioTargets).not.toHaveBeenCalled();
   expect(api.resultModels).toHaveBeenCalledWith(expect.objectContaining({ projectId }));
   expect(node('.result-site-image img')).toBeTruthy();
-  await act(async () => node('.result-preview-switch button')!.click());
-  expect(node('.result-website')!.hidden).toBe(true);
+  await act(async () => node('.result-studio-connect')!.click());
   await act(async () => node('.result-preview-choices button')!.click());
   expect(api.resultStudioTargets).toHaveBeenCalledTimes(1);
   expect(api.resultModels).toHaveBeenCalledTimes(1);
+  const path = node('.result-preview-choices input')!;
+  const setPath = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(path, value);
+    path.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await setPath('Workspace/../Crane');
+  expect(node('.result-preview-choices button:last-child')!.hasAttribute('disabled')).toBe(true);
+  await setPath('Workspace/Dock/Crane');
+  await act(async () => {
+    const select = node('.result-preview-choices select') as HTMLSelectElement;
+    select.value = cardId;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   await act(async () => node('.result-preview-choices button:last-child')!.click());
-  expect(api.resultModels).toHaveBeenLastCalledWith(expect.objectContaining({ projectId, studioId: 'window' }));
-  expect(text()).toContain('Workspace.BranchloomPreview');
-  await act(async () => node('.result-preview-choices button')!.click());
+  expect(api.resultModels).toHaveBeenCalledTimes(1);
+  expect(node('.result-studio-approval')?.textContent).toContain('Workspace/Dock/Crane');
+  await act(async () => node('.result-studio-approval button')!.click());
+  expect(api.resultModels).toHaveBeenLastCalledWith(expect.objectContaining({
+    projectId, studioId: 'window', studioPath: 'Workspace/Dock/Crane', studioCardId: cardId,
+  }));
+  expect(text()).toContain('Objekt nicht gefunden');
+  expect(text()).not.toContain('BranchloomPreview');
+  await act(async () => node('.result-studio-binding button')!.click());
+  expect(onOpenCard).toHaveBeenCalledWith(cardId);
+  await act(async () => node('.result-studio-disconnect')!.click());
   expect(api.resultModels).toHaveBeenLastCalledWith(expect.objectContaining({ projectId, studioId: null }));
+  expect(text()).not.toContain('Workspace/Dock/Crane');
   await act(async () => node('.result-preview-switch button:last-child')!.click());
   expect(node('.result-website')!.hidden).toBe(false);
   expect(api.startProjectStaticPreview).not.toHaveBeenCalled();
   expect(api.resultWebsiteFrame).toHaveBeenCalledTimes(1);
+  api.extensionCatalog.mockResolvedValue([]);
+  await act(async () => { window.dispatchEvent(new Event('branchloom:extensions-changed')); });
+  expect(node('.result-studio-connect')).toBeNull();
+});
+
+it('accepts one complete Workspace literal and never extracts a prefix from invalid or ambiguous text', () => {
+  expect(reportedStudioPath('Studio: Workspace/Dock/Crane')).toBe('Workspace/Dock/Crane');
+  expect(reportedStudioPath('Revised `Workspace/Port β/Crane 2`.')).toBe('Workspace/Port β/Crane 2');
+  for (const report of [
+    'Workspace/', 'Workspace/../Crane', 'Workspace/Ship//Sail', 'Workspace/Ship/', 'workspace/Ship',
+    'Workspace/Ship..', 'Workspace/Ship…', 'Workspace/Ship\nand another object…', 'Workspace/Ship\n/Sail',
+    'Studio: Workspace/Ship or Raft',
+    'Workspace/Ship\nWorkspace/Raft', '`Workspace/Ship` /Sail', '`Workspace/Ship`/Sail',
+    '`Workspace/Ship` and `Workspace/Boat`', '`Workspace/Ship`\nWorkspace/../Wrong', '`Workspace/Ship',
+    'C:\\Users\\Workspace/Ship', 'https://local/Workspace/Ship', 'Workspace/Ship?access=1',
+    '`Workspace/Ship\u202eabc`', '`Workspace/Ship\u200babc`', 'Workspace/Ship*', 'Workspace/Ship();',
+    'Workspace/' + 'a'.repeat(111), 'Workspace/' + 'a/'.repeat(16) + 'b',
+  ]) expect(reportedStudioPath(report), report).toBeUndefined();
+});
+
+function withAgentReport(message = 'Revised `Workspace/Dock/Blue Crane`.') {
+  const sessionId = 'session-1';
+  const local = { ...snapshot, agents: [], sessions: [{ projectId, cardId, id: sessionId, state: 'exited',
+    startedAt: '2026-03-10T11:00:00Z', endedAt: at, exitCode: 0, worktreePath: 'worktree',
+    output: 'Workspace/TerminalOnly' }] } as ProjectSnapshot;
+  const evidence = [{ projectId, cardId, sessionId, finalMessage: message, launch: {
+    sessionId, agentKind: 'codex', mode: 'one-shot', git: { scope: 'card-worktree' },
+  } }] as SessionRunEvidence[];
+  return { snapshot: local, items: agentRunReports(local, 'de', evidence), feed: { evidence } as Props['feed'] };
+}
+
+function studioForSuggestions() {
+  return Object.assign(studio(), {
+    extensionCatalog: vi.fn().mockResolvedValue([{ id: 'studio-models', enabled: true }]),
+    resultModels: vi.fn().mockResolvedValue({ models: [], rejected: 0 }),
+    resultStudioTargets: vi.fn().mockResolvedValue([{ id: 'window', file: 'Harbor.rbxlx' }]),
+  });
+}
+
+it.each([false, true])('fills the card and editable path locally and waits for separate window and path approval (draft %s)', async draft => {
+  const api = studioForSuggestions();
+  await mount(api, withAgentReport());
+  if (draft) await selectCapture('Modellquelle', cardId);
+  await act(async () => node('.result-studio-connect')!.click());
+  const offer = node('.result-studio-offers button')!;
+  expect(offer.textContent).toContain('Import');
+  expect(offer.textContent).toContain('Workspace/Dock/Blue Crane');
+  expect(text()).not.toContain('TerminalOnly');
+  const path = node('.result-preview-choices input') as HTMLInputElement;
+  expect(path.value).toBe('');
+  await act(async () => offer.click());
+  expect((node('.result-preview-choices select') as HTMLSelectElement).value).toBe(cardId);
+  expect(path.value).toBe('Workspace/Dock/Blue Crane');
+  expect(api.resultStudioTargets).not.toHaveBeenCalled();
+  await act(async () => node('.result-preview-choices button')!.click());
+  expect(api.resultStudioTargets).toHaveBeenCalledWith({ projectId });
+  await act(async () => node('.result-preview-choices button:last-child')!.click());
+  expect(node('.result-studio-approval')?.textContent).toContain('Harbor.rbxlx');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(path, 'Workspace/Dock/Red Crane');
+    path.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(node('.result-studio-approval')).toBeNull();
+  await act(async () => node('.result-preview-choices button:last-child')!.click());
+  expect(node('.result-studio-approval')?.textContent).toContain('Workspace/Dock/Red Crane');
+  expect(api.resultModels.mock.calls.every(([request]) => !request.studioId && !request.studioPath)).toBe(true);
+  const count = api.resultModels.mock.calls.length;
+  await act(async () => node('.result-studio-approval button')!.click());
+  expect(api.resultModels).toHaveBeenCalledTimes(count + 1);
+  expect(api.resultModels).toHaveBeenLastCalledWith({
+    projectId, studioId: 'window', studioPath: 'Workspace/Dock/Red Crane', studioCardId: cardId,
+  });
+});
+
+it('withdraws stale suggestions and never substitutes another session, worktree, project or team report', async () => {
+  const api = studioForSuggestions();
+  const valid = withAgentReport();
+  const item = valid.items[0]!;
+  const { render } = await mount(api, valid);
+  await act(async () => node('.result-studio-connect')!.click());
+  await act(async () => node('.result-studio-offers button')!.click());
+  await act(async () => node('.result-preview-choices button')!.click());
+  await act(async () => node('.result-preview-choices button:last-child')!.click());
+  expect(node('.result-studio-approval')).toBeTruthy();
+  for (const items of [
+    [{ ...item, superseded: true }], [{ ...item, checkFailed: true }], [{ ...item, cardId: 'card-b' }],
+    [{ ...item, projectId: 'other' }], [{ ...item, sessionId: 'other' }], [{ ...item, canOpenCard: false }],
+    [{ ...item, state: 'stopped' as const }], [{ ...item, source: 'team' as const }],
+  ]) {
+    await render({ items });
+    expect(node('.result-studio-approval')).toBeNull();
+    expect(node('.result-studio-offers')).toBeNull();
+  }
+  await render({ feed: undefined });
+  expect(node('.result-studio-offers')).toBeNull();
+  await render({ snapshot: { ...valid.snapshot, sessions: valid.snapshot.sessions.map(s => ({ ...s, worktreePath: null })) } });
+  expect(node('.result-studio-offers')).toBeNull();
+  await render(withAgentReport('Revised `Workspace/Dock/Blue\u202e Crane`.'));
+  expect(node('.result-studio-offers')).toBeNull();
+  await render({ snapshot: { ...valid.snapshot, team: { workspaceId: 'workspace', revisions: {} } } });
+  expect(node('.result-studio-offers')).toBeNull();
+  expect(api.resultModels.mock.calls.every(([request]) => !request.studioId && !request.studioPath)).toBe(true);
 });
 
 it('refreshes for confirmed run changes and rechecks only the latest local worktree, without guessing a Studio target', async () => {
@@ -245,7 +372,7 @@ it('rechecks managed worktrees before opening the browser and never starts a ser
   api.cardDevEnvironment.mockResolvedValue(run);
   const { onBrowser } = await mount(api);
   expect(node('.project-result-static')).toBeNull();
-  expect(text()).toContain('index.html');
+  expect(text()).not.toContain('index.html');
   expect(text()).not.toContain(run.output);
   expect(api.browserNavigate).not.toHaveBeenCalled();
   await click('draft');
@@ -420,6 +547,63 @@ it('hides the previous project immediately on a scope mismatch', async () => {
   await render({ projectId: 'other' });
   expect(text()).not.toContain('Import');
   expect(node('.project-result-static')).toBeNull();
+});
+
+it('shows a script without a website, image or Studio, separates agent claims from checks and links follow-up actions', async () => {
+  const api = Object.assign(studio(), {
+    resultModels: vi.fn().mockResolvedValue({ models: [], rejected: 0 }),
+    resultStudioTargets: vi.fn(), resultWebsiteFrame: vi.fn(), openResultDirectory: vi.fn().mockResolvedValue(undefined),
+  });
+  api.projectStaticPreviewAvailability.mockResolvedValue({ head, available: false });
+  api.projectChangelog.mockResolvedValue({ ...report,
+    commits: [{ ...report.commits[0], files: [{ path: 'tools/import.py' }] }], integrationReceipts: [] });
+  const item = { source: 'local', state: 'finished', projectId, cardId, id: 'item', sessionId: 'session', at,
+    cardTitle: 'Import', label: 'Prozess beendet', agentName: 'Agent A', commit: head, report: 'Alle Tests bestanden.' } as const;
+  const onWork = vi.fn();
+  const { render, onCheck } = await mount(api, { onWork, items: [item],
+    snapshot: { ...snapshot, sessions: [{ id: 'session', cardId, projectId, state: 'exited', worktreePath: 'worktree' }] } as ProjectSnapshot,
+    feed: { evidence: [{ projectId, sessionId: 'session', cardId, gitResult: { git: { head }, files: ['tools/loader.py'] } }] } as Props['feed'],
+  });
+  expect(node('.result-overview')?.textContent).toContain('Entwurf');
+  expect(node('.result-overview')?.textContent).toContain('Agent A');
+  expect(node('.result-overview')?.textContent).toContain('tools/loader.py');
+  expect(node('.result-overview')?.textContent).toContain('Agentenbericht · Alle Tests bestanden.');
+  expect(node('.result-overview')?.textContent).toContain('Kein Prüfbeleg zum Lauf');
+  expect(node('.result-preview-switch')?.textContent).toBe('Übersicht');
+  expect(text()).toContain('tools/import.py');
+  expect(text()).not.toMatch(/Studio verbinden|index\.html|Im Git-Verlauf dieses Stands/);
+  expect(api.resultWebsiteFrame).not.toHaveBeenCalled();
+  expect(api.resultStudioTargets).not.toHaveBeenCalled();
+  await act(async () => node('.result-overview-actions button')!.click());
+  expect(onWork).toHaveBeenCalledWith(item, 'revise');
+  await click('directory');
+  expect(api.openResultDirectory).toHaveBeenCalledWith(projectId);
+  await render({ items: [{ ...item, qaReportId: 'qa', checks: 'QA mit Fehlern', checkFailed: true }] });
+  expect(node('.result-overview')?.textContent).toContain('QA mit Fehlern');
+  await act(async () => node('.result-overview-actions button')!.click());
+  expect(onCheck).toHaveBeenCalledWith(cardId, 'qa');
+});
+
+it('shows mixed sources without assigning a project model or a different test snapshot to an agent', async () => {
+  const api = Object.assign(studio(), {
+    resultModels: vi.fn().mockResolvedValue({ models: [{ id: 'project:Knot.glb', source: 'project', revision: 'v1',
+      name: 'Knot.glb', skipped: 0, data: { kind: 'glb', bytes: new Uint8Array() } }], rejected: 0 }),
+  });
+  api.projectChangelog.mockResolvedValue({ ...report, commits: [{ ...report.commits[0], files: [{ path: 'fix.ps1' }] }],
+    integrationReceipts: [{ ...report.integrationReceipts[0], test: { matchesSnapshot: false, state: 'passed',
+      exitCode: 0, scriptName: 'old-test' } }] });
+  await mount(api);
+  expect(node('.result-preview-switch')?.textContent).toMatch(/Übersicht.*Website.*3D-Modelle/);
+  expect(text()).toContain('fix.ps1');
+  expect(text()).toContain('Kein passender Testbeleg');
+  expect(text()).not.toContain('old-test');
+  expect(node('.result-studio-connect')).toBeNull();
+  const pane = node('.project-result-content')!;
+  const model = node('.result-preview-stage')!;
+  Object.defineProperty(model, 'offsetTop', { value: 430 });
+  await act(async () => node('.result-preview-switch button:last-child')!.click());
+  expect(document.activeElement).toBe(model);
+  expect(pane.scrollTop).toBe(418);
 });
 
 it.each([['en', 'Open static preview'], ['fr', 'Ouvrir l’aperçu statique'], ['zh-CN', '打开静态预览'],

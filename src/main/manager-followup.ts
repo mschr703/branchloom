@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { deviceManagerErrors as errors, type DeviceManagerSettings } from '../shared/device-manager';
+import { remainingDelegations } from '../shared/manager-delegation';
 import { automaticDailyLimit, followupMinutes, type FollowupOpinion, type FollowupRequest, type FollowupRole,
   type FollowupScope, type FollowupSource, type FollowupView } from '../shared/manager-followup';
 import type { TeamManagerCoordinationOverview } from '../shared/team-manager-coordination';
@@ -19,7 +20,7 @@ const topics = { keyboard: 'Tastatur und Fokus', legibility: 'Lesbarkeit und Kon
   data: 'Sichtbarkeit persönlicher Daten', access: 'Zugriffsgrenzen' } as const;
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const stale = (): never => { throw Error(errors.changed); };
-type Profile = { role: FollowupRole; agent: AgentPreset; criteria: string[] };
+type Profile = { role: FollowupRole; agent: AgentPreset; criteria: string[]; guidance?: string };
 export type FollowupFacts = {
   identity: string; settings: DeviceManagerSettings; deputy?: TeamManagerDeputy; connection: string;
   board: CollaborativeTeamBoard; overview: TeamManagerCoordinationOverview; roster: TeamProjectMember[];
@@ -263,10 +264,13 @@ export class ManagerFollowups {
       session.suspended = false;
       const { facts, observed } = snapshot;
       const cursor = facts.events.at(-1)?.sequence ?? 0;
-      const remaining = Math.min(automaticDailyLimit - facts.automaticAttempts, facts.settings.limit - facts.settings.attempts);
+      const { delegation } = facts.settings;
+      const policy = delegation?.policy;
+      const remaining = Math.min(automaticDailyLimit - facts.automaticAttempts, facts.settings.limit - facts.settings.attempts,
+        policy?.actions.includes('handoff') ? remainingDelegations(delegation) : 0);
       let selected: Candidate[] = [];
       if (input.action === 'arm') {
-        if (input.approval !== session.approval || !facts.profiles.some(p => p.role === input.role) ||
+        if (!policy?.roles.includes(input.role) || input.approval !== session.approval || !facts.profiles.some(p => p.role === input.role) ||
           input.attempts > remaining || session.until <= Date.now()) stale();
         const expiresAt = Math.min(Date.now() + duration, facts.settings.deputy?.expiresAt ?? Infinity);
         if (expiresAt - Date.now() < duration - 1000) stale();
@@ -278,7 +282,7 @@ export class ManagerFollowups {
           }, expiresAt - Date.now()) };
       } else if (automatic) {
         const window = session.window!;
-        if (cursor < window.cursor || (facts.hasMore && !facts.events.some(e => e.sequence === window.cursor)) ||
+        if (!policy?.roles.includes(window.role) || cursor < window.cursor || (facts.hasMore && !facts.events.some(e => e.sequence === window.cursor)) ||
           observed < window.after || remaining < window.remaining) stale();
         selected = snapshot.candidates.filter(({ source }) => source.role === window.role && source.sequence > window.cursor &&
           Date.parse(source.occurredAt) > window.after && !facts.used.has(source.runId)).slice(0, window.remaining);
@@ -297,7 +301,8 @@ export class ManagerFollowups {
         const task: TeamSpecialistTask = { role: source.role, trigger: source.trigger, focus: source.focus,
           title: topics[source.focus], handoff: true,
           activity: source.grouped ? 'Gemeinsamer Feldvergleich und Übergabe in Review gemeldet.' : 'Erfolgreicher Lauf und Übergabe in Review gemeldet.',
-          blocker: 'planning', ...(profile.criteria.length ? { criteria: profile.criteria } : {}) };
+          blocker: 'planning', ...(profile.criteria.length ? { criteria: profile.criteria } : {}),
+          ...(profile.guidance && { guidance: profile.guidance }) };
         const advice = await this.host.invoke(snapshot.facts, session.control, profile.agent, task, source.runId, automatic,
           async () => (await this.read(session)).candidates.some(candidate => candidate.seal === seal));
         snapshot = await this.read(session);
@@ -316,7 +321,7 @@ export class ManagerFollowups {
       if (session.window) session.window.last = Date.now();
       else {
         session.until = Date.now() + 60_000;
-        session.approval = randomUUID();
+        session.approval = settings.delegation?.policy?.actions.includes('handoff') ? randomUUID() : undefined;
       }
       const offers = session.window ? [] : snapshot.candidates.filter(c => !current.used.has(c.source.runId)).slice(0, 3)
         .map(({ source, seal }) => {
@@ -325,9 +330,11 @@ export class ManagerFollowups {
           return { ...source, approval };
         });
       return { ...scope, managerId: settings.agentId!, managerRevision: settings.revision,
+        ...(settings.delegation && { delegation: settings.delegation }),
         ...(settings.deputy && { assignmentId: settings.deputy.id, assignmentRevision: settings.assignmentRevision }),
         attempts: settings.attempts, limit: settings.limit, automaticAttempts: current.automaticAttempts,
-        profiles: current.profiles.map(({ role, agent, criteria }) => ({ role, name: agent.name, model: agent.model, criteria })),
+        profiles: current.profiles.map(({ role, agent, criteria, guidance }) =>
+          ({ role, name: agent.name, model: agent.model, criteria, ...(guidance && { guidance }) })),
         offers, opinions: session.opinions.map(entry => entry.opinion), ...(session.approval && { approval: session.approval }),
         ...(session.window && { window: { role: session.window.role, remaining: session.window.remaining,
           expiresAt: session.window.expiresAt, permit: session.window.permit } }) };

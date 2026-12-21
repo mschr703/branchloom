@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { ProjectPackageDialog } from '../../src/renderer/components/ProjectPackageDialog';
 import { ProjectViewTabs } from '../../src/renderer/components/ProjectViewTabs';
+import { ProjectHistoryNavigation } from '../../src/renderer/components/ProjectHistoryNavigation';
 import { SharedProjectNavigation, WorkspaceNavigation } from '../../src/renderer/components/WorkspaceNavigation';
 import { currentLanguage, LANGUAGE_OPTIONS, LANGUAGE_STORAGE_KEY, languageLocale, persistLanguage, readLanguagePreference, writeLanguagePreference } from '../../src/renderer/language';
 import { sharedViewName, viewName, views } from '../../src/renderer/project-views';
@@ -9,7 +10,7 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const choices = [
   ['de', 'de-DE', 'Hauptnavigation', 'Ideenraum', 'Verlauf', 'Ordner auswählen', 'nicht verschlüsselt'],
-  ['en', 'en-US', 'Main navigation', 'Ideas', 'Activity', 'Choose folder', 'unencrypted'],
+  ['en', 'en-US', 'Main navigation', 'Ideas', 'History', 'Choose folder', 'unencrypted'],
   ['fr', 'fr-FR', 'Navigation principale', 'Idées', 'Historique', 'Choisir un dossier', 'pas chiffré'],
   ['zh-CN', 'zh-CN', '主导航', '创意', '历史记录', '选择文件夹', '未加密'],
   ['ru', 'ru-RU', 'Основная навигация', 'Идеи', 'История', 'Выбрать папку', 'не зашифрован'],
@@ -40,6 +41,10 @@ it.each(choices)('round-trips %s and renders local and shared destinations witho
     expect(local).toContain(`aria-label="${navigation}"`);
     expect(local).toContain(`aria-label="${ideas}"`);
     expect(shared).toContain(`aria-label="${sharedActivity}"`);
+    const history = renderToStaticMarkup(<ProjectHistoryNavigation view="milestones" language={language} onView={() => undefined} />);
+    expect(history).toContain(`aria-label="${sharedActivity}"`);
+    expect(history).toContain('>' + viewName('activity', language) + '</button>');
+    expect(history).toContain('aria-current="page">' + viewName('milestones', language) + '</button>');
     for (const { id } of views) {
       expect(local).toContain('>' + viewName(id, language) + '</span>');
       expect(shared).toContain('>' + sharedViewName(id, language) + '</span>');

@@ -1,5 +1,14 @@
 import type { ChangelogAgentRun, ChangelogCardEvent, ChangelogCommit, ChangelogIntegrationReceipt, ChangelogQaObservation, ChangelogReviewActivity, ProjectChangelog } from '../shared/changelog';
 
+/** A worktree shares its base with HEAD. Only branch-only membership, an exact
+ * integration hash, or an observed session end can link this commit to a card. */
+export function commitCardSources(result: ProjectChangelog, commit: ChangelogCommit) {
+  const branches = result.scope === 'saved-worktrees' && !commit.sources?.some(row => row.kind === 'project-head')
+    ? commit.sources?.filter(row => row.kind === 'card-worktree' && !!row.cardId) ?? [] : [];
+  const receipts = result.integrationReceipts.filter(row => row.integratedHead === commit.hash);
+  return [...branches, ...receipts, ...(commit.linkedRuns ?? [])];
+}
+
 export interface ChangelogCardStory {
   cardId: string;
   title: string;

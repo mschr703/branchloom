@@ -28,6 +28,6 @@ it.each([
     <BrainstormDisclosure team />
   </UiLanguageContext.Provider>);
   expect(shared).not.toContain('README');
-  expect(shared).toContain('20');
+  expect(shared).toContain('300');
   expect(shared).not.toContain('Welche Daten gehen an Codex?');
 });

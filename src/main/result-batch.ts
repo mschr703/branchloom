@@ -1,3 +1,4 @@
+import { requireRoleChecks } from './custom-roles';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -360,6 +361,7 @@ export async function integrateResultBatch(store: StudioStore, input: ResultBatc
         git(temp.path, ['status', '--porcelain', '--untracked-files=normal']) ||
         npmScriptApprovalHash(temp.path, scope.name) !== plan.lifecycleHash) throw Error(changed);
       const testedAt = store.db.transaction(() => finishTests(store, reservation, 'passed', exitCode, output)).immediate();
+      for (const card of preview.cards) requireRoleChecks(store, preview.projectId, card.cardId, card.sourceHead, true);
       promote(store, plan, reservation);
       const integratedAt = store.db.prepare('SELECT integrated_at FROM integration_batches WHERE id=?').pluck()
         .get(reservation.id) as string;

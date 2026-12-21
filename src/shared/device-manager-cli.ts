@@ -13,6 +13,7 @@ export interface DeviceManagerInput {
   agent: AgentPreset;
   signal: AbortSignal;
   focused?: true;
+  partial?: true;
   /** Only the selected run's dated coordinator report is supplied as activity. */
   runOnly?: true;
   /** Only the selected discipline and an explicitly previewed, optional public question. */

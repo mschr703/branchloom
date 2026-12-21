@@ -6,6 +6,7 @@ import { calendarMonthDays, localDateKey, projectAgendaEvents, teamAgendaEvents,
 import { useTeamProjectRead, type TeamReadScope } from './useTeamProjectRead';
 import { useUiLanguage } from '../ui-language';
 import { agendaDetail, calendarCopy, calendarFormat } from './calendar-language';
+import { meetingCopy } from './meeting-language';
 import './project-calendar.css';
 
 const AGENDA_PAGE_SIZE = 20;
@@ -53,7 +54,7 @@ export function ProjectCalendarView({ snapshot, onOpenCard, onOpenTeamCalendar }
     onOpenTeamCalendar={onOpenTeamCalendar} />;
 }
 
-function CalendarAgenda({ agendaEvents, onOpenCard, team, limits, teamWorkspaceId, onOpenTeamCalendar }: {
+function CalendarAgenda({ agendaEvents: allEvents, onOpenCard, team, limits, teamWorkspaceId, onOpenTeamCalendar }: {
   agendaEvents: CalendarAgendaEvent[]; onOpenCard: (cardId: string) => void; team?: boolean; limits?: string;
   teamWorkspaceId?: string | null; onOpenTeamCalendar?: (workspaceId: string) => void;
 }) {
@@ -65,6 +66,8 @@ function CalendarAgenda({ agendaEvents, onOpenCard, team, limits, teamWorkspaceI
   const [selected, setSelected] = useState(today);
   const [agendaScope, setAgendaScope] = useState<'month' | 'day'>('month');
   const [agendaPage, setAgendaPage] = useState(1);
+  const [results, setResults] = useState(true);
+  const agendaEvents = results ? allEvents : allEvents.filter(item => item.kind !== 'run-ended');
   const events = agendaEvents.filter((item) => item.kind === 'completed' || item.kind === 'planned');
   const days = calendarMonthDays(month.getFullYear(), month.getMonth());
   const byDate = new Map<string, typeof events>();
@@ -102,6 +105,11 @@ function CalendarAgenda({ agendaEvents, onOpenCard, team, limits, teamWorkspaceI
       <span><i className="planned" aria-hidden="true" />{t.planLegend}</span>
       <span><i className="completed" aria-hidden="true" />{t.doneLegend}</span>
       <span><i className="run" aria-hidden="true" />{t.runLegend}</span>
+      {allEvents.some(event => event.kind === 'run-ended') && <label className="calendar-outcomes">
+        <input type="checkbox" checked={results} onChange={event => {
+          setResults(event.currentTarget.checked); setAgendaPage(1);
+        }} />{meetingCopy(language)('results')}
+      </label>}
       <small>{monthEvents.filter(event => event.kind === 'planned').length} {t.planned} · {monthEvents.filter(event => event.kind === 'completed').length} {t.completed} · {format.count('runStarts', startsThisMonth)} {t.startsMonth}</small>
     </div>
     <div className="project-calendar-grid" role="group" aria-label={format.month(month)}>

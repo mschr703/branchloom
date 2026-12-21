@@ -9,8 +9,12 @@ import { includeTokens } from '../token-usage';
 import { useUiLanguage } from '../ui-language';
 import { displayTokens } from './activity-language';
 import { followupLabels } from './manager-followup-language';
+import { remainingDelegations } from '../../shared/manager-delegation';
 import { taskLabels } from './review-task-language';
 import { ManagerReviewTask } from './ManagerReviewTask';
+import { teamSpecialistFocus } from '../../shared/team-manager-specialists';
+import { teamManagerText } from './team-manager-language';
+import { SpecialistExchange } from './SpecialistExchange';
 import './manager-followups.css';
 
 type Props = {
@@ -21,7 +25,7 @@ type Props = {
   onPrivateAnswers?: (held: boolean) => void;
   onFocusHandoffs?: () => void;
   onOpenRun: (cardId: string, runId: string) => void;
-  onBudget: (attempts: number) => void;
+  onBudget: (attempts: number, delegation?: DeviceManagerSettings['delegation']) => void;
   onBusy: (busy: boolean) => void;
 };
 
@@ -92,7 +96,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
         current.assignmentId !== settings.deputy?.id || current.assignmentRevision !== settings.assignmentRevision) throw Error();
       if (suspended && current.window) throw Error();
       setView(current); setSuspended(false);
-      onBudget(current.attempts);
+      onBudget(current.attempts, current.delegation);
       last.current = Date.now();
       if (!current.window) { setRole(undefined); setCount(undefined); }
     } catch { if (token === generation.current) stop(); }
@@ -146,7 +150,10 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
     return () => clearTimeout(timer);
   }, [view, held, drafting, suspended]);
   const left = view ? view.limit - view.attempts : 0;
-  const auto = view ? Math.min(left, automaticDailyLimit - view.automaticAttempts) : 0;
+  const permissions = view?.delegation;
+  const auto = view ? Math.min(left, automaticDailyLimit - view.automaticAttempts, remainingDelegations(permissions)) : 0;
+  const allowed = view?.profiles.filter(profile => permissions?.policy?.actions.includes('handoff') &&
+    permissions.policy.roles.includes(profile.role)) ?? [];
   const expiring = !!settings.deputy && settings.deputy.expiresAt < Date.now() + followupMinutes * 60_000;
   function source(item: FollowupSource) {
     return <>
@@ -189,6 +196,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
             {view.profiles.map(profile => <div key={profile.role}>
               <strong>{t(profile.role)} · <bdi>{profile.name}</bdi> · Codex{profile.model && ' · ' + profile.model}</strong>
               {profile.criteria.map(line => <small key={line} dir="auto">{line}</small>)}
+              {profile.guidance && <small dir="auto">{profile.guidance}</small>}
             </div>)}
             <p>{t('warning')}</p>
             {!offers.length && !opinions.length && !active && <p>{t('empty')} {t('route')}</p>}
@@ -199,7 +207,8 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
               {source(item)}
               <p>{t(item.role)} · <bdi>{view.profiles.find(p => p.role === item.role)?.name}</bdi>
                 {item.automatic && ' · ' + t('automatic')} · {time(item.finishedAt)} · {displayTokens(includeTokens(undefined, item.tokens), 1, language)}</p>
-              <p lang="de">{item.observation}</p><strong lang="de">{item.question}</strong>
+              <SpecialistExchange requester={teamManagerText[language].teamManager}
+                assignment={teamSpecialistFocus[item.focus].task} reply={item} />
               <small>{task('until')} {time(Date.parse(item.occurredAt) + followupMinutes * 60_000)}</small>
             </>}
             {!active && <ManagerReviewTask scope={scope} answer={item} board={board} members={members} onOpenCard={onOpenCard}
@@ -213,14 +222,14 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
             </button>
           </article>)}
           {!suspended && !active && auto > 0 && expiring && <p>{t('expiry')}</p>}
-          {!suspended && !active && auto > 0 && !expiring && !drafting && view.approval && <details>
+          {!suspended && !active && auto > 0 && !expiring && !drafting && view.approval && allowed.length > 0 && <details>
             <summary>{t('rule')}</summary>
             <p>{t('terms')}</p>
             <div>
               <label>{t('role')}<select value={role ?? ''} disabled={!!busy}
                 onChange={event => setRole(event.target.value as FollowupRole || undefined)}>
                 <option value="">{t('choose')}</option>
-                {view.profiles.map(profile => <option key={profile.role} value={profile.role}>
+                {allowed.map(profile => <option key={profile.role} value={profile.role}>
                   {t(profile.role)} · {profile.name}</option>)}
               </select></label>
               <label>{t('count')}<select value={count ?? ''} disabled={!!busy}

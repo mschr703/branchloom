@@ -1,5 +1,6 @@
 import type { TeamManagerInitiative } from '../main/team-manager-settings';
 import type { TeamCalendarEvent, TeamCalendarSnapshot } from '../shared/team-calendar';
+import { dueTeamReminders, loadTeamReminderState, readTeamReminderPreferences, type TeamReminderScope } from './team-calendar-reminders';
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const MAX_VISIBLE = 5;
@@ -15,7 +16,18 @@ export interface TeamManagerCalendarOutlook {
   truncated: boolean;
 }
 
-/** A deterministic view of the current authenticated team calendar; no model inference or reminders. */
+/** Match the existing notification centre at the time of this authorized read.
+ * The outlook neither issues nor acknowledges a second reminder. */
+export function managerReminderIds(events: TeamCalendarEvent[], scope: TeamReminderScope, now = new Date()) {
+  try {
+    const settings = readTeamReminderPreferences(window.localStorage);
+    if (!settings.enabled) return [];
+    const state = loadTeamReminderState(window.localStorage, scope, now);
+    return dueTeamReminders(events, scope, settings, state, now).map(row => row.event.id);
+  } catch { return []; }
+}
+
+/** A deterministic view of the current authenticated team calendar. */
 export function teamManagerCalendarOutlook(snapshot: TeamCalendarSnapshot,
   initiative: TeamManagerInitiative, now = new Date()): TeamManagerCalendarOutlook {
   if (!Number.isFinite(now.getTime())) throw new Error('Invalid calendar observation time.');

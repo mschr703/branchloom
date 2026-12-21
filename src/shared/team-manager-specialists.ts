@@ -27,6 +27,7 @@ export interface TeamSpecialistTask {
   title: string;
   activity: string;
   criteria?: string[];
+  guidance?: string;
   trigger: 'title' | 'label' | 'question';
   focus?: keyof typeof teamSpecialistFocus;
   /** Completed run advisory uses a fixed category, not the team card title. */

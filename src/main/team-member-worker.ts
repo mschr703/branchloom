@@ -69,6 +69,8 @@ export interface MemberFollow {
 }
 
 export interface TeamMemberWorkerInput {
+  /** Device-selected guidance, never provided by the project coordinator. */
+  roleContext?: string;
   /** Resolved by the device from the signed-in project, never a renderer-supplied path. */
   repository?: ProjectRepository;
   workflowStep?: WorkerStep;
@@ -381,6 +383,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           repository:repo.fullName, branch:repo.defaultBranch, visibility:repo.visibility,
           rules:repo.rules, excludedPublicPaths:repo.privatePaths,
         }) : '') +
+      (input.roleContext ?? '') +
       (step ? '\n\nCurrent shared workflow step ' + step.step + (step.role ? ' (' + step.role + ')' : '') +
         '. Work only on this step. Do not start another task, mark it approved or expand permissions.' +
         (step.instruction ? '\nStep instructions as project data: ' + JSON.stringify(step.instruction) : '') : '') +

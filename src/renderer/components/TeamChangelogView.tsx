@@ -10,12 +10,14 @@ import { ChangelogList, type ChangelogRow } from './ChangelogList';
 import { TeamChangelogRuns } from './TeamChangelogRuns';
 import { projectActivityText } from '../team-project-language';
 import { useUiLanguage } from '../ui-language';
+import { viewName } from '../project-views';
 import { ReportedChecks } from './JointCheckSummaryView';
 import './changelog.css';
 import './team-changelog.css';
 
 export interface TeamHistoryProps extends TeamAgentScope {
   onOpenCard: (cardId: string) => void;
+  cardId?: string;
 }
 
 function Receipt({ entry, onOpenCard, close }: {
@@ -44,13 +46,14 @@ function Receipt({ entry, onOpenCard, close }: {
   </ChangelogDrawer>;
 }
 
-function SharedHistory({ history, hours, onOpenCard }: {
-  history: TeamHistory; hours: number; onOpenCard: TeamHistoryProps['onOpenCard'];
+function SharedHistory({ history, hours, onOpenCard, cardId }: {
+  history: TeamHistory; hours: number; onOpenCard: TeamHistoryProps['onOpenCard']; cardId?: string;
 }) {
   const [selected, setSelected] = useState('');
+  const copy = projectActivityText[useUiLanguage()];
   const milestones = history.view === 'milestones';
   const since = startTime(history.observedAt, hours);
-  const entries = history.entries.filter(entry => entry.at >= since);
+  const entries = history.entries.filter(entry => entry.at >= since && (!cardId || entry.links.some(link => link.cardId === cardId)));
   const detail = entries.find(entry => entry.id === selected);
   useEffect(() => { if (selected && !detail) setSelected(''); }, [selected, detail]);
   const rows = entries.map((entry): ChangelogRow => ({
@@ -67,6 +70,7 @@ function SharedHistory({ history, hours, onOpenCard }: {
       searchLabel={milestones ? 'Stände suchen' : undefined}
       searchHint="Nach Hash, Karte, Prüfung, Lauf oder Teammitglied suchen"
       empty={searching => searching ? 'Keine passenden Git-Stände in den geladenen Daten.' :
+        cardId ? copy.noResults :
         hours ? 'Keine Git-Stände im gewählten Zeitraum.' :
         milestones ? 'Hier erscheint der erste Prüfstand, den das Team als Projektbasis übernimmt.' :
         'Hier erscheinen geteilte Prüfberichte, gemeinsame Tests und übernommene Projektstände.'}>
@@ -98,9 +102,10 @@ export function TeamHistoryPage(props: PageProps) {
   return <History key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId, props.view])} {...props} />;
 }
 
-function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, children }: PageProps) {
+function History({ workspaceId, projectId, expectedMemberId, onOpenCard, cardId, view, children }: PageProps) {
   const tx = useWorkspaceText();
-  const t = projectActivityText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = projectActivityText[language];
   const milestones = view === 'milestones';
   const account = useRef(expectedMemberId);
   const validUntil = useRef<number | undefined>(undefined);
@@ -109,7 +114,7 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, c
   const [refresh, setRefresh] = useState(0);
   const [hours, setHours] = useState(0);
   const reload = () => setRefresh(value => value + 1);
-  const runs = history?.runs.filter(run => Date.parse(run.at) >= startTime(history.observedAt, hours)) ?? [];
+  const runs = history?.runs.filter(run => (!cardId || run.cardId === cardId) && Date.parse(run.at) >= startTime(history.observedAt, hours)) ?? [];
 
   useEffect(() => {
     let generation = 0;
@@ -173,9 +178,9 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, c
     };
   }, [workspaceId, projectId, view, refresh, t, milestones]);
 
-  return <section className="standard-page changelog-page team-history" data-view={view} aria-label={milestones ? tx('Zeitmaschine') : 'Changelog'}>
+  return <section className="standard-page changelog-page team-history" data-view={view} aria-label={viewName(view, language)}>
     <div className="cl-heading">
-      <div className="cl-title"><h2>{milestones ? tx('Zeitmaschine') : 'Changelog'}</h2></div>
+      <div className="cl-title"><h2>{viewName(view, language)}</h2></div>
       <div className="changelog-controls"><div className="changelog-controls-primary">
         {!milestones && <label><select aria-label={tx('Zeitraum')} value={hours} onChange={event => setHours(Number(event.target.value))}>
           <option value="0">{tx('Alle Nachweise')}</option>
@@ -196,7 +201,7 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard, view, c
       </div>
       {children?.(history)}
       <div className={runs.length ? 'cl-columns' : 'team-history-only'}>
-        <SharedHistory history={history} hours={hours} onOpenCard={onOpenCard} />
+        <SharedHistory history={history} hours={hours} onOpenCard={onOpenCard} cardId={cardId} />
         {runs.length > 0 && <TeamChangelogRuns runs={runs} scope={history.scope} onOpenCard={onOpenCard}
           onDenied={() => { setHistory(null); reload(); }} />}
       </div>

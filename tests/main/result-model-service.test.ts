@@ -11,6 +11,7 @@ vi.mock('../../src/main/worktree-inspection', () => ({ git: vi.fn(), verifiedCar
 const scope = { projectId: 'project' };
 const team = { ...scope, remote: { ...scope, workspaceId: 'workspace', expectedMemberId: 'member' } };
 const target = { file: 'Harbor.rbxl', id: 'studio-one' };
+const selected = { studioId: target.id, studioPath: 'Workspace/Dock/Crane' };
 const local = { checkoutPath: 'team-checkout', actor: { memberId: 'member' } };
 const live: ModelResults = {
   models: [{ id: 'studio:harbor', name: 'Harbor', source: 'studio', revision: 'v1', skipped: 0, data: { kind: 'parts', parts: [] } }],
@@ -24,14 +25,16 @@ const files: ModelResults = {
 function fixture() {
   const store = {
     project: vi.fn().mockReturnValue({ path: 'project-root' }), worktreeBase: 'owned',
-    card: vi.fn().mockReturnValue({ archivedAt: null }), cardWorktree: vi.fn().mockReturnValue({ ...scope, cardId: 'card' }),
+    card: vi.fn().mockReturnValue({ id: 'card', ...scope, archivedAt: null }), cardWorktree: vi.fn().mockReturnValue({ ...scope, cardId: 'card' }),
   };
   const setup = { localCheckout: vi.fn().mockResolvedValue(local), ownedWorktree: vi.fn().mockResolvedValue('team-draft') };
   const discover = vi.fn(async () => [target]);
   const capture = vi.fn(async () => live);
-  const service = new ResultModelService(store, setup, discover, capture);
+  const enabled = vi.fn(() => true);
+  const board = vi.fn().mockResolvedValue({ cards: [{ id: 'card' }] });
+  const service = new ResultModelService(store, setup, discover, capture, enabled, { board });
   vi.mocked(readProjectModels).mockResolvedValue(files);
-  return { service, store, setup, discover, capture };
+  return { service, store, setup, discover, capture, enabled, board };
 }
 
 afterEach(() => {
@@ -41,7 +44,7 @@ afterEach(() => {
 
 it('requires an explicit, single-use offer for the same project and never uses renderer paths or code', async () => {
   const { service, capture, discover } = fixture();
-  const request = { ...scope, studioId: target.id, code: 'untrusted', path: 'untrusted' };
+  const request = { ...scope, ...selected, code: 'untrusted', path: 'untrusted' };
   await expect(service.read(request)).rejects.toThrow('Select Studio again');
   expect(discover).not.toHaveBeenCalled();
   expect(await service.list(scope)).toEqual([target]);
@@ -53,7 +56,7 @@ it('requires an explicit, single-use offer for the same project and never uses r
   expect(await service.read(request)).toMatchObject({
     models: [...live.models, ...files.models], rejected: 4, missingTextures: 2, studio: target,
   });
-  expect(capture).toHaveBeenCalledWith(target);
+  expect(capture).toHaveBeenCalledWith({ ...target, objectPath: selected.studioPath }, expect.any(AbortSignal));
   expect(readProjectModels).toHaveBeenLastCalledWith('project-root');
   await expect(service.read(request)).rejects.toThrow('Select Studio again');
   expect(await service.read({ projectId: 'other' })).toMatchObject(files);
@@ -67,11 +70,11 @@ it('expires offers after a minute and keeps project files usable if the selected
   const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
   await service.list(scope);
   now.mockReturnValue(70_001);
-  await expect(service.read({ ...scope, studioId: target.id })).rejects.toThrow('Select Studio again');
+  await expect(service.read({ ...scope, ...selected })).rejects.toThrow('Select Studio again');
   expect(capture).not.toHaveBeenCalled();
   await service.list(scope);
   capture.mockRejectedValueOnce(Error('Closed'));
-  expect(await service.read({ ...scope, studioId: target.id })).toMatchObject({ ...files, studio: target, issue: 'offline' });
+  expect(await service.read({ ...scope, ...selected })).toMatchObject({ ...files, studio: target, issue: 'offline' });
 });
 
 it('requires matching project, workspace and account, and never falls back to private files for a missing team checkout', async () => {
@@ -90,7 +93,9 @@ it('requires matching project, workspace and account, and never falls back to pr
   await expect(service.read({ ...scope, remote: { ...team.remote, expectedMemberId: 'other' }, studioId: target.id })).rejects.toThrow();
   expect(capture).not.toHaveBeenCalled();
   setup.localCheckout.mockResolvedValue({ ...local, checkoutPath: null });
-  expect(await service.read({ ...team, studioId: target.id })).toMatchObject({ ...live, studio: target, noCheckout: true });
+  await expect(service.read({ ...team, ...selected })).rejects.toThrow('Select Studio again');
+  await service.list(team);
+  expect(await service.read({ ...team, ...selected })).toMatchObject({ ...live, studio: target, noCheckout: true });
   expect(store.project).not.toHaveBeenCalled();
   expect(readProjectModels).not.toHaveBeenCalled();
 });
@@ -118,7 +123,7 @@ it('only reads a verified, non-archived private card worktree with its original 
   const { service, store, capture } = fixture();
   const request = { ...scope, draft: { cardId: 'card' } };
   await service.list(scope);
-  await service.read({ ...scope, studioId: target.id });
+  await service.read({ ...scope, ...selected });
   store.cardWorktree.mockReturnValueOnce({ projectId: 'elsewhere' });
   await expect(service.read(request)).rejects.toThrow('Invalid draft');
   store.card.mockReturnValueOnce({ archivedAt: 'archived' });
@@ -153,7 +158,7 @@ it('shares an in-flight capture and discards both responses if disconnected befo
   const gate = new Promise<ModelResults>(resolve => { release = resolve; });
   capture.mockReturnValue(gate);
   await service.list(scope);
-  const requests = Promise.allSettled([service.read({ ...scope, studioId: target.id }), service.read(scope)]);
+  const requests = Promise.allSettled([service.read({ ...scope, ...selected }), service.read(scope)]);
   await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
   await service.read({ ...scope, studioId: null });
   release(live);
@@ -161,5 +166,54 @@ it('shares an in-flight capture and discards both responses if disconnected befo
     { status: 'rejected', reason: Error('Source changed') },
     { status: 'rejected', reason: Error('Source changed') },
   ]);
+  expect(capture).toHaveBeenCalledOnce();
+});
+
+it('denies access by default, invalidates the discovery on disable and preserves local files', async () => {
+  const { service, store, setup, discover, capture, enabled } = fixture();
+  const fresh = new ResultModelService(store, setup, discover, capture);
+  await expect(fresh.list(scope)).rejects.toThrow('extension');
+  expect(discover).not.toHaveBeenCalled();
+  await service.list(scope);
+  enabled.mockReturnValue(false);
+  await expect(service.read({ ...scope, ...selected })).rejects.toThrow('extension');
+  enabled.mockReturnValue(true);
+  await expect(service.read({ ...scope, ...selected })).rejects.toThrow('Select Studio again');
+  await service.list(scope);
+  await service.read({ ...scope, ...selected });
+  enabled.mockReturnValue(false);
+  expect(await service.read(scope)).toMatchObject(files);
+  enabled.mockReturnValue(true);
+  expect(await service.read(scope)).toMatchObject(files);
+  expect(capture).toHaveBeenCalledOnce();
+});
+
+it('requires a new offer for a changed path and withdraws a binding after a local card is archived', async () => {
+  const { service, capture, store } = fixture();
+  await service.list(scope);
+  for (const studioPath of [undefined, 'Workspace', 'Workspace/../Other']) {
+    await expect(service.read({ ...scope, ...selected, studioPath })).rejects.toThrow();
+  }
+  const request = { ...scope, ...selected, studioCardId: 'card' };
+  store.card.mockReturnValueOnce({ id: 'card', projectId: 'other' });
+  await expect(service.read(request)).rejects.toThrow('Card unavailable');
+  expect(capture).not.toHaveBeenCalled();
+  await service.list(scope);
+  expect((await service.read(request)).studio).toEqual({ ...target, cardId: 'card', objectPath: selected.studioPath });
+  await expect(service.read({ ...scope, studioPath: 'Workspace/Other' })).rejects.toThrow();
+  store.card.mockReturnValueOnce({ id: 'card', ...scope, archivedAt: 'now' });
+  await expect(service.read(scope)).rejects.toThrow('Card unavailable');
+  expect(await service.read(scope)).toMatchObject(files);
+  expect(capture).toHaveBeenCalledOnce();
+});
+
+it('rechecks shared card visibility before and after the read without disclosing any Studio information', async () => {
+  const { service, board, capture } = fixture();
+  await service.list(team);
+  const request = { ...team, ...selected, studioCardId: 'card' };
+  board.mockResolvedValueOnce({ cards: [{ id: 'card' }] }).mockResolvedValueOnce({ cards: [] });
+  await expect(service.read(request)).rejects.toThrow('Card unavailable');
+  expect(board.mock.calls).toEqual(Array(2).fill([{ ...team.remote, focusCardId: 'card' }]));
+  expect(await service.read(team)).toMatchObject(files);
   expect(capture).toHaveBeenCalledOnce();
 });

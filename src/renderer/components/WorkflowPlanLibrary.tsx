@@ -16,6 +16,9 @@ import { workflowPlanAgentReady } from '../../shared/workflow-plan';
 import { copyWorkflowDraft } from './workflow-draft';
 import { draftLabels } from './workflow-draft-language';
 import { WorkflowPlanEditor } from './WorkflowPlanEditor';
+import type { SuggestedCard } from '../../shared/workflow-plan';
+import { useConversationPlan, type ConversationGoal } from './ConversationPlan';
+import { useCardChoices } from './workflow-card-choice';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
 import { WorkflowRound } from './WorkflowRound';
 import { WorkflowRoundResults } from './WorkflowRoundResults';
@@ -77,8 +80,9 @@ function unboundCards(snapshot: ProjectSnapshot) {
   return snapshot.cards.filter(card => !busy.has(card.id) && !card.archivedAt && !card.completedAt);
 }
 
-function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registerLeaveGuard, linked }: Props & {
+function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registerLeaveGuard, linked, suggestions }: Props & {
   linked?: Linked;
+  suggestions?: SuggestedCard[];
   plan: SavedWorkflowPlan; onCancel: () => void; onApplied: (runId: string) => void;
 }) {
   const t = workflowPlanLabels(language);
@@ -97,12 +101,13 @@ function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registe
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState(false);
   const choices = unboundCards(snapshot);
+  const decision = useCardChoices(plan.tasks, snapshot.cards.filter(card => !card.archivedAt), bindings.map(row => row.card), suggestions);
   const stale = bindings.some(({ card }) => card && !choices.some(item => item.id === card.id && item.updatedAt === card.updatedAt))
     || plan.tasks.some(task => task.steps.some(step => !snapshot.columns.some(column => column.id === step.columnId)
       || (step.agentId && !snapshot.agents.some(agent => agent.id === step.agentId && workflowPlanAgentReady(agent) && (agent.role ?? null) === step.role))));
   useLayoutEffect(() => registerLeaveGuard?.(() => !applying), [registerLeaveGuard, applying]);
   async function apply() {
-    if (applying || stale || needsConfirmation) return;
+    if (applying || stale || needsConfirmation || decision.unresolved) return;
     setApplying(true);
     const run = await mutate(() => window.studio.applyWorkflowPlan({ projectId: snapshot.project.id, id: plan.id,
       revision: plan.revision, requestId, bindings, ...(links.length ? { reuseLinks: links, confirmReuse: true as const } : {}) }));
@@ -113,6 +118,7 @@ function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registe
     <strong>{plan.name}</strong><p>{t('existing')}</p>
     {plan.tasks.map((task, index) => {
       const current = bindings[index]?.card;
+      const match = decision.options[index]?.match;
       return <div className="wf-plan-binding" key={task.id}>
         <div className="wf-plan-inspector">
           <strong>{task.title}</strong>
@@ -120,12 +126,15 @@ function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registe
           <WorkflowPlanRoute language={language} columns={snapshot.columns} agents={snapshot.agents} task={task} />
         </div>
         <div>
-          <label>{task.title}<select disabled={applying} value={current?.id ?? ''} onChange={event => {
+          {match && <p>{t('match')} · <bdi>{match.title}</bdi> · #{match.id.slice(0, 6)}</p>}
+          <label>{task.title}<select disabled={applying} value={decision.pending[index] ? '?' : current?.id ?? ''} onChange={event => {
             const card = choices.find(item => item.id === event.target.value);
+            decision.decide(index);
             setConfirmed('');
             setBindings(bindings.map((row, i) => i === index ? { ...row, card: card ? { id: card.id, updatedAt: card.updatedAt } : null } : row));
             setError(false);
           }}>
+            {decision.pending[index] && <option value="?" disabled>{t('decideCard')}</option>}
             <option value="">{t('newCard')}</option>
             {current && !choices.some(item => item.id === current.id) && <option value={current.id} disabled>{t('missing')}</option>}
             {choices.map(card => <option value={card.id} key={card.id}
@@ -139,11 +148,11 @@ function Review({ language, snapshot, plan, onCancel, onApplied, mutate, registe
       </div>;
     })}
     <WorkflowLinkReview language={language} snapshot={snapshot} links={links} confirmed={confirmed} onConfirm={setConfirmed} />
-    <WorkflowCardCount language={language} items={bindings.map(row => row.card)} />
+    {decision.unresolved ? <p role="status">{t('decideCard')}</p> : <WorkflowCardCount language={language} items={bindings.map(row => row.card)} />}
     {(error || stale) && <p role="alert">{t('failed')}</p>}
     <div className="wf-plan-tools">
       <button type="button" className="secondary-button" disabled={applying} onClick={onCancel}>{w('cancel')}</button>
-      <button type="button" className="primary-button" disabled={applying || stale || needsConfirmation} onClick={() => void apply()}>{t('apply')}</button>
+      <button type="button" className="primary-button" disabled={applying || stale || needsConfirmation || decision.unresolved} onClick={() => void apply()}>{t('apply')}</button>
     </div>
   </div>;
 }
@@ -162,6 +171,7 @@ function StepAction({ flow, language, disabled, mutate, label, action }: {
   const check = !active && !!flow.steps[stepIndex]?.agentId && typeof window.studio?.confirmWorkflowPlanProfile === 'function';
   const [review, setReview] = useState<WorkflowProfileReview | null>();
   const [failed, setFailed] = useState(false);
+
   const [saving, setSaving] = useState(false);
   const [revision, refresh] = useState(0);
   useEffect(() => {
@@ -337,6 +347,12 @@ export function WorkflowPlanLibrary(props: Props) {
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [conversation, setConversation] = useState<ConversationGoal>();
+  const [suggestions, setSuggestions] = useState<SuggestedCard[]>();
+  useConversationPlan({ projectId }, goal => {
+    setReview(undefined); setLinked(undefined); setExample(undefined); setCopied(false); setPairing(false);
+    setConversation(goal); setEdit('new');
+  }, !loading && !failed);
 
   useEffect(() => {
     let closed = false;
@@ -381,18 +397,19 @@ export function WorkflowPlanLibrary(props: Props) {
           await props.mutate(async () => saved);
         }}
         onPlan={(plan, selection) => { setLinked(selection); setExample(plan); setPairing(false); setEdit('new'); }} />
-      : edit ? <WorkflowPlanEditor copied={copied} linked={linked} suggestionScope={{ projectId }} initialPlan={edit === 'new' ? example : edit} columns={snapshot.columns} agents={snapshot.agents}
-        language={language} onCancel={() => { setEdit(undefined); setCopied(false); setLinked(undefined); setRefresh(value => value + 1); }} registerLeaveGuard={registerLeaveGuard}
-        onSave={async plan => {
+      : edit ? <WorkflowPlanEditor key={conversation?.token} conversation={conversation} copied={copied} linked={linked} suggestionScope={{ projectId }} initialPlan={edit === 'new' ? example : edit} columns={snapshot.columns} agents={snapshot.agents}
+        language={language} onCancel={() => { setConversation(undefined); setEdit(undefined); setCopied(false); setLinked(undefined); setRefresh(value => value + 1); }} registerLeaveGuard={registerLeaveGuard}
+        onSave={async (plan, matches) => {
           const saved = await window.studio.saveWorkflowPlan({ projectId, plan,
             previous: edit === 'new' ? null : { id: edit.id, revision: edit.revision } });
           setItems(old => [saved, ...old.filter(item => item.id !== saved.id)]);
           setEdit(undefined);
           setCopied(false);
-          if (linked) setReview(saved);
+          setConversation(undefined);
+          if (linked || conversation || matches?.length) { setSuggestions(matches); setReview(saved); }
         }} />
-        : review ? <Review {...props} plan={review} linked={linked} onCancel={() => { setLinked(undefined); setReview(undefined); setRefresh(value => value + 1); }}
-          onApplied={id => { setLinked(undefined); setPreferred(id); setReview(undefined); }} />
+        : review ? <Review {...props} plan={review} linked={linked} suggestions={suggestions} onCancel={() => { setSuggestions(undefined); setLinked(undefined); setReview(undefined); setRefresh(value => value + 1); }}
+          onApplied={id => { setSuggestions(undefined); setLinked(undefined); setPreferred(id); setReview(undefined); }} />
         : <>
           <WorkflowPlanStart heading={props.heading} language={language} columns={snapshot.columns} agents={snapshot.agents} disabled={loading || unlinking}
             illustrate={!items.length && !links.length && !snapshot.workflows.length && !loading && !failed && !locked}

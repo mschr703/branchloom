@@ -1,3 +1,4 @@
+import { cardRoleContext } from './custom-roles';
 import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
 import { recordUnstartedSession, rejectedBeforeLaunch } from './local-launch-observations';
@@ -274,7 +275,9 @@ export class SessionRunner {
       : input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
-    const basePrompt = taskPrompt ? taskPrompt + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
+    const roleContext = input.readOnly || input.previewApproval || !taskPrompt ? ''
+      : cardRoleContext(this.store, { projectId:card.projectId }, agentId, card.id, directTask);
+    const basePrompt = taskPrompt ? taskPrompt + roleContext + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
       + (designContext ? `\n\n${designContext}` : '') + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '')
       + (sharedLaunch ? `\n\n${sharedLaunch.text}` : '') + metadataInstructions + browserInstructions + proofInstructions : '';

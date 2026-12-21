@@ -35,6 +35,7 @@ export function useTeamActivityGroups(scope: { workspaceId: string; projectId: s
         try {
           const value = await window.studio.teamCoordination({ workspaceId, projectId, expectedMemberId, cardId });
           if (value.projectId !== projectId || value.workspaceId !== workspaceId || value.cardId !== cardId ||
+            (value.expectedMemberId !== undefined && value.expectedMemberId !== expectedMemberId) ||
             value.group?.id !== groupId || !value.group.cards.some(card => card.id === cardId)) return null;
           return value.group;
         } catch (reason) {

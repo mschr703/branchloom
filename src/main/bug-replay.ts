@@ -63,8 +63,18 @@ function runFromRow(row: RunRow): BugReplayResult {
 }
 
 export function bugScenarios(store: StudioStore, cardId: string): BugScenario[] {
-  store.card(cardId);
-  return (store.db.prepare('SELECT * FROM bug_scenarios WHERE card_id = ? ORDER BY rowid DESC LIMIT 20').all(cardId) as ScenarioRow[]).map(scenarioFromRow);
+  const { projectId } = store.card(cardId);
+  const profile = devEnvironmentProfile(store, projectId);
+  // Every current recording can block adoption. Only the historical list is capped.
+  const rows = store.db.prepare(`WITH recordings AS (
+    SELECT s.*, s.rowid AS saved,
+      CASE WHEN s.card_revision = c.content_revision AND s.environment_profile = ? THEN 1 ELSE 0 END AS applicable
+    FROM bug_scenarios s JOIN cards c ON c.id = s.card_id AND c.project_id = s.project_id
+    WHERE c.id = ? AND c.project_id = ?
+  ) SELECT * FROM recordings WHERE applicable = 1 OR saved IN (
+    SELECT saved FROM recordings WHERE applicable = 0 ORDER BY saved DESC LIMIT 20
+  ) ORDER BY applicable DESC, saved DESC`).all(profile?.fingerprint ?? null, cardId, projectId) as ScenarioRow[];
+  return rows.map(scenarioFromRow);
 }
 
 export function bugScenarioRuns(store: StudioStore, scenarioId: string): BugReplayResult[] {
@@ -174,12 +184,16 @@ export const electronBugReplayBrowser: BugReplayBrowser = async (url, width, hei
     };
     contents.on('will-navigate', restrict);
     contents.on('will-redirect', restrict);
-    await Promise.race([contents.loadURL(url), new Promise<never>((_resolve, reject) => {
+    // A cold, hidden renderer can finish navigation before it has painted its first frame.
+    const firstPaint = new Promise<void>(resolve => qaWindow.once('ready-to-show', () => resolve()));
+    await Promise.race([Promise.all([firstPaint, contents.loadURL(url)]), new Promise<never>((_resolve, reject) => {
       timeout = setTimeout(() => reject(new Error('Die lokale Vorschau antwortete nicht innerhalb von 15 Sekunden.')), 15_000);
     })]);
     if (timeout) { clearTimeout(timeout); timeout = null; }
     if (requestRejected) return { status: 'error', observed: 'Die Seite versuchte eine Anfrage außerhalb der freigegebenen Karten-Vorschau.', width: currentWidth, height: currentHeight };
-    await wait(250);
+    type TargetHit = { count: number; visible: boolean; topmost?: boolean; x?: number; y?: number };
+    const locate = (target: BugReplayTarget, watch = false): Promise<TargetHit> =>
+      contents.executeJavaScriptInIsolatedWorld(1017, [{ code: scriptForTarget(target, watch) }]);
     for (let step = 0; step < actions.length; step++) {
       const action = actions[step]!;
       if (action.kind === 'resize') {
@@ -190,17 +204,31 @@ export const electronBugReplayBrowser: BugReplayBrowser = async (url, width, hei
         await wait(200);
         continue;
       }
-      const found = await contents.executeJavaScriptInIsolatedWorld(1017, [{ code: scriptForTarget(action.target, true) }]) as { count: number; visible: boolean; topmost?: boolean; x?: number; y?: number };
+      // Wait for a stable, unobstructed target. Never retry the input itself.
+      let previous = await locate(action.target);
+      let found: TargetHit = previous;
+      const until = performance.now() + 1200;
+      let stable = false;
+      do {
+        await wait(50);
+        found = await locate(action.target, true);
+        stable = !!previous.topmost && previous.visible && !!found.topmost && found.visible &&
+          previous.x === found.x && previous.y === found.y;
+        previous = found;
+      } while (!stable && found.count < 2 && !requestRejected && performance.now() < until);
       if (found.count !== 1 || !found.visible || !Number.isSafeInteger(found.x) || !Number.isSafeInteger(found.y)) return { status: 'error', observed: `Schritt ${step + 1}: Klickelement fehlt, ist mehrdeutig oder nicht sichtbar.`, width: currentWidth, height: currentHeight };
       if (!found.topmost) return { status: 'error', observed: `Schritt ${step + 1}: Ein anderes Element verdeckt den Klickpunkt.`, width: currentWidth, height: currentHeight };
+      if (!stable || requestRejected) return { status: 'error', observed: `Schritt ${step + 1}: Kein stabiler, freigegebener Klickpunkt.`, width: currentWidth, height: currentHeight };
       contents.sendInputEvent({ type: 'mouseDown', x: found.x!, y: found.y!, button: 'left', clickCount: 1 });
       contents.sendInputEvent({ type: 'mouseUp', x: found.x!, y: found.y!, button: 'left', clickCount: 1 });
       let clicked = false;
-      for (let attempt = 0; attempt < 8 && !clicked; attempt++) {
+      const deadline = performance.now() + 1200;
+      while (!clicked && performance.now() < deadline) {
         await wait(50);
         clicked = await contents.executeJavaScriptInIsolatedWorld(1017, [{ code: peekClickMonitor }]) as boolean;
       }
-      await contents.executeJavaScriptInIsolatedWorld(1017, [{ code: stopClickMonitor }]);
+      const confirmed = await contents.executeJavaScriptInIsolatedWorld(1017, [{ code: stopClickMonitor }]);
+      clicked ||= confirmed === true;
       if (!clicked) return { status: 'error', observed: `Schritt ${step + 1}: Der Klick traf nicht das beabsichtigte Element.`, width: currentWidth, height: currentHeight };
       await wait(200);
       if (requestRejected) return { status: 'error', observed: `Schritt ${step + 1}: Eine Anfrage wurde durch die Vorschaugrenze blockiert.`, width: currentWidth, height: currentHeight };

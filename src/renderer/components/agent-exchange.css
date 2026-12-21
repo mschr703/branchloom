@@ -1,0 +1,85 @@
+.board-exchange-pulse {
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  color: var(--focus);
+  overflow: hidden;
+  pointer-events: none;
+}
+.exchange-trigger.text-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-inline: 8px;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.exchange-trigger.text-button:hover, .specialist-exchange summary:hover,
+.exchange-sheet .text-button:hover { color: var(--text); text-decoration: underline; }
+.exchange-trigger.text-button:active, .exchange-sheet button:active, .specialist-exchange summary:active { color: var(--focus); }
+.exchange-trigger:focus-visible, .exchange-sheet button:focus-visible, .specialist-exchange summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+dialog.exchange-sheet {
+  width: min(440px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+dialog.exchange-sheet[open] { display: flex; flex-direction: column; }
+.exchange-sheet::backdrop { background: rgb(21 20 18 / 25%); }
+.exchange-sheet header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.exchange-sheet :is(h2, p, ol) { margin: 0; }
+.exchange-sheet h2 { font-size: 18px; font-weight: 560; }
+.exchange-body { overflow: auto; overscroll-behavior: contain; padding: 16px 20px; }
+.exchange-body ol { list-style: none; padding: 0; }
+.exchange-body li { display: grid; gap: 12px; padding-block: 16px; }
+.exchange-body li + li { border-top: 1px solid var(--border); }
+.exchange-peers { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.exchange-peers .text-button {
+  min-width: 0;
+  white-space: normal;
+  text-align: start;
+  font-weight: 560;
+  font-size: 14px;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.exchange-body small, .exchange-body li > p, .exchange-body > p, .specialist-exchange small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.exchange-body small + p { margin-top: 4px; white-space: pre-wrap; }
+.exchange-body li > .exchange-status { color: var(--text); }
+.specialist-exchange summary { padding-block: 6px; cursor: pointer; font-weight: 540; }
+.specialist-exchange summary svg { margin-inline: 4px 6px; vertical-align: middle; }
+.specialist-exchange > :is(strong, small, p) { display: block; margin-block: 4px; }
+@media (max-width: 520px), (pointer: coarse) {
+  .exchange-trigger.text-button, .exchange-sheet button, .specialist-exchange summary { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-exchange-pulse { display: none; }
+}

@@ -2,10 +2,12 @@ import { AgentIdentity } from './AgentIdentity';
 import { CloudCheck, GitBranch } from 'lucide-react';
 import type { ChangelogCommit, ProjectChangelog } from '../../shared/changelog';
 import { ChangelogList, type ChangelogRow } from './ChangelogList';
+import { commitCardSources } from '../changelog-card-stories';
 
 type Props = {
   result: ProjectChangelog;
   gitAuthor: string;
+  cardId?: string;
   onOpenCommit: (commit: ChangelogCommit) => void;
   cardLabel: (cardId: string) => string;
 };
@@ -32,13 +34,11 @@ function emptyMessage(result: ProjectChangelog, filtered: boolean) {
   return filtered ? 'Keine passenden Commits in den geladenen Daten.' : 'Keine Commits im gewählten Zeitraum.';
 }
 
-export function ChangelogCommits({ result, gitAuthor, onOpenCommit, cardLabel }: Props) {
-  const items = result.commits.filter((commit) => !gitAuthor || commit.authorName === gitAuthor).map((commit): ChangelogRow => {
-    // A worktree shares its base history with HEAD. That history is not linked to its card.
-    const worktrees = result.scope === 'saved-worktrees' && !commit.sources?.some((source) => source.kind === 'project-head')
-      ? commit.sources?.filter((source) => source.kind === 'card-worktree') ?? [] : [];
-    const attached = worktrees.length ? worktrees : result.integrationReceipts.filter((entry) => entry.integratedHead === commit.hash);
-    const cards = [...attached, ...(commit.linkedRuns ?? [])];
+export function ChangelogCommits({ result, gitAuthor, onOpenCommit, cardLabel, cardId }: Props) {
+  const items = result.commits.filter(commit => (!gitAuthor || commit.authorName === gitAuthor) &&
+    (!cardId || commitCardSources(result, commit).some(source => source.cardId === cardId))).map((commit): ChangelogRow => {
+    const cards = commitCardSources(result, commit);
+    const worktrees = cards.filter(item => 'kind' in item && item.kind === 'card-worktree');
     const labels = [...new Set(cards.map((card) => card.cardId ? cardLabel(card.cardId) : card.cardTitle).filter(Boolean))];
     const push = result.pushReceipts?.find((receipt) => receipt.hash === commit.hash);
     return {
@@ -64,7 +64,7 @@ export function ChangelogCommits({ result, gitAuthor, onOpenCommit, cardLabel }:
     scope={result.head && <><GitBranch size={14} aria-hidden="true" />HEAD{result.scope === 'saved-worktrees' && ' + Worktrees'}</>}
     checkedAt={result.checkedAt} filter={JSON.stringify([result.scope, result.period, gitAuthor])}
     searchHint="Nach Betreff, Git-Autor, Agent, Hash, Karte oder Dateipfad suchen"
-    empty={searching => emptyMessage(result, searching || Boolean(gitAuthor))}
+    empty={searching => emptyMessage(result, searching || Boolean(gitAuthor || cardId))}
     searchNote={partialFiles ? 'Die Dateisuche berücksichtigt nur geladene Pfade.' : undefined}>
     {result.moreAvailable && <p>Weitere Commits wurden nicht geladen.</p>}
   </ChangelogList>;

@@ -17,7 +17,11 @@ import { TeamManagerCoordination } from './TeamManagerCoordination';
 import { DeputyIdentity } from './TeamManagerDeputy';
 import { TeamSpecialistChoices, TeamSpecialistResults } from './TeamManagerSpecialists';
 import { ManagerPlanAction, type PrerequisiteStatus } from './ManagerPlanAction';
+import { ManagerMeeting } from './ManagerMeeting';
 import { managerPlanLabels } from './manager-plan-language';
+import { ConversationPlanButton } from './ConversationPlan';
+import { ManagerDelegationControls } from './ManagerDelegationControls';
+import type { ManagerDelegation } from '../../shared/manager-delegation';
 import { deputyLabels } from './team-manager-deputy-language';
 import { DirectRunSupplement } from './DirectRunSupplement';
 import { TeamRunSupplement } from './TeamRunSupplement';
@@ -231,6 +235,8 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
   const selected = settings?.profiles.find(p => p.id === agentId);
   const available = selected && !choosing && !dirty && settings;
   const blocked = Boolean(busy || editing || planning || offline || following);
+  const canPlan = !agentQuestion && !runId && board.supportsWorkflowPlans && board.projectPauseState === 'active' &&
+    board.columns.some(column => column.startsAgent === false);
   const quota = settings && settings.attempts >= settings.limit;
   const clear = useCallback(() => {
     setProjection(null); setApprovals([]); setAutomatic(false); setAnswer(null); setChanged(false); setNotice('');
@@ -268,7 +274,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
       next.assignmentRevision !== profileAssignment?.revision || (next.deputy && (!next.deputy.active ||
         next.deputy.deputyId !== scope.memberId || next.deputy.expiresAt <= Date.now()))) throw new Error(codes.denied);
     const { workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision } = next;
-    setSettings({ workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision });
+    setSettings({ workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision, delegation: next.delegation });
     setAgentId(agentId ?? ''); setChoosing(false);
   }, [scope, profileAssignment?.id, profileAssignment?.revision]);
   useEffect(() => {
@@ -296,7 +302,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     return () => { generation.current++; };
   }, [scope, retry, acceptSettings]);
 
-  async function act(action: 'save' | 'preview' | 'run', followUp?: { focus: ManagerFocus; text: string }) {
+  async function act(action: 'save' | 'preview' | 'run', followUp?: { focus: ManagerFocus; text: string }, policy?: ManagerDelegation | null) {
     if (!settings || blocked || running.current) return;
     if (action !== 'save' && (!available || quota || !(followUp?.text ?? question).trim())) return;
     if (action === 'run' && !projection) return;
@@ -307,6 +313,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     try {
       if (action === 'save') {
         const next = await window.studio.saveDeviceManager({ ...scope, expectedRevision: settings.revision, agentId: agentId || null,
+          ...(policy !== undefined && { delegation: { confirmed: true as const, revision: settings.delegation?.revision ?? 0, policy } }),
           ...(settings.deputy && { assignmentId: settings.deputy.id, assignmentRevision: settings.assignmentRevision }) });
         if (key === generation.current) acceptSettings(next);
       } else if (action === 'preview') {
@@ -355,7 +362,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         if (!same(scope, next)) throw new Error(codes.denied);
         if (next.runId !== runId || (runId && (next.references.length !== 1 || next.references[0] !== topicCardId ||
           next.draft || next.proposals.length || next.specialists?.length))) throw new Error(codes.changed);
-        setSettings({ ...settings, attempts: next.attempts, limit: next.limit });
+        setSettings({ ...settings, attempts: next.attempts, limit: next.limit, delegation: next.delegation });
         if (epoch === sourceEpoch.current && version === current.current) {
           setAnswer(next);
           if (selected) setHistory(previous => [
@@ -469,6 +476,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             }} />}
         </div> : !available && !settings.deputy && <p>{t.privacy}</p>}
         {profileOnly && available && <p>{t.openChat}{t.privateAction.replace('{name}', () => selected.name)}{t.privateSuffix}</p>}
+        {available && !settings.deputy && !projection && !agentQuestion && !runId &&
+          <ManagerDelegationControls key={[settings.revision, settings.delegation?.revision].join('/')} settings={settings}
+            disabled={blocked} save={policy => void act('save', undefined, policy)} />}
         {!board.cards.length && available && !profileOnly && !topicCardId && <>
           <p>{t.firstSteps}</p>
           <div className="device-manager-actions">
@@ -481,9 +491,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         {!profileOnly && available && <>
           {onOpenRun && report && !offline && !editing && !planning && !busy && !projection && !answer && !selectedTopic &&
             board.queueState !== 'running' && typeof window.studio.deviceManagerFollowup === 'function' &&
-            <ManagerFollowups key={settings.revision} settings={settings} board={board} onOpenRun={onOpenRun} onBusy={setFollowing}
+            <ManagerFollowups key={[settings.revision, settings.delegation?.revision].join('/')} settings={settings} board={board} onOpenRun={onOpenRun} onBusy={setFollowing}
               members={members} onOpenCard={onOpenCard} onPrivateAnswers={onPrivateAnswers} onFocusHandoffs={onFocusHandoffs}
-              onBudget={attempts => setSettings(current => current && current.attempts !== attempts ? { ...current, attempts } : current)} />}
+              onBudget={(attempts, delegation) => setSettings(current => current ? { ...current, attempts, delegation } : current)} />}
           {report && !runId && !blocked && !projection && !answer && !initialQuestion && !guided && question === defaultQuestion &&
             <ManagerMoments key={settings.deputy?.id ?? memberId} scope={scope} settings={settings} report={report}
               board={board} topicId={topicCardId} onOpenCard={onOpenCard}
@@ -517,7 +527,14 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
               placeholder={board.cards.length ? t.cardQuestion : t.help}
               value={question} onChange={event => { clear(); setQuestion(event.currentTarget.value); }} />
           </label>}
+          {!agentQuestion && !runId && !offline && (!projection || answer) &&
+            <ManagerMeeting scope={scope} question={question} cardId={selectedTopic} disabled={blocked}
+              onEditing={setPlanning} />}
+          {canPlan && !projection && !answer && (initialQuestion || question !== defaultQuestion) &&
+            <ConversationPlanButton disabled={blocked} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
+              goal={question} />}
           {!!projection?.specialists?.length && <TeamSpecialistChoices offers={projection.specialists}
+            delegationBlocked={projection.delegationBlocked}
             automatic={automatic} onAutomatic={value => { setApprovals([]); setAutomatic(value); }}
             selected={approvals} change={setApprovals} disabled={blocked}
             remaining={projection.limit - projection.attempts} />}
@@ -575,6 +592,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
           {answer && <div className="device-manager-answer">
             <strong className="manager-reply-byline"><span aria-hidden="true"><BranchloomMark /></span>{t.replyFrom} {selected.name}</strong>
             <p role="status"><ModelAnswerText text={answer.answer} /></p>
+            {canPlan &&
+              <ConversationPlanButton disabled={blocked} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
+                goal={[question, answer.answer].join('\n\n')} />}
             {!agentQuestion && !runId && <ManagerPlanAction board={board} scope={scope} settings={settings} answer={answer} topicCardId={selectedTopic}
               onPrerequisite={update => setPrerequisite(previous => update.state === 'saving' ||
                 previous?.mutationId === update.mutationId ? update : previous)}

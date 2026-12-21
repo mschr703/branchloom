@@ -1,9 +1,13 @@
 import { agentCaption, type AgentCaption } from './agent-caption';
 import type { ChangelogCommit, ChangelogPushReceipt, ProjectChangelog } from '../shared/changelog';
+import type { ProjectMilestone } from '../shared/milestones';
+import { commitCardSources } from './changelog-card-stories';
+
+export type HistoryMilestone = Pick<ProjectMilestone, 'id' | 'projectId' | 'createdAt' | 'label' | 'commit'>;
 
 export type DigestEntry = {
   id: string;
-  kind: 'head' | 'worktree' | 'qa' | 'review' | 'integration' | 'run' | 'card' | 'codex' | 'push';
+  kind: 'head' | 'worktree' | 'qa' | 'review' | 'integration' | 'run' | 'card' | 'codex' | 'push' | 'milestone';
   push?: ChangelogPushReceipt;
   at: string;
   title: string;
@@ -21,7 +25,7 @@ export type DigestEntry = {
 
 export type DigestDay = { day: string; entries: DigestEntry[] };
 export type ChangelogDigest = { days: DigestDay[]; hidden: number; visible: number };
-export type ChangelogEventFilter = 'all' | 'code' | 'integration' | 'qa' | 'review' | 'run' | 'card' | 'codex' | 'push';
+export type ChangelogEventFilter = 'all' | 'code' | 'integration' | 'qa' | 'review' | 'run' | 'card' | 'codex' | 'push' | 'milestone';
 
 function inProjectHead(commit: ChangelogCommit, scope: ProjectChangelog['scope']): boolean {
   return scope === 'head' || commit.sources?.some((source) => source.kind === 'project-head') === true;
@@ -29,7 +33,8 @@ function inProjectHead(commit: ChangelogCommit, scope: ProjectChangelog['scope']
 
 /** A chronology of recorded sources, not an inferred story of completed work. */
 export function changelogDigest(result: ProjectChangelog, limit = 18,
-  filter: { kind?: ChangelogEventFilter; gitAuthor?: string; agentName?: string } = {}): ChangelogDigest {
+  filter: { kind?: ChangelogEventFilter; gitAuthor?: string; agentName?: string; cardId?: string;
+    milestones?: HistoryMilestone[]; milestoneLabel?: string } = {}): ChangelogDigest {
   if (!Number.isInteger(limit) || limit < 1) throw new Error('Digest limit must be a positive integer.');
   const entries: DigestEntry[] = result.commits.map((commit) => {
     const head = inProjectHead(commit, result.scope);
@@ -40,6 +45,14 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
       source: cards.length && !head ? cards.slice(0, 2).join(', ') + (cards.length > 2 ? ` und ${cards.length - 2} weitere` : '') : commit.hash.slice(0, 8),
       authorName: commit.authorName, commitHash: commit.hash };
   });
+  for (const mark of filter.milestones ?? []) {
+    const at = Date.parse(mark.createdAt);
+    if (mark.projectId !== result.projectId || !(at >= Date.parse(result.since) && at <= Date.parse(result.until)) ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mark.commit)) continue;
+    const source = filter.milestoneLabel ?? 'Meilenstein';
+    entries.push({ id: 'milestone:' + mark.id, kind: 'milestone', at: mark.createdAt, title: mark.label,
+      source, detail: source + ' · ' + mark.commit.slice(0, 12), commitHash: mark.commit });
+  }
   result.pushReceipts?.forEach((push, index) => {
     const update = push.mainUpdate;
     const run = update?.pushedBy;
@@ -109,7 +122,10 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
     source: `${receipt.targetBranch} · ${receipt.integratedHead?.slice(0, 8) ?? 'Gitstand unbekannt'}`,
     cardId: receipt.cardId,
   });
+  const linked = filter.cardId && new Set(result.commits.filter(commit =>
+    commitCardSources(result, commit).some(link => link.cardId === filter.cardId)).map(commit => commit.hash));
   const selected = entries.filter((entry) => {
+    if (linked && entry.cardId !== filter.cardId && (!entry.commitHash || !linked.has(entry.commitHash))) return false;
     if (filter.gitAuthor && (entry.kind !== 'head' && entry.kind !== 'worktree' || entry.authorName !== filter.gitAuthor)) return false;
     if (filter.agentName && (entry.kind !== 'run' && entry.kind !== 'codex' || entry.agentName !== filter.agentName)) return false;
     if (!filter.kind || filter.kind === 'all') return true;

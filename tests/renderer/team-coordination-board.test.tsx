@@ -181,3 +181,42 @@ it('drops member hints when the coordinator revokes access between polls', async
   expect(host.querySelector('.team-question-hint')).toBeNull();
   expect(host.querySelector('[data-card-id]')).toBeNull();
 });
+
+it.each(['host', 'member'] as const)('shows receipt details on the %s board without sending or acknowledging anything', async role => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+  installBoard();
+  const expectedMemberId = role === 'host' ? 'owner' : memberId;
+  const peer = { id: 'peer', revision: 1, title: 'Field names', active: true, changed: false };
+  const requester = { ...peer, id: 'requester', title: 'Purchase' };
+  const question = { id: 'q', cardId: requester.id, runId: 'original', kind: 'question', replyTo: null,
+    text: 'Which field?', createdAt: stamp };
+  const answer = { id: 'a', cardId: peer.id, runId: 'other', kind: 'answer', replyTo: question.id,
+    text: 'Use label.', createdAt: stamp, fetchedAt: null };
+  const teamCoordination = vi.fn(async () => ({ workspaceId, projectId, cardId: peer.id, canManage: false,
+    group: { id: 'group', revision: 1, stale: false, agreement: 'Agree on labels.', cards: [requester, peer],
+      messages: [question, answer] } }));
+  const start = vi.fn();
+  Object.assign(window.studio, { teamCoordination, startDeviceManager: start, saveTeamCoordination: start });
+  const team = { workspaceId, revisions: { requester: 1, peer: 1 } };
+  await act(async () => {
+    root.render(role === 'host' ? <BoardView snapshot={{ ...snapshot, team }} mutate={action => action()} />
+      : <RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic" onTeam={vi.fn()} />);
+  });
+  expect(teamCoordination).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId: peer.id, expectedMemberId });
+  expect(document.querySelector('.board-exchange-pulse')).toBeNull();
+  expect(host.textContent).not.toContain(question.text);
+  const trigger = host.querySelector<HTMLButtonElement>('.exchange-trigger')!;
+  await act(async () => { trigger.focus(); trigger.click(); });
+  const sheet = document.querySelector<HTMLDialogElement>('.exchange-sheet')!;
+  expect(sheet.open).toBe(true);
+  expect(sheet.textContent).toContain('Agree on labels.');
+  expect(sheet.textContent).toContain(question.text);
+  expect(sheet.textContent).toContain(answer.text);
+  expect(sheet.textContent).toContain('Abruf durch den fragenden Lauf ist noch nicht belegt');
+  expect(sheet.textContent).toContain('Eine Antwort allein belegt keine Umsetzung.');
+  expect(teamCoordination).toHaveBeenCalledOnce();
+  await act(async () => { sheet.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  expect(document.querySelector('.exchange-sheet')).toBeNull();
+  expect(start).not.toHaveBeenCalled();
+});

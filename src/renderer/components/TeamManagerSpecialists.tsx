@@ -4,6 +4,7 @@ import { teamSpecialistAssignment, teamSpecialistSteps } from '../../shared/team
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
 import { momentCopy } from './manager-moment-language';
+import { SpecialistExchange } from './SpecialistExchange';
 
 function Identity({ plan }: { plan: TeamSpecialistPlan }) {
   const t = teamManagerText[useUiLanguage()];
@@ -26,6 +27,7 @@ function Source({ plan }: { plan: TeamSpecialistPlan }) {
 }
 
 type Choices = {
+  delegationBlocked?: boolean;
   offers: TeamSpecialistOffer[];
   automatic: boolean;
   onAutomatic: (value: boolean) => void;
@@ -35,8 +37,9 @@ type Choices = {
   remaining: number;
 };
 
-export function TeamSpecialistChoices({ offers, automatic, onAutomatic, selected, change, disabled, remaining }: Choices) {
-  const t = teamManagerText[useUiLanguage()];
+export function TeamSpecialistChoices({ offers, automatic, onAutomatic, selected, change, disabled, remaining, delegationBlocked }: Choices) {
+  const language = useUiLanguage();
+  const t = teamManagerText[language];
   const { label } = momentCopy(useUiLanguage());
   const routed = offers.filter(item => item.automaticReason);
   const count = 1 + (automatic ? routed.length : selected.length);
@@ -45,13 +48,20 @@ export function TeamSpecialistChoices({ offers, automatic, onAutomatic, selected
   return <fieldset className="manager-review-choices" disabled={disabled}>
     <legend>{t.specialists}</legend>
     <p>{t.specialistScope}</p>
-    {offers.some(item => item.task.criteria?.length) && <p>{label('consent')}</p>}
+    {offers.some(item => item.task.criteria?.length || item.task.guidance) && <p>{label('consent')}</p>}
     {routed.length ? <label>
-      <input type="checkbox" checked={automatic} disabled={remaining < routed.length + 1}
+      <input type="checkbox" checked={automatic} disabled={delegationBlocked || remaining < routed.length + 1}
         onChange={event => onAutomatic(event.currentTarget.checked)} />
       <span className="manager-review-body">
         <strong>{t.delegate}</strong>
         <span>{t.upTo} {routed.length + 1} {t.specialistCost}</span>
+        {delegationBlocked && <span>{{
+          de: 'Automatische Fachfragen pausieren. Prüfe die Projektgrenzen und offene Aufrufe.',
+          en: 'Automatic consultations paused. Check project limits and pending calls.',
+          fr: 'Consultations automatiques suspendues. Vérifiez les limites du projet et les appels en attente.',
+          'zh-CN': '已暂停自动咨询。请检查项目限制和待处理的调用。',
+          ru: 'Автоматические запросы приостановлены. Проверьте лимиты проекта и незавершённые вызовы.',
+        }[language]}</span>}
       </span>
     </label> : <p>{t.manualReview}</p>}
     {offers.map(offer => {
@@ -67,6 +77,7 @@ export function TeamSpecialistChoices({ offers, automatic, onAutomatic, selected
           <Source plan={offer} />
           {offer.automaticReason && <span>{reason[offer.automaticReason]}</span>}
           <span lang="de">{teamSpecialistAssignment(task)}</span>
+          {task.guidance && <small dir="auto">{task.guidance}</small>}
           {!!task.criteria?.length && <span className="manager-skill-criteria">
             <strong>{label('criteria')} · {task.criteria.length}</strong>
             {task.criteria.map(text => <span key={text} dir="auto">{text}</span>)}
@@ -101,9 +112,9 @@ export function TeamSpecialistResults({ replies, disabled, topicCardId, onOpenCa
       </div>
       {reply.requestId && reply.finishedAt && <p title={reply.requestId}>{t.request} #{reply.requestId.slice(0, 8)}
         {' · '}<time dateTime={reply.finishedAt}>{new Date(reply.finishedAt).toLocaleString()}</time></p>}
-      <p lang="de">{reply.observation}</p>
-      <strong lang="de">{reply.question}</strong>
+      <SpecialistExchange requester={t.teamManager} assignment={teamSpecialistAssignment(reply.task)} reply={reply} />
       {reply.task.criteria?.map(text => <small key={text} dir="auto">+ {text}</small>)}
+      {reply.task.guidance && <small dir="auto">{reply.task.guidance}</small>}
       <p lang="de">{teamSpecialistSteps[reply.task.blocker]}</p>
       <div className="device-manager-sources">
         {onOpenCard && reply.prerequisiteId && <button className="text-button" type="button" disabled={disabled}

@@ -5,6 +5,8 @@ const labels = {
   heading: line('Privater Entwurf', 'Private draft', 'Brouillon privé', '私人草稿', 'Личный черновик'),
   before: line('Neue Aufgabe davor einplanen', 'Add a prerequisite', 'Ajouter un prérequis', '添加前置任务', 'Добавить предшествующую задачу'),
   supplement: line('Auftrag ergänzen', 'Suggest an addition', 'Compléter la tâche', '补充任务', 'Дополнить задание'),
+  follow: line('Fachfrage zum laufenden Auftrag vorbereiten', 'Draft a specialist question for this run',
+    'Préparer une question du spécialiste pour cette exécution', '为本次运行拟定专家问题', 'Подготовить вопрос специалиста для этого запуска'),
   pick: line('Karte wählen', 'Choose a card', 'Choisir une carte', '选择卡片', 'Выберите карточку'),
   clarify: line('Das Ziel ist nicht eindeutig. Wähle die Karte anhand von Spalte und Kennung. Fehlt sie, öffne ihr Kartenthema.',
     'The target is unclear. Choose the card by column and ID. If it is missing, open its card topic.',

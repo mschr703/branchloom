@@ -2,14 +2,15 @@ import { zstdCompressSync } from 'node:zlib';
 import { expect, it, vi } from 'vitest';
 import { inspectStudio, localStudios } from '../../src/main/studio-model-bridge';
 import { parseStudioModels } from '../../src/main/studio-models';
-import { READ_STUDIO_MODELS } from '../../src/main/studio-preview-script';
+import { studioPreviewScript } from '../../src/main/studio-preview-script';
 
 // inspectStudio receives a synthetic MCP exchange. Never launch Studio during tests.
 vi.mock('node:child_process', () => ({ spawn: () => { throw Error('Unexpected Studio process'); } }));
 vi.mock('node:timers/promises', () => ({ setTimeout: async () => {} }));
 
-const target = { id: 'studio-one', file: 'Harbor.rbxlx' };
-const edit = { ...target, mode: 'Edit', persistedToCloud: false };
+const windowTarget = { id: 'studio-one', file: 'Harbor.rbxlx' };
+const target = { ...windowTarget, objectPath: 'Workspace/Dock/Crane' };
+const edit = { ...windowTarget, mode: 'Edit', persistedToCloud: false };
 const listing = (...studios: unknown[]) => JSON.stringify({ studios });
 const part = {
   shape: 'Block', transparency: .2, size: [1, 2, 3], color: [56, 125, 255],
@@ -43,7 +44,7 @@ it('only offers unambiguous local Edit files, stripping other response fields an
     { file: 'C:\\private.rbxl' }, { file: '../escape.rbxl' }, { file: 'bad.rbxl\n' },
     { file: 'game.lua' }, { id: 'bad;id' }, { id: 'short' },
   ].map(change => ({ ...edit, ...change }));
-  expect(localStudios(listing(edit, ...invalid, null))).toEqual([target]);
+  expect(localStudios(listing(edit, ...invalid, null))).toEqual([windowTarget]);
   expect(localStudios(listing(edit, { ...other, file: 'HARBOR.RBXLX' }))).toEqual([]);
   expect(localStudios(listing(edit, { ...other, id: target.id }))).toEqual([]);
   expect(() => localStudios(listing(...Array(65).fill(edit)))).toThrow();
@@ -52,13 +53,15 @@ it('only offers unambiguous local Edit files, stripping other response fields an
 
 it('rechecks the selected file and mode and sends only the fixed inspection script to that exact Edit session', async () => {
   const call = mockStudio();
+  const READ_STUDIO_MODELS = studioPreviewScript(target.objectPath);
   expect(await inspectStudio(target, call)).toEqual(parseStudioModels(encoded));
   expect(call.mock.calls).toEqual([
     ['list_roblox_studios', {}],
     ['get_studio_state', { studio_id: target.id }],
     ['execute_luau', { studio_id: target.id, datamodel_type: 'Edit', code: READ_STUDIO_MODELS }],
   ]);
-  expect(READ_STUDIO_MODELS).toContain('child.Name == "BranchloomPreview"');
+  expect(READ_STUDIO_MODELS).toContain('if match then return "missingPath"');
+  expect(READ_STUDIO_MODELS).not.toContain('BranchloomPreview');
   expect(READ_STUDIO_MODELS).not.toContain(target.file);
   // Changes to the Studio API surface must be reviewed. Local arrays and
   // numeric buffers are expected. Object writes, uploads and asset loads aren't.
@@ -70,6 +73,23 @@ it('rechecks the selected file and mode and sends only the fixed inspection scri
   ]);
   expect(READ_STUDIO_MODELS).not.toMatch(/\b(?:require|loadstring|Instance\.new)\s*\(/);
   expect(READ_STUDIO_MODELS).not.toMatch(/\b(?:workspace|game|part|root|child|folder|mesh|image)\.\w+\s*=(?!=)/);
+});
+
+it('treats object names as bytes, rejects unsafe scopes before discovery and reports missing or ambiguous paths', async () => {
+  const path = 'Workspace/Vitrine/Façade "灯") end --';
+  const script = studioPreviewScript(path);
+  const [line, ...fixed] = script.split('\n');
+  expect(line).toMatch(/^local path = \{"(?:\\\d{3})+","(?:\\\d{3})+"\}$/);
+  expect(fixed).toEqual(studioPreviewScript(target.objectPath).split('\n').slice(1));
+  expect([...line!.matchAll(/"([^"]+)"/g)].map(match =>
+    Buffer.from(match[1]!.split('\\').slice(1).map(Number)).toString())).toEqual(path.split('/').slice(1));
+  const call = mockStudio(undefined, undefined, 'missingPath');
+  for (const objectPath of ['', 'Workspace', 'Workspace/', 'ServerStorage/Car', 'Workspace//Car', 'Workspace/../Car',
+    'Workspace/A\nB', 'Workspace/A\\B', 'Workspace/A ', 'Workspace/' + 'a/'.repeat(16) + 'b']) {
+    await expect(inspectStudio({ ...target, objectPath }, call)).rejects.toThrow();
+  }
+  expect(call).not.toHaveBeenCalled();
+  expect(await inspectStudio(target, call)).toEqual({ models: [], rejected: 0, issue: 'missingPath' });
 });
 
 it('does not execute Luau if a file is replaced, changes mode, goes online or has conflicting state', async () => {

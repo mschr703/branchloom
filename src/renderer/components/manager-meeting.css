@@ -1,0 +1,17 @@
+.manager-meeting-button { display: inline-flex; gap: 6px; align-items: center; }
+dialog.manager-meeting {
+  width: min(580px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
+  padding: clamp(16px, 3vw, 24px); color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 12px; overflow: auto; overscroll-behavior: contain;
+}
+.manager-meeting::backdrop { background: rgb(21 20 18 / 39%); }
+.manager-meeting > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.manager-meeting > header h2 { font-size: 19px; font-weight: 580; margin: 0; }
+.manager-meeting > header button { min-width: 44px; min-height: 44px; }
+.manager-meeting > header button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.manager-meeting > p { font-size: 14px; color: var(--muted); line-height: 1.5; margin: 4px 0 12px; overflow-wrap: anywhere; }
+.manager-meeting > p[role=alert] { color: var(--danger); }
+.manager-meeting .team-calendar { padding-bottom: 12px; }
+.manager-meeting .team-calendar-layout { grid-template-columns: minmax(0, 1fr); }
+.manager-meeting .team-calendar-detail { padding: 0; border: 0; }
+.manager-meeting .team-calendar-detail-head { display: none; }

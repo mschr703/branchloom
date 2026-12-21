@@ -116,6 +116,13 @@
 .manager-review-choices label:has(input:disabled) { color: var(--muted); cursor: default; }
 .manager-review-choices input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--text); }
 .manager-review-choices input:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.manager-delegation .manager-review-choices label:has(select) { grid-template-columns: minmax(72px, auto) 1fr; align-items: center; }
+.manager-delegation select { min-width: 72px; min-height: 32px; font-size: 14px; }
+.manager-delegation :is(button,select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.manager-delegation button:active:enabled { transform: scale(.97); }
+@media (max-width: 650px) {
+  .manager-delegation :is(button,select) { min-height: 44px; }
+}
 .manager-review-choices label:hover:has(input:enabled) .manager-review-identity strong { text-decoration: underline; }
 .manager-review-choices label:active input:enabled { transform: scale(.97); }
 .manager-review-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-width: 74ch; font-weight: 400; }

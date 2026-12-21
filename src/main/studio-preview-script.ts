@@ -1,14 +1,31 @@
-/** Fixed read-only code. Never interpolate a project, file or agent value here. */
-export const READ_STUDIO_MODELS = String.raw`
--- Only the explicitly selected Edit session and its dedicated preview folder.
-local http = game:GetService("HttpService")
-local folder
-for _, child in ipairs(workspace:GetChildren()) do
-    if child.Name == "BranchloomPreview" then
-        assert(not folder and child:IsA("Folder"),"Ambiguous preview folder")
-        folder = child
+import { studioPathNames } from '../shared/result-models';
+
+/** Only generated, fixed-width decimal byte escapes can enter the read-only program.
+ * Studio names, source text, file paths and card details are never inserted as code. */
+export function studioPreviewScript(path: string) {
+  const names = studioPathNames(path);
+  if (!names) throw Error('Invalid Studio path');
+  const literals = names.map(name => '"' + Array.from(Buffer.from(name, 'utf8'),
+    byte => '\\' + String(byte).padStart(3, '0')).join('') + '"');
+  return 'local path = {' + literals.join(',') + '}\n' + READ_STUDIO_MODELS;
+}
+
+const READ_STUDIO_MODELS = String.raw`
+local folder = workspace
+for _,name in ipairs(path) do
+    local match
+    local children = folder:GetChildren()
+    if #children > 8192 then return "invalid" end
+    for _,child in ipairs(children) do
+        if child.Name == name then
+            if match then return "missingPath" end
+            match = child
+        end
     end
+    if not match then return "missingPath" end
+    folder = match
 end
+local http = game:GetService("HttpService")
 local models, count, skippedModels, missingTextures = {}, 0, 0, 0
 local remainingFaces, remainingPixels = 12000, 65536
 local function compact(n)
@@ -97,11 +114,15 @@ local function readModel(root)
     if visible then table.insert(models,{name=root.Name,parts=parts,skipped=skipped})
     else skippedModels+=1 end
 end
-if folder then
+if folder:IsA("Model") or folder:IsA("BasePart") then
+    readModel(folder)
+elseif folder:IsA("Folder") then
     for _,child in ipairs(folder:GetChildren()) do
         if child:IsA("Model") or child:IsA("BasePart") then
             assert(#models+skippedModels<16,"Too many models")
             readModel(child)
+        elseif child:IsA("Folder") then
+            skippedModels+=1
         end
     end
 end

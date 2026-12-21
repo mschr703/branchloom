@@ -41,6 +41,73 @@ it('keeps a personal team brainstorming draft through navigation and only shares
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 
+it('lets a proposing member submit only the approved feature, never an acceptance or the private discussion', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('main')));
+  const prototype = HTMLDialogElement.prototype;
+  const stubbed = !prototype.showModal;
+  if (stubbed) {
+    prototype.showModal = function () { this.open = true; };
+    prototype.close = function () { this.open = false; };
+  }
+  const projectId = 'proposal-project', workspaceId = 'team', expectedMemberId = 'member';
+  const feature = { title: 'Search', body: 'Find by name.' };
+  const node = { id: 'public', shape: 'card', title: feature.title, description: feature.body, projectId, planState: 'draft', revision: 1 };
+  const submit = vi.fn(async input => ({ request: { ...input, status: 'pending', requestMutationId: input.mutationId,
+    requesterId: expectedMemberId } }));
+  const accept = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', {
+    teamWorkspace: async () => ({ member: { workspaceId, id: expectedMemberId, role: 'member' }, projects: [
+      { id: projectId, canProposePlan: true, canEditDraft: true, canAcceptPlan: false }] }),
+    agents: async () => [{ id: 'codex', kind: 'codex', enabled: true, name: 'Local' }],
+    conversationAgent: async () => ({ settings: { agentId: 'codex' }, workflowId: 'codex', overrideId: null }),
+    brainstormIdeas: async () => ({ reply: 'Private reply', features: [feature] }),
+    shareBrainstormFeature: async () => node.id,
+    teamWhiteboard: async () => ({ projectId, nodes: [node], revision: 1, edges: [] }),
+    teamBoard: async () => ({ columns: [{ id: 'safe', startsAgent: false, name: 'Safe' }], cards: [] }),
+    listTeamPlanRequests: async () => [], listTeamPlanBundles: async () => [],
+    previewTeamPlanRequest: async () => ({ projectId, nodeId: node.id, targetColumnId: 'safe', mode: 'create',
+      cardId: null, cardTitle: node.title, title: node.title, description: node.description,
+      columnName: 'Safe', sourceRevision: 1, previewToken: 'token' }),
+    submitTeamPlanRequest: submit, acceptTeamWhiteboardPromotion: accept,
+  });
+  const click = (css: string) => act(async () => document.querySelector<HTMLElement>(css)!.click());
+  try {
+    await act(async () => root.render(<SharedIdeasView workspaceId={workspaceId} projectId={projectId} />));
+    const question = document.querySelector<HTMLTextAreaElement>('.ideas-ask textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(question, 'Private request');
+      question.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('.ideas-ask button');
+    await click('.brainstorm-feature .text-button');
+    await click('.brainstorm-feature .secondary-button');
+    expect(submit).not.toHaveBeenCalled();
+    await click('.brainstorm-feature .secondary-button');
+    const column = document.querySelector<HTMLSelectElement>('[data-wb-batch=column]')!;
+    await act(async () => {
+      column.value = 'safe';
+      column.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click('[data-wb-batch=choose]');
+    await click('[data-wb-batch=prepare]');
+    expect(submit).not.toHaveBeenCalled();
+    await click('[data-wb-batch=confirm]');
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId, expectedMemberId, projectId,
+      nodeId: node.id, sourceRevision: node.revision, targetColumnId: 'safe' }));
+    expect(JSON.stringify(submit.mock.calls)).not.toContain('Private');
+    expect(accept).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+    if (stubbed) {
+      Reflect.deleteProperty(prototype, 'showModal');
+      Reflect.deleteProperty(prototype, 'close');
+    }
+  }
+});
+
 it('discusses features without a saved idea, keeps unsaved writing private and only saves the chosen proposal', async () => {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);

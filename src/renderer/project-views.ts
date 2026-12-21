@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { TeamPresenceView } from '../shared/team-presence';
 import type { LanguagePreference } from './language';
-import { Activity, Bot, BrainCircuit, CalendarDays, Columns3, GitBranch, GitCommitHorizontal, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
+import { Activity, Bot, BrainCircuit, CalendarDays, Columns3, GitBranch, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
 
 export type View = TeamPresenceView;
 
@@ -28,16 +28,22 @@ const modules = {
   decisions: { group: 'cooperation', de: 'Entscheidungen', en: 'Decisions', fr: 'Décisions', 'zh-CN': '决策', ru: 'Решения', icon: Inbox },
   memory: { group: 'resources', de: 'Memory', en: 'Memory', fr: 'Mémoire', 'zh-CN': '记忆', ru: 'Память', icon: BrainCircuit },
   design: { group: 'resources', de: 'Design', en: 'Design', fr: 'Conception', 'zh-CN': '设计', ru: 'Дизайн', icon: MousePointer2 },
-  milestones: { group: 'resources', de: 'Zeitmaschine', en: 'Timeline', fr: 'Chronologie', 'zh-CN': '时间线', ru: 'Хронология', icon: History },
+  milestones: { group: 'review', de: 'Meilensteine', en: 'Milestones', fr: 'Jalons', 'zh-CN': '里程碑', ru: 'Вехи', icon: History },
   activity: { group: 'review', de: 'Aktivität', en: 'Activity', fr: 'Activité', 'zh-CN': '活动', ru: 'Активность', icon: Activity },
-  changelog: { group: 'review', de: 'Changelog', en: 'Changelog', fr: 'Journal des modifications', 'zh-CN': '更新日志', ru: 'Журнал изменений', icon: GitCommitHorizontal },
+  changelog: { group: 'review', de: 'Verlauf', en: 'History', fr: 'Historique', 'zh-CN': '历史记录', ru: 'История', icon: History },
   agents: { group: 'tools', de: 'Agenten', en: 'Agents', fr: 'Agents', 'zh-CN': '智能体', ru: 'Агенты', icon: Bot },
   terminal: { group: 'tools', de: 'Projekt-Terminal', en: 'Project terminal', fr: 'Terminal du projet', 'zh-CN': '项目终端', ru: 'Терминал проекта', icon: TerminalSquare },
   browser: { group: 'tools', de: 'Webvorschau', en: 'Web preview', fr: 'Aperçu web', 'zh-CN': '网页预览', ru: 'Просмотр сайта', icon: Globe2 },
   settings: { group: 'tools', de: 'Einstellungen', en: 'Settings', fr: 'Paramètres', 'zh-CN': '设置', ru: 'Настройки', icon: Settings2 },
 } satisfies Record<View, Entry>;
 
-export const views = (Object.keys(modules) as View[]).map(id => ({
+// Retain individual routes for links to a session, presence and navigation guards.
+export const historyViews = ['changelog', 'activity', 'milestones'] as const;
+export function navigationDestination(view: View): View {
+  return view === 'activity' || view === 'milestones' ? 'changelog' : view;
+}
+
+export const views = (Object.keys(modules) as View[]).filter(id => navigationDestination(id) === id).map(id => ({
   id, name: modules[id].de, icon: modules[id].icon, group: modules[id].group,
 }));
 export const navigationGroups = (Object.keys(groups) as Group[]).map(id => ({
@@ -48,12 +54,8 @@ export function viewName(view: View, language: LanguagePreference): string {
   return modules[view][language];
 }
 
-const sharedActivity: Record<LanguagePreference, string> = {
-  de: 'Verlauf', en: 'Activity', fr: 'Historique', 'zh-CN': '历史记录', ru: 'История',
-};
-
 export function sharedViewName(id: View, language: LanguagePreference) {
-  return id === 'activity' ? sharedActivity[language] : viewName(id, language);
+  return viewName(navigationDestination(id), language);
 }
 
 /** Adding a new destination requires an implementation for both project sources.

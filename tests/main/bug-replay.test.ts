@@ -38,6 +38,24 @@ function fixture() {
 }
 
 describe('recorded local bug scenarios', () => {
+  it('keeps every current scenario accessible and caps only historical revisions and profiles', () => {
+    const f = fixture();
+    try {
+      const save = () => saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id, actions: f.actions,
+        expectation: { target: { kind: 'id', value: 'filter' }, state: 'visible' } }).id;
+      const old = Array.from({ length: 22 }, save);
+      f.store.updateCard({ id: f.card.id, title: 'Updated assignment' });
+      const current = Array.from({ length: 23 }, save);
+      const ids = () => bugScenarios(f.store, f.card.id).map(scenario => scenario.id);
+      expect(ids()).toEqual([...current.slice().reverse(), ...old.slice(-20).reverse()]);
+      saveDevEnvironmentProfile(f.store, { projectId: f.project.id, executable: 'node',
+        args: ['new.js', '--host', '127.0.0.1', '--port', '{port}'], healthPath: '/', healthMarker: 'ready' });
+      expect(ids()).toEqual(current.slice(-20).reverse());
+      const first = save();
+      expect(ids()).toEqual([first, ...current.slice(-20).reverse()]);
+    } finally { f.store.close(); }
+  });
+
   it('persists a captured sequence and reports a prepared failure then a clean fixed expectation at the same card revision', async () => {
     const f = fixture();
     const scenario = saveBugScenario(f.store, f.runner, f.capture, { cardId: f.card.id, actions: f.actions,

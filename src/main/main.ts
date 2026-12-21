@@ -61,6 +61,8 @@ import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
+import { CustomRoles, cardRoleContext } from './custom-roles';
+import { DeviceExtensions } from './extensions';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamPlanTransfer } from './team-plan-transfer';
 import { TeamMemberDevice } from './team-member-device';
@@ -848,7 +850,10 @@ function installIpc(): void {
       const checkoutPath = selected?.checkout.path ?? legacyPath;
       if (!checkoutPath) throw new Error('Choose a local Git checkout before starting your agent.');
       const assertCurrent = async () => { await teamRemoteClient.checkoutSession(input.workspaceId, actor); };
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow,
+      const roleContext = agent && !correction && !follow ? cardRoleContext(db, { projectId: input.projectId,
+        team: { workspaceId: input.workspaceId, expectedMemberId: actor.memberId } }, agent.id, input.cardId,
+        !input.workflowStep) : '';
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext,
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         workflowStep: input.workflowStep,
@@ -1661,7 +1666,18 @@ function installIpc(): void {
   bind('reviewProjectConflicts', (projectId: string) => reviewProjectConflicts(db, projectId));
   bind('integrationQueue', (projectId: string) => integrationQueue(db, projectId));
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
-  const resultModels = new ResultModelService(db, agentSetup);
+  const roles = new CustomRoles(db, teamRemoteClient);
+  bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
+  const extensions = new DeviceExtensions(db);
+  const resultModels = new ResultModelService(db, agentSetup, undefined, undefined,
+    () => extensions.enabled('studio-models'), teamRemoteClient);
+  bind('extensionCatalog', () => extensions.catalog());
+  bind('changeExtension', (change: Parameters<StudioAPI['changeExtension']>[0]) => {
+    const next = extensions.change(change);
+    if (change.id === 'studio-models') resultModels.clearStudio();
+    return next;
+  });
+  bind('repositoryReport', (projectId: string) => extensions.report(projectId));
   bind('resultWebsiteFrame', async ({ projectId, head, mobile }: Parameters<StudioAPI['resultWebsiteFrame']>[0]) => {
     const root = db.project(projectId).path;
     const verify = async () => {
@@ -2622,7 +2638,9 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
     if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Project selector unavailable.');
     setter.call(select, ${JSON.stringify(project.id)});
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    const activity = await wait(() => document.querySelector('.side-nav .nav-item[aria-label="Aktivität"]'), 'activity navigation');
+    const historyNav = await wait(() => document.querySelector('.side-nav .nav-item[aria-label="Verlauf"]'), 'history navigation');
+    historyNav.click();
+    const activity = await wait(() => document.querySelector('[data-history-view="activity"]'), 'activity navigation');
     activity.click();
     await new Promise((resolve) => setTimeout(resolve, 150));
     const open = await wait(() => [...document.querySelectorAll('.activity-item button')].find((item) => item.textContent?.includes('Verlauf ansehen')), 'saved session action');
@@ -3327,12 +3345,14 @@ function createWindow(): void {
               const replayJump = keyboardDialog.querySelector('.card-header-tools .card-replay-jump');
               const workChat = [...keyboardDialog.querySelectorAll('.card-header-tools button')]
                 .find(button => button.textContent.trim() === 'Kartengespräch');
-              const expectedHeader = [workChat, privateChat, reviewTrigger, replayJump, keyboardClose];
+              const historyJump = [...keyboardDialog.querySelectorAll('.card-header-tools button')]
+                .find(button => button.textContent.trim() === 'Verlauf');
+              const expectedHeader = [workChat, privateChat, historyJump, reviewTrigger, replayJump, keyboardClose];
               const headerControls = keyboardControls.filter(item => item.closest('.drawer-header'));
               if (!keyboardLast || keyboardFirst === keyboardLast || headerControls.length !== expectedHeader.length ||
                 expectedHeader.some((button, index) => !(button instanceof HTMLButtonElement) || button.type !== 'button' ||
                   button.tabIndex !== 0 || headerControls[index] !== button || keyboardControls[index] !== button))
-                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Kartengespräch, Privat besprechen, Zweitmeinung, Fehlerabläufe, Schließen.');
+                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Kartengespräch, Privat besprechen, Verlauf, Zweitmeinung, Nutzertester, Schließen.');
               for (const button of expectedHeader) {
                 button.focus();
                 if (document.activeElement !== button) throw new Error('Karten-Tastaturtest: Kein Fokus auf ' +
@@ -4259,7 +4279,9 @@ function createWindow(): void {
               }
               if (!draftDeleted || !document.querySelector('.queue-preview ol')?.textContent?.includes('Smoke-Karte')) throw new Error('Workflow-Entwurf wurde nicht sichtbar gelöscht und Karte nicht freigegeben.');
               if (${process.platform === 'win32'}) {
-                const activityNav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Aktivität'));
+                document.querySelector('.side-nav .nav-item[aria-label="Verlauf"]')?.click();
+                for (let attempt = 0; attempt < 100 && !document.querySelector('[data-history-view="activity"]'); attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+                const activityNav = document.querySelector('[data-history-view="activity"]');
                 if (!activityNav) throw new Error('Aktivitätsnavigation fehlt.');
                 activityNav.click();
                 let openTranscript;
@@ -4380,7 +4402,7 @@ function createWindow(): void {
                 sourceButton.click();
                 let sourceOpened = false;
                 for (let attempt = 0; attempt < 300; attempt++) {
-                  sourceOpened = document.querySelector('nav[aria-label="Hauptnavigation"] button[aria-current="page"] .nav-label')?.textContent === 'Aktivität'
+                  sourceOpened = Boolean(document.querySelector('[data-history-view="activity"][aria-current="page"]'))
                     && Boolean(document.querySelector('.activity-transcript-dialog')?.textContent?.includes('JARVIS_STUDIO_AGENT_OK'));
                   if (sourceOpened) break;
                   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -4681,7 +4703,7 @@ function createWindow(): void {
               const project = (await window.studio.projects())[0];
               const report = await window.studio.projectChangelog({ projectId: project.id, period: 'week', scope: 'saved-worktrees' });
               if (report.state !== 'ready' || report.scope !== 'saved-worktrees' || report.checkedWorktrees !== 0 || report.issues.length || !report.commits.some((item) => item.subject === 'Synthetic smoke theme' && item.sources?.[0]?.kind === 'project-head')) throw new Error('Changelog-IPC lieferte den synthetischen Git-Commit nicht.');
-              const nav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.trim() === 'Changelog');
+              const nav = document.querySelector('.side-nav .nav-item[aria-label="Verlauf"]');
               if (!nav) throw new Error('Changelog-Navigation fehlt.');
               nav.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.changelog-page select'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -5754,7 +5776,9 @@ function createWindow(): void {
               if (!setter) throw new Error('Projektauswahl kann nicht gesetzt werden.');
               setter.call(select, ${JSON.stringify(milestoneProjectId)}); select.dispatchEvent(new Event('change', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select option:checked')?.textContent?.includes('Meilenstein-Vorschau'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((button) => button.textContent?.trim() === 'Zeitmaschine')?.click();
+              document.querySelector('.side-nav .nav-item[aria-label="Verlauf"]')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('[data-history-view="milestones"]'); attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+              document.querySelector('[data-history-view="milestones"]')?.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.milestones-item'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('.milestones-item')?.textContent?.includes('Synthetische Vorschau')) throw new Error('Meilenstein fehlt in der Zeitmaschine.');
               const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;

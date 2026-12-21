@@ -106,8 +106,7 @@ const rendererHelpers = `
     await wait(() => !inspector(), 'close details');
   };
   const navigate = async () => {
-    const nav = await wait(() => [...document.querySelectorAll('.sidebar button')].find((button) =>
-      ['Changelog', 'Projektverlauf'].includes(button.textContent?.trim())), 'changelog navigation');
+    const nav = await wait(() => document.querySelector('.side-nav .nav-item[aria-label="Verlauf"]'), 'history navigation');
     nav.click();
     await wait(() => document.querySelector('.changelog-dashboard') && visible('.changelog-lanes button[data-run]') &&
       document.querySelector('.changelog-timeline'), 'changelog timeline');

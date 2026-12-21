@@ -77,7 +77,7 @@ async function fixture() {
     expire: () => { now += 86_400_001; } };
 }
 
-it.each(['withdraw', 'expiry', 'move'])('binds a follow-up window to a locally accepted appointment until %s', async mode => {
+it.each(['withdraw', 'expiry', 'move'])('keeps deputy consultations manual and revokes existing previews on %s', async mode => {
   const { ReviewSkillsService } = await import('../../src/main/review-skills');
   const f = await fixture();
   const accepted = await f.accept();
@@ -92,9 +92,19 @@ it.each(['withdraw', 'expiry', 'move'])('binds a follow-up window to a locally a
     team: { workspaceId: scope.workspaceId, expectedMemberId: scope.memberId }, assignmentId: accepted.assignment!.id,
     assignmentRevision: accepted.revision, managerId: profile.id, managerRevision: settings.revision, agentId: agent.id });
   const inspect = await service.followup({ ...scope, viewId, action: 'inspect' }, () => true);
-  const active = await service.followup({ ...scope, viewId, action: 'arm', minutes: 15, role: 'design',
-    approval: inspect!.approval!, attempts: 1, confirmed: true }, () => true);
-  expect(active).toMatchObject({ assignmentId: accepted.assignment!.id, assignmentRevision: accepted.revision });
+  expect(inspect).toMatchObject({ assignmentId: accepted.assignment!.id, assignmentRevision: accepted.revision,
+    profiles: [{ name: 'Design', role: 'design' }] });
+  expect(inspect!.approval).toBeUndefined();
+  expect(inspect!.delegation).toBeUndefined();
+  expect(inspect!.profiles[0]).not.toHaveProperty('guidance');
+  await expect(service.save({ ...scope, expectedRevision: settings.revision, agentId: profile.id,
+    assignmentId: accepted.assignment!.id, assignmentRevision: accepted.revision, delegation: { confirmed: true,
+      revision: 0, policy: { actions: ['handoff'], roles: ['design'], calls: 1, seconds: 60, repeats: 0 } } }))
+    .rejects.toThrow('DEVICE_MANAGER_DENIED');
+  await expect(service.followup({ ...scope, viewId, action: 'arm', minutes: 15, role: 'design',
+    approval: randomUUID(), attempts: 1, confirmed: true }, () => true)).rejects.toThrow();
+  const question = 'Was ist offen?';
+  const manual = await service.preview({ ...scope, question });
   if (mode === 'expiry') f.expire();
   if (mode === 'withdraw') await f.owner.service.deputy(f.owner.scope, { ...f.owner.scope,
     action: 'end', assignmentId: accepted.assignment!.id, expectedRevision: accepted.revision });
@@ -103,7 +113,8 @@ it.each(['withdraw', 'expiry', 'move'])('binds a follow-up window to a locally a
     await other.service.deputy(scope, { ...scope, action: 'accept', assignmentId: accepted.assignment!.id,
       expectedRevision: accepted.revision });
   }
-  await expect(service.followup({ ...scope, viewId, action: 'poll', permit: active!.window!.permit }, () => true)).rejects.toThrow();
+  await expect(service.followup({ ...scope, viewId, action: 'inspect' }, () => true)).rejects.toThrow();
+  await expect(service.start({ ...scope, question, confirmed: true, approval: manual.approval })).rejects.toThrow();
   expect(f.admin.review).not.toHaveBeenCalled();
   expect(f.admin.run).not.toHaveBeenCalled();
 });

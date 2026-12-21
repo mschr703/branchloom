@@ -1,6 +1,18 @@
 import { expect, it } from 'vitest';
-import { MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from '../../src/main/project-card-context';
+import { compactBoardTitles, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from '../../src/main/project-card-context';
 import type { Card, Column } from '../../src/shared/types';
+
+it('ranks old matching titles, reports partial projections and never leaks other fields', () => {
+  const cards = Array.from({ length: 320 }, (_, i) => ({ title: 'New card ' + i, description: 'Private' }));
+  cards.push({ title: 'Archive invoices', description: 'Private' });
+  const catalog = compactBoardTitles(cards, 'How do we archive invoices?');
+  expect(catalog.titles).toHaveLength(300);
+  expect(catalog.titles[0]).toBe('Archive invoices');
+  expect(catalog.partial).toBe(true);
+  expect(JSON.stringify(catalog)).not.toContain('Private');
+  expect(compactBoardTitles([], '', true)).toEqual({ titles: [], partial: true });
+  expect(compactBoardTitles([], '')).toEqual({ titles: [], partial: false });
+});
 
 it('keeps every card in a long planning overview while spending details on current active cards', () => {
   const projectId = '00000000-0000-4000-8000-000000000001';

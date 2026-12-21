@@ -798,6 +798,10 @@ export interface StudioAPI {
   livePresentation(input: import('./live-presentation').LiveRequest): Promise<import('./live-presentation').PreviewStatus>;
   liveDevicePage(input: import('./live-presentation').DevicePageRequest): Promise<import('./live-presentation').DevicePage>;
   resultWebsiteFrame(input: { projectId: string; head: string; mobile: boolean }): Promise<import('./team-joint-project').JointProjectFrame>;
+  customRoles(input: import('./custom-roles').RoleRequest): Promise<import('./custom-roles').RoleLibrary>;
+  extensionCatalog(): Promise<import('./extensions').ExtensionState[]>;
+  changeExtension(input: import('./extensions').ExtensionChange): Promise<import('./extensions').ExtensionState[]>;
+  repositoryReport(projectId: string): Promise<import('./extensions').RepositoryStats>;
   resultStudioTargets(scope: import('./result-models').ModelScope): Promise<import('./result-models').StudioTarget[]>;
   resultModels(input: import('./result-models').ModelRequest): Promise<import('./result-models').ModelResults>;
   projectStaticPreviewStatus(projectId: string): Promise<import('./project-static-preview').ProjectStaticPreview | null>;

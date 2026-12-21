@@ -9,6 +9,8 @@ import { changeDraftLink, useWorkflowDraft } from './workflow-draft';
 import { draftLabels } from './workflow-draft-language';
 import { WorkflowPlanGraph } from './WorkflowPlanGraph';
 import { WorkflowPlanSuggestion } from './WorkflowPlanSuggestion';
+import type { ConversationGoal } from './ConversationPlan';
+import type { SuggestedCard } from '../../shared/workflow-plan';
 import { workflowPlanLabels } from './workflow-plan-language';
 import { workflowLabels } from './workflow-language';
 
@@ -23,7 +25,8 @@ export interface WorkflowPlanEditorProps {
   linked?: ReadonlyMap<string, { id: string }>;
 
   suggestionScope?: WorkflowSuggestionScope;
-  onSave: (plan: WorkflowPlan) => Promise<void>;
+  conversation?: ConversationGoal;
+  onSave: (plan: WorkflowPlan, matches?: SuggestedCard[]) => Promise<void>;
   onCancel: () => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
 }
@@ -43,19 +46,21 @@ function downstream(tasks: WorkflowPlanTask[], id: string): Set<string> {
 }
 
 export function WorkflowPlanEditor({ language, columns, agents, initialPlan, copied, protectDraft, recovery, linked,
-  suggestionScope, onSave, onCancel, registerLeaveGuard }: WorkflowPlanEditorProps) {
+  suggestionScope, conversation, onSave, onCancel, registerLeaveGuard }: WorkflowPlanEditorProps) {
   const w = workflowLabels(language);
   const t = workflowPlanLabels(language);
   const [original] = useState<WorkflowPlan>(() => initialPlan ?? { name: '', tasks: [newTask(columns[0]?.id ?? '')] });
   const d = draftLabels(language);
   const { plan, selection, select, update: commit, endTyping, canUndo, canRedo, restore } = useWorkflowDraft(original);
-  const [suggesting, setSuggesting] = useState(false);
+  const [suggesting, setSuggesting] = useState(Boolean(conversation));
+  const [matches, setMatches] = useState<SuggestedCard[]>([]);
   const [graphReset, resetGraph] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const titleField = useRef<HTMLInputElement>(null);
   const task = plan.tasks.find(item => item.id === selection)!;
   const sourceCard = linked?.get(task.id);
+  const match = matches.find(item => item.taskId === task.id);
   const excluded = downstream(plan.tasks, task.id);
   const dirty = !!protectDraft || suggesting || JSON.stringify(plan) !== JSON.stringify(original);
   const profiles = agents?.filter(workflowPlanAgentReady);
@@ -132,13 +137,13 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, cop
     } catch { setError(t('invalid')); return; }
     setSaving(true);
     setError('');
-    try { await onSave(valid); }
+    try { await onSave(valid, matches.filter(item => valid.tasks.some(row => row.id === item.taskId))); }
     catch (reason) { setError(reason instanceof Error ? reason.message : t('failed')); }
     finally { setSaving(false); }
   }
   if (suggesting && suggestionScope && !initialPlan) return <WorkflowPlanSuggestion
-    scope={suggestionScope} language={language} columns={columns} agents={agents} onCancel={() => setSuggesting(false)}
-    onUse={value => { update(value, value.tasks[0]!.id); setSuggesting(false); }} />;
+    scope={suggestionScope} language={language} columns={columns} agents={agents} conversation={conversation} onCancel={() => setSuggesting(false)}
+    onUse={(value, existing) => { setMatches(existing); update(value, value.tasks[0]!.id); setSuggesting(false); }} />;
   const full = plan.tasks.length >= PLAN_LIMITS.tasks;
   return <fieldset className="wf-plan-editor" disabled={saving} aria-label={t('library')} aria-busy={saving} onBlur={endTyping}
     onKeyDown={event => {
@@ -193,6 +198,7 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, cop
         {sourceCard ? <p className="wf-link-identity">#{sourceCard.id.slice(0, 6)} · {linkLabels(language)('bound')}</p>
           : <label>{t('description')}<textarea value={task.description} rows={2} maxLength={PLAN_LIMITS.description}
             onChange={event => change({ description: event.target.value }, 'description')} /></label>}
+        {match && <p>{t('match')} · <bdi>{match.title}</bdi> · #{match.cardId.slice(0, 6)}</p>}
         {plan.tasks.length > 1 && <fieldset className="wf-plan-links">
           <legend>{excluded.size === plan.tasks.length ? t('independent') : t('after')}</legend>
           {excluded.size !== plan.tasks.length && <>

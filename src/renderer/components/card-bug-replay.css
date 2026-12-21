@@ -1,4 +1,8 @@
 .card-bug-replay { display: grid; gap: 8px; }
+.card-verifier { display: grid; gap: 4px; font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.card-verifier strong, .card-verifier dd { color: var(--text); }
+.card-verifier dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; margin: 4px 0; }
+.card-verifier dd { margin: 0; text-align: end; }
 .card-bug-replay:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .drawer-header .card-replay-jump { padding: 0; margin-top: 7px; min-height: 24px; font-size: 12px; }
 .card-bug-replay .section-heading, .card-bug-replay .section-copy { margin: 0; }

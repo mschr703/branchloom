@@ -41,7 +41,8 @@ export interface FollowupView extends FollowupScope {
   attempts: number;
   limit: number;
   automaticAttempts: number;
-  profiles: { role: FollowupRole; name: string; model: string | null; criteria: string[] }[];
+  delegation?: import('./manager-delegation').DelegationState;
+  profiles: { role: FollowupRole; name: string; model: string | null; criteria: string[]; guidance?: string }[];
   offers: (FollowupSource & { approval: string })[];
   opinions: FollowupOpinion[];
   approval?: string;

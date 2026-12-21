@@ -121,6 +121,8 @@ it.each(['single', 'pair'] as const)('binds a private specialist question to the
   const service = new DeviceManagerService(local, connection, f.owner, origin, manager, 'win32', review);
   onTestFinished(() => { service.dispose(); local.close(); });
   await service.save({ ...f.settings, expectedRevision: 0, agentId: profile.id });
+  await service.save({ ...f.settings, expectedRevision: 1, agentId: profile.id, delegation: { confirmed: true, revision: 0,
+    policy: { actions: ['handoff'], roles: ['design'], calls: 1, seconds: 60, repeats: 0 } } });
   const skills = new ReviewSkillsService(local, f.owner, () => service.cancelProject(projectId), fetch, scope => service.settings(scope));
   await skills.handle({ action: 'reviewer', role: 'design', projectId, team: { workspaceId, expectedMemberId: memberId },
     revision: 0, managerId: profile.id, managerRevision: 1, agentId: specialist.id });
@@ -143,6 +145,7 @@ it.each(['single', 'pair'] as const)('binds a private specialist question to the
   expect(proof?.reviewMove?.committedRevision).toBe(1);
   const response = await service.followup({ ...scope, action: 'poll', permit: armed!.window!.permit }, () => true);
   expect(response?.opinions).toMatchObject([{ cardId, runId: proof!.id, revision: 1, grouped: mode === 'pair', automatic: true }]);
+  expect(response?.delegation).toMatchObject({ used: 1, recent: [{ action: 'handoff', role: 'design', status: 'answered' }] });
   expect(review).toHaveBeenCalledOnce();
   expect(JSON.stringify(review.mock.calls[0]![2])).not.toMatch(/Shop|src\/change|Owner|developer|records\.json/);
   const before = await f.owner.board(f.scope);
