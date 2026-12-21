@@ -27,7 +27,9 @@ function commit(root: string, message = 'Commit') {
   return git(root, 'rev-parse', 'HEAD');
 }
 function fixture() {
-  const tmp = mkdtempSync(join(realpathSync(tmpdir()), 'bl-local-'));
+  // Windows can expose TEMP through an 8.3 alias. Compare and measure the actual
+  // filesystem path returned by fs.promises.realpath in the checkout service.
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'bl-local-')));
   scratch.push(tmp);
   const root = join(tmp, 'original'), parent = join(tmp, 'Project space');
   mkdirSync(root);
