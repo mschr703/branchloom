@@ -14,9 +14,9 @@
     "team:coordinator:local": "npm run build:main && node scripts/start-team-coordinator-local.mjs",
     "team:coordinator:maintenance": "npm run build:main && node scripts/team-coordinator-maintenance.mjs",
     "build": "npm run build:main && vite build",
-    "package:win": "npm run build && electron-forge package --platform=win32",
-    "package:win:cloud": "npm run build && electron-forge package --platform=win32",
-    "make:win": "node scripts/prepare-trello-public-app.mjs && npm run build && electron-forge make --platform=win32",
+    "package:win": "npm run build && node --import ./scripts/forge-plist.mjs ./node_modules/@electron-forge/cli/dist/electron-forge.js package --platform=win32",
+    "package:win:cloud": "npm run build && node --import ./scripts/forge-plist.mjs ./node_modules/@electron-forge/cli/dist/electron-forge.js package --platform=win32",
+    "make:win": "node scripts/prepare-trello-public-app.mjs && npm run build && node --import ./scripts/forge-plist.mjs ./node_modules/@electron-forge/cli/dist/electron-forge.js make --platform=win32",
     "make:installer": "node scripts/prepare-trello-public-app.mjs && npm run build && electron-builder --win nsis --publish never",
     "smoke:source": "npm run build && node scripts/smoke-electron.mjs",
     "smoke:design-preview": "npm run build && node scripts/smoke-electron.mjs --design-preview --timeout-ms 180000",
@@ -88,6 +88,7 @@
     "wait-on": "9.0.3"
   },
   "overrides": {
+    "plist@3": "5.2.2",
     "semver@7": "7.8.6",
     "node-gyp@12": "13.2.0",
     "tar@>=7 <9": "8.1.10",
