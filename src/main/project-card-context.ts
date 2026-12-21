@@ -6,6 +6,8 @@ export const MAX_DETAILED_PLANNING_CARDS = 20;
 /** An overview request needs the whole card inventory, including cards that an index search would miss. */
 export function asksForProjectPlan(question: string): boolean {
   if (/(?:diese|dieser|this|selected|konkrete|specific)\s+(?:karte|card|nachricht|message)/iu.test(question)) return false;
+  // Match the whole question so a qualifier like “zu Login” keeps the search scoped.
+  if (/^(?:hey,?\s+)?was\s+haben\s+wir\s+(?:eigentlich\s+)?(?:im|in\s+dem)\s+projekt(?:\s+eigentlich)?[?!.]*$/iu.test(question.trim())) return true;
   return /(?:alle|all|gesamte|entire|überblick|overview|bisher|roadmap|overall|projektplan|project plan|welche\s+karten|which\s+cards)/iu.test(question)
     && /(?:projekt|project|karte|card|aufgabe|task|plan|roadmap|geplant|planned|bisher)/iu.test(question)
     || /(?:im|in the)\s+(?:ganzen\s+)?(?:projekt|project).*(?:geplant|planned|plan|status|offen)/iu.test(question)

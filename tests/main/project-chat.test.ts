@@ -69,9 +69,13 @@ describe('project conversation', () => {
 
   it('recognizes plain-language project overview questions while keeping specific-card questions scoped', () => {
     for (const question of ['Was ist bisher geplant?', 'Was haben wir geplant?',
-      'Woran arbeiten wir gerade?', 'What is planned for the project?'])
+      'Woran arbeiten wir gerade?', 'What is planned for the project?',
+      'hey was haben wir in dem projekt eigentlich', 'hey was haben wir in dem projekt',
+      'Hey, was haben wir eigentlich im Projekt?', 'Was haben wir im Projekt?'])
       expect(asksForProjectPlan(question)).toBe(true);
-    expect(asksForProjectPlan('Was ist für diese Karte geplant?')).toBe(false);
+    for (const question of ['Was ist für diese Karte geplant?', 'Was haben wir im Projekt zu Login?',
+      'Was haben wir in dem Projekt für diese Karte?', 'Hey, was haben wir eigentlich im Projekt zu Zahlungen?'])
+      expect(asksForProjectPlan(question)).toBe(false);
   });
   it('uses bounded local evidence, cites it and leaves the board unchanged', async () => {
     const { root, store, project } = fixture();
@@ -167,20 +171,23 @@ describe('project conversation', () => {
     store.close();
   });
 
-  it('includes every project card for a broad planning question instead of the latest eight index hits', async () => {
+  it.each([
+    'Was ist bisher im Projekt geplant, besonders bei Planned item 0?',
+    'hey was haben wir in dem projekt',
+  ])('includes every project card instead of the latest eight index hits for "%s"', async (question) => {
     const { store, project } = fixture(false);
     const columnId = store.snapshot(project.id).columns[0]!.id;
     const cards = Array.from({ length: 27 }, (_, index) => store.createCard({ projectId: project.id,
       columnId, title: `Planned item ${index}`, description: `Description ${index}` }));
     const result = await discussProject(store, { projectId: project.id,
-      turns: [{ role: 'user', text: 'Was ist bisher im Projekt geplant, besonders bei Planned item 0?' }] }, async (call) => {
+      turns: [{ role: 'user', text: question }] }, async (call) => {
       const supplied = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
       expect(supplied).toHaveLength(cards.length);
-      expect(supplied.map((source) => source.id)).toContain(`task:${cards[0]!.id}`);
+      expect(supplied.map((source) => source.id)).toEqual(cards.map((card) => `task:${card.id}`));
       const excerpts = supplied.map((source) => (source as { excerpt: string }).excerpt);
       expect(excerpts.filter((excerpt) => excerpt.includes('Plantext im kompakten Überblick ausgelassen'))).toHaveLength(7);
       expect(excerpts.filter((excerpt) => excerpt.includes('Description '))).toHaveLength(20);
-      expect(excerpts[0]).toContain('Description 0');
+      if (question.includes('Planned item 0')) expect(excerpts[0]).toContain('Description 0');
       expect(excerpts.slice(1).some((excerpt) => excerpt.includes('Plantext im kompakten Überblick ausgelassen'))).toBe(true);
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
         citedSourceIds: [`task:${cards[0]!.id}`], suggestionKind: 'none', suggestionTitle: '',

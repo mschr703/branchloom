@@ -132,7 +132,10 @@ it('guards the manager seen by a member before execution and replays saved answe
   } finally { await coordinator.close(); f.dispose(); }
 });
 
-it('lets a planning question inspect the whole authorized card catalog and saves cited card snapshots', async () => {
+it.each([
+  'Was ist bisher im Projekt geplant, besonders bei Planning card 0?',
+  'hey was haben wir in dem projekt eigentlich',
+])('supplies the authorized catalog and saves cited card snapshots for "%s"', async (question) => {
   const f = fixture();
   try {
     const columnId = f.store.snapshot(f.project.id).columns[0]!.id;
@@ -140,7 +143,7 @@ it('lets a planning question inspect the whole authorized card catalog and saves
       columnId, title: `Planning card ${index}`, description: `Host-only detail ${index}` }));
     const result = await requestTeamManagerReply(f.store, { credential: f.owner.credential,
       projectId: f.project.id, sourceMessageId: f.second.id,
-      question: 'Was ist bisher im Projekt geplant, besonders bei Planning card 0?', mutationId: randomUUID() }, async (call) => {
+      question, mutationId: randomUUID() }, async (call) => {
       expect(call.stdin).toContain(cards[0]!.id);
       expect(call.stdin).toContain(cards.at(-1)!.id);
       expect(call.stdin).not.toContain('Host-only detail');
@@ -148,7 +151,7 @@ it('lets a planning question inspect the whole authorized card catalog and saves
         Array<{ id: string; detailsIncluded: boolean }>;
       expect(catalog.map((card) => card.id)).toEqual(cards.map((card) => card.id));
       expect(catalog.filter((card) => card.detailsIncluded)).toHaveLength(20);
-      expect(catalog[0]!.detailsIncluded).toBe(true);
+      if (question.includes('Planning card 0')) expect(catalog[0]!.detailsIncluded).toBe(true);
       expect(catalog.slice(1).some((card) => !card.detailsIncluded)).toBe(true);
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
         citedMessageIds: [f.second.id], citedCardIds: [cards[0]!.id] }));
