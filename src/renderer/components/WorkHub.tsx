@@ -44,6 +44,9 @@ export function WorkHub({ snapshot, team, active, target, items, evidence, onQue
   const [sending, setSending] = useState<Set<string>>(() => new Set());
   const [message, setMessage] = useState('');
   const [brief, setBrief] = useState<BriefRequest>();
+  // A new visit can be triggered by an update that no longer matches an old
+  // status question, e.g. a finished card after “What's running?”.
+  useLayoutEffect(() => { if (!active) setBrief(undefined); }, [active]);
   const [picker, setPicker] = useState<'search' | 'new' | 'route'>();
   const [term, setTerm] = useState('');
   const [limit, setLimit] = useState(12);

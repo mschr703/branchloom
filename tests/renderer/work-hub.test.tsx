@@ -89,6 +89,18 @@ function fixture(language: LanguagePreference = 'de') {
 }
 
 describe('choosing where to work', () => {
+  it('drops the previous status filter when a notice reopens chat but keeps unsent text', async () => {
+    const hub = fixture();
+    await hub.show({ children: request => <output>{request?.kind ?? 'all'}</output> });
+    await hub.type('Was läuft gerade?'); await hub.enter();
+    expect(hub.mount.querySelector('output')!.textContent).toBe('active');
+    await hub.type('Keep this draft.');
+    await hub.show({ active: false });
+    await hub.show({ active: true, items: [event] });
+    expect(hub.mount.querySelector('output')!.textContent).toBe('all');
+    expect(hub.field().value).toBe('Keep this draft.');
+  });
+
   it('opens a factual brief without spending a model call or starting work', async () => {
     const hub = fixture();
     await hub.show({ children: request => <output>{request?.kind}</output> });
