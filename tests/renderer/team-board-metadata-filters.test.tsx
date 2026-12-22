@@ -97,3 +97,32 @@ it('localizes keyboard-accessible controls and returns focus to the summary on E
     }
   } finally { view.cleanup(); }
 });
+
+it('filters shared cards by area, keeps cards without one reachable and drops an area that disappeared', () => {
+  const view = setup();
+  const areas: Cards = [{ priority: 'high', planningArea: ' Route ' }, { priority: 'none', planningArea: 'route' },
+    { priority: 'none', planningArea: 'Sound' }, { priority: 'none', planningArea: null }];
+  const area = () => view.host.querySelector<HTMLSelectElement>('select[aria-label="Bereich filtern"]');
+  try {
+    view.render(areas);
+    expect([...area()!.options].map(option => option.textContent)).toEqual(['Alle Bereiche', 'Route', 'Sound', 'Ohne Bereich']);
+    view.choose(1, 'route');
+    expect(view.result()).toEqual(['true', '2']);
+    view.choose(0, 'high');
+    expect(view.result()).toEqual(['true', '1']);
+    view.choose(0, '');
+    view.choose(1, '');
+    expect(view.result()).toEqual(['false', '4']);
+    view.choose(1, area()!.options[3]!.value);
+    expect(view.result()).toEqual(['true', '1']);
+    const scope = view.host.querySelector('output')?.dataset.scope;
+    view.choose(1, 'sound');
+    expect(view.host.querySelector('output')?.dataset.scope).not.toBe(scope);
+    view.render(areas.slice(0, 2));
+    expect(view.result()).toEqual(['false', '2']);
+    view.render([{ priority: 'none', planningArea: null }]);
+    expect(area()).toBeNull();
+    view.render(areas, 'en');
+    expect(view.host.querySelector('select[aria-label="Filter by area"]')?.querySelector('option')?.textContent).toBe('All areas');
+  } finally { view.cleanup(); }
+});

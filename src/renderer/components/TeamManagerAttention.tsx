@@ -5,6 +5,8 @@ import { boardNoticesLabel } from './BoardTools';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../../shared/team-manager-coordination';
 import { managerReportKey, managerSignals, type ManagerSignal } from '../team-manager-attention';
+import { hintCause, hintLabels, readManagerHints, routineHint as routine, saveManagerHint } from '../manager-hints';
+import { boardPreferenceStorage } from '../board-view-preference';
 import { useUiLanguage } from '../ui-language';
 import { jointLabels } from '../manager-joint-checks';
 import { areasForMember } from '../team-work-areas';
@@ -71,8 +73,6 @@ function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, 
   return localRead && last?.key === key ? last.data : null;
 }
 
-const routine = (signal: ManagerSignal) => ['duplicate', 'related', 'handoff', 'check'].includes(signal.kind);
-
 function signalGroups(signals: ManagerSignal[]) {
   const groups = new Map<string, ManagerSignal[]>();
   for (const signal of signals) {
@@ -84,7 +84,22 @@ function signalGroups(signals: ManagerSignal[]) {
   return [...groups.values()];
 }
 
-function SignalRow({ signal, open, onReview, onResults, shared }: {
+type Hints = { hidden: ManagerSignal[]; set: (signals: ManagerSignal[], action: 'later' | 'hide' | 'show') => void };
+
+function HintActions({ signals, set, all }: { signals: ManagerSignal[]; set: Hints['set']; all?: boolean }) {
+  const t = hintLabels[useUiLanguage()];
+  if (!signals.every(routine)) return null;
+  const topic = all ? '' : ': ' + signals[0]!.cards.map(card => card.title).join(', ');
+  return <div className="manager-signal-actions">
+    <button type="button" className="text-button" title={t.laterHint} aria-label={(all ? t.allLater : t.later) + topic}
+      onClick={() => set(signals, 'later')}>{all ? t.allLater : t.later}</button>
+    <button type="button" className="text-button" title={t.hideHint} aria-label={(all ? t.allHide : t.hide) + topic}
+      onClick={() => set(signals, 'hide')}>{all ? t.allHide : t.hide}</button>
+  </div>;
+}
+
+function SignalRow({ signal, open, onReview, onResults, shared, hints }: {
+  hints: Hints;
   shared?: { reason: boolean; next: boolean };
   onResults: (groupId: string) => void;
   signal: ManagerSignal; open: (id: string) => void; onReview: (proposal: TeamManagerProposal) => void;
@@ -113,10 +128,12 @@ function SignalRow({ signal, open, onReview, onResults, shared }: {
         onClick={() => onReview(proposal)}>
         Absprache vorbereiten
       </button>}
+    <HintActions signals={[signal]} set={hints.set} />
   </li>;
 }
 
-function SignalDialog({ scope, signals, limited, close, refresh, onResults }: {
+function SignalDialog({ scope, signals, limited, close, refresh, onResults, hints }: {
+  hints: Hints;
   onResults: (groupId: string) => void;
   scope: Props; signals: ManagerSignal[]; limited: boolean; close: () => void; refresh: () => void;
 }) {
@@ -160,6 +177,12 @@ function SignalDialog({ scope, signals, limited, close, refresh, onResults }: {
   }, [draft, saved, denied]);
   const open = (id: string) => { close(); scope.onOpenCard(id); };
   const back = !!draft && !denied;
+  const t = hintLabels[useUiLanguage()];
+  // The row with the button is gone afterwards. Keep the keyboard inside the dialog.
+  const settle: Hints = { ...hints, set: (items, action) => {
+    hints.set(items, action);
+    ref.current?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+  } };
   return <dialog ref={ref} className="manager-signal-dialog" aria-labelledby={title}
     onCancel={e => { e.preventDefault(); closeDialog(); }}>
     <header>
@@ -187,16 +210,19 @@ function SignalDialog({ scope, signals, limited, close, refresh, onResults }: {
             reason: group.every(signal => signal.reason === first.reason),
             next: group.every(signal => signal.next === first.next),
           } : undefined;
-          const rows = group.map(s => <SignalRow key={s.id} signal={s} shared={shared} open={open} onResults={onResults}
+          const rows = group.map(s => <SignalRow key={s.id} signal={s} shared={shared} open={open} onResults={onResults} hints={settle}
             onReview={proposal => { returnTo.current = s.id; setDraft(proposal); }} />);
           return !shared ? rows[0] : <li key={first.id} className="manager-signal-group">
             <strong>{first.title} · {group.length}</strong>
             {shared.reason && <p>{first.reason}</p>}
             {shared.next && <p>{first.next}</p>}
+            <HintActions signals={group} set={settle.set} all />
             <ul>{rows}</ul>
           </li>;
         })}</ul>
-          : <p role="status">Für den aktuellen Stand liegen keine bestätigten Hinweise vor.</p>}
+          : <p role="status">{hints.hidden.length ? t.empty : 'Für den aktuellen Stand liegen keine bestätigten Hinweise vor.'}</p>}
+        {hints.hidden.length > 0 && <button type="button" className="text-button manager-signal-restore"
+          onClick={() => settle.set(hints.hidden, 'show')}>{t.restore(hints.hidden.length)}</button>}
       </>}
   </dialog>;
 }
@@ -218,16 +244,25 @@ function Attention(props: Props) {
   const report = useMemo(() => evidence && { ...evidence, workAreas: data,
     ...(props.canManage === false && { canManage: false, canAnalyze: false }) }, [props.canManage, evidence, data]);
   const language = useUiLanguage();
-  const signals = useMemo(() => managerSignals(props.board, report, language), [props.board, report, language, expiry]);
+  const all = useMemo(() => managerSignals(props.board, report, language), [props.board, report, language, expiry]);
+  const scope = { workspaceId: props.workspaceId, projectId: props.projectId, memberId: props.memberId };
+  const [stored, setStored] = useState(() => readManagerHints(boardPreferenceStorage(), scope, Date.now()));
+  const concealed = (signal: ManagerSignal) => {
+    const until = stored[hintCause(signal) ?? ''];
+    return until !== undefined && (until === 0 || until > Date.now());
+  };
+  const signals = all.filter(signal => !concealed(signal));
+  const hints: Hints = { hidden: all.filter(concealed), set: (items, action) => setStored(saveManagerHint(boardPreferenceStorage(), scope,
+    items.flatMap(signal => hintCause(signal) ?? []), action, Date.now())) };
   const top = signals[0];
   const target = top?.cards.find(c => c.id === top.target);
   return <>
-    {top && <button className="manager-signal-summary" type="button" aria-haspopup="dialog"
-      title={top.title + (target ? ' · ' + target.title : '')} onClick={() => setOpen(true)}>
+    {all.length > 0 && <button className="manager-signal-summary" type="button" aria-haspopup="dialog"
+      title={top ? top.title + (target ? ' · ' + target.title : '') : hintLabels[language].empty} onClick={() => setOpen(true)}>
       <GitPullRequestArrow size={16} aria-hidden="true" />
       <span className="manager-signal-name">{boardNoticesLabel(language)}</span>
-      <span className="manager-signal-count">{signals.length}</span>
-      <span className={routine(top) ? 'sr-only' : 'manager-signal-reason'}>{top.title}</span>
+      {top && <span className="manager-signal-count">{signals.length}</span>}
+      {top && <span className={routine(top) ? 'sr-only' : 'manager-signal-reason'}>{top.title}</span>}
       {target && <bdi className="sr-only">{target.title}</bdi>}
     </button>}
     {open && results && <TeamJointReview workspaceId={props.workspaceId} projectId={props.projectId}
@@ -236,7 +271,7 @@ function Attention(props: Props) {
         setResults(null);
         if (report?.groups.some(group => group.groupId === results && group.sharedChecks)) setRevision(r => r + 1);
       }} />}
-    {open && !results && createPortal(<SignalDialog key={report?.canManage === false ? 'reader' : 'review'} scope={props} signals={signals}
+    {open && !results && createPortal(<SignalDialog key={report?.canManage === false ? 'reader' : 'review'} scope={props} signals={signals} hints={hints}
       limited={props.board.truncated || !!report?.truncated || !report} close={close} onResults={setResults}
       refresh={() => setRevision(r => r + 1)} />, document.body)}
   </>;

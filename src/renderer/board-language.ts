@@ -249,6 +249,8 @@ const labels = {
   label: { de: 'Label', en: 'Label', fr: 'Étiquette', 'zh-CN': '标签', ru: 'Метка' },
   byLabel: { de: 'Label filtern', en: 'Filter by label', fr: 'Filtrer par étiquette', 'zh-CN': '按标签筛选', ru: 'Фильтр по метке' },
   labels: { de: 'Alle Labels', en: 'All labels', fr: 'Toutes les étiquettes', 'zh-CN': '所有标签', ru: 'Все метки' },
+  byArea: { de: 'Bereich filtern', en: 'Filter by area', fr: 'Filtrer par domaine', 'zh-CN': '按领域筛选', ru: 'Фильтр по области' },
+  areas: { de: 'Alle Bereiche', en: 'All areas', fr: 'Tous les domaines', 'zh-CN': '所有领域', ru: 'Все области' },
   byColumn: { de: 'Spalte filtern', en: 'Filter by column', fr: 'Filtrer par colonne', 'zh-CN': '按列筛选', ru: 'Фильтр по столбцу' },
   columns: { de: 'Alle Spalten', en: 'All columns', fr: 'Toutes les colonnes', 'zh-CN': '所有列', ru: 'Все столбцы' },
   status: { de: 'Status', en: 'Status', fr: 'État', 'zh-CN': '状态', ru: 'Статус' },

@@ -7,8 +7,11 @@ import './team-board-metadata-filters.css';
 
 import type { ReviewData } from './useBoardReviewData';
 import { ReviewFilter } from './BoardReviews';
+import { useBoardAreaFilter } from './BoardAreaFilter';
 
-type Metadata = Pick<CollaborativeTeamBoard['cards'][number], 'priority' | 'labels'>;
+type Metadata = Pick<CollaborativeTeamBoard['cards'][number], 'priority' | 'labels'> &
+  Partial<Pick<CollaborativeTeamBoard['cards'][number], 'planningArea'>>;
+const planningArea = (card: Metadata) => card.planningArea;
 const labelKey = (name: string) => name.toLocaleLowerCase('de-DE');
 
 /** Match only the current authenticated projection. Never persist project text as a preference. */
@@ -30,9 +33,11 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
     if (selected && !label) setSelected('');
   }, [selected, label]);
 
-  const active = Boolean(priority || label || reviews?.filter || assignee?.label);
-  const reset = () => { setPriority(''); setSelected(''); reviews?.setFilter(''); };
-  const matches = (card: Metadata) => (!priority || priority === card.priority)
+  const area = useBoardAreaFilter(cards, planningArea, language);
+
+  const active = Boolean(priority || label || area.key || reviews?.filter || assignee?.label);
+  const reset = () => { setPriority(''); setSelected(''); area.reset(); reviews?.setFilter(''); };
+  const matches = (card: Metadata) => (!priority || priority === card.priority) && area.matches(card)
     && (!label || Boolean(card.labels?.some(name => labelKey(name) === selected)));
   const controls = <details className="board-filter-options remote-team-metadata-filter"
     onBlur={event => {
@@ -56,6 +61,7 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
         </select>
       </label>
       {assignee?.control}
+      {area.control}
       {labels.length > 0 && <label>
         <span>{t('label')}</span>
         <select aria-label={t('byLabel')} value={label} onChange={event => setSelected(labelKey(event.currentTarget.value))}>
@@ -67,6 +73,6 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
     </div>
   </details>;
   return { active, matches, controls, reset,
-    labels: [assignee?.label ?? '', priority && t(priority), label, reviews?.filter ? reviews.t('checks') : ''],
-    scopeKey: JSON.stringify(reviews?.filter ? [priority, label, reviews.filter] : [priority, label]) };
+    labels: [assignee?.label ?? '', priority && t(priority), area.label, label, reviews?.filter ? reviews.t('checks') : ''],
+    scopeKey: JSON.stringify([priority, label, ...(reviews?.filter ? [reviews.filter] : []), ...(area.key ? ['area', area.key] : [])]) };
 }

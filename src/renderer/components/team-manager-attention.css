@@ -58,6 +58,10 @@
 .manager-signal-cards :is(span, small) { color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; flex: none; }
 .manager-signal-cards svg { flex: none; }
 .manager-signal-review, .manager-signal-results { margin-top: 10px; }
+.manager-signal-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+.manager-signal-actions .text-button, .manager-signal-restore { width: auto; min-height: 32px; padding: 4px 0; font-size: 13px; color: var(--muted); }
+.manager-signal-actions .text-button:hover, .manager-signal-restore:hover { color: var(--text); }
+.manager-signal-restore { margin-top: 12px; }
 .manager-signal-dialog :is(button,input,textarea,select) { scroll-margin-block: 84px 18px; }
 .manager-signal-dialog :is(button, input, textarea, select):focus-visible {
   outline: 2px solid var(--focus);
@@ -70,4 +74,5 @@
   .manager-signal-dialog > header { padding-top: 12px; }
   .manager-signal-cards .text-button { min-height: 44px; flex-wrap: wrap; }
   .manager-signal-cards bdi { flex: 1 1 48%; }
+  .manager-signal-actions .text-button, .manager-signal-restore { min-height: 44px; }
 }
