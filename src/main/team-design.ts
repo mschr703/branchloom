@@ -1,7 +1,7 @@
 import type { TeamDesignSnapshot, TeamDesignUpdate } from '../shared/design-guide';
 import { currentDesignGuide, decideDesignGuide, designGuide, saveDesignExchange } from './design-guide';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
-import { sharedTeamTitle } from './sensitive-content';
+import { sharedProjectTitle } from './team-project-profile';
 import type { StudioStore } from './store';
 import { requireTeamProjectCapability } from './team-workspace';
 
@@ -27,7 +27,7 @@ export function teamDesign(store: StudioStore, credential: string, projectId: st
       }
     }
     const approved = guide.approved?.workspaceId === workspaceId ? guide.approved : null;
-    return { projectId, workspaceId, memberId: actor.id, projectName: sharedTeamTitle(store.project(projectId).name),
+    return { projectId, workspaceId, memberId: actor.id, projectName: sharedProjectTitle(store.project(projectId).name),
       approved, paused: projectPauseRequested(store, projectId), ...(owner ? { ownerGuide: guide } : {}) };
   }).immediate();
 }

@@ -19,24 +19,28 @@ export const projectProfileTaken = 'This project name is already in use.';
 const credentialAssignment = /(?:api[_-]?key|access[_-]?token|client[_-]?secret|secret[_-]?(?:access[_-]?)?key|github_token|password|passwort)["']?\s*[:=]\s*\S/i;
 
 export function validProjectLabel(value: unknown): value is string {
-  return validProfileName(value) && !credentialAssignment.test(value) && !/(?:[a-z]:[\\/]|file:|[~/\\][\\/]|(?:^|\s)\/\S)/i.test(value);
+  return validProfileName(value) && !containsPrivateProjectText(value);
 }
 
 // Screen both directions before text crosses the client boundary. The server also checks sharedTeamTitle.
-const privateDescriptionPatterns = [
+const privateProjectPatterns = [
   /(?:\bfile:|\\|[a-z]:\/|[.~]\/|(?:^|[^\p{L}\p{N}])\/\S|\/\S+[/.]\S)/iu,
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i,
   /(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})/,
   credentialAssignment,
   /\bBearer\s+[A-Za-z0-9._~+/-]{12,}/i,
-  /BL[CS]?1\.[a-z0-9_-]+/i,
+  /BL[BCS]?1\.[a-z0-9_-]+/i,
   /(?<![A-Z0-9])(?:[0-9A-HJKMNP-TV-Z]{4}-){3}[0-9A-HJKMNP-TV-Z]{4}(?![A-Z0-9])/i,
   /(?:\b(?:einladung(?:scode)?|kurzcode|invite(?:[ _-]?code)?|invitation(?:[ _-]?code)?)|\/cloud\/join)["' :=]+(?:[0-9A-HJKMNP-TV-Z]{4}[ -]?){3}[0-9A-HJKMNP-TV-Z]{4}/i,
 ];
 
+export function containsPrivateProjectText(value: string) {
+  return privateProjectPatterns.some(pattern => pattern.test(value));
+}
+
 export function validProjectDescription(value: unknown): value is string {
   return typeof value === 'string' && value.length <= projectDescriptionLimit && value === value.trim() &&
-    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) && !privateDescriptionPatterns.some(pattern => pattern.test(value));
+    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) && !containsPrivateProjectText(value);
 }
 
 function exact(value: unknown, fields: string[]): value is Record<string, unknown> {

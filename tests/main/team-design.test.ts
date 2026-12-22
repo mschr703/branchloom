@@ -7,6 +7,7 @@ import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { teamDesign } from '../../src/main/team-design';
 import { discussTeamDesign } from '../../src/main/team-design-client';
 import { conversationAgent } from '../../src/main/conversation-agent';
 import { acceptTeamMemberInvite, createTeamWorkspace, createTeamMemberInvite, revokeTeamMember } from '../../src/main/team-workspace';
@@ -16,6 +17,25 @@ const secure = {
   encryptStringAsync: async (value: string) => Buffer.from(value),
   decryptStringAsync: async (value: Buffer) => ({ result: value.toString(), shouldReEncrypt: false }),
 };
+
+it('hides a legacy path in the team design title while preserving the local project name', () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-design-title-'));
+  const server = new StudioStore(join(root, 'server.sqlite'));
+  try {
+    const project = server.createProject({ name: 'UI/UX', path: root });
+    const owner = createTeamWorkspace(server.db, { projectId: project.id, workspaceName: 'Synthetic', ownerName: 'Owner' });
+    const initial = teamDesign(server, owner.credential, project.id);
+    expect(initial.projectName).toBe('UI/UX');
+
+    const legacyName = '../sample/notes';
+    server.db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(legacyName, project.id);
+    expect(teamDesign(server, owner.credential, project.id)).toEqual({ ...initial, projectName: '[Sensitive title hidden]' });
+    expect(server.project(project.id).name).toBe(legacyName);
+  } finally {
+    server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it('keeps owner dialogue separate from published rules and checks access and revisions on the coordinator', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-design-'));

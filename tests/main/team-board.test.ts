@@ -63,6 +63,23 @@ describe('read-only team board invitation', () => {
     store.close();
   });
 
+  it('hides a legacy relative path only in the shared project title and keeps UI/UX readable', () => {
+    const { store, project } = fixture();
+    try {
+      const setName = store.db.prepare('UPDATE projects SET name = ? WHERE id = ?');
+      setName.run('UI/UX', project.id);
+      const board = teamBoardSnapshot(store, project.id);
+      expect(board.projectName).toBe('UI/UX');
+
+      const legacyName = '../sample/notes';
+      setName.run(legacyName, project.id);
+      expect(teamBoardSnapshot(store, project.id)).toEqual({
+        ...board, projectName: '[Sensitive title hidden]', observedAt: expect.any(String),
+      });
+      expect(store.project(project.id).name).toBe(legacyName);
+    } finally { store.close(); }
+  });
+
   it('projects the confirmed safe pause state without exposing active work details', () => {
     const { store, project } = fixture();
     try {

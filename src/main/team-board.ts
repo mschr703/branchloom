@@ -5,6 +5,7 @@ import type { CreatedTeamBoardInvite, TeamBoardComment, TeamBoardInvite, TeamBoa
 import { MAX_TEAM_BOARD_CARDS as MAX_CARDS } from '../shared/whiteboard-board-map';
 import type { StudioStore } from './store';
 import { redactSensitiveText, sharedTeamTitle } from './sensitive-content';
+import { sharedProjectTitle } from './team-project-profile';
 import { projectRunPause } from './project-pause';
 
 const MAX_ACTIVE_INVITES = 10;
@@ -166,7 +167,7 @@ export function teamBoardSnapshot(store: StudioStore, projectId: string, focusCa
   const running = store.db.prepare("SELECT card_id, started_at FROM sessions WHERE project_id = ? AND state = 'running' ORDER BY started_at DESC LIMIT 30")
     .all(projectId) as Array<{ card_id: string; started_at: string }>;
   const runningByCard = new Map(running.map((row) => [row.card_id, row.started_at]));
-  return { projectName: sharedTeamTitle(project.name), observedAt: new Date().toISOString(),
+  return { projectName: sharedProjectTitle(project.name), observedAt: new Date().toISOString(),
     columns: columns.map((item) => ({ id: item.id, name: sharedTeamTitle(item.name), startsAgent: item.autoStart === 1 })),
     cards: cards.map((item) => ({ id: item.id, columnId: item.column_id,
       title: sharedTeamTitle(item.title), priority: item.priority,
