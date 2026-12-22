@@ -36,7 +36,7 @@ function collisionKey(path: string): string { return path.toLowerCase(); }
 export function assessTeamMemberRunCollisions(db: Database.Database, input: {
   credential: string; projectId: string; runId: string;
 }): TeamMemberCollisionAssessment {
-  const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'read');
+  const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'read_code');
   const target = db.prepare(`SELECT run.*, EXISTS(
     SELECT 1 FROM team_member_run_resolutions resolution WHERE resolution.run_id = run.id
   ) AS resolved FROM team_member_runs run WHERE run.id = ? AND run.project_id = ? AND run.workspace_id = ?`)

@@ -20,7 +20,8 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   changeTeamMemberColor, type TeamMemberColor, readTeamAgentBase, changeTeamAgentBase, changeTeamAgentStart,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
-  type TeamRole } from './team-workspace';
+  type AssignableTeamRole } from './team-workspace';
+import { codeAccess } from './team-code-access';
 import { applyTeamBoardChange } from './team-board-change';
 import { changeTeamColumn, columnOrderRevision, reorderTeamColumn, teamBoardColumns } from './team-board-column';
 import { TEAM_COLUMN_BYTES, TEAM_COLUMN_CONFLICT } from '../shared/team-board-column';
@@ -520,7 +521,7 @@ export class TeamCoordinatorHttp {
           ? readSharedProof(this.store, actorCredential, projectId, runId, this.now())
           : listSharedProofs(this.store, actorCredential, projectId, this.now()));
         if (runId) throw new Error('Invalid request body');
-        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read_code');
         const command = await body(request, PROOF_BODY_LIMIT) as ProofCommand;
         return reply(response, 200, changeSharedProof(this.store, actorCredential, projectId, command, this.now()));
       }
@@ -580,7 +581,7 @@ export class TeamCoordinatorHttp {
       if (joint && request.method === 'POST') {
         const projectId = joint[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw Error('Invalid request body');
-        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read_code');
         const value = await body(request, JOINT_MAX_BODY);
         try {
           return reply(response, 200, jointResultRequest(this.store, actorCredential, projectId,
@@ -618,7 +619,7 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         if ('projectId' in value && value.projectId !== projectInvite?.[1]) throw new Error('Invalid request body');
         const invite = createTeamMemberInvite(this.store.db, actorCredential, actor.workspaceId,
-          value.role as Exclude<TeamRole, 'owner'>, projectInvite?.[1]);
+          value.role as AssignableTeamRole, projectInvite?.[1]);
         return reply(response, 201, projectInvite ? { ...invite, projectId: projectInvite[1] } : invite);
       }
       if (request.method === 'GET' && path === '/v1/workspace/invitations') {
@@ -644,7 +645,7 @@ export class TeamCoordinatorHttp {
       if (request.method === 'POST' && memberRole) {
         const value = await body(request);
         const changed = changeTeamMemberRole(this.store.db, {
-          credential: actorCredential, memberId: memberRole[1]!, role: value.role as Exclude<TeamRole, 'owner'>,
+          credential: actorCredential, memberId: memberRole[1]!, role: value.role as AssignableTeamRole,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
         });
         reply(response, 200, changed);
@@ -670,14 +671,17 @@ export class TeamCoordinatorHttp {
           LEFT JOIN team_project_defaults defaults ON defaults.project_id = project.id
           WHERE linked.workspace_id = ? AND (? = 'owner' OR COALESCE(permission.access, defaults.access, 'edit') != 'none')
           ORDER BY project.name, project.id`).all(actor.id, actor.workspaceId, actor.role) as Array<{ id: string; name: string }>;
-        return reply(response, 200, { member: actor, workspaceName: workspace.name,
+        const access = codeAccess(this.store.db, actor.id);
+        return reply(response, 200, { member: { ...actor, ...(access === 'planning' ? { planningOnly: true } : {}),
+            ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
-          protocolCapabilities: { cardPlanningDueDate: 1 },
+          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1 },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
           let canStartAgent = true;
           let canShareResult = true;
+          let canReadCode = true;
           let canProposePlan = true;
           let canAcceptPlan = actor.role === 'owner' || actor.role === 'admin';
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'edit_draft'); }
@@ -688,11 +692,13 @@ export class TeamCoordinatorHttp {
           catch { canStartAgent = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'share_result'); }
           catch { canShareResult = false; }
+          try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'read_code'); }
+          catch { canReadCode = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'propose_plan'); }
           catch { canProposePlan = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'accept_plan'); }
           catch { canAcceptPlan = false; }
-          return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult, canProposePlan, canAcceptPlan };
+          return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult, canReadCode, canProposePlan, canAcceptPlan };
         }) });
       }
       const projectProfile = /^\/v1\/projects\/([0-9a-f-]{36})\/project-profile$/.exec(path);

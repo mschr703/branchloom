@@ -29,6 +29,11 @@ export function installTeamRepairs(db: Database.Database): void {
       group_id IN (SELECT group_id FROM team_manager_runs b JOIN team_member_runs r ON r.id = b.run_id
         WHERE r.actor_id = OLD.member_id);
   END;
+  CREATE TRIGGER IF NOT EXISTS stop_repairs_on_code_access AFTER INSERT ON team_member_code_access BEGIN
+    UPDATE team_manager_repairs SET revoked = 1 WHERE revoked = 0 AND
+      group_id IN (SELECT group_id FROM team_manager_runs b JOIN team_member_runs r ON r.id = b.run_id
+        WHERE r.actor_id = NEW.member_id);
+  END;
   CREATE TRIGGER IF NOT EXISTS stop_repairs_on_unlink AFTER DELETE ON team_projects BEGIN
     UPDATE team_manager_repairs SET revoked = 1 WHERE project_id = OLD.project_id AND revoked = 0;
   END;`);

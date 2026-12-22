@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { fixture } from './team-joint-fixture';
 import { setProjectRunPause } from '../../src/main/project-pause';
+import { setTeamMemberCodeAccess } from '../../src/main/team-code-access';
 import { collectManagerProof } from '../../src/main/team-manager-check';
 import { teamRepairRequest } from '../../src/main/team-repair';
 import { writeFileSync } from 'node:fs';
@@ -85,6 +86,13 @@ it('withdraws an unused window across pause and resume and rejects a late claim'
   setProjectRunPause(f.serverStore, { projectId: f.project.projectId, paused: true });
   setProjectRunPause(f.serverStore, { projectId: f.project.projectId, paused: false });
   expect((await f.read(f.owner)).phase).toBe('revoked');
+});
+
+it('withdraws an unused window when a participant loses code access, even if it returns', async () => {
+  const f = await setup();
+  for (const allowed of [false, true]) setTeamMemberCodeAccess(f.serverStore.db, f.guestId, allowed);
+  expect((await f.read(f.owner)).phase).toBe('revoked');
+  await expect(f.start()).rejects.toThrow();
 });
 
 it('rejects expired, stale or unbounded permission before another reservation', async () => {

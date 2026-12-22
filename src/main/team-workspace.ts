@@ -32,15 +32,26 @@ import { checkTeamFollowStart } from './team-follow-start';
 import { checkTeamRepair } from './team-repair';
 import { reserveMemberReview, settleMemberReview, withdrawMemberReview } from './team-member-auto-review';
 import { assertProjectCanStart } from './project-pause';
+import { codeAccess, installCodeAccess, setPlanningOnly } from './team-code-access';
 import { assertSafeModelContext, redactSensitiveText, sharedTeamTitle } from './sensitive-content';
 
 export type TeamRole = 'owner' | 'admin' | 'editor' | 'developer' | 'viewer';
-export type TeamCapability = 'read' | 'edit' | 'edit_draft' | 'propose_plan' | 'accept_plan' | 'manage_task' |
+/** "planner" is stored as a developer whose code rights are withheld. Apps from before this role keep reading a known role. */
+export type AssignableTeamRole = Exclude<TeamRole, 'owner'> | 'planner';
+export type TeamCapability = 'read' | 'read_code' | 'edit' | 'edit_draft' | 'propose_plan' | 'accept_plan' | 'manage_task' |
   'start_agent' | 'share_result' | 'integrate' | 'manage_members';
-const CAPABILITIES: readonly TeamCapability[] = ['read', 'edit', 'edit_draft', 'propose_plan', 'accept_plan', 'manage_task',
+const CAPABILITIES: readonly TeamCapability[] = ['read', 'read_code', 'edit', 'edit_draft', 'propose_plan', 'accept_plan', 'manage_task',
   'start_agent', 'share_result', 'integrate', 'manage_members'];
+/** Read access to the project is enough for these. They belong to every role and are never granted one by one. */
+const READS: readonly TeamCapability[] = ['read', 'read_code'];
+/** Withheld from planning-only members and while a member's code access is paused. */
+const CODE: readonly TeamCapability[] = ['read_code', 'start_agent', 'share_result', 'integrate'];
 
 export interface TeamMember {
+  /** Reported by a coordinator that knows planning only. */
+  planningOnly?: true;
+  /** Code actions wait for a confirmed GitHub account. */
+  codePaused?: true;
   id: string;
   workspaceId: string;
   displayName: string;
@@ -54,6 +65,9 @@ export interface TeamProjectMember {
   hasProfilePicture?: boolean;
   displayName: string;
   role: TeamRole;
+  planningOnly?: true;
+  /** Only the owner and the member learn why code actions are unavailable. */
+  codePaused?: true;
   roleRevision: number;
   projectAccess: 'read' | 'edit';
   canEditDraft: boolean;
@@ -88,6 +102,8 @@ export interface TeamMemberRun {
 /** Generic status and review view. The reserved CLI prompt is only for its owning worker. */
 export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanningContext'> & {
   reviewMove?: TeamMemberReviewMove;
+  /** The reader may not see code. An empty path list then says nothing about the result. */
+  codeHidden?: true;
 };
 
 export type TeamMemberRunEventKind = 'reserved' | 'dispatching' | 'running' | 'succeeded' |
@@ -133,7 +149,7 @@ type InviteRow = { id: string; workspace_id: string; role: 'admin' | 'editor' | 
   revoked_at: string | null; accepted_member_id: string | null; accepted_request_id: string | null; accepted_name_hash: string | null };
 export interface ActiveTeamInvitation {
   id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; createdAt: string; expiresAt: string;
-  projectId?: string;
+  projectId?: string; planningOnly?: true;
 }
 
 const secret = (): string => randomBytes(32).toString('base64url');
@@ -398,6 +414,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
   if (!inviteColumns.some(column => column.name === 'accepted_name_hash'))
     db.exec('ALTER TABLE team_member_invites ADD COLUMN accepted_name_hash TEXT');
   const memberColumns = db.pragma('table_info(team_members)') as Array<{ name: string }>;
+  installCodeAccess(db);
   installTeamMemberReviewRoute(db);
   installWorkerSteps(db);
   const planningColumns = db.pragma('table_info(team_card_planning_requests)') as Array<{ name: string }>;
@@ -731,8 +748,10 @@ export function assertNoTeamMemberRun(db: Database.Database, cardId: string): vo
     throw new Error('A team member has reserved this card for a run on their device.');
 }
 
-function ownedMemberRun(db: Database.Database, input: { credential: string; projectId: string; runId: string; deviceId: string }): TeamMemberRunRow {
-  const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'start_agent');
+/** A device may still say how its started run ended while the member's code access is paused. */
+function ownedMemberRun(db: Database.Database, input: { credential: string; projectId: string; runId: string; deviceId: string },
+  finishing = true): TeamMemberRunRow {
+  const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'start_agent', finishing);
   const row = db.prepare('SELECT * FROM team_member_runs WHERE id = ? AND project_id = ?')
     .get(input.runId, input.projectId) as TeamMemberRunRow | undefined;
   if (!row || row.actor_id !== actor.id || row.workspace_id !== actor.workspaceId || row.device_id !== input.deviceId)
@@ -747,7 +766,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     handoff?: import('../shared/team-run-handoff').TeamRunHandoff } {
   return store.db.transaction(() => {
     expireMemberReservations(store.db, new Date().toISOString());
-    const row = ownedMemberRun(store.db, input);
+    const row = ownedMemberRun(store.db, input, false);
     const repository = readRunRepository(store.db, row, () => teamRepositories(store.db, input.credential, input.projectId));
     requireRunRepository(repository, input.repository, row.base_commit);
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false, ...(repository && { repository }) };
@@ -932,12 +951,13 @@ export function cancelTeamMemberRun(store: StudioStore, input: { credential: str
 
 export function teamMemberRunForCard(db: Database.Database, credential: string, projectId: string,
   cardId: string, mode?: 'observe'): TeamMemberRunSummary | null {
-  requireTeamProjectCapability(db, credential, projectId, 'read');
+  const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   if (mode !== 'observe') expireMemberReservations(db, new Date().toISOString());
   const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
     .get(projectId, cardId) as TeamMemberRunRow | undefined;
   if (!row) return null;
   const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...visible } = memberRun(row);
+  if (!permits(db, actor, projectId, 'read_code')) return { ...visible, changedPaths: [], codeHidden: true };
   const reviewMove = row.state === 'succeeded' && reviewMoves(db, projectId, [row.id]).get(row.id);
   return reviewMove ? { ...visible, reviewMove } : visible;
 }
@@ -1365,29 +1385,33 @@ function hostedAccountAvailable(db: Database.Database, accountId: string | null 
 }
 
 function allowed(role: TeamRole, capability: TeamCapability): boolean {
-  if (role === 'owner') return true;
-  if (role === 'admin') return ['read', 'edit', 'edit_draft', 'propose_plan', 'accept_plan', 'manage_task', 'start_agent', 'share_result'].includes(capability);
-  if (role === 'editor') return ['read', 'edit', 'edit_draft', 'propose_plan'].includes(capability);
+  if (role === 'owner' || READS.includes(capability)) return true;
+  if (role === 'admin') return ['edit', 'edit_draft', 'propose_plan', 'accept_plan', 'manage_task', 'start_agent', 'share_result'].includes(capability);
+  if (role === 'editor') return ['edit', 'edit_draft', 'propose_plan'].includes(capability);
   // Developers can ask an admin to accept a draft, but cannot accept it themselves.
-  if (role === 'developer') return ['read', 'edit_draft', 'propose_plan'].includes(capability);
-  return capability === 'read';
+  return role === 'developer' && ['edit_draft', 'propose_plan'].includes(capability);
+}
+
+/** The current rights of one member in one project. Every check goes through here. */
+function permits(db: Database.Database, actor: Pick<TeamMember, 'id' | 'workspaceId' | 'role'>, projectId: string,
+  capability: TeamCapability, finishing = false): boolean {
+  if (!db.prepare('SELECT 1 FROM team_projects WHERE project_id = ? AND workspace_id = ?').get(projectId, actor.workspaceId)) return false;
+  if (actor.role === 'owner') return true;
+  const access = db.prepare('SELECT access FROM team_project_permissions WHERE project_id = ? AND member_id = ?')
+    .pluck().get(projectId, actor.id) ??
+    db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?').pluck().get(projectId) ?? 'edit';
+  if (access !== 'edit' && !(access === 'read' && READS.includes(capability))) return false;
+  const withheld = CODE.includes(capability) && codeAccess(db, actor.id);
+  if (withheld && !(withheld === 'paused' && finishing)) return false;
+  if (capability === 'share_result' && actor.role === 'viewer') return false;
+  return allowed(actor.role, capability) || storeGrant(db, projectId, actor.id, capability);
 }
 
 export function requireTeamProjectCapability(db: Database.Database, credential: string, projectId: string,
-  capability: TeamCapability): TeamMember {
+  capability: TeamCapability, finishing = false): TeamMember {
   if (!CAPABILITIES.includes(capability)) throw new Error('Invalid team capability.');
   const actor = authenticateTeamMember(db, credential);
-  const linked = db.prepare('SELECT 1 FROM team_projects WHERE project_id = ? AND workspace_id = ?').get(projectId, actor.workspaceId);
-  const override = db.prepare('SELECT access FROM team_project_permissions WHERE project_id = ? AND member_id = ?')
-    .get(projectId, actor.id) as { access: 'none' | 'read' | 'edit' } | undefined;
-  const projectDefault = db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
-    .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
-  const effectiveAccess = override?.access ?? projectDefault?.access ?? 'edit';
-  const permittedByProject = actor.role === 'owner' || effectiveAccess === 'edit' ||
-    (effectiveAccess === 'read' && capability === 'read');
-  const granted = storeGrant(db, projectId, actor.id, capability);
-  if (!linked || !permittedByProject || (capability === 'share_result' && actor.role === 'viewer') ||
-    (!allowed(actor.role, capability) && !granted)) throw new Error('Team member is not permitted for this project action.');
+  if (!permits(db, actor, projectId, capability, finishing)) throw new Error('Team member is not permitted for this project action.');
   return actor;
 }
 
@@ -1399,18 +1423,10 @@ function storeGrant(db: Database.Database, projectId: string, memberId: string, 
 /** Rechecks a requester's current rights without retaining their plaintext credential. */
 export function teamMemberHasProjectCapability(db: Database.Database, memberId: string, projectId: string,
   capability: TeamCapability): boolean {
-  const member = db.prepare('SELECT * FROM team_members WHERE id = ?')
+  const row = db.prepare('SELECT * FROM team_members WHERE id = ?')
     .get(memberId) as (MemberRow & { hosted_account_id?: string | null }) | undefined;
-  if (!member || member.revoked_at || !hostedAccountAvailable(db, member.hosted_account_id) ||
-    !db.prepare('SELECT 1 FROM team_projects WHERE project_id = ? AND workspace_id = ?')
-    .get(projectId, member.workspace_id)) return false;
-  const override = db.prepare('SELECT access FROM team_project_permissions WHERE project_id = ? AND member_id = ?')
-    .get(projectId, memberId) as { access: 'none' | 'read' | 'edit' } | undefined;
-  const projectDefault = db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
-    .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
-  const access = override?.access ?? projectDefault?.access ?? 'edit';
-  return (member.role === 'owner' || access === 'edit' || (access === 'read' && capability === 'read')) &&
-    (allowed(member.role, capability) || storeGrant(db, projectId, memberId, capability));
+  return !!row && !row.revoked_at && hostedAccountAvailable(db, row.hosted_account_id) &&
+    permits(db, { id: row.id, workspaceId: row.workspace_id, role: row.role }, projectId, capability);
 }
 
 /** Only active members who can read this project are visible to its participants. */
@@ -1418,18 +1434,20 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
   const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   const projectDefault = db.prepare('SELECT access FROM team_project_defaults WHERE project_id = ?')
     .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
-  const rows = db.prepare(`SELECT member.*, permission.access,
+  const rows = db.prepare(`SELECT member.*, permission.access, code.state AS code_state,
       profile.revision AS profile_revision, profile.picture IS NOT NULL AS has_picture,
       colors.color_key, COALESCE(colors.revision, 0) AS color_revision
     FROM team_members member
     LEFT JOIN team_project_permissions permission ON permission.project_id = ? AND permission.member_id = member.id
     LEFT JOIN team_project_member_colors colors ON colors.project_id = ? AND colors.member_id = member.id
     LEFT JOIN team_member_profiles profile ON profile.member_id = member.id
+    LEFT JOIN team_member_code_access code ON code.member_id = member.id
     WHERE member.workspace_id = ? AND member.revoked_at IS NULL
     ORDER BY member.display_name COLLATE NOCASE, member.id LIMIT 501`)
     .all(projectId, projectId, actor.workspaceId) as Array<MemberRow & { role_revision: number;
       color_key: string | null; color_revision: number; profile_revision: number | null; has_picture: number;
-      hosted_account_id?: string | null; access: 'none' | 'read' | 'edit' | null }>;
+      hosted_account_id?: string | null; access: 'none' | 'read' | 'edit' | null;
+      code_state: 'planning' | 'paused' | null }>;
   if (rows.length > 500) throw new Error('Project member roster is too large.');
   type ChangeRow = { card_id: string; changed_at: string; title: string | null };
   const commandChange = db.prepare(`SELECT command.card_id, command.created_at AS changed_at, card.title
@@ -1454,17 +1472,19 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
     if (!hostedAccountAvailable(db, row.hosted_account_id)) return [];
     const access = row.role === 'owner' ? 'edit' : row.access ?? projectDefault?.access ?? 'edit';
     if (access === 'none') return [];
-    const can = (capability: TeamCapability) => access === 'edit' &&
+    const can = (capability: TeamCapability) => access === 'edit' && !(row.code_state && CODE.includes(capability)) &&
       (allowed(row.role, capability) || grants.has(`${row.id}:${capability}`));
     const canEditDraft = can('edit_draft');
     const canManageTask = can('manage_task');
     const canStartAgent = can('start_agent');
-    const canWrite = CAPABILITIES.some((capability) => capability !== 'read' && can(capability));
+    const canWrite = CAPABILITIES.some((capability) => !READS.includes(capability) && can(capability));
     const lastChange = [commandChange, creationChange, draftChange]
       .map((statement) => statement.get(projectId, row.id) as ChangeRow | undefined)
       .filter((change): change is ChangeRow => Boolean(change?.changed_at))
       .sort((a, b) => b.changed_at.localeCompare(a.changed_at) || b.card_id.localeCompare(a.card_id))[0];
     return [{ id: row.id, displayName: memberLabel(row), role: row.role, roleRevision: row.role_revision,
+      ...(row.code_state === 'planning' ? { planningOnly: true as const } : {}),
+      ...(row.code_state === 'paused' && (actor.role === 'owner' || actor.id === row.id) ? { codePaused: true as const } : {}),
       ...(row.profile_revision ? { profileRevision: row.profile_revision, hasProfilePicture: Boolean(row.has_picture) } : {}),
       projectAccess: canWrite ? 'edit' as const : 'read' as const,
       canEditDraft, canManageTask, canStartAgent,
@@ -1526,11 +1546,11 @@ export function changeTeamMemberColor(db: Database.Database, input: {
 
 /** A role change is a separate owner action; old explicit grants cannot survive a demotion. */
 export function changeTeamMemberRole(db: Database.Database, input: {
-  credential: string; memberId: string; role: Exclude<TeamRole, 'owner'>;
+  credential: string; memberId: string; role: AssignableTeamRole;
   expectedRevision: number; mutationId: string;
-}): { memberId: string; role: Exclude<TeamRole, 'owner'>; revision: number; repeated: boolean } {
+}): { memberId: string; role: AssignableTeamRole; revision: number; repeated: boolean } {
   if (!input || typeof input.memberId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.memberId) ||
-    !['admin', 'editor', 'developer', 'viewer'].includes(input.role) ||
+    !['admin', 'editor', 'developer', 'planner', 'viewer'].includes(input.role) ||
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
     typeof input.mutationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.mutationId)) {
     throw new Error('Invalid team role change.');
@@ -1538,10 +1558,14 @@ export function changeTeamMemberRole(db: Database.Database, input: {
   return db.transaction(() => {
     const actor = authenticateTeamMember(db, input.credential);
     if (actor.role !== 'owner') throw new Error('Team member is not permitted to change roles.');
-    const previous = db.prepare(`SELECT actor_id, member_id, role, base_revision, committed_revision
-      FROM team_member_role_commands WHERE workspace_id = ? AND mutation_id = ?`)
+    const planning = input.role === 'planner';
+    const role = input.role === 'planner' ? 'developer' : input.role;
+    const previous = db.prepare(`SELECT actor_id, member_id, base_revision, committed_revision,
+        CASE WHEN planner.mutation_id IS NULL THEN role ELSE 'planner' END AS role
+      FROM team_member_role_commands LEFT JOIN team_planning_role_commands planner USING(workspace_id, mutation_id)
+      WHERE workspace_id = ? AND mutation_id = ?`)
       .get(actor.workspaceId, input.mutationId) as { actor_id: string; member_id: string;
-        role: Exclude<TeamRole, 'owner'>; base_revision: number; committed_revision: number } | undefined;
+        role: AssignableTeamRole; base_revision: number; committed_revision: number } | undefined;
     if (previous) {
       if (previous.actor_id !== actor.id || previous.member_id !== input.memberId || previous.role !== input.role ||
         previous.base_revision !== input.expectedRevision) {
@@ -1559,16 +1583,20 @@ export function changeTeamMemberRole(db: Database.Database, input: {
     if (target.role_revision !== input.expectedRevision) {
       throw new Error('Team member role changed. Reload before applying this team action.');
     }
-    if (target.role === input.role) throw new Error('Team member already has this role.');
+    if (target.role === role && (codeAccess(db, input.memberId) === 'planning') === planning)
+      throw new Error('Team member already has this role.');
     const revision = target.role_revision + 1;
     db.prepare('UPDATE team_members SET role = ?, role_revision = ? WHERE id = ?')
-      .run(input.role, revision, input.memberId);
+      .run(role, revision, input.memberId);
     db.prepare('DELETE FROM team_project_capability_grants WHERE member_id = ?').run(input.memberId);
+    setPlanningOnly(db, input.memberId, planning);
     db.prepare(`INSERT INTO team_member_role_commands
       (workspace_id, mutation_id, actor_id, member_id, role, base_revision, committed_revision, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(actor.workspaceId, input.mutationId, actor.id, input.memberId, input.role,
+      .run(actor.workspaceId, input.mutationId, actor.id, input.memberId, role,
         target.role_revision, revision, new Date().toISOString());
+    if (planning) db.prepare('INSERT INTO team_planning_role_commands (workspace_id, mutation_id) VALUES (?, ?)')
+      .run(actor.workspaceId, input.mutationId);
     return { memberId: input.memberId, role: input.role, revision, repeated: false };
   }).immediate();
 }
@@ -1588,7 +1616,7 @@ export function changeTeamAgentStart(db: Database.Database, credential: string, 
       { role: TeamRole; role_revision: number; hosted_account_id: string | null } | undefined;
     // Both eligible roles have edit_draft exactly when the effective project access is edit.
     if (!target || (target.role !== 'developer' && target.role !== 'editor') || (hosted && !target.hosted_account_id) ||
-      !teamMemberHasProjectCapability(db, memberId, projectId, 'edit_draft'))
+      !teamMemberHasProjectCapability(db, memberId, projectId, 'edit_draft') || (grant && codeAccess(db, memberId)))
       throw new Error('Team agent grant is not permitted.');
     if (target.role_revision !== expectedRoleRevision || storeGrant(db, projectId, memberId, 'start_agent') !== expectedCanStartAgent)
       throw new Error('Team agent permission changed. Reload before saving.');
@@ -1608,14 +1636,15 @@ export function changeTeamAgentStart(db: Database.Database, credential: string, 
 /** Only the owner can add or remove an extra project capability. Draft proposals remain separate. */
 export function setTeamCapabilityGrant(db: Database.Database, ownerCredential: string, projectId: string,
   memberId: string, capability: TeamCapability, grant: boolean): void {
-  if (!CAPABILITIES.includes(capability) || capability === 'read' || typeof grant !== 'boolean') throw new Error('Invalid capability grant.');
+  if (!CAPABILITIES.includes(capability) || READS.includes(capability) || typeof grant !== 'boolean') throw new Error('Invalid capability grant.');
   const actor = requireTeamProjectCapability(db, ownerCredential, projectId, 'manage_members');
   if (actor.role !== 'owner') throw new Error('Only the owner can grant extra capabilities.');
   db.transaction(() => {
     const target = db.prepare('SELECT workspace_id, role, revoked_at FROM team_members WHERE id = ?')
       .get(memberId) as Pick<MemberRow, 'workspace_id' | 'role' | 'revoked_at'> | undefined;
     if (!target || target.workspace_id !== actor.workspaceId || target.revoked_at || target.role === 'owner' ||
-      (capability === 'share_result' && target.role === 'viewer')) {
+      (capability === 'share_result' && target.role === 'viewer') ||
+      (grant && CODE.includes(capability) && codeAccess(db, memberId))) {
       throw new Error('Team member is unavailable for a capability grant.');
     }
     if (grant) db.prepare('INSERT OR IGNORE INTO team_project_capability_grants (project_id, member_id, capability) VALUES (?, ?, ?)')
@@ -1672,8 +1701,8 @@ export function setTeamProjectAccess(db: Database.Database, actorCredential: str
 }
 
 export function createTeamMemberInvite(db: Database.Database, actorCredential: string, workspaceId: string,
-  role: 'admin' | 'editor' | 'developer' | 'viewer', projectId?: string): { inviteId: string; secret: string; expiresAt: string } {
-  if (!['admin', 'editor', 'developer', 'viewer'].includes(role)) throw new Error('Invalid invited team role.');
+  role: AssignableTeamRole, projectId?: string): { inviteId: string; secret: string; expiresAt: string } {
+  if (!['admin', 'editor', 'developer', 'planner', 'viewer'].includes(role)) throw new Error('Invalid invited team role.');
   const actor = authenticateTeamMember(db, actorCredential);
   if (actor.workspaceId !== workspaceId || !allowed(actor.role, 'manage_members')) throw new Error('Team member cannot invite others.');
   const inviteId = randomUUID();
@@ -1688,10 +1717,13 @@ export function createTeamMemberInvite(db: Database.Database, actorCredential: s
     if (projectId !== undefined && (typeof projectId !== 'string' || !projectId ||
       !db.prepare('SELECT 1 FROM team_projects WHERE project_id = ? AND workspace_id = ?').get(projectId, workspaceId)))
       throw new Error('Project is unavailable for this invitation.');
-    // Older coordinators must never redeem a project-only code as a workspace-wide invitation.
-    const digest = projectId ? hash('project:' + inviteSecret) : hash(inviteSecret);
+    // Older coordinators must never redeem a project-only code as a workspace-wide invitation,
+    // or a planning-only code as a developer invitation.
+    const planning = role === 'planner';
+    const digest = hash((planning ? 'planning:' : projectId ? 'project:' : '') + inviteSecret);
     db.prepare('INSERT INTO team_member_invites (id, workspace_id, role, secret_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(inviteId, workspaceId, role, digest, createdAt, expiresAt);
+      .run(inviteId, workspaceId, planning ? 'developer' : role, digest, createdAt, expiresAt);
+    if (planning) db.prepare('INSERT INTO team_planning_invites (invite_id) VALUES (?)').run(inviteId);
     if (projectId) db.prepare('INSERT INTO team_invite_targets (invite_id, project_id) VALUES (?, ?)').run(inviteId, projectId);
   }).immediate();
   return { inviteId, secret: inviteSecret, expiresAt };
@@ -1710,11 +1742,14 @@ export function revokeTeamMemberInvite(db: Database.Database, actorCredential: s
 export function listActiveTeamMemberInvites(db: Database.Database, actorCredential: string): ActiveTeamInvitation[] {
   const actor = authenticateTeamMember(db, actorCredential);
   if (!allowed(actor.role, 'manage_members')) throw new Error('Team invitation listing is not permitted.');
-  const invitations = db.prepare(`SELECT id, role, created_at AS createdAt, expires_at AS expiresAt, target.project_id AS projectId
+  const invitations = db.prepare(`SELECT id, role, created_at AS createdAt, expires_at AS expiresAt, target.project_id AS projectId,
+      planner.invite_id AS planner
     FROM team_member_invites LEFT JOIN team_invite_targets target ON target.invite_id = team_member_invites.id
+    LEFT JOIN team_planning_invites planner ON planner.invite_id = team_member_invites.id
     WHERE workspace_id = ? AND revoked_at IS NULL AND accepted_member_id IS NULL AND expires_at > ?
-    ORDER BY created_at DESC, id DESC LIMIT 20`).all(actor.workspaceId, new Date().toISOString()) as ActiveTeamInvitation[];
-  return invitations.map(({ projectId, ...item }) => projectId ? { ...item, projectId } : item);
+    ORDER BY created_at DESC, id DESC LIMIT 20`).all(actor.workspaceId, new Date().toISOString()) as Array<ActiveTeamInvitation & { planner: string | null }>;
+  return invitations.map(({ projectId, planner, ...item }) => ({ ...item, ...(projectId ? { projectId } : {}),
+    ...(planner ? { planningOnly: true as const } : {}) }));
 }
 
 export function acceptTeamMemberInvite(db: Database.Database, inviteSecret: string, displayName: string): {
@@ -1725,12 +1760,17 @@ export function acceptTeamMemberInvite(db: Database.Database, inviteSecret: stri
   return { member, credential };
 }
 
-function findTeamInvite(db: Database.Database, secret: unknown, now: string): InviteRow & { target: string | null } {
+function findTeamInvite(db: Database.Database, secret: unknown, now: string): InviteRow & { target: string | null; planner: string | null } {
   if (!validSecret(secret)) throw new Error('Team invitation is unavailable.');
-  const invite = db.prepare(`SELECT i.*, t.project_id AS target FROM team_member_invites i
+  // Each form is accepted only with its own row, so a lost marker never widens a code.
+  const invite = db.prepare(`SELECT i.*, t.project_id AS target, p.invite_id AS planner FROM team_member_invites i
     LEFT JOIN team_invite_targets t ON t.invite_id = i.id
-    WHERE (t.project_id IS NOT NULL AND i.secret_hash = ?) OR (t.project_id IS NULL AND i.secret_hash = ?)`)
-    .get(hash('project:' + secret), hash(secret)) as (InviteRow & { target: string | null }) | undefined;
+    LEFT JOIN team_planning_invites p ON p.invite_id = i.id
+    WHERE (p.invite_id IS NOT NULL AND i.secret_hash = ?)
+      OR (p.invite_id IS NULL AND t.project_id IS NOT NULL AND i.secret_hash = ?)
+      OR (p.invite_id IS NULL AND t.project_id IS NULL AND i.secret_hash = ?)`)
+    .get(hash('planning:' + secret), hash('project:' + secret), hash(secret)) as
+      (InviteRow & { target: string | null; planner: string | null }) | undefined;
   if (!invite || invite.revoked_at || invite.expires_at <= now) throw new Error('Team invitation is unavailable.');
   if (!invite.accepted_member_id && invite.target !== null && !db.prepare(
     'SELECT 1 FROM team_projects WHERE workspace_id = ? AND project_id = ?').get(invite.workspace_id, invite.target))
@@ -1771,6 +1811,7 @@ export function claimTeamMemberInvite(db: Database.Database, input: {
     const label = distinctLabel(db, invite.workspace_id, checkedName);
     db.prepare('INSERT INTO team_members (id, workspace_id, display_name, role, credential_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(memberId, invite.workspace_id, label, invite.role, hash(input.credential), joinedAt);
+    if (invite.planner) setPlanningOnly(db, memberId, true);
     if (invite.target !== null) {
       db.prepare(`INSERT INTO team_project_permissions (project_id, member_id, access)
         SELECT project_id, ?, CASE WHEN project_id = ? THEN ? ELSE 'none' END

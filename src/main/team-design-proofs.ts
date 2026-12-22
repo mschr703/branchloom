@@ -26,6 +26,9 @@ export function installTeamDesignProofs(db: Database.Database): void {
     WHEN NEW.revoked_at IS NOT NULL OR OLD.role IS NOT NEW.role BEGIN
     UPDATE shared_design_proofs SET rgb = NULL WHERE member_id = NEW.id AND rgb IS NOT NULL;
   END;
+  CREATE TRIGGER IF NOT EXISTS shared_design_code_access AFTER INSERT ON team_member_code_access BEGIN
+    UPDATE shared_design_proofs SET rgb = NULL WHERE member_id = NEW.member_id AND rgb IS NOT NULL;
+  END;
   CREATE TRIGGER IF NOT EXISTS shared_design_grant AFTER DELETE ON team_project_capability_grants
     WHEN OLD.capability = 'share_result' BEGIN
     UPDATE shared_design_proofs SET rgb = NULL WHERE project_id = OLD.project_id AND member_id = OLD.member_id;
@@ -66,7 +69,7 @@ function approvedRevision(store: StudioStore, projectId: string, workspaceId: st
 
 function visible(store: StudioStore, credential: string, projectId: string, now: number): ProofList {
   const db = store.db;
-  const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
+  const actor = requireTeamProjectCapability(db, credential, projectId, 'read_code');
   const owner = actor.role === 'owner';
   const revision = approvedRevision(store, projectId, actor.workspaceId);
   const rows = db.prepare(`SELECT p.run_id AS runId, r.card_id AS cardId, p.member_id AS memberId, m.display_name AS memberName,

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { setProjectRunPause, PROJECT_PAUSE_MESSAGE } from '../../src/main/project-pause';
 import { memberWorktreeDestination } from '../../src/main/team-member-device';
+import { setTeamMemberCodeAccess } from '../../src/main/team-code-access';
 import { revokeTeamMember, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { checkedJointOverview } from '../../src/main/team-joint-service';
 import { disjointPaths, jointFiles, jointPath } from '../../src/main/team-joint-files';
@@ -213,11 +214,19 @@ it('refuses case aliases, structural conflicts, binary data and disguised secret
   expect(() => jointFiles([{ path: 'x', data: Buffer.from([255]).toString('base64') }])).toThrow();
 });
 
-it('does not revive a contribution after the owner temporarily limits project access', async () => {
+it.each<[string, (f: Awaited<ReturnType<typeof fixture>>) => void]>([
+  ['the owner temporarily limits project access', f => {
+    setTeamProjectAccess(f.serverStore.db, f.credential, f.project.projectId, f.guestId, 'read');
+    setTeamProjectAccess(f.serverStore.db, f.credential, f.project.projectId, f.guestId, 'edit');
+  }],
+  ['code access was paused for a while', f => {
+    setTeamMemberCodeAccess(f.serverStore.db, f.guestId, false);
+    setTeamMemberCodeAccess(f.serverStore.db, f.guestId, true);
+  }],
+])('does not revive a contribution after %s', async (_name, interrupt) => {
   const f = await fixture();
   await f.both();
-  setTeamProjectAccess(f.serverStore.db, f.credential, f.project.projectId, f.guestId, 'read');
-  setTeamProjectAccess(f.serverStore.db, f.credential, f.project.projectId, f.guestId, 'edit');
+  interrupt(f);
   const current = await f.owner.local.overview(f.request);
   expect(current.fingerprint).toBeNull();
   expect(current.parts.find(p => p.actorId === f.guestId)).toMatchObject({ generation: 1, digest: null });

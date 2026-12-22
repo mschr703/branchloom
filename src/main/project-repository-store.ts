@@ -61,8 +61,8 @@ export function teamRepositories(db: Database.Database, credential: string, proj
         ensure(access !== 'read' || repo.ownerType !== 'User' || repo.visibility === 'public');
         // Historical invitation receipts remain available for review and withdrawal.
         // New grants require the actual member and current access to this project.
-        ensure('memberId' in target && recipient !== actor.id &&
-          teamMemberHasProjectCapability(db,recipient,projectId,access === 'write' ? 'edit_draft' : 'read'));
+        ensure('memberId' in target && recipient !== actor.id && teamMemberHasProjectCapability(db,recipient,projectId,'read_code') &&
+          (access === 'read' || teamMemberHasProjectCapability(db,recipient,projectId,'edit_draft')));
         const same = (g: StoredGrant) => g.memberId === recipient || g.inviteId === recipient;
         const other = grants(db, projectId).filter(g => same(g) && !['failed','removed'].includes(g.status));
         ensure(other.every(g => g.userId === user.id));
@@ -95,7 +95,8 @@ export function teamRepositories(db: Database.Database, credential: string, proj
             projectId, id, grant.inviteId ?? grant.memberId);
       }
     }
-    const visible = grants(db,projectId).filter(g => owner || (g.memberId === actor.id &&
+    const readsCode = teamMemberHasProjectCapability(db, actor.id, projectId, 'read_code');
+    const visible = grants(db,projectId).filter(g => owner || (readsCode && g.memberId === actor.id &&
       ['invited','existing','untracked'].includes(g.status)));
     return { projectId, workspaceId, memberId: actor.id, owner, grants: visible,
       repositories: repositories(db,projectId).filter(repo => owner || visible.some(g => g.repositoryId === repo.id)) };

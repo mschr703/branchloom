@@ -90,7 +90,7 @@ export function currentRunBase(db: Database.Database, projectId: string,
  * runs. Missing source receipts exclude the whole entry instead of attributing a partial result. */
 export function reviewBaseHistory(store: StudioStore, credential: string, projectId: string): ReviewBaseHistory {
   return store.db.transaction(() => {
-    const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
+    const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read_code');
     const rows = store.db.prepare(`SELECT h.base_revision AS revision, h.base_commit AS 'commit',
         h.adopted_at AS adoptedAt, MIN(s.group_id) AS groupId, MIN(s.group_revision) AS groupRevision,
         json_group_array(json_array(r.card_id, r.id)) AS sources

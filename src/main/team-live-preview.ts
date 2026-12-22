@@ -88,7 +88,7 @@ export class TeamLivePreviews {
   exchange(store: StudioStore, credential: string, listener: string, projectId: string, now: number,
     body?: Record<string, unknown>, knownFrameId?: string, projectRevision?: string): LiveState {
     this.expire(now);
-    const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
+    const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read_code');
     const owner = actor.role === 'owner', paused = projectPauseRequested(store, projectId);
     const canShare = !paused && actor.role !== 'viewer' &&
       teamMemberHasProjectCapability(store.db, actor.id, projectId, 'share_result');

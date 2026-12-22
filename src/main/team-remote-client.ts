@@ -44,7 +44,7 @@ import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } 
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
-import type { ActiveTeamInvitation, TeamMember, TeamRole, TeamMemberColor, TeamMemberRunEvent, TeamCardRunEventPage,
+import type { ActiveTeamInvitation, AssignableTeamRole, TeamMember, TeamRole, TeamMemberColor, TeamMemberRunEvent, TeamCardRunEventPage,
   TeamActiveMemberRunPage, TeamActiveMemberRunReport, TeamMemberRunCheckpoint } from './team-workspace';
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
@@ -172,6 +172,7 @@ function checkedPlanningSource(value: unknown, requestId: string, cardId: string
   return source as unknown as TeamCardPlanningSource;
 }
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
+const ASSIGNABLE_ROLES: readonly AssignableTeamRole[] = ['admin', 'editor', 'developer', 'planner', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
 const unsupportedCardBrief = Symbol('unsupportedCardBrief');
 function checkedStepDigest(value: unknown): { stepDigest?: string } {
@@ -253,6 +254,8 @@ export interface TeamProjectMember {
   hasProfilePicture?: boolean;
   displayName: string;
   role: TeamRole;
+  planningOnly?: true;
+  codePaused?: true;
   roleRevision: number;
   projectAccess: 'read' | 'edit';
   canEditDraft: boolean;
@@ -638,16 +641,26 @@ function sameMemberTransfer(left: MemberTransferManifest, right: MemberTransferM
     left.changedPaths.every((path, index) => path === right.changedPaths[index]);
 }
 
+/** Why a member has no code rights. Older coordinators send neither mark. */
+function codeMarks(item: Record<string, unknown>): Pick<TeamMember, 'planningOnly' | 'codePaused'> | null {
+  const { planningOnly, codePaused } = item;
+  if ((planningOnly !== undefined && planningOnly !== true) || (codePaused !== undefined && codePaused !== true) ||
+    (planningOnly && (codePaused || item.role !== 'developer')) ||
+    ((planningOnly || codePaused) && (item.canStartAgent === true || item.canShareResult === true))) return null;
+  return { ...(planningOnly && { planningOnly }), ...(codePaused && { codePaused }) };
+}
+
 function checkedMember(value: unknown): TeamMember {
   const item = record(value);
+  const marks = item && codeMarks(item);
   if (!item || typeof item.id !== 'string' || !UUID.test(item.id) ||
     typeof item.workspaceId !== 'string' || !UUID.test(item.workspaceId) ||
     typeof item.displayName !== 'string' || !item.displayName.trim() || item.displayName.length > 80 ||
-    typeof item.role !== 'string' || !ROLES.includes(item.role as TeamRole) || item.revokedAt !== null) {
+    typeof item.role !== 'string' || !ROLES.includes(item.role as TeamRole) || item.revokedAt !== null || !marks) {
     throw new Error('Coordinator returned an invalid team member.');
   }
   return { id: item.id, workspaceId: item.workspaceId, displayName: item.displayName,
-    role: item.role as TeamRole, revokedAt: null };
+    role: item.role as TeamRole, revokedAt: null, ...marks };
 }
 
 function checkedDraft(value: unknown, projectId: string, cardId: string): TeamCardDraft {
@@ -991,6 +1004,7 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     item.exitCode !== null && (!Number.isSafeInteger(item.exitCode) || Number(item.exitCode) < 0 || Number(item.exitCode) > 255) ||
     !Array.isArray(item.changedPaths) || item.changedPaths.length > 100 ||
     (item.reviewMove !== undefined && (!item.changedPaths.length || item.changedPaths.length >= 100)) ||
+    (item.codeHidden !== undefined && (item.codeHidden !== true || includeBrief || item.changedPaths.length)) ||
     item.changedPaths.some((path: unknown) => typeof path !== 'string' || path.length > 300)) {
     throw new Error('Coordinator returned an invalid team member run.');
   }
@@ -1106,9 +1120,9 @@ export class TeamRemoteClient {
       displayName: member.displayName, role: member.role, coordinatorUrl, credential: input.credential });
   }
 
-  async inviteHostedMember(input: { workspaceId: string; projectId?: string; expectedMemberId?: string; role: Exclude<TeamRole, 'owner'> }):
+  async inviteHostedMember(input: { workspaceId: string; projectId?: string; expectedMemberId?: string; role: AssignableTeamRole }):
     Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }> {
-    if (!['admin', 'editor', 'developer', 'viewer'].includes(input.role)) throw new Error('Invalid invited team role.');
+    if (!ASSIGNABLE_ROLES.includes(input.role)) throw new Error('Invalid invited team role.');
     const connection = await this.connections.get(input.workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     if (input.expectedMemberId !== undefined && connection.memberId !== input.expectedMemberId)
@@ -1143,10 +1157,12 @@ export class TeamRemoteClient {
       if (!row || typeof row.id !== 'string' || !UUID.test(row.id) ||
         (row.projectId !== undefined && (typeof row.projectId !== 'string' || !UUID.test(row.projectId))) ||
         !['admin', 'editor', 'developer', 'viewer'].includes(String(row.role)) ||
+        (row.planningOnly !== undefined && (row.planningOnly !== true || row.role !== 'developer')) ||
         typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
         typeof row.expiresAt !== 'string' || !Number.isFinite(Date.parse(row.expiresAt)))
         throw new Error('Coordinator returned an invalid invitation list.');
       return { id: row.id, role: row.role as ActiveTeamInvitation['role'],
+        ...(row.planningOnly ? { planningOnly: true as const } : {}),
         ...(typeof row.projectId === 'string' ? { projectId: row.projectId } : {}),
         createdAt: row.createdAt, expiresAt: row.expiresAt };
     });
@@ -1261,18 +1277,22 @@ export class TeamRemoteClient {
         typeof project.name !== 'string' || project.name.length > 200 || typeof project.canEditDraft !== 'boolean' ||
         typeof project.canManageTask !== 'boolean' || typeof project.canStartAgent !== 'boolean' ||
         typeof project.canShareResult !== 'boolean' || typeof project.canProposePlan !== 'boolean' ||
+        (project.canReadCode !== undefined && typeof project.canReadCode !== 'boolean') ||
         typeof project.canAcceptPlan !== 'boolean' || (project.archived !== undefined && typeof project.archived !== 'boolean')) {
         throw new Error('Coordinator returned an invalid project.');
       }
-      if (project.archived) return { id: project.id, name: project.name, archived: true as const,
+      // Before planning only existed, every reader could see results.
+      const canReadCode = project.canReadCode !== false;
+      if (project.archived) return { id: project.id, name: project.name, archived: true as const, canReadCode,
         canEditDraft: false, canManageTask: false, canStartAgent: false, canShareResult: false,
         canProposePlan: false, canAcceptPlan: false };
-      return { id: project.id, name: project.name, canEditDraft: project.canEditDraft,
+      return { id: project.id, name: project.name, canReadCode, canEditDraft: project.canEditDraft,
         canManageTask: project.canManageTask, canStartAgent: project.canStartAgent,
         canShareResult: project.canShareResult, canProposePlan: project.canProposePlan,
         canAcceptPlan: project.canAcceptPlan };
     });
-    return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }) };
+    return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }),
+      ...(record(value.protocolCapabilities)?.planningRole === 1 ? { planningRole: true as const } : {}) };
   }
 
   async cardBrief(input: TeamCardBriefRequest): Promise<TeamCardBrief | null> {
@@ -2693,7 +2713,8 @@ export class TeamRemoteClient {
     const ids = new Set<string>();
     return value.members.map((raw) => {
       const member = record(raw);
-      if (!member || typeof member.id !== 'string' || !UUID.test(member.id) || ids.has(member.id) ||
+      const marks = member && codeMarks(member);
+      if (!member || !marks || typeof member.id !== 'string' || !UUID.test(member.id) || ids.has(member.id) ||
         typeof member.displayName !== 'string' || !member.displayName.trim() || member.displayName.length > 80 ||
         typeof member.role !== 'string' || !ROLES.includes(member.role as TeamRole) ||
         !Number.isSafeInteger(member.roleRevision) || Number(member.roleRevision) < 0 ||
@@ -2717,7 +2738,7 @@ export class TeamRemoteClient {
           !lastCard.title.trim() || lastCard.title.length > 160 || !member.lastCardChangeAt))
         throw new Error('Coordinator returned an invalid project roster.');
       ids.add(member.id);
-      return { id: member.id, displayName: member.displayName, role: member.role as TeamRole,
+      return { id: member.id, displayName: member.displayName, role: member.role as TeamRole, ...marks,
         roleRevision: member.roleRevision as number,
         ...(validProfileRevision(member.profileRevision) ? { profileRevision: member.profileRevision,
           hasProfilePicture: member.hasProfilePicture === true } : {}),
@@ -2751,7 +2772,7 @@ export class TeamRemoteClient {
   async changeMemberRole(input: Parameters<StudioAPI['changeTeamMemberRole']>[0]): ReturnType<StudioAPI['changeTeamMemberRole']> {
     const scope = input.projectScope;
     if (!UUID.test(input.workspaceId) || !UUID.test(input.memberId) || !UUID.test(input.mutationId) ||
-      !['admin', 'editor', 'developer', 'viewer'].includes(input.role) ||
+      !ASSIGNABLE_ROLES.includes(input.role) ||
       (scope !== undefined && (!scope || !UUID.test(scope.projectId) || !UUID.test(scope.expectedMemberId))) ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) {
       throw new Error('Invalid team member role command.');
@@ -2769,8 +2790,9 @@ export class TeamRemoteClient {
       const target = roster.find(row => row.id === input.memberId);
       if (actor?.role !== 'owner' || actor.projectAccess !== 'edit' || !target || target.role === 'owner')
         throw new TeamRemoteAccessDeniedError(403);
-      replayOnly = target.roleRevision === input.expectedRevision + 1 && target.role === input.role;
-      if (!replayOnly && (target.roleRevision !== input.expectedRevision || target.role === input.role))
+      const reached = (target.planningOnly ? 'planner' : target.role) === input.role;
+      replayOnly = target.roleRevision === input.expectedRevision + 1 && reached;
+      if (!replayOnly && (target.roleRevision !== input.expectedRevision || reached))
         throw new Error('Die Rolle hat sich geändert. Bitte aktualisiere die Mitgliederliste.');
     }
     const value = record(await this.authenticated(input.workspaceId, `/v1/workspace/members/${input.memberId}/role`, {

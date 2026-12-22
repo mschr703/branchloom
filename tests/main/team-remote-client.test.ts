@@ -36,8 +36,11 @@ it('accepts a legacy host without a team name and validates names before forward
       canStartAgent: true, canShareResult: true, canProposePlan: true, canAcceptPlan: true };
     await expect(read({ projects: [archived] })).resolves.toStrictEqual({ member, projects: [
       { ...archived, canEditDraft: false, canManageTask: false, canStartAgent: false, canShareResult: false,
-        canProposePlan: false, canAcceptPlan: false },
+        canReadCode: true, canProposePlan: false, canAcceptPlan: false },
     ] });
+    // An archived project stays readable, but not for someone who may only plan.
+    await expect(read({ projects: [{ ...archived, canReadCode: false }] }))
+      .resolves.toMatchObject({ projects: [{ id: archived.id, archived: true, canReadCode: false }] });
     await expect(read({ projects: [{ ...archived, archived: 'yes' }] })).rejects.toThrow('invalid project');
     await expect(read({ workspaceName: '  Team Köln  ', extra: 'ignored' }))
       .resolves.toStrictEqual({ member, projects: [], workspaceName: 'Team Köln' });
@@ -83,7 +86,7 @@ it('resumes a lost invitation reply with the same credential and recognizes late
     expect(joined.workspaceId).toBe(owner.workspaceId);
     const workspace = await resumed.workspace(joined.workspaceId);
     expect(workspace.workspaceName).toBe('Sample team');
-    expect(workspace.projects).toEqual([{ id: project.id, name: project.name, canEditDraft: true, canManageTask: false, canStartAgent: false, canShareResult: false, canProposePlan: true, canAcceptPlan: false }]);
+    expect(workspace.projects).toEqual([{ id: project.id, name: project.name, canEditDraft: true, canManageTask: false, canStartAgent: false, canShareResult: false, canReadCode: true, canProposePlan: true, canAcceptPlan: false }]);
     expect(await resumed.projectMembers({ workspaceId: joined.workspaceId, projectId: project.id })).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: owner.owner.id, displayName: 'Owner', role: 'owner', projectAccess: 'edit', canEditDraft: true, canManageTask: true, canStartAgent: true }),
       expect.objectContaining({ id: joined.memberId, displayName: 'Colleague', role: 'editor', projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: false }),

@@ -15,7 +15,7 @@ import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } fro
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   resolveTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard, setTeamCapabilityGrant, setTeamProjectAccess,
   assignTeamCard, listTeamProjectMembers, memberColor, type TeamMemberColor,
-  type TeamCapability, type TeamMember, type TeamMemberRunSummary, type TeamProjectMember, type TeamRole } from './team-workspace';
+  type TeamCapability, type TeamMember, type TeamMemberRunSummary, type TeamProjectMember, type AssignableTeamRole } from './team-workspace';
 
 export interface HostedTeamMember extends TeamMember {
   roleRevision: number;
@@ -223,11 +223,13 @@ export class TeamLocalService {
       .get(projectId) as { access: 'none' | 'read' | 'edit' } | undefined;
     const baseMembers = this.store.db.prepare(`SELECT member.id, member.workspace_id AS workspaceId, member.display_name AS displayName,
       member.role, member.role_revision AS roleRevision, color.color_key AS savedColorKey,
-      COALESCE(color.revision, 0) AS colorRevision, member.revoked_at AS revokedAt
+      COALESCE(color.revision, 0) AS colorRevision, member.revoked_at AS revokedAt, code.state AS codeState
       FROM team_members member LEFT JOIN team_project_member_colors color
         ON color.member_id = member.id AND color.project_id = ?
+      LEFT JOIN team_member_code_access code ON code.member_id = member.id
       WHERE member.workspace_id = ? ORDER BY member.created_at, member.id`)
-      .all(projectId, row.id) as Array<TeamMember & { roleRevision: number; savedColorKey: string | null; colorRevision: number }>;
+      .all(projectId, row.id) as Array<TeamMember & { roleRevision: number; savedColorKey: string | null; colorRevision: number;
+        codeState: 'planning' | 'paused' | null }>;
     const access = new Map((this.store.db.prepare('SELECT member_id, access FROM team_project_permissions WHERE project_id = ?')
       .all(projectId) as Array<{ member_id: string; access: 'none' | 'read' | 'edit' }>).map((item) => [item.member_id, item.access]));
     const grants = new Map<string, TeamCapability[]>();
@@ -235,7 +237,8 @@ export class TeamLocalService {
       .all(projectId) as Array<{ member_id: string; capability: TeamCapability }>) {
       grants.set(item.member_id, [...(grants.get(item.member_id) ?? []), item.capability]);
     }
-    const members: HostedTeamMember[] = baseMembers.map(({ savedColorKey, ...member }) => ({ ...member,
+    const members: HostedTeamMember[] = baseMembers.map(({ savedColorKey, codeState, ...member }) => ({ ...member,
+      ...(codeState === 'planning' ? { planningOnly: true } : codeState === 'paused' ? { codePaused: true } : {}),
       colorKey: memberColor(member.id, savedColorKey),
       projectAccess: access.get(member.id) ?? null, extraCapabilities: grants.get(member.id) ?? [] }));
     return { workspaceId: row.id, name: row.name, projectId, coordinatorUrl,
@@ -326,7 +329,7 @@ export class TeamLocalService {
     return (await this.hostedProject(input.projectId))!;
   }
 
-  async invite(projectId: string, role: Exclude<TeamRole, 'owner'>,
+  async invite(projectId: string, role: AssignableTeamRole,
     transport: 'local' | 'tailnet' | 'lan' = 'local', lanOrigin?: string): Promise<{
     inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string;
   }> {

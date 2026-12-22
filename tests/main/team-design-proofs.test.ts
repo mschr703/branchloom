@@ -15,6 +15,7 @@ import { TeamProofPreview } from '../../src/main/team-proof-preview';
 import { TeamLocalService } from '../../src/main/team-local-service';
 import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from '../../src/main/team-design-proofs';
 import { PROOF_DENIED, PROOF_MAX, PROOF_TTL, PROOF_UNAVAILABLE } from '../../src/shared/team-design-proofs';
+import { setTeamMemberCodeAccess } from '../../src/main/team-code-access';
 import { acceptTeamMemberInvite, claimTeamMemberRun, createTeamWorkspace, createTeamMemberInvite, reportTeamMemberRun,
   reserveTeamMemberRun, revokeTeamMember, setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 
@@ -203,12 +204,18 @@ it('allows a verified local owner to read only confirmed current shares without 
   } finally { start.mockRestore(); await host.close(); f.close(); }
 }, 60_000);
 
-it('destroys shared images on membership revocation', () => {
+it.each<[string, (f: ReturnType<typeof fixture>) => void]>([
+  ['membership revocation', f => revokeTeamMember(f.server.db, f.owner.credential, f.member.member.id)],
+  ['a pause of code access, even after it was restored', f => {
+    setTeamMemberCodeAccess(f.server.db, f.member.member.id, false);
+    setTeamMemberCodeAccess(f.server.db, f.member.member.id, true);
+  }],
+])('destroys shared images on %s', (_name, withdraw) => {
   const f = fixture();
   try {
     const command = f.finish();
     changeSharedProof(f.server, f.member.credential, f.projectId, command, Date.now());
-    revokeTeamMember(f.server.db, f.owner.credential, f.member.member.id);
+    withdraw(f);
     expect(f.server.db.prepare('SELECT 1 FROM shared_design_proofs WHERE rgb IS NOT NULL').get()).toBeUndefined();
   } finally { f.close(); }
 }, 20_000);

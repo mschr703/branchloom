@@ -12,6 +12,7 @@ import { TeamLocalService } from '../../src/main/team-local-service';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { LIVE_BODY_LIMIT, packPixels, unpackPixels } from '../../src/main/team-live-pixels';
 import { checkedLiveState, liveRequest } from '../../src/main/team-live-preview';
+import { setTeamMemberCodeAccess } from '../../src/main/team-code-access';
 import { acceptTeamMemberInvite, addTeamProject, changeTeamMemberRole, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember, setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { LIVE_CHANGED, LIVE_DENIED, LIVE_FRAME_MS, LIVE_LIMIT, LIVE_TTL_MS } from '../../src/shared/team-live-preview';
@@ -225,6 +226,7 @@ it('cannot revive withdrawn sharing by restoring the grant, access or project be
     for (const withdrawAndRestore of [
       () => { f.grant(false); f.grant(true); },
       () => { access('read'); access('edit'); },
+      () => { for (const allowed of [false, true]) setTeamMemberCodeAccess(f.store.db, f.member.member.id, allowed); },
       () => {
         f.store.db.prepare('INSERT INTO project_run_pauses VALUES (?, ?)').run(f.projectId, new Date().toISOString());
         f.store.db.prepare('DELETE FROM project_run_pauses WHERE project_id = ?').run(f.projectId);

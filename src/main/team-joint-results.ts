@@ -71,7 +71,7 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
     throw Error(JOINT_INVALID);
   const db = store.db;
   return db.transaction(() => {
-    const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
+    const actor = requireTeamProjectCapability(db, credential, projectId, 'read_code');
     if (actor.workspaceId !== scope.workspaceId || actor.id !== scope.memberId ||
       ((checks || action === 'collect' || action === 'verify' || action === 'publish') && actor.role !== 'owner')) throw Error(JOINT_DENIED);
     if (action === 'review-base-active') return activeReviewBase(store, credential, hosted, scope, input);
@@ -95,7 +95,7 @@ export function jointResultRequest(store: StudioStore, credential: string, proje
       const run = teamMemberRunForCard(db, credential, projectId, item.cardId, managerRead ? 'observe' : undefined);
       if (!run || run.id !== item.runId || run.workspaceId !== actor.workspaceId ||
         run.state !== 'succeeded' || run.exitCode !== 0 || run.stopRequestedAt || run.baseCommit !== baseCommit ||
-        !teamMemberHasProjectCapability(db, run.actorId, projectId, 'read'))
+        !teamMemberHasProjectCapability(db, run.actorId, projectId, 'read_code'))
         throw Error(JOINT_CHANGED);
       if (!run.changedPaths.length || run.changedPaths.length > JOINT_MAX_FILES || !run.changedPaths.every(jointPath))
         throw Error('Unsupported joint result paths.');
