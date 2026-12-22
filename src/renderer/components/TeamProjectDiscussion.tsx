@@ -99,6 +99,10 @@ export function TeamProjectDiscussion(props: DiscussionProps) {
   return <MemberDiscussion key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
 }
 
+function withoutManager(snapshot?: TypingSnapshot) {
+  return snapshot?.activity.manager ? { ...snapshot, activity: { ...snapshot.activity, manager: false } } : snapshot;
+}
+
 const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 
@@ -148,6 +152,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const generation = useRef(0);
   const [lastRead, setLastRead] = useState(-1);
   const fetchSequence = useRef(0);
+  const managerSettledAt = useRef(0);
   const pendingRef = useRef<PendingSend | null>(null);
   const managerAttempt = useRef<{ sourceMessageId: string; topicCardId: string | null;
     question: string; mutationId: string; expectedManagerId: string; expectedManagerRevision: number;
@@ -373,7 +378,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       }
       setLastRead(scope);
       setSupportsQuestions(page.supportsManagerQuestions === true);
-      setActivity(page.activity ? { activity: visibleActivity(page.activity), topic: topicCardId, received, started } : undefined);
+      const snapshot = page.activity ? { activity: visibleActivity(page.activity), topic: topicCardId, received, started } : undefined;
+      // A poll started before a reply settled may still contain useful human activity.
+      setActivity(sequence <= managerSettledAt.current ? withoutManager(snapshot) : snapshot);
       if (!page.topicCatalog || page.topicCatalog.cards) {
         catalogVersion.current = page.topicCatalog?.version;
         setCatalog(page.topicCatalog);
@@ -394,6 +401,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       if (managerAttempt.current?.topicCardId === topicCardId &&
         replies.some((reply) => reply.mutationId === managerAttempt.current?.mutationId)) {
         managerAttempt.current = null; setManagerSelected(null); setManagerError('');
+        setActivity(withoutManager);
         setNotice(t.replySaved);
       }
       window.dispatchEvent(new CustomEvent('branchloom:team-discussion-read', {
@@ -609,6 +617,11 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       }
     } finally { if (scope === generation.current) setMuteBusy(false); }
   };
+  function clearManagerActivity() {
+    managerSettledAt.current = fetchSequence.current;
+    setActivity(withoutManager);
+  }
+
   const requestManagerFor = async (selected: TeamProjectMessage, question: string) => {
     if (!mayAskManager || !manager?.agentId || managerBusy || loading || readError) return;
     if (!question || question.length > 600) return;
@@ -631,10 +644,13 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       if (result.reply.projectId !== projectId || result.reply.sourceMessageId !== attempt.sourceMessageId ||
         result.reply.mutationId !== attempt.mutationId || result.reply.topicCardId !== topicCardId)
         throw new Error(t.differentReply);
+      clearManagerActivity();
       await load();
     } catch (reason) {
       if (scope === generation.current) {
         if (accountDenied(reason)) { setReadError(errorText(reason)); return; }
+        if (managerAttempt.current !== attempt) return;
+        clearManagerActivity();
         const detail = errorText(reason);
         if (detail.includes('Manager-Auswahl hat sich geändert')) {
           managerAttempt.current = null;
@@ -642,8 +658,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           setManagerReload((n) => n + 1);
         } else if (detail.includes('member manager request already started')) {
           managerAttempt.current = null;
-          setManagerError('Dieser Mitglieder-Versuch wurde bereits gestartet und wird nicht erneut an das Modell gesendet. Prüfe den Verlauf. Mit „Antwort anfordern“ kannst du bewusst einen neuen Versuch starten; er zählt erneut zum 24-Stunden-Limit.');
-        } else setManagerError(`${detail} Prüfe den Verlauf. Mit derselben Anfrage kannst du eine gespeicherte Antwort abgleichen; ein gestarteter Mitglieder-Versuch wird nicht erneut ausgeführt.`);
+          setManagerError(t.managerAttemptStarted);
+        } else setManagerError(`${detail} ${t.managerCheckHistory}`);
       }
     } finally { if (scope === generation.current) setManagerBusy(false); }
   };

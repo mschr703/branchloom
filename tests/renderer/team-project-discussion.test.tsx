@@ -638,6 +638,95 @@ it('shows member manager questions only while the owner grant remains available'
   } finally { await view.unmount(); }
 });
 
+function mountManagerActivity() {
+  const source = sample();
+  const page = (manager: boolean) => ({ messages: [source], supportsManagerQuestions: false,
+    activity: { lifetimeMs: 5_000, people: [{ id: 'editor', name: 'Lina', visibleForMs: 5_000 }], manager } });
+  const teamDiscussionPage = vi.fn().mockResolvedValue(page(false));
+  const replies: Array<Record<string, unknown>> = [];
+  let confirm!: () => void, fail!: (error: Error) => void;
+  const pending = new Promise<void>((resolve, reject) => { confirm = resolve; fail = reject; });
+  const requestTeamManagerReply = vi.fn(async (input: { mutationId: string; question: string }) => {
+    await pending;
+    const reply = { id: 'reply', projectId, mutationId: input.mutationId, sourceMessageId: source.id,
+      sourceCreatedAt: source.createdAt, topicCardId: null, question: input.question, body: 'Review the plan.',
+      citedMessageIds: [source.id], agentId: fixedManager.agentId, agentName: fixedManager.agentName,
+      createdAt: '2026-11-29T05:01:00.000Z' };
+    replies.push(reply);
+    return { reply, repeated: false };
+  });
+  const view = mount({ teamDiscussionPage, requestTeamManagerReply,
+    listTeamManagerReplies: vi.fn(async () => [...replies]) }, true, [], true);
+  const button = () => view.host.querySelector<HTMLButtonElement>('.team-manager-ask-actions button:last-child')!;
+  const activity = () => view.host.querySelector('.team-typing')?.textContent;
+  const refresh = () => act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+  async function ask() {
+    await act(async () => { view.root.render(view.view()); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-manager-ask-link')!.click(); });
+    expect(button().textContent).toBe('Antwort anfordern');
+    await act(async () => { button().click(); });
+    expect(requestTeamManagerReply).toHaveBeenCalledOnce();
+  }
+  async function showManager() {
+    teamDiscussionPage.mockResolvedValueOnce(page(true));
+    await refresh();
+    expect(activity()).toContain('Lina schreibt …');
+    expect(activity()).toContain('Team-Manager bearbeitet eine Frage …');
+  }
+  function delayNextPage(manager: boolean) {
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    const read = vi.fn(async () => { await paused; return page(manager); });
+    teamDiscussionPage.mockImplementationOnce(read);
+    return { read, release };
+  }
+  return { ...view, ask, button, activity, refresh, showManager, delayNextPage, confirm, fail };
+}
+
+it('waits for manager activity and ignores an in-flight activity read after a failed request', async () => {
+  vi.useFakeTimers();
+  const chat = mountManagerActivity();
+  try {
+    await chat.ask();
+    expect(chat.button().disabled).toBe(true);
+    expect(chat.button().textContent).toBe('Antwort angefordert …');
+    expect(chat.activity()).toBe('Lina schreibt …');
+    await chat.refresh();
+    expect(chat.activity()).toBe('Lina schreibt …');
+    await chat.showManager();
+    expect(chat.button().disabled).toBe(true);
+    expect(chat.button().textContent).toBe('Antwort angefordert …');
+
+    const stale = chat.delayNextPage(true);
+    await chat.refresh();
+    expect(stale.read).toHaveBeenCalledOnce();
+    expect(chat.activity()).toContain('Team-Manager bearbeitet eine Frage …');
+    await act(async () => { chat.fail(new Error('Request failed')); });
+    expect(chat.host.querySelector('[role="alert"]')?.textContent).toContain('Request failed');
+    expect(chat.button().disabled).toBe(false);
+    expect(chat.activity()).toBe('Lina schreibt …');
+    await act(async () => { stale.release(); });
+    expect(chat.activity()).toBe('Lina schreibt …');
+    await chat.showManager();
+  } finally { await chat.unmount(); vi.useRealTimers(); }
+});
+
+it('clears only manager activity as soon as the reply is confirmed, before the next page arrives', async () => {
+  vi.useFakeTimers();
+  const chat = mountManagerActivity();
+  try {
+    await chat.ask();
+    await chat.showManager();
+    const next = chat.delayNextPage(false);
+    await act(async () => { chat.confirm(); });
+    expect(next.read).toHaveBeenCalledOnce();
+    expect(chat.activity()).toBe('Lina schreibt …');
+    await act(async () => { next.release(); });
+    expect(chat.host.textContent).toContain('Review the plan.');
+    expect(chat.activity()).toBe('Lina schreibt …');
+  } finally { await chat.unmount(); vi.useRealTimers(); }
+});
+
 it('shows a cited manager reply as AI, not a human post, and clears it after a failed authorized refresh', async () => {
   const source = sample();
   const replies: Array<Record<string, unknown>> = [];
