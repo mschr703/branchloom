@@ -4,6 +4,7 @@ import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { insertManualRunDependency } from './parallel-runs';
 import { planningDescription } from './planning-description';
+import { placeCardsFirst } from './project-planning-ideas';
 import { projectPauseRequested } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -127,5 +128,7 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
   }
   for (const edit of change.edits) for (const parent of edit.after)
     insertManualRunDependency(store, ids.get(edit.id)!, ids.get(parent)!);
-  return { ...inventory(store, projectId, credential).result, created: ids.size };
+  const created = [...ids.values()];
+  if (change.place === 'start') placeCardsFirst(store, change.columnId, created);
+  return { ...inventory(store, projectId, credential).result, created: created.length, cardIds: created };
 }

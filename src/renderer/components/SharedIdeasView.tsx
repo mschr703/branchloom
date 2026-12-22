@@ -93,7 +93,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
   }
   const planner = !access.archived && <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }}
     disabled={busy || writing || !!proposal} limitation={access.limitation} className="secondary-button"
-    onApplied={() => { setShared(undefined); setPublished(crypto.randomUUID()); }} />;
+    onApplied={() => { setShared(undefined); setPublished(crypto.randomUUID()); }} onOpenCard={onOpenCard} />;
   return <section className="shared-ideas" aria-label={t.ideas}>
     {!access.writable && planner}
     {access.writable && <header className="shared-idea-entry">

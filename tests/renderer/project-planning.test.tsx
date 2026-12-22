@@ -37,7 +37,8 @@ const api = vi.fn(async (request: ProjectPlanningRequest): Promise<ProjectPlanni
   if (request.action === 'start') state = running;
   if (request.action === 'stop') state = { ...running, status: 'stopped' };
   if (request.action === 'discard') state = initial;
-  if (request.action === 'apply') state = { ...initial, status: 'applied', applied: request.edits.length };
+  if (request.action === 'apply') state = { ...initial, status: 'applied', applied: request.edits.length,
+    ...(request.source === 'ideas' && { ideaColumns: state.ideaColumns }) };
   return state;
 });
 function get<T extends HTMLElement = HTMLElement>(selector: string) {
@@ -572,15 +573,67 @@ it('asks for a check after a lost answer, then reports what the current inventor
 it('opens with the confirmed result of an earlier transfer and refreshes the board once', async () => {
   state = { ...initial, ideaColumns, status: 'applied', applied: 8, interrupted: 'saved' };
   await open({ ...team, source: 'ideas' } as typeof team);
-  expect(get('.pp-center').textContent).toContain('Karten angelegt');
-  expect(get('.pp-center').textContent).toContain('8');
-  expect(get('.pp-center').textContent).toContain('Laut aktuellem Stand');
+  expect(get('.pp-receipt').textContent).toContain('Karten angelegt · 8');
+  expect(get('.pp-receipt').textContent).toContain('Laut aktuellem Stand');
+  // The answer with the new card IDs was lost, so there is nothing reliable to open.
+  expect(document.querySelector('.pp-receipt button')).toBeNull();
   expect(applied).toHaveBeenCalledOnce();
-  state = { ...initial, ideaColumns };
-  await click('.pp-dialog > footer .secondary-button');
   expect(document.querySelectorAll('.pp-row')).toHaveLength(4);
-  expect(document.querySelector('.pp-message')).toBeNull();
+  await click('.pp-row input');
+  expect(get('.pp-transfer-open').textContent).toBe('Ins Board (1)');
   expect(applied).toHaveBeenCalledOnce();
+});
+
+it('places new cards first on request, then opens the first one from the list that stays open', async () => {
+  const opened = vi.fn();
+  state = { ...initial, ideaColumns, placement: true, cards: cards.map(card => ({ ...card, after: [] })) };
+  await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" onApplied={applied} onOpenCard={opened} />));
+  await click('.pp-open');
+  for (const row of [1, 2]) await click(`.pp-scroll > :nth-child(${row}) .pp-select input`);
+  await click('.pp-transfer-open');
+  await click('.pp-destinations button:last-child');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get<HTMLSelectElement>('.pp-place').value).toBe('end');
+  expect(get('.pp-summary').textContent).not.toContain('rücken nach hinten');
+  await input('.pp-place', 'start');
+  expect(get('.pp-summary').textContent).toContain('Vorhandene Karten rücken nach hinten');
+  api.mockResolvedValueOnce({ ...state, digest: 'second', status: 'applied', applied: 2, created: 2, cardIds: ['new-1', 'new-2'],
+    cards: state.cards.slice(2) });
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'transfer', digest: 'first', columnId: 'triage', confirmed: true,
+    ideaIds: ['card0', 'card1'], place: 'start' });
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(get('.pp-receipt').textContent).toContain('Karten angelegt · 2 · Triage');
+  expect(document.activeElement).toBe(get('.pp-receipt button'));
+  expect(document.querySelectorAll('.pp-row')).toHaveLength(2);
+  expect(document.querySelectorAll('.pp-row input:checked')).toHaveLength(0);
+  expect(opened).not.toHaveBeenCalled();
+  await click('.pp-receipt button');
+  expect(document.querySelector('.pp-dialog')).toBeNull();
+  expect(opened).toHaveBeenCalledExactlyOnceWith('new-1');
+});
+
+it('names the fixed place when the coordinator can only append, and drops the receipt with the next action', async () => {
+  state = { ...initial, ideaColumns, cards: cards.map(card => ({ ...card, after: [] })) };
+  await open(ideaScope);
+  await click('.pp-row input');
+  await click('.pp-transfer-open');
+  await click('.pp-destinations button');
+  await click('.pp-dialog > footer .primary-button');
+  expect(document.querySelector('.pp-place')).toBeNull();
+  expect(get('.pp-summary').textContent).toContain('Am Ende der Spalte');
+  api.mockResolvedValueOnce({ ...state, digest: 'second', status: 'applied', applied: 1, created: 1, cards: state.cards.slice(1) });
+  await click('.pp-dialog > footer .primary-button');
+  expect(JSON.stringify(api.mock.lastCall)).not.toContain('place');
+  expect(get('.pp-receipt').textContent).toContain('Karten angelegt · 1');
+  await click('.pp-row input');
+  api.mockRejectedValueOnce(Error('Team data changed. Reload before retrying.'));
+  await click('.pp-transfer-open');
+  await click('.pp-destinations button');
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-message[role="alert"]').textContent).toContain('Übernahme fehlgeschlagen');
+  expect(document.querySelector('.pp-receipt')).toBeNull();
 });
 
 it('keeps the remaining selection and counts ideas that another device used first', async () => {
@@ -680,7 +733,7 @@ it('creates cards only after destination confirmation and warns about unselected
   expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'apply', jobId: 'job', digest: 'first',
     columnId: 'triage', reorder: true, confirmed: true,
     edits: [{ id: 'card1', priority: 'none', after: [] }, { id: 'card2', priority: 'none', after: ['card1'] }] });
-  expect(get('.pp-center').textContent).toContain('Karten angelegt');
+  expect(get('.pp-receipt').textContent).toContain('Karten angelegt · 2 · Triage');
   expect(notes).toHaveBeenCalledTimes(2);
   expect(applied).toHaveBeenCalledOnce();
 });

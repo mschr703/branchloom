@@ -295,14 +295,17 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
   const excluded = record(data?.excluded);
   const ideas = command.source === 'ideas';
   const creating = ideas && command.action === 'apply';
-  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) || !planningDigest(data.digest) ||
+  const placed = creating && !!command.place;
+  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) + Number(placed) || !planningDigest(data.digest) ||
       typeof data.canPlan !== 'boolean' || typeof data.canApply !== 'boolean' || (data.canPlan && !data.canApply) ||
       !excluded || Object.keys(excluded).length !== 3 ||
       ![excluded.archived, excluded.completed, excluded.locked].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) ||
       !Array.isArray(data.cards) || data.cards.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
   if (ideas) {
     if (!Array.isArray(data.ideaColumns) || data.ideaColumns.length > PLANNING_LIMIT ||
-        (creating && data.created !== command.edits.length)) throw Error(TEAM_ORDER_INVALID);
+        (creating && data.created !== command.edits.length) ||
+        (placed && (!Array.isArray(data.cardIds) || data.cardIds.length !== data.created || !data.cardIds.every(coordinationId) ||
+          new Set(data.cardIds).size !== data.created))) throw Error(TEAM_ORDER_INVALID);
     const targets = new Set<string>();
     for (const raw of data.ideaColumns) {
       const col = record(raw);
@@ -2280,15 +2283,16 @@ export class TeamRemoteClient {
     const named = command.action === 'apply' && command.edits.some(edit => edit.area);
     if (command.action === 'apply' && command.edits.some(edit => edit.area && suspiciousTeamPlanText(edit.area)))
       throw Error(TEAM_ORDER_INVALID);
-    // An older coordinator rejects an unknown field. Ask before the first write and never drop a confirmed area silently.
-    const areas = command.source === 'ideas' &&
-      record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.ideaAreas === 1;
-    if (named && !areas) throw Error(PLANNING_CHANGED);
+    // An older coordinator rejects an unknown field. Ask before the first write and never drop a confirmed choice silently.
+    const capabilities = command.source === 'ideas' ?
+      record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities) : undefined;
+    const areas = capabilities?.ideaAreas === 1, placement = capabilities?.ideaPlacement === 1;
+    if (named && !areas || command.source === 'ideas' && command.action === 'apply' && command.place && !placement) throw Error(PLANNING_CHANGED);
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.
     const data = await this.projectRead(input, projectPlanningPath(input),
       command.action === 'read' && !command.source && !command.includeDescriptions ? undefined : command, 30_000, 32 * 1024 * 1024);
     const inventory = checkedPlanningInventory(data, command);
-    return areas ? { ...inventory, areas } : inventory;
+    return { ...inventory, ...(areas && { areas }), ...(placement && { placement }) };
   }
 
   async checkProjectPlanning(input: PlanningScope, digest: string, source?: 'ideas'): Promise<void> {

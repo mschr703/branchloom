@@ -72,6 +72,8 @@ it('keeps confirmed topics as the area of new cards and remembers them for ideas
   expect(now().store.snapshot(projectId).cards).toEqual([]);
   const result = await now().service.handle({ ...base, edits: [edit(first), edit(corrected)], choices: rows });
   expect(result).toMatchObject({ status: 'applied', created: 2 });
+  // The same answer already shows what stays behind, so the list can continue without another request.
+  expect(result.held).toEqual({ changed: false, rows: rows.filter(row => ![first.id, corrected.id].includes(row.id)) });
 
   restart();
   expect(now().store.snapshot(projectId).cards.map(card => [card.title, card.planningArea, card.description])).toEqual([

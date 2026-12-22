@@ -3,7 +3,7 @@ import { planningProfile, rememberPlanningProfile } from './project-planning-pro
 import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
   type PendingTransfer } from './project-planning-held';
 import { effectiveKind, needsManualReview, transferPriority } from '../shared/planning-triage';
-import { validPlanningArea, type PlanningChange, type PlanningChoice, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
+import { validPlanningArea, type PlanningChange, type PlanningChoice, type PlanningPlace, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
 import type { AgentPreset, CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
@@ -59,6 +59,13 @@ function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
     available.delete(row.id);
     return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area})};
   });
+}
+
+/** Refuse a place that this inventory cannot store, instead of quietly appending the cards. */
+function placeOf({place}:{place?:PlanningPlace},data:PlanningInventory) {
+  if (place===undefined) return {};
+  if (!data.placement || place!=='start' && place!=='end') throw Error(invalid);
+  return {place};
 }
 
 /** The coordinator answered and changed nothing. Any other failure can also happen after the cards were saved. */
@@ -201,17 +208,21 @@ export class ProjectPlanningService {
     return this.promoted(scope,result,pending);
   }
 
-  private promoted(scope:PlanningScope,result:PlanningInventory,pending:PendingTransfer,recovered=false):ProjectPlanningState {
+  private async promoted(scope:PlanningScope,result:PlanningInventory,pending:PendingTransfer,recovered=false):Promise<ProjectPlanningState> {
     // The proposal belongs to the inventory before this transfer.
     if (this.job?.digest===pending.digest && sameScope(this.job.scope,scope)) this.job=undefined;
-    const state:ProjectPlanningState={...this.state(result),status:'applied',applied:pending.ids.length,
-      ...(recovered && {interrupted:'saved' as const})};
-    try { finishTransfer(this.store,scope,result,pending,recovered); }
-    catch {
+    let held:Pick<ProjectPlanningState,'held'|'heldUnavailable'>;
+    try {
+      finishTransfer(this.store,scope,result,pending,recovered);
+      held={held:heldIdeas(this.store,scope,result)};
+    } catch {
       forgetTransfer(this.store,scope);
-      state.heldUnavailable=true;
+      held={heldUnavailable:true};
     }
-    return state;
+    // The cards exist already. A missing profile must not turn the result into an error.
+    const preferred=result.canPlan ? await this.preferred(scope) : undefined;
+    return {...this.state(result,undefined,preferred),...held,status:'applied',applied:pending.ids.length,
+      ...(recovered && {interrupted:'saved' as const})};
   }
 
   async handle(request:ProjectPlanningRequest):Promise<ProjectPlanningState> {
@@ -246,7 +257,7 @@ export class ProjectPlanningService {
         });
         if (reviewed.size) throw Error(invalid);
         return await this.promote(scope,{action:'apply',source:'ideas',digest:before.digest,
-          columnId:request.columnId,reorder:true,edits,confirmed:true},before);
+          columnId:request.columnId,reorder:true,edits,confirmed:true,...placeOf(request,before)},before);
       } finally { this.applying=false; }
     }
     if ('jobId' in request && (!job || job.id!==request.jobId)) throw Error(stale);
@@ -260,10 +271,11 @@ export class ProjectPlanningService {
       const base = {action:'apply' as const,digest:job.digest,edits,reorder:request.reorder,confirmed:true as const};
       if (scope.source && (!request.reorder || !job.data.ideaColumns?.some(col=>col.id===request.columnId))) throw Error(invalid);
       if (!scope.source && request.columnId !== undefined) throw Error(invalid);
+      const place=placeOf(request,job.data);
       this.applying=true;
       try {
         if (scope.source)
-          return await this.promote(scope,{...base,source:scope.source,columnId:request.columnId!},job.data,job,choices);
+          return await this.promote(scope,{...base,source:scope.source,columnId:request.columnId!,...place},job.data,job,choices);
         const {projectId,team}=scope;
         const result=team ? await this.remote.projectPlanning({projectId,...team},base) :
           projectPlanningData(this.store,projectId,base);

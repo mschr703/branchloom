@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ListTree, Square, X } from 'lucide-react';
+import { ArrowUpRight, Check, ListTree, Square, X } from 'lucide-react';
 import { planningBatches, planningCallCount, type PlanningScope, type ProjectPlanningRequest, type ProjectPlanningState } from '../../shared/project-planning';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -22,6 +22,8 @@ type Props = {
   chatGoal?: string;
   disabled?: boolean;
   onApplied?: () => unknown;
+  /** Offered after a transfer from the ideas, once the new cards are known. */
+  onOpenCard?: (id: string) => unknown;
   limitation?: 'proposal' | 'readOnly' | 'noStart';
 };
 type WithoutScope<T> = T extends PlanningScope ? Omit<T, keyof PlanningScope> : never;
@@ -40,7 +42,7 @@ const boardMenuLabel = {
 const profileSources = { workflow: 'workflowManager', team: 'hostManager', device: 'deviceManager',
   ideas: 'ideaProfile', saved: 'savedProfile' } as const;
 
-export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, chatGoal, onApplied }: Props) {
+export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, chatGoal, onApplied, onOpenCard }: Props) {
   const uiLanguage = useUiLanguage();
   const [opened, setOpened] = useState<{ key: string; goal?: string }>();
   const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.source, limitation]);
@@ -55,11 +57,11 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
         setOpened({ key, goal: chatGoal });
       }}>{!chatGoal && <ListTree size={16} aria-hidden />}{boardMenu ? boardMenuLabel[locale] : title}</button>
     {opened?.key === key && opened.goal === chatGoal && createPortal(<PlanningDialog key={key} scope={scope} limitation={limitation} language={locale}
-      chatGoal={chatGoal} close={() => setOpened(undefined)} onApplied={onApplied} />, document.body)}
+      chatGoal={chatGoal} close={() => setOpened(undefined)} onApplied={onApplied} onOpenCard={onOpenCard} />, document.body)}
   </>;
 }
 
-function PlanningDialog({ scope, language, onApplied, limitation: access, chatGoal, close }: Props & { language: LanguagePreference; close: () => void }) {
+function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: access, chatGoal, close }: Props & { language: LanguagePreference; close: () => void }) {
   const ideas = scope.source === 'ideas';
   const manualOnly = ideas && access === 'noStart';
   const limitation = manualOnly ? undefined : access;
@@ -82,6 +84,8 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
   const [manual, setManual] = useState(false);
   const [taken, setTaken] = useState(0);
   const transferButton = useRef<HTMLButtonElement>(null);
+  const [receipt, setReceipt] = useState<{ count: number; column?: string; first?: string; recovered: boolean; heldFailed: boolean }>();
+  const receiptButton = useRef<HTMLButtonElement>(null);
   const busy = !!pending && pending !== 'status';
   const saving = pending === 'apply' || pending === 'transfer';
   const running = state?.status === 'running';
@@ -106,13 +110,22 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
     const token = ++generation.current;
     lock.current = action.action;
     setPending(action.action);
+    if (action.action !== 'read' && action.action !== 'status') setReceipt(undefined);
     try {
-      const result = await window.studio.projectPlanning(action.action === 'transfer'
+      const reply = await window.studio.projectPlanning(action.action === 'transfer'
         ? { ...currentScope.current, ...action, source: 'ideas' } : { ...currentScope.current, ...action });
       if (token !== generation.current) return;
+      // New cards leave the ideas open for the next choice. The board plan still ends with its own result.
+      const created = currentScope.current.source === 'ideas' && reply.status === 'applied';
+      const result: ProjectPlanningState = created ? { ...reply, status: 'idle', interrupted: undefined } : reply;
       if ((result.status === 'ready' || result.status === 'idle') &&
           (currentScope.current.source === 'ideas') !== !!result.ideaColumns) throw Error();
       setError(undefined);
+      if (created) {
+        const columnId = 'columnId' in action ? action.columnId : undefined;
+        setReceipt({ count: reply.created ?? reply.applied ?? 0, column: reply.ideaColumns?.find(column => column.id === columnId)?.name,
+          first: reply.cardIds?.[0], recovered: reply.interrupted === 'saved', heldFailed: !!reply.heldUnavailable });
+      }
       setState(result);
       if (action.action === 'read' && chatGoal && result.jobGoal !== chatGoal) setEarlierJob(result.jobId);
       if (result.status === 'idle') {
@@ -140,8 +153,8 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
         }
         selectAgent(result.agents.find(a => a.id === result.preferredAgentId)?.id ?? '');
       }
-      if (action.action === 'discard' || result.status === 'applied') setDirty(false);
-      if (result.status === 'applied') {
+      if (action.action === 'discard' || reply.status === 'applied') setDirty(false);
+      if (reply.status === 'applied') {
         try { await callback.current?.(); }
         catch { if (token === generation.current) setError('refreshFailed'); }
       }
@@ -175,6 +188,9 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
     return () => clearTimeout(timer);
   }, [running, jobId, pending, state, error, request]);
 
+  // The confirmed button is gone. Continue at the result instead of losing the keyboard position.
+  useEffect(() => { if (receipt && !pending) receiptButton.current?.focus(); }, [receipt, pending]);
+
   const dismiss = () => {
     if (!saving && (!dirty || window.confirm(t('leave')))) close();
   };
@@ -202,7 +218,6 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
   const message = state?.status === 'applied' ? t('applied') : state?.status === 'stopped' ? t('stopped') :
     state?.status === 'stale' || state?.error === 'changed' ? t('stale') : t(state?.error ?? 'unavailable');
 
-  const applied = ideas ? state?.created ?? state?.applied : state?.applied;
   const batches = choosing ? planningBatches(sources.size) : state?.batches ?? 0;
   const synthesis = batches > 0 ? total - batches : 0;
   const earlier = !!jobId && jobId === earlierJob && (running || state?.status === 'ready');
@@ -241,6 +256,13 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
       {error !== 'refreshFailed' && <button className="text-button" type="button" disabled={busy}
         onClick={reload}>{b('reload')}</button>}
     </div>}
+    {receipt && <div className="pp-message pp-receipt">
+      <span role="status"><Check size={16} aria-hidden /><span>{t('applied')} · {receipt.count}{receipt.column && <> · <bdi>{receipt.column}</bdi></>}</span></span>
+      {receipt.first && onOpenCard && <button className="text-button" type="button" ref={receiptButton} disabled={busy}
+        onClick={() => { close(); onOpenCard(receipt.first!); }}>{t('openFirst')}<ArrowUpRight size={14} aria-hidden /></button>}
+      {receipt.recovered && <p>{t('transferSaved')}</p>}
+      {receipt.heldFailed && <p role="alert">{t('heldFailed')}</p>}
+    </div>}
     {!error && uncertain && <div className="pp-message" role="alert">{t('transferUnknown')}
       <button className="text-button" type="button" disabled={busy} onClick={reload}>{t('checkResult')}</button>
     </div>}
@@ -258,29 +280,27 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
       <button type="button" className="primary-button" disabled={busy} onClick={() => setEarlierJob(undefined)}>{t('viewPlan')}</button>
     </footer>}
     {!earlier && state && state.status === 'ready' && jobId && <ProjectPlanningDraft key={jobId} language={language} state={state} busy={busy || uncertain}
-      onApply={(edits, reorder, columnId, choices) => void request({ action: 'apply', jobId, digest: state.digest,
-        edits, reorder, confirmed: true, ...(columnId ? { columnId } : {}), ...(choices && {choices}) })}
+      onApply={(edits, reorder, columnId, choices, place) => void request({ action: 'apply', jobId, digest: state.digest,
+        edits, reorder, confirmed: true, ...(columnId ? { columnId } : {}), ...(choices && {choices}), ...(place && {place}) })}
       discard={reset} onEdit={() => setDirty(true)}
       revise={ideas && state.canPlan ? () => void request({ action: 'discard', jobId }, state) : undefined} />}
     {state && finished && <>
       <div className="pp-center" role="status">
         {state.status === 'applied' && <Check size={26} aria-hidden />}
         <h3>{message}</h3>
-        {state.status === 'applied' && applied !== undefined && <p>{boardCount(language, 'cards', applied)}</p>}
-        {state.interrupted === 'saved' && <p>{t('transferSaved')}</p>}
-        {state.heldUnavailable && <p role="alert">{t('heldFailed')}</p>}
+        {state.status === 'applied' && state.applied !== undefined && <p>{boardCount(language, 'cards', state.applied)}</p>}
         {state.status !== 'applied' && <span>{t('calls')} · {state.completed} / {state.total}</span>}
       </div>
       <footer>
-        {(state.status !== 'applied' || state.interrupted === 'saved') && <button type="button" className="secondary-button" disabled={busy}
+        {state.status !== 'applied' && <button type="button" className="secondary-button" disabled={busy}
           onClick={reset}>{b('reload')}</button>}
         <button type="button" className="primary-button" disabled={busy} onClick={dismiss}>{r('close')}</button>
       </footer>
     </>}
     {state && (state.status === 'idle' || running) && <>
       {manual && choosing && <ManualIdeaTransfer state={state} language={language} sources={sources} busy={busy}
-        onOrder={setSources} onBack={leaveManual} onConfirm={(columnId, reviewed) => void request({ action: 'transfer',
-          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true, ...(reviewed.length && {reviewed}) }, undefined, state.digest)} />}
+        onOrder={setSources} onBack={leaveManual} onConfirm={(columnId, reviewed, place) => void request({ action: 'transfer',
+          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true, ...(reviewed.length && {reviewed}), ...(place && {place}) }, undefined, state.digest)} />}
       <div className="pp-body" hidden={manual}>
         {state.cards.length ? <PlanningInventoryList key={jobId} cards={state.cards} language={language} ideas={ideas} held={state.held}
           selection={choosing ? { sources, change: choose, disabled: busy } : undefined} /> :

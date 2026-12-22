@@ -396,7 +396,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
           onApplied={async () => {
             setConversionPreview(null);
             await Promise.all([reloadIdeas(), onPlanApplied?.()]);
-          }} />}
+          }} onOpenCard={onOpenCard} />}
       </div>
     </header>
     <form ref={editor} className="ideas-editor" onSubmit={(event) => void save(event)}>

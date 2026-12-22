@@ -38,8 +38,14 @@ export type PlanningInventory = {
   ideaColumns?: { id: string; name: string }[];
   /** Ideas only: a confirmed area is stored with the new card. Missing with an older coordinator. */
   areas?: true;
+  /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
+  placement?: true;
   created?: number;
+  /** New cards in confirmed order. Present only after a change that names a place. */
+  cardIds?: string[];
 };
+/** Where new cards go in the chosen column. Without it, an older app expects them at the end. */
+export type PlanningPlace = 'start' | 'end';
 export type PlanningEdit = {
   id: string;
   priority: CardPriority;
@@ -52,7 +58,7 @@ export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptio
   action:'apply'; digest:string; confirmed:true;
   /** Proposed relative order. Only selected slots move, within their own column. */
   edits: PlanningEdit[]; reorder:boolean;
-} & ({ source?:undefined; columnId?:never } | { source:'ideas'; columnId:string }));
+} & ({ source?:undefined; columnId?:never } | { source:'ideas'; columnId:string; place?:PlanningPlace }));
 export type PlanningRole = 'design' | 'code' | 'test' | 'planning' | 'general';
 export type PlanningReview = 'design' | 'ux' | 'qa' | 'security';
 export const planningKinds = ['task', 'concept', 'reference', 'mixed', 'unclear'] as const;
@@ -74,12 +80,12 @@ export type PlanningSuggestion = PlanningEdit & {
 };
 export type ProjectPlanningRequest = PlanningScope & (
   {action:'read'} |
-  {action:'transfer'; source:'ideas'; digest:string; columnId:string; ideaIds:string[]; confirmed:true; reviewed?:string[]} |
+  {action:'transfer'; source:'ideas'; digest:string; columnId:string; ideaIds:string[]; confirmed:true; reviewed?:string[]; place?:PlanningPlace} |
   {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]; includeDescriptions?:boolean;
     profileKey?:string; rememberProfile?:true} |
   {action:'status' | 'stop' | 'discard'; jobId:string} |
   {action:'apply'; jobId:string; digest:string; edits:PlanningEdit[]; reorder:boolean; confirmed:true; columnId?:string;
-    choices?:PlanningChoice[]}
+    choices?:PlanningChoice[]; place?:PlanningPlace}
 );
 export type PlanningProfile = {
   origin: 'workflow' | 'team' | 'device' | 'ideas' | 'saved';

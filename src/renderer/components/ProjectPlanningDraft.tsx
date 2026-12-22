@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Link2, UserRoundCheck } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { boardLabels, boardCount } from '../board-language';
-import { planningAreaLimit, planningKinds, type PlanningCard, type PlanningChoice, type PlanningEdit, type PlanningKind,
+import { planningAreaLimit, planningKinds, type PlanningPlace, type PlanningCard, type PlanningChoice, type PlanningEdit, type PlanningKind,
   type PlanningSuggestion, type ProjectPlanningState } from '../../shared/project-planning';
 import { planningText } from './project-planning-language';
 import { planningPreview, type PlannedRow } from './project-planning-preview';
@@ -12,7 +12,7 @@ import { PlanningSearch, usePlanPages } from './ProjectPlanningList';
 type Props = {
   state: ProjectPlanningState; language: LanguagePreference; busy: boolean;
   revise?: () => void;
-  onApply: (edits: PlanningEdit[], reorder: boolean, columnId?: string, choices?: PlanningChoice[]) => void;
+  onApply: (edits: PlanningEdit[], reorder: boolean, columnId?: string, choices?: PlanningChoice[], place?: PlanningPlace) => void;
   discard: () => void; onEdit: () => void;
 };
 
@@ -33,6 +33,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   const [active, setActive] = useState('');
   const [detail, setDetail] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [place, setPlace] = useState<PlanningPlace>('end');
   const back = useRef<HTMLButtonElement>(null);
   const activeButton = useRef<HTMLButtonElement>(null);
   const cards = useMemo(() => new Map(state.cards.map(c => [c.id, c])), [state.cards]);
@@ -171,14 +172,14 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
 
   if (checking) return <>
     <PlanningConfirmation language={language} rows={preview.rows} names={names} preview={preview} target={target?.name}
-      explanation={triaged ? scope : undefined} />
+      explanation={triaged ? scope : undefined} place={place} onPlace={state.placement && !busy ? setPlace : undefined} />
     <footer>
       <button type="button" className="secondary-button" disabled={busy} onClick={() => setChecking(false)}>
         <ArrowLeft size={16} aria-hidden />{t('edit')}</button>
       <button type="button" className="primary-button" disabled={!canApply || !preview.edits.length}
         onClick={() => onApply(preview.edits, ideas || preview.moved > 0, target?.id,
           triaged ? draft.map(({id, kind, timing, priority, area}) =>
-            ({id,kind:kind ?? 'unclear',timing:timing ?? 'later',priority,...(area && {area})})) : undefined)}>
+            ({id,kind:kind ?? 'unclear',timing:timing ?? 'later',priority,...(area && {area})})) : undefined, state.placement && place)}>
         {busy ? t('saving') : t('apply') + ' (' + preview.edits.length + ')'}
       </button>
     </footer>
@@ -265,7 +266,8 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   </>;
 }
 
-export function PlanningConfirmation({ language, rows, preview, names, target, explanation }: {
+export function PlanningConfirmation({ language, rows, preview, names, target, explanation, place = 'end', onPlace }: {
+  place?: PlanningPlace; onPlace?: (place: PlanningPlace) => void;
   explanation?: string;
   language: LanguagePreference; target?: string; rows: PlannedRow[]; preview: ReturnType<typeof planningPreview>; names: (id: string) => string;
 }) {
@@ -277,10 +279,15 @@ export function PlanningConfirmation({ language, rows, preview, names, target, e
       <h3>{t('preview')} · {boardCount(language, 'cards', preview.edits.length)}</h3>
       <p>{ideas ? <span>{t('target')} · <bdi>{target}</bdi></span> :
         <><span>{t('priorities')} · {preview.priorities}</span><span>{t('positions')} · {preview.moved}</span></>}
+        {ideas && (onPlace ? <label className="pp-target">{t('place')}
+          <select className="pp-place" value={place} onChange={event => onPlace(event.target.value as PlanningPlace)}>
+            <option value="end">{t('end')}</option><option value="start">{t('start')}</option>
+          </select>
+        </label> : <span>{t('place')} · {t(place)}</span>)}
         <span>{t('links')} · {preview.links}</span>
         {preview.skipped > 0 && <span className="pp-skipped">{t('omitted')} · {preview.skipped}</span>}
       </p>
-      <small>{t('orderHint')} {t('safe')} {explanation}</small>
+      <small>{t('orderHint')} {ideas && place === 'start' && t('startHint')} {t('safe')} {explanation}</small>
     </div>
     <div ref={pages.scroll} className="pp-scroll">
       {pages.slice(rows).map(({ card, suggestion, from, to, changed, omitted }) =>

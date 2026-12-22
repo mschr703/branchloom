@@ -30,7 +30,9 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
     if (Object.keys(change).length !== 1 + Number(ideas) + Number(include)) throw Error(TEAM_ORDER_INVALID);
     return {action:'read', ...(ideas && {source:'ideas' as const}), ...(include && {includeDescriptions:true as const})};
   }
-  if (change.action !== 'apply' || Object.keys(change).length !== (ideas ? 7 : 5) || change.confirmed !== true ||
+  const placed = change.action === 'apply' && ideas && 'place' in change;
+  if (change.action !== 'apply' || Object.keys(change).length !== (ideas ? 7 + Number(placed) : 5) || change.confirmed !== true ||
+      (placed && change.place !== 'start' && change.place !== 'end') ||
       (ideas && (!uuid(change.columnId) || change.reorder !== true)) ||
       typeof change.reorder !== 'boolean' || !planningDigest(change.digest) || !Array.isArray(change.edits) ||
       !change.edits.length || change.edits.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
@@ -52,7 +54,7 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
     if (edits.some(edit => edit.after.some(parent => !ids.has(parent)))) throw Error(TEAM_ORDER_INVALID);
     checkCycles(new Map(edits.map(edit => [edit.id, new Set(edit.after)])));
     return { action: 'apply', source: 'ideas', confirmed: true, digest: change.digest, columnId: change.columnId,
-      edits, reorder: true };
+      edits, reorder: true, ...(placed && { place: change.place }) };
   }
   return { action: 'apply', confirmed: true, digest: change.digest, edits, reorder: change.reorder };
 }
@@ -211,7 +213,11 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
       const result = credential === undefined ? localIdeaPlanning(store, projectId, input) :
         teamIdeaPlanning(store, projectId, input, credential);
       if (result.cards.length > PLANNING_LIMIT || !result.ideaColumns) throw Error(TEAM_ORDER_INVALID);
-      if (input.action === 'apply' && result.created !== input.edits.length) throw Error(PLANNING_CHANGED);
+      if (input.action === 'apply') {
+        if (result.created !== input.edits.length || result.cardIds?.length !== result.created) throw Error(PLANNING_CHANGED);
+        // Only a client that names a place knows the list of new cards in the answer.
+        if (!input.place) delete result.cardIds;
+      }
       return actor && !actor.start ? { ...result, canPlan: false } : result;
     }
     const before = snapshot(store, projectId, actor);

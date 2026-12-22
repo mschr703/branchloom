@@ -68,7 +68,15 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
       ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
         row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body)) });
   }
-  return { open, result: { cards, ideaColumns, areas: true as const, digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
+  return { open, result: { cards, ideaColumns, areas: true as const, placement: true as const, digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
+}
+
+/** New cards were appended in confirmed order. Existing cards only move back and keep their order, revision and evidence. */
+export function placeCardsFirst({ db }: StudioStore, columnId: string, cardIds: string[]) {
+  const added = new Set(cardIds);
+  const order = db.prepare('SELECT id FROM cards WHERE column_id=? ORDER BY position, created_at, id').pluck().all(columnId) as string[];
+  const move = db.prepare('UPDATE cards SET position=? WHERE id=?');
+  [...cardIds, ...order.filter(id => !added.has(id))].forEach((id, position) => move.run(position, id));
 }
 
 /** The caller validates the selected dependency graph and holds an immediate transaction for the entire conversion. */
@@ -97,5 +105,7 @@ export function localIdeaPlanning(store: StudioStore, projectId: string, change:
   }
   for (const edit of change.edits) for (const parent of edit.after)
     insertManualRunDependency(store, cardIds.get(edit.id)!, cardIds.get(parent)!);
-  return { ...inventory(store, projectId).result, created: cardIds.size };
+  const created = [...cardIds.values()];
+  if (change.place === 'start') placeCardsFirst(store, change.columnId, created);
+  return { ...inventory(store, projectId).result, created: created.length, cardIds: created };
 }

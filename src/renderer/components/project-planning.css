@@ -49,6 +49,10 @@
 .pp-dialog .pp-message { padding: 8px 24px; background: var(--surface-2); }
 .pp-dialog .pp-message[role="alert"] { color: var(--danger); }
 .pp-dialog .pp-message button { margin-left: 8px; }
+.pp-dialog .pp-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.pp-receipt > span { display: flex; align-items: center; gap: 8px; font-weight: 550; }
+.pp-dialog .pp-receipt button { margin-left: 0; }
+.pp-receipt p { flex-basis: 100%; }
 .pp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(304px, 34%, 376px); }
 .pp-list { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pp-inspector, .pp-scroll { min-height: 0; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; }
@@ -147,7 +151,7 @@
   .pp-dialog .pp-actions { padding-inline: 12px; }
   .pp-dialog .pp-pages { padding: 4px 12px; }
   .pp-dialog .pp-summary { padding: 12px; max-height: 27dvh; overflow: auto; }
-  .pp-dialog .pp-summary p { gap: 2px 8px; }
+  .pp-dialog .pp-summary p { gap: 4px 8px; }
   .pp-dialog .pp-budget { font-size: 13px; }
   .pp-dialog .pp-confirm .pp-row { align-items: flex-start; flex-direction: column; gap: 8px; }
   .pp-dialog .pp-edit .pp-card { flex-wrap: wrap; }

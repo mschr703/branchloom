@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, GripVertical } from 'lucide-react';
-import type { ProjectPlanningState } from '../../shared/project-planning';
+import type { PlanningPlace, ProjectPlanningState } from '../../shared/project-planning';
 import { effectiveKind, needsManualReview, transferPriority } from '../../shared/planning-triage';
 import type { LanguagePreference } from '../language';
 import { planningText } from './project-planning-language';
@@ -16,7 +16,7 @@ type Props = {
   busy: boolean;
   onOrder(ids: Set<string>): void;
   onBack(): void;
-  onConfirm(columnId: string, reviewed: string[]): void;
+  onConfirm(columnId: string, reviewed: string[], place?: PlanningPlace): void;
 };
 
 /** Reorder the pending selection only. Both drag and keyboard end at the same confirmation screen. */
@@ -33,6 +33,7 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
   const unresolved = ids.filter(id => needsReview(id) && !reviewed.has(id));
   const [destination, setDestination] = useState('');
   const [checking, setChecking] = useState(false);
+  const [place, setPlace] = useState<PlanningPlace>('end');
   const target = state.ideaColumns?.find(column => column.id === destination);
   const drag = useRef<string | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -67,12 +68,13 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
     const preview = planningPreview(state.cards, edits, sources, true, true);
     return <>
       <PlanningConfirmation language={language} rows={preview.rows} preview={preview}
-        names={id => cards.get(id)?.title ?? ''} target={target.name} />
+        names={id => cards.get(id)?.title ?? ''} target={target.name}
+        place={place} onPlace={state.placement && !busy ? setPlace : undefined} />
       <footer>
         <button type="button" ref={edit} className="secondary-button" disabled={busy} onClick={() => setChecking(false)}>
           <ArrowLeft size={16} aria-hidden />{t('edit')}
         </button>
-        <button type="button" className="primary-button" disabled={locked} onClick={() => onConfirm(target.id, [...reviewed])}>
+        <button type="button" className="primary-button" disabled={locked} onClick={() => onConfirm(target.id, [...reviewed], state.placement && place)}>
           {busy ? t('saving') : t('apply') + ' (' + ids.length + ')'}
         </button>
       </footer>
