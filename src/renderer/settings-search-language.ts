@@ -7,6 +7,7 @@ const anyLanguage = ' Sprache language langue 语言 язык Deutsch English Fr
 /** Settings without a shared label elsewhere. */
 export const settingTitles = {
   agents: line('Agentenprofile und Modelle', 'Agent profiles and models', 'Profils et modèles des agents', '智能体配置和模型', 'Профили и модели агентов'),
+  workflows: line('Workflow-Regeln und Warteschlange', 'Workflow rules and queue', 'Règles des flux de travail et file', '工作流规则和队列', 'Правила процессов и очередь'),
   effort: line('Modell und Denkstufe je Spalte', 'Model and reasoning effort per column', 'Modèle et effort de raisonnement par colonne', '每列的模型和推理强度', 'Модель и глубина рассуждений для столбца'),
   managerEffort: line('Modell und Denkstufe des Team-Managers', 'Team manager model and reasoning effort', 'Modèle et effort de raisonnement du gestionnaire d’équipe', '团队管理器的模型和推理强度', 'Модель и глубина рассуждений менеджера команды'),
   columns: line('Spalten: Name, Farbe und Reihenfolge', 'Columns: name, color and order', 'Colonnes : nom, couleur et ordre', '列：名称、颜色和顺序', 'Столбцы: название, цвет и порядок'),
@@ -26,6 +27,7 @@ export const settingWords = {
   reviewRoute: line('Zielspalte Prüfung automatisch verschieben fertig', 'destination column automatic move finished', 'colonne de destination vérification déplacer automatique', '目标列 自动移动 完成', 'целевой столбец проверка автоматически переместить'),
   agents: line('Claude Codex Gemini Programm Befehl CLI hinzufügen', 'Claude Codex Gemini program command CLI add', 'Claude Codex Gemini programme commande CLI ajouter', '程序 命令 添加', 'программа команда добавить'),
   metadata: line('Priorität Labels Karte ändern erlauben Berechtigungen', 'priority labels change card allow rights', 'priorité étiquettes modifier carte autorisations', '优先级 标签 允许修改', 'приоритет метки менять карточку разрешения'),
+  workflows: line('Queue Autostart automatisch starten Ablauf Freigabe Route Spaltenregeln', 'autostart automatic start route approval column rules', 'démarrage automatique parcours validation', '自动启动 流程 批准', 'автозапуск автоматически маршрут разрешение'),
   effort: line('Denkaufwand nachdenken Reasoning Spalteneinstellungen', 'thinking level column settings', 'réflexion niveau réglages de colonne', '思考 列设置', 'размышление уровень настройки столбца'),
   columns: line('Spaltenfarbe umbenennen sortieren Autostart Spalteneinstellungen', 'rename sort tint autostart column settings', 'renommer trier teinte démarrage automatique', '重命名 排序 自动启动 列设置', 'переименовать сортировать автозапуск настройки'),
   browser: line('Webvorschau Webseite localhost Adresse Dev-Server Automatisierung', 'web preview website localhost address dev server', 'aperçu web site localhost adresse serveur', '网页预览 网站 地址', 'просмотр сайт адрес сервер'),

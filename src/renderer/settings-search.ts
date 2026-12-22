@@ -43,6 +43,7 @@ function entries(source: SettingsSource): Entry[] {
       add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),
       add('agents', own('agents'), w.agents, 'device', { view: 'agents' }),
       add('metadata', language => agentLabels(language)('metadataRights'), w.metadata, 'project', { view: 'agents' }),
+      add('workflows', own('workflows'), w.workflows, 'project', { section: 'workflows' }),
       add('effort', own('effort'), w.effort, 'project', { view: 'board' }),
       add('columns', own('columns'), w.columns, source === 'linked' ? 'team' : 'project', { view: 'board' }),
       add('browser', project('browserTitle'), w.browser, 'project', { section: 'browser', target: '.agent-browser-settings' }),

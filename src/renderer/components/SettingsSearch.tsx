@@ -87,14 +87,17 @@ export function SettingsSearch({ source, language, canOpen, onOpen }: {
   </div>;
 }
 
-/** Bring a setting into view. Controls that are still loading cannot take focus, so the block itself does. */
+/** Bring a setting into view. Without a usable control, for example while it loads, its heading takes the focus. */
 export function revealSetting(page: HTMLElement, { section, target }: Extract<SettingPlace, { section: unknown }>) {
   const panel = page.querySelector<HTMLElement>(`#settings-panel-${section}`);
   const block = target ? panel?.querySelector<HTMLElement>(target) ?? panel : panel;
   if (!block) return;
   const usable = [...block.querySelectorAll<HTMLInputElement>('input, select, textarea, button')].filter(item => !item.disabled);
   const control = target ? usable.find(item => item.type === 'radio' && item.checked) ?? usable[0] : undefined;
-  if (!control) block.tabIndex = -1;
-  (control ?? block).scrollIntoView({ block: control ? 'center' : 'start' });
-  (control ?? block).focus({ preventScroll: true });
+  const goal = control ?? block.querySelector<HTMLElement>('h3') ?? block;
+  if (!control) goal.tabIndex = -1;
+  // On narrow windows the section tabs scroll sideways.
+  page.querySelector(`#settings-tab-${section}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  goal.scrollIntoView({ block: 'center' });
+  goal.focus({ preventScroll: true });
 }

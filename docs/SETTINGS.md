@@ -1,0 +1,22 @@
+# Einstellungen finden und zuordnen
+
+Über den Rubriken der Einstellungen steht ein Suchfeld. Es findet Namen und Alltagswörter, etwa „Nachtmodus“ für das Design oder „Gastlink“ für das Teilen des Projektboards. Gesucht wird in der Sprache der Oberfläche und zusätzlich mit englischen Begriffen. Die Sprachauswahl lässt sich in jeder der fünf Sprachen mit dem Wort für „Sprache“ finden.
+
+- Pfeiltasten wählen einen Treffer, Enter öffnet ihn, Escape leert die Suche.
+- Ein Treffer in den Einstellungen öffnet die Rubrik und setzt den Fokus auf den Schalter. Ein Treffer mit Pfeil führt ins Board, zu den Agenten, zum Team oder zum Konto.
+- Es erscheinen nur Einstellungen, die es im geöffneten Projekt gibt. Für häufig gesuchte, noch fehlende Einstellungen sagt die Suche das ausdrücklich.
+
+## Für wen gilt eine Änderung?
+
+| Angabe | Bedeutung |
+| --- | --- |
+| Dieses Gerät | Alle Projekte in dieser Installation |
+| Dieses Projekt auf diesem Gerät | Nur dieses Projekt, mit seinem Ordnerpfad. Der Pfad bleibt lokal. |
+| Gemeinsam im Team | Alle Mitglieder des Teamprojekts |
+| Mein Konto | Dein Profil und deine Teams |
+
+## Workflow-Regeln
+
+In einem lokalen Projekt zeigt **Workflows** die Regeln, die auch im Board gelten: Zustand und eingeschaltete Zusatzregeln der Warteschlange sowie Agent, Startart, Modell und Denkstufe jeder Spalte. Beim Modell steht, ob es aus der Spalte oder dem Agentenprofil kommt. Die Rubrik ändert nichts. Spaltenregeln änderst du über den Stift im Board, Warteschlange und Abläufe unter **Workflows**.
+
+Die [Diktatsprache](VOICE.md#diktatsprache) ist von der Sprache der Oberfläche getrennt.

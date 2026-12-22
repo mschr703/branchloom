@@ -9,6 +9,7 @@ import type { SharedProjectTarget } from '../use-team-projects';
 import { AccountActions } from './AccountEntry';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
 import { DictationLanguageSettings } from './DictationLanguageSettings';
+import { LocalWorkflowSettings } from './LocalWorkflowSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
 import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
@@ -40,7 +41,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   const first = sharedProject ? 'team' : 'app';
   const [selected, setSelected] = useState<SettingsSection>(initialSection ?? first);
   const sections: SettingsSection[] = sharedProject ? ['app', ...sharedSettingsSections, 'updates']
-    : project ? ['app', 'project', 'agents', 'browser', 'team', 'updates'] : ['app', 'updates'];
+    : project ? ['app', 'project', 'agents', 'workflows', 'browser', 'team', 'updates'] : ['app', 'updates'];
   const active = sections.includes(selected) ? selected : first;
   const destinations = { team: onOpenTeam, agents: onOpenAgents, workflows: onOpenWorkflows };
   const name = sharedProject ? sharedProject.projectName : project?.name;
@@ -115,6 +116,10 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
             <div className="app-settings-panel-heading"><h3>{t.agents}</h3><p>{t.agentSettingsHint}</p>
               <SettingsScope scope="device" language={language} /></div>
             <button type="button" className="secondary-button" onClick={onOpenAgents} disabled={!onOpenAgents}>{t.openAgents}</button>
+          </section>
+          <section id="settings-panel-workflows" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-workflows" hidden={active !== 'workflows'}>
+            {active === 'workflows' && <LocalWorkflowSettings key={project.id} projectId={project.id} path={project.path} language={language}
+              onOpenWorkflows={onNavigate && (() => onNavigate('workflows'))} onOpenBoard={onNavigate && (() => onNavigate('board'))} />}
           </section>
           <section id="settings-panel-browser" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-browser" hidden={active !== 'browser'}>
             <div className="app-settings-panel-heading"><h3>{t.browserAccess}</h3><p>{t.browserAccessHint}</p>

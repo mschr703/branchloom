@@ -70,6 +70,13 @@ describe('settings search', () => {
     expect(findSettings('Mitglieder', 'shared', 'de')[0]).toMatchObject({ scope: 'team', place: 'Team' });
   });
 
+  it('finds the local workflow rules by the words used on the board', () => {
+    for (const word of ['Warteschlange', 'Workflow-Regeln', 'Queue']) {
+      expect(findSettings(word, 'local', 'de')[0]).toMatchObject({ id: 'workflows', scope: 'project', go: { section: 'workflows' } });
+    }
+    expect(ids('Autostart')).toEqual(expect.arrayContaining(['workflows', 'columns']));
+  });
+
   it('marks columns as shared once a local project serves a team', () => {
     expect(findSettings('Spaltenfarbe', 'local', 'de')[0]).toMatchObject({ id: 'columns', scope: 'project' });
     expect(findSettings('Spaltenfarbe', 'linked', 'de')[0]).toMatchObject({ id: 'columns', scope: 'team' });

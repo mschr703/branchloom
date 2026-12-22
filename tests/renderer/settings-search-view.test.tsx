@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.stubGlobal('studio', {
     projectCodexWorkflowAccess: vi.fn().mockResolvedValue({ mode: 'workspace' }),
     directReviewRoute: vi.fn().mockResolvedValue({ enabled: false, targetColumnId: null, revision: 0 }),
-    snapshot: vi.fn().mockResolvedValue({ columns: [] }),
+    snapshot: vi.fn().mockResolvedValue({ columns: [], agents: [], workflows: [] }),
     agentBrowserPolicy: vi.fn().mockResolvedValue({ projectId: 'p', enabled: false, origin: '' }),
     agentBrowserAvailable: vi.fn().mockResolvedValue(true),
     teamBoardInvites: vi.fn().mockResolvedValue([]), teamBoardComments: vi.fn().mockResolvedValue([]),
@@ -68,7 +68,7 @@ it('still lands on the section when its controls cannot be used yet', async () =
   await render({ project });
   await search('Sandbox');
   await key('Enter');
-  expect(document.activeElement).toBe(host.querySelector('.project-agent-rights'));
+  expect(document.activeElement).toBe(host.querySelector('.project-agent-rights h3'));
 });
 
 it('moves through the hits with the arrow keys and clears with Escape', async () => {
@@ -150,6 +150,7 @@ it('finds shared rules in a team project and drops the search when the project c
   await render({ sharedProject });
   await search('Projektpause'); await key('Enter');
   expect(panel().id).toBe('settings-panel-workflows');
+  expect(document.activeElement).toBe(panel().querySelector('h3'));
   await search('Mitglieder');
   expect(options().length).toBeGreaterThan(0);
   await render({ project });
