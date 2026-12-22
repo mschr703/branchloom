@@ -227,6 +227,84 @@ describe('isolated Codex team discussion', () => {
     expect(current.fetchImpl).not.toHaveBeenCalled();
     expect(current.postProjectMessage).not.toHaveBeenCalled();
   });
+
+  describe('a proposal for the shared canvas', () => {
+    const step = (action: string, extra: object = {}) =>
+      ({ action, box: null, title: null, text: null, shape: null, x: null, y: null, from: null, to: null, label: null, ...extra });
+    const [one, two] = [firstId, secondId].sort() as [string, string];
+    async function board(change: (snapshot: TeamWhiteboardSnapshot) => void = () => undefined) {
+      const current = codexFixture();
+      const snapshot = await current.remote.whiteboard({ workspaceId, projectId });
+      snapshot.changeSetsEnabled = true;
+      change(snapshot);
+      vi.mocked(current.remote.whiteboard).mockResolvedValue(snapshot);
+      let schema: { required?: string[] } = {};
+      pipe.start.mockImplementation((_command, _args, { cwd }) => { schema = JSON.parse(readFileSync(join(cwd, 'schema.json'), 'utf8')); });
+      return { ...current, snapshot, schema: () => schema, prompt: () => pipe.start.mock.calls.at(-1)![2].stdin as string };
+    }
+
+    it('returns checked edits with the real boxes and saves nothing', async () => {
+      const current = await board();
+      answer({ answer: 'Moved apart.', citedNodeIds: [], changes: [step('move', { box: 'B2', x: 500, y: 40 }),
+        step('add', { box: 'N1', title: 'Release', x: 900, y: 0 }), step('connect', { from: 'B2', to: 'N1' })] });
+      const reply = await current.ask();
+      const added = reply.proposal![1]!.id;
+      const saved = current.snapshot.nodes.find(node => node.id === two)!;
+      expect(reply).toMatchObject({ answer: 'Moved apart.', citedNodeIds: [] });
+      expect(reply.proposal).toEqual([
+        { kind: 'update-node', id: two, base: { x: saved.x, ...(saved.y !== 40 && { y: saved.y }) }, x: 500, y: 40 },
+        { kind: 'create-node', id: added, title: 'Release', description: '', x: 900, y: 0, shape: 'card' },
+        { kind: 'create-edge', id: expect.any(String) as string, sourceId: two, targetId: added, label: '', endMarker: 'arrow' },
+      ]);
+      expect(current.schema().required).toContain('changes');
+      expect(current.prompt()).toContain('"place":[');
+      for (const hidden of [firstId, secondId, edgeId, projectId]) expect(current.prompt()).not.toContain(hidden);
+      expect(current.postProjectMessage).not.toHaveBeenCalled();
+    });
+
+    it('corrects the same proposal and keeps its new boxes', async () => {
+      const current = await board();
+      answer({ answer: 'One more box.', citedNodeIds: [], changes: [step('add', { box: 'N1', title: 'Release', x: 900, y: 0 })] });
+      const first = await current.ask();
+      answer({ answer: 'Lower.', citedNodeIds: [], changes: [step('add', { box: 'N1', title: 'Release', x: 900, y: 400 })] });
+      const next = await current.ask({ ...current.input, proposal: first.proposal!, history: [{ question: 'Add a box', reply: first }] } as TeamWhiteboardAiInput);
+      expect(current.prompt()).toContain('Current proposal: [{"action":"add","box":"N1","title":"Release"');
+      expect(current.prompt()).not.toContain(first.proposal![0]!.id);
+      expect(next.proposal).toEqual([{ ...first.proposal![0], y: 400 }]);
+      answer({ answer: 'It follows the plan.', citedNodeIds: ['B1'], changes: [] });
+      expect((await current.ask()).proposal).toEqual([]);
+    });
+
+    it('never offers edits of approved work, and keeps the answer', async () => {
+      const current = await board(snapshot => { snapshot.nodes.find(node => node.id === one)!.planState = 'accepted'; snapshot.edges[0]!.planState = 'accepted'; });
+      const forward = current.snapshot.edges[0]!.sourceId === one ? { from: 'B1', to: 'B2' } : { from: 'B2', to: 'B1' };
+      for (const change of [step('move', { box: 'B1', x: 500, y: 40 }), step('edit', { box: 'B1', title: 'Other' }), step('remove', { box: 'B1' }),
+        step('remove', { box: 'B2' }), step('disconnect', forward), step('connect', { ...forward, label: 'later' })]) {
+        answer({ answer: 'I would change this.', citedNodeIds: ['B1'], changes: [change, step('add', { box: 'N1', title: 'Release', x: 900, y: 0 })] });
+        expect(await current.ask(), JSON.stringify(change)).toMatchObject({ answer: 'I would change this.', proposal: [], proposalRefused: true });
+      }
+      answer({ answer: 'Beside it.', citedNodeIds: [], changes: [step('move', { box: 'B2', x: 500, y: 40 })] });
+      expect((await current.ask()).proposal).toHaveLength(1);
+      expect(current.prompt()).toContain('An accepted box or connection cannot be changed');
+    });
+
+    it('only discusses while the host or the rights do not allow a saved set', async () => {
+      for (const older of [true, false]) {
+        const current = await board(snapshot => { if (older) delete snapshot.changeSetsEnabled; });
+        if (!older) current.revokeWrite();
+        answer({ answer: 'Review the first source.', citedNodeIds: ['B1'] });
+        const reply = await current.ask();
+        expect(reply).not.toHaveProperty('proposal');
+        expect(current.schema().required).toEqual(['answer', 'citedNodeIds']);
+        expect(current.prompt()).not.toContain('changes');
+        answer({ answer: 'Moved.', citedNodeIds: ['B1'], changes: [] });
+        await expect(current.ask()).rejects.toThrow('unsupported');
+      }
+      const local = fixture();
+      await expect(discussTeamWhiteboardSelection(local.remote, { ...local.input, proposal: [] } as unknown as TeamWhiteboardAiInput, local.deps)).rejects.toThrow('provider');
+      expect(local.fetchImpl).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('authenticated team Whiteboard AI plan discussion', () => {

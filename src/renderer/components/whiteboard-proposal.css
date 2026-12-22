@@ -6,8 +6,8 @@
 .wb-proposed-remove { --wb-proposed-tone: var(--danger); }
 .react-flow .react-flow__node.wb-proposed.wb-proposed { border: 1px solid var(--wb-proposed-tone) !important; }
 .react-flow .react-flow__node.wb-proposed-remove.wb-proposed { border-style: dashed !important; }
-.wb-proposed-remove .wb-node-content { opacity: .5; }
-.wb-proposed-remove .wb-node-content strong { text-decoration: line-through; }
+.wb-proposed-remove :is(.wb-node-content, .team-wb-box-content) { opacity: .5; }
+.wb-proposed-remove :is(.wb-node-content, .team-wb-box-content) strong { text-decoration: line-through; }
 .react-flow .react-flow__node.wb-proposed-from.wb-proposed-from { min-height: 0; border: 1px dashed var(--muted) !important; background: transparent !important; box-shadow: none !important; opacity: .8; pointer-events: none; }
 .react-flow .react-flow__node.wb-proposed-from .react-flow__handle { display: none; }
 .react-flow .wb-proposed-edge.wb-proposed-edge .react-flow__edge-path { stroke: var(--positive); stroke-dasharray: none; stroke-width: 2px; opacity: 1; }
@@ -15,27 +15,30 @@
 
 .wb-proposal { display: grid; gap: 10px; min-width: 0; padding-block: 12px; border-block: 1px solid var(--border); color: var(--text); font-size: 13px; }
 .wb-proposal header, .wb-proposal footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.wb-proposal h4 { margin: 0; font-size: 13px; font-weight: 650; }
+.wb-proposal header h4 { margin: 0; font-size: 13px; font-weight: 650; }
 .wb-proposal header > div { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .wb-proposal header button { min-height: 28px; padding: 0 10px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .wb-proposal header button[aria-pressed='true'] { background: var(--surface-3); color: var(--text); font-weight: 600; }
 .wb-proposal-parts { display: grid; gap: 10px; max-height: min(44vh, 420px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .wb-proposal fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .wb-proposal legend { padding: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
-.wb-proposal legend label { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.wb-proposal legend label { margin: 0; display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; font-weight: 600; cursor: pointer; }
 .wb-proposal legend span { font-weight: 400; font-variant-numeric: tabular-nums; }
 .wb-proposal ul { margin: 0; padding: 0; list-style: none; }
 .wb-proposal ul > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 8px; padding: 0; border: 0; }
-.wb-proposal input { width: 16px; height: 16px; min-height: 0; margin: 6px 0 0; padding: 0; }
-.wb-proposal legend input { margin: 0; }
+.wb-proposal input[type='checkbox'] { width: 16px; height: 16px; min-height: 0; margin: 6px 0 0; padding: 0; }
+.wb-proposal legend input[type='checkbox'] { margin: 0; }
 .wb-proposal li button { display: block; min-height: 28px; max-width: 100%; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 .wb-proposal li button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .wb-proposal .is-off button { color: var(--muted); }
 .wb-proposal ul > li small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; padding-bottom: 5px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .wb-proposal ins { color: var(--text); text-decoration: none; }
+.wb-proposal ul > li small.wb-proposal-outdated { color: var(--danger); }
+.wb-proposal > p[role] { margin: 0; color: var(--danger); line-height: 1.4; }
 .wb-proposal footer { justify-content: flex-start; }
 .wb-proposal footer .primary-button { min-height: 34px; }
 .wb-proposal > small { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .wb-proposal :is(button, input):focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
-.wb-chat-thread .wb-proposal-parts { max-height: none; overflow: visible; }
-.wb-chat-thread .wb-proposal footer { position: sticky; bottom: -22px; padding-block: 8px; background: var(--surface); }
+:is(.wb-chat-thread, .team-wb-inspector) .wb-proposal-parts { max-height: none; overflow: visible; }
+.team-wb-inspector { --wb-proposal-edge: -18px; }
+:is(.wb-chat-thread, .team-wb-inspector) .wb-proposal footer { position: sticky; bottom: var(--wb-proposal-edge, -22px); padding-block: 8px; background: var(--surface); }

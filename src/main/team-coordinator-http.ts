@@ -891,8 +891,8 @@ export class TeamCoordinatorHttp {
           { credential: actorCredential, projectId: whiteboard[1]! }));
       }
       if (whiteboardMutations && request.method === 'POST') {
-        // A valid 2,000-character note may occupy 8 KiB in UTF-8 before JSON framing.
-        const value = await body(request, 16 * 1024);
+        // A set of edits is saved as a whole, so it also has to arrive as a whole.
+        const value = await body(request, 64 * 1024);
         const result = applyTeamWhiteboardMutation(this.store, { credential: actorCredential,
           projectId: whiteboardMutations[1]!, mutationId: value.mutationId as string,
           operation: value.operation });

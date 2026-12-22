@@ -25,6 +25,8 @@ export const proposalGuide = [
 export interface ProposalScope {
   nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[]; sections: readonly WhiteboardSection[]; selected: readonly string[];
   resolve(id: string): unknown; alias(id: string): string;
+  /** Approved team work can be connected to, but not changed. */
+  fixed?(item: WhiteboardNode | WhiteboardEdge): boolean;
 }
 type Item = Record<string, unknown>;
 type Update = Extract<WhiteboardChange, { kind: 'update-node' }>;
@@ -73,6 +75,7 @@ export function readProposal(value: unknown, scope: ProposalScope, previous: rea
     if (!node) throw refuse();
     return node;
   };
+  const open = <T extends WhiteboardNode | WhiteboardEdge>(item: T): T => { if (scope.fixed?.(item)) throw refuse(); return item; };
   const update = (node: WhiteboardNode, values: Partial<WhiteboardNode>) => {
     const changed = Object.entries(values).filter(([key, next]) => !Object.is(node[key as keyof WhiteboardNode], next));
     if (!changed.length) return;
@@ -92,16 +95,17 @@ export function readProposal(value: unknown, scope: ProposalScope, previous: rea
   const end = (id: unknown) => typeof id === 'string' && added.has(id) ? added.get(id)! : box(id).id;
   const disconnect = (edge: WhiteboardEdge | undefined) => {
     if (!edge || edge.runDependency || edge.cardId) throw refuse();
+    open(edge);
     if (!changes.some(change => change.id === edge.id)) changes.push({ kind: 'delete-edge', id: edge.id, expectedUpdatedAt: edge.updatedAt });
   };
   for (const item of items) {
     if (item.action === 'move') {
-      const node = box(item.box);
+      const node = open(box(item.box));
       once(moved, node.id);
       if (node.sectionId && columns.has(node.sectionId)) throw refuse();
       update(node, { x: coordinate(item.x), y: coordinate(item.y) });
     } else if (item.action === 'edit') {
-      const node = box(item.box);
+      const node = open(box(item.box));
       once(edited, node.id);
       // Pictures and task lists have their own fixed form.
       const fixed = node.contentKind !== undefined && node.contentKind !== 'plain';
@@ -114,7 +118,7 @@ export function readProposal(value: unknown, scope: ProposalScope, previous: rea
       changes.push({ kind: 'create-node', id: added.get(item.box as string)!, title: wording(item.title, 120),
         description: wording(item.text ?? '', 2_000, true), x: coordinate(item.x), y: coordinate(item.y), shape: (item.shape ?? 'card') as WhiteboardNodeShape });
     } else if (item.action === 'remove') {
-      const node = box(item.box);
+      const node = open(box(item.box));
       once(removed, node.id);
       if (node.reference?.kind === 'card') throw refuse();
       for (const edge of scope.edges) if (edge.sourceId === node.id || edge.targetId === node.id) disconnect(edge);
@@ -134,7 +138,7 @@ export function readProposal(value: unknown, scope: ProposalScope, previous: rea
     const again = changes.findIndex(change => change.id === saved?.id);
     if (again >= 0) changes.splice(again, 1);
     if (!saved) changes.push({ kind: 'create-edge', id: randomUUID(), sourceId, targetId, label, endMarker: 'arrow' });
-    else if (saved.label !== label) changes.push({ kind: 'update-edge', id: saved.id, base: { label: saved.label }, label });
+    else if (saved.label !== label) changes.push({ kind: 'update-edge', id: open(saved).id, base: { label: saved.label }, label });
   }
   if (changes.length > MAX_WHITEBOARD_CHANGES || [...updates.keys()].some(id => removed.has(id))) throw refuse();
   const taken = scope.nodes.filter(node => !removed.has(node.id)).map(node => whiteboardPlace({ ...node, ...updates.get(node.id) }));

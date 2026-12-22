@@ -60,26 +60,50 @@ export function proposalParts(changes: readonly WhiteboardChange[], board: Board
   }).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
 }
 
-/** The set without the parts a person turned off. Whatever depends on them goes too. */
-export function chosenChanges(changes: readonly WhiteboardChange[], off: ReadonlySet<string>, board: Pick<Board, 'edges'>): WhiteboardChange[] {
+/** The set without the parts a person turned off, or that went away since. Whatever depends on them goes too. */
+export function chosenChanges(changes: readonly WhiteboardChange[], off: ReadonlySet<string>, board: Board): WhiteboardChange[] {
+  const nodes = new Set(board.nodes.map(node => node.id));
+  const edges = new Map(board.edges.map(edge => [edge.id, edge]));
   const removed = removals(changes);
-  const leaving = new Set([...removed].filter(id => !off.has('remove:' + id)));
+  const leaving = new Set([...removed].filter(id => nodes.has(id) && !off.has('remove:' + id)));
+  const added = new Set(changes.filter(change => change.kind === 'create-node' && !off.has('add:' + change.id)).map(change => change.id));
   return changes.flatMap((change): WhiteboardChange[] => {
     const { id } = change;
     const keep = (kept: boolean) => kept ? [change] : [];
     if (change.kind === 'update-node') {
+      if (!nodes.has(id)) return [];
       const kept = (key: string) => !off.has((isPlace(key) ? 'move:' : 'edit:') + id);
       const fields = Object.entries(change).filter(([key]) => key === 'kind' || key === 'id' || (key !== 'base' && kept(key)));
       const base = Object.fromEntries(Object.entries(change.base).filter(([key]) => kept(key)));
       return Object.keys(base).length ? [{ ...Object.fromEntries(fields), base } as WhiteboardChange] : [];
     }
-    if (change.kind === 'create-node') return keep(!off.has('add:' + id));
+    if (change.kind === 'create-node') return keep(added.has(id));
     if (change.kind === 'delete-node') return keep(leaving.has(id));
-    if (change.kind === 'create-edge') return keep(![change.sourceId, change.targetId].some(end => off.has('add:' + end)) && !off.has('connect:' + id));
+    if (change.kind === 'create-edge') return keep([change.sourceId, change.targetId].every(end => added.has(end) || nodes.has(end)) && !off.has('connect:' + id));
+    const edge = edges.get(id);
+    if (!edge) return [];
     if (change.kind === 'update-edge') return keep(!off.has('rename:' + id));
-    const edge = board.edges.find(item => item.id === id);
-    const ends = edge ? [edge.sourceId, edge.targetId] : [];
+    const ends = [edge.sourceId, edge.targetId];
     return keep(ends.some(end => removed.has(end)) ? ends.some(end => leaving.has(end)) : !off.has('disconnect:' + id));
+  });
+}
+
+/** Whether the set can still be saved on this board. Every place that saves it makes the same comparison. */
+export function fitsBoard(changes: readonly WhiteboardChange[], board: Pick<Board, 'nodes' | 'edges'>): boolean {
+  const nodes = new Map(board.nodes.map(node => [node.id, node]));
+  const edges = new Map(board.edges.map(edge => [edge.id, edge]));
+  const deleted = new Set(changes.filter(change => change.kind === 'delete-node' || change.kind === 'delete-edge').map(change => change.id));
+  const added = new Set(changes.filter(change => change.kind === 'create-node').map(change => change.id));
+  const present = (id: string) => added.has(id) || (nodes.has(id) && !deleted.has(id));
+  return changes.every(change => {
+    if (change.kind === 'create-node') return !nodes.has(change.id);
+    if (change.kind === 'create-edge') return present(change.sourceId) && present(change.targetId)
+      && ![...edges.values()].some(edge => !deleted.has(edge.id) && edge.sourceId === change.sourceId && edge.targetId === change.targetId);
+    const item = change.kind === 'update-node' || change.kind === 'delete-node' ? nodes.get(change.id) : edges.get(change.id);
+    if (!item) return false;
+    if ('base' in change) return Object.entries(change.base).every(([key, value]) => Object.is(item[key as keyof typeof item] ?? null, value));
+    return item.updatedAt === change.expectedUpdatedAt
+      && !(change.kind === 'delete-node' && [...edges.values()].some(edge => !deleted.has(edge.id) && (edge.sourceId === change.id || edge.targetId === change.id)));
   });
 }
 
@@ -87,9 +111,13 @@ function ProposedContent({ title, description }: { title: string; description: s
   return <div className="wb-node-content"><strong>{title}</strong>{description && <span className="wb-node-description">{description}</span>}</div>;
 }
 
+export type ProposedLook = (values: Pick<WhiteboardNodeValues, 'title' | 'description' | 'shape'>) => Pick<Node, 'type' | 'className' | 'data'>;
+const ownLook: ProposedLook = ({ title, description, shape }) => ({ className: 'wb-node wb-node-note wb-shape-' + shape,
+  data: { label: <ProposedContent title={title} description={description} /> } });
+
 /** The canvas as it would look afterwards. A moved box leaves an outline where it is now. */
 export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[] }, changes: readonly WhiteboardChange[], board: Board,
-  marks: Record<ProposalMark, string>, sizes: ReadonlyMap<string, { width: number; height: number }>): { nodes: Array<N | Node>; edges: Edge[] } {
+  marks: Record<ProposalMark, string>, sizes: ReadonlyMap<string, { width: number; height: number }>, look = ownLook): { nodes: Array<N | Node>; edges: Edge[] } {
   const by = new Map(changes.map(change => [change.id, change]));
   const saved = new Map(board.nodes.map(node => [node.id, node]));
   const added = changes.filter(change => change.kind === 'create-node');
@@ -118,7 +146,7 @@ export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[
         style: size, measured: size, zIndex: -1 });
     }
     return { ...next, position: { x: change.x ?? node.position.x, y: change.y ?? node.position.y },
-      ...(kinds.includes('edit') && { data: { ...node.data, label: <ProposedContent title={change.title ?? source.title} description={change.description ?? source.description} /> } }) };
+      ...(kinds.includes('edit') && { data: { ...node.data, ...look({ title: source.title, description: source.description, shape: source.shape, ...only(change, false) }).data } }) };
   });
   const edges = flow.edges.map((edge): Edge => {
     const change = by.get(edge.id);
@@ -126,9 +154,11 @@ export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[
     return change?.kind === 'update-edge' ? { ...edge, label: change.label || edge.label, className: edge.className + ' wb-proposed-edge' } : edge;
   });
   return {
-    nodes: [...outlines, ...nodes, ...added.map((change): Node => ({ id: change.id, ...still, ...ports.get(change.id), position: { x: change.x, y: change.y },
-      measured: sizes.get(change.id), className: mark('wb-node wb-node-note', 'add') + ' wb-shape-' + (change.shape ?? 'card'), style: tag('add') as Node['style'],
-      data: { label: <ProposedContent title={change.title} description={change.description ?? ''} /> } }))],
+    nodes: [...outlines, ...nodes, ...added.map((change): Node => {
+      const box = look({ title: change.title, description: change.description ?? '', shape: change.shape ?? 'card' });
+      return { id: change.id, ...still, ...ports.get(change.id), position: { x: change.x, y: change.y }, measured: sizes.get(change.id), ...box,
+        className: mark(box.className, 'add'), style: tag('add') as Node['style'] };
+    })],
     edges: [...edges, ...connected.map((change): Edge => ({ id: change.id, source: change.sourceId, target: change.targetId, label: change.label || undefined,
       type: 'straight', className: 'wb-edge wb-proposed-edge', selectable: false, focusable: false,
       markerEnd: change.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--accent)' } : undefined }))],

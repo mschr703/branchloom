@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react
 import type { Edge, Node, NodeChange, ReactFlowInstance } from '@xyflow/react';
 import type { WhiteboardEdge, WhiteboardNode } from '../../shared/types';
 import type { WhiteboardChange } from '../../shared/whiteboard-changes';
-import { chosenChanges, previewProposal, proposalParts, type ProposalPart } from '../whiteboard-proposal-parts';
+import { chosenChanges, fitsBoard, previewProposal, proposalParts, type ProposalPart, type ProposedLook } from '../whiteboard-proposal-parts';
 import { useProposalText } from './whiteboard-proposal-language';
 import './whiteboard-proposal.css';
 
@@ -10,7 +10,8 @@ type Offer = { scope: string; changes: WhiteboardChange[]; off: ReadonlySet<stri
 const nothing: ReadonlySet<string> = new Set();
 
 /** Edits a person is comparing. They belong to one selection and end with it. */
-export function useWhiteboardProposal(scope: string, board: { nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[] }, titleOf: (node: WhiteboardNode) => string) {
+export function useWhiteboardProposal(scope: string, board: { nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[] },
+  titleOf: (node: WhiteboardNode) => string, look?: ProposedLook) {
   const { marks } = useProposalText();
   const [offer, setOffer] = useState<Offer | null>(null);
   const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map());
@@ -19,11 +20,16 @@ export function useWhiteboardProposal(scope: string, board: { nodes: readonly Wh
   const { changes = [], off = nothing, after = false } = current ?? {};
   const parts = useMemo(() => current ? proposalParts(current.changes, board, titleOf) : [], [current, board, titleOf]);
   const chosen = useMemo(() => current ? chosenChanges(current.changes, current.off, board) : [], [current, board]);
-  const preview = useCallback(<N extends Node>(flow: { nodes: N[]; edges: Edge[] }) => after ? previewProposal(flow, chosen, board, marks, sizes) : flow,
-    [after, chosen, board, marks, sizes]);
+  /** Parts that someone else has changed since. The rest can still be saved. */
+  const outdated = useMemo(() => new Set(current && !fitsBoard(chosen, board) ? parts.filter(part => {
+    const others = parts.filter(other => other !== part && !part.needs.includes(other.key)).map(other => other.key);
+    return !fitsBoard(chosenChanges(current.changes, new Set([...others, ...current.off]), board), board);
+  }).map(part => part.key) : []), [current, chosen, parts, board]);
+  const preview = useCallback(<N extends Node>(flow: { nodes: N[]; edges: Edge[] }) => after ? previewProposal(flow, chosen, board, marks, sizes, look) : flow,
+    [after, chosen, board, marks, sizes, look]);
   const edit = (values: Partial<Offer>) => setOffer(old => old && { ...old, ...values });
   return {
-    open: changes.length > 0, changes, parts, chosen, off, after,
+    open: changes.length > 0, changes, parts, chosen, off, after, outdated,
     /** An answer without edits leaves the proposal as it is. */
     offer(next: WhiteboardChange[]) {
       if (next.length) setOffer(old => ({ scope, changes: next, off: old?.scope === scope ? old.off : nothing, after: true }));
@@ -75,14 +81,14 @@ function PartDetail({ part }: { part: ProposalPart }) {
 }
 
 /** Compare, choose and apply. Nothing on the canvas is saved before the last step. */
-export function WhiteboardProposal({ review, busy, blocked, onApply, onShow, onReveal }: {
-  review: ProposalReview; busy: boolean; blocked: boolean; onApply: () => void; onShow: (boxes: string[]) => void;
+export function WhiteboardProposal({ review, team, busy, blocked, onApply, onShow, onReveal }: {
+  review: ProposalReview; team?: boolean; busy: boolean; blocked: boolean; onApply: () => void; onShow: (boxes: string[]) => void;
   /** Set while something covers the canvas. */
   onReveal?: () => void;
 }) {
   const t = useProposalText();
   if (!review.open) return null;
-  const { parts, off, after } = review;
+  const { parts, off, after, outdated } = review;
   const possible = (part: ProposalPart) => !part.needs.some(key => off.has(key));
   const on = (part: ProposalPart) => possible(part) && !off.has(part.key);
   const count = parts.filter(on).length;
@@ -102,12 +108,13 @@ export function WhiteboardProposal({ review, busy, blocked, onApply, onShow, onR
         <ul>{items.map(part => <li key={part.key} className={on(part) ? '' : 'is-off'}>
           <input type="checkbox" aria-label={t.groups[group] + ': ' + part.title} checked={on(part)} disabled={!possible(part)}
             onChange={event => review.choose([part.key], event.target.checked)} />
-          <div><button type="button" title={t.show} onClick={() => { onReveal?.(); onShow(part.boxes); }}>{part.title}</button><PartDetail part={part} /></div>
+          <div><button type="button" title={t.show} onClick={() => { onReveal?.(); onShow(part.boxes); }}>{part.title}</button>{outdated.has(part.key) && <small className="wb-proposal-outdated">{t.changed}</small>}<PartDetail part={part} /></div>
         </li>)}</ul>
       </fieldset>;
     })}</div>
-    <footer><button type="button" className="primary-button" disabled={busy || blocked || !count} onClick={onApply}>{busy ? t.applying : t.apply + ' · ' + count}</button>
+    {outdated.size > 0 && !busy && <p role="alert">{t.outdated}</p>}
+    <footer><button type="button" className="primary-button" disabled={busy || blocked || !count || outdated.size > 0} onClick={onApply}>{busy ? t.applying : t.apply + ' · ' + count}</button>
       <button type="button" className="text-button" disabled={busy} onClick={review.discard}>{t.discard}</button></footer>
-    <small>{t.draft}</small>
+    <small>{team ? t.teamDraft : t.draft}</small>
   </section>;
 }

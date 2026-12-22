@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WhiteboardEdge, WhiteboardNode } from '../../src/shared/types';
 import type { WhiteboardChange } from '../../src/shared/whiteboard-changes';
-import { chosenChanges, previewProposal, proposalParts } from '../../src/renderer/whiteboard-proposal-parts';
+import { chosenChanges, fitsBoard, previewProposal, proposalParts } from '../../src/renderer/whiteboard-proposal-parts';
 
 const at = '2026-01-01';
 const node = (id: string, x: number, y = 0): WhiteboardNode => ({ id, projectId: 'p', title: 'Box ' + id, description: '', x, y, width: null, height: null,
@@ -61,7 +61,7 @@ describe('the parts of a proposed set', () => {
     expect(find('b').className).toBe('wb-node');
     expect(find('c').className).toContain('wb-proposed-remove');
     expect(find('n')).toMatchObject({ position: { x: 300, y: 200 }, selectable: false, measured: { width: 222, height: 130 } });
-    expect(find('n').className).toContain('wb-proposed-add wb-shape-note');
+    expect(find('n').className).toBe('wb-node wb-node-note wb-shape-note wb-proposed wb-proposed-add');
     expect(shown.edges.map(item => [item.id, item.className, item.label])).toEqual([
       ['ab', 'wb-edge wb-proposed-edge', 'dann'], ['bc', 'wb-edge wb-proposed-edge-remove', undefined], ['cd', 'wb-edge wb-proposed-edge-remove', undefined],
       ['an', 'wb-edge wb-proposed-edge', undefined]]);
@@ -72,5 +72,38 @@ describe('the parts of a proposed set', () => {
     expect(proposalParts(changes, smaller, node => node.title).map(part => part.key)).toEqual(['add:n']);
     expect(previewProposal({ nodes: [{ id: 'b', position: { x: 0, y: 0 }, data: {} }], edges: [] }, changes, smaller,
       { move: '', edit: '', add: '', remove: '' }, new Map()).nodes.map(item => item.id)).toEqual(['b', 'n']);
+  });
+
+  it('saves only what it still lists once boxes or connections are gone', () => {
+    const later = { nodes: board.nodes.filter(item => item.id !== 'd'), edges: board.edges.filter(item => item.id === 'bc') };
+    const [listed, kept] = [proposalParts(changes, later, item => item.title), chosenChanges(changes, new Set(), later)];
+    expect(listed.map(part => part.key)).toEqual(['move:a', 'edit:a', 'add:n', 'remove:c', 'connect:an']);
+    expect(kept.map(change => change.id)).toEqual(['a', 'n', 'bc', 'c', 'an']);
+    expect(fitsBoard(kept, later)).toBe(true);
+    expect(chosenChanges(changes, new Set(), { nodes: later.nodes.filter(item => item.id !== 'a'), edges: [] }).map(change => change.id)).toEqual(['n', 'c']);
+  });
+
+  it('draws new and reworded boxes the way the canvas at hand does', () => {
+    const flow = { nodes: board.nodes.map(({ id, x, y }) => ({ id, type: 'sharedBox', className: 'team', position: { x, y }, data: { label: 'Box ' + id, cardColumn: 'To Do' } })), edges: [] };
+    const shown = previewProposal(flow, changes, board, { move: 'M', edit: 'E', add: 'A', remove: 'R' }, new Map(),
+      ({ title, description, shape }) => ({ type: 'sharedBox', className: 'team shape-' + shape, data: { label: title, description } }));
+    expect(shown.nodes.find(item => item.id === 'n')).toMatchObject({ type: 'sharedBox', className: expect.stringMatching(/^team shape-note wb-proposed/) as string, data: { label: 'Dazu', description: 'Text' } });
+    expect(shown.nodes.find(item => item.id === 'a')).toMatchObject({ className: expect.stringMatching(/^team wb-proposed/) as string, data: { label: 'Neu', description: '', cardColumn: 'To Do' } });
+  });
+
+  it('fits only while everything it was prepared against is still the same', () => {
+    expect(fitsBoard(changes, board)).toBe(true);
+    const moved = (id: string, values: Partial<WhiteboardNode>) => ({ ...board, nodes: board.nodes.map(item => item.id === id ? { ...item, ...values } : item) });
+    // Someone else may work on the same box, as long as it is not the same thing.
+    expect(fitsBoard(changes, moved('a', { description: 'Notiz', updatedAt: 'later' }))).toBe(true);
+    expect(fitsBoard(changes, moved('a', { x: 40, updatedAt: 'later' }))).toBe(false);
+    expect(fitsBoard(changes, moved('c', { updatedAt: 'later' }))).toBe(false);
+    expect(fitsBoard(changes, { ...board, nodes: board.nodes.slice(1) })).toBe(false);
+    expect(fitsBoard(changes, { ...board, edges: [...board.edges, edge('ad', 'a', 'd')] })).toBe(false);
+    expect(fitsBoard(changes, { ...board, edges: board.edges.slice(1) })).toBe(false);
+    expect(fitsBoard(changes, { ...board, nodes: [...board.nodes, node('n', 0)] })).toBe(false);
+    const again: WhiteboardChange[] = [{ kind: 'create-edge', id: 'x', sourceId: 'a', targetId: 'b' }];
+    expect(fitsBoard(again, board)).toBe(false);
+    expect(fitsBoard([{ kind: 'delete-edge', id: 'ab', expectedUpdatedAt: at }, ...again], board)).toBe(true);
   });
 });

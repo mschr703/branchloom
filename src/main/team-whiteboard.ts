@@ -16,6 +16,8 @@ import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './
 import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge,
   deleteWhiteboardNode, deleteWhiteboardSection, insertWhiteboardEdgeDependency, previewWhiteboardEdgeDependency,
   updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardSnapshot } from './whiteboard';
+import { applyWhiteboardChanges, checkedWhiteboardChanges } from './whiteboard-changes';
+import { MAX_WHITEBOARD_CHANGES_BYTES, WHITEBOARD_CHANGES_CONFLICT, WHITEBOARD_CHANGES_UNSUPPORTED } from '../shared/whiteboard-changes';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
@@ -254,7 +256,11 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
     ['kind', 'sourceId', 'targetId', 'label', 'lineStyle', 'endMarker'], ['kind', 'sourceId', 'targetId']);
   else if (item.kind === 'update-edge') checkedKeys(item,
     ['kind', 'id', 'expectedRevision', 'label', 'lineStyle', 'endMarker'], ['kind', 'id', 'expectedRevision']);
-  else throw new Error('Invalid team Whiteboard operation.');
+  else if (item.kind === 'change-set') {
+    checkedKeys(item, ['kind', 'changes'], ['kind', 'changes']);
+    if (Buffer.byteLength(JSON.stringify(item)) > MAX_WHITEBOARD_CHANGES_BYTES) throw new Error('Invalid team Whiteboard operation.');
+    try { checkedWhiteboardChanges(item.changes); } catch { throw new Error('Invalid team Whiteboard operation.'); }
+  } else throw new Error('Invalid team Whiteboard operation.');
   return item as TeamWhiteboardOperation;
 }
 
@@ -313,7 +319,7 @@ function projectWhiteboardSnapshot(store: StudioStore, input: { projectId: strin
   if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
     .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
   const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
-    columnsEnabled: true, boardMapEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
+    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
     sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
     nodes: board.nodes.map((node) => {
       const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;
@@ -369,6 +375,20 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       result = placeWhiteboardCards(store, projectId, board, preview);
       // Roll the entire batch back if the new projection exceeds the wire limit.
       if (result.added) readTeamWhiteboard(store, { credential: input.credential, projectId });
+    } else if (operation.kind === 'change-set') {
+      try {
+        applyWhiteboardChanges(store, { projectId, changes: operation.changes }, { write,
+          node: id => objectRevision(store, 'whiteboard_nodes', projectId, id, 0, true),
+          edge: id => objectRevision(store, 'whiteboard_edges', projectId, id, 0, true),
+          section: id => requireColumn(store, projectId, id) });
+      } catch (error) {
+        const { message } = error as Error;
+        // Work accepted since the proposal is a newer state too.
+        if (message === WHITEBOARD_CHANGES_CONFLICT || message === ACCEPTED) throw new Error(CHANGED);
+        throw message === WHITEBOARD_CHANGES_UNSUPPORTED ? new Error('Invalid team Whiteboard operation.') : error;
+      }
+      result = { changed: operation.changes.length };
+      if (operation.changes.some(change => change.kind === 'create-node')) readTeamWhiteboard(store, { credential: input.credential, projectId });
     } else if (operation.kind === 'create-column') {
       result = { section: createWhiteboardSection(store, { projectId, ...operation, layout: 'column' }, 'team') };
     } else if (operation.kind === 'update-column' || operation.kind === 'delete-column') {

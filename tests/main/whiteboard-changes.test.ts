@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,7 @@ import { MAX_WHITEBOARD_CHANGES, WHITEBOARD_CHANGES_CONFLICT, WHITEBOARD_CHANGES
 const roots: string[] = [];
 const stores: StudioStore[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const store of stores.splice(0)) store.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -35,6 +36,22 @@ function fixture() {
 }
 
 describe('several Whiteboard edits saved as one', () => {
+  it('keeps new boxes in the order they were given, also when they are saved within one moment', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z') });
+    const { store, projectId, add, board } = fixture();
+    const history = new WhiteboardHistory(store);
+    add('Vorher');
+    const titles = Array.from({ length: 12 }, (_, i) => 'Schritt ' + (i + 1));
+    history.record(projectId, () => applyWhiteboardChanges(store, { projectId, changes: titles.map((title, i): WhiteboardChange =>
+      ({ kind: 'create-node', id: randomUUID(), title, x: i * 260, y: 0 })) }));
+    add('Danach');
+    const order = ['Vorher', ...titles, 'Danach'];
+    expect(board().nodes.map(node => node.title)).toEqual(order);
+    history.step({ projectId, direction: 'undo' });
+    history.step({ projectId, direction: 'redo' });
+    expect(board().nodes.map(node => node.title)).toEqual(order);
+  });
+
   it('moves, rewrites, adds, removes and connects boxes in any order', () => {
     const { add, connect, board, apply } = fixture();
     const slot = add('Einwurf'), price = add('Preis', { x: 300 }), old = add('Alt', { x: 600 });

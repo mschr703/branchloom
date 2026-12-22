@@ -1,3 +1,4 @@
+import type { WhiteboardChange } from './whiteboard-changes';
 import type { WhiteboardEdge, WhiteboardEndMarker, WhiteboardFreeLine, WhiteboardLineStyle, WhiteboardNode, WhiteboardNodeShape, WhiteboardSection } from './types';
 
 export type TeamWhiteboardNode = WhiteboardNode & { revision: number; planState: 'draft' | 'accepted'; localAttachment?: true };
@@ -16,6 +17,7 @@ export interface TeamWhiteboardSnapshot {
   /** Older v1 coordinators may omit geometry or only support read-only sections. */
   columnsEnabled?: true;
   boardMapEnabled?: true;
+  changeSetsEnabled?: true;
   /** Omitted by coordinators that do not manage automatic card placement. */
   boardAutoFill?: TeamBoardAutoFill;
   sections?: WhiteboardSection[];
@@ -40,7 +42,8 @@ export type TeamWhiteboardOperation =
       lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker }
   | { kind: 'update-edge'; id: string; expectedRevision: number; label?: string;
       lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker }
-  | { kind: 'delete-edge'; id: string; expectedRevision: number };
+  | { kind: 'delete-edge'; id: string; expectedRevision: number }
+  | { kind: 'change-set'; changes: WhiteboardChange[] };
 
 export interface TeamWhiteboardMutationResult {
   projectId: string;
@@ -51,6 +54,7 @@ export interface TeamWhiteboardMutationResult {
   edge?: TeamWhiteboardEdge;
   deletedId?: string;
   added?: number;
+  changed?: number;
 }
 
 export interface TeamWhiteboardPromotionPreview {

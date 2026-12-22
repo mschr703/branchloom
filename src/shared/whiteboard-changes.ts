@@ -1,6 +1,8 @@
 import type { WhiteboardEdge, WhiteboardNode } from './types';
 
 export const MAX_WHITEBOARD_CHANGES = 100;
+/** One set as it travels to a team host. Long texts reach this before the number of edits does. */
+export const MAX_WHITEBOARD_CHANGES_BYTES = 60_000;
 export const WHITEBOARD_CHANGES_CONFLICT = 'The Whiteboard changed since these edits were prepared. Nothing was saved.';
 export const WHITEBOARD_CHANGES_UNSUPPORTED = 'One of these edits is not possible on the Whiteboard. Nothing was saved.';
 
