@@ -165,6 +165,22 @@ it('rejects unsafe or malformed descriptions on write and on receipt', async () 
   expect(await remote.projectProfile(scope)).toEqual(profile);
 });
 
+it('blocks credential assignments in both shared text fields while allowing a documentation reference', async () => {
+  const { call, scope, remote } = await fixture();
+  const field = 'AWS_SECRET_ACCESS_KEY';
+  const assignment = field + '=' + 'x'.repeat(24);
+  const change = { expectedRevision: 0, name: 'Board', picture: null };
+  for (const invalid of [{ description: assignment }, { name: assignment }, { description: JSON.stringify({ [field]: 'example' }) }]) {
+    const input = { ...scope, change: { ...change, ...invalid } };
+    expect((await call(input)).status).toBe(400);
+    await expect(remote.projectProfile(input)).rejects.toThrow();
+    expect(() => checkedProjectProfile({ projectId: scope.projectId, name: 'Board', picture: null, revision: 1,
+      ...invalid }, scope)).toThrow();
+  }
+  const description = 'Document how to configure ' + field;
+  expect(await remote.projectProfile({ ...scope, change: { ...change, description } })).toMatchObject({ description, revision: 1 });
+});
+
 it('requires a new name before saving a picture over an unsupported legacy label', async () => {
   const { store, scope, edit, remote, call } = await fixture();
   const old = 'Old'.repeat(30);

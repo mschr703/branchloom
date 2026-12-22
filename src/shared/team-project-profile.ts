@@ -9,8 +9,10 @@ export const projectDescriptionLimit = 160;
 export const projectProfileConflict = 'Team data changed. Reload before retrying.';
 export const projectProfileTaken = 'This project name is already in use.';
 
+const credentialAssignment = /(?:api[_-]?key|access[_-]?token|client[_-]?secret|secret[_-]?(?:access[_-]?)?key|github_token|password|passwort)["']?\s*[:=]\s*\S/i;
+
 export function validProjectLabel(value: unknown): value is string {
-  return validProfileName(value) && !/(?:[a-z]:[\\/]|file:|[~/\\][\\/]|(?:^|\s)\/\S)/i.test(value);
+  return validProfileName(value) && !credentialAssignment.test(value) && !/(?:[a-z]:[\\/]|file:|[~/\\][\\/]|(?:^|\s)\/\S)/i.test(value);
 }
 
 // Screen both directions before text crosses the client boundary. The server also checks sharedTeamTitle.
@@ -18,7 +20,7 @@ const privateDescriptionPatterns = [
   /(?:\bfile:|\\|[a-z]:\/|[.~]\/|(?:^|[^\p{L}\p{N}])\/\S|\/\S+[/.]\S)/iu,
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i,
   /(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})/,
-  /(?:api[_-]?key|access[_-]?token|client[_-]?secret|secret[_-]?key|github_token|password|passwort)["']?\s*[:=]\s*\S/i,
+  credentialAssignment,
   /\bBearer\s+[A-Za-z0-9._~+/-]{12,}/i,
   /BL[CS]?1\.[a-z0-9_-]+/i,
   /(?<![A-Z0-9])(?:[0-9A-HJKMNP-TV-Z]{4}-){3}[0-9A-HJKMNP-TV-Z]{4}(?![A-Z0-9])/i,
