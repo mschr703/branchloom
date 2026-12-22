@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
+import { IDEA_NOTES_LIMIT } from '../shared/ideas';
 import type { TeamTrelloInput, TeamTrelloAccept, TeamTrelloItem } from '../shared/team-trello';
 import type { TrelloImportPreview } from '../shared/types';
 import type { TeamRemoteClient } from './team-remote-client';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { parseTrelloBoard } from './trello-import';
 import type { TrelloConnection } from './trello-connection';
+
+/** Team servers released before this limit reject the whole selection without naming a card. */
+const earlierLimit = 8000;
+export const OLD_TEAM_SERVER_TEXT = 'The team server rejected the selection with long descriptions.';
 
 type Remote = Pick<TeamRemoteClient, 'teamTrelloIdeas'>;
 type Reader = Pick<TrelloConnection, 'boardJson'>;
@@ -31,7 +36,7 @@ async function inspect(input: TeamTrelloInput, trello?: Reader) {
     const malformed = /[\r\n\t]/.test(title+(listName??'')) ||
       [title,description,listName??''].some(text=>/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ud800-\udfff]/u.test(text));
     const reason = restricted ? 'Sensitive content' : malformed ? 'Invalid text' : card.reason ??
-      (title.length > 160 || description.length > 8000 || (listName?.length ?? 0) > 160 ? 'Text exceeds team limits' : null);
+      (title.length > 160 || description.length > IDEA_NOTES_LIMIT || (listName?.length ?? 0) > 160 ? 'Text exceeds team limits' : null);
     // Keep private exports out of IPC results as well as requests to the team server.
     return {sourceId,title:restricted?'…':title,description:restricted?'':description,listName:restricted?null:listName,
       archived:card.archived,eligible:!reason,reason,labels:[],labelNote:null,listId:null,
@@ -63,6 +68,11 @@ export async function acceptTeamTrelloIdeas(remote:Remote,input:TeamTrelloAccept
     if (!card?.eligible) throw Error('Review the Trello selection again.');
     return {sourceId,title:card.title,description:card.description,listName:card.listName};
   });
-  const {created,skipped}=await remote.teamTrelloIdeas(scope,{action:'collect',items,confirmed:true});
-  return {created,skipped};
+  try {
+    const {created,skipped}=await remote.teamTrelloIdeas(scope,{action:'collect',items,confirmed:true});
+    return {created,skipped};
+  } catch (reason) {
+    const refused=reason instanceof Error && reason.message.includes('HTTP 400');
+    throw refused && items.some(item=>item.description.length>earlierLimit) ? Error(OLD_TEAM_SERVER_TEXT) : reason;
+  }
 }

@@ -4,6 +4,7 @@ import { checkDependencyGraph, openWorkflowDependencies } from './workflow-plan-
 import { chooseTeamPlan, type DraftSelection } from './team-plan-selection';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate } from '../shared/card-schedule';
+import { IDEA_NOTES_LIMIT } from '../shared/ideas';
 import { WHITEBOARD_MAX_POSITION, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT } from '../shared/whiteboard-geometry';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../shared/whiteboard-free-line';
 import { containsKnownCredential } from './team-member-content-scan';
@@ -256,7 +257,7 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
     id(idea.id);
     ideaIds.add(idea.id);
     text(idea.title, 160, 'idea', index, false, idea.id);
-    text(idea.body, 8_000, 'idea', index, true, idea.id);
+    text(idea.body, IDEA_NOTES_LIMIT, 'idea', index, true, idea.id);
     valid(['idea','backlog','roadmap'].includes(idea.category) && (idea.cardId === null || cardMap.has(idea.cardId)));
   });
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { IDEA_NOTES_LIMIT } from '../shared/ideas';
 import { TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import type { TeamTrelloChange, TeamTrelloItem, TeamTrelloResult } from '../shared/team-trello';
 import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
@@ -29,7 +30,7 @@ function source(value: unknown) {
 }
 
 function text(value: unknown, body = false) {
-  if (typeof value !== 'string' || value.length > (body ? 8000 : 160) ||
+  if (typeof value !== 'string' || value.length > (body ? IDEA_NOTES_LIMIT : 160) ||
       (!body && (!value.trim() || /[\r\n\t]/.test(value))) ||
       /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ud800-\udfff]/u.test(value) ||
       suspiciousTeamPlanText(value)) throw Error(TEAM_ORDER_INVALID);

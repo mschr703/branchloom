@@ -3,6 +3,9 @@ import type { ProjectSnapshot } from './types';
 
 export type IdeaCategory = 'idea' | 'backlog' | 'roadmap';
 
+/** Matches the card description limit, so a collected source keeps its complete text on the way to the board. */
+export const IDEA_NOTES_LIMIT = 30_000;
+
 export interface IdeaPlacementBoardRow {
   id: string;
   title: string;

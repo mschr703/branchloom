@@ -311,6 +311,19 @@ it('permits archived cards only by hand and does not share if the preview is clo
   expect(document.querySelector('.tt-dialog .pp-row')).toBeNull();
 });
 
+it('explains a rejected selection with long descriptions and keeps the reload path', async () => {
+  await render();
+  await click('.team-trello-trigger');
+  await click(primary);
+  await click('.tt-dialog .pp-row input');
+  await click(primary);
+  accept.mockRejectedValueOnce(Error('The team server rejected the selection with long descriptions.'));
+  await click(primary);
+  expect(get('.tt-dialog [role="alert"]').textContent).toContain('8.000 Zeichen');
+  expect(get('.tt-dialog [role="alert"] button')).toBeTruthy();
+  expect(accept).toHaveBeenCalledOnce();
+});
+
 it('requires a new duplicate check after an uncertain result and prevents re-submission', async () => {
   await render();
   await click('.team-trello-trigger');

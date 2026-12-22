@@ -98,7 +98,7 @@ it('validates every item before writing, rejects hostile fields before connectin
     { ...check(a.sourceId), body: 'private' }, check(a.sourceId, a.sourceId.toUpperCase()),
     { ...collect(a), confirmed: false }, { ...collect(a), token: 'private' },
     collect(a, a), collect(a, { ...b, sourceId: 'wrong' }), collect(a, { ...b, listName: 'X'.repeat(161) }),
-    collect(a, { ...b, title: 'X'.repeat(161) }), collect(a, { ...b, description: 'X'.repeat(8001) }),
+    collect(a, { ...b, title: 'X'.repeat(161) }), collect(a, { ...b, description: 'X'.repeat(30_001) }),
     collect(a, { ...b, description: 'x'.repeat(7000) + ' password: secret-example' }),
     collect(a, { ...b, listName: 'api_key=synthetic' }), collect(a, { ...b, title: 'Topic\nName' }),
     collect(a, { ...b, title: 'Bearer private-value' }), collect(a, { ...b, title: '  ' }),

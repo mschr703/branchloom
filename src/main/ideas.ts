@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
-import type { Idea, IdeaCategory, IdeaPlacementBoardRow, IdeaPlacementDraft, IdeaReply, IdeaSelectionPreview, IdeaSynthesisPreview } from '../shared/ideas';
+import { IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoardRow, type IdeaPlacementDraft, type IdeaReply,
+  type IdeaSelectionPreview, type IdeaSynthesisPreview } from '../shared/ideas';
 import { resolveAgentLauncher } from './agent-launcher';
 import { requireProjectRecipient } from './project-chat-recipient';
 import type { StudioStore } from './store';
@@ -284,7 +285,7 @@ export function saveIdea(store: StudioStore, input: {
 }): Idea {
   store.project(input.projectId);
   const title = checkedText(input.title, 'Idea title', 160, true);
-  const body = checkedText(input.body, 'Idea notes', 8_000, false);
+  const body = checkedText(input.body, 'Idea notes', IDEA_NOTES_LIMIT, false);
   const category = checkedCategory(input.category);
   const turns = checkedTurns(input.turns);
   const requestedPlacement = checkedPlacementDraft(input.placementDraft);
@@ -503,7 +504,7 @@ export async function discussIdea(
   const turns = validateDraftTurns(input.turns);
   if (turns.at(-1)?.role !== 'user') throw new Error('The last idea turn must be from the user');
   const title = checkedText(input.title, 'Idea title', 160, false);
-  const body = checkedText(input.body, 'Idea notes', 8_000, false);
+  const body = checkedText(input.body, 'Idea notes', IDEA_NOTES_LIMIT, false);
   const category = checkedCategory(input.category);
   const verified = input.recipientKey === undefined ? null : requireProjectRecipient(store, input.recipientKey);
   const settings = verified?.settings ?? store.workflowAgentSettings();

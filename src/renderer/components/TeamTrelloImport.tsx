@@ -21,7 +21,7 @@ type Props = {
   onShared: (receipt: TeamTrelloReceipt) => void;
 };
 type Source = { input: TeamTrelloInput; name: string; preview: TrelloImportPreview };
-type Issue = 'tooLarge' | 'failed' | 'uncertain' | 'expired' | 'connectFailed' | 'disconnectFailed' | 'boardsFailed' | 'boardFailed' | 'changed';
+type Issue = 'tooLarge' | 'failed' | 'oldServer' | 'uncertain' | 'expired' | 'connectFailed' | 'disconnectFailed' | 'boardsFailed' | 'boardFailed' | 'changed';
 const needsLogin = (error: unknown) =>
   /Trello-Zugriff abgelaufen|neu verbinden|Trello ist noch nicht verbunden|TRELLO_AUTH|TRELLO_EXPIRED/i.test(String(error));
 const duplicate = (card: TrelloImportCard) => !!(card.importedIdeaId || card.importedCardId);
@@ -212,7 +212,8 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
     } catch (reason) {
       if (!alive.current) return;
       if (source.input.boardId && needsLogin(reason)) expire();
-      else setError(source.input.boardId && String(reason).includes('Review the Trello selection again') ? 'changed' : 'uncertain');
+      else setError(source.input.boardId && String(reason).includes('Review the Trello selection again') ? 'changed'
+        : String(reason).includes('rejected the selection with long descriptions') ? 'oldServer' : 'uncertain');
     } finally { lock.current = false; if (alive.current) setPending(undefined); }
   }
 

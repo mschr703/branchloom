@@ -4,7 +4,7 @@ import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, GripVertical, MessageCircle, Plus, Send } from 'lucide-react';
 import type { DraftTurn } from '../../shared/task-draft';
-import { currentIdeaPlacement, type Idea, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
+import { currentIdeaPlacement, IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
 import type { IdeaCardConversionPreview, ProjectSnapshot } from '../../shared/types';
 import { languageLocale, type LanguagePreference } from '../language';
 import type { Mutate } from './shared';
@@ -401,7 +401,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     </header>
     <form ref={editor} className="ideas-editor" onSubmit={(event) => void save(event)}>
       <div className="ideas-editor-head"><h3>{selectedLocked ? t.usedNote : draft.id ? t.edit : t.newNote}</h3><div className="ideas-editor-meta"><label>{t.area} <select aria-label={t.noteArea} value={draft.category} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, category: event.target.value as IdeaCategory }))}>{categories.map((category) => <option key={category} value={category}>{t[category]}</option>)}</select></label>{draft.id ? <button className="text-button" type="button" disabled={busy} onClick={() => switchTo()}><Plus size={15} /> {t.newNote}</button> : null}</div></div>
-      <label className="ideas-note-field"><span className="sr-only">{t.note}</span><textarea ref={noteField} rows={3} maxLength={8_000} value={draft.body} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, body: event.target.value }))} placeholder={t.placeholder} /></label>
+      <label className="ideas-note-field"><span className="sr-only">{t.note}</span><textarea ref={noteField} rows={3} maxLength={IDEA_NOTES_LIMIT} value={draft.body} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, body: event.target.value }))} placeholder={t.placeholder} /></label>
       <div className="ideas-editor-foot"><details className="ideas-title-option"><summary>{t.optional}</summary><label>{t.short}<input maxLength={160} value={draft.title} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, title: event.target.value }))} placeholder={t.firstLine} /></label></details><span className="ideas-dirty">{selectedLocked ? t.locked : dirty ? t.unsaved : draft.id ? t.saved : ''}</span><button className="primary-button" type="submit" disabled={busy || selectedLocked || Boolean(draft.id) && !dirty || !draft.title.trim() && !draft.body.trim()}>{draft.id ? t.save : t.capture}</button></div>
       {suggestion && (suggestion.suggestedTitle || suggestion.suggestedBody) ? <div className="ideas-suggestion"><strong>{t.suggestion}</strong>{suggestion.suggestedTitle ? <p>{suggestion.suggestedTitle}</p> : null}{suggestion.suggestedBody ? <small>{suggestion.suggestedBody}</small> : null}<button className="secondary-button" type="button" disabled={busy} onClick={() => { setDraft((old) => ({ ...old, title: suggestion.suggestedTitle || old.title, body: suggestion.suggestedBody || old.body, category: suggestion.suggestedCategory ?? old.category })); setSuggestion(null); }}>{t.apply}</button></div> : null}
     </form>

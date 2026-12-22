@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { IdeaCategory } from '../shared/ideas';
+import { IDEA_NOTES_LIMIT, type IdeaCategory } from '../shared/ideas';
 import type { TrelloIdeaComparison, TrelloIdeaImportResult, TrelloImportPreview } from '../shared/types';
 import type { ParsedTrelloCard } from './trello-import';
 import type { StudioStore } from './store';
@@ -17,7 +17,7 @@ export function previewTrelloIdeas(store: StudioStore, input: { projectId: strin
   const imported = new Map((store.db.prepare('SELECT source_id, source_title, source_body FROM trello_idea_imports WHERE project_id = ?').all(input.projectId) as Array<{ source_id: string; source_title: string | null; source_body: string | null }>).map((row) => [row.source_id, row]));
   const cards = preview.cards.map((card) => {
     const reason = card.reason ?? (card.title.length > 160 ? 'Ideentitel darf höchstens 160 Zeichen lang sein.'
-      : ideaNotes(card).length > 8_000 ? 'Trello-Notizen plus Quellenangaben überschreiten 8.000 Zeichen.' : null);
+      : ideaNotes(card).length > IDEA_NOTES_LIMIT ? 'Trello-Notizen plus Quellenangaben überschreiten 30.000 Zeichen.' : null);
     const baseline = imported.get(card.sourceId);
     const sourceChange: 'changed' | 'same' | 'unknown' | undefined = !baseline ? undefined : baseline.source_title === null || baseline.source_body === null ? 'unknown'
       : baseline.source_title === card.title && baseline.source_body === ideaNotes(card) ? 'same' : 'changed';
