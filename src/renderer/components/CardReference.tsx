@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { CardReferences, ReferencePreview, ReferenceRequest } from '../../shared/card-reference';
 import type { Card, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
+import { hostedTrashScope } from '../card-trash-source';
 import type { LanguagePreference } from '../language';
 import { referenceText } from './card-reference-language';
 import type { Mutate } from './shared';
@@ -15,13 +16,28 @@ export function ReferenceMark({ language, id }: { language: LanguagePreference; 
   return <span className="card-reference-mark" id={id}><BookOpen size={13} aria-hidden />{referenceText(language)('reference')}</span>;
 }
 
-export function CardReferenceDialog({ snapshot, mutate, ...props }: {
+type Host = {
+  /** Set where this device hosts the team of the project and holds its owner access. */
+  ownerMemberId?: string;
+  /** The team server saved a change. The board reads the project again. */
+  onTeamChange?: () => void;
+};
+
+/** A shared project needs its confirmed owner on this device. Everyone else decides in the team view. */
+export const canChangeReferences = (snapshot: ProjectSnapshot, ownerMemberId?: string) =>
+  !snapshot.team || !!hostedTrashScope(snapshot, ownerMemberId);
+
+export function CardReferenceDialog({ snapshot, mutate, ownerMemberId, onTeamChange, onDone, ...props }: Host & {
   snapshot: ProjectSnapshot; cardIds: string[]; action: ReferenceAction; language: LanguagePreference; mutate: Mutate;
   onDone: (notice: string) => void; dismiss: () => void;
 }) {
-  const send = (request: ReferenceRequest) => request.action === 'preview' ? window.studio.localCardReferences(request)
-    : mutate(() => window.studio.localCardReferences(request));
-  return <ReferenceDialog {...props} projectId={snapshot.project.id} queueRunning={snapshot.queue?.state === 'running'} send={send} />;
+  const scope = hostedTrashScope(snapshot, ownerMemberId);
+  const send = (request: ReferenceRequest) => scope
+    ? window.studio.teamCardReferences({ workspaceId: scope.workspaceId, expectedMemberId: scope.expectedMemberId, request })
+    : request.action === 'preview' ? window.studio.localCardReferences(request)
+      : mutate(() => window.studio.localCardReferences(request));
+  return <ReferenceDialog {...props} projectId={snapshot.project.id} queueRunning={snapshot.queue?.state === 'running'} shared={!!scope} send={send}
+    onDone={notice => { onDone(notice); if (scope) onTeamChange?.(); }} />;
 }
 
 /** One preview for a single card and for a selection. Only the exact state shown here can be confirmed. */
@@ -100,7 +116,7 @@ export function ReferenceDialog({ projectId, cardIds, action, language, queueRun
 }
 
 /** Shown on the opened card, where the start button stays disabled. */
-export function CardReferenceNotice({ card, snapshot, language, mutate }: {
+export function CardReferenceNotice({ card, snapshot, language, mutate, ...host }: Host & {
   card: Card; snapshot: ProjectSnapshot; language: LanguagePreference; mutate: Mutate;
 }) {
   const [open, setOpen] = useState(false);
@@ -108,8 +124,8 @@ export function CardReferenceNotice({ card, snapshot, language, mutate }: {
   if (!snapshot.references?.includes(card.id)) return null;
   return <div className="card-reference-notice" role="note">
     <ReferenceMark language={language} /><span>{t('locked')}</span>
-    {!snapshot.team && <button className="secondary-button small" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('restore')} …</button>}
-    {open && <CardReferenceDialog snapshot={snapshot} cardIds={[card.id]} action="restore" language={language} mutate={mutate}
+    {canChangeReferences(snapshot, host.ownerMemberId) && <button className="secondary-button small" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('restore')} …</button>}
+    {open && <CardReferenceDialog {...host} snapshot={snapshot} cardIds={[card.id]} action="restore" language={language} mutate={mutate}
       onDone={() => undefined} dismiss={() => setOpen(false)} />}
   </div>;
 }

@@ -7,7 +7,7 @@ import { boardLabels } from '../board-language';
 import { trashBoardCard, type TrashChange } from '../card-trash-source';
 import type { LanguagePreference } from '../language';
 import { cardPanelCopy } from './card-panel-language';
-import { CardReferenceDialog, type ReferenceAction } from './CardReference';
+import { canChangeReferences, CardReferenceDialog, type ReferenceAction } from './CardReference';
 import { referenceText } from './card-reference-language';
 import { TrashChangeDialog, trashDone } from './CardTrash';
 import { localArchiveText } from './local-archive-language';
@@ -146,7 +146,7 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
       {!commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
         onClick={() => void changeArchive()}>{card.archivedAt ? <RotateCcw size={15} aria-hidden /> : <Archive size={15} aria-hidden />}
         {card.archivedAt ? panel.restore : panel.archive}</button>}
-      {!snapshot.team && !commands.bulk && !card.archivedAt && <button type="button" disabled={busy} aria-haspopup="dialog"
+      {canChangeReferences(snapshot, activity?.ownerMemberId) && !commands.bulk && !card.archivedAt && <button type="button" disabled={busy} aria-haspopup="dialog"
         onClick={() => { setMenu(undefined); commands.onNotice(''); setReference(referenceAction); }}>
         <BookOpen size={15} aria-hidden />{referenceText(language)(referenceAction)} …</button>}
       {trashChange && !commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
@@ -156,6 +156,7 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
       {error && <p className="card-quick-error" role="alert">{error}</p>}
     </div>, document.body)}
     {reference && <CardReferenceDialog snapshot={snapshot} cardIds={[card.id]} action={reference} language={language}
+      ownerMemberId={activity?.ownerMemberId} onTeamChange={commands.onTeamChange}
       mutate={commands.mutate} onDone={commands.onNotice} dismiss={() => { setReference(undefined); anchor.current?.focus(); }} />}
     {trash && <TrashChangeDialog change={trash} language={language} team={!!snapshot.team}
       close={stale => { setTrash(undefined); if (stale && snapshot.team) commands.onTeamChange(); }}

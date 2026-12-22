@@ -1,5 +1,5 @@
 import { ProjectPlanningButton } from './ProjectPlanning';
-import { CardReferenceDialog, ReferenceMark, type ReferenceAction } from './CardReference';
+import { canChangeReferences, CardReferenceDialog, ReferenceMark, type ReferenceAction } from './CardReference';
 import { referenceText } from './card-reference-language';
 import { hostedTrashScope, localTrash, sharedTrash } from '../card-trash-source';
 import { CardTrashButton } from './CardTrash';
@@ -517,7 +517,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
               setConfirmBulkPriority({ cardIds: selectedBulkCards.map((card) => card.id), priority: bulkPriority, changeCount: bulkPriorityCount });
             }}>{t('reviewPriority')}</button>
             {bulkPriority && !bulkPriorityCount ? <span className="board-bulk-note">{t('samePriority')}</span> : null}
-            {!snapshot.team && <button className="secondary-button small" type="button" disabled={bulkBusy} aria-haspopup="dialog" onClick={() => {
+            {canChangeReferences(snapshot, memberActivity?.ownerMemberId) && <button className="secondary-button small" type="button" disabled={bulkBusy} aria-haspopup="dialog" onClick={() => {
               setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice('');
               setBulkReference({ action: bulkReferenceAction, cardIds: selectedBulkCards.map(card => card.id) });
             }}>{referenceText(language)(bulkReferenceAction)} …</button>}
@@ -531,6 +531,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     {confirmBulkArchive && selectedBulkCards.length ? <BulkArchiveConfirmation language={language} count={selectedBulkCards.length} busy={bulkBusy} onConfirm={() => void applyBulk('archive')} onCancel={() => setConfirmBulkArchive(false)} /> : null}
     {confirmBulkPriority ? <BulkPriorityConfirmation language={language} selectedCount={confirmBulkPriority.cardIds.length} changeCount={confirmBulkPriority.changeCount} priorityLabel={t(confirmBulkPriority.priority)} busy={bulkBusy} onConfirm={() => void applyBulkPriority()} onCancel={() => setConfirmBulkPriority(null)} /> : null}
     {bulkReference && <CardReferenceDialog snapshot={snapshot} {...bulkReference} language={language} mutate={mutate}
+      ownerMemberId={memberActivity?.ownerMemberId} onTeamChange={refreshTeam}
       onDone={notice => { setBulkIds(new Set()); setBulkNotice(notice); }} dismiss={() => setBulkReference(undefined)} />}
     {bulkNotice ? <p className="board-bulk-result" role="status">{bulkNotice}</p> : null}
     <p className="sr-only" role="status" aria-live="polite">{announcement}</p>

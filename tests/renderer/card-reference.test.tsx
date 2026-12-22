@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { saveBoardLayout } from '../../src/renderer/board-view-preference';
 import { filterBoardCards } from '../../src/renderer/board-filters';
 import { BoardView } from '../../src/renderer/components/BoardView';
+import { CardReferenceNotice } from '../../src/renderer/components/CardReference';
 import type { ReferencePreview, ReferenceRequest } from '../../src/shared/card-reference';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
@@ -22,7 +23,7 @@ const base: ProjectSnapshot = {
 const row = (id: string, more: Partial<ReferencePreview> = {}): ReferencePreview => ({ id, title: base.cards.find(item => item.id === id)!.title,
   columnName: 'To Do', stamp: 'stamp-' + id, reference: false, protection: null, waiting: [], runs: 0, ...more });
 
-async function board(initial = base, layout: 'kanban' | 'table' = 'kanban') {
+async function board(initial = base, layout: 'kanban' | 'table' = 'kanban', ownerMemberId?: string) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -39,7 +40,10 @@ async function board(initial = base, layout: 'kanban' | 'table' = 'kanban') {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { localCardReferences: request, hostedTeamMemberActivity: async () => null,
+  const shared = vi.fn((input: { workspaceId: string; expectedMemberId: string; request: ReferenceRequest }) => request(input.request));
+  const onTeamCardChanged = vi.fn(async () => undefined);
+  vi.stubGlobal('studio', { localCardReferences: request, teamCardReferences: shared,
+    hostedTeamMemberActivity: async () => ownerMemberId ? { ownerMemberId, observedAt: stamp, runs: [] } : null,
     cardRunGate: async (cardId: string) => ({ projectId: 'p', cardId, dependencies: [] }) });
   saveBoardLayout(localStorage, 'p', layout);
   onTestFinished(async () => {
@@ -49,12 +53,12 @@ async function board(initial = base, layout: 'kanban' | 'table' = 'kanban') {
   });
   // The app reports a failed change itself and returns null.
   const mutate = async <T,>(action: () => Promise<T>) => { try { return await action(); } catch { return null; } };
-  const render = (snapshot: ProjectSnapshot) => act(async () => { root.render(<BoardView snapshot={snapshot} mutate={mutate} />); });
+  const render = (snapshot: ProjectSnapshot) => act(async () => { root.render(<BoardView snapshot={snapshot} mutate={mutate} onTeamCardChanged={onTeamCardChanged} />); });
   await render(initial);
   const button = (label: string, scope: ParentNode = document) =>
     [...scope.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === label);
   const dialog = () => document.querySelector<HTMLDialogElement>('dialog.card-reference')!;
-  return { host, render, button, dialog, calls, setRows(next: ReferencePreview[]) { rows = next; }, setFail(next: boolean) { fail = next; },
+  return { host, render, button, dialog, calls, request, shared, onTeamCardChanged, setRows(next: ReferencePreview[]) { rows = next; }, setFail(next: boolean) { fail = next; },
     changes: () => calls.filter(call => call.action === 'convert' || call.action === 'restore'),
     click: (label: string, scope?: ParentNode) => act(async () => { button(label, scope)!.click(); }),
     menu: (index = 0) => act(async () => { host.querySelectorAll<HTMLButtonElement>('.card-quick-trigger')[index]!.click(); }) };
@@ -155,6 +159,61 @@ describe('turning cards into references on the board', () => {
     const f = await board({ ...base, team: { workspaceId: 'w', revisions: { coin: 1, map: 1, shop: 1 } } });
     await f.menu();
     expect(f.button('Zur Referenz machen …')).toBeUndefined();
+  });
+
+  it.each(['kanban', 'table'] as const)('takes the way of the team when this device hosts it in %s', async layout => {
+    const team = { workspaceId: 'w', revisions: { coin: 1, map: 1, shop: 1 } };
+    const f = await board({ ...base, team }, layout, 'owner');
+    await f.menu();
+    await f.click('Zur Referenz machen …');
+    expect(f.dialog().textContent).toContain('Das gilt für alle im Projekt.');
+    await f.click('Zur Referenz machen (1)', f.dialog());
+    // The team server checks the owner again. The local shortcut stays closed for a shared project.
+    expect(f.shared.mock.calls.map(([input]) => [input.workspaceId, input.expectedMemberId, input.request.action])).toEqual([['w', 'owner', 'preview'], ['w', 'owner', 'convert']]);
+    expect(f.request).toHaveBeenCalledTimes(2);
+    expect(f.onTeamCardChanged).toHaveBeenCalledOnce();
+    await f.render({ ...base, team, references: ['coin'] });
+    await f.menu();
+    f.setRows([row('coin', { reference: true })]);
+    await f.click('Wieder zur Aufgabe machen …');
+    await f.click('Wieder zur Aufgabe machen (1)', f.dialog());
+    expect(f.shared.mock.lastCall?.[0]).toMatchObject({ workspaceId: 'w', request: { action: 'restore', cards: [{ id: 'coin' }] } });
+  });
+
+  it('changes a selection of the hosted team in one step', async () => {
+    const f = await board({ ...base, team: { workspaceId: 'w', revisions: { coin: 1, map: 1, shop: 1 } } }, 'kanban', 'owner');
+    await f.click('Karten auswählen');
+    await act(async () => { f.host.querySelector<HTMLInputElement>('.board-bulk-all input')!.click(); });
+    await f.click('Zur Referenz machen …', f.host.querySelector('.board-bulk-actions')!);
+    f.setFail(true);
+    await f.click('Zur Referenz machen (3)', f.dialog());
+    expect(f.dialog().querySelector('[role=alert]')?.textContent).toContain('Es wurde nichts übernommen');
+    expect(f.onTeamCardChanged).not.toHaveBeenCalled();
+    f.setFail(false);
+    await f.click('Neu prüfen', f.dialog());
+    await f.click('Zur Referenz machen (3)', f.dialog());
+    expect(f.shared.mock.lastCall?.[0].request).toMatchObject({ action: 'convert', cards: [{ id: 'coin' }, { id: 'map' }, { id: 'shop' }] });
+    expect(f.onTeamCardChanged).toHaveBeenCalledOnce();
+  });
+
+  it('offers the way back on the opened card only where this device hosts the team', async () => {
+    const f = await board({ ...base, team: { workspaceId: 'w', revisions: { coin: 1 } } }, 'kanban', 'owner');
+    const host = document.createElement('div'), root = createRoot(host);
+    document.body.append(host);
+    onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); });
+    const show = (ownerMemberId?: string) => act(async () => {
+      root.render(<CardReferenceNotice card={base.cards[0]!} language="de" mutate={async action => action()} ownerMemberId={ownerMemberId} onTeamChange={() => void f.onTeamCardChanged()}
+        snapshot={{ ...base, team: { workspaceId: 'w', revisions: { coin: 1 } }, references: ['coin'] }} />);
+    });
+    await show();
+    expect(host.textContent).toContain('Kein Agent kann diese Karte starten');
+    expect(host.querySelector('button')).toBeNull();
+    await show('owner');
+    f.setRows([row('coin', { reference: true })]);
+    await f.click('Wieder zur Aufgabe machen …', host);
+    await f.click('Wieder zur Aufgabe machen (1)', f.dialog());
+    expect(f.shared.mock.lastCall?.[0].request).toMatchObject({ action: 'restore' });
+    expect(f.onTeamCardChanged).toHaveBeenCalledOnce();
   });
 
   it('keeps archived references out of the reference filter', () => {
