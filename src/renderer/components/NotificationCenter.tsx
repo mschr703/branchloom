@@ -22,6 +22,8 @@ import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeam
   type TeamReminderAccount, type TeamReminderPreferences } from '../team-calendar-reminders';
 import { readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification,
   type NotificationPreferences } from '../notification-preferences';
+import { useBackgroundReminders, useClickedReminder } from '../background-reminders';
+import { BackgroundReminderSettings } from './BackgroundReminderSettings';
 import { ReleaseUpdateNotice } from './ReleaseUpdateNotice';
 import { CommunityNotice } from './CommunityNotice';
 import './notification-center.css';
@@ -159,8 +161,10 @@ const preferenceOptions = ['teamMessages', 'teamCardDue', 'agentRuns', 'workflow
 type NotificationError = '' | 'calendarError' | 'teamError' | 'runError' | 'eventStale' | 'teamStale' | 'runStale' | 'accessError';
 
 export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard,
-  activeProjectId, reminderAccount, completedWork = false, language = 'de' }: {
+  activeProjectId, reminderAccount, teamsReady = true, completedWork = false, language = 'de' }: {
   completedWork?: boolean;
+  /** False while the shared projects of this device are still loading. */
+  teamsReady?: boolean;
   reminderAccount?: TeamReminderAccount | null;
   onOpenItem: (item: GlobalInboxItem) => void;
   onOpenInbox: () => void;
@@ -206,6 +210,9 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const runBaselinesRef = useRef(runBaselines);
   runBaselinesRef.current = runBaselines;
   const [reminderPreferences, setReminderPreferences] = useState(() => readTeamReminderPreferences(availableStorage()));
+  const background = useBackgroundReminders(availableStorage, reminderPreferences, language);
+  const [clickedError, setClickedError] = useState<'' | 'eventStale' | 'accessError'>('');
+  useClickedReminder(teamsReady, onOpenTeamCalendar, (reason) => { setClickedError(reason); setOpen(true); });
   const [calendarNotices, setCalendarNotices] = useState<TeamCalendarNotice[]>([]);
   const [calendarLimited, setCalendarLimited] = useState(false);
   const [calendarError, setCalendarError] = useState<NotificationError>('');
@@ -456,7 +463,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   }, [update?.phase]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setClickedError(''); return; }
     const outside = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); trigger.current?.focus(); } };
     document.addEventListener('mousedown', outside);
@@ -599,8 +606,11 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
               disabled={!reminderPreferences.enabled && !preferences.teamCardDue} onChange={(event) =>
                 changeReminderPreferences({ quietEnd: event.currentTarget.value })} /></label></div>
           <p>{t.scopeHint}</p>
+          <BackgroundReminderSettings status={background.status} paused={!reminderPreferences.enabled} language={language}
+            onSave={background.save} onRefresh={background.refresh} />
         </div>
         <p>{t.deviceHint}</p></fieldset> : null}
+      {clickedError ? <p className="notification-error" role="status">{t[clickedError]}</p> : null}
       {preferences.updates && update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} language={language} /> : null}
       {reminderPreferences.enabled && activeProjectId && onOpenTeamCalendar &&
         (calendarNotices.length > 0 || calendarError || calendarLimited) ? <>

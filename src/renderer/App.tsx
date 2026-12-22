@@ -1178,6 +1178,7 @@ export function App() {
             }}><MessageCircle size={17} aria-hidden="true" />
             {feed.unread > 0 && <span className="agent-unread" aria-hidden="true">{feed.unread > 99 ? '99+' : feed.unread}</span>}</button>}
           <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem}
+            teamsReady={!teamProjects.loading}
             completedWork={hasCompletedWork(localSnapshot)}
             reminderAccount={connection && !accessLost ? { workspaceId: connection.workspaceId, memberId: connection.memberId } : null}
             onOpenInbox={() => setView('decisions')} onOpenTeamDiscussion={async (target) => {

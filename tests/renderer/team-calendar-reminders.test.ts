@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TeamCalendarEvent } from '../../src/shared/team-calendar';
-import { DEFAULT_TEAM_REMINDER_PREFERENCES, clearTeamReminderState, dismissTeamReminder,
+import { DEFAULT_TEAM_REMINDER_PREFERENCES, allTeamReminderMarks, clearTeamReminderState, dismissTeamReminder,
   dueTeamReminders, loadTeamReminderState, readTeamReminderPreferences, saveTeamReminderPreferences,
   snoozeTeamReminder, type TeamReminderScope } from '../../src/renderer/team-calendar-reminders';
 
@@ -162,5 +162,22 @@ describe('team calendar reminder state', () => {
     expect(due).toHaveLength(1);
     expect(new Date(due[0]!.dueAt).getHours()).toBe(8);
     expect(new Date(due[0]!.dueAt).getDate()).toBe(29);
+  });
+
+  it('collects finished reminders of every team even if one saved entry is damaged', () => {
+    const other = { ...scope, workspaceId: '66666666-6666-4666-8666-666666666666' };
+    const first = `${meeting().id}@${meeting().startsAt}`;
+    const second = `77777777-7777-4777-8777-777777777777@${meeting().startsAt}`;
+    window.localStorage.setItem('unrelated', '{');
+    dismissTeamReminder(window.localStorage, scope, loadTeamReminderState(window.localStorage, scope), first);
+    window.localStorage.setItem('branchloom:team-calendar-reminders:v1:damaged', '{');
+    snoozeTeamReminder(window.localStorage, other, loadTeamReminderState(window.localStorage, other), second, at('2026-12-05T10:30:00.000Z'));
+    for (const order of [0, 1]) {
+      const keys = Array.from({ length: window.localStorage.length }, (_, index) => window.localStorage.key(index)!);
+      if (order) keys.reverse();
+      expect(allTeamReminderMarks({ length: keys.length, key: (index) => keys[index] ?? null,
+        getItem: (key) => window.localStorage.getItem(key) })).toEqual({ dismissed: [first], snoozed: { [second]: '2026-12-05T10:30:00.000Z' } });
+    }
+    expect(allTeamReminderMarks(null)).toEqual({ dismissed: [], snoozed: {} });
   });
 });

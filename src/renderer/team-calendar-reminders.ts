@@ -45,6 +45,22 @@ export function loadTeamReminderState(storage: Pick<Storage, 'getItem' | 'setIte
   return state;
 }
 
+/** Finished and postponed reminders of every team on this device. They contain IDs and times only. */
+export function allTeamReminderMarks(storage: Pick<Storage, 'getItem' | 'key' | 'length'> | null):
+  Pick<TeamReminderState, 'dismissed' | 'snoozed'> {
+  const marks: Pick<TeamReminderState, 'dismissed' | 'snoozed'> = { dismissed: [], snoozed: {} };
+  for (let index = 0; index < (storage?.length ?? 0); index++) {
+    const key = storage!.key(index);
+    if (!key?.startsWith(STATE_PREFIX)) continue;
+    let saved: unknown;
+    try { saved = JSON.parse(storage!.getItem(key) ?? 'null'); } catch { continue; }
+    const { dismissed, snoozed } = cleanTeamReminderMarks(saved);
+    marks.dismissed.push(...dismissed);
+    Object.assign(marks.snoozed, snoozed);
+  }
+  return marks;
+}
+
 export function clearTeamReminderState(storage: Pick<Storage, 'removeItem'> | null,
   scope: TeamReminderScope): void {
   try { storage?.removeItem(storageKey(scope)); } catch { /* Access clearing must not crash the view. */ }

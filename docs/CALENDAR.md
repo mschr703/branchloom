@@ -26,7 +26,29 @@ In **Mitteilungen anpassen → Teamkalender-Erinnerungen**, each person can turn
 
 A catch-up reminder that became due before quiet hours also stays hidden if Branchloom first resumes during the quiet period. It appears after quiet hours only when the coordinator still returns the confirmed event, the member still participates, and the 24-hour catch-up limit has not expired. This is checked at the actual delivery time, not just at the original scheduled reminder time.
 
-This delivery is in-app and per device; it is not an operating-system push or a server-side scheduler. It cannot notify while Branchloom is closed. Separate devices signed in as the same member do not share dismissal state. Events without an explicit participant do not trigger personal reminders, since an empty participant list can also result from revoked members being filtered on read. Project-wide reminder audiences, AI-extracted commitments, preparation summaries and an actual two-device test are still open.
+This delivery is in-app and per device; it is not a push message or a server-side scheduler. The bell needs an open window. The next section describes the separate option for a closed app. Separate devices signed in as the same member do not share dismissal state. Events without an explicit participant do not trigger personal reminders, since an empty participant list can also result from revoked members being filtered on read. Project-wide reminder audiences, AI-extracted commitments, preparation summaries and an actual two-device test are still open.
+
+## Reminders after closing Branchloom
+
+**Mitteilungen anpassen → Teamkalender-Erinnerungen → Auch erinnern, wenn Branchloom beendet ist** is off until a person turns it on for this device. It is available only in the installed Windows app. A portable copy or source run has no lasting place that Windows can start and name in a notification, so the option stays disabled there.
+
+When it is on, Branchloom registers one task for the signed-in Windows user in the Windows Task Scheduler. The task needs no administrator rights and never wakes the computer. It starts Branchloom without a window at the next known reminder times and every 15 minutes in between. Each check reads the current events of all saved teams with the saved access, shows due reminders as Windows notifications and ends.
+
+- **Closed window:** Closing the last window ends Branchloom on Windows. The scheduled check covers this case.
+- **Computer off, asleep or signed out:** Nothing runs. After the next sign-in or wake-up, Windows starts a missed check. A reminder is then caught up once if the event has not ended yet.
+- **Moved event:** The confirmed new time replaces the old one. A person who already got a reminder gets one more for the new time.
+- **Cancelled or deleted event, removed participant, lost access, signed-out team:** The next confirmed answer removes the planned reminder. This is checked again at the moment of delivery.
+- **No connection:** Branchloom tries again for about half a minute. After that, it shows only the last confirmed time, says when that was confirmed and states that the current status could not be checked. It does not show the title.
+- **Quiet hours and lead time:** The same rules as in the bell apply, including clock changes. A reminder that would leave quiet hours after the event has ended is dropped.
+- **Lock screen:** While Windows is locked or its state is unknown, the notification shows only the time.
+
+Each event time is announced at most once per device. Snoozing in the bell asks for exactly one more reminder; dismissing it there also stops the notification. The choice is saved before the notification is shown, so a crash can lose one reminder but cannot repeat it. If Windows refuses a notification, the next check tries again and the settings name the problem.
+
+A team that this device hosts is read from its own database during the check, because its coordinator closes together with Branchloom. The check opens this database read-only and starts no agents, terminals or migrations. If a person opens Branchloom during a check, the check ends and the window opens.
+
+`background-reminders.json` in the Branchloom profile contains scoped IDs, times, the reminder settings and the result of the last check. It never contains titles, agendas or access data. Turning the option off removes the task and the planned times. Uninstalling removes the task as well. Clicking a notification opens the event only after access, cancellation and participation have been checked again.
+
+The settings report success only after Windows has actually started a check. `npm run smoke:background-reminders` checks the whole flow on Windows with a synthetic team and a disposable profile, including the real Task Scheduler and the Windows notification history. It runs as a scheduled task itself, removes everything it created and never changes the task of an installed Branchloom.
 
 ## After a card review
 
