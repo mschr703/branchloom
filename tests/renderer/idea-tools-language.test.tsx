@@ -214,7 +214,7 @@ describe('idea tools in the app language', () => {
 });
 
 describe('messages from the core', () => {
-  const source = (name: string) => readFileSync(resolve(__dirname, '../../src/main', name), 'utf8');
+  const source = (name: string) => readFileSync(resolve(__dirname, '../../src/main', name), 'utf8').replaceAll('\r\n', '\n');
   const thrown = (text: string) => [...text.matchAll(/new Error\((?:body\.error \? )?(?:'([^']+)'|`([^`]+)`)/g)].map((match) => (match[1] ?? match[2]!).replace(/\$\{[^}]+\}/g, '7'));
   const ideas = source('ideas.ts');
   const messages = [...['trello-connection.ts', 'trello-sign-in.ts', 'trello-import.ts', 'trello-ideas.ts', 'idea-matches.ts'].flatMap((name) => thrown(source(name))),
