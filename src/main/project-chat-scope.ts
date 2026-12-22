@@ -1,5 +1,5 @@
 import type { ProjectChatInput } from '../shared/project-chat';
-import { asksForProjectPlan } from './project-card-context';
+import { asksForProjectPlan, withoutAnyProject } from './project-card-context';
 
 export const chatText = {
   de: { general: 'Allgemein', missing: 'Dazu finde ich im Projekt noch keinen Beleg. Wie heißt die passende Karte oder welche Nummer hat sie?' },
@@ -22,8 +22,6 @@ const words = (...patterns: string[]) => new RegExp(`(?<!\\p{L})(?:${patterns.jo
 
 const projectWords = words('unser\\p{L}*', 'projekt\\p{L}*', 'karten?', 'aufgaben?', 'board', 'status', 'stand', 'fertig', 'geplant', 'umgesetzt', 'offen', 'bereits', 'wurden?',
   'our', 'project', 'cards?', 'tasks?', 'finished', 'done', 'planned', 'implemented', 'notre', 'nos', 'projet', 'cartes?', 'наш\\p{L}*', 'проект\\p{L}*', 'карточк\\p{L}*');
-/** "A project" is any project, not this one. "Allgemein" would otherwise count as the overview word "all". */
-const anyProject = /(?<!\p{L})(?:allgemein\p{L}*|(?:ein(?:e[mnrs]?)?|an?|une?) (?:\p{L}+ )?(?:projekt\p{L}*|project|projet|karte|card|carte|aufgabe|task|board|plan|roadmap))(?!\p{L})/gu;
 /** Wishes and requests for ideas can be discussed even if they mention the own project. */
 const advice = words('(?:ich|wir|man) (?:soll|will|woll|möcht|könn|brauch|hätte)\\p{L}*', '(?:soll|woll|möcht|könn)\\p{L}* (?:ich|wir|man)',
   'hilf', 'helfen', 'ideen?', 'tipps?', 'vorschl\\p{L}*', 'empf(?:ehl|iehl)\\p{L}*', 'worauf', 'brainstorm\\p{L}*',
@@ -43,8 +41,7 @@ const pointsBack = words('das', 'dies', 'davon', 'dazu', 'damit', 'dafür', 'dar
 function messageScope(text: string, context: ChatScope | null): ChatScope {
   const wish = advice.test(text);
   if (/#[\da-f]+|[a-f0-9]{8}-[a-f0-9]{4}-/u.test(text)) return 'project';
-  const own = text.replace(anyProject, ' ');
-  if (!wish && (projectWords.test(own) || asksForProjectPlan(own) || /我们的|项目|卡片|进度/u.test(text))) return 'project';
+  if (!wish && (projectWords.test(withoutAnyProject(text)) || asksForProjectPlan(text) || /我们的|项目|卡片|进度/u.test(text))) return 'project';
   if (context === 'project') {
     if (followUpQuestion.test(text)) return wish ? 'open' : 'project';
     if (shortReply.test(text) || pointsBack.test(text)) return 'open';

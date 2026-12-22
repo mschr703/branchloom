@@ -61,6 +61,7 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
         </li>; })}</ul> : null}
       <div className="team-manager-reply-evidence"><span>{t('suggestion')}</span>
         {reply.usesDescriptions && !reply.restricted ? <span>{t('audience')}</span> : null}
+        {reply.citedCards?.length === 0 && !reply.restricted ? <span>{t('noCard')}</span> : null}
         <span>{t('sources')}</span>{reply.citedMessageIds.map((id) => visibleMessageIds.has(id) ?
           <button key={id} type="button" onClick={() => onOpenSource(id)}
             aria-label={t('showSource', id)}>{t('message', id.slice(0, 8))}</button>

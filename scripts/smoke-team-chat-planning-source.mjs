@@ -401,6 +401,7 @@ try {
   await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-reply')]
     .find((item) => item.textContent.includes('First agree on the review owner and navigation scope.') &&
       item.textContent.includes('AI-Vorschlag · keine Planänderung') &&
+      item.textContent.includes('Keine Karte belegt diese Antwort') &&
       item.querySelector('[aria-label^="Quellnachricht"]')))`), 'source-cited manager reply in owner UI', 30_000);
   const managerReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({ expectedMemberId: ${JSON.stringify(hosted.members[0].id)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},

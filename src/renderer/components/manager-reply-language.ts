@@ -31,6 +31,8 @@ const copy = {
   asked: line('Gefragt:', 'Asked:', 'Question :', '问题：', 'Вопрос:'),
   suggestion: line('AI-Vorschlag · keine Planänderung', 'AI suggestion · plan unchanged', 'Suggestion de l’IA · plan inchangé',
     'AI 建议 · 计划未更改', 'Предложение ИИ · план не изменён'),
+  noCard: line('Keine Karte belegt diese Antwort', 'No card backs this reply', 'Aucune carte n’étaye cette réponse',
+    '没有卡片可作为此回复的依据', 'Ни одна карточка не подтверждает этот ответ'),
   sources: line('Quellen:', 'Sources:', 'Sources :', '来源：', 'Источники:'),
   cards: line('Karten zur Antwort', 'Cards for this reply', 'Cartes liées à la réponse', '回复所依据的卡片', 'Карточки к ответу'),
   asOf: line('Stand {date}', 'As of {date}', 'État au {date}', '截至 {date}', 'На {date}'),
