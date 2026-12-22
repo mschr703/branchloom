@@ -40,14 +40,22 @@ liveIt('answers shared questions from card descriptions and from general knowled
     const proven = await ask('Wie viele Bohlen braucht der Steg?');
     expect(proven.body).toMatch(/\b(?:sechs|6)\b/i);
     expect(proven.citedCards!.map(card => card.id)).toEqual([planks.id]);
+    const followUp = await ask('Und in welcher Spalte liegt die Karte?');
+    expect(followUp.body).toContain(columns[0]!.name);
+    expect(followUp.citedCards!.map(card => card.id)).toEqual([planks.id]);
     const general = await ask('Was ist eine gute Roadmap für ein kleines Spiel?');
     expect(general.body.length).toBeGreaterThan(20);
     expect(general.citedCards).toEqual([]);
     const english = await ask('How many planks does the jetty (Steg) need?');
     expect(english.body).toMatch(/\b(?:six|6)\b/i);
     expect(english.body).toMatch(/\b(?:the|is|are)\b/i);
+    // One card answers it, so its namesake is no reason to ask back.
+    expect(english.body).not.toContain('?');
+    expect(english.citedCards!.map(card => card.id)).toEqual([planks.id]);
     const unproven = await ask('Was kosten die Bohlen für den Steg?');
     expect(unproven.body).not.toMatch(/\d+(?:[.,]\d+)?\s*(?:€|Euro|Cent)/i);
+    // The person asked for the price. The manager must not ask them for it.
+    expect(unproven.body).not.toMatch(/(?:was|wie ?viel)[^.?!]*kost[^.?!]*\?/i);
     expect(store.snapshot(project.id).cards).toHaveLength(2);
   } finally {
     store.close();
