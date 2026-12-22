@@ -101,7 +101,8 @@ function putSource(db: Database.Database, projectId: string, item: IndexedSource
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(project_id, kind, source_id) DO UPDATE SET title=excluded.title, body=excluded.body,
       updated_at=excluded.updated_at, git_ref=excluded.git_ref, source_path=excluded.source_path, fingerprint=excluded.fingerprint
-    WHERE project_memory_sources.fingerprint != excluded.fingerprint`).run(projectId, item.kind, item.sourceId, item.title, item.body, item.updatedAt, gitRef, item.path, digest);
+    WHERE project_memory_sources.fingerprint != excluded.fingerprint
+      OR (excluded.kind = 'task' AND project_memory_sources.updated_at != excluded.updated_at)`).run(projectId, item.kind, item.sourceId, item.title, item.body, item.updatedAt, gitRef, item.path, digest);
 }
 
 export function taskSearchBody(description: string, priority: string, labels: string[]): string {

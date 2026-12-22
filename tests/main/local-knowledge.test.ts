@@ -99,6 +99,45 @@ it('rechecks the actual task before sending the prompt and validates the reply a
   expect(transport).toHaveBeenCalledTimes(2);
 });
 
+it('keeps independently selected task matches and literal run excerpts in their original citation order', async () => {
+  const { service, store, input, card, transport } = fixture();
+  const task = searchProjectMemoryIndex(store, { projectId: input.projectId, kind: 'task', query: '' })
+    .hits.find(hit => hit.sourceId === card.id)!;
+  const semantic: KnowledgeSource = { kind: 'task', semantic: true, sourceId: task.sourceId,
+    title: task.title, snippet: task.snippet, updatedAt: task.updatedAt };
+  const run = input.sources[1]!;
+  const selected = { ...input, sources: [run, semantic] };
+  await expect(service.ask(selected)).resolves.toMatchObject({ citations: [2, 1] });
+  const body = JSON.parse(String(transport.mock.calls.find(([url]) => String(url).endsWith('/chat'))![1]!.body));
+  expect(JSON.parse(body.messages[1].content).sources).toMatchObject([
+    { number: 1, excerpt: run.snippet }, { number: 2, excerpt: semantic.snippet },
+  ]);
+  expect(JSON.stringify(body)).not.toContain('Excluded data');
+  transport.mockClear();
+  await expect(service.ask({ ...input, sources: [semantic, input.sources[0]!] })).rejects.toThrow('STALE');
+  await expect(service.ask({ ...input, sources: [{ ...run, semantic: true }] })).rejects.toThrow('STALE');
+  expect(transport).not.toHaveBeenCalled();
+});
+
+it('accepts ordinary slashes in a question but discards a late answer after its task moves', async () => {
+  const { service, store, input, card, transport } = fixture();
+  store.db.prepare('UPDATE cards SET updated_at=? WHERE id=?').run('2025-01-02T03:04:05.000Z', card.id);
+  syncTasks(store, input.projectId);
+  const task = searchProjectMemoryIndex(store, { projectId: input.projectId, kind: 'task', query: '' })
+    .hits.find(hit => hit.sourceId === card.id)!;
+  const semantic: KnowledgeSource = { kind: 'task', semantic: true, sourceId: task.sourceId,
+    title: task.title, snippet: task.snippet, updatedAt: task.updatedAt };
+  const request = { ...input, query: 'UI/UX', question: 'Does CI/CD cover 1/2 of this flow?', sources: [semantic] };
+  transport.mockResolvedValueOnce(Response.json({ models: [installed] })).mockResolvedValueOnce(Response.json(local))
+    .mockImplementationOnce(async () => {
+      const columnId = store.snapshot(input.projectId).columns[1]!.id;
+      store.moveCard({ id: card.id, columnId });
+      return Response.json(reply([1]));
+    });
+  await expect(service.ask(request)).rejects.toThrow('STALE');
+  expect(transport.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(true);
+});
+
 it('cancels only the named request and permits another explicit attempt', async () => {
   const { service, input, transport } = fixture();
   transport.mockImplementationOnce(async (_url, init) => new Promise((_resolve, reject) => {

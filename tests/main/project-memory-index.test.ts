@@ -242,6 +242,22 @@ it('discards an old project prefix at the same commit, including cached metadata
   expect((await refreshProjectMemoryIndex(store, id)).counts.code).toBe(1);
 }, 30_000);
 
+it('refreshes the timestamp of a moved task even when its searchable text is unchanged', async () => {
+  const { project, store, card } = fixture(false);
+  const oldTime = '2025-01-02T03:04:05.000Z';
+  store.db.prepare('UPDATE cards SET updated_at=? WHERE id=?').run(oldTime, card.id);
+  await refreshProjectMemoryIndex(store, project.id);
+  const search = (query: string) => searchProjectMemoryIndex(store, { projectId: project.id, kind: 'task', query }).hits;
+  expect(search('')).toMatchObject([{ sourceId: card.id, updatedAt: oldTime }]);
+  const columnId = store.snapshot(project.id).columns[1]!.id;
+  const moved = store.moveCard({ id: card.id, columnId });
+  expect(moved.updatedAt).not.toBe(oldTime);
+  await refreshProjectMemoryIndex(store, project.id);
+  for (const query of ['', 'relay']) {
+    expect(search(query)).toMatchObject([{ sourceId: card.id, title: card.title, updatedAt: moved.updatedAt }]);
+  }
+});
+
 it('marks a newly archived card and its previous sessions even before a reindex', async () => {
   const { project, store, card } = fixture(false);
   await refreshProjectMemoryIndex(store, project.id);
