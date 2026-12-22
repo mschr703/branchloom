@@ -1,4 +1,5 @@
 import type { WhiteboardNodeShape } from './types';
+import type { WhiteboardChange } from './whiteboard-changes';
 
 export type WhiteboardDiscussionDraft =
   | { kind: 'node'; title: string; description: string }
@@ -11,6 +12,8 @@ export interface WhiteboardDiscussionInput {
   draft?: WhiteboardDiscussionDraft | null;
   /** Optional recent turns for a follow-up. Untrusted conversation text, never evidence. */
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  /** Edits the person is still comparing. A follow-up corrects them instead of starting over. */
+  proposal?: WhiteboardChange[];
 }
 
 export interface WhiteboardDiscussionSource {
@@ -47,4 +50,8 @@ export interface WhiteboardDiscussionReply {
   suggestedDescription: string;
   /** Selected source node to revise, or empty when the suggestion is a new note. */
   suggestedNodeId: string;
+  /** Edits to compare on the canvas. Nothing is saved before the person accepts them. */
+  proposal?: WhiteboardChange[];
+  /** The agent proposed an edit that is not possible here, so none of its edits are offered. */
+  proposalRefused?: true;
 }

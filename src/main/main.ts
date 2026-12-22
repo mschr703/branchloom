@@ -164,6 +164,7 @@ import { syncWhiteboardCards } from './whiteboard-board-map';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
 import { WhiteboardHistory } from './whiteboard-history';
+import { applyWhiteboardChanges } from './whiteboard-changes';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
@@ -1267,6 +1268,8 @@ function installIpc(): void {
   const steps = new WhiteboardHistory(db);
   bind('whiteboard', (projectId: string) => ({ ...whiteboardSnapshot(db, projectId), history: steps.state(projectId) }));
   bind('stepWhiteboard', (input: Parameters<StudioAPI['stepWhiteboard']>[0]) => steps.step(input));
+  bind('applyWhiteboardChanges', (input: Parameters<StudioAPI['applyWhiteboardChanges']>[0]) =>
+    steps.record(input.projectId, () => applyWhiteboardChanges(db, input)));
   bind('whiteboardCardNodeLinks', (cardId: string) => whiteboardCardNodeLinks(db, cardId));
   bind('whiteboardFreeLines', (projectId: string) => whiteboardFreeLines(db, projectId));
   bind('createWhiteboardFreeLine', (input: Parameters<StudioAPI['createWhiteboardFreeLine']>[0]) => steps.record(input.projectId, () => createWhiteboardFreeLine(db, input)));

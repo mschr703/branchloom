@@ -101,6 +101,51 @@ describe('selected Whiteboard discussion', () => {
     } finally { store.close(); }
   });
 
+  it.each([3, 20])('returns edits for %i boxes as one proposal and corrects it in the follow-up', async count => {
+    const { store, input, nodes } = overviewSelection(count);
+    const name = (i: number) => count > 12 ? 'B' + (i + 1) : nodes[i]!.id;
+    const change = (extra: object) => ({ action: 'move', box: null, title: null, text: null, shape: null, x: null, y: null, from: null, to: null, label: null, ...extra });
+    const answer = (changes: unknown) => JSON.stringify({ ...JSON.parse(modelAnswer([name(0)])) as object, suggestedTitle: '', changes });
+    try {
+      const first = await discussWhiteboardSelection(store, { ...input, question: 'Sort them' }, async call => {
+        expect(call.stdin).toContain(JSON.stringify([nodes[0]!.x, nodes[0]!.y, 222, 110]));
+        expect(call.stdin).toContain('Current proposal: null');
+        const schema = JSON.parse(readFileSync(call.args[call.args.indexOf('--output-schema') + 1]!, 'utf8')) as { required: string[] };
+        expect(schema.required).toContain('changes');
+        writeFileSync(call.outputPath, answer(nodes.map((_, i) => change({ box: name(i), x: 0, y: i * 150 }))));
+      });
+      expect(first.proposal).toHaveLength(nodes.filter((node, i) => node.x !== 0 || node.y !== i * 150).length);
+      expect(whiteboardSnapshot(store, input.projectId).nodes.every(node => node.y === 0)).toBe(true);
+      const next = await discussWhiteboardSelection(store, { ...input, question: 'The last one goes first', proposal: first.proposal }, async call => {
+        const line = call.stdin!.split('\n').find(text => text.startsWith('Current proposal: '))!;
+        expect(JSON.parse(line.slice('Current proposal: '.length))).toContainEqual({ action: 'move', box: name(count - 1), x: 0, y: (count - 1) * 150 });
+        writeFileSync(call.outputPath, answer([change({ box: name(count - 1), x: 0, y: -150 })]));
+      });
+      expect(next.proposal).toEqual([expect.objectContaining({ kind: 'update-node', id: nodes[count - 1]!.id, y: -150 })]);
+    } finally { store.close(); }
+  });
+
+  it('keeps the answer but no half proposal when one edit is not possible', async () => {
+    const { store, input, nodes } = overviewSelection(3);
+    const blank = { title: null, text: null, shape: null, from: null, to: null, label: null };
+    try {
+      const reply = await discussWhiteboardSelection(store, input, async call => {
+        writeFileSync(call.outputPath, JSON.stringify({ ...JSON.parse(modelAnswer([nodes[0]!.id])) as object, changes: [
+          { ...blank, action: 'move', box: nodes[0]!.id, x: 0, y: 400 }, { ...blank, action: 'move', box: 'B77', x: 0, y: 0 }] }));
+      });
+      expect(reply).toMatchObject({ answer: 'Review the plan.', proposal: [], proposalRefused: true });
+      const uncited = await discussWhiteboardSelection(store, input, async call => {
+        writeFileSync(call.outputPath, JSON.stringify({ ...JSON.parse(modelAnswer([])) as object, changes: [{ ...blank, action: 'move', box: nodes[0]!.id, x: 0, y: 400 }] }));
+      });
+      // An arrangement needs no source, so the edits stay even where no box is cited as proof.
+      expect(uncited.proposal).toHaveLength(1);
+      expect(uncited.answer).toBe('Review the plan.');
+      const execute = vi.fn(async () => {});
+      await expect(discussWhiteboardSelection(store, { ...input, proposal: [{ kind: 'promote' }] as never }, execute)).rejects.toThrow('not possible');
+      expect(execute).not.toHaveBeenCalled();
+    } finally { store.close(); }
+  });
+
   it('uses the current Kanban title for a card-linked box in agent and planner context', async () => {
     const { store, project, card } = fixture();
     createWhiteboardNode(store, { projectId: project.id, title: 'Old task title', description: 'Sketch context', x: 0, y: 0,

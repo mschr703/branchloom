@@ -337,7 +337,7 @@ function requiredSection(store: StudioStore, projectId: string, id: string): Whi
 }
 
 type ColumnMember = Pick<WhiteboardNode, 'id' | 'x' | 'y' | 'width' | 'height' | 'contentKind' | 'updatedAt'>;
-type ColumnWrite = { beforeMove: (id: string) => void; append?: boolean };
+export type ColumnWrite = { beforeMove: (id: string) => void; append?: boolean };
 
 /** Call inside the membership write transaction. The saved y coordinates are also the stack order. */
 function arrangeWhiteboardColumn(store: StudioStore, projectId: string, sectionId: string | null | undefined,
@@ -457,7 +457,7 @@ export function deleteWhiteboardSection(store: StudioStore, input: { projectId: 
 }
 
 export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' },
-  write?: ColumnWrite): WhiteboardNode {
+  write?: ColumnWrite, id: string = randomUUID()): WhiteboardNode {
   store.project(input.projectId);
   const title = label(input.title, 'Titel', 120);
   const description = label(input.description ?? '', 'Beschreibung', 2000, true);
@@ -486,7 +486,6 @@ export function createWhiteboardNode(store: StudioStore, input: { projectId: str
     ? preserveDraftNoteOnCardLink(title, canonicalTitle, description) : description;
   const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_nodes WHERE project_id = ?').get(input.projectId) as { count: number };
   if (count.count >= MAX_WHITEBOARD_NODES) throw new Error(`Maximal ${MAX_WHITEBOARD_NODES} Whiteboard-Boxen pro Projekt.`);
-  const id = randomUUID();
   const stamp = new Date().toISOString();
   const shape = checkedShape(input.shape ?? 'card');
   return store.db.transaction(() => {
@@ -676,7 +675,8 @@ export function deleteWhiteboardNode(store: StudioStore, input: { projectId: str
   })();
 }
 
-export function createWhiteboardEdge(store: StudioStore, input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string; planState?: 'draft' | 'accepted' }): WhiteboardEdge {
+export function createWhiteboardEdge(store: StudioStore, input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string; planState?: 'draft' | 'accepted' },
+  id: string = randomUUID()): WhiteboardEdge {
   store.project(input.projectId);
   if (input.sourceId === input.targetId) throw new Error('Eine Box kann nicht mit sich selbst verbunden werden.');
   const source = requiredNode(store, input.sourceId);
@@ -693,7 +693,6 @@ export function createWhiteboardEdge(store: StudioStore, input: { projectId: str
     throw new Error('Eine Box wurde seit dem Verbindungsentwurf geändert. Neu laden und erneut prüfen.');
   const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_edges WHERE project_id = ?').get(input.projectId) as { count: number };
   if (count.count >= MAX_WHITEBOARD_EDGES) throw new Error(`Maximal ${MAX_WHITEBOARD_EDGES} Whiteboard-Verbindungen pro Projekt.`);
-  const id = randomUUID();
   try {
     const stamp = new Date().toISOString();
     store.db.prepare('INSERT INTO whiteboard_edges (id, project_id, source_id, target_id, label, line_style, end_marker, plan_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')

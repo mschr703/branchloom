@@ -601,6 +601,8 @@ export interface StudioAPI {
   applyTrelloBoardIdeaSource(input: { projectId: string; boardId: string; sourceId: string; fingerprint: string; localSignature: string; copyTitle: boolean; copyBody: boolean }): Promise<TrelloIdeaComparison>;
   whiteboard(projectId: string): Promise<WhiteboardSnapshot>;
   stepWhiteboard(input: { projectId: string; direction: 'undo' | 'redo' }): Promise<void>;
+  /** Saves all edits as one step, or none of them. */
+  applyWhiteboardChanges(input: { projectId: string; changes: import('./whiteboard-changes').WhiteboardChange[] }): Promise<void>;
   whiteboardCardNodeLinks(cardId: string): Promise<WhiteboardCardNodeLinks>;
   whiteboardFreeLines(projectId: string): Promise<WhiteboardFreeLine[]>;
   createWhiteboardFreeLine(input: { projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; label?: string }): Promise<WhiteboardFreeLine>;

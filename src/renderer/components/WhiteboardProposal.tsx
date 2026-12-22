@@ -1,0 +1,113 @@
+import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
+import type { Edge, Node, NodeChange, ReactFlowInstance } from '@xyflow/react';
+import type { WhiteboardEdge, WhiteboardNode } from '../../shared/types';
+import type { WhiteboardChange } from '../../shared/whiteboard-changes';
+import { chosenChanges, previewProposal, proposalParts, type ProposalPart } from '../whiteboard-proposal-parts';
+import { useProposalText } from './whiteboard-proposal-language';
+import './whiteboard-proposal.css';
+
+type Offer = { scope: string; changes: WhiteboardChange[]; off: ReadonlySet<string>; after: boolean };
+const nothing: ReadonlySet<string> = new Set();
+
+/** Edits a person is comparing. They belong to one selection and end with it. */
+export function useWhiteboardProposal(scope: string, board: { nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[] }, titleOf: (node: WhiteboardNode) => string) {
+  const { marks } = useProposalText();
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map());
+  const current = offer?.scope === scope ? offer : null;
+  useEffect(() => setOffer(old => old?.scope === scope ? old : null), [scope]);
+  const { changes = [], off = nothing, after = false } = current ?? {};
+  const parts = useMemo(() => current ? proposalParts(current.changes, board, titleOf) : [], [current, board, titleOf]);
+  const chosen = useMemo(() => current ? chosenChanges(current.changes, current.off, board) : [], [current, board]);
+  const preview = useCallback(<N extends Node>(flow: { nodes: N[]; edges: Edge[] }) => after ? previewProposal(flow, chosen, board, marks, sizes) : flow,
+    [after, chosen, board, marks, sizes]);
+  const edit = (values: Partial<Offer>) => setOffer(old => old && { ...old, ...values });
+  return {
+    open: changes.length > 0, changes, parts, chosen, off, after,
+    /** An answer without edits leaves the proposal as it is. */
+    offer(next: WhiteboardChange[]) {
+      if (next.length) setOffer(old => ({ scope, changes: next, off: old?.scope === scope ? old.off : nothing, after: true }));
+    },
+    choose(keys: readonly string[], on: boolean) {
+      const next = new Set(off);
+      for (const key of keys) if (on) next.delete(key); else next.add(key);
+      edit({ off: next, after: true });
+    },
+    show: (value: boolean) => edit({ after: value }),
+    discard: () => setOffer(null),
+    preview,
+    /** Everything the proposal touches, once the canvas knows how large the new boxes are. */
+    touched: changes.every(change => change.kind !== 'create-node' || sizes.has(change.id)) ? parts.flatMap(part => [...part.boxes,
+      ...(part.group === 'move' ? part.boxes.map(id => 'proposal-from:' + id) : [])]) : [],
+    /** New boxes are not saved yet, so their size is kept here. */
+    measure(updates: Iterable<NodeChange>) {
+      const found = [...updates].flatMap(item => item.type === 'dimensions' && item.dimensions && changes.some(change => change.kind === 'create-node' && change.id === item.id)
+        ? [[item.id, item.dimensions] as const] : []);
+      if (found.length) setSizes(old => new Map([...old, ...found]));
+    },
+  };
+}
+export type ProposalReview = ReturnType<typeof useWhiteboardProposal>;
+
+/** Bring a new proposal into view once, and again when a docking chat takes room from the canvas. */
+export function useProposalView(review: ProposalReview, canvas: RefObject<HTMLElement | null>, flow: RefObject<ReactFlowInstance | null>) {
+  const measured = review.touched.length > 0;
+  useEffect(() => {
+    const surface = canvas.current?.querySelector('.react-flow');
+    if (!measured || !surface || typeof ResizeObserver === 'undefined') return;
+    const boxes = review.touched.map(id => ({ id }));
+    const observer = new ResizeObserver(() => { void flow.current?.fitView({ nodes: boxes, padding: '12%', maxZoom: 1, duration: 280 }); });
+    observer.observe(surface);
+    return () => observer.disconnect();
+  }, [review.changes, measured]);
+}
+
+function PartDetail({ part }: { part: ProposalPart }) {
+  const t = useProposalText();
+  const { before, after } = part;
+  if (part.group === 'add') return after?.description ? <small>{after.description}</small> : null;
+  if (part.group === 'remove') return part.lines ? <small>{t.lines}: {part.lines}</small> : null;
+  if (part.group === 'line') return <small>{before && <del>{before.label || t.marks.remove}</del>}{before && after && ' '}{after && <ins>{after.label || t.marks.add}</ins>}</small>;
+  if (part.group !== 'edit') return null;
+  return <>{(['title', 'description'] as const).map(field => after?.[field] === undefined ? null
+    : <small key={field}>{before?.[field] && <del>{before[field]}</del>} <ins>{after[field] || t.empty}</ins></small>)}
+    {after?.shape && <small>{t.shape}</small>}</>;
+}
+
+/** Compare, choose and apply. Nothing on the canvas is saved before the last step. */
+export function WhiteboardProposal({ review, busy, blocked, onApply, onShow, onReveal }: {
+  review: ProposalReview; busy: boolean; blocked: boolean; onApply: () => void; onShow: (boxes: string[]) => void;
+  /** Set while something covers the canvas. */
+  onReveal?: () => void;
+}) {
+  const t = useProposalText();
+  if (!review.open) return null;
+  const { parts, off, after } = review;
+  const possible = (part: ProposalPart) => !part.needs.some(key => off.has(key));
+  const on = (part: ProposalPart) => possible(part) && !off.has(part.key);
+  const count = parts.filter(on).length;
+  const groups = (Object.keys(t.groups) as Array<ProposalPart['group']>).map(group => ({ group, items: parts.filter(part => part.group === group) })).filter(({ items }) => items.length);
+  return <section className="wb-proposal" aria-label={t.title}>
+    <header><h4>{t.title}</h4>
+      <div role="group" aria-label={t.title}>{([[false, t.before], [true, t.after]] as const).map(([value, label]) =>
+        <button key={label} type="button" aria-pressed={after === value} onClick={() => review.show(value)}>{label}</button>)}</div>
+    </header>
+    {onReveal && <button type="button" className="secondary-button" onClick={onReveal}>{t.reveal}</button>}
+    <div className="wb-proposal-parts">{groups.map(({ group, items }) => {
+      const active = items.filter(on).length;
+      return <fieldset key={group} disabled={busy}><legend>{items.length > 1
+        ? <label><input type="checkbox" checked={active === items.length} ref={node => { if (node) node.indeterminate = active > 0 && active < items.length; }}
+            onChange={() => review.choose(items.map(part => part.key), active < items.length)} />{t.groups[group]} <span>{active}/{items.length}</span></label>
+        : t.groups[group]}</legend>
+        <ul>{items.map(part => <li key={part.key} className={on(part) ? '' : 'is-off'}>
+          <input type="checkbox" aria-label={t.groups[group] + ': ' + part.title} checked={on(part)} disabled={!possible(part)}
+            onChange={event => review.choose([part.key], event.target.checked)} />
+          <div><button type="button" title={t.show} onClick={() => { onReveal?.(); onShow(part.boxes); }}>{part.title}</button><PartDetail part={part} /></div>
+        </li>)}</ul>
+      </fieldset>;
+    })}</div>
+    <footer><button type="button" className="primary-button" disabled={busy || blocked || !count} onClick={onApply}>{busy ? t.applying : t.apply + ' · ' + count}</button>
+      <button type="button" className="text-button" disabled={busy} onClick={review.discard}>{t.discard}</button></footer>
+    <small>{t.draft}</small>
+  </section>;
+}

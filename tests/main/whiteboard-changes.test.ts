@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { StudioStore } from '../../src/main/store';
+import { createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardNode,
+  updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
+import { applyWhiteboardChanges } from '../../src/main/whiteboard-changes';
+import { WhiteboardHistory } from '../../src/main/whiteboard-history';
+import { MAX_WHITEBOARD_CHANGES, WHITEBOARD_CHANGES_CONFLICT, WHITEBOARD_CHANGES_UNSUPPORTED,
+  type WhiteboardChange } from '../../src/shared/whiteboard-changes';
+
+const roots: string[] = [];
+const stores: StudioStore[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-changes-'));
+  roots.push(root);
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  stores.push(store);
+  const projectId = store.createProject({ name: 'Synthetic changes', path: root }).id;
+  const add = (title: string, extra: object = {}) =>
+    createWhiteboardNode(store, { projectId, title, x: 20, y: 30, planState: 'draft', ...extra });
+  const connect = (sourceId: string, targetId: string, extra: object = {}) =>
+    createWhiteboardEdge(store, { projectId, sourceId, targetId, planState: 'draft', ...extra });
+  const board = () => whiteboardSnapshot(store, projectId);
+  const places = () => Object.fromEntries(board().nodes.map(({ id, x, y }) => [id, [x, y]]));
+  const apply = (...changes: WhiteboardChange[]) => applyWhiteboardChanges(store, { projectId, changes });
+  return { store, projectId, add, connect, board, places, apply };
+}
+
+describe('several Whiteboard edits saved as one', () => {
+  it('moves, rewrites, adds, removes and connects boxes in any order', () => {
+    const { add, connect, board, apply } = fixture();
+    const slot = add('Einwurf'), price = add('Preis', { x: 300 }), old = add('Alt', { x: 600 });
+    const line = connect(slot.id, price.id, { label: 'dann' }), loose = connect(price.id, old.id);
+    const output = randomUUID(), next = randomUUID();
+    apply(
+      { kind: 'create-edge', id: next, sourceId: price.id, targetId: output, label: 'Ware' },
+      { kind: 'create-node', id: output, title: 'Ausgabe', description: 'Klappe', x: 300, y: 400, shape: 'step' },
+      { kind: 'delete-node', id: old.id, expectedUpdatedAt: old.updatedAt },
+      { kind: 'delete-edge', id: loose.id, expectedUpdatedAt: loose.updatedAt },
+      { kind: 'update-node', id: price.id, base: { x: 300, y: 30, title: 'Preis' }, x: 20, y: 200, title: 'Preis prüfen' },
+      { kind: 'update-edge', id: line.id, base: { label: 'dann', endMarker: 'none' }, label: 'Münze liegt', endMarker: 'arrow' },
+    );
+    const saved = [slot.id, price.id, output].map(id => board().nodes.find(node => node.id === id)!);
+    expect(board().nodes).toHaveLength(3);
+    expect(saved.map(({ id, title, x, y, shape, planState }) => ({ id, title, x, y, shape, planState }))).toEqual([
+      { id: slot.id, title: 'Einwurf', x: 20, y: 30, shape: 'card', planState: 'draft' },
+      { id: price.id, title: 'Preis prüfen', x: 20, y: 200, shape: 'card', planState: 'draft' },
+      { id: output, title: 'Ausgabe', x: 300, y: 400, shape: 'step', planState: 'draft' },
+    ]);
+    expect(board().edges).toHaveLength(2);
+    expect(board().edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: line.id, label: 'Münze liegt', endMarker: 'arrow' }),
+      expect.objectContaining({ id: next, sourceId: price.id, targetId: output, label: 'Ware', planState: 'draft' })]));
+  });
+
+  it('keeps everything as it was when one edit no longer fits', () => {
+    const { store, projectId, add, connect, board, apply } = fixture();
+    const first = add('Erste'), second = add('Zweite');
+    const line = connect(first.id, second.id);
+    updateWhiteboardNode(store, { projectId, id: second.id, title: 'Zweite, neu' });
+    updateWhiteboardEdge(store, { projectId, id: line.id, label: 'neu' });
+    const before = JSON.stringify(board());
+    const move: WhiteboardChange = { kind: 'update-node', id: first.id, base: { x: 20, y: 30 }, x: 500, y: 500 };
+    const stale: WhiteboardChange[] = [
+      { kind: 'update-node', id: second.id, base: { title: 'Zweite' }, title: 'Andere' },
+      { kind: 'delete-node', id: second.id, expectedUpdatedAt: second.updatedAt },
+      { kind: 'update-edge', id: line.id, base: { label: '' }, label: 'alt' },
+      { kind: 'delete-edge', id: line.id, expectedUpdatedAt: line.updatedAt },
+      { kind: 'update-node', id: randomUUID(), base: { x: 0 }, x: 1 },
+      { kind: 'delete-edge', id: randomUUID(), expectedUpdatedAt: line.updatedAt },
+      { kind: 'create-node', id: second.id, title: 'Doppelt', x: 0, y: 0 },
+      { kind: 'create-edge', id: randomUUID(), sourceId: first.id, targetId: second.id },
+      { kind: 'create-edge', id: randomUUID(), sourceId: first.id, targetId: randomUUID() },
+    ];
+    for (const change of stale) {
+      expect(() => apply(move, change), change.kind).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+      expect(JSON.stringify(board())).toBe(before);
+    }
+  });
+
+  it('leaves later edits by someone else to other fields alone', () => {
+    const { store, projectId, add, board, apply } = fixture();
+    const box = add('Preis');
+    updateWhiteboardNode(store, { projectId, id: box.id, description: 'Drei Euro' });
+    apply({ kind: 'update-node', id: box.id, base: { x: 20, y: 30 }, x: 80, y: 90 });
+    expect(board().nodes).toMatchObject([{ title: 'Preis', description: 'Drei Euro', x: 80, y: 90 }]);
+  });
+
+  it('does not take a connection along that the edits do not name', () => {
+    const { add, connect, board, apply } = fixture();
+    const first = add('Erste'), second = add('Zweite');
+    const line = connect(first.id, second.id);
+    const remove: WhiteboardChange = { kind: 'delete-node', id: second.id, expectedUpdatedAt: second.updatedAt };
+    expect(() => apply(remove)).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+    apply(remove, { kind: 'delete-edge', id: line.id, expectedUpdatedAt: line.updatedAt });
+    expect(board()).toMatchObject({ nodes: [{ id: first.id }], edges: [] });
+  });
+
+  it('refuses edits that belong to the card, a column or an explicit confirmation', () => {
+    const { store, projectId, add, connect, board, apply } = fixture();
+    const columnId = store.snapshot(projectId).columns[0]!.id;
+    const card = store.createCard({ projectId, columnId, title: 'Automat bauen' });
+    const linked = add('Automat', { reference: { kind: 'card', cardId: card.id } });
+    const section = createWhiteboardSection(store, { projectId, title: 'Ablauf', x: 900, y: 0, layout: 'column' });
+    const inside = add('In der Spalte', { sectionId: section.id });
+    const first = add('Erste', { planState: 'accepted' }), second = add('Zweite', { planState: 'accepted' });
+    const line = connect(first.id, second.id, { planState: 'accepted' });
+    createCardFromWhiteboardEdge(store, { projectId, edgeId: line.id, columnId, title: 'Verbindung', description: '' });
+    const before = JSON.stringify(board());
+    for (const change of [
+      { kind: 'update-node', id: linked.id, base: { title: 'Automat bauen' }, title: 'Anders' },
+      { kind: 'update-node', id: linked.id, base: { description: '' }, description: 'Anders' },
+      { kind: 'delete-node', id: linked.id, expectedUpdatedAt: linked.updatedAt },
+      { kind: 'update-node', id: inside.id, base: { x: inside.x }, x: 0 },
+      { kind: 'delete-edge', id: line.id, expectedUpdatedAt: line.updatedAt },
+      { kind: 'update-edge', id: line.id, base: { label: '' }, label: 'Anders' },
+    ] as WhiteboardChange[]) expect(() => apply(change), JSON.stringify(change)).toThrow(WHITEBOARD_CHANGES_UNSUPPORTED);
+    expect(JSON.stringify(board())).toBe(before);
+    const place = board().nodes.find(node => node.id === linked.id)!;
+    apply({ kind: 'update-node', id: linked.id, base: { x: place.x, y: place.y }, x: 640, y: 20 });
+    expect(board().nodes.find(node => node.id === linked.id)).toMatchObject({ x: 640, y: 20, title: 'Automat bauen',
+      reference: { kind: 'card', cardId: card.id } });
+    expect(store.card(card.id)).toMatchObject({ title: 'Automat bauen', columnId });
+  });
+
+  it('accepts only well-formed sets', () => {
+    const { add, apply, projectId, store, board } = fixture();
+    const box = add('Preis');
+    const move = { kind: 'update-node', id: box.id, base: { x: 20 }, x: 60 };
+    for (const changes of [undefined, [], [null], [move, move], [{ ...move, base: { x: 20, y: 30 } }], [{ ...move, base: {} }],
+      [{ ...move, sectionId: null, base: { x: 20, sectionId: null } }], [{ kind: 'update-node', id: box.id, base: {} }],
+      [{ kind: 'create-node', id: 'N1', title: 'Neu', x: 0, y: 0 }], [{ kind: 'promote', id: box.id }],
+      [{ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0, reference: { kind: 'folder', path: 'src' } }],
+      [{ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0, planState: 'accepted' }],
+      [{ kind: 'delete-node', id: box.id }],
+      Array.from({ length: MAX_WHITEBOARD_CHANGES + 1 }, () => ({ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0 })),
+    ]) expect(() => applyWhiteboardChanges(store, { projectId, changes: changes as WhiteboardChange[] }), JSON.stringify(changes)?.slice(0, 120))
+      .toThrow(WHITEBOARD_CHANGES_UNSUPPORTED);
+    expect(() => apply({ kind: 'update-node', id: box.id, base: { title: 'Preis' }, title: '' })).toThrow();
+    expect(() => apply({ kind: 'update-node', id: box.id, base: { x: 20 }, x: Number.NaN })).toThrow();
+    expect(board().nodes).toMatchObject([{ title: 'Preis', x: 20 }]);
+  });
+
+  it('does not reach boxes of another project', () => {
+    const { store, add, apply, board } = fixture();
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-changes-'));
+    roots.push(root);
+    const other = store.createProject({ name: 'Other', path: root }).id;
+    const foreign = createWhiteboardNode(store, { projectId: other, title: 'Fremd', x: 0, y: 0 });
+    const own = add('Eigene');
+    for (const change of [
+      { kind: 'update-node', id: foreign.id, base: { x: 0 }, x: 9 },
+      { kind: 'delete-node', id: foreign.id, expectedUpdatedAt: foreign.updatedAt },
+      { kind: 'create-edge', id: randomUUID(), sourceId: own.id, targetId: foreign.id },
+      { kind: 'create-node', id: foreign.id, title: 'Übernommen', x: 0, y: 0 },
+    ] as WhiteboardChange[]) expect(() => apply(change), change.kind).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+    expect(whiteboardSnapshot(store, other).nodes).toMatchObject([{ title: 'Fremd', x: 0 }]);
+    expect(board().nodes).toHaveLength(1);
+  });
+
+  it.each([3, 20, 60])('takes back %i boxes with a single undo', count => {
+    const { store, projectId, add, board, places, apply } = fixture();
+    const boxes = Array.from({ length: count }, (_, i) => add('Box ' + i, { x: i * 30 }));
+    const steps = new WhiteboardHistory(store);
+    const before = places();
+    steps.record(projectId, () => apply(...boxes.map((box, i): WhiteboardChange =>
+      ({ kind: 'update-node', id: box.id, base: { x: box.x, y: box.y }, x: 0, y: i * 140 }))));
+    expect(places()).toEqual(Object.fromEntries(boxes.map((box, i) => [box.id, [0, i * 140]])));
+    steps.step({ projectId, direction: 'undo' });
+    expect(places()).toEqual(before);
+    expect(steps.state(projectId)).toEqual({ undo: false, redo: true });
+    steps.step({ projectId, direction: 'redo' });
+    deleteWhiteboardNode(store, { projectId, id: boxes[0]!.id });
+    expect(board().nodes).toHaveLength(count - 1);
+  });
+});

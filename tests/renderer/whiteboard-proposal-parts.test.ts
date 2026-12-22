@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import type { WhiteboardEdge, WhiteboardNode } from '../../src/shared/types';
+import type { WhiteboardChange } from '../../src/shared/whiteboard-changes';
+import { chosenChanges, previewProposal, proposalParts } from '../../src/renderer/whiteboard-proposal-parts';
+
+const at = '2026-01-01';
+const node = (id: string, x: number, y = 0): WhiteboardNode => ({ id, projectId: 'p', title: 'Box ' + id, description: '', x, y, width: null, height: null,
+  shape: 'card', reference: null, planState: 'draft', createdAt: at, updatedAt: at });
+const edge = (id: string, sourceId: string, targetId: string): WhiteboardEdge => ({ id, projectId: 'p', sourceId, targetId, label: '', lineStyle: 'solid',
+  endMarker: 'none', cardId: null, createdAt: at, updatedAt: at });
+const board = { nodes: [node('a', 0), node('b', 300), node('c', 600), node('d', 900)], edges: [edge('ab', 'a', 'b'), edge('bc', 'b', 'c'), edge('cd', 'c', 'd')] };
+const changes: WhiteboardChange[] = [
+  { kind: 'update-node', id: 'a', base: { x: 0, y: 0, title: 'Box a' }, x: 0, y: 200, title: 'Neu' },
+  { kind: 'create-node', id: 'n', title: 'Dazu', description: 'Text', x: 300, y: 200, shape: 'note' },
+  { kind: 'update-edge', id: 'ab', base: { label: '' }, label: 'dann' },
+  { kind: 'delete-edge', id: 'bc', expectedUpdatedAt: at }, { kind: 'delete-edge', id: 'cd', expectedUpdatedAt: at },
+  { kind: 'delete-node', id: 'c', expectedUpdatedAt: at }, { kind: 'delete-node', id: 'd', expectedUpdatedAt: at },
+  { kind: 'create-edge', id: 'an', sourceId: 'a', targetId: 'n', label: '', endMarker: 'arrow' },
+];
+const kinds = (off: string[]) => chosenChanges(changes, new Set(off), board).map(change => change.kind + ':' + change.id);
+
+describe('the parts of a proposed set', () => {
+  it('lists moves, wording, new and removed boxes and connections separately', () => {
+    expect(proposalParts(changes, board, node => node.title)).toEqual([
+      { key: 'move:a', group: 'move', title: 'Box a', boxes: ['a'], needs: [] },
+      { key: 'edit:a', group: 'edit', title: 'Box a', boxes: ['a'], needs: [], before: { title: 'Box a' }, after: { title: 'Neu' } },
+      { key: 'add:n', group: 'add', title: 'Dazu', boxes: ['n'], needs: [], after: { description: 'Text' } },
+      { key: 'remove:c', group: 'remove', title: 'Box c', boxes: ['c'], needs: [], lines: 2 },
+      { key: 'remove:d', group: 'remove', title: 'Box d', boxes: ['d'], needs: [], lines: 1 },
+      { key: 'rename:ab', group: 'line', title: 'Box a → Box b', boxes: ['a', 'b'], needs: [], before: { label: '' }, after: { label: 'dann' } },
+      { key: 'connect:an', group: 'line', title: 'Box a → Dazu', boxes: ['a', 'n'], needs: ['add:n'], after: { label: '' } },
+    ]);
+  });
+
+  it('keeps every possible choice complete in itself', () => {
+    expect(kinds([])).toHaveLength(changes.length);
+    expect(chosenChanges(changes, new Set(['move:a']), board)[0]).toEqual({ kind: 'update-node', id: 'a', base: { title: 'Box a' }, title: 'Neu' });
+    expect(chosenChanges(changes, new Set(['edit:a']), board)[0]).toEqual({ kind: 'update-node', id: 'a', base: { x: 0, y: 0 }, x: 0, y: 200 });
+    expect(kinds(['move:a', 'edit:a'])).not.toContain('update-node:a');
+    // A connection cannot stand without its new box.
+    expect(kinds(['add:n'])).toEqual(['update-node:a', 'update-edge:ab', 'delete-edge:bc', 'delete-edge:cd', 'delete-node:c', 'delete-node:d']);
+    // A connection between two removed boxes still leaves with the other one.
+    expect(kinds(['remove:c'])).toEqual(['update-node:a', 'create-node:n', 'update-edge:ab', 'delete-edge:cd', 'delete-node:d', 'create-edge:an']);
+    expect(kinds(['remove:d'])).toEqual(['update-node:a', 'create-node:n', 'update-edge:ab', 'delete-edge:bc', 'delete-edge:cd', 'delete-node:c', 'create-edge:an']);
+    const loose: WhiteboardChange[] = [{ kind: 'delete-edge', id: 'ab', expectedUpdatedAt: at }];
+    expect(proposalParts(loose, board, node => node.title)).toEqual([{ key: 'disconnect:ab', group: 'line', title: 'Box a → Box b', boxes: ['a', 'b'], needs: [], before: { label: '' } }]);
+    expect(chosenChanges(loose, new Set(['disconnect:ab']), board)).toEqual([]);
+  });
+
+  it('shows the result on the canvas without touching the saved boxes', () => {
+    const flow = { nodes: board.nodes.map(item => ({ id: item.id, position: { x: item.x, y: item.y }, className: 'wb-node', data: { label: item.title }, measured: { width: 222, height: 90 } })),
+      edges: board.edges.map(item => ({ id: item.id, source: item.sourceId, target: item.targetId, className: 'wb-edge' })) };
+    const before = JSON.stringify(flow);
+    const marks = { move: 'Verschoben', edit: 'Geändert', add: 'Neu', remove: 'Entfällt' };
+    const shown = previewProposal(flow, changes, board, marks, new Map([['n', { width: 222, height: 130 }]]));
+    expect(JSON.stringify(flow)).toBe(before);
+    const find = (id: string) => shown.nodes.find(item => item.id === id)!;
+    expect(shown.nodes.map(item => item.id)).toEqual(['proposal-from:a', 'a', 'b', 'c', 'd', 'n']);
+    expect(find('a')).toMatchObject({ position: { x: 0, y: 200 }, className: 'wb-node wb-proposed wb-proposed-move wb-proposed-edit', draggable: false, style: { '--wb-proposed': '"Verschoben · Geändert"' } });
+    expect(find('proposal-from:a')).toMatchObject({ position: { x: 0, y: 0 }, className: 'wb-node wb-proposed-from', selectable: false, focusable: false, style: { width: 222, height: 90 }, measured: { width: 222, height: 90 } });
+    expect(find('b').className).toBe('wb-node');
+    expect(find('c').className).toContain('wb-proposed-remove');
+    expect(find('n')).toMatchObject({ position: { x: 300, y: 200 }, selectable: false, measured: { width: 222, height: 130 } });
+    expect(find('n').className).toContain('wb-proposed-add wb-shape-note');
+    expect(shown.edges.map(item => [item.id, item.className, item.label])).toEqual([
+      ['ab', 'wb-edge wb-proposed-edge', 'dann'], ['bc', 'wb-edge wb-proposed-edge-remove', undefined], ['cd', 'wb-edge wb-proposed-edge-remove', undefined],
+      ['an', 'wb-edge wb-proposed-edge', undefined]]);
+  });
+
+  it('leaves out what changed or went away since', () => {
+    const smaller = { nodes: [node('b', 0)], edges: [] };
+    expect(proposalParts(changes, smaller, node => node.title).map(part => part.key)).toEqual(['add:n']);
+    expect(previewProposal({ nodes: [{ id: 'b', position: { x: 0, y: 0 }, data: {} }], edges: [] }, changes, smaller,
+      { move: '', edit: '', add: '', remove: '' }, new Map()).nodes.map(item => item.id)).toEqual(['b', 'n']);
+  });
+});
