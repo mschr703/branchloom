@@ -178,8 +178,19 @@ export function listIdeas(store: StudioStore, projectId: string): Idea[] {
     ORDER BY n.updated_at DESC, n.id DESC LIMIT 1
   ) AS accepted_plan_node_id FROM ideas i WHERE i.project_id = ? ORDER BY i.updated_at DESC, i.id DESC`)
     .all(projectId) as Array<IdeaRow & { accepted_plan_node_id: string | null }>;
-  return rows.map((row) => ({ ...idea(row), acceptedPlanNodeId: row.accepted_plan_node_id,
-    mergedIntoIdeaId: linked.get(row.id) ?? null }));
+  const lists = new Map((store.db.prepare('SELECT idea_id, source_body FROM trello_idea_imports WHERE project_id = ? AND source_body IS NOT NULL')
+    .all(projectId) as Array<{ idea_id: string; source_body: string }>).map((row) => [row.idea_id, importedList(row.source_body)]));
+  return rows.map((row) => {
+    const trelloList = lists.get(row.id);
+    return { ...idea(row), acceptedPlanNodeId: row.accepted_plan_node_id, mergedIntoIdeaId: linked.get(row.id) ?? null,
+      ...(trelloList && { trelloList }) };
+  });
+}
+
+/** The import writes its source lines last, so a quote inside of the description never wins. */
+function importedList(source: string): string | undefined {
+  const name = [...source.matchAll(/^Trello-Liste: (.+)$/gm)].at(-1)?.[1]?.trim();
+  return name === 'Unbekannt' ? undefined : name;
 }
 
 /** Review exactly which saved, still-open notes a joint conversation will send. */

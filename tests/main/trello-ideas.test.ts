@@ -31,6 +31,23 @@ function board(extra: Record<string, unknown> = {}): string {
 }
 
 describe('Trello ideas staging', () => {
+  it('keeps the Trello list of a note even after its text is edited', () => {
+    const { store, project } = fixture();
+    const json = board({ cards: [
+      { id: first, idList: list, name: 'Navigation prüfen', desc: 'Trello-Liste: nur ein Zitat', closed: false },
+      { id: second, name: 'Ohne Liste', desc: '', closed: false },
+    ] });
+    const { fingerprint } = previewTrelloIdeas(store, { projectId: project.id, json });
+    const { created } = acceptTrelloIdeas(store, { projectId: project.id, json, fingerprint, sourceIds: [first, second], category: 'backlog' });
+    const own = saveIdea(store, { projectId: project.id, title: 'Eigene Notiz', body: 'Trello-Liste: selbst geschrieben', category: 'idea', turns: [] });
+    const lists = () => new Map(listIdeas(store, project.id).map(item => [item.title, item.trelloList]));
+    expect(lists()).toEqual(new Map([['Navigation prüfen', 'Maybe later'], ['Ohne Liste', undefined], ['Eigene Notiz', undefined]]));
+    saveIdea(store, { ...created[0]!, body: 'Neu geschrieben' });
+    expect(lists().get('Navigation prüfen')).toBe('Maybe later');
+    expect(listIdeas(store, project.id).find(item => item.id === own.id)).not.toHaveProperty('trelloList');
+    store.close();
+  });
+
   it('previews read-only, stages locally once, and creates a board card only on the separate conversion click', () => {
     const { store, path, project, column } = fixture();
     const json = board();

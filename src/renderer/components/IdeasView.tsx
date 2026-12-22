@@ -4,7 +4,7 @@ import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, GripVertical, MessageCircle, Plus, Send } from 'lucide-react';
 import type { DraftTurn } from '../../shared/task-draft';
-import { currentIdeaPlacement, IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
+import { currentIdeaPlacement, IDEA_NOTES_LIMIT, ideaText, type Idea, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
 import type { IdeaCardConversionPreview, ProjectSnapshot } from '../../shared/types';
 import { languageLocale, type LanguagePreference } from '../language';
 import type { Mutate } from './shared';
@@ -51,8 +51,8 @@ export function titleFromNote(body: string): string {
   return firstLine.replace(/\s+/g, ' ').slice(0, 100);
 }
 
-export function noteExcerpt(item: Pick<Idea, 'title' | 'body'>): string {
-  const body = item.body.trim();
+export function noteExcerpt(item: Pick<Idea, 'title' | 'body' | 'trelloList'>): string {
+  const body = ideaText(item).trim();
   return item.title === titleFromNote(body) ? body.split(/\r?\n/).slice(1).join('\n').trim() : body;
 }
 
@@ -73,7 +73,10 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
   const [baseline, setBaseline] = useState(signature(emptyDraft()));
   const [filter, setFilter] = useState<IdeaCategory | 'all'>('all');
   const [stage, setStage] = useState<IdeaStage>('open');
+  /** Everything, own notes only, or one Trello list by its name. */
+  const [source, setSource] = useState<'all' | 'own' | { list: string }>('all');
   const [query, setQuery] = useState('');
+  const [writing, setWriting] = useState(false);
   const [page, setPage] = useState(1);
   const [message, setMessage] = useState('');
   const [agentReady, setAgentReady] = useState(false);
@@ -108,7 +111,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       const saved = await window.studio.saveIdea({ projectId, createToken: feature.id, title: feature.title.trim(),
         body: feature.body.trim(), category: 'backlog', turns: [] });
       setIdeas(items => [saved, ...items.filter(item => item.id !== saved.id)]);
-      setStage('open'); setFilter('all'); setQuery(''); setPage(1);
+      setStage('open'); setFilter('all'); setSource('all'); setQuery(''); setPage(1);
       return saved.id;
     });
   useLayoutEffect(() => registerLeaveGuard?.(() => !busy && (!(dirty || message.trim() || selectionMessagePending)
@@ -141,12 +144,23 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     processed: ideas.filter((item) => stageOf(item) === 'processed').length,
     merged: ideas.filter((item) => stageOf(item) === 'merged').length,
   }), [ideas]);
+  const trelloLists = useMemo(() => {
+    const counts = new Map<string, number>();
+    let own = 0;
+    for (const item of ideas) {
+      const shown = stage === 'all' || stageOf(item) === stage ? 1 : 0;
+      if (item.trelloList) counts.set(item.trelloList, (counts.get(item.trelloList) ?? 0) + shown);
+      else own += shown;
+    }
+    return { own, items: [...counts].sort(([a], [b]) => a.localeCompare(b, locale)) };
+  }, [ideas, stage, locale]);
   const visible = useMemo(() => {
     const term = query.trim().toLocaleLowerCase('de-DE');
     return ideas.filter((item) => (stage === 'all' || stageOf(item) === stage)
+      && (source === 'all' || (source === 'own' ? !item.trelloList : item.trelloList === source.list))
       && (filter === 'all' || item.category === filter)
       && (!term || `${item.title} ${item.body}`.toLocaleLowerCase('de-DE').includes(term)));
-  }, [ideas, stage, filter, query]);
+  }, [ideas, stage, source, filter, query]);
   const totalPages = Math.max(1, Math.ceil(visible.length / NOTES_PER_PAGE));
   const currentPage = Math.min(page, totalPages);
   const shown = visible.slice((currentPage - 1) * NOTES_PER_PAGE, currentPage * NOTES_PER_PAGE);
@@ -156,7 +170,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     activeProject.current = true;
     const blank = emptyDraft();
     setDraft(blank); setBaseline(signature(blank)); setDiscussionIdeaId(null); setSelectedIdeaIds([]); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null); setPlacement('end');
-    setStage('open'); setFilter('all'); setQuery(''); setPage(1);
+    setStage('open'); setFilter('all'); setSource('all'); setQuery(''); setPage(1); setWriting(false);
     window.studio.ideas(projectId).then((items) => { if (active) setIdeas(items); })
       .catch((reason: unknown) => { if (active) { setIdeasLoadFailed(true); setError(messageOf(reason)); } })
       .finally(() => { if (active) setLoading(false); });
@@ -203,7 +217,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       setNotice(openPlacement ? t.stale : '');
     }
     const targetStage = stageOf(item) === 'processed' ? 'processed' : 'all';
-    setError(''); setStage(targetStage); setFilter('all'); setQuery('');
+    setError(''); setStage(targetStage); setFilter('all'); setSource('all'); setQuery('');
     setPage(Math.floor((targetStage === 'processed' ? ideas.filter((entry) => stageOf(entry) === 'processed') : ideas).indexOf(item) / NOTES_PER_PAGE) + 1);
     onIdeaOpened?.();
     requestAnimationFrame(() => { editor.current?.scrollIntoView?.({ block: 'start' }); noteField.current?.focus(); });
@@ -223,6 +237,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     setNotice('');
     setConversionPreview(null);
     setDiscussionIdeaId(null);
+    setWriting(!item);
     return true;
   }
 
@@ -381,6 +396,9 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     }
   }
 
+  const blank = !draft.id && !draft.title && !draft.body && !suggestion;
+  // The collection is the main content. The writing field opens on use and never closes below the pointer.
+  const compact = blank && !writing && (loading || ideas.length > 0);
   return <section className="ideas-page" aria-label={t.ideas}>
     {workspaceId && preview?.workspaceId === workspaceId && preview.idea.projectId === projectId && onOpenWhiteboard &&
       <HostedDraftPreview key={workspaceId + '/' + preview.idea.id} workspaceId={workspaceId} projectId={projectId}
@@ -399,9 +417,10 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
           }} onOpenCard={onOpenCard} />}
       </div>
     </header>
-    <form ref={editor} className="ideas-editor" onSubmit={(event) => void save(event)}>
+    <form ref={editor} className={'ideas-editor' + (compact ? ' compact' : '')} onSubmit={(event) => void save(event)}>
       <div className="ideas-editor-head"><h3>{selectedLocked ? t.usedNote : draft.id ? t.edit : t.newNote}</h3><div className="ideas-editor-meta"><label>{t.area} <select aria-label={t.noteArea} value={draft.category} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, category: event.target.value as IdeaCategory }))}>{categories.map((category) => <option key={category} value={category}>{t[category]}</option>)}</select></label>{draft.id ? <button className="text-button" type="button" disabled={busy} onClick={() => switchTo()}><Plus size={15} /> {t.newNote}</button> : null}</div></div>
-      <label className="ideas-note-field"><span className="sr-only">{t.note}</span><textarea ref={noteField} rows={3} maxLength={IDEA_NOTES_LIMIT} value={draft.body} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, body: event.target.value }))} placeholder={t.placeholder} /></label>
+      <label className="ideas-note-field"><span className="sr-only">{t.note}</span><textarea ref={noteField} rows={compact ? 1 : 3} maxLength={IDEA_NOTES_LIMIT} value={draft.body} disabled={busy || selectedLocked}
+        onFocus={() => setWriting(true)} onKeyDown={event => { if (event.key === 'Escape' && blank) setWriting(false); }} onChange={(event) => setDraft((old) => ({ ...old, body: event.target.value }))} placeholder={t.placeholder} /></label>
       <div className="ideas-editor-foot"><details className="ideas-title-option"><summary>{t.optional}</summary><label>{t.short}<input maxLength={160} value={draft.title} disabled={busy || selectedLocked} onChange={(event) => setDraft((old) => ({ ...old, title: event.target.value }))} placeholder={t.firstLine} /></label></details><span className="ideas-dirty">{selectedLocked ? t.locked : dirty ? t.unsaved : draft.id ? t.saved : ''}</span><button className="primary-button" type="submit" disabled={busy || selectedLocked || Boolean(draft.id) && !dirty || !draft.title.trim() && !draft.body.trim()}>{draft.id ? t.save : t.capture}</button></div>
       {suggestion && (suggestion.suggestedTitle || suggestion.suggestedBody) ? <div className="ideas-suggestion"><strong>{t.suggestion}</strong>{suggestion.suggestedTitle ? <p>{suggestion.suggestedTitle}</p> : null}{suggestion.suggestedBody ? <small>{suggestion.suggestedBody}</small> : null}<button className="secondary-button" type="button" disabled={busy} onClick={() => { setDraft((old) => ({ ...old, title: suggestion.suggestedTitle || old.title, body: suggestion.suggestedBody || old.body, category: suggestion.suggestedCategory ?? old.category })); setSuggestion(null); }}>{t.apply}</button></div> : null}
     </form>
@@ -415,8 +434,15 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
           onClick={() => { setStage(value); setPage(1); }}>{name} <span>{count}</span></button>)}
     </nav>
     <div className="ideas-flow">
-      <section className="ideas-shelf" aria-label={t.savedNotes}><div className="ideas-shelf-head"><h3>{t.notes} <span>{ideas.length}</span></h3><div className="ideas-shelf-controls"><label className="ideas-search-label"><span className="sr-only">{t.search}</span><input type="search" aria-label={t.search} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder={t.search} /></label><label>{t.show} <select value={filter} onChange={(event) => { setFilter(event.target.value as IdeaCategory | 'all'); setPage(1); }}><option value="all">{t.all}</option>{categories.map((category) => <option key={category} value={category}>{t[category]}</option>)}</select></label></div></div>
-        {loading ? <p className="ideas-muted">{t.loading}</p> : visible.length === 0 ? <p className="ideas-muted">{ideas.length ? t.noMatches : t.empty}</p> : <><p className="ideas-result-count">{boardCount(language, 'matches', visible.length)} · {Math.min((currentPage - 1) * NOTES_PER_PAGE + 1, visible.length)}–{Math.min(currentPage * NOTES_PER_PAGE, visible.length)} {t.visible}</p><div className="ideas-note-grid">{shown.map((item) => <article className={`ideas-note ${item.id === draft.id ? 'selected' : ''} ${item.id === draggingIdeaId ? 'dragging' : ''} ${selectedIdeaIds.includes(item.id) ? 'in-selection' : ''}`} draggable={!busy && stageOf(item) === 'open'} onDragStart={(event) => { event.dataTransfer.setData(IDEA_DRAG_TYPE, item.id); event.dataTransfer.effectAllowed = 'copy'; setDraggingIdeaId(item.id); }} onDragEnd={() => { setDraggingIdeaId(null); setDropActive(false); }} key={item.id}><span className="ideas-note-marker" aria-hidden="true" /><div className="ideas-note-top"><span>{t[item.category]}</span>{stageOf(item) === 'open' ? <label className="ideas-note-select"><input type="checkbox" checked={selectedIdeaIds.includes(item.id)} disabled={busy || !selectedIdeaIds.includes(item.id) && selectedIdeaIds.length >= 6} onChange={() => toggleIdeaSelection(item)} aria-label={t.selected.replace('{title}', () => item.title)} />{t.select}</label> : null}<GripVertical size={15} aria-hidden="true" /></div><button className="ideas-note-open" type="button" disabled={busy} aria-current={item.id === draft.id ? 'true' : undefined} onClick={() => switchTo(item)}><strong>{item.title}</strong>{noteExcerpt(item) ? <span>{noteExcerpt(item)}</span> : null}</button><div className="ideas-note-foot"><small>{item.cardId ? t.inBoard : item.mergedIntoIdeaId ? t.linked : item.acceptedPlanNodeId ? t.inPlan : new Date(item.updatedAt).toLocaleDateString(locale)}</small>{stageOf(item) === 'open' ? <button className="text-button" type="button" disabled={busy} onClick={() => openDiscussion(item)}>{t.explore} <ArrowRight size={14} /></button> : null}{onOpenWhiteboard && item.acceptedPlanNodeId && !item.cardId ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? t.saveHintFirst : undefined} aria-label={t.planLink.replace('{title}', () => item.title)} onClick={() => openAcceptedPlanSource(item)}>{t.openPlan} <ArrowRight size={14} /></button> : onOpenWhiteboard ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? t.saveHintFirst : undefined} aria-label={workspaceId ? t.verifyTeam.replace('{title}', () => item.title) : t.placeNote.replace('{title}', () => item.title)} onClick={() => void placeOnWhiteboard(item)}>{workspaceId ? t.reviewTeam : t.whiteboard} <ArrowRight size={14} /></button> : null}</div></article>)}</div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label={t.pages}><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>{t.back}</button><span>{t.page.replace('{page}', String(currentPage)).replace('{total}', String(totalPages))}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>{t.next}</button></nav> : null}</>}
+      <section className="ideas-shelf" aria-label={t.savedNotes}><div className="ideas-shelf-head"><h3>{t.notes} <span>{ideas.length}</span></h3><div className="ideas-shelf-controls"><label className="ideas-search-label"><span className="sr-only">{t.search}</span><input type="search" aria-label={t.search} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder={t.search} /></label>{trelloLists.items.length > 0 && <label>{t.source} <select className="ideas-source" aria-label={t.source} value={typeof source === 'string' ? source : 'list:' + source.list}
+          onChange={(event) => { const value = event.target.value; setSource(value === 'all' || value === 'own' ? value : { list: value.slice(5) }); setPage(1); }}>
+          <option value="all">{t.all}</option><option value="own">{t.own} ({trelloLists.own})</option>
+          {trelloLists.items.map(([name, count]) => <option key={name} value={'list:' + name}>{name} ({count})</option>)}</select></label>}<label>{t.area} <select value={filter} onChange={(event) => { setFilter(event.target.value as IdeaCategory | 'all'); setPage(1); }}><option value="all">{t.all}</option>{categories.map((category) => <option key={category} value={category}>{t[category]}</option>)}</select></label></div></div>
+        {loading ? <p className="ideas-muted">{t.loading}</p> : visible.length === 0 ? <p className="ideas-muted">{ideas.length ? t.noMatches : t.empty}</p> : <><p className="ideas-result-count">{boardCount(language, 'matches', visible.length)} · {Math.min((currentPage - 1) * NOTES_PER_PAGE + 1, visible.length)}–{Math.min(currentPage * NOTES_PER_PAGE, visible.length)} {t.visible}</p><div className="ideas-note-grid">{shown.map((item) => <article className={`ideas-note ${item.id === draft.id ? 'selected' : ''} ${item.id === draggingIdeaId ? 'dragging' : ''} ${selectedIdeaIds.includes(item.id) ? 'in-selection' : ''}`} draggable={!busy && stageOf(item) === 'open'} onDragStart={(event) => { event.dataTransfer.setData(IDEA_DRAG_TYPE, item.id); event.dataTransfer.effectAllowed = 'copy'; setDraggingIdeaId(item.id); }} onDragEnd={() => { setDraggingIdeaId(null); setDropActive(false); }} key={item.id}><span className="ideas-note-marker" aria-hidden="true" />{stageOf(item) === 'open' ? <GripVertical className="ideas-note-grip" size={15} aria-hidden="true" /> : null}
+          {stageOf(item) === 'open' ? <label className="ideas-note-select" title={t.select}><input type="checkbox" checked={selectedIdeaIds.includes(item.id)} disabled={busy || !selectedIdeaIds.includes(item.id) && selectedIdeaIds.length >= 6} onChange={() => toggleIdeaSelection(item)} aria-label={t.selected.replace('{title}', () => item.title)} /></label> : null}
+          <button className="ideas-note-open" type="button" disabled={busy} aria-current={item.id === draft.id ? 'true' : undefined} onClick={() => switchTo(item)}><strong>{item.title}</strong>{noteExcerpt(item) ? <span>{noteExcerpt(item)}</span> : null}</button>
+          <div className="ideas-note-foot"><small>{[item.trelloList, t[item.category], item.cardId ? t.inBoard : item.mergedIntoIdeaId ? t.linked : item.acceptedPlanNodeId ? t.inPlan : new Date(item.updatedAt).toLocaleDateString(locale)].filter(Boolean).join(' · ')}</small><div className="ideas-note-actions">
+          {item.cardId && snapshot.cards.some(card => card.id === item.cardId) ? <button className="text-button" type="button" disabled={busy} aria-label={t.cardLink.replace('{title}', () => item.title)} onClick={() => onOpenCard(item.cardId!)}>{t.openCard} <ArrowRight size={14} /></button> : null}{stageOf(item) === 'open' ? <button className="text-button" type="button" disabled={busy} onClick={() => openDiscussion(item)}>{t.explore} <ArrowRight size={14} /></button> : null}{onOpenWhiteboard && item.acceptedPlanNodeId && !item.cardId ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? t.saveHintFirst : undefined} aria-label={t.planLink.replace('{title}', () => item.title)} onClick={() => openAcceptedPlanSource(item)}>{t.openPlan} <ArrowRight size={14} /></button> : onOpenWhiteboard ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? t.saveHintFirst : undefined} aria-label={workspaceId ? t.verifyTeam.replace('{title}', () => item.title) : t.placeNote.replace('{title}', () => item.title)} onClick={() => void placeOnWhiteboard(item)}>{workspaceId ? t.reviewTeam : t.whiteboard} <ArrowRight size={14} /></button> : null}</div></div></article>)}</div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label={t.pages}><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>{t.back}</button><span>{t.page.replace('{page}', String(currentPage)).replace('{total}', String(totalPages))}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>{t.next}</button></nav> : null}</>}
       </section>
       <section className={`ideas-conversation ${dropActive ? 'drop-active' : ''}`} aria-label={t.discussion} onDragOver={(event) => { if (event.dataTransfer.types.includes(IDEA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={dropIdea}>
         <div className="ideas-conversation-head"><MessageCircle size={20} aria-hidden="true" /><h3>{t.explore}</h3></div>

@@ -32,10 +32,7 @@
   .shared-ideas .ideas-ask button { min-height: 44px; }
 }
 @media (min-width: 1081px) {
-  .ideas-page .ideas-flow:has(.brainstorm) { grid-template-columns: minmax(0, 1fr) minmax(360px, 44%); gap: 32px; }
-}
-@media (max-width: 1080px) {
-  .ideas-flow:has(.brainstorm) > .ideas-conversation { grid-row: 1; border-top: 0; padding-top: 0; }
+  .ideas-page .ideas-flow:has(.brainstorm) { grid-template-columns: minmax(0, 1fr) minmax(340px, 32%); gap: 32px; }
 }
 .brainstorm { display: grid; min-width: 0; gap: 12px; margin: 12px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .brainstorm p { margin: 0; max-width: 68ch; white-space: pre-wrap; }

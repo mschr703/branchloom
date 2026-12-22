@@ -60,6 +60,14 @@ export interface Idea {
   updatedAt: string;
   synthesisSources?: Array<{ id: string; title: string; reviewedUpdatedAt: string }>;
   placementDraft?: IdeaPlacementDraft | null;
+  /** List of the imported Trello card. It stays with the note, even when the text is rewritten. */
+  trelloList?: string;
+}
+
+/** The text without the source lines that an import adds below the description. */
+export function ideaText({ body, trelloList }: Pick<Idea, 'body' | 'trelloList'>): string {
+  const lines = trelloList === undefined ? -1 : body.lastIndexOf('Trello-Liste: ' + trelloList);
+  return lines < 0 || /\n\n/.test(body.slice(lines).trim()) ? body : body.slice(0, lines).trimEnd();
 }
 
 export interface IdeaReply {
