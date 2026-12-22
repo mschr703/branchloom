@@ -44,21 +44,29 @@ liveIt('talks naturally without sources and still proves every project fact with
     const turns: { role: 'user' | 'assistant'; text: string }[] = [];
     const ask = async (text: string) => {
       turns.push({ role: 'user', text });
-      const reply = await discussProject(store, { projectId: project.id, turns });
+      const reply = await discussProject(store, { projectId: project.id, turns: turns.slice(-11) });
       turns.push({ role: 'assistant', text: reply.answer });
+      // This opt-in run is read by a person. Everything in it is synthetic.
+      console.info(`${text}\n→ ${reply.answer}\n  ${reply.sources.map(source => source.title).join(' | ') || 'no source'}`);
       return reply;
     };
     expect((await ask('Was macht ein gutes Inventar in einem Spiel aus?')).answer).toMatch(/^Allgemein · /);
     expect((await ask('Wer arbeitet am Automaten?')).answer).toContain('noch keinen Beleg');
     const columnId = store.snapshot(project.id).columns[0]!.id;
     const card = store.createCard({ projectId: project.id, columnId, title: 'Getränkeautomat', description: 'Der Preis leuchtet neben dem Münzeinwurf.' });
+    store.updateCard({ id: card.id, plannedDueDate: '2027-02-01' });
     store.createCard({ projectId: project.id, columnId, title: 'Bahnhof', description: 'Zwei Gleise und eine Uhr.' });
     const proven = await ask('Wo steht der Preis beim Getränkeautomat?');
     expect(proven.sources.map(source => source.cardId)).toEqual([card.id]);
     expect(proven.answer).toMatch(/Münzeinwurf/);
+    const everyday = await ask('Wann ist der Automat dran?');
+    expect(everyday.sources.map(source => source.cardId)).toEqual([card.id]);
+    expect(everyday.answer).toMatch(/2027/);
     expect((await ask('Super, danke!')).answer).toMatch(/^Allgemein · /);
     const unproven = await ask('Wie viel kostet die Cola auf der Karte Getränkeautomat?');
     expect(unproven.answer).not.toMatch(/\d+(?:[.,]\d+)?\s*(?:€|Euro|Cent)/i);
+    // The person asked for the price. The answer must not ask them for it.
+    expect(unproven.answer).not.toMatch(/(?:was|wie ?viel)[^.?!]*kost[^.?!]*\?/i);
     expect((await ask('Welcher lustige Name passt zu einem Getränkeautomat?')).answer).not.toContain('noch keinen Beleg');
     expect(store.snapshot(project.id).cards).toHaveLength(2);
   } finally {

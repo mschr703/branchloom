@@ -152,6 +152,8 @@
 .project-chat-source-id { display: block; margin: 0 0 5px; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .project-chat-evidence li strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
 .project-chat-evidence li p { margin: 5px 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+/* The complete text stays above under what the agent received. */
+.project-chat-sources > ol p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .project-chat-evidence li button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; font-size: 12px; }
 .project-chat-warning { color: var(--danger); font-size: 12px; }
 .project-chat-draft { display: grid; gap: 11px; min-width: 0; }

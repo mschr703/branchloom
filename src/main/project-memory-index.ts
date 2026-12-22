@@ -315,25 +315,15 @@ function matchExpression(query: string): string | null {
   return terms.length ? terms.map((term) => `"${term}"*`).join(' AND ') : null;
 }
 
-function cleanSnippet(value: string): string {
+/** One readable line without terminal codes, control characters or hidden direction changes. */
+export function visibleText(value: string): string {
   return value.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+    .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
 }
-
-/** Chat questions contain filler words. Rank the matching task titles and descriptions
- * in one bounded FTS query, without changing the user-facing search's AND semantics. */
-export function relevantProjectTasks(store: StudioStore, projectId: string, terms: readonly string[]): ProjectMemoryHit[] {
-  const tokens = terms.slice(0, 24).filter(term => term.length <= 160)
-    .map(matchExpression).filter((value): value is string => !!value);
-  if (!tokens.length) return [];
-  return indexedMatches(store, { projectId, kind: 'task', query: '' }, tokens.join(' OR ')).hits;
-}
+const cleanSnippet = (value: string) => visibleText(value).slice(0, 240);
 
 export function searchProjectMemoryIndex(store: StudioStore, input: ProjectMemorySearchInput): ProjectMemorySearch {
-  return indexedMatches(store, input, matchExpression(input.query));
-}
-
-function indexedMatches(store: StudioStore, input: ProjectMemorySearchInput, expression: string | null): ProjectMemorySearch {
+  const expression = matchExpression(input.query);
   store.project(input.projectId);
   const kind = input.kind ?? 'all';
   if (!['all', 'task', 'conversation', 'commit', 'code'].includes(kind)) throw new Error('Ungültige Quelle.');

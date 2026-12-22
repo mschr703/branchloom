@@ -92,9 +92,9 @@ export function descriptionSearch(cards: readonly Card[], question: string, earl
   };
 
   /** Short texts stay whole. The rest of the budget goes to the long ones. */
-  const describe = (chosen: readonly Card[]) => {
+  const describe = (chosen: readonly Card[], limit = MAX_TEXT) => {
     const result = new Map<string, SuppliedDescription>();
-    let budget = MAX_TEXT;
+    let budget = limit;
     [...chosen].sort((a, b) => a.description.length - b.description.length).forEach((card, index) => {
       const item = suppliedDescription(card, Math.floor(budget / (chosen.length - index)), (text, limit) => excerpt(text, limit, terms));
       budget -= item.description?.length ?? 0;

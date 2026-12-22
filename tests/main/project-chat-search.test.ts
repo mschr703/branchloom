@@ -1,0 +1,96 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { discussProject, projectChatSources } from '../../src/main/project-chat';
+import { StudioStore } from '../../src/main/store';
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-chat-search-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  onTestFinished(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  const project = store.createProject({ name: 'Synthetic town', path: root });
+  const columnId = store.snapshot(project.id).columns[0]!.id;
+  const card = (title: string, description = '') => store.createCard({ projectId: project.id, columnId, title, description });
+  const find = async (question: string, earlier: string[] = [], continues = false) =>
+    (await projectChatSources(store, project.id, question, earlier, continues)).sources;
+  return { store, project, card, find };
+}
+
+it.each(['Wer arbeitet am Automaten?', 'Wann ist der Automat dran?', 'Leuchtet am Automaten schon etwas?'])
+('finds the card behind an everyday word: "%s"', async question => {
+  const f = fixture();
+  for (let index = 0; index < 40; index++) f.card(`Haus ${index}`, 'Wände, Dach und Tür.');
+  const vending = f.card('Getränkeautomat', 'Der Preis leuchtet neben dem Münzeinwurf.');
+  expect((await f.find(question)).map(source => source.cardId)).toEqual([vending.id]);
+});
+
+it('puts the card that fits the whole question before cards that share one frequent word', async () => {
+  const f = fixture();
+  for (let index = 0; index < 30; index++) f.card(`Laden ${index}`, 'Der Preis steht im Regal.');
+  const vending = f.card('Getränkeautomat', 'Der Preis leuchtet neben dem Münzeinwurf.');
+  expect((await f.find('Wo sieht man den Preis am Automaten?'))[0]!.cardId).toBe(vending.id);
+});
+
+it('supplies the asked sentence of a long description, the date and the next step', async () => {
+  const f = fixture();
+  const { id } = f.card('Getränkeautomat', 'Vorbemerkung zur Farbe des Gehäuses. '.repeat(60) +
+    'Eine Cola kostet zwei Münzen. Sie fällt unten in die Klappe. ' + 'Nachbemerkung zur Lüftung. '.repeat(60));
+  f.store.updateCard({ id, plannedDueDate: '2027-02-01', nextStep: 'Klappe zeichnen' });
+  const [source] = await f.find('Was kostet eine Cola am Automaten und wann ist er dran?');
+  expect(source!.snippet).toContain('Eine Cola kostet zwei Münzen. Sie fällt unten in die Klappe.');
+  expect(source!.snippet).toContain('2027-02-01');
+  expect(source!.snippet).toContain('Klappe zeichnen');
+  expect(source!.snippet.length).toBeLessThanOrEqual(1_500);
+});
+
+it('keeps an earlier topic for a short follow-up question and finds archived work', async () => {
+  const f = fixture();
+  f.card('Bahnhof', 'Zwei Gleise und eine Uhr.');
+  const vending = f.card('Getränkeautomat', 'Der Preis leuchtet neben dem Münzeinwurf.');
+  expect((await f.find('Und bis wann?', ['Wer arbeitet am Automaten?'], true)).map(source => source.cardId)).toEqual([vending.id]);
+  f.store.setCardArchived({ id: vending.id, archived: true });
+  expect(await f.find('War der Automat schon fertig?')).toEqual([expect.objectContaining({ cardId: vending.id, archived: true })]);
+});
+
+it('shows and supplies a description without hidden control characters', async () => {
+  const f = fixture();
+  f.card('Getränkeautomat', 'Der Preis\u202e leuchtet\u2066 neben\n- dem Münzeinwurf.');
+  expect((await f.find('Wo steht der Preis?'))[0]!.snippet).toBe('Der Preis leuchtet neben - dem Münzeinwurf.');
+});
+
+it('finds a card by its label and knows its priority', async () => {
+  const f = fixture();
+  f.card('Bahnhof', 'Zwei Gleise und eine Uhr.');
+  const { id } = f.card('Laterne', 'Warmes Licht am Weg.');
+  f.store.updateCard({ id, labels: ['Dorfplatz'], priority: 'high' });
+  expect((await f.find('Was gehört zum Dorfplatz?')).map(source => source.cardId)).toEqual([id]);
+  expect((await f.find('Wie wichtig sind die Laternen?'))[0]!.snippet).toContain('Priorität: high');
+});
+
+it('still stops before the model when a matching card holds a recognizable secret', async () => {
+  const f = fixture();
+  f.card('Getränkeautomat', `-----BEGIN ${'PRIVATE'} KEY-----\nsynthetic\n-----END ${'PRIVATE'} KEY-----`);
+  const agent = f.store.saveAgent({ name: 'Codex', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
+  f.store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: 'low' });
+  const run = vi.fn();
+  await expect(discussProject(f.store, { projectId: f.project.id, turns: [{ role: 'user', text: 'Was steht auf der Karte Getränkeautomat?' }] }, run))
+    .rejects.toThrow('Modellübergabe gesperrt');
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('leaves places for code and commits beside many matching cards', async () => {
+  const f = fixture();
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', ...args],
+    { cwd: f.project.path, stdio: 'ignore' });
+  mkdirSync(join(f.project.path, 'src'));
+  writeFileSync(join(f.project.path, 'src', 'vending.ts'), 'export const automat = "Automat";\n');
+  git('init', '-q');
+  git('add', 'src');
+  git('commit', '-qm', 'Automat ergänzen');
+  for (let index = 0; index < 20; index++) f.card(`Automat ${index}`, 'Automat für das Dorf.');
+  const sources = await f.find('Wo steckt der Automat im Code?');
+  expect(sources.length).toBeLessThanOrEqual(8);
+  expect(new Set(sources.map(source => source.kind))).toEqual(new Set(['task', 'commit', 'code']));
+});

@@ -7,12 +7,13 @@ import { localProject } from './worktree-basis';
 import type { ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import { resolveAgentLauncher } from './cli';
-import { projectMemoryIndexStatus, refreshProjectMemoryIndex, relevantProjectTasks, searchProjectMemoryIndex } from './project-memory-index';
+import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex, taskSearchBody, visibleText } from './project-memory-index';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from './project-card-context';
+import { descriptionSearch } from './team-manager-descriptions';
 import { chatText, conversationScope, withoutGeneralLabel, type ChatScope } from './project-chat-scope';
 
 const schema = {
@@ -29,7 +30,29 @@ const schema = {
   },
 };
 
+/** Room beside the cards stays free for conversations, code and commits. */
+const MAX_MATCHING_CARDS = 5;
+const MAX_CARD_TEXT = 1_200;
 const sourceKey = (hit: ProjectMemoryHit): string => `${hit.kind}:${hit.sourceId}`;
+
+/** Cards by the words of the whole question. Inflected forms and parts of compounds count, so „Automaten“ finds „Getränkeautomat“. */
+function matchingCards(store: StudioStore, projectId: string, question: string, earlier: readonly string[]): ProjectMemoryHit[] {
+  const { cards } = store.snapshot(projectId);
+  const archived = new Set(cards.filter(card => card.archivedAt).map(card => card.id));
+  // This is the person's own project. Archived work may explain an earlier decision and stays marked as archived.
+  const search = descriptionSearch(cards.map(card => ({ ...card, archivedAt: null,
+    description: taskSearchBody(card.description, card.priority, card.labels) })), question, earlier.join(' '));
+  return search.select(null).chosen.slice(0, MAX_MATCHING_CARDS).flatMap(card => {
+    const { description, descriptionState } = search.describe([card], MAX_CARD_TEXT).get(card.id)!;
+    // A text with a recognizable secret stays with the index search, which stops the request and names the place.
+    if (descriptionState === 'withheld') return [];
+    return [{ kind: 'task' as const, sourceId: card.id, title: card.title, snippet: [description && visibleText(description),
+      card.plannedDueDate && `Termin: ${card.plannedDueDate}`, card.planningArea && `Bereich: ${card.planningArea}`,
+      card.nextStep && `Nächster Schritt: ${card.nextStep}`].filter(Boolean).join(' · '),
+    ...(archived.has(card.id) && { archived: true as const }),
+    updatedAt: card.updatedAt, gitRef: null, path: null, cardId: card.id, sessionId: null }];
+  });
+}
 
 /** Search the local index with bounded terms. Referential follow-ups can reuse recent user questions, never model claims. */
 export async function projectChatSources(store: StudioStore, projectId: string, question: string, previousUserQuestions: readonly string[] = [], continues = false) {
@@ -57,22 +80,14 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
     return terms;
   };
   const terms = termsFor(question);
-  const found = new Map<string, ProjectMemoryHit>();
+  const referential = /(?:^|\W)(?:das|dies|diese|dieser|diesen|davon|dazu|darüber|warum|wieso|weshalb|that|this|it|those|them|why)(?=\W|$)/iu.test(question);
+  const earlier = referential || continues ? previousUserQuestions.slice(-2) : [];
+  const found = new Map(matchingCards(store, projectId, question, earlier).map(hit => [sourceKey(hit), hit]));
   const addTerms = (searchTerms: readonly string[]) => {
-    if (found.size >= 8) return;
     const byTerm = [...searchTerms].sort((a, b) => b.length - a.length).slice(0, 4)
-      .map(term => searchProjectMemoryIndex(store, { projectId, query: term }).hits);
-    // Keep the four individual searches independent of the wider query's limit.
-    // Rank short topics too, but prefer a precise excerpt over a dense introduction.
-    if (searchTerms.length > 4) {
-      const topics = searchTerms.length <= 24 ? searchTerms : searchTerms.slice(0, 12).concat(searchTerms.slice(-12));
-      const precise = byTerm.flat();
-      for (const task of relevantProjectTasks(store, projectId, topics).slice(0, 2)) {
-        const key = sourceKey(task);
-        if (!found.has(key)) found.set(key, precise.find(hit => sourceKey(hit) === key) ?? task);
-        if (found.size >= 8) return;
-      }
-    }
+      .map(term => searchProjectMemoryIndex(store, { projectId, query: term }).hits)
+      // The cards are already ranked by the whole question. The free places belong to the other sources first.
+      .map(hits => [...hits.filter(hit => hit.kind !== 'task'), ...hits.filter(hit => hit.kind === 'task')]);
     for (const hits of byTerm) {
       let added = 0;
       for (const hit of hits) {
@@ -84,8 +99,7 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
       if (found.size >= 8) break;
     }
   };
-  const referential = /(?:^|\W)(?:das|dies|diese|dieser|diesen|davon|dazu|darüber|warum|wieso|weshalb|that|this|it|those|them|why)(?=\W|$)/iu.test(question);
-  if (referential || continues) for (const previous of previousUserQuestions.slice(-2).reverse()) {
+  for (const previous of [...earlier].reverse()) {
     addTerms(termsFor(previous));
     if (found.size >= 8) break;
   }
@@ -232,7 +246,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
         ' Planning overviews include details for up to ' + MAX_DETAILED_PLANNING_CARDS +
         ' cards, prioritizing named and relevant cards. Compact entries omit planning text. Say when detail is unavailable.',
       'Answer directly in the language of the question. Refer to sources by title in the answer. Put supporting source IDs only in citedSourceIds. The app displays links separately.',
-      'Use basis project for every statement about this project and cite the sources behind it. If a source fits but does not say what was asked, name the missing detail, cite that source and ask one focused question. If several sources could be meant, cite them and ask which one. If no source fits, use basis missing without citations.',
+      'Use basis project for every statement about this project and cite the sources behind it. When one source answers the question, answer from it and do not ask which card was meant. Only when the sources cannot decide between several cards, cite them and ask which one. If a source fits but does not say what was asked, name the missing detail and cite that source. Never return the question that was just asked. Ask something else only when the reply would let you answer. If no source fits, use basis missing without citations.',
       scope === 'open' ? 'This message may not be about the project at all. For general explanations, ideas and ordinary conversation use basis general without citations and state nothing about this project.'
         : 'This message is about the project. General knowledge alone does not answer it.',
       'Say in the answer which part is general knowledge when you add it to project facts.',
