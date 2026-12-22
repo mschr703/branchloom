@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type { BasisBlock } from '../shared/worktree-basis';
 import type { CardWorktree, StudioStore } from './store';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
+import { withoutLinks, type StandingExtras } from './worktree-extras';
 import { checkDrivers, git, names, samePath } from './worktree-inspection';
 
 /** Include the latest IDs so a short start/exit between two clean observations
@@ -56,10 +57,13 @@ const operations = ['MERGE_HEAD', 'MERGE_AUTOSTASH', 'CHERRY_PICK_HEAD', 'REVERT
 
 // Only the card checkout can receive files. Ordinary untracked files still
 // block both sides. Ignored build output in the read-only project may stay.
-export function cleanStatus(side: 'card' | 'project') {
+export function cleanStatus(side: 'card' | 'project', extras?: StandingExtras) {
   return ['status', '--porcelain=v1', '-z', ...(side === 'card' ? ['--ignored'] : []),
-    '--untracked-files=all', '--no-renames', '--ignore-submodules=all'];
+    '--untracked-files=all', '--no-renames', '--ignore-submodules=all', ...withoutLinks(extras?.links ?? [])];
 }
+/** An untouched copy that Branchloom put there itself is not work of the card. */
+export const isClean = (status: string, extras?: StandingExtras) =>
+  names(status).every(line => line.startsWith('!! ') && extras?.copies.has(line.slice(3)));
 
 /** Recheck filesystem identity, including the Git pointer, without starting Git
  * in a potentially swapped directory. Never follow a final link or junction. */
@@ -75,7 +79,7 @@ export function checkoutStamp(record: CardWorktree, root: string): string {
   }).join('|');
 }
 
-async function checkout(path: string, deadline: number, side: 'card' | 'project'): Promise<BasisBlock | null> {
+async function checkout(path: string, deadline: number, side: 'card' | 'project', extras?: StandingExtras): Promise<BasisBlock | null> {
   const keys = await checkDrivers(path, deadline);
   // The read-only command overrides hooks and FSMonitor. Do not silently skip a
   // configured hook or a signature policy when updating the checkout.
@@ -90,11 +94,11 @@ async function checkout(path: string, deadline: number, side: 'card' | 'project'
   // attributes require a human checkout. Don't run external filters or helpers.
   if (index.some(line => !/^H 100(?:644|755) [a-f0-9]+ 0\t/.test(line)
     || /(?:\t|\/)\.(?:gitattributes|gitmodules)$/i.test(line))) return 'manual';
-  return await git(path, cleanStatus(side), deadline) ? 'dirty' : null;
+  return isClean(await git(path, cleanStatus(side, extras), deadline), extras) ? null : 'dirty';
 }
 
 /** Narrow fast-forward only. A nonstandard repository stays readable. */
-export async function checkoutBlock(record: CardWorktree, targetRoot: string, common: string, deadline: number): Promise<BasisBlock | null> {
+export async function checkoutBlock(record: CardWorktree, targetRoot: string, common: string, deadline: number, extras: StandingExtras): Promise<BasisBlock | null> {
   const projectGit = join(targetRoot, '.git');
   if (!(await lstat(projectGit)).isDirectory() || !await samePath(projectGit, common)
     || await present(join(common, 'info', 'attributes')) || await present(join(common, 'info', 'grafts'))
@@ -103,6 +107,6 @@ export async function checkoutBlock(record: CardWorktree, targetRoot: string, co
   if (await present(hooks) && (!(await lstat(hooks)).isDirectory() || (await readdir(hooks)).some(name => !name.endsWith('.sample')))) return 'manual';
   const linked = await git(targetRoot, ['worktree', 'list', '--porcelain', '-z'], deadline);
   if (linked.split('\0').filter(line => line === 'branch refs/heads/' + record.branch).length !== 1) return 'manual';
-  const [source, target] = await Promise.all([checkout(record.path, deadline, 'card'), checkout(targetRoot, deadline, 'project')]);
+  const [source, target] = await Promise.all([checkout(record.path, deadline, 'card', extras), checkout(targetRoot, deadline, 'project')]);
   return source ?? target;
 }

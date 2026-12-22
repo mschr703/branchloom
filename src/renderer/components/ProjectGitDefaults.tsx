@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { FETCH_MINUTES, type GitDefaults, type GitDefaultsView, type GitFetchProblem } from '../../shared/git-defaults';
 import { languageLocale, type LanguagePreference } from '../language';
-import { gitDefaultsText } from './git-defaults-language';
+import { gitDefaultsText, messageOf } from './git-defaults-language';
+import { ProjectFolderExtras } from './ProjectFolderExtras';
 import './project-git-defaults.css';
 
-const messageOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason))
-  .replace(/^Error invoking remote method '[\w:-]+':\s*/, '').replace(/^Error:\s*/, '');
 const problems = { 'no-remote': 'no-remote', 'sign-in': 'sign-in', offline: 'offline', missing: 'missing-remote', failed: 'unknown' } as const satisfies Record<GitFetchProblem, string>;
 
 export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: string; language?: LanguagePreference }) {
@@ -79,6 +78,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
           {fetch.problem && fetch.lastAttemptAt ? <p className="project-git-defaults-problem">{t('failed', time(fetch.lastAttemptAt), t(problems[fetch.problem]))}{autoFetch && fetch.nextAt ? ` ${t('next', time(fetch.nextAt))}` : ''}</p> : null}</div>
         <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('fetch', () => window.studio.fetchGitRemote(projectId))}>{t(busy === 'fetch' ? 'fetching' : 'now')}</button>
       </div>
+      <ProjectFolderExtras key={view.repositoryId} projectId={projectId} language={language} />
     </> : null}
   </section>;
 }

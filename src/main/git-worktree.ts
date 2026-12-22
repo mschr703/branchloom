@@ -7,6 +7,7 @@ import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
 import { cardBase } from './git-defaults';
 import type { CardWorktree, StudioStore } from './store';
+import { applyFolderExtras, standingExtras, withoutLinks } from './worktree-extras';
 
 function git(cwd: string, args: string[], timeout = 30_000): string {
   const result = spawnSync('git', args, {
@@ -86,6 +87,7 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
     if (lstatSync(path).isSymbolicLink()) throw new Error('Der Worktree-Pfad ist ein symbolischer Link.');
     // Recovery if Git completed checkout but the app stopped before recording it.
     verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, sourceRoot, path);
+    applyFolderExtras(store, { cardId, sourceRoot, path });
     store.saveCardWorktree({ cardId, projectId: project.id, sourceRoot, path, branch });
   } else {
     // Checked again right before use. A commit instead of a name gives the card branch no upstream,
@@ -95,6 +97,8 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
     // A failed checkout is left untouched so valuable partial files are not lost.
     git(sourceRoot, ['worktree', 'add', '-b', branch, path, start], 120_000);
     verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, sourceRoot, path);
+    // Saved only afterwards, so an interrupted folder is completed at the next start.
+    applyFolderExtras(store, { cardId, sourceRoot, path });
     store.saveCardWorktree({ cardId, projectId: project.id, sourceRoot, path, branch });
   }
   // Git reports the repository-relative prefix regardless of whether Windows
@@ -188,7 +192,9 @@ export function previewCardWorktreeCleanup(store: StudioStore, cardId: string): 
   if (record.projectId !== card.projectId) throw new Error('Der gespeicherte Worktree gehört zu einem anderen Projekt.');
   const review = reviewCardWorktree(store, cardId);
   if (!review) return null;
-  const ignoredFilesPresent = git(record.path, ['-c', 'core.fsmonitor=false', 'ls-files', '--others', '--ignored', '--exclude-standard', '-z']) !== '';
+  const extras = standingExtras(store, cardId, record.path);
+  const ignoredFilesPresent = git(record.path, ['-c', 'core.fsmonitor=false', 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', ...withoutLinks(extras.links)])
+    .split('\0').some(file => file && !extras.copies.has(file));
   const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', review.sourceHead, review.targetHead], {
     cwd: review.targetPath, timeout: 30_000, maxBuffer: 256 * 1024, windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },

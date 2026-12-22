@@ -4,9 +4,10 @@ import type { BasisBlock, BasisOutcome, CardBasisApproval, CardBasisPreview, Car
 import { cardBase } from './git-defaults';
 import type { StudioStore } from './store';
 import { inspectBasis, localProject } from './worktree-basis';
-import { activity, checkoutBlock, checkoutStamp, cleanStatus } from './worktree-basis-guards';
+import { activity, checkoutBlock, checkoutStamp, cleanStatus, isClean } from './worktree-basis-guards';
 import { reserveBasisAdvance, settleBasisAdvance } from './worktree-basis-receipts';
-import { CHECK_BUDGET_MS, git, gitEnvironment, gitOptions, head, verifiedCardWorktree } from './worktree-inspection';
+import { standingExtras } from './worktree-extras';
+import { CHECK_BUDGET_MS, diffPaths, git, gitEnvironment, gitOptions, head, verifiedCardWorktree } from './worktree-inspection';
 
 interface Offer { token: string; expires: number; snapshot: string }
 const offers = new WeakMap<StudioStore, Map<string, Offer>>();
@@ -47,7 +48,12 @@ async function inspect(store: StudioStore, input: CardBasisTarget) {
     else {
       try {
         identity = checkoutStamp(record, targetRoot);
-        blockedBy = await checkoutBlock(record, targetRoot, common, deadline);
+        const extras = standingExtras(store, record.cardId, record.path);
+        blockedBy = await checkoutBlock(record, targetRoot, common, deadline, extras);
+        // Git must never check out into a shared folder or over a copied file.
+        const places = [...extras.links, ...extras.copies];
+        if (!blockedBy && places.length && (await diffPaths(record.path, basis.sourceHead, basis.projectHead, deadline))
+          .some(path => places.some(place => path === place || path.startsWith(`${place}/`) || place.startsWith(`${path}/`)))) blockedBy = 'manual';
         if (identity !== checkoutStamp(record, targetRoot)) blockedBy = 'changed';
       }
       catch { blockedBy = 'manual'; }
@@ -104,9 +110,11 @@ export async function advanceCardBasis(store: StudioStore, input: CardBasisAppro
     // Keep the small final check and checkout synchronous under the local writer
     // lock so a second app window cannot start a job between them.
     return store.db.transaction((): BasisOutcome => {
-      const stable = (side: 'card' | 'project', path: string, branch: string, oid: string) =>
-        checkedGit(path, ['symbolic-ref', '--no-recurse', 'HEAD']) === branch
-        && !checkedGit(path, cleanStatus(side)) && checkedGit(path, ['rev-parse', '--verify', 'HEAD']) === oid;
+      const stable = (side: 'card' | 'project', path: string, branch: string, oid: string) => {
+        const extras = side === 'card' ? standingExtras(store, record.cardId, record.path) : undefined;
+        return checkedGit(path, ['symbolic-ref', '--no-recurse', 'HEAD']) === branch
+          && isClean(checkedGit(path, cleanStatus(side, extras)), extras) && checkedGit(path, ['rev-parse', '--verify', 'HEAD']) === oid;
+      };
       const baseStands = !base || checkedGit(targetRoot, ['rev-parse', '--verify', `${base.ref}^{commit}`]) === base.commit;
       const binding = resolveCard(store, input);
       const guard = binding && activity(store, binding);

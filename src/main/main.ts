@@ -114,6 +114,7 @@ import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
+import { folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-extras';
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
@@ -1768,6 +1769,9 @@ function installIpc(): void {
   bind('gitDefaults', (projectId: string) => gitDefaults(db, projectId));
   bind('saveGitDefaults', (input: Parameters<StudioAPI['saveGitDefaults']>[0]) => saveGitDefaults(db, input));
   bind('cardStartsInOwnFolder', (cardId: string) => startsInOwnFolder(db, cardId));
+  bind('folderExtras', (projectId: string) => folderExtras(db, projectId));
+  bind('previewFolderExtra', (input: Parameters<StudioAPI['previewFolderExtra']>[0]) => previewFolderExtra(db, input));
+  bind('saveFolderExtras', (input: Parameters<StudioAPI['saveFolderExtras']>[0]) => saveFolderExtras(db, input));
   bind('fetchGitRemote', async (projectId: string) => { await fetchRemote(db, projectId); return gitDefaults(db, projectId); });
   bind('previewPrDraft', (cardId: string) => previewPrDraft(db, cardId));
   bind('previewCardDiff', (cardId: string, view: Parameters<StudioAPI['previewCardDiff']>[1]) => previewCardDiff(db, cardId, view));

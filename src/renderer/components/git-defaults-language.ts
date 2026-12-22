@@ -47,6 +47,10 @@ const copy = {
   unknown: ['Git konnte nicht abrufen. Prüfe es im Terminal mit git fetch.', 'Git could not fetch. Check it in a terminal with git fetch.', 'Git n’a pas pu récupérer. Vérifie dans un terminal avec git fetch.', 'Git 无法获取。请在终端中用 git fetch 检查。', 'Git не смог получить данные. Проверьте в терминале командой git fetch.'],
 } satisfies Record<string, Copy>;
 
+/** The message without the technical frame Electron puts around it. */
+export const messageOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason))
+  .replace(/^Error invoking remote method '[\w:-]+':\s*/, '').replace(/^Error:\s*/, '');
+
 export type GitDefaultsCopy = (key: keyof typeof copy, ...values: string[]) => string;
 
 export function gitDefaultsText(language: LanguagePreference): GitDefaultsCopy {
