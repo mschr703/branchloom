@@ -160,6 +160,7 @@ import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, r
 import { syncWhiteboardCards } from './whiteboard-board-map';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
+import { WhiteboardHistory } from './whiteboard-history';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
@@ -1251,22 +1252,24 @@ function installIpc(): void {
   bind('acceptTrelloIdeas', (input: Parameters<StudioAPI['acceptTrelloIdeas']>[0]) => acceptTrelloIdeas(db, input));
   bind('compareTrelloIdea', (input: Parameters<StudioAPI['compareTrelloIdea']>[0]) => compareTrelloIdea(db, input));
   bind('applyTrelloIdeaSource', (input: Parameters<StudioAPI['applyTrelloIdeaSource']>[0]) => applyTrelloIdeaSource(db, input));
-  bind('whiteboard', (projectId: string) => whiteboardSnapshot(db, projectId));
+  const steps = new WhiteboardHistory(db);
+  bind('whiteboard', (projectId: string) => ({ ...whiteboardSnapshot(db, projectId), history: steps.state(projectId) }));
+  bind('stepWhiteboard', (input: Parameters<StudioAPI['stepWhiteboard']>[0]) => steps.step(input));
   bind('whiteboardCardNodeLinks', (cardId: string) => whiteboardCardNodeLinks(db, cardId));
   bind('whiteboardFreeLines', (projectId: string) => whiteboardFreeLines(db, projectId));
-  bind('createWhiteboardFreeLine', (input: Parameters<StudioAPI['createWhiteboardFreeLine']>[0]) => createWhiteboardFreeLine(db, input));
-  bind('updateWhiteboardFreeLine', (input: Parameters<StudioAPI['updateWhiteboardFreeLine']>[0]) => updateWhiteboardFreeLine(db, input));
-  bind('deleteWhiteboardFreeLine', (input: Parameters<StudioAPI['deleteWhiteboardFreeLine']>[0]) => deleteWhiteboardFreeLine(db, input));
+  bind('createWhiteboardFreeLine', (input: Parameters<StudioAPI['createWhiteboardFreeLine']>[0]) => steps.record(input.projectId, () => createWhiteboardFreeLine(db, input)));
+  bind('updateWhiteboardFreeLine', (input: Parameters<StudioAPI['updateWhiteboardFreeLine']>[0]) => steps.record(input.projectId, () => updateWhiteboardFreeLine(db, input)));
+  bind('deleteWhiteboardFreeLine', (input: Parameters<StudioAPI['deleteWhiteboardFreeLine']>[0]) => steps.record(input.projectId, () => deleteWhiteboardFreeLine(db, input)));
   bind('discussWhiteboardSelection', (input: Parameters<StudioAPI['discussWhiteboardSelection']>[0]) => discussWhiteboardSelection(db, input));
   bind('themeTokens', (projectId: string) => scanThemeTokens(db, projectId));
   bind('previewThemeTokenEdit', (input: Parameters<StudioAPI['previewThemeTokenEdit']>[0]) => previewThemeTokenEdit(db, input));
   bind('applyThemeTokenEdit', (input: Parameters<StudioAPI['applyThemeTokenEdit']>[0]) => applyThemeTokenEdit(db, input));
   bind('whiteboardImpact', (input: Parameters<StudioAPI['whiteboardImpact']>[0]) => analyzeWhiteboardImpact(db, input));
-  bind('createCardFromWhiteboardImpact', (input: Parameters<StudioAPI['createCardFromWhiteboardImpact']>[0]) => createCardFromWhiteboardImpact(db, input));
+  bind('createCardFromWhiteboardImpact', (input: Parameters<StudioAPI['createCardFromWhiteboardImpact']>[0]) => steps.settle(input.projectId, () => createCardFromWhiteboardImpact(db, input)));
   bind('previewRepoMap', (projectId: string) => previewRepoMap(db, projectId));
-  bind('acceptRepoMap', (input: Parameters<StudioAPI['acceptRepoMap']>[0]) => acceptRepoMap(db, input));
-  bind('syncWhiteboardCards', (input: Parameters<StudioAPI['syncWhiteboardCards']>[0]) => syncWhiteboardCards(db, input));
-  bind('createWhiteboardNode', (input: Parameters<StudioAPI['createWhiteboardNode']>[0]) => createWhiteboardNode(db, input));
+  bind('acceptRepoMap', (input: Parameters<StudioAPI['acceptRepoMap']>[0]) => steps.record(input.projectId, () => acceptRepoMap(db, input)));
+  bind('syncWhiteboardCards', (input: Parameters<StudioAPI['syncWhiteboardCards']>[0]) => steps.record(input.projectId, () => syncWhiteboardCards(db, input)));
+  bind('createWhiteboardNode', (input: Parameters<StudioAPI['createWhiteboardNode']>[0]) => steps.record(input.projectId, () => createWhiteboardNode(db, input)));
   const chooseWhiteboardPng = async (): Promise<{ png: Buffer; title: string } | null> => {
     if (!window || window.isDestroyed()) throw new Error('The image picker is not available.');
     const choice = await dialog.showOpenDialog(window, { title: 'Bild für das Whiteboard auswählen', properties: ['openFile'],
@@ -1296,35 +1299,35 @@ function installIpc(): void {
     db.project(input.projectId);
     const picked = input.transferredPng === undefined ? await chooseWhiteboardPng()
       : { png: boundedPng(transferredWhiteboardBytes(db, input.projectId, input.transferredPng)), title: 'Bild' };
-    return picked ? createWhiteboardImage(db, { ...input, ...picked }) : null;
+    return picked ? steps.record(input.projectId, () => createWhiteboardImage(db, { ...input, ...picked })) : null;
   });
   bind('whiteboardImage', (input: Parameters<StudioAPI['whiteboardImage']>[0]) => whiteboardImageDataUrl(db, input));
   bind('replaceWhiteboardImage', async (input: Parameters<StudioAPI['replaceWhiteboardImage']>[0]) => {
     whiteboardImageDataUrl(db, input);
     const picked = await chooseWhiteboardPng();
-    return picked ? replaceWhiteboardImage(db, { ...input, png: picked.png }) : null;
+    return picked ? steps.record(input.projectId, () => replaceWhiteboardImage(db, { ...input, png: picked.png }), [input.nodeId]) : null;
   });
-  bind('updateWhiteboardNode', (input: Parameters<StudioAPI['updateWhiteboardNode']>[0]) => updateWhiteboardNode(db, input));
-  bind('acceptWhiteboardNodeDraft', (input: Parameters<StudioAPI['acceptWhiteboardNodeDraft']>[0]) => acceptWhiteboardNodeDraft(db, input));
+  bind('updateWhiteboardNode', (input: Parameters<StudioAPI['updateWhiteboardNode']>[0]) => steps.record(input.projectId, () => updateWhiteboardNode(db, input)));
+  bind('acceptWhiteboardNodeDraft', (input: Parameters<StudioAPI['acceptWhiteboardNodeDraft']>[0]) => steps.record(input.projectId, () => acceptWhiteboardNodeDraft(db, input)));
   bind('previewWhiteboardTaskPromotion', (input: Parameters<StudioAPI['previewWhiteboardTaskPromotion']>[0]) => previewWhiteboardTaskPromotion(db, input));
-  bind('promoteWhiteboardNodeToCard', (input: Parameters<StudioAPI['promoteWhiteboardNodeToCard']>[0]) => promoteWhiteboardNodeToCard(db, input));
+  bind('promoteWhiteboardNodeToCard', (input: Parameters<StudioAPI['promoteWhiteboardNodeToCard']>[0]) => steps.settle(input.projectId, () => promoteWhiteboardNodeToCard(db, input)));
   bind('openWhiteboardMaterialUrl', (input: Parameters<StudioAPI['openWhiteboardMaterialUrl']>[0]) => shell.openExternal(whiteboardMaterialUrl(db, input)));
-  bind('createWhiteboardSection', (input: Parameters<StudioAPI['createWhiteboardSection']>[0]) => createWhiteboardSection(db, input));
-  bind('updateWhiteboardSection', (input: Parameters<StudioAPI['updateWhiteboardSection']>[0]) => updateWhiteboardSection(db, input));
-  bind('deleteWhiteboardSection', (input: Parameters<StudioAPI['deleteWhiteboardSection']>[0]) => deleteWhiteboardSection(db, input));
-  bind('deleteWhiteboardNode', (input: Parameters<StudioAPI['deleteWhiteboardNode']>[0]) => deleteWhiteboardNode(db, input));
-  bind('createWhiteboardEdge', (input: Parameters<StudioAPI['createWhiteboardEdge']>[0]) => createWhiteboardEdge(db, input));
-  bind('acceptWhiteboardEdgeDraft', (input: Parameters<StudioAPI['acceptWhiteboardEdgeDraft']>[0]) => acceptWhiteboardEdgeDraft(db, input));
+  bind('createWhiteboardSection', (input: Parameters<StudioAPI['createWhiteboardSection']>[0]) => steps.record(input.projectId, () => createWhiteboardSection(db, input)));
+  bind('updateWhiteboardSection', (input: Parameters<StudioAPI['updateWhiteboardSection']>[0]) => steps.record(input.projectId, () => updateWhiteboardSection(db, input)));
+  bind('deleteWhiteboardSection', (input: Parameters<StudioAPI['deleteWhiteboardSection']>[0]) => steps.record(input.projectId, () => deleteWhiteboardSection(db, input)));
+  bind('deleteWhiteboardNode', (input: Parameters<StudioAPI['deleteWhiteboardNode']>[0]) => steps.record(input.projectId, () => deleteWhiteboardNode(db, input), [input.id]));
+  bind('createWhiteboardEdge', (input: Parameters<StudioAPI['createWhiteboardEdge']>[0]) => steps.record(input.projectId, () => createWhiteboardEdge(db, input)));
+  bind('acceptWhiteboardEdgeDraft', (input: Parameters<StudioAPI['acceptWhiteboardEdgeDraft']>[0]) => steps.record(input.projectId, () => acceptWhiteboardEdgeDraft(db, input)));
   bind('previewWhiteboardEdgeDependency', (input: Parameters<StudioAPI['previewWhiteboardEdgeDependency']>[0]) => previewWhiteboardEdgeDependency(db, input));
   bind('confirmWhiteboardEdgeDependency', (input: Parameters<StudioAPI['confirmWhiteboardEdgeDependency']>[0]) => {
-    const saved = confirmWhiteboardEdgeDependency(db, input);
+    const saved = steps.settle(input.projectId, () => confirmWhiteboardEdgeDependency(db, input));
     queueEngine.onBoardChanged(saved.projectId);
     return saved;
   });
-  bind('updateWhiteboardEdge', (input: Parameters<StudioAPI['updateWhiteboardEdge']>[0]) => updateWhiteboardEdge(db, input));
-  bind('createCardFromWhiteboardEdge', (input: Parameters<StudioAPI['createCardFromWhiteboardEdge']>[0]) => createCardFromWhiteboardEdge(db, input));
+  bind('updateWhiteboardEdge', (input: Parameters<StudioAPI['updateWhiteboardEdge']>[0]) => steps.record(input.projectId, () => updateWhiteboardEdge(db, input)));
+  bind('createCardFromWhiteboardEdge', (input: Parameters<StudioAPI['createCardFromWhiteboardEdge']>[0]) => steps.settle(input.projectId, () => createCardFromWhiteboardEdge(db, input)));
   bind('deleteWhiteboardEdge', (input: Parameters<StudioAPI['deleteWhiteboardEdge']>[0]) => {
-    deleteWhiteboardEdge(db, input);
+    steps.record(input.projectId, () => deleteWhiteboardEdge(db, input));
     queueEngine.onBoardChanged(input.projectId);
   });
   bind('createColumn', (input: Parameters<StudioAPI['createColumn']>[0]) => db.createColumn(input));

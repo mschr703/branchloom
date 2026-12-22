@@ -66,7 +66,7 @@ export type WhiteboardEndMarker = 'none' | 'arrow';
 export interface WhiteboardEdge { id: string; projectId: string; sourceId: string; targetId: string; label: string; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; createdAt: string; updatedAt: string; cardId: string | null; runDependency?: { childCardId: string; prerequisiteCardId: string } | null }
 export interface WhiteboardEdgeDependencyPreview { projectId: string; edgeId: string; edgeUpdatedAt: string; direction: 'source-before-target' | 'target-before-source'; sourceCardId: string; sourceTitle: string; targetCardId: string; targetTitle: string; childCardId: string; prerequisiteCardId: string; previewToken: string }
 export interface WhiteboardFreeLine { id: string; projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; label: string; createdAt: string; updatedAt: string }
-export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; sections?: WhiteboardSection[] }
+export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; sections?: WhiteboardSection[]; history?: import('./whiteboard-history').WhiteboardHistoryState }
 export interface WhiteboardCardNodeLinks { nodes: Array<{ id: string; planState: 'draft' | 'accepted' }>; total: number }
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
 export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint }
@@ -595,6 +595,7 @@ export interface StudioAPI {
   compareTrelloBoardIdea(input: { projectId: string; boardId: string; sourceId: string }): Promise<TrelloIdeaComparison>;
   applyTrelloBoardIdeaSource(input: { projectId: string; boardId: string; sourceId: string; fingerprint: string; localSignature: string; copyTitle: boolean; copyBody: boolean }): Promise<TrelloIdeaComparison>;
   whiteboard(projectId: string): Promise<WhiteboardSnapshot>;
+  stepWhiteboard(input: { projectId: string; direction: 'undo' | 'redo' }): Promise<void>;
   whiteboardCardNodeLinks(cardId: string): Promise<WhiteboardCardNodeLinks>;
   whiteboardFreeLines(projectId: string): Promise<WhiteboardFreeLine[]>;
   createWhiteboardFreeLine(input: { projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; label?: string }): Promise<WhiteboardFreeLine>;

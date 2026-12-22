@@ -55,11 +55,12 @@ vi.mock('@xyflow/react', async (importOriginal) => {
       onResizeEnd: typeof mockResizeCallbacks.onResizeEnd }) => {
       if (isVisible) { mockResizeCallbacks.shouldResize = shouldResize; mockResizeCallbacks.onResizeEnd = onResizeEnd; }
       return null;
-    }, Background: () => null, Controls: () => null, MiniMap: () => null,
+    }, Background: () => null, Controls: ({ children }: { children?: React.ReactNode }) => children ?? null, MiniMap: () => null,
     ViewportPortal: ({ children }: { children: React.ReactNode }) => children,
   };
 });
 
+import { WHITEBOARD_STEP_CONFLICT } from '../../src/shared/whiteboard-history';
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
 
 const snapshot = { project: { id: 'p', name: 'Sample' }, cards: [], columns: [{ id: 'todo', name: 'To Do', autoStart: false }], queue: { state: 'off' } } as unknown as ProjectSnapshot;
@@ -1424,4 +1425,118 @@ it('says why the project cannot be left while a note is still being saved', asyn
   await act(async () => finish());
   expect(notice()).toBe('Gespeichert. Du kannst jetzt wechseln.');
   expect(leave()).toBe(true);
+});
+
+describe('undo on the local Whiteboard', () => {
+  async function open(nodes: WhiteboardNode[], history = { undo: true, redo: false }) {
+    const stepWhiteboard = vi.fn(async (_input: { projectId: string; direction: 'undo' | 'redo' }) => undefined);
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const board: WhiteboardSnapshot = { nodes, edges: [], history };
+    const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => {
+      const saved = { ...board.nodes[0]!, ...input, updatedAt: '2026-01-01T00:00:05.000Z' } as WhiteboardNode;
+      board.nodes = [saved, ...board.nodes.slice(1)];
+      return saved;
+    });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { whiteboard: async () => ({ ...board }), whiteboardFreeLines: async () => [], stepWhiteboard, updateWhiteboardNode });
+    onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+    await act(async () => root.render(<WhiteboardView snapshot={snapshot} mutate={action => action()} onOpenCard={vi.fn()} />));
+    const button = (name: string) => host.querySelector<HTMLButtonElement>(`.react-flow button[aria-label="${name}"]`)!;
+    const press = (target: Element, init: KeyboardEventInit) => act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, ...init })); });
+    return { host, board, stepWhiteboard, updateWhiteboardNode, button, press };
+  }
+
+  it('shows the earlier state without saving the taken back text again', async () => {
+    const { host, board, stepWhiteboard, updateWhiteboardNode, button } = await open([makeNode({ shape: 'card', title: 'Neu' })]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click());
+    expect(button('Rückgängig').disabled).toBe(false);
+    expect(button('Wiederholen').disabled).toBe(true);
+    stepWhiteboard.mockImplementationOnce(async () => {
+      board.nodes = [makeNode({ shape: 'card', title: 'Alt', updatedAt: '2026-01-01T00:00:09.000Z' })];
+      board.history = { undo: false, redo: true };
+    });
+    await act(async () => button('Rückgängig').click());
+    expect(stepWhiteboard).toHaveBeenCalledWith({ projectId: 'p', direction: 'undo' });
+    expect(host.querySelector<HTMLInputElement>('[data-wb-field="title"]')!.value).toBe('Alt');
+    expect(button('Rückgängig').disabled).toBe(true);
+    expect(button('Wiederholen').disabled).toBe(false);
+    await settleAutosave();
+    expect(updateWhiteboardNode).not.toHaveBeenCalled();
+  });
+
+  it('clears the selection with its box and selects a box that returns', async () => {
+    const { host, board, stepWhiteboard, button } = await open([makeNode()]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click());
+    stepWhiteboard.mockImplementationOnce(async () => { board.nodes = []; board.history = { undo: false, redo: true }; });
+    await act(async () => button('Rückgängig').click());
+    expect(host.querySelector('.wb-selection-bar')).toBeNull();
+    stepWhiteboard.mockImplementationOnce(async () => { board.nodes = [makeNode()]; board.history = { undo: true, redo: false }; });
+    await act(async () => button('Wiederholen').click());
+    expect(stepWhiteboard).toHaveBeenLastCalledWith({ projectId: 'p', direction: 'redo' });
+    expect(host.querySelector('.wb-selection-bar')).not.toBeNull();
+  });
+
+  it('listens to the usual keys on the canvas and leaves text fields alone', async () => {
+    const { host, board, stepWhiteboard, press } = await open([makeNode({ shape: 'card' })], { undo: true, redo: true });
+    const canvas = host.querySelector('.wb-canvas')!;
+    await press(canvas, { key: 'z' });
+    await press(canvas, { key: 'Z', shiftKey: true });
+    await press(canvas, { key: 'y' });
+    expect(stepWhiteboard.mock.calls.map(([input]) => input.direction)).toEqual(['undo', 'redo', 'redo']);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click());
+    await press(host.querySelector('[data-wb-field="title"]')!, { key: 'z' });
+    expect(stepWhiteboard).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps listening when the focused element disappears, but not after leaving the whiteboard', async () => {
+    const { host, board, stepWhiteboard, press } = await open([makeNode()]);
+    const chat = document.createElement('button'); document.body.append(chat);
+    onTestFinished(() => chat.remove());
+    const canvas = host.querySelector<HTMLElement>('.wb-canvas')!;
+    await press(document.body, { key: 'z' });
+    expect(stepWhiteboard).not.toHaveBeenCalled();
+    canvas.focus(); canvas.blur();
+    expect(document.activeElement).toBe(document.body);
+    await press(document.body, { key: 'z' });
+    expect(stepWhiteboard).toHaveBeenCalledTimes(1);
+    canvas.focus(); chat.focus(); chat.blur();
+    await press(document.body, { key: 'z' });
+    expect(stepWhiteboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for text that is not saved yet and offers undo right after', async () => {
+    const { host, stepWhiteboard, button, press } = await open([makeNode({ shape: 'card' })], { undo: false, redo: false });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-node-id="n1"]')!.click());
+    await act(async () => setText(host.querySelector<HTMLInputElement>('[data-wb-field="title"]')!, 'Neuer Titel'));
+    expect(button('Rückgängig').disabled).toBe(true);
+    await press(host.querySelector('.wb-canvas')!, { key: 'z' });
+    expect(stepWhiteboard).not.toHaveBeenCalled();
+    await settleAutosave();
+    expect(button('Rückgängig').disabled).toBe(false);
+  });
+
+  it('offers undo right after a new note is saved', async () => {
+    const { host, button } = await open([], { undo: false, redo: false });
+    const created = vi.fn(async (input: Partial<WhiteboardNode>) => makeNode(input));
+    Object.assign(window.studio, { createWhiteboardNode: created });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-tool="note"]')!.click());
+    await act(async () => setText(host.querySelector<HTMLTextAreaElement>('.wb-unsaved-node .wb-inline-draft-input')!, 'Preis prüfen'));
+    await settleAutosave();
+    expect(created).toHaveBeenCalledOnce();
+    expect(button('Rückgängig').disabled).toBe(false);
+  });
+
+  it('explains a step that no longer fits and shows the current state', async () => {
+    const { host, board, stepWhiteboard, button } = await open([makeNode({ shape: 'card', title: 'Vorher' })]);
+    stepWhiteboard.mockImplementationOnce(async () => {
+      board.nodes = [makeNode({ shape: 'card', title: 'Von woanders' })]; board.history = { undo: false, redo: false };
+      throw new Error("Error invoking remote method 'studio:stepWhiteboard': Error: " + WHITEBOARD_STEP_CONFLICT);
+    });
+    await act(async () => button('Rückgängig').click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Diese Stelle auf dem Whiteboard wurde inzwischen geändert.');
+    expect(host.textContent).toContain('Von woanders');
+    expect(button('Rückgängig').disabled).toBe(true);
+  });
 });

@@ -263,3 +263,8 @@
 @media (pointer: coarse) {
   .sketch-tools .sketch-shortcuts button, .wb-selection-bar > button { min-height: 44px; }
 }
+
+/* Undo and redo share the zoom group. The icons are outlines, unlike the filled zoom icons. */
+.react-flow .react-flow__controls-button.wb-step svg { width: 15px; height: 15px; max-width: none; max-height: none; fill: none; stroke: currentColor; }
+.react-flow .react-flow__controls-button.wb-step:disabled { cursor: default; }
+.react-flow .react-flow__controls-button.wb-step:disabled svg { opacity: .38; fill: none; }

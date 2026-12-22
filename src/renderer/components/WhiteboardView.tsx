@@ -4,17 +4,19 @@ import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whit
 import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
 import { useSelectionChat, WhiteboardChatPanel } from './WhiteboardChat';
 import { useWhiteboardLeaveNotice } from './WhiteboardLeaveNotice';
+import { WhiteboardUndo } from './WhiteboardUndo';
 import { WhiteboardSelectionBar } from './WhiteboardSelectionBar';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { WhiteboardLocalBatch } from './WhiteboardLocalBatch';
-import { whiteboardFit, whiteboardKey, WhiteboardShortcuts } from './WhiteboardShortcuts';
+import { whiteboardFit, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderTree, Image as ImageIcon, LayoutList, Link2, Minus, MousePointer2, Plus, Ruler, StickyNote, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardFreeLine, WhiteboardNode, WhiteboardNodeShape, WhiteboardReference, WhiteboardSection, WhiteboardSnapshot, WhiteboardTaskPromotionPreview } from '../../shared/types';
 import { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES } from '../../shared/types';
 import type { RepoMapProposal, RepoMapImportResult } from '../../shared/repo-map';
+import { WHITEBOARD_STEP_CONFLICT } from '../../shared/whiteboard-history';
 import type { WhiteboardDirectImporter, WhiteboardImpact } from '../../shared/whiteboard-impact';
 import type { WhiteboardDiscussionReply, WhiteboardDiscussionDraft } from '../../shared/whiteboard-discussion';
 import type { Idea } from '../../shared/ideas';
@@ -122,6 +124,9 @@ const draftOf = (node: WhiteboardNode): EditDraft => ({ title: node.title, descr
   contentKind: node.contentKind ?? 'plain', checklistItems: (node.checklistItems ?? []).map((item) => ({ ...item })),
   materialUrl: node.materialUrl ?? '', sectionId: node.sectionId ?? null, referenceKind: node.reference?.kind ?? 'none', cardId: node.reference?.kind === 'card' ? node.reference.cardId : '',
   folderPath: node.reference?.kind === 'folder' || node.reference?.kind === 'file' ? node.reference.path : '', ideaId: node.reference?.kind === 'idea' ? node.reference.ideaId : '' });
+
+/** A change saved without reading the board again is already the step that undo takes back. */
+const justSaved = (board: WhiteboardSnapshot) => board.history && { history: { undo: true, redo: false } };
 
 function referenceOf(draft: EditDraft): WhiteboardReference | null {
   if (draft.referenceKind === 'card') return { kind: 'card', cardId: draft.cardId };
@@ -747,6 +752,30 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     finally { setBusy(false); }
   }
 
+  async function step(direction: 'undo' | 'redo'): Promise<void> {
+    connector.stop();
+    setBusy(true); setError('');
+    let failure = '';
+    try { await window.studio.stepWhiteboard({ projectId, direction }); }
+    catch (reason) { failure = message(reason); }
+    try {
+      const [next, lines] = await Promise.all([window.studio.whiteboard(projectId), window.studio.whiteboardFreeLines(projectId)]);
+      if (latestProjectId.current !== projectId) return;
+      // The open editor follows the board in the same update. Otherwise its old text would be saved again.
+      const returned = next.nodes.filter(item => !boardRef.current.nodes.some(old => old.id === item.id));
+      const node = returned.length === 1 ? returned[0] : next.nodes.find(item => item.id === selectedRef.current);
+      setBoard(next); setFreeLines(lines); setMoveDraft(null);
+      setDraft(node ? draftOf(node) : emptyDraft());
+      setSizeFields({ width: dimensionText(node?.width ?? null), height: dimensionText(node?.height ?? null) });
+      setSelected(node?.id ?? null); setEditing('');
+      setSelectedSectionId(id => !node && next.sections?.some(item => item.id === id) ? id : null);
+      setSelectedEdge(id => !node && next.edges.some(item => item.id === id) ? id : null);
+      setSelectedFreeLineId(id => !node && lines.some(item => item.id === id) ? id : null);
+      areaRequest.current++; setAreaReply(null); setAreaHistory([]);
+    } catch (reason) { failure ||= message(reason); }
+    finally { if (latestProjectId.current === projectId) { setBusy(false); setError(failure.includes(WHITEBOARD_STEP_CONFLICT) ? hints.stepConflict : failure); } }
+  }
+
   function addNode(shape: WhiteboardNodeShape = 'card', dropPoint?: { x: number; y: number }, width = 222, into?: WhiteboardSection) {
     const index = board.nodes.length;
     const canvas = document.querySelector('.wb-canvas .react-flow');
@@ -1114,7 +1143,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         handoffDraft.current = { id: created.id, value: newNodeDraftRef.current };
         if (created.contentKind !== 'checklist') continueEditing(created.id);
         setDraft(newNodeDraftRef.current);
-        setBoard((current) => reflowed ?? ({ ...current, nodes: [...current.nodes, created] }));
+        setBoard((current) => reflowed ?? ({ ...current, nodes: [...current.nodes, created], ...justSaved(current) }));
         setNewNodeDraft(null); setSelected(created.id);
       }
     } catch (reason) { if (latestProjectId.current === projectId) setError(`Entwurf konnte nicht automatisch gespeichert werden: ${message(reason)}`); }
@@ -1292,7 +1321,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         section.layout === 'column' && (current.sectionId === section.id || saved.sectionId === section.id));
       const next = regrouped ? await window.studio.whiteboard(pendingProjectId) : null;
       if (latestProjectId.current !== pendingProjectId) return;
-      boardRef.current = next ?? { ...boardRef.current, nodes: boardRef.current.nodes.map((item) => item.id === saved.id ? saved : item) };
+      boardRef.current = next ?? { ...boardRef.current, nodes: boardRef.current.nodes.map((item) => item.id === saved.id ? saved : item),
+        ...justSaved(boardRef.current) };
       // A new card link gives this box the card's canonical title. Rebase only the
       // draft we just saved; leave newer typing or another selection untouched.
       if (selectedRef.current === node.id) setDraft((current) => JSON.stringify(current) === JSON.stringify(value) ? draftOf(saved) : current);
@@ -1590,7 +1620,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     line: shortcutsEnabled ? toggleLineMode : undefined,
     connect: connector.available && !toolPaletteOpen ? toggleConnector : undefined,
     escape: selectArea && !areaBusy ? toggleAreaMode : undefined,
+    undo: shortcutsEnabled && board.history?.undo ? () => void step('undo') : undefined,
+    redo: shortcutsEnabled && board.history?.redo ? () => void step('redo') : undefined,
   };
+  const keys = useWhiteboardKeys(shortcuts, !showRepository && !loading && !batchOpen);
   const selectAll = <><WhiteboardSelectAll total={board.nodes.length} selected={selectArea ? areaIds.length : 0}
     onSelect={shortcuts.selectAll} onClear={clearAreaSelection} />
     {selectArea && <button type="button" onClick={toggleAreaMode} title={tx('Auswahl beenden') + ' (Esc)'}
@@ -1631,9 +1664,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
             {selectedNode ? <button type="button" className="is-danger" disabled={busy} onClick={deleteNode}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedSection ? <button type="button" className="is-danger" disabled={busy} onClick={deleteSection}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : edge ? <button type="button" className="is-danger" disabled={busy} onClick={() => void run(async () => { await window.studio.deleteWhiteboardEdge({ projectId, id: edge.id }); setSelectedEdge(null); setCardDraft(null); })}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedFreeLine ? <button type="button" className="is-danger" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : null}
     </>}
   </WhiteboardSelectionBar>;
-  return <div className="wb-view" onKeyDown={event => {
-    if (!showRepository && !loading && !batchOpen) whiteboardKey(event, shortcuts);
-  }}>
+  return <div className="wb-view" {...keys}>
     <div className="view-header wb-heading"><div><h2>Whiteboard</h2><p>Gedanken sammeln, im Raum ordnen und gemeinsam zu einem Plan formen.</p></div>
       <div className="wb-heading-actions">
         {selectArea && !snapshot.team && areaIds.length > 0 ? <button className="secondary-button wb-batch-trigger" type="button"
@@ -1727,7 +1758,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           selectionOnDrag={selectArea} selectionMode={SelectionMode.Partial} panOnDrag={selectArea ? [1, 2] : true}
           deleteKeyCode={null} selectionKeyCode={selectArea ? null : 'Shift'} attributionPosition="bottom-left">
           {selectionActions}
-          <Background color="var(--border)" gap={24} size={1} /><Controls showInteractive={false} fitViewOptions={whiteboardFit} />{!showRepository ? <WhiteboardFreeLineLayer lines={freeLines} draft={freeLineDraft} selectedId={selectedFreeLineId} onSelect={(id) => { if (!mayLeaveNode()) return; discardMoveDraft(); setSelectedFreeLineId(id); setSelected(null); setSelectedEdge(null); setSelectedSectionId(null); setCardDraft(null); }} /> : null}{(overview?.nodes.length ?? board.nodes.length) > 8 ? <MiniMap pannable zoomable maskColor="var(--surface-2)" /> : null}
+          <Background color="var(--border)" gap={24} size={1} /><Controls showInteractive={false} fitViewOptions={whiteboardFit}>{!showRepository && board.history && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls>{!showRepository ? <WhiteboardFreeLineLayer lines={freeLines} draft={freeLineDraft} selectedId={selectedFreeLineId} onSelect={(id) => { if (!mayLeaveNode()) return; discardMoveDraft(); setSelectedFreeLineId(id); setSelected(null); setSelectedEdge(null); setSelectedSectionId(null); setCardDraft(null); }} /> : null}{(overview?.nodes.length ?? board.nodes.length) > 8 ? <MiniMap pannable zoomable maskColor="var(--surface-2)" /> : null}
         </ReactFlow>}
         {lineMode && !loading ? <div className="wb-line-draw-surface" aria-label="Linie auf der Arbeitsfläche zeichnen" onPointerDown={startLinePointer} onPointerMove={moveLinePointer} onPointerUp={endLinePointer} onPointerCancel={(event) => { if (linePointer.current === event.pointerId) { linePointer.current = null; setFreeLineDraft(null); } }} /> : null}
         {canvasMode !== 'repository' && !loading ? <WhiteboardTools selection={selectAll} connecting={connector.picking} connectDisabled={!connector.available}

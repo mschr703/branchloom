@@ -12,6 +12,10 @@ Die Werkzeuge links bleiben immer am selben Platz. In kleinen Fenstern stehen do
 
 Wähle eine Box, einen Bereich, eine Linie oder eine Verbindung. Die passenden Aktionen erscheinen direkt an der Auswahl, im lokalen Projekt und im Team. Das Kreuz oder Escape hebt die Auswahl auf. **Alle auswählen** markiert alle Boxen und zeigt ihre Anzahl. Auf einem leeren Whiteboard erklärt der Knopf, dass zuerst eine Box nötig ist.
 
+Im lokalen Projekt nimmst du mit **Rückgängig** bei den Zoom-Knöpfen oder mit Strg Z den letzten Schritt zurück, mit Strg Umschalt Z stellst du ihn wieder her. Das gilt für Boxen, Bilder, Bereiche, Verbindungen und freie Linien. Eine gelöschte Box kommt mit ihren Verbindungen zurück. Zusammenhängendes Tippen zählt als ein Schritt. In einem Textfeld wirkt Strg Z wie gewohnt nur auf den Text.
+
+Branchloom merkt sich höchstens 50 Schritte, bis die App geschlossen wird. Wird aus dem Whiteboard eine Karte oder eine verbindliche Abhängigkeit, beginnt die Liste neu. Eine zurückgenommene Planfreigabe lässt sich nicht automatisch wiederholen. Hat sich dieselbe Stelle inzwischen anders geändert, bleibt alles, wie es ist, und Branchloom sagt es dir.
+
 Wechselst du die Ansicht, während ein Entwurf noch gespeichert wird, bleibt das Whiteboard kurz offen und sagt dir, wann du weitergehen kannst.
 
 Eine **Aufgabenliste** bearbeitest du direkt in der Box. Enter fügt eine Zeile hinzu. Sobald alle Einträge und der Titel ausgefüllt sind, speichert Branchloom Änderungen automatisch. **In Plan übernehmen** gibt die Liste als Kontext frei. Wenn du danach Inhalte änderst, wird sie wieder zum Entwurf. Beim Verschieben bleibt ihre Freigabe erhalten. Die Liste startet keinen Agenten und legt keine Board-Karte an.

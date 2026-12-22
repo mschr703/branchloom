@@ -24,7 +24,7 @@ import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtect
 import type { TeamPlanRequest, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
-import { whiteboardFit, whiteboardKey, WhiteboardShortcuts } from './WhiteboardShortcuts';
+import { whiteboardFit, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
 import '@xyflow/react/dist/style.css';
 import './team-shared-whiteboard.css';
@@ -1128,6 +1128,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     connect: connector.available && !toolPaletteOpen ? toggleConnector : undefined,
     escape: shortcutsEnabled && selectedIds.length ? () => selectBoxes(false) : undefined,
   };
+  const keys = useWhiteboardKeys(shortcuts);
   const conflicts = outbox.filter(item => item.state === 'conflict').length;
   const removable = selected && selectedEditable && !selected.reference && !snapshot?.edges.some(edge => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id));
   const removeSelected = () => { if (selected) void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision }); };
@@ -1157,8 +1158,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const status = whiteboardStatus({ connection, stale, conflicts, pending: outbox.length - conflicts });
   const statusText = status.parts.map(part => part === 'conflict' ? hints.conflict + ': ' + conflicts
     : part === 'pending' ? hints.pending + ': ' + (outbox.length - conflicts) : hints[part]).join(' · ');
-  return <section className="team-shared-whiteboard" aria-label="Gemeinsames Whiteboard"
-    onKeyDown={event => whiteboardKey(event, shortcuts)}>
+  return <section className="team-shared-whiteboard" aria-label="Gemeinsames Whiteboard" {...keys}>
     <div className="team-wb-heading"><div><h3>Whiteboard</h3><p>Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.</p></div>
       {!stale && (projectPolicy || (cardPreview && canEdit)) && <BoardMapPanel preview={cardPreview} error={mapError}
         team={{ truncated: !!mapBoard?.truncated, checking: checkingBoard, onOpen: checkBoard, canEdit,

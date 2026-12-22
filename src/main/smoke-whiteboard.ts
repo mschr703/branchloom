@@ -1118,6 +1118,24 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   const checklistDraft = whiteboardSnapshot(store, planningProject.id).nodes.find((item) => item.contentKind === 'checklist');
   if (!checklistDraft || checklistDraft.planState !== 'draft' || checklistDraft.checklistItems?.[0]?.text !== 'Review the draft with the team')
     throw new Error('Inline checklist did not persist as a planning draft.');
+  // Undo and redo go through the real buttons, IPC and database.
+  const stepChecklist = (index: 0 | 1, present: boolean) => runRenderer(`(async () => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      if (Boolean(document.querySelector('.wb-node-checklist')) === ${present} && (!${present} || document.querySelectorAll('.wb-step')[1]?.disabled)) return;
+      const button = document.querySelectorAll('.wb-step')[${index}];
+      if (button && !button.disabled) button.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('Whiteboard step ${index} did not reach the expected board.');
+  })()`);
+  await stepChecklist(0, false);
+  const undone = whiteboardSnapshot(store, planningProject.id);
+  if (undone.nodes.some((item) => item.id === checklistDraft.id) || !undone.sections?.length)
+    throw new Error('Undo did not remove exactly the new checklist.');
+  await stepChecklist(1, true);
+  const redone = whiteboardSnapshot(store, planningProject.id).nodes.find((item) => item.id === checklistDraft.id);
+  if (redone?.planState !== 'draft' || JSON.stringify(redone.checklistItems) !== JSON.stringify(checklistDraft.checklistItems))
+    throw new Error('Redo did not restore the same checklist draft.');
   const checklistCapturePath = process.env.BRANCHLOOM_WHITEBOARD_CHECKLIST_CAPTURE;
   if (checklistCapturePath) {
     window.setSize(1440, 900);
