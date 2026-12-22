@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { referenceIds } from '../../src/main/card-reference-lock';
 import { localCardTrash } from '../../src/main/card-trash';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
@@ -325,6 +326,30 @@ it('refuses unclear commands, consequences and receipts before anything is sent'
   expect(checkedTrashEffects(effects, query)).toEqual(effects);
   for (const extra of [{ cardId: randomUUID() }, { drafts: -1 }, { proofs: '1' }, { trello: 'maybe' }, { locked: 1 }, { title: 'x' },
     { deletedAt: new Date().toISOString() }]) expect(() => checkedTrashEffects({ ...effects, ...extra }, query)).toThrow(ARCHIVE_INVALID);
+});
+
+it('keeps the reference marker through the trash and removes it with the card and its criteria', async () => {
+  const f = await fixture(), { scope } = f, { db } = f.store;
+  const owner = f.client();
+  const { cardId } = await owner.createCard({ ...scope, columnId: f.card.columnId, title: 'Coin basics', mutationId: randomUUID() });
+  const now = new Date().toISOString();
+  db.prepare('INSERT INTO card_references(id,stamp,created_at) VALUES(?,?,?)').run(cardId, randomUUID(), now);
+  db.prepare('INSERT INTO card_acceptance_criteria(id,card_id,text,position,created_at,updated_at) VALUES(?,?,?,1,?,?)')
+    .run(randomUUID(), cardId, 'Names the smallest coin', now, now);
+  const live = async () => (await owner.board(scope)).cards.find(card => card.id === cardId)!;
+  const move = async () => {
+    const { revision, archiveStamp } = await live();
+    await owner.changeCardTrash(f.move({ cardId, expectedRevision: revision, expectedArchiveStamp: archiveStamp! }));
+    return (await f.items())[0]!;
+  };
+  expect(referenceIds(db, f.projectId)).toEqual([cardId]);
+  const item = await move();
+  expect(referenceIds(db, f.projectId)).toEqual([]);
+  await owner.changeCardTrash(f.restore(item));
+  expect(referenceIds(db, f.projectId)).toEqual([cardId]);
+  await owner.changeCardTrash(f.purge(await move()));
+  for (const table of ['card_references', 'card_acceptance_criteria'])
+    expect(db.prepare(`SELECT count(*) FROM ${table}`).pluck().get()).toBe(0);
 });
 
 it('hands the trash back to the local project when sharing ends', async () => {

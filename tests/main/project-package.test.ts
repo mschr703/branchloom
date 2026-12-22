@@ -8,6 +8,8 @@ import type { WorkflowPlanStep } from '../../src/shared/workflow-plan';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { localCardTrash } from '../../src/main/card-trash';
+import { trashRequest } from '../../src/shared/card-trash';
 import { StudioStore } from '../../src/main/store';
 import { cardCriteria, createCardCriterion } from '../../src/main/card-acceptance';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from '../../src/main/project-package';
@@ -241,6 +243,27 @@ describe('project package', () => {
       const id = (title: string) => current.cards.find(row => row.title === title)!.id;
       setCardRunDependencies(store, { cardId: id('First'), prerequisiteCardIds: [id('Last')] });
       expect(store.exportProjectPackage(projectId).links).toEqual([{ firstId: id('Last'), nextId: id('First') }]);
+    } finally { store.close(); }
+  });
+
+  it('keeps an applied workflow portable while one of its cards is in the trash', () => {
+    const { store, project, target } = fixture();
+    try {
+      const projectId = project.id;
+      const columnId = store.snapshot(projectId).columns[0]!.id;
+      const step = { role: null, columnId, requireApproval: false, instruction: 'Inspect the text' };
+      const tasks = ['First', 'Middle', 'Last'].map((title, index) => ({ id: 'step-' + index, title, description: '',
+        steps: [step], after: index ? ['step-' + (index - 1)] : [] }));
+      const saved = saveWorkflowPlan(store, { projectId, previous: null, plan: { name: 'Chain', tasks } });
+      applyWorkflowPlan(store, { ...saved, requestId: 'earlier', bindings: tasks.map(task => ({ taskId: task.id, card: null })) });
+      const middle = store.snapshot(projectId).cards.find(card => card.title === 'Middle')!;
+      localCardTrash(store, trashRequest(middle));
+      const data = store.exportProjectPackage(projectId);
+      expect(data.cards.map(card => card.title)).toEqual(['First', 'Last']);
+      expect(data).toMatchObject({ links: [], templates: [{ plan: { name: 'Chain', tasks: [{ title: 'First' }, { title: 'Middle' }, { title: 'Last' }] },
+        cards: [expect.any(String), null, expect.any(String)] }] });
+      const imported = store.importProjectPackage({ name: 'Copy', path: target, json: JSON.stringify(data) });
+      expect(store.snapshot(imported.id).cards).toHaveLength(2);
     } finally { store.close(); }
   });
 

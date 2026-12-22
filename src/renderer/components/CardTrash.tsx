@@ -1,23 +1,138 @@
 import { RotateCcw, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import type { TrashedCard } from '../../shared/card-trash';
+import type { TrashEffects } from '../../shared/card-trash';
+import { ARCHIVE_REASON } from '../../shared/team-card-archive';
+import { protectedLinks } from '../../shared/team-card-trash';
 import { boardLabels } from '../board-language';
+import { TrashProblem, type TrashChange, type TrashIntent, type TrashItem, type TrashPage, type TrashProblemKind, type TrashSource } from '../card-trash-source';
 import { languageLocale, type LanguagePreference } from '../language';
 import { cardPanelCopy } from './card-panel-language';
 import { cardTrashText } from './card-trash-language';
 import { localArchiveText } from './local-archive-language';
-import type { Mutate } from './shared';
+import { archiveLabels } from './team-archive-language';
 import './card-trash.css';
 
-interface TrashProps {
-  projectId: string;
-  language: LanguagePreference;
-  mutate: Mutate;
-  queueRunning: boolean;
+const kindOf = (reason: unknown): TrashProblemKind => reason instanceof TrashProblem ? reason.kind : 'failed';
+const kinds = ['discussions', 'drafts', 'dependencies', 'proofs'] as const;
+
+function useModal(): RefObject<HTMLDialogElement | null> {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return dialog;
 }
 
-export function CardTrashButton({ count, disabled, ...props }: TrashProps & { count?: number; disabled: boolean }) {
+export function trashActionLabel(intent: TrashIntent, language: LanguagePreference): string {
+  const t = cardTrashText[language];
+  return intent === 'trash' ? cardPanelCopy[language].deleteCard : intent === 'restore' ? cardPanelCopy[language].restore :
+    intent === 'reject' ? archiveLabels(language)('reject') : t[intent];
+}
+
+export function trashDone(intent: TrashIntent, language: LanguagePreference): string {
+  const t = cardTrashText[language];
+  return intent === 'restore' ? localArchiveText[language].restored : intent === 'purge' ? t.purged : intent === 'propose' ? t.sent :
+    intent === 'reject' ? archiveLabels(language)('rejected') : t.moved;
+}
+
+function Effects({ value, intent, language }: { value: TrashEffects; intent: TrashIntent; language: LanguagePreference }) {
+  const t = cardTrashText[language];
+  const linked = protectedLinks(value);
+  const purge = intent === 'purge';
+  return <>
+    {!linked ? <p>{t.free}</p> : <div className="card-trash-effects"><strong>{t.linked}</strong>
+      <ul>{kinds.filter(kind => value[kind]).map(kind => <li key={kind}>{t[kind]}<span>{value[kind]}</span></li>)}
+        {value.other && <li>{t.other}</li>}</ul>
+      <p>{purge ? t.protected : t.kept}</p>
+    </div>}
+    {value.trello !== 'none' && !(purge && linked) && <p>{purge ? t[value.trello] : t.imported}</p>}
+  </>;
+}
+
+/** Shows what a change affects before it is saved. Closing it saves nothing. */
+export function TrashChangeDialog({ change, language, team, disabled, done, close }: {
+  change: TrashChange; language: LanguagePreference; team?: boolean; disabled?: boolean;
+  /** `stale` asks for a fresh view, because this one no longer matches the card. */
+  done: () => void; close: (stale: boolean) => void;
+}) {
+  const { intent, title, place, archived } = change;
+  const t = cardTrashText[language], label = boardLabels(language), archive = archiveLabels(language);
+  const dialog = useModal();
+  const [effects, setEffects] = useState<TrashEffects>();
+  const [attempt, setAttempt] = useState(0);
+  const [problem, setProblem] = useState<TrashProblemKind>();
+  const [unread, setUnread] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const mutation = useRef(crypto.randomUUID());
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  useEffect(() => {
+    if (!change.effects) return;
+    let active = true;
+    setProblem(undefined); setUnread(false);
+    change.effects().then(value => { if (active) setEffects(value); }, reason => {
+      if (active) { setProblem(kindOf(reason)); setUnread(true); }
+    });
+    return () => { active = false; };
+  }, [change, attempt]);
+
+  const locked = effects?.locked && intent !== 'propose';
+  const protectedCard = intent === 'purge' && effects && protectedLinks(effects);
+  const blocked = busy || disabled || locked || protectedCard || (change.effects && !effects) || problem === 'stale' || problem === 'denied' ||
+    (intent === 'propose' && !reason.trim());
+  async function save() {
+    if (blocked) return;
+    setBusy(true); setProblem(undefined);
+    try {
+      await change.save({ mutationId: mutation.current, reason: reason.trim() });
+      if (live.current) done();
+    } catch (failure) {
+      const kind = kindOf(failure);
+      // A lost answer may only be repeated as the same change. A refusal ends it.
+      if (kind !== 'unconfirmed') mutation.current = crypto.randomUUID();
+      if (live.current) setProblem(kind);
+    } finally { if (live.current) setBusy(false); }
+  }
+  const dismiss = () => { if (!busy) close(problem === 'stale' || problem === 'unconfirmed'); };
+  const text = !problem ? '' : problem === 'unconfirmed' ? label('checkTableSave') : problem === 'protected' ? t.protected :
+    problem === 'denied' ? t.denied : problem === 'failed' ? unread ? t.effectsFailed : localArchiveText[language].failed : archive(problem);
+  const hint = intent === 'trash' || intent === 'accept' ? team ? t.teamMoveHint : t.moveHint : intent === 'propose' ? t.proposeHint :
+    intent === 'purge' ? !protectedCard && t.purgeHint : !archived && archive(intent === 'reject' ? 'rejectHint' : 'restoreHint');
+  return createPortal(<dialog ref={dialog} className="card-trash card-trash-change" aria-labelledby="card-trash-change"
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}>
+    <h2 id="card-trash-change">{trashActionLabel(intent, language)}</h2>
+    <p className="card-trash-title"><bdi>{title}</bdi>{place && <small>{place}</small>}</p>
+    {hint && <p>{hint}</p>}
+    {effects ? <Effects value={effects} intent={intent} language={language} /> : change.effects && !unread && <p role="status">{t.effects}</p>}
+    {intent === 'propose' && <label>{archive('reason')}
+      <input type="text" maxLength={ARCHIVE_REASON} value={reason} disabled={busy || problem === 'unconfirmed'}
+        onChange={event => { setReason(event.target.value); setProblem(undefined); }} /></label>}
+    {(text || locked) && <div role="alert" className="inline-error">{text || archive('locked')}
+      {unread && problem === 'failed' && <button type="button" className="secondary-button small"
+        onClick={() => setAttempt(value => value + 1)}>{label('reload')}</button>}</div>}
+    <footer>
+      <button type="button" className="text-button" disabled={busy} onClick={dismiss}>{label('cancel')}</button>
+      {!protectedCard && <button type="button" className={intent === 'purge' ? 'danger-button' : 'secondary-button'} disabled={!!blocked}
+        onClick={() => void save()}>{busy ? label('saving') : problem === 'unconfirmed' ? label('verifyTableEdit') :
+          intent === 'propose' ? archive('send') : trashActionLabel(intent, language)}</button>}
+    </footer>
+  </dialog>, document.body);
+}
+
+interface TrashProps {
+  language: LanguagePreference;
+  source: TrashSource;
+  team?: boolean;
+  /** Changes wait, for example for a running queue. Reading stays possible. */
+  waiting?: string;
+  onChanged?: () => void;
+}
+
+export function CardTrashButton({ count, pending, disabled, ...props }: TrashProps & { count?: number; pending?: boolean; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return <>
@@ -26,7 +141,8 @@ export function CardTrashButton({ count, disabled, ...props }: TrashProps & { co
         const menu = event.currentTarget.closest('details');
         if (menu) menu.open = false;
         setOpen(true);
-      }}><Trash2 size={16} aria-hidden />{cardTrashText[props.language].label} ({count ?? 0})</button>
+      }}><Trash2 size={16} aria-hidden />{cardTrashText[props.language].label}{count !== undefined && ' (' + count + ')'}
+      {pending && ' · ' + boardLabels(props.language)('reviewNeeded')}</button>
     {open && createPortal(<TrashDialog {...props} dismiss={() => {
       setOpen(false);
       trigger.current?.closest('details')?.querySelector('summary')?.focus();
@@ -34,62 +150,58 @@ export function CardTrashButton({ count, disabled, ...props }: TrashProps & { co
   </>;
 }
 
-function TrashDialog({ projectId, language, mutate, queueRunning, dismiss }: TrashProps & { dismiss: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [items, setItems] = useState<TrashedCard[]>();
-  const [saving, setSaving] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const [error, setError] = useState<'list' | 'restore'>();
-  const [restored, setRestored] = useState('');
-  const t = cardTrashText[language];
-  const a = localArchiveText[language];
-  const labels = boardLabels(language);
-  const destination = (item: TrashedCard) => item.archived ? labels('archive') + ' · ' + item.columnName : item.columnName;
-  useEffect(() => { dialog.current?.showModal(); }, []);
+function TrashDialog({ language, source, team, waiting, onChanged, dismiss }: TrashProps & { dismiss: () => void }) {
+  const dialog = useModal();
+  const [read] = useState(() => source);
+  const [query, setQuery] = useState<{ before?: string }>({});
+  const [page, setPage] = useState<TrashPage>();
+  const [problem, setProblem] = useState<TrashProblemKind>();
+  const [change, setChange] = useState<TrashChange>();
+  const [notice, setNotice] = useState('');
+  const t = cardTrashText[language], label = boardLabels(language), archive = archiveLabels(language);
+  const day = (value: string) => <time dateTime={value}>{new Date(value).toLocaleDateString(languageLocale(language))}</time>;
   useEffect(() => {
     let active = true;
-    setError(undefined); setItems(undefined);
-    void window.studio.localCardTrash({ action: 'list', projectId }).then(result => {
-      if (!active) return;
-      if (result.projectId !== projectId) setError('list');
-      else setItems(result.items);
-    }).catch(() => { if (active) setError('list'); });
+    setProblem(undefined); setPage(undefined);
+    read(query.before).then(value => { if (active) setPage(value); }, reason => { if (active) setProblem(kindOf(reason)); });
     return () => { active = false; };
-  }, [projectId, retry]);
-
-  async function restore(item: TrashedCard) {
-    if (queueRunning || saving || error || !window.confirm(a.restore.replace('{title}', () => item.title) + '\n\n' + destination(item))) return;
-    setSaving(true); setRestored('');
-    try {
-      const result = await mutate(() => window.studio.localCardTrash({
-        action: 'restore', projectId, cardId: item.id, stamp: item.stamp, confirmed: true,
-      }));
-      if (result?.projectId !== projectId || result.items.some(entry => entry.id === item.id)) { setError('restore'); return; }
-      setItems(result.items);
-      setRestored(item.title);
-    } catch { setError('restore'); }
-    finally { setSaving(false); }
-  }
+  }, [read, query]);
+  const action = (item: TrashChange, className = 'text-button') => <button type="button" className={className} aria-haspopup="dialog"
+    disabled={!!waiting} aria-label={trashActionLabel(item.intent, language) + ': ' + item.title}
+    onClick={() => { setNotice(''); setChange(item); }}>
+    {item.intent === 'restore' && <RotateCcw size={15} aria-hidden />}{trashActionLabel(item.intent, language)}</button>;
+  const row = (item: TrashItem) => <li key={item.id}>
+    <div><bdi>{item.title}</bdi><small>{item.restore.place} · {day(item.deletedAt)}</small></div>
+    <span>{action(item.restore, 'secondary-button small')}{action(item.purge, 'text-button card-trash-purge')}</span>
+  </li>;
 
   return <dialog ref={dialog} className="card-trash" aria-labelledby="card-trash-title"
-    onCancel={event => { if (saving) event.preventDefault(); }} onClose={dismiss}>
+    onCancel={event => { event.preventDefault(); dismiss(); }}>
     <header>
-      <h2 id="card-trash-title">{t.label}{items && ' (' + items.length + ')'}</h2>
-      <button className="icon-button" disabled={saving} type="button" aria-label={t.close} onClick={() => dialog.current?.close()}><X size={18} aria-hidden /></button>
+      <h2 id="card-trash-title">{t.label}{page && !page.next && !query.before && ' (' + page.items.length + ')'}</h2>
+      <button className="icon-button" type="button" aria-label={t.close} onClick={dismiss}><X size={18} aria-hidden /></button>
     </header>
-    <p>{t.hint}</p>
-    {error ? <div role="alert">{error === 'list' ? t.failed : a.failed}
-      <button type="button" className="secondary-button small" onClick={() => setRetry(value => value + 1)}>{labels('reload')}</button>
-    </div> : !items && <p role="status">{t.checking}</p>}
-    {restored && <p role="status"><bdi>{restored}</bdi> · {a.restored}</p>}
-    {items?.length === 0 && <p>{t.empty}</p>}
-    {queueRunning && !!items?.length && <p role="status">{a.queue}</p>}
-    {!!items?.length && <ul>{items.map(item => <li key={item.stamp}>
-      <div><bdi>{item.title}</bdi>
-        <small>{destination(item)} · <time dateTime={item.deletedAt}>{new Date(item.deletedAt).toLocaleDateString(languageLocale(language))}</time></small>
-      </div>
-      <button className="secondary-button small" type="button" disabled={queueRunning || saving || !!error}
-        onClick={() => void restore(item)}><RotateCcw size={15} aria-hidden />{cardPanelCopy[language].restore}</button>
-    </li>)}</ul>}
+    <p>{team ? t.teamHint : t.hint}</p>
+    {problem ? <div role="alert">{problem === 'denied' ? t.denied : t.failed}
+      <button type="button" className="secondary-button small" onClick={() => setQuery({})}>{label('reload')}</button>
+    </div> : !page && <p role="status">{t.checking}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {waiting && page && page.items.length + page.requests.length > 0 && <p role="status">{waiting}</p>}
+    {page && <div className="card-trash-scroll">
+      {page.requests.length > 0 && <section><h3>{t.requests}</h3><ul>{page.requests.map(({ request, accept, reject }) => <li key={request.id}>
+        <div><bdi>{request.title}</bdi><small><bdi>{request.columnName}</bdi> · <bdi>{request.authorName}</bdi> · {day(request.createdAt)}</small>
+          <p><bdi>{request.reason}</bdi></p></div>
+        <span>{action(accept, 'secondary-button small')}{action(reject)}</span>
+      </li>)}</ul></section>}
+      {page.requests.length > 0 && page.items.length > 0 && <h3>{t.contents}</h3>}
+      {page.items.length === 0 ? <p>{t.empty}</p> : <ul>{page.items.map(row)}</ul>}
+    </div>}
+    {page && (page.next || query.before) && <footer>
+      {query.before && <button type="button" className="text-button" onClick={() => setQuery({})}>{archive('recent')}</button>}
+      {page.next && <button type="button" className="text-button" onClick={() => setQuery({ before: page.next! })}>{archive('more')}</button>}
+    </footer>}
+    {change && <TrashChangeDialog change={change} language={language} team={team} disabled={!!waiting}
+      done={() => { setNotice(change.title + ' · ' + trashDone(change.intent, language)); setChange(undefined); setQuery({}); onChanged?.(); }}
+      close={stale => { setChange(undefined); if (stale) { setQuery({}); onChanged?.(); } }} />}
   </dialog>;
 }

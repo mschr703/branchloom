@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi, onTestFinished } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import type { AgentPreset } from '../../src/shared/types';
 import type { TeamPresenceMember } from '../../src/shared/team-presence';
@@ -2404,6 +2404,18 @@ it('limits bulk moves to the visible cards across both layouts and clears a draf
   } finally { proto.showModal = show; proto.close = close; await view.cleanup(); localStorage.removeItem(positionsLayout); }
 });
 
+function dialogs() {
+  const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
+  onTestFinished(() => { proto.showModal = show; proto.close = close; });
+}
+/** The three-dot menu of the board, the table and the open card. */
+async function cardMenu(scope: ParentNode, label: string) {
+  await act(async () => scope.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click());
+  return [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')].find(item => item.textContent?.includes(label));
+}
+
 const archivePreview = { archiveStamp: 'a'.repeat(32), plannedDueDate: '2028-04-04', completedAt: null };
 const archiveBoard = { ...board, supportsCardArchive: true, cards: [{ ...board.cards[0]!, ...archivePreview }] };
 
@@ -2424,13 +2436,18 @@ it.each(['board', 'table', 'stale', 'running', 'denied', 'cancel'])('previews ar
       projectName="Board" onTeam={() => undefined} />); });
     if (mode === 'table') await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-layout-switch button:last-child')!.click(); });
     const trigger = view.host.querySelector<HTMLButtonElement>(mode === 'table' ? '.team-planner-table .card-quick-trigger' : '.card-quick-trigger');
-    if (mode === 'running' || mode === 'denied') {
+    if (mode === 'denied') {
       expect(trigger).toBeNull();
       return;
     }
     await act(async () => trigger!.click());
     const option = document.querySelector<HTMLButtonElement>('.card-quick-actions button[aria-haspopup="dialog"]')!;
     expect(option.textContent).toContain('archivieren');
+    if (mode === 'running') {
+      expect(option.disabled).toBe(true);
+      expect(document.querySelector('.local-archive-lock')?.textContent).toContain('aktiven Lauf');
+      return;
+    }
     await act(async () => option.click());
     const preview = view.host.querySelector<HTMLDialogElement>('.team-quick-archive')!;
     expect(preview.textContent).toContain('Build sign-in');
@@ -2488,33 +2505,34 @@ it.each([false, true])('keeps one archive action across work area, presence and 
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   };
-  const check = (title: string, allowed = true) => {
+  const check = async (title: string, allowed = true) => {
     const drawer = view.host.querySelector('.remote-team-card-detail')!;
     expect(drawer.querySelector('h3')?.textContent).toBe(title);
     expect(drawer.querySelectorAll('.team-work-areas')).toHaveLength(1);
     expect(drawer.querySelectorAll('.joint-trigger')).toHaveLength(joint ? 1 : 0);
-    expect(drawer.querySelectorAll('.team-card-archive-action')).toHaveLength(allowed ? 1 : 0);
-    expect([...drawer.querySelectorAll('button')].filter(button => button.textContent?.trim() === 'Karte archivieren'))
-      .toHaveLength(allowed ? 1 : 0);
+    expect(drawer.querySelectorAll('.card-quick-trigger')).toHaveLength(allowed ? 1 : 0);
+    if (!allowed) return;
+    expect(await cardMenu(drawer, 'Karte archivieren')).toBeTruthy();
+    await act(async () => drawer.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click());
   };
   try {
     view.teamBoard.mockResolvedValue(snapshot(0));
     await render([]);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-    check('Task 0');
+    await check('Task 0');
     for (let revision = 1; revision <= 4; revision++) {
       await render(revision % 2 ? [{ memberId: uuid('000000000096'), displayName: 'Jo', view: 'board', cardId,
         observedAt: board.observedAt }] : []);
-      check('Task ' + (revision - 1));
+      await check('Task ' + (revision - 1));
       view.teamBoard.mockResolvedValue(snapshot(revision));
       await refresh();
-      check('Task ' + revision);
+      await check('Task ' + revision);
     }
     view.teamWorkspace.mockResolvedValue({ member: { id: memberId, role: 'editor' },
       projects: [{ id: projectId, canProposePlan: true, canManageTask: false, canAcceptPlan: false }] });
     await refresh();
-    check('Task 4', false);
+    await check('Task 4', false);
     expect(archive).not.toHaveBeenCalled();
   } finally { await view.cleanup(); vi.useRealTimers(); }
 });
@@ -2532,18 +2550,18 @@ it('archives only on explicit review and restores the same card from the authori
     .mockImplementationOnce(async () => { view.teamBoard.mockResolvedValue(live); });
   window.studio.changeTeamCardArchive = write;
   window.studio.teamCardArchive = read;
-  const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
-  proto.showModal = function () { this.open = true; };
-  proto.close = function () { this.open = false; };
+  dialogs();
   const click = async (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
   try {
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
     expect(read).not.toHaveBeenCalled();
     await click('.task-card');
-    await click('.remote-team-card-detail .team-card-archive-action button');
+    const option = await cardMenu(view.host.querySelector('.remote-team-card-detail')!, 'Karte archivieren');
+    expect(view.host.querySelector('.remote-team-card-backdrop .card-quick-actions')).not.toBeNull();
+    await act(async () => option!.click());
     expect(write).not.toHaveBeenCalled();
-    await click('.remote-team-card-detail .team-card-archive-action .secondary-button');
+    await click('.team-quick-archive .secondary-button');
     expect(write).toHaveBeenCalledExactlyOnceWith({ ...scope, action: 'archive', cardId, expectedRevision: 0,
       expectedArchiveStamp: archivePreview.archiveStamp, expectedArchivedAt: null, confirmed: true, mutationId: expect.any(String) });
     expect(view.host.querySelector('.task-card')).toBeNull();
@@ -2557,7 +2575,7 @@ it('archives only on explicit review and restores the same card from the authori
     expect(view.host.querySelector('.team-card-archive li')).toBeNull();
     expect(view.host.querySelector('.task-card')).toBeTruthy();
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
-  } finally { await view.cleanup(); proto.showModal = show; proto.close = close; }
+  } finally { await view.cleanup(); }
 });
 
 it('invalidates an archive confirmation on a new stamp despite unchanged revision and date', async () => {
@@ -2565,14 +2583,16 @@ it('invalidates an archive confirmation on a new stamp despite unchanged revisio
   view.teamBoard.mockResolvedValue(archiveBoard);
   const write = vi.fn().mockResolvedValue({});
   window.studio.changeTeamCardArchive = write; window.studio.teamCardArchive = vi.fn();
+  dialogs();
   const query = (selector: string) => view.host.querySelector<HTMLButtonElement>(selector)!;
   const click = async (selector: string) => act(async () => query(selector).click());
-  const action = '.remote-team-card-detail .team-card-archive-action';
+  const action = '.team-quick-archive';
+  const open = async () => { const option = await cardMenu(query('.remote-team-card-detail'), 'archivieren'); await act(async () => option!.click()); };
   try {
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
     await click('.task-card');
-    await click(action + ' button');
+    await open();
     expect(query(action + ' time').getAttribute('datetime')).toBe(archivePreview.plannedDueDate);
     expect(query(action + ' time').textContent).toMatch(/^04\. Apr\.? 2028$/);
     expect(query(action).textContent).toContain('To Do');
@@ -2584,7 +2604,7 @@ it('invalidates an archive confirmation on a new stamp despite unchanged revisio
     await click(action + ' .secondary-button');
     expect(write).not.toHaveBeenCalled();
     await click(action + ' .text-button');
-    await click(action + ' button');
+    await open();
     await click(action + ' .secondary-button');
     expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedArchiveStamp: archiveStamp }));
   } finally { await view.cleanup(); }
@@ -2603,12 +2623,12 @@ it.each(['legacy', 'editor', 'archive', 'viewer'])('keeps archive history and di
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
     await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
-    expect(view.host.querySelector('.team-archive-open, .team-card-archive-action, .team-archive-proposal')).toBeNull();
+    expect(view.host.querySelector('.team-archive-open, .card-quick-trigger')).toBeNull();
     expect(read).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });
 
-it('keeps an archive proposal separate from direct changes and binds retries to the reviewed revision', async () => {
+it('sends an archive suggestion from the same menu and binds retries to the reviewed revision', async () => {
   const view = setup(false, false, false, 'editor', { canProposePlan: true });
   const live = archiveBoard;
   view.teamBoard.mockResolvedValue(live);
@@ -2616,53 +2636,181 @@ it('keeps an archive proposal separate from direct changes and binds retries to 
   window.studio.reviewTeamCardArchive = review;
   window.studio.changeTeamCardArchive = vi.fn();
   window.studio.teamCardArchive = vi.fn();
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  dialogs();
   const query = <T extends HTMLElement = HTMLButtonElement,>(selector: string) => view.host.querySelector<T>(selector)!;
   const click = async (selector: string) => act(async () => query(selector).click());
   const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  const reason = 'Already on the next board';
-  let leave = () => true;
+  const reason = 'Already on the next board', dialog = '.team-quick-archive';
+  const open = async (scope: ParentNode) => {
+    expect(await cardMenu(scope, 'Karte archivieren')).toBeUndefined();
+    const option = [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')].find(item => item.textContent?.includes('vorschlagen'))!;
+    await act(async () => option.click());
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(query<HTMLInputElement>(dialog + ' input'), reason);
+      query(dialog + ' input').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
   try {
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
-      projectName="Board" onTeam={() => undefined} registerLeaveGuard={guard => { leave = guard; return () => {}; }} />));
-    await click('.task-card');
-    expect(query('.team-archive-open, .team-card-archive-action')).toBeNull();
-    await click('.team-archive-proposal button');
-    const text = query<HTMLInputElement>('.team-archive-proposal input');
-    expect(query('.team-archive-proposal .secondary-button').disabled).toBe(true);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(text, reason);
-      text.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    expect(leave()).toBe(false);
+      projectName="Board" onTeam={() => undefined} />));
+    await open(query('.board-card-wrap'));
+    expect(query('.team-archive-open')).toBeNull();
     const archiveStamp = 'd'.repeat(32);
-    view.teamBoard.mockResolvedValue({ ...live, cards: [{ ...live.cards[0], archiveStamp, plannedDueDate: '2028-04-06' }] });
+    view.teamBoard.mockResolvedValue({ ...live, cards: [{ ...live.cards[0], archiveStamp }] });
     await poll();
-    expect(query('.team-archive-proposal .secondary-button')).toBeNull();
-    expect(query('.team-archive-proposal time').getAttribute('datetime')).toBe('2028-04-06');
-    expect(query('.team-archive-proposal time').textContent).toMatch(/^06\. Apr\.? 2028$/);
-    expect(text.value).toBe(reason);
-    await click('.team-archive-proposal button');
+    expect(query(dialog + ' .secondary-button').disabled).toBe(true);
+    await click(dialog + ' .text-button');
     expect(review).not.toHaveBeenCalled();
-    await click('.team-archive-proposal .secondary-button');
+    await click('.task-card');
+    await open(query('.remote-team-card-detail'));
+    await click(dialog + ' .secondary-button');
     expect(review).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
       cardId, expectedRevision: 0, expectedArchiveStamp: archiveStamp, action: 'propose', reason, confirmed: true,
       mutationId: expect.any(String) });
-    expect(text.disabled).toBe(true);
-    await click('.team-archive-proposal .secondary-button');
+    expect(query<HTMLInputElement>(dialog + ' input').disabled).toBe(true);
+    await click(dialog + ' .secondary-button');
     expect(review.mock.calls[1]).toEqual(review.mock.calls[0]);
-    expect(query('.team-archive-proposal [role=status]')).toBeTruthy();
-    expect(leave()).toBe(true);
-    await click('.team-archive-proposal button');
+    expect(query(dialog)).toBeNull();
+    expect(query('.remote-team-card-detail [role=status]').closest('aside')!.textContent).toContain('Vorschlag gesendet');
     view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000097'), role: 'editor' },
       projects: [{ id: projectId, canProposePlan: false }] });
     await poll();
-    expect(query('.team-archive-proposal')).toBeNull();
-    expect(leave()).toBe(true);
+    expect(query('.card-quick-trigger')).toBeNull();
     expect(query('.task-card')).toBeTruthy();
     expect(window.studio.teamCardArchive).not.toHaveBeenCalled();
     expect(window.studio.changeTeamCardArchive).not.toHaveBeenCalled();
-  } finally { confirm.mockRestore(); await view.cleanup(); }
+  } finally { await view.cleanup(); }
+});
+
+const trashEffects = { revision: 0, archiveStamp: archivePreview.archiveStamp, archivedAt: null, deletedAt: null, locked: false,
+  trello: 'none', discussions: 2, drafts: 0, dependencies: 0, proofs: 0, other: false };
+function trashStudio() {
+  const scope = { workspaceId, projectId, expectedMemberId: uuid('000000000097') };
+  const effects = vi.fn(async () => ({ ...scope, cardId, ...trashEffects }));
+  const read = vi.fn().mockResolvedValue({ ...scope, cards: [], next: null, requests: [] });
+  const write = vi.fn().mockResolvedValue({});
+  Object.assign(window.studio, { teamCardTrash: read, teamCardTrashEffects: effects, changeTeamCardTrash: write,
+    changeTeamCardArchive: vi.fn(), teamCardArchive: vi.fn(), reviewTeamCardArchive: vi.fn() });
+  dialogs();
+  const step = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog.card-trash-change button')]
+    .find(button => button.textContent?.trim() === label)!;
+  const shown = () => document.querySelector('dialog.card-trash-change');
+  const click = (button?: HTMLElement | null) => act(async () => button!.click());
+  return { scope, effects, read, write, step, shown, click };
+}
+const trashBoard = { ...archiveBoard, supportsCardTrash: true };
+
+it.each(['board', 'table', 'detail'] as const)('moves a shared card to the trash from the %s after showing what hangs on it', async place => {
+  localStorage.removeItem(positionsLayout);
+  const view = setup(true, false, false, 'owner', { canAcceptPlan: true, canProposePlan: true });
+  view.teamBoard.mockResolvedValue(trashBoard);
+  const { scope, effects, write, step, shown, click } = trashStudio();
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} />));
+    if (place === 'table') await click(view.host.querySelector<HTMLElement>('.board-layout-switch button:last-child'));
+    if (place === 'detail') await click(view.host.querySelector<HTMLElement>('.task-card'));
+    const option = await cardMenu(view.host.querySelector(place === 'detail' ? '.remote-team-card-detail' :
+      place === 'table' ? '.team-planner-table' : '.board-card-wrap')!, 'In den Papierkorb');
+    effects.mockResolvedValueOnce({ ...await effects(), revision: 1 });
+    await click(option);
+    expect(shown()?.querySelector('[role=alert]')?.textContent).toContain('geändert');
+    expect(step('In den Papierkorb').disabled).toBe(true);
+    await click(step('Abbrechen'));
+    await click(await cardMenu(view.host.querySelector(place === 'detail' ? '.remote-team-card-detail' :
+      place === 'table' ? '.team-planner-table' : '.board-card-wrap')!, 'In den Papierkorb'));
+    expect(shown()?.textContent).toMatch(/für alle.*Beiträge in Gesprächen2.*bleibt erhalten/);
+    expect(write).not.toHaveBeenCalled();
+    write.mockRejectedValueOnce(new Error('Coordinator is unavailable'));
+    await click(step('In den Papierkorb'));
+    expect(step('In den Papierkorb')).toBeUndefined();
+    await click(shown()!.querySelector<HTMLElement>('footer button:last-child'));
+    expect(write.mock.calls[1]).toEqual(write.mock.calls[0]);
+    expect(write).toHaveBeenLastCalledWith({ ...scope, cardId, action: 'trash', confirmed: true, expectedRevision: 0,
+      expectedArchiveStamp: archivePreview.archiveStamp, expectedArchivedAt: null, mutationId: expect.any(String) });
+    expect(shown()).toBeNull();
+    expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
+    expect(view.host.textContent).toContain('Karte in den Papierkorb verschoben');
+  } finally { await view.cleanup(); localStorage.removeItem(positionsLayout); }
+});
+
+it('lets a member suggest deleting a card and never offers the trash itself', async () => {
+  const view = setup(false, false, false, 'editor', { canProposePlan: true });
+  view.teamBoard.mockResolvedValue(trashBoard);
+  const { scope, read, write, step, click } = trashStudio();
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} />));
+    expect(view.host.textContent).not.toContain('Papierkorb');
+    await click(await cardMenu(view.host.querySelector('.board-card-wrap')!, 'Löschen vorschlagen'));
+    expect(step('Vorschlag senden').disabled).toBe(true);
+    await act(async () => {
+      const input = document.querySelector<HTMLInputElement>('dialog.card-trash-change input')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, ' Duplicate ');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(step('Vorschlag senden'));
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...scope, cardId, action: 'propose', reason: 'Duplicate' }));
+    expect(view.host.textContent).toContain('Vorschlag gesendet');
+    expect(read).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it.each(['reader', 'old server'])('offers no trash to a %s', async mode => {
+  const view = setup(mode !== 'reader', false, false, mode === 'reader' ? 'viewer' : 'owner', { canAcceptPlan: mode !== 'reader' });
+  view.teamBoard.mockResolvedValue(mode === 'reader' ? trashBoard : archiveBoard);
+  trashStudio();
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} />));
+    expect(view.host.textContent).not.toContain('Papierkorb');
+    if (mode === 'reader') expect(view.host.querySelector('.card-quick-trigger')).toBeNull();
+    else expect(await cardMenu(view.host.querySelector('.board-card-wrap')!, 'In den Papierkorb')).toBeUndefined();
+  } finally { await view.cleanup(); }
+});
+
+it('decides a deletion request, restores a card and deletes it for good from the shared trash', async () => {
+  const view = setup(true, false, false, 'admin', { canAcceptPlan: true });
+  view.teamBoard.mockResolvedValue({ ...trashBoard, pendingTrashRequests: true });
+  const { scope, effects, read, write, step, shown, click } = trashStudio();
+  const deletedAt = '2028-04-05T00:00:00.000Z';
+  const card = { id: uuid('000000000031'), title: 'Old lighthouse', columnName: 'To Do', revision: 4, ...archivePreview, deletedAt, archived: true };
+  const request = { id: uuid('000000000091'), cardId, revision: 0, authorName: 'Ada', reason: 'Duplicate',
+    ...archivePreview, columnName: 'To Do', title: board.cards[0]!.title, createdAt: '2028-04-04T00:00:00.000Z' };
+  read.mockResolvedValue({ ...scope, cards: [card], next: card.id, requests: [request] });
+  const list = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog.card-trash:not(.card-trash-change) button')]
+    .find(button => button.textContent?.trim() === label);
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} />));
+    expect(view.host.querySelector('.board-archive-pending')?.textContent).toContain('Papierkorb');
+    await click([...view.host.querySelectorAll<HTMLButtonElement>('.board-more-tools button')].find(button => button.textContent?.includes('Papierkorb')));
+    expect(document.querySelector('dialog.card-trash')?.textContent).toMatch(/Ada.*Duplicate.*Old lighthouse.*Archiv · To Do/);
+
+    await click(list('Annehmen und in den Papierkorb'));
+    expect(effects).toHaveBeenLastCalledWith({ ...scope, cardId });
+    await click(step('Annehmen und in den Papierkorb'));
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'accept', cardId, requestId: request.id }));
+    await click(list('Ablehnen'));
+    await click(step('Ablehnen'));
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'reject', cardId, requestId: request.id }));
+
+    await click(list('Wiederherstellen'));
+    expect(shown()?.textContent).toContain('Archiv · To Do');
+    await click(step('Wiederherstellen'));
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'restore', cardId: card.id, expectedRevision: 4, expectedDeletedAt: deletedAt }));
+
+    effects.mockResolvedValue({ ...scope, cardId: card.id, ...trashEffects, revision: 4, archivedAt: deletedAt, deletedAt } as never);
+    await click(list('Endgültig löschen'));
+    expect(step('Endgültig löschen')).toBeUndefined();
+    await click(step('Abbrechen'));
+    effects.mockResolvedValue({ ...scope, cardId: card.id, ...trashEffects, discussions: 0, revision: 4, archivedAt: deletedAt, deletedAt } as never);
+    await click(list('Endgültig löschen'));
+    await click(step('Endgültig löschen'));
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'purge', permanent: true, cardId: card.id, expectedDeletedAt: deletedAt }));
+    await click(list('Ältere Karten'));
+    expect(read).toHaveBeenLastCalledWith({ ...scope, before: card.id });
+  } finally { await view.cleanup(); }
 });
 
 it.each(['accept', 'reject', 'revoked'])('confirms the precise archive request and clears protected data on %s', async mode => {
@@ -2890,14 +3038,14 @@ it('asks before losing unsaved title or planning changes when closing the shared
       editBoardInput(view.host, 'Gemeinsamer nächster Schritt', 'Write test');
       set(board.cards[0]!.title);
     });
-    await click('.remote-team-card-detail > header > .icon-button');
+    await click('.remote-team-card-detail > header .icon-button');
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(title.isConnected).toBe(true);
     confirm.mockReturnValue(true);
-    await click('.remote-team-card-detail > header > .icon-button');
+    await click('.remote-team-card-detail > header .icon-button');
     expect(title.isConnected).toBe(false);
     await click('.task-card');
-    await click('.remote-team-card-detail > header > .icon-button');
+    await click('.remote-team-card-detail > header .icon-button');
     expect(confirm).toHaveBeenCalledTimes(3);
   } finally { confirm.mockRestore(); await view.cleanup(); }
 });

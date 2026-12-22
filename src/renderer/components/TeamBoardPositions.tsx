@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArrowDown, ArrowUp, MoreHorizontal } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, MoreHorizontal, Trash2 } from 'lucide-react';
+import { trashActionLabel } from './CardTrash';
 import { archiveLabels } from './team-archive-language';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamBoardChange } from '../../shared/team-board-change';
@@ -59,19 +60,24 @@ export function useTeamBoardPositions({ workspaceId, projectId, memberId, enable
   return { busy, reorder, feedback, move: (cards: Card[], id: string) => submit('move', cards, id) };
 }
 
-export function TeamCardActions({ card, previous, next, move, archive, reorder, language }: {
+/** The same menu on the board, in the table and in the card. Without the right to decide, it sends a suggestion instead. */
+export function TeamCardActions({ card, previous, next, move, archive, trash, propose, locked, reorder, language }: {
   card: Card; previous?: Card; next?: Card; language: LanguagePreference;
-  archive?: () => void; move?: () => void; reorder?: (other: Card, direction: Direction) => void;
+  archive?: () => void; trash?: () => void; propose?: boolean; move?: () => void;
+  /** Why archiving and deleting have to wait. The reason stays readable in the menu. */
+  locked?: string; reorder?: (other: Card, direction: Direction) => void;
 }) {
   const t = boardLabels(language);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  // Inside an open card only its own dialog accepts input.
+  const [host, setHost] = useState<Element>();
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = 'team-actions-' + card.id;
   const close = () => { setPosition(null); anchor.current?.focus({ preventScroll: true }); };
   useEffect(() => {
     if (!position) return;
-    panel.current?.querySelector('button')?.focus({ preventScroll: true });
+    panel.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
     const outside = (e: Event) => {
       if (!panel.current?.contains(e.target as Node) && !anchor.current?.contains(e.target as Node)) setPosition(null);
     };
@@ -86,7 +92,7 @@ export function TeamCardActions({ card, previous, next, move, archive, reorder, 
       document.removeEventListener('scroll', outside, true);
     };
   }, [position]);
-  if (!move && !archive && !previous && !next) return null;
+  if (!move && !archive && !trash && !previous && !next) return null;
   return <>
     <button ref={anchor} type="button" className="card-quick-trigger" aria-label={t('quick', card.title)}
       aria-controls={position ? id : undefined} aria-expanded={!!position}
@@ -94,10 +100,11 @@ export function TeamCardActions({ card, previous, next, move, archive, reorder, 
       onClick={event => {
         if (position) return close();
         const rect = event.currentTarget.getBoundingClientRect();
+        setHost(event.currentTarget.closest('dialog') ?? document.body);
         setPosition({ left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
           top: rect.bottom + 225 <= window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - 225) });
       }}><MoreHorizontal aria-hidden size={18} /></button>
-    {position && createPortal(<div ref={panel} id={id} role="group" aria-label={t('quick', card.title)}
+    {position && host && createPortal(<div ref={panel} id={id} role="group" aria-label={t('quick', card.title)}
       style={position} className="card-quick-actions card-quick-popover"
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
       {move && <button type="button" onClick={() => { close(); move(); }}>{t('move')} <kbd>M</kbd></button>}
@@ -105,8 +112,11 @@ export function TeamCardActions({ card, previous, next, move, archive, reorder, 
         <ArrowUp size={15} aria-hidden />{t('before', previous.title)}</button>}
       {next && reorder && <button type="button" onClick={() => { close(); reorder(next, 'down'); }}>
         <ArrowDown size={15} aria-hidden />{t('after', next.title)}</button>}
-      {archive && <button type="button" aria-haspopup="dialog" onClick={() => { close(); archive(); }}>
-        <Archive size={15} aria-hidden />{archiveLabels(language)('archive')}</button>}
-    </div>, document.body)}
+      {archive && <button type="button" aria-haspopup="dialog" disabled={!!locked} aria-describedby={locked ? id + '-lock' : undefined} onClick={() => { close(); archive(); }}>
+        <Archive size={15} aria-hidden />{archiveLabels(language)(propose ? 'propose' : 'archive')}</button>}
+      {trash && <button type="button" aria-haspopup="dialog" disabled={!!locked} aria-describedby={locked ? id + '-lock' : undefined} onClick={() => { close(); trash(); }}>
+        <Trash2 size={15} aria-hidden />{trashActionLabel(propose ? 'propose' : 'trash', language)}</button>}
+      {locked && <p className="local-archive-lock" role="status" id={id + '-lock'}>{locked}</p>}
+    </div>, host)}
   </>;
 }

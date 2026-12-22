@@ -5,6 +5,7 @@ import type { SharedProjectTarget } from '../use-team-projects';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { referenceText } from './card-reference-language';
+import { cardTrashText } from './card-trash-language';
 import { teamAccessText } from './team-access-language';
 import type { AccountTeam } from './AccountDirectory';
 import { TransferChoices } from './TransferChoices';
@@ -154,7 +155,7 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     finally { pending.current = false; busy(false); setConfirming(false); }
   }
   const problem: Record<string, string> = { PLAN_PENDING: t('pending'), PLAN_ACTIVE: t('busy'), PLAN_INVALID: t('bad'),
-    PLAN_REFERENCES: referenceText(language)('sharing'), PLAN_TEMPLATES: t('templateUnsupported'), PLAN_LIMIT: t('templateLimit'),
+    PLAN_REFERENCES: referenceText(language)('sharing'), PLAN_TRASH: cardTrashText[language].planLinked, PLAN_TEMPLATES: t('templateUnsupported'), PLAN_LIMIT: t('templateLimit'),
     PLAN_LINKED: a.alreadyHosted, PLAN_CHANGED: t('updated'), CLOUD_LOCKED: a.ownerOnly, CLOUD_LIMIT: a.limited,
     CLOUD_UPDATE: t('unsupported'), CLOUD_INVALID: t('bad'), CLOUD_FULL: t('full'), CLOUD_EXPIRED: t('changed') };
   if (error) return <div className="account-form"><p role="alert">{problem[error] || t('retry')}</p>

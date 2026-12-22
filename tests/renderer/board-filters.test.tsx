@@ -66,6 +66,47 @@ describe('board filters and archive visibility', () => {
     expect(createCard).not.toHaveBeenCalled();
   });
 
+  it.each(['Kanban', 'Table'])('filters the %s view by planning area and forgets an area that is gone', async (layout) => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const projectId = 'area-filter-test';
+    const createCard = vi.fn().mockResolvedValue({ id: 'created' });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { createCard });
+    onTestFinished(async () => {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+      window.localStorage.removeItem(`branchloom:board-layout:v1:${projectId}`);
+      host.remove();
+    });
+    const column = { id: 'todo', projectId, position: 0, name: 'To Do', autoStart: false, agentId: null, model: null, effort: null };
+    const make = (id: string, planningArea?: string | null) => ({ ...cards[0]!, id, projectId, title: id, labels: ['Shop'], planningArea });
+    const snapshot = { project: { id: projectId, name: 'Sample', path: 'C:\\sample', createdAt: stamp }, columns: [column],
+      cards: [make('door', 'Entrance'), make('light', ' entrance '), make('till', 'Billing'), make('loose', null)],
+      agents: [], sessions: [], workflows: [], notes: [] } as ProjectSnapshot;
+    const shown = () => [...host.querySelectorAll('.board-card-wrap[data-card-id], .planner-table-view tr[data-card-id]')]
+      .map(item => item.getAttribute('data-card-id')).sort();
+    const choose = (name: string) => act(async () => {
+      const select = host.querySelector<HTMLSelectElement>('[aria-label="Filter by area"]')!;
+      select.value = [...select.options].find(option => option.text === name)!.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const render = (next = snapshot) => act(async () => root.render(<BoardView snapshot={next} mutate={(action) => action()} language="en" />));
+    await render();
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find(button => button.textContent === layout)!.click(); });
+    await choose('Entrance');
+    expect(shown()).toEqual(['door', 'light']);
+    expect(host.querySelector('.board-active-filters')?.textContent).toContain('Entrance');
+    expect(host.querySelector('.board-filter-options summary')?.textContent).toContain('active');
+    await choose('No area');
+    expect(shown()).toEqual(['loose']);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Clear all filters"]')!.click());
+    expect(shown()).toEqual(['door', 'light', 'loose', 'till']);
+    await choose('Billing');
+    await render({ ...snapshot, cards: snapshot.cards.filter(card => card.id !== 'till') });
+    expect(shown()).toEqual(['door', 'light', 'loose']);
+  });
+
   it.each(['Kanban', 'Table'])('creates a task in the filtered column from the %s toolbar', async (layout) => {
     const { host, filter, projectId, createCard } = await filteredBoard(layout);
     const form = host.querySelector<HTMLFormElement>('.new-card-form, .board-table-create')!;

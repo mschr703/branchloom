@@ -26,23 +26,32 @@ async function localMenu(layout: 'kanban' | 'table', initial = base, owner = fal
   document.body.append(host);
   const root = createRoot(host);
   const confirm = vi.fn(() => true);
-  const preview = vi.fn(async (): Promise<{ canDelete: boolean; reason: string | null }> => ({ canDelete: true, reason: null }));
+  const effects = vi.fn(async () => ({ projectId: 'p', cardId: 'active', locked: false, trello: 'none', discussions: 0, drafts: 0,
+    dependencies: 0, proofs: 0, other: false }));
   const item = { id: 'active', title: 'Active', columnName: 'To Do', stamp: 'entry', archived: true, deletedAt: stamp };
-  const trash = vi.fn(async ({ action }: { action: string }) => ({ projectId: 'p', items: action === 'restore' ? [] : [item] }));
+  let trashed = !!initial.trash;
+  const trash = vi.fn(async ({ action }: { action: string }) => {
+    if (action !== 'list') trashed = action === 'move';
+    return { projectId: 'p', items: trashed ? [item] : [] };
+  });
   const archive = vi.fn(async ({ id, archived }: { id: string; archived: boolean }) =>
     ({ ...base.cards.find(card => card.id === id)!, archivedAt: archived ? stamp : null }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('confirm', confirm);
   vi.stubGlobal('studio', {
     setCardArchived: archive,
-    previewCardDeletion: preview,
     localCardTrash: trash,
+    localCardTrashEffects: effects,
     cardRunGate: async (cardId: string) => ({ projectId: 'p', cardId, dependencies: [] }),
     hostedTeamMemberActivity: async () => owner ? { ownerMemberId: 'owner', observedAt: stamp, runs: [], recent: [] } : null,
   });
+  const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
   saveBoardLayout(localStorage, 'p', layout);
   onTestFinished(async () => {
     await act(async () => root.unmount());
+    proto.showModal = show; proto.close = close;
     host.remove(); localStorage.clear(); vi.unstubAllGlobals();
   });
   const render = (snapshot: ProjectSnapshot) => act(async () => { root.render(<BoardView snapshot={snapshot} mutate={mutate} />); });
@@ -51,53 +60,84 @@ async function localMenu(layout: 'kanban' | 'table', initial = base, owner = fal
     .find(button => button.textContent?.trim() === label)!;
   const open = () => click(host.querySelector<HTMLButtonElement>('.card-quick-trigger')!);
   await render(initial);
-  return { host, confirm, archive, preview, trash, render, click, open, command };
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog.card-trash-change button')]
+    .find(entry => entry.textContent?.trim() === label)!;
+  return { host, confirm, archive, effects, trash, render, click, open, command, button };
 }
 
 describe('local trash', () => {
-  it.each(['kanban', 'table'] as const)('checks eligibility and requires confirmation in %s', async layout => {
-    const { host, command, open, click, preview, trash, archive, confirm } = await localMenu(layout);
+  const change = () => document.querySelector('dialog.card-trash-change');
+
+  it.each(['kanban', 'table'] as const)('shows what hangs on the card and moves it only after confirmation in %s', async layout => {
+    const { host, command, open, click, effects, trash, archive, button } = await localMenu(layout);
     await open();
-    preview.mockResolvedValueOnce({ canDelete: false, reason: 'Used in project chat' });
+    effects.mockResolvedValueOnce({ ...await effects(), dependencies: 2, proofs: 1, other: true, trello: 'again' });
+    effects.mockClear();
     await click(command('In den Papierkorb'));
-    expect(document.querySelector('.card-quick-error')?.textContent).toContain('Used in project chat');
-    expect(confirm).not.toHaveBeenCalled();
-    confirm.mockReturnValueOnce(false);
-    await click(command('In den Papierkorb'));
+    expect(effects).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', cardId: 'active' });
+    expect(change()?.textContent).toContain('Active');
+    expect(change()?.textContent).toMatch(/Abhängigkeiten2.*Läufe und Nachweise1.*Weitere verknüpfte Arbeit.*bleibt erhalten.*Trello-Import/);
+    await click(button('Abbrechen'));
+    expect(change()).toBeNull();
     expect(trash).not.toHaveBeenCalled();
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Active'));
+    await open();
     await click(command('In den Papierkorb'));
+    expect(change()?.textContent).toContain('keine weitere Arbeit');
+    await click(button('In den Papierkorb'));
     expect(trash).toHaveBeenCalledExactlyOnceWith({ action: 'move', projectId: 'p', cardId: 'active', confirmed: true,
       expected: { title: 'Active', columnId: 'todo', updatedAt: stamp, archivedAt: null } });
+    expect(change()).toBeNull();
     expect(archive).not.toHaveBeenCalled();
     expect(host.querySelector('.board-bulk-result')?.textContent).toContain('Papierkorb');
   });
 
-  it('restores a single archived card using the listed stamp, with no purge action', async () => {
-    const { host, click, render, trash, confirm } = await localMenu('table', { ...base, trash: { count: 1, columnIds: ['todo'] } });
-    const show = HTMLDialogElement.prototype.showModal;
-    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-    onTestFinished(() => { HTMLDialogElement.prototype.showModal = show; });
-    const entry = [...host.querySelectorAll<HTMLButtonElement>('.board-more-tools button')].find(button => button.textContent?.includes('Papierkorb (1)'))!;
-    await click(entry);
+  it('keeps a card in active work on the board and explains why', async () => {
+    const { command, open, click, effects, trash, button } = await localMenu('kanban');
+    await open();
+    effects.mockResolvedValueOnce({ ...await effects(), locked: true });
+    await click(command('In den Papierkorb'));
+    expect(change()?.querySelector('[role=alert]')?.textContent).toContain('laufende');
+    expect(button('In den Papierkorb').disabled).toBe(true);
+    await click(button('Abbrechen'));
+    await open();
+    await click(command('In den Papierkorb'));
+    trash.mockRejectedValueOnce(Error('Kartenstand geändert. Prüfe den Papierkorb erneut.'));
+    await click(button('In den Papierkorb'));
+    expect(change()?.querySelector('[role=alert]')?.textContent).toContain('geändert');
+    expect(button('In den Papierkorb').disabled).toBe(true);
+  });
+
+  it('restores the listed card and deletes it for good only after a second look', async () => {
+    const { host, click, render, trash, effects, button } = await localMenu('table', { ...base, trash: { count: 1, columnIds: ['todo'] } });
+    await click([...host.querySelectorAll<HTMLButtonElement>('.board-more-tools button')].find(entry => entry.textContent?.includes('Papierkorb (1)'))!);
     expect(trash).toHaveBeenCalledExactlyOnceWith({ action: 'list', projectId: 'p' });
     const dialog = document.querySelector<HTMLDialogElement>('dialog.card-trash[open]')!;
+    const action = (label: string) => [...dialog.querySelectorAll<HTMLButtonElement>('li button')].find(entry => entry.textContent?.trim() === label)!;
     expect(dialog.textContent).toContain('Archiv · To Do');
-    expect(dialog.textContent).not.toMatch(/leeren|endgültig/i);
-    const restore = dialog.querySelector<HTMLButtonElement>('li button')!;
     await render({ ...base, queue: { ...base.queue, state: 'running' } });
-    expect(restore.disabled).toBe(true);
+    expect(action('Wiederherstellen').disabled).toBe(true);
+    expect(dialog.textContent).toContain('Warteschlange');
     await render(base);
-    confirm.mockReturnValueOnce(false);
-    await click(restore);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Archiv · To Do'));
+
+    effects.mockResolvedValueOnce({ ...await effects(), discussions: 3 });
+    await click(action('Endgültig löschen'));
+    expect(change()?.textContent).toContain('Beiträge in Gesprächen3');
+    expect(button('Endgültig löschen')).toBeUndefined();
+    await click(button('Abbrechen'));
+    await click(action('Endgültig löschen'));
+    expect(change()?.textContent).toContain('nicht rückgängig');
     expect(trash).toHaveBeenCalledTimes(1);
-    trash.mockRejectedValueOnce(Error('stale'));
-    await click(restore);
-    expect(restore.disabled).toBe(true);
-    await click(dialog.querySelector<HTMLButtonElement>('[role="alert"] button')!);
-    await click(dialog.querySelector<HTMLButtonElement>('li button')!);
-    expect(trash).toHaveBeenLastCalledWith({ action: 'restore', projectId: 'p', cardId: 'active', stamp: 'entry', confirmed: true });
+    trash.mockRejectedValueOnce(Error('An dieser Karte hängt noch verknüpfte Arbeit. Sie bleibt im Papierkorb.'));
+    await click(button('Endgültig löschen'));
+    expect(trash).toHaveBeenLastCalledWith({ action: 'purge', permanent: true, projectId: 'p', cardId: 'active', stamp: 'entry', confirmed: true });
+    expect(change()?.querySelector('[role=alert]')?.textContent).toContain('bleibt im Papierkorb');
+    await click(button('Abbrechen'));
+
+    await click(action('Wiederherstellen'));
+    expect(change()?.textContent).toContain('Archiv · To Do');
+    await click(button('Wiederherstellen'));
+    expect(trash).toHaveBeenCalledWith({ action: 'restore', projectId: 'p', cardId: 'active', stamp: 'entry', confirmed: true });
+    expect(dialog.textContent).toContain('Active · Karte wiederhergestellt');
     expect(dialog.textContent).toContain('Papierkorb ist leer');
   });
 });

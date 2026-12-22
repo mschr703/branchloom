@@ -61,18 +61,19 @@ function useArchiveCommand(language: LanguagePreference, onSaved: (action: Actio
   return { busy, problem, retry, reset, submit };
 }
 
-/** Freeze the card revision before confirmation without opening the full card editor. */
-export function QuickTeamArchive({ scope, card, language, disabled, close, onSaved }: Props & {
-  card: Target; close: () => void;
+/** Freeze the card revision before confirmation. Without the right to decide, the same step sends a suggestion. */
+export function QuickTeamArchive({ scope, card, language, disabled, propose, close, onSaved }: Props & {
+  card: Target; propose?: boolean; close: () => void;
 }) {
   const t = boardLabels(language), label = archiveLabels(language);
   const dialog = useRef<HTMLDialogElement>(null);
+  const [reason, setReason] = useState('');
   const [preview] = useState(() => ({
     command: { ...scope, action: 'archive', cardId: card.id, expectedRevision: card.revision,
       expectedArchiveStamp: card.archiveStamp, expectedArchivedAt: null, confirmed: true, mutationId: crypto.randomUUID() } as const,
     card,
   }));
-  const { busy, problem, retry, submit } = useArchiveCommand(language, onSaved, close);
+  const { busy, problem, retry, reset, submit } = useArchiveCommand(language, onSaved, close);
   const changed = card.id !== preview.card.id || card.revision !== preview.card.revision ||
     card.archiveStamp !== preview.card.archiveStamp || scope.expectedMemberId !== preview.command.expectedMemberId;
   useLayoutEffect(() => {
@@ -80,18 +81,25 @@ export function QuickTeamArchive({ scope, card, language, disabled, close, onSav
     element.showModal();
     return () => element.close();
   }, []);
-  return <dialog ref={dialog} className="team-card-archive team-quick-archive" aria-label={label('archive')}
+  const action = label(propose ? 'propose' : 'archive');
+  const save = () => {
+    const { expectedArchivedAt: _, ...command } = preview.command;
+    void submit(propose ? { ...command, action: 'propose', reason: reason.trim(), mutationId: crypto.randomUUID() } : preview.command);
+  };
+  return <dialog ref={dialog} className="team-card-archive team-quick-archive" aria-label={action}
     onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
-    <h2>{label('archive')}</h2>
+    <h2>{action}</h2>
     <p><bdi>{preview.card.title}</bdi></p>
     <Details card={preview.card} language={language} />
-    <p>{label('archiveHint')}</p>
+    <p>{label(propose ? 'rejectHint' : 'archiveHint')}{propose && ' ' + label('decides')}</p>
+    {propose && <label>{label('reason')}<input type="text" maxLength={ARCHIVE_REASON} disabled={busy || !!retry}
+      value={reason} onChange={event => { reset(); setReason(event.target.value); }} /></label>}
     {(changed || problem || disabled) && <p role="alert" className="inline-error">
       {problem || label(changed ? 'stale' : 'locked')}</p>}
     <footer>
       <button type="button" className="text-button" disabled={busy} onClick={close}>{t('cancel')}</button>
-      <button type="button" className="secondary-button" disabled={busy || disabled || changed}
-        onClick={() => void submit(preview.command)}>{busy ? t('saving') : retry ? t('verifyTableEdit') : label('archive')}</button>
+      <button type="button" className="secondary-button" disabled={busy || disabled || (changed && !retry) || (propose && !reason.trim())}
+        onClick={save}>{busy ? t('saving') : retry ? t('verifyTableEdit') : propose ? label('send') : action}</button>
     </footer>
   </dialog>;
 }
@@ -131,38 +139,6 @@ export function TeamCardArchiveAction({ scope, language, disabled, card, onSaved
       {label(action)}
     </button>}
     {(problem || stale) && <p role="alert" className="inline-error">{problem || label('stale')}</p>}
-  </div>;
-}
-
-export function TeamCardArchiveProposal({ scope, language, disabled, card, onEditing, onDenied }:
-  Omit<Props, 'onSaved'> & { card: Target; onEditing: (value: boolean) => void; onDenied: () => void }) {
-  const t = boardLabels(language), label = archiveLabels(language);
-  const [draft, setDraft] = useState<{ revision: number; archiveStamp: string; reason: string }>();
-  const [sent, setSent] = useState(false);
-  const { busy, problem, retry, reset, submit } = useArchiveCommand(language,
-    () => { setDraft(undefined); setSent(true); }, () => { setDraft(undefined); onDenied(); });
-  const editing = !!draft;
-  useLayoutEffect(() => { onEditing(editing); return () => onEditing(false); }, [editing, onEditing]);
-  const stale = draft && !retry && (draft.revision !== card.revision || draft.archiveStamp !== card.archiveStamp);
-  return <div className="team-archive-proposal">
-    {!draft ? <button className="text-button" type="button" disabled={disabled} onClick={() => {
-      reset(); setSent(false); setDraft({ revision: card.revision, archiveStamp: card.archiveStamp, reason: '' });
-    }}><Archive size={15} aria-hidden /> {label('propose')}</button> : <>
-      <Details card={card} language={language} />
-      <label>{label('reason')}<input type="text" maxLength={ARCHIVE_REASON} disabled={busy || !!retry}
-        value={draft.reason} onChange={event => { reset(); setDraft({ ...draft, reason: event.target.value }); }} /></label>
-      {stale ? <button className="text-button" type="button" disabled={busy || disabled}
-        onClick={() => { reset(); setDraft({ ...draft, revision: card.revision, archiveStamp: card.archiveStamp }); }}>
-        {t('keepPlanChanges')}</button> :
-      <button className="secondary-button small" type="button" disabled={busy || disabled || !draft.reason.trim()}
-        onClick={() => void submit({ ...scope, cardId: card.id, expectedRevision: draft.revision, confirmed: true,
-          expectedArchiveStamp: draft.archiveStamp, action: 'propose', reason: draft.reason.trim(), mutationId: crypto.randomUUID() })}>
-        {busy ? t('saving') : retry ? t('verifyTableEdit') : label('send')}</button>}
-      <button className="text-button" type="button" disabled={busy}
-        onClick={() => { reset(); setDraft(undefined); }}>{t('cancel')}</button>
-    </>}
-    {sent && <p role="status">{label('sent')}</p>}
-    {(problem || stale) && <p role="alert" className="inline-error">{problem || t('teamPlanConflict')}</p>}
   </div>;
 }
 

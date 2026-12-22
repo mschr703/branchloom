@@ -7,7 +7,8 @@ import { languageLocale } from '../language';
 import { workCopy } from './work-chat-copy';
 import { useUiLanguage } from '../ui-language';
 import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
-import { trashRequest } from '../../shared/card-trash';
+import { trashLocalCard, type TrashChange } from '../card-trash-source';
+import { TrashChangeDialog } from './CardTrash';
 import { CardReferenceNotice } from './CardReference';
 import { cardTrashText } from './card-trash-language';
 import { SessionTerminal } from './LazySessionTerminal';
@@ -177,9 +178,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [voiceError, setVoiceError] = useState('');
   const [archiveError, setArchiveError] = useState('');
   const [archiveBusy, setArchiveBusy] = useState(false);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
-  const [deletionPreview, setDeletionPreview] = useState<{ canDelete: boolean; reason: string | null } | null>(null);
+  const [trash, setTrash] = useState<TrashChange>();
   const [contextAttachmentRequest, setContextAttachmentRequest] = useState<{ cardId: string; attachmentId: string; token: number } | null>(null);
   const [worktreeReview, setWorktreeReview] = useState<WorktreeReview | null | undefined>(undefined);
   const [cleanupPreview, setCleanupPreview] = useState<WorktreeCleanupPreview | null | undefined>(undefined);
@@ -218,17 +217,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     if (previous.labels.join('\n') !== card.labels.join('\n'))
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setUseWorktree(false); setDeleteError(''); setDeletionPreview(null); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
-  useEffect(() => {
-    if (snapshot.team) return;
-    let current = true;
-    void window.studio.previewCardDeletion(card.id).then((preview) => {
-      if (current) setDeletionPreview(preview);
-    }).catch((reason) => {
-      if (current) setDeleteError(reason instanceof Error ? reason.message : String(reason));
-    });
-    return () => { current = false; };
-  }, [card.id, card.updatedAt, snapshot.team?.workspaceId]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setUseWorktree(false); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
     if (!checkFocus) return;
@@ -448,26 +437,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   }
 
   const unsavedTrash = unsavedCard || !!prompt.trim() || !!message.trim();
-  async function moveUnusedCard() {
-    if (snapshot.team || unsavedTrash || deleteBusy) return;
-    setDeleteBusy(true); setDeleteError('');
-    try {
-      const current = await window.studio.previewCardDeletion(card.id);
-      setDeletionPreview(current);
-      if (!current.canDelete) return;
-      if (!window.confirm(t.deleteQuestion.replace('{title}', () => card.title))) return;
-      const moved = await mutate(async () => {
-        try { return await window.studio.localCardTrash(trashRequest(card)); }
-        catch (reason) { setDeleteError(reason instanceof Error ? reason.message : String(reason)); throw reason; }
-      });
-      if (moved?.projectId === card.projectId && moved.items.some(item => item.id === card.id)) onClose();
-    } catch (reason) {
-      setDeleteError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setDeleteBusy(false);
-    }
-  }
-
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session || sessionInputMode !== 'interactive' || !message.trim()) return;
@@ -598,13 +567,12 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <div className="archive-controls">
           {card.archivedAt ? <><p>{t.archiveDate.replace('{date}', new Date(card.archivedAt).toLocaleString(locale))}</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> {t.restore}</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> {t.archive}</button>}
           {!snapshot.team && <>
-            <button className="text-button card-delete-action" type="button" disabled={deleteBusy || unsavedTrash || !deletionPreview?.canDelete} onClick={() => void moveUnusedCard()}><Trash2 size={15} /> {t.deleteCard}</button>
-            {deletionPreview && !deletionPreview.canDelete ? <p className="card-delete-reason" role="status">{deletionPreview.reason && diagnostic(deletionPreview.reason)}</p>
-              : unsavedTrash && <p className="card-delete-reason" role="status">{cardTrashText[language].dirty}</p>}
+            <button className="text-button card-delete-action" type="button" aria-haspopup="dialog" disabled={unsavedTrash} onClick={() => setTrash(trashLocalCard(mutate, card))}><Trash2 size={15} /> {t.deleteCard}</button>
+            {unsavedTrash && <p className="card-delete-reason" role="status">{cardTrashText[language].dirty}</p>}
+            {trash && <TrashChangeDialog change={trash} language={language} close={() => setTrash(undefined)} done={onClose} />}
           </>}
         </div>
         {archiveError ? <p className="inline-error" role="alert">{archiveError}</p> : null}
-        {deleteError ? <p className="inline-error" role="alert">{deleteError}</p> : null}
         <details className="card-detail-group"><summary>{t.planning}</summary><div className="card-detail-group-content">
         <CardSchedulePanel card={card} mutate={mutate} />
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={card.wireframeRequired} disabled={Boolean(card.archivedAt) || session?.state === 'running'} onChange={(event) => void mutate(() => window.studio.updateCard({ id: card.id, wireframeRequired: event.target.checked }))} /> {t.wireframe}</span></label>

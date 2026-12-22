@@ -1,9 +1,12 @@
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { CardReferenceDialog, ReferenceMark, type ReferenceAction } from './CardReference';
 import { referenceText } from './card-reference-language';
+import { localTrash } from '../card-trash-source';
 import { CardTrashButton } from './CardTrash';
+import { localArchiveText } from './local-archive-language';
 import { cardTrashText } from './card-trash-language';
 import { BoardTools, ResetBoardFilters } from './BoardTools';
+import { useBoardAreaFilter } from './BoardAreaFilter';
 import { BoardReviews, ReviewFilter, ReviewMarks, ReviewRail, ReviewToggle, useReviewTargets } from './BoardReviews';
 import { useBoardReviewData } from './useBoardReviewData';
 import { useBoardCardDrag } from '../use-board-card-drag';
@@ -37,6 +40,7 @@ import { BoardWorkflowMarkers } from './BoardWorkflowMarkers';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { cardWorkflowSignal, type BoardWorkflowSignal } from '../board-workflow-signals';
 import { filterBoardCards, type BoardVisibility } from '../board-filters';
+import { cardPlanningArea } from '../planner-table-model';
 import { languageLocale, type LanguagePreference } from '../language';
 import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
 import { publishBoardCardLocation } from '../team-presence-location';
@@ -135,10 +139,11 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   const reviews = useBoardReviewData({ projectId: snapshot.project.id }, snapshot.cards, language,
     (snapshot.runPause?.state ?? 'active') !== 'active');
   const references = useMemo(() => new Set(snapshot.references), [snapshot.references]);
+  const area = useBoardAreaFilter(snapshot.cards, cardPlanningArea, language);
   const visibleCards = filterBoardCards(snapshot.cards, {
     query, columnId: filterColumnId, visibility, references, priority: filterPriority, label: filterLabel,
     matchesReviewer: reviews.matchesQuery,
-  }).filter(card => reviews.matches(card.id));
+  }).filter(card => reviews.matches(card.id) && area.matches(card));
   const labels = useMemo(() => {
     const unique = new Map<string, string>();
     for (const card of snapshot.cards) for (const label of card.labels) {
@@ -159,7 +164,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   const hasActiveCards = snapshot.cards.some((card) => !card.archivedAt);
   const hasAssignedCards = snapshot.cards.some((card) => Boolean(card.assigneeMemberId));
   const projectMembers = memberRoster?.projectId === snapshot.project.id ? memberRoster.members : null;
-  const filtersActive = Boolean(reviews.filter || query.trim() || filterColumnId || filterPriority || filterLabel) || visibility !== 'active';
+  const filtersActive = Boolean(reviews.filter || query.trim() || filterColumnId || filterPriority || filterLabel || area.key) || visibility !== 'active';
   const selected = snapshot.cards.find((card) => card.id === selectedId) ?? null;
   const requestedCardAvailable = Boolean(openCard && snapshot.cards.some((card) => card.id === openCard.id));
   const requestedTeamCardAvailable = Boolean(teamReviewFocus && snapshot.cards.some((card) => card.id === teamReviewFocus.cardId));
@@ -238,7 +243,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     const timer = setInterval(() => { if (!document.hidden) void load(); }, 5_000);
     return () => { active = false; clearInterval(timer); };
   }, [snapshot.project.id, hasAssignedCards]);
-  useEffect(() => { setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }, [snapshot.project.id, query, filterColumnId, visibility, filterPriority, filterLabel, reviews.filter]);
+  useEffect(() => { setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }, [snapshot.project.id, query, filterColumnId, visibility, filterPriority, filterLabel, area.key, reviews.filter]);
   useEffect(() => { setBulkIds((previous) => new Set([...previous].filter((id) => selectableCards.some((card) => card.id === id)))); setConfirmBulkPriority(null); }, [snapshot.cards]);
   useEffect(() => { if (!columns.some((column) => column.id === bulkDestinationId)) setBulkDestinationId(columns[0]?.id ?? ''); }, [columns, bulkDestinationId]);
   useEffect(() => {
@@ -286,7 +291,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     if (created) {
       setCreatingIn(null); setTitle('');
       if (boardLayout === 'table') {
-        setQuery(''); setFilterPriority(''); setFilterLabel(''); setVisibility('active');
+        setQuery(''); setFilterPriority(''); setFilterLabel(''); area.reset(); setVisibility('active');
         if (filterColumnId !== columnId) setFilterColumnId('');
       }
       openBoardCard(created.id);
@@ -305,7 +310,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   function showBoardCard(cardId: string) {
     const card = snapshot.cards.find((item) => item.id === cardId);
     if (!card) return;
-    setQuery(''); setFilterColumnId(''); setFilterPriority(''); setFilterLabel('');
+    setQuery(''); setFilterColumnId(''); setFilterPriority(''); setFilterLabel(''); area.reset();
     setVisibility(card.archivedAt ? 'archived' : 'active');
     setFocusMoved({ cardId, columnId: card.columnId });
   }
@@ -436,8 +441,9 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
             event.currentTarget.closest('details')!.open = false;
             setVisibility(visibility === 'archived' ? 'active' : 'archived');
           }}><Archive size={16} aria-hidden />{visibility === 'archived' ? t('activeCards') : t('archive') + ' (' + archivedCount + ')'}</button>
-        {!snapshot.team && <CardTrashButton key={'trash-' + snapshot.project.id} projectId={snapshot.project.id} language={language}
-          mutate={mutate} count={snapshot.trash?.count} disabled={bulkMode || bulkBusy} queueRunning={snapshot.queue?.state === 'running'} />}
+        {!snapshot.team && <CardTrashButton key={'trash-' + snapshot.project.id} language={language} count={snapshot.trash?.count ?? 0}
+          source={localTrash(snapshot.project.id, mutate, item => (item.archived ? t('archive') + ' · ' : '') + item.columnName)}
+          disabled={bulkMode || bulkBusy} waiting={snapshot.queue?.state === 'running' ? localArchiveText[language].queue : undefined} />}
         {!snapshot.team && <ProjectPlanningButton boardMenu scope={{ projectId: snapshot.project.id }} language={language} className="secondary-button"
           disabled={bulkMode || bulkBusy} onApplied={onTeamCardChanged} />}
         <button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title={t('prepareHint')}><MessageCircle size={16} /> {t('prepare')}</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> {t('trello')}</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} />
@@ -452,18 +458,19 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchHint')} aria-label={t('search')} aria-describedby="board-filter-help" /></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label={t('group')}><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>{t('area')}</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>{t('stage')}</button></div> : null}
       {boardLayout === 'table' ? <label className="board-table-sort">{t('sort')}<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label={t('sortTable')} title={t('sortHint')}><option value="board">{t('boardOrder')}</option><option value="due">{t('dueSoon')}</option></select></label> : null}
-      <details className="board-filter-options"><summary>{t('filter')}{reviews.filter || filterPriority || filterLabel || filterColumnId || visibility !== 'active' ? ' · ' + t('active') : ''}</summary><div className="board-filter-fields"><label><span>{t('priority')}</span><select value={filterPriority} onChange={(event) => setFilterPriority(event.target.value as CardPriority | '')} aria-label={t('byPriority')}><option value="">{t('priorities')}</option>{CARD_PRIORITIES.map((item) => <option key={item.value} value={item.value}>{t(item.value)}</option>)}</select></label>
+      <details className="board-filter-options"><summary>{t('filter')}{reviews.filter || filterPriority || filterLabel || area.key || filterColumnId || visibility !== 'active' ? ' · ' + t('active') : ''}</summary><div className="board-filter-fields"><label><span>{t('priority')}</span><select value={filterPriority} onChange={(event) => setFilterPriority(event.target.value as CardPriority | '')} aria-label={t('byPriority')}><option value="">{t('priorities')}</option>{CARD_PRIORITIES.map((item) => <option key={item.value} value={item.value}>{t(item.value)}</option>)}</select></label>
       <label><span>{t('label')}</span><select value={filterLabel} onChange={(event) => setFilterLabel(event.target.value)} aria-label={t('byLabel')}><option value="">{t('labels')}</option>{labels.map((label) => <option key={label} value={label}>{label}</option>)}</select></label>
+      {area.control}
       <label><span>{t('column')}</span><select value={filterColumnId} onChange={(event) => setFilterColumnId(event.target.value)} aria-label={t('byColumn')}><option value="">{t('columns')}</option>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
       <label><span>{t('status')}</span><select value={visibility} onChange={(event) => setVisibility(event.target.value as BoardVisibility)} aria-label={t('byArchive')}><option value="active">{t('activeCards')}</option><option value="archived">{t('archive')} ({archivedCount})</option><option value="all">{t('allCards')}</option>{references.size || visibility === 'references' ? <option value="references">{referenceText(language)('references')} ({references.size})</option> : null}</select></label>
       <ReviewFilter model={reviews} />
       </div></details>
       <ReviewToggle />
       {filtersActive && <ResetBoardFilters language={language} count={visibleCards.length}
-        labels={[filterPriority && t(filterPriority), filterLabel, columns.find(column => column.id === filterColumnId)?.name ?? '',
+        labels={[filterPriority && t(filterPriority), filterLabel, area.label, columns.find(column => column.id === filterColumnId)?.name ?? '',
           visibility === 'archived' ? t('archive') : visibility === 'all' ? t('allCards') : visibility === 'references' ? referenceText(language)('references') : '', reviews.filter ? reviews.t('checks') : '']}
         reset={() => {
-          setQuery(''); setFilterPriority(''); setFilterLabel(''); setFilterColumnId(''); setVisibility('active'); reviews.setFilter('');
+          setQuery(''); setFilterPriority(''); setFilterLabel(''); area.reset(); setFilterColumnId(''); setVisibility('active'); reviews.setFilter('');
         }} />}
       {boardLayout === 'kanban' && selectableCards.length > 0 ? <button className="board-selection-toggle secondary-button" type="button" aria-pressed={bulkMode} onClick={() => { setBulkMode((current) => !current); setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }}>{bulkMode ? t('selectDone') : t('selectCards')}</button> : null}
       {workflowEvidenceError ? <span className="board-workflow-error" role="status">{t('partialWorkflow')} <button type="button" onClick={() => setWorkflowEvidenceRetry((value) => value + 1)}>{t('reload')}</button></span> : null}

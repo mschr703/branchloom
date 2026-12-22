@@ -25,15 +25,18 @@ export function exportProjectWorkflows(store: StudioStore, snapshot: ProjectSnap
   const columns = new Set(snapshot.columns.map(column => column.id));
   const cards = new Map(snapshot.cards.map(card => [card.id, card]));
   const roles = new Map(snapshot.agents.map(agent => [agent.id, agent.role ?? null]));
+  const trashed = new Set(store.db.prepare(`SELECT t.card_id FROM local_card_trash t JOIN cards c ON c.id=t.card_id
+    WHERE c.project_id=?`).pluck().all(snapshot.project.id) as string[]);
   const links = new Map<string, PackageLink>();
+  // A card in the trash stays out of the package and takes its links and workflow places with it.
   const connect = (firstId: string, nextId: string) => {
-    links.set(JSON.stringify([firstId, nextId]), { firstId, nextId });
+    if (cards.has(firstId) && cards.has(nextId)) links.set(JSON.stringify([firstId, nextId]), { firstId, nextId });
   };
   // Split and board provenance stays local. Keep its blocking order as ordinary card links,
   // including direct links temporarily held by an applied plan.
   for (const edge of runDependencyRows(store, [...cards.keys()], true))
     connect(edge.prerequisite_id, edge.child_card_id);
-  for (const edge of openWorkflowDependencies(store.db, snapshot.project.id, cards))
+  for (const edge of openWorkflowDependencies(store.db, snapshot.project.id, new Set([...cards.keys(), ...trashed])))
     connect(edge.prerequisiteCardId, edge.childCardId);
 
   const templates: PackageTemplate[] = [];
@@ -72,19 +75,19 @@ export function exportProjectWorkflows(store: StudioStore, snapshot: ProjectSnap
     const name = members[0]!.plan!.name;
     const tasks = members.map(flow => {
       const member = flow.plan!;
-      const card = cards.get(flow.cardIds[0]!);
-      if (!card || flow.cardIds.length !== 1 || member.name !== name || member.instructions.length !== flow.steps.length)
+      const id = flow.cardIds[0]!, card = cards.get(id);
+      if ((!card && !trashed.has(id)) || flow.cardIds.length !== 1 || member.name !== name || member.instructions.length !== flow.steps.length)
         throw Error('Prüfe die Karten und Schrittaufträge des übernommenen Ablaufs.');
       return { id: flow.id, title: member.task, after: member.after,
         // Existing cards keep their full text separately even when it exceeds the template limit.
-        description: card.description.length <= PLAN_LIMITS.description ? card.description : '',
+        description: card && card.description.length <= PLAN_LIMITS.description ? card.description : '',
         steps: flow.steps.map((step, index) => ({
           columnId: step.columnId, role: step.agentId ? roles.get(step.agentId) ?? null : null,
           instruction: member.instructions[index]!, requireApproval: step.requireApproval,
           ...(step.agentId ? { unassigned: true as const } : {}),
         })) };
     });
-    const template = { plan: portable({ name, tasks }, columns), cards: members.map(flow => flow.cardIds[0]!) };
+    const template = { plan: portable({ name, tasks }, columns), cards: members.map(flow => cards.has(flow.cardIds[0]!) ? flow.cardIds[0]! : null) };
     const exact = JSON.stringify(template);
     if (recorded.has(exact)) continue;
     recorded.add(exact);
@@ -96,8 +99,9 @@ export function exportProjectWorkflows(store: StudioStore, snapshot: ProjectSnap
     } else templates.push(template);
   }
   const workflows = snapshot.workflows.filter(item => !item.plan && item.state !== 'cancelled')
-    .map(item => ({ name: item.name, cardIds: item.cardIds,
-      steps: item.steps.map(step => ({ columnId: step.columnId, requireApproval: step.requireApproval })) }));
+    .map(item => ({ name: item.name, cardIds: item.cardIds.filter(id => !trashed.has(id)),
+      steps: item.steps.map(step => ({ columnId: step.columnId, requireApproval: step.requireApproval })) }))
+    .filter(item => item.cardIds.length);
   return { workflows, templates, links: [...links.values()] };
 }
 

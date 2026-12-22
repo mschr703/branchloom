@@ -9,8 +9,15 @@ const counted: Record<Counted, readonly string[]> = {
   dependencies: ['card_run_dependencies', 'whiteboard_edge_dependencies', 'card_splits', 'team_coordination_cards', 'team_workflow_bindings'],
   proofs: ['team_member_runs', 'design_card_proofs', 'team_review_rooms'],
 };
-/** The card's own history, its import marker and the receipts of its commands go with it. */
-const own = new Set(['local_card_trash', 'card_column_events', 'card_schedule_events', 'team_card_archive_states', 'team_card_archive_requests',
+/** On a private board everything belongs to the person who reads it, so the local work gets its own count as well. */
+const countedLocally: Record<Counted, readonly string[]> = {
+  discussions: [...counted.discussions, 'card_conversation_turns', 'agent_questions', 'review_comments', 'conversation_card_requests'],
+  drafts: [...counted.drafts, 'card_wireframes'],
+  dependencies: [...counted.dependencies, 'workflow_plan_members'],
+  proofs: [...counted.proofs, 'sessions', 'card_qa_reports', 'board_reviews', 'visual_check_results'],
+};
+/** The card's own content, history, its import marker and the receipts of its commands go with it. */
+const own = new Set(['local_card_trash', 'card_acceptance_criteria', 'card_attachments', 'card_column_events', 'card_schedule_events', 'team_card_archive_states', 'team_card_archive_requests',
   'team_card_trash_requests', 'team_card_commands', 'team_card_creations', 'trello_imports', 'team_trello_ideas']);
 /** Rows of a counted parent. They cannot exist without it and would only repeat it as other work. */
 const nested = new Set(['team_card_draft_mutations', 'team_member_run_events', 'team_member_run_checkpoints', 'team_run_system_messages']);
@@ -33,11 +40,12 @@ function linkedTables(db: Database.Database) {
   });
 }
 
-export function cardLinks(db: Database.Database, projectId: string, cardId: string): TrashLinks & Pick<TeamTrashEffects, 'trello'> {
+export function cardLinks(db: Database.Database, projectId: string, cardId: string, local = false): TrashLinks & Pick<TeamTrashEffects, 'trello'> {
+  const groups = local ? countedLocally : counted;
   const links = { discussions: 0, drafts: 0, dependencies: 0, proofs: 0, other: false };
   for (const { name, where } of linkedTables(db)) {
     if (own.has(name) || nested.has(name)) continue;
-    const kind = (Object.keys(counted) as Counted[]).find(key => counted[key].includes(name));
+    const kind = (Object.keys(groups) as Counted[]).find(key => groups[key].includes(name));
     if (kind) links[kind] += db.prepare(`SELECT count(*) FROM ${quoted(name)} WHERE ${where}`).pluck().get({ cardId }) as number;
     else links.other ||= !!db.prepare(`SELECT 1 FROM ${quoted(name)} WHERE ${where} LIMIT 1`).get({ cardId });
   }

@@ -147,12 +147,25 @@ type EdgeRow = Omit<TeamPlan['edges'][number], 'runDependency'> & {
   childCardId: string | null; prerequisiteCardId: string | null;
 };
 
+/** The plan leaves the trash out. Dropping a prerequisite, an idea or a board place on the way would go unnoticed. */
+const linkedTrash = `WITH trashed AS (SELECT t.card_id FROM local_card_trash t JOIN cards c ON c.id=t.card_id WHERE c.project_id=?)
+  SELECT 1 FROM card_run_dependencies WHERE child_card_id IN trashed OR prerequisite_card_id IN trashed
+  UNION ALL SELECT 1 FROM card_splits WHERE depends_on_card_id IS NOT NULL AND (child_card_id IN trashed OR depends_on_card_id IN trashed)
+  UNION ALL SELECT 1 FROM whiteboard_edge_dependencies WHERE child_card_id IN trashed OR prerequisite_card_id IN trashed
+  UNION ALL SELECT 1 FROM whiteboard_edge_cards WHERE card_id IN trashed
+  UNION ALL SELECT 1 FROM whiteboard_nodes WHERE card_id IN trashed
+  UNION ALL SELECT 1 FROM ideas WHERE card_id IN trashed
+  UNION ALL SELECT 1 FROM workflow_plan_members m JOIN workflows w ON w.id=m.workflow_id
+    WHERE m.card_id IN trashed AND w.state NOT IN ('done','cancelled')
+  LIMIT 1`;
+
 function readPlan(store: StudioStore, projectId: string, selection?: DraftSelection): TeamPlanSnapshot {
   const { db } = store;
   valid(typeof projectId === 'string' && uuid.test(projectId));
   if (hasPendingWork(store, projectId)) throw new Error('PLAN_ACTIVE');
   // A team would receive an ordinary task that anyone could start.
   if (referenceIds(db, projectId).length) throw new Error('PLAN_REFERENCES');
+  if (db.prepare(linkedTrash).get(projectId)) throw new Error('PLAN_TRASH');
   const ids = new Set<string>();
   let blockedAt: TeamPlanSnapshot['blockedAt'];
   const selected = selection && new Set(selection.includeIds);
@@ -236,7 +249,7 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
   const cardOrder = new Map(cards.map((card, index) => [card.id, index]));
   for (const item of rows<{ id: string; cardId: string; text: string }>(`SELECT a.id, a.card_id AS cardId, a.text
     FROM card_acceptance_criteria a JOIN cards c ON c.id = a.card_id
-    WHERE c.project_id = @projectId ORDER BY a.card_id, a.position, a.created_at, a.id`, cards.length * 30)) {
+    WHERE c.project_id = @projectId AND c.id NOT IN (SELECT card_id FROM local_card_trash) ORDER BY a.card_id, a.position, a.created_at, a.id`, cards.length * 30)) {
     const card = cardMap.get(item.cardId);
     id(item.id);
     valid(card && card.criteria.length < 30);
@@ -404,6 +417,6 @@ export function snapshotTeamPlan(store: StudioStore, projectId: string, selectio
     return store.db.transaction(() => readPlan(store, projectId, selection)).deferred();
   } catch (reason) {
     // Parsing and storage errors can quote local data. Only stable, public error codes cross this boundary.
-    throw new Error(reason instanceof Error && ['PLAN_ACTIVE', 'PLAN_REFERENCES'].includes(reason.message) ? reason.message : 'PLAN_INVALID');
+    throw new Error(reason instanceof Error && ['PLAN_ACTIVE', 'PLAN_REFERENCES', 'PLAN_TRASH'].includes(reason.message) ? reason.message : 'PLAN_INVALID');
   }
 }

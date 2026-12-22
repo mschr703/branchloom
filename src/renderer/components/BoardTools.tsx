@@ -2,6 +2,7 @@ import { MoreHorizontal, UsersRound, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { boardCount, boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
+import { cardTrashText } from './card-trash-language';
 import './board-tools.css';
 
 const text = {
@@ -14,8 +15,8 @@ const text = {
 
 export const boardNoticesLabel = (language: LanguagePreference) => text[language].hints;
 
-export function BoardTools({ language, team, pendingArchive, children }: {
-  language: LanguagePreference; team?: boolean; pendingArchive?: boolean; children: ReactNode;
+export function BoardTools({ language, team, pendingArchive, pendingTrash, children }: {
+  language: LanguagePreference; team?: boolean; pendingArchive?: boolean; pendingTrash?: boolean; children: ReactNode;
 }) {
   const t = boardLabels(language);
   const label = team ? t('team') : t('moreActions');
@@ -35,7 +36,8 @@ export function BoardTools({ language, team, pendingArchive, children }: {
     <summary title={label}>
       {team ? <><UsersRound size={16} aria-hidden />{label}</>
         : <><MoreHorizontal size={17} aria-hidden /><span className="sr-only">{label}</span></>}
-      {pendingArchive && <span className="board-archive-pending">{t('archive')} · {t('reviewNeeded')}</span>}
+      {(pendingArchive || pendingTrash) && <span className="board-archive-pending">
+        {[pendingArchive && t('archive'), pendingTrash && cardTrashText[language].label].filter(Boolean).join(', ')} · {t('reviewNeeded')}</span>}
     </summary>
     <div className="board-more-tools-content">{children}</div>
   </details>;

@@ -119,6 +119,7 @@
 .remote-team-board .team-planner-table-task .task-card-metadata { grid-column: 2; min-width: 0; margin: 0; }
 .remote-team-card-detail{box-sizing:border-box;width:min(510px,100vw);height:100%;overflow-y:auto;padding:20px 24px;background:var(--surface);box-shadow:-10px 0 30px rgb(0 0 0 / 10%)}
 .remote-team-card-detail>header{display:flex;justify-content:space-between;gap:15px;align-items:start;padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--border)}
+.remote-card-head-actions{display:flex;flex:none;align-items:center;gap:4px}.remote-card-head-actions .card-quick-trigger{position:static}
 .remote-team-card-detail>header small{color:var(--muted);font-size:11px}.remote-team-card-detail>header h3{margin:5px 0 0;font-size:18px;line-height:1.3}
 .remote-team-card-detail .team-card-draft textarea{min-height:220px}
 @media(max-width:650px){.remote-team-card-detail{width:100vw;padding:15px}}

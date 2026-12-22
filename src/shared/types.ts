@@ -398,6 +398,9 @@ export interface StudioAPI {
   teamCardArchive(input: import('./team-card-archive').ArchiveQuery): Promise<import('./team-card-archive').TeamArchivePage>;
   changeTeamCardArchive(input: import('./team-card-archive').TeamArchiveChange): Promise<import('./team-card-archive').TeamArchiveReceipt>;
   reviewTeamCardArchive(input: import('./team-card-archive').TeamArchiveReview): Promise<import('./team-card-archive').TeamArchiveReceipt>;
+  teamCardTrash(input: import('./team-card-archive').ArchiveQuery): Promise<import('./team-card-trash').TeamTrashPage>;
+  teamCardTrashEffects(input: import('./team-card-trash').TrashEffectsQuery): Promise<import('./team-card-trash').TeamTrashEffects>;
+  changeTeamCardTrash(input: import('./team-card-trash').TeamTrashCommand): Promise<import('./team-card-trash').TeamTrashReceipt>;
   moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string; expectedAutoStart?: boolean;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
@@ -652,6 +655,7 @@ export interface StudioAPI {
   previewCardDeletion(id: string): Promise<{ canDelete: boolean; reason: string | null }>;
   localCardTrash(input: import('./card-trash').TrashRequest): Promise<import('./card-trash').CardTrash>;
   localCardTrashCount(projectId: string): Promise<number>;
+  localCardTrashEffects(input: import('./card-trash').TrashEffectsRequest): Promise<import('./card-trash').LocalTrashEffects>;
   localCardReferences(input: import('./card-reference').ReferenceRequest): Promise<import('./card-reference').CardReferences>;
   deleteCard(id: string): Promise<void>;
   copyCardId(input: { projectId: string; cardId: string }): Promise<void>;

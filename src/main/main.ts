@@ -21,7 +21,7 @@ import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { LocalKnowledge } from './local-knowledge';
 import { createDiagnosticCard } from './error-catcher';
-import { localCardTrash, localTrashCount } from './card-trash';
+import { localCardTrash, localTrashCount, localTrashEffects } from './card-trash';
 import { localCardReferences } from './card-reference';
 import { isCardReference } from './card-reference-lock';
 import { cardProofReview } from './card-proof-review';
@@ -942,6 +942,9 @@ function installIpc(): void {
   bind('teamCardArchive', (input: Parameters<StudioAPI['teamCardArchive']>[0]) => teamRemoteClient.cardArchive(input));
   bind('changeTeamCardArchive', (input: Parameters<StudioAPI['changeTeamCardArchive']>[0]) => teamRemoteClient.changeCardArchive(input));
   bind('reviewTeamCardArchive', (input: Parameters<StudioAPI['reviewTeamCardArchive']>[0]) => teamRemoteClient.reviewCardArchive(input));
+  bind('teamCardTrash', (input: Parameters<StudioAPI['teamCardTrash']>[0]) => teamRemoteClient.cardTrash(input));
+  bind('teamCardTrashEffects', (input: Parameters<StudioAPI['teamCardTrashEffects']>[0]) => teamRemoteClient.cardTrashEffects(input));
+  bind('changeTeamCardTrash', (input: Parameters<StudioAPI['changeTeamCardTrash']>[0]) => teamRemoteClient.changeCardTrash(input));
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardBrief', (input: Parameters<StudioAPI['teamCardBrief']>[0]) => teamRemoteClient.cardBrief(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
@@ -1428,6 +1431,7 @@ function installIpc(): void {
   bind('previewCardDeletion', (id: string) => db.previewCardDeletion(id));
   bind('deleteCard', (id: string) => db.deleteCard(id));
   bind('localCardTrashCount', (projectId: string) => localTrashCount(db.db, db.project(projectId).id));
+  bind('localCardTrashEffects', (input: Parameters<StudioAPI['localCardTrashEffects']>[0]) => localTrashEffects(db, input));
   bind('localCardTrash', (input: Parameters<StudioAPI['localCardTrash']>[0]) => {
     const result = localCardTrash(db, input);
     if (input.action !== 'list') queueEngine.onBoardChanged(result.projectId);

@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { CardTrash, TrashedCard, TrashRequest } from '../shared/card-trash';
+import type { CardTrash, LocalTrashEffects, TrashedCard, TrashEffectsRequest, TrashRequest } from '../shared/card-trash';
+import { protectedLinks } from '../shared/team-card-trash';
 import type { Card } from '../shared/types';
 import type { StudioStore } from './store';
+import { cardLinks } from './card-links';
 import { syncTasks } from './project-memory-index';
+import { cardSessionOccupied } from './local-session-occupancy';
 
 const changed = 'Kartenstand geändert. Prüfe den Papierkorb erneut.';
 const localOnly = 'Der Papierkorb ist nur für lokale Projekte verfügbar.';
+const linked = 'An dieser Karte hängt noch verknüpfte Arbeit. Sie bleibt im Papierkorb.';
 const sharing = 'Stelle vor der Teamfreigabe alle Karten im Papierkorb dieses Projekts wieder her.';
 
 /** Older desktops see an archived card. Even their direct archive and delete operations cannot remove the marker. */
@@ -87,7 +91,20 @@ export function takeFromTrash(store: StudioStore, projectId: string, id: string,
   if (row.indexed) syncTasks(store, projectId, id);
 }
 
-/** Moving preserves the actual row, its position, and its original archive date. There is no purge operation. */
+/** What stays connected while the card is in the trash, and what keeps it from being removed for good. */
+export function localTrashEffects(store: StudioStore, { projectId, cardId }: TrashEffectsRequest): LocalTrashEffects {
+  const { db } = store;
+  return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)) throw Error(localOnly);
+    if (store.card(cardId).projectId !== projectId) throw Error(changed);
+    const locked = store.projectQueue(projectId).state === 'running' || cardSessionOccupied(db, cardId) ||
+      !!db.prepare("SELECT 1 FROM workflows w,json_each(w.card_ids_json) c WHERE w.project_id=? AND w.state='running' AND c.value=?")
+        .get(projectId, cardId);
+    return { projectId, cardId, locked, ...cardLinks(db, projectId, cardId, true) };
+  })();
+}
+
+/** Moving preserves the actual row, its links, its position and its original archive date. Only purging removes it. */
 export function localCardTrash(store: StudioStore, input: TrashRequest): CardTrash {
   const db = store.db;
   return db.transaction(() => {
@@ -104,13 +121,16 @@ export function localCardTrash(store: StudioStore, input: TrashRequest): CardTra
       const { expected } = input;
       if (!expected || card.projectId !== projectId || card.columnId !== expected.columnId || card.title !== expected.title ||
         card.updatedAt !== expected.updatedAt || card.archivedAt !== expected.archivedAt) throw Error(changed);
-      const preview = store.previewCardDeletion(id);
-      if (!preview.canDelete) throw Error(preview.reason ?? changed);
       putInTrash(store, card, now);
-    } else if (input.action === 'restore' && typeof input.stamp === 'string') {
+    } else if ((input.action === 'restore' || input.action === 'purge' && input.permanent === true) && typeof input.stamp === 'string') {
       if (!db.prepare(`SELECT 1 FROM local_card_trash t JOIN cards c ON c.id=t.card_id
         WHERE c.project_id=? AND c.id=? AND c.archived_at IS NOT NULL AND t.stamp=?`).get(projectId, id, input.stamp)) throw Error(changed);
-      takeFromTrash(store, projectId, id, now);
+      if (input.action === 'restore') takeFromTrash(store, projectId, id, now);
+      else if (protectedLinks(cardLinks(db, projectId, id, true))) throw Error(linked);
+      else {
+        db.prepare('DELETE FROM local_card_trash WHERE card_id=?').run(id);
+        db.prepare('DELETE FROM cards WHERE id=?').run(id);
+      }
     } else throw Error(changed);
     return list(db, projectId);
   }).immediate();
