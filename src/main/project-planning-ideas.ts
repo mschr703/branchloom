@@ -4,6 +4,7 @@ import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
 import { planningDescription } from './planning-description';
+import { arrangedIdeas } from './idea-order';
 import { ideaSplitRoles } from './idea-split';
 import { linkSynthesisSourcesToCard } from './ideas';
 import { insertManualRunDependency } from './parallel-runs';
@@ -73,6 +74,9 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
       ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
         row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body)) });
   }
+  // The digest above ignores the place. Arranging the list must not void a reviewed proposal.
+  const places = new Map(arrangedIdeas(db, projectId).map((row, index) => [row.id, index]));
+  if (places.size) cards.sort((a, b) => places.get(a.id)! - places.get(b.id)!);
   return { open, result: { cards, ideaColumns, areas: true as const, placement: true as const, cardReferences: true as const,
     digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
 }

@@ -49,6 +49,14 @@ export function heldIdeas(store: StudioStore, scope: PlanningScope, data: Planni
   if (rows.length || rules.length) return {changed:rows.length > 0 && saved.digest !== data.digest, rows:[...rows, ...rules]};
 }
 
+/** For showing only. The planning dialog compares the inventory first and asks again where it has changed. */
+export function knownChoices(store: StudioStore, scope: PlanningScope): PlanningChoice[] {
+  const raw = store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(key(scope));
+  const presets = dividedRules(store, scope);
+  // The later explicit choice replaces the preset of the same note. An unreadable record never closes the collection.
+  try { return typeof raw === 'string' ? [...presets, ...choices(JSON.parse(raw).rows)] : presets; } catch { return presets; }
+}
+
 /** Whoever divided a mixed note has already said that this part is a rule. A later explicit choice still wins. */
 function dividedRules(store: StudioStore, scope: PlanningScope): PlanningChoice[] {
   return scope.team ? [] : [...ideaSplitRoles(store.db, scope.projectId)].filter(([, split]) => split.role === 'rule')
