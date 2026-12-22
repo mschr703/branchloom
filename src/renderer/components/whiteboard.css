@@ -438,12 +438,13 @@
 .wb-workspace-full { --inspector-reserve: 272px; }
 .wb-workspace { overflow: clip; min-height: 0; height: clamp(440px, calc(100dvh - 144px), 1024px); }
 .wb-inspector { min-height: 0; min-width: 0; }
-.wb-canvas-has-rail { --sketch-rail: 84px; display: grid; grid-template-columns: var(--sketch-rail) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.wb-canvas-has-rail { --sketch-rail: 74px; display: grid; grid-template-columns: var(--sketch-rail) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.wb-context-rail button { overflow-wrap: anywhere; }
+.wb-context-rail .wb-select-all svg { width: 18px; height: 18px; }
 .wb-canvas-has-rail > .react-flow { grid-area: 1 / 2; min-width: 0; }
 @container whiteboard (max-width: 760px) {
   .wb-workspace { --inspector-reserve: 0px; grid-template-columns: minmax(0, 1fr); height: auto; }
   .wb-canvas { height: clamp(390px, calc(100dvh - 318px), 620px); }
-  .wb-canvas-has-rail { --sketch-rail: 76px; }
   .wb-view > .wb-heading { gap: 6px; flex-wrap: wrap; }
   .wb-inspector { border: 0; border-top: 1px solid var(--border); }
   .wb-heading-actions { position: relative; }

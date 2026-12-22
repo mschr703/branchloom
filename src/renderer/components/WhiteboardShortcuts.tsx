@@ -4,8 +4,12 @@ import { useWorkspaceText } from '../workspace-language';
 
 type Actions = {
   selectAll?: () => void; fit: () => void; note?: () => void; text?: () => void; column?: () => void;
-  list?: () => void; line?: () => void; escape?: () => void;
+  list?: () => void; line?: () => void; connect?: () => void; escape?: () => void;
 };
+
+export function openWhiteboardKeys(from: Element) {
+  from.closest('.wb-view,.team-shared-whiteboard')?.querySelector<HTMLButtonElement>('.wb-key-trigger')?.click();
+}
 
 // Scope single-key commands to the focused whiteboard, leaving text, dialogs and the project chat alone.
 export function whiteboardKey(event: KeyboardEvent<HTMLElement>, actions: Actions) {
@@ -16,10 +20,10 @@ export function whiteboardKey(event: KeyboardEvent<HTMLElement>, actions: Action
   const key = event.key.toLowerCase();
   const ctrl = event.ctrlKey || event.metaKey;
   const commands: Record<string, (() => void) | undefined> = {
-    n: actions.note, t: actions.text, c: actions.column, l: actions.line, f: actions.fit, k: actions.list, escape: actions.escape,
+    n: actions.note, t: actions.text, c: actions.column, l: actions.line, v: actions.connect, f: actions.fit, k: actions.list, escape: actions.escape,
   };
   const action = ctrl ? (key === 'a' && !event.shiftKey ? actions.selectAll : undefined)
-    : key === '?' ? () => event.currentTarget.querySelector<HTMLButtonElement>('.wb-key-trigger')?.click()
+    : key === '?' ? () => openWhiteboardKeys(event.currentTarget)
       : !event.shiftKey && Object.hasOwn(commands, key) ? commands[key] : undefined;
   if (!action) return;
   event.preventDefault();
@@ -42,7 +46,7 @@ export function WhiteboardShortcuts({ actions, team = false }: { actions: Action
     ['selectAll', 'Ctrl A', tx('Alle Boxen auswählen')], ['fit', 'F', tx('Alles einpassen')],
     ['note', 'N', tx('Notiz hinzufügen')], ['text', 'T', tx('Text hinzufügen')],
     ['column', 'C', tx('Spalte hinzufügen')], ['list', 'K', tx('Aufgabenliste hinzufügen')],
-    ['line', 'L', tx('Linie zeichnen')],
+    ['line', 'L', tx('Linie zeichnen')], ['connect', 'V', tx('Verbinden')],
   ];
   return <div ref={root} className="wb-key-menu" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide();

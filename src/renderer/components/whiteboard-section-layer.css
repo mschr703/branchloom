@@ -160,9 +160,3 @@
 .wb-view .wb-column-member .wb-node-content strong { font-size: 15px; font-weight: 600; }
 .wb-view .wb-column-member .wb-node-content .wb-node-description { font-size: 13px; }
 .wb-view .wb-column-member:not(.selected, :hover, :focus-within) .react-flow__handle { opacity: .25; }
-.wb-view .sketch-shortcuts { scrollbar-color: var(--border) transparent; }
-@media (max-height: 780px), (max-width: 600px) {
-  .wb-view .sketch-shortcuts { gap: 1px; }
-  .wb-view .sketch-shortcuts button { height: 44px; }
-  .wb-view .sketch-shortcuts hr { margin-block: 2px; }
-}

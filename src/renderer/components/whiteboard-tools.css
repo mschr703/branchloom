@@ -3,6 +3,7 @@
   z-index: 12;
   grid-area: 1 / 1;
   min-height: 0;
+  min-width: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
 }
@@ -11,9 +12,9 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
+  gap: 2px;
   height: 100%;
-  padding: 8px 4px;
+  padding: 6px 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -26,25 +27,39 @@
   justify-content: center;
   gap: 4px;
   min-width: 0;
-  height: 56px;
-  padding: 4px 0;
+  min-height: 46px;
+  padding: 5px 1px;
   border: 0;
   border-radius: 6px;
-  color: var(--text);
+  color: var(--muted);
   background: transparent;
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.15;
   transition: background-color 120ms ease-out;
 }
-.sketch-shortcuts svg { width: 21px; height: 21px; stroke-width: 1.7; }
+.sketch-shortcuts svg { width: 19px; height: 19px; stroke-width: 1.75; color: var(--text); }
+.sketch-shortcuts button > span { max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }
+.sketch-shortcuts button:is(.wb-select-all, .team-wb-select-all),
+.wb-context-rail .wb-select-all {
+  color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--text) 5%, var(--surface));
+}
+.sketch-shortcuts button[data-tool] { min-height: 34px; padding-block: 4px; }
+.sketch-shortcuts button[data-tool] span { display: none; }
 .sketch-shortcuts [data-tool=note] svg { fill: color-mix(in srgb, #d5b16a 32%, var(--surface)); }
-.sketch-shortcuts hr { width: 32px; height: 1px; border: 0; margin: 4px auto; background: var(--border); }
+.sketch-shortcuts hr { width: 26px; flex: none; height: 1px; border: 0; margin: 4px auto; background: var(--border); }
 .sketch-tools button:hover:not(:disabled), .sketch-tools button[aria-expanded=true],
 .sketch-tools button[aria-pressed=true] { background: var(--surface-2); }
 .sketch-tools button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); }
+.sketch-shortcuts button:hover:not(:disabled) { color: var(--text); }
+.sketch-tools .sketch-shortcuts button:is([aria-pressed=true],[aria-expanded=true]),
+.wb-context-rail button[aria-pressed=true] {
+  color: var(--text); background: color-mix(in srgb, var(--focus) 12%, var(--surface));
+  box-shadow: inset 3px 0 var(--focus);
+}
 .sketch-tools button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .sketch-tools button:disabled { opacity: .46; cursor: default; }
 .sketch-tools button[draggable=true] { cursor: grab; }
@@ -87,17 +102,23 @@
   cursor: pointer;
 }
 .sketch-palette-heading button { justify-content: center; width: 34px; }
+.sketch-palette .sketch-key-help { border-top: 1px solid var(--border); border-radius: 0; color: var(--muted); }
+.sketch-key-help kbd { margin-left: auto; font: inherit; }
 .wb-tool-palette-group { display: grid; gap: 1px; padding: 4px 0; border-top: 1px solid var(--border); }
 .wb-tool-palette-group small { padding: 4px 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .wb-tool-palette-group svg, .wb-tool-palette-group .wb-shape-glyph { flex: none; color: var(--muted); }
 
 @media (max-height: 740px), (max-width: 900px) {
-  .sketch-shortcuts { gap: 2px; padding-block: 4px; }
-  .sketch-shortcuts button { height: 46px; gap: 2px; font-size: 12px; }
+  .sketch-shortcuts { gap: 2px; padding: 4px 2px; }
+  .sketch-shortcuts button { min-height: 44px; gap: 2px; }
 }
 @media (max-width: 600px), (pointer: coarse) {
   .sketch-palette button { min-height: 44px; }
   .sketch-palette-heading button { width: 44px; }
+}
+@media (pointer: coarse) {
+  .sketch-tools .sketch-shortcuts button { min-height: 44px; }
+  .sketch-shortcuts { scrollbar-width: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sketch-shortcuts button { transition: none; }
@@ -121,16 +142,12 @@
 .wb-node-draft:not(.wb-node-linked, .wb-node-checklist, .wb-node-image) strong,
 .team-wb-node.state-draft strong { cursor: text; }
 
-/* Keep creation in one strip. Keyboard help and selection live beside the view actions. */
-.sketch-tools .sketch-shortcuts { gap: 2px; padding: 9px 5px; scrollbar-color: var(--border) transparent; }
-.sketch-tools .sketch-shortcuts button {
-  height: 50px; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 500;
-}
-.sketch-tools .sketch-shortcuts button svg { width: 19px; height: 19px; stroke-width: 1.65; color: var(--text); }
-.sketch-tools .sketch-shortcuts button:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
-.sketch-tools .sketch-shortcuts hr { width: 26px; margin-block: 4px; }
-.sketch-tools .sketch-shortcuts button:last-child { margin-top: auto; }
+.sketch-tools .sketch-shortcuts { scrollbar-color: var(--border) transparent; }
 .wb-key-menu { position: relative; flex: none; }
+.wb-key-menu:not(:focus-within):not(:has([aria-expanded=true])) { width: 0; height: 0; }
+.wb-key-menu:not(:focus-within) .wb-key-trigger[aria-expanded=false] {
+  position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); pointer-events: none;
+}
 .wb-key-menu .wb-key-trigger {
   display: grid; place-items: center; padding: 0; width: 34px; min-height: 32px; border-radius: 6px;
   color: var(--muted); border: 1px solid transparent; background: transparent; cursor: pointer;
@@ -152,11 +169,10 @@
 .wb-key-list button span { text-align: left; flex: 1; }
 .wb-key-menu .wb-key-list button:disabled { opacity: .48; cursor: default; }
 .wb-key-menu .wb-key-list button:hover:not(:disabled) { background: var(--surface-2); }
-.wb-key-list kbd, .wb-selection-actions kbd {
+.wb-key-list kbd {
   font: inherit; color: var(--muted); font-size: 11px; border: 1px solid var(--border); border-radius: 4px;
   padding: 2px 5px; text-align: center; min-width: 20px; white-space: nowrap;
 }
-.wb-view .wb-selection-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .wb-view .wb-discussion .wb-selected-evidence { max-height: 160px; overflow-y: auto; scrollbar-width: thin; }
 .wb-view .wb-selected-evidence li:has(> button) { padding: 0; }
 .wb-view .wb-selected-evidence li > button {
@@ -174,13 +190,11 @@
   .wb-view .wb-view-toggle > span { display: none; }
   .wb-view .wb-view-toggle { padding-inline: 8px; }
 }
-.team-shared-whiteboard .team-wb-status .team-wb-select-all { width: auto; height: 32px; padding: 0 9px; }
 .team-shared-whiteboard .team-wb-heading { flex-wrap: wrap; }
 .team-shared-whiteboard .team-wb-status { flex-wrap: wrap; flex-shrink: 1; }
 .team-wb-status .wb-key-list { left: 0; right: auto; }
 .wb-key-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (max-height: 780px), (max-width: 600px) {
-  .sketch-tools .sketch-shortcuts button { height: 44px; }
   .sketch-tools .sketch-shortcuts { padding-block: 4px; }
   .team-wb-status .wb-key-list { left: -65px; }
 }

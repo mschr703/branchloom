@@ -101,6 +101,34 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
     preview, previewRequest, accept, listRequests, submitRequest, onOpenCard, start };
 }
 
+it('offers selection to viewers but keeps a large selection local and connecting disabled', async () => {
+  const view = setup({ projectId: 'p', revision: 1, nodes: Array.from({ length: 21 }, (_, i) => node('box' + i)), edges: [] });
+  try {
+    await view.render(false);
+    await act(async () => view.emit({ type: 'connected' }));
+    const all = view.host.querySelector<HTMLButtonElement>('.team-wb-toolbar .team-wb-select-all')!;
+    expect(all.disabled).toBe(false);
+    await act(async () => all.click());
+    expect(all.getAttribute('aria-pressed')).toBe('true');
+    expect(all.textContent).toContain('21 / 21');
+    expect(view.selection).toHaveBeenLastCalledWith(expect.objectContaining({ nodeIds: [] }));
+    expect(view.host.querySelector<HTMLButtonElement>('.team-wb-tool-connect')!.disabled).toBe(true);
+    await act(async () => all.click());
+    expect(all.getAttribute('aria-pressed')).toBe('false');
+    expect(view.mutate).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('explains why select all is unavailable on an empty canvas', async () => {
+  const view = setup({ projectId: 'p', revision: 1, nodes: [], edges: [] });
+  try {
+    await view.render();
+    const all = view.host.querySelector<HTMLButtonElement>('.team-wb-select-all')!;
+    expect(all.disabled).toBe(true);
+    expect(all.getAttribute('aria-description')).toContain('Box');
+  } finally { await view.cleanup(); }
+});
+
 it('shows shared drafts and accepted objects separately, and blocks edits to accepted objects', async () => {
   const view = setup();
   try { await view.render();

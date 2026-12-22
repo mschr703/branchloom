@@ -54,6 +54,24 @@ describe('Whiteboard selected-area discussion', () => {
         snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
         mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />));
       const canvas = host.querySelector<HTMLElement>('.wb-canvas')!;
+      const all = () => canvas.querySelector<HTMLButtonElement>('.wb-select-all')!;
+      expect(all().disabled).toBe(false);
+      expect(all().getAttribute('aria-label')).toBe('Alle auswählen');
+      await act(async () => all().click());
+      expect(all().getAttribute('aria-pressed')).toBe('true');
+      expect(all().textContent).toContain('15 / 15');
+      await act(async () => all().click());
+      expect(host.querySelectorAll('.wb-selected-evidence li')).toHaveLength(0);
+      expect(await key(canvas, 'Escape')).toBe(true);
+      await act(async () => canvas.querySelector<HTMLButtonElement>('.wb-tool-add')!.click());
+      await act(async () => canvas.querySelector<HTMLButtonElement>('.sketch-key-help')!.click());
+      expect(host.querySelector('.sketch-palette')).toBeNull();
+      expect(host.querySelector<HTMLElement>('.wb-key-list')!.hidden).toBe(false);
+      await key(host.querySelector('.wb-key-trigger')!, 'Escape');
+      expect(await key(canvas, 'v')).toBe(true);
+      expect(canvas.querySelector('.wb-tool-connect')?.getAttribute('aria-pressed')).toBe('true');
+      await key(canvas, 'Escape');
+      expect(canvas.querySelector('.wb-connector-picker')).toBeNull();
       expect(await key(canvas, '?')).toBe(true);
       expect(host.querySelector<HTMLElement>('.wb-key-list')!.hidden).toBe(false);
       await key(host.querySelector('.wb-key-trigger')!, 'Escape');

@@ -1,7 +1,9 @@
 import { useWorkspaceText } from '../workspace-language';
 import { useEffect, useRef, type ReactNode } from 'react';
-import { CheckSquare2, Columns2, Diamond, Image, Link2, Minus, Plus, Square, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
+import { CheckSquare2, Columns2, Diamond, Image, Keyboard, Minus, Plus, Spline, Square, SquareDashedMousePointer, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
 import type { WhiteboardNodeShape } from '../../shared/types';
+import { useWhiteboardHints } from './whiteboard-tool-language';
+import { openWhiteboardKeys } from './WhiteboardShortcuts';
 import './whiteboard-tools.css';
 
 type Tool = 'column' | 'note' | 'text' | 'decision' | 'image' | 'checklist' | 'line' | 'card' | 'step';
@@ -9,6 +11,7 @@ type Common = {
   dragType: string; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void;
   onShape: (shape: WhiteboardNodeShape) => void; children: ReactNode;
   connectDisabled: boolean; onConnect: () => void; connecting: boolean;
+  selection: ReactNode;
 };
 type ToolProps = Common & ({
   team: true; onColumn?: () => void;
@@ -16,14 +19,32 @@ type ToolProps = Common & ({
   team?: false; drawing: boolean; lineDisabled: boolean; onLine: () => void; onChecklist: () => void; onImage: () => void; onColumn?: () => void;
 });
 
+export function WhiteboardSelectAll({ total, selected, onSelect, onClear, team }: {
+  total: number; selected: number; onSelect?: () => void; onClear?: () => void; team?: boolean;
+}) {
+  const tx = useWorkspaceText();
+  const hints = useWhiteboardHints();
+  const all = total > 0 && selected === total;
+  const label = all && onClear ? tx('Auswahl aufheben') : tx('Alle auswählen');
+  const title = !total ? hints.empty : label + (all && onClear ? '' : ' (Ctrl A)');
+  return <button type="button" className={team ? 'team-wb-select-all' : 'wb-select-all'}
+    disabled={!onSelect} title={title} aria-keyshortcuts="Control+A Meta+A"
+    aria-label={label} aria-description={!total ? hints.empty : selected ? hints.selected + ' · ' + selected : undefined}
+    aria-pressed={all} onClick={all && onClear ? onClear : onSelect}>
+    <SquareDashedMousePointer aria-hidden="true" />
+    <span>{selected ? selected + ' / ' + total : label}</span>
+  </button>;
+}
+
 export function WhiteboardTools(props: ToolProps) {
   const tx = useWorkspaceText();
+  const hints = useWhiteboardHints();
   const { team, open, onOpenChange, disabled, dragType, onShape } = props;
   const trigger = useRef<HTMLButtonElement>(null);
   const palette = useRef<HTMLDivElement>(null);
   const prefix = team ? 'team-wb' : 'wb';
   const keys: Partial<Record<Tool, string>> = { note: 'N', text: 'T', column: 'C', checklist: 'K', line: 'L' };
-  const adding = !disabled && (team || !props.drawing);
+  const adding = !disabled && !props.connecting && (team || !props.drawing);
   const paletteId = prefix + '-tool-palette';
 
   useEffect(() => {
@@ -54,6 +75,12 @@ export function WhiteboardTools(props: ToolProps) {
       }
     }}>
     <div className="sketch-shortcuts">
+      {props.selection}
+      <button className={prefix + '-tool-connect'} type="button" aria-pressed={props.connecting} disabled={props.connectDisabled} onClick={props.onConnect}
+        aria-keyshortcuts="V" aria-label={tx('Verbinden')} title={tx('Verbinden') + ' (V) · ' + hints.connect}><Spline /><span>{tx('Verbinden')}</span></button>
+      <button ref={trigger} className={prefix + '-tool-add'} type="button" disabled={!adding} aria-label={tx('Elemente hinzufügen')}
+        aria-expanded={open} aria-controls={paletteId} title={tx('Elemente hinzufügen')} onClick={() => onOpenChange(!open)}><Plus /><span>{tx('Mehr')}</span></button>
+      <hr />
       {tool('note', tx('Notiz hinzufügen'), tx('Notiz'), <StickyNote />, () => onShape('note'))}
       {tool('text', tx('Text hinzufügen'), tx('Text'), <TextCursorInput />, () => onShape('text'))}
       {team ? tool('card', tx('Bereich hinzufügen'), tx('Bereich'), <Square />, () => onShape('card'))
@@ -61,14 +88,8 @@ export function WhiteboardTools(props: ToolProps) {
       {team ? tool('step', tx('Schritt hinzufügen'), tx('Schritt'), <Workflow />, () => onShape('step'))
         : tool('image', tx('Bild hinzufügen'), tx('Bild'), <Image />, props.onImage)}
       {props.onColumn && tool('column', tx('Spalte hinzufügen'), tx('Spalte'), <Columns2 />, props.onColumn)}
-      <hr />
       {tool('decision', tx('Entscheidung hinzufügen'), tx('Raute'), <Diamond />, () => onShape('decision'))}
-      {!team && tool('line', tx('Linie zeichnen'), tx('Linie'), <Minus />, props.onLine, !props.lineDisabled)}
-      <button className={prefix + '-tool-connect'} type="button" aria-pressed={props.connecting} disabled={props.connectDisabled} onClick={props.onConnect}
-        title={tx('Zwei Elemente verbinden')}><Link2 /><span>{tx('Verbinden')}</span></button>
-      <hr />
-      <button ref={trigger} className={prefix + '-tool-add'} type="button" disabled={!adding} aria-label={tx('Elemente hinzufügen')}
-        aria-expanded={open} aria-controls={paletteId} title={tx('Alle Elemente')} onClick={() => onOpenChange(!open)}><Plus /><span>{tx('Mehr')}</span></button>
+      {!team && tool('line', tx('Linie zeichnen'), tx('Linie'), <Minus />, props.onLine, !props.lineDisabled && !props.connecting)}
     </div>
     {open && <div ref={palette} id={paletteId} className={'sketch-palette ' + paletteId} role="group" aria-label={tx('Weitere Whiteboard-Elemente')}
       onDragStart={(event) => { event.currentTarget.classList.add('is-dragging'); }}
@@ -76,6 +97,9 @@ export function WhiteboardTools(props: ToolProps) {
       <div className="sketch-palette-heading"><strong>{tx('Elemente')}</strong><button type="button" aria-label={tx('Elementauswahl schließen')} onClick={close}><X size={16} /></button></div>
       <p>{tx('Per Klick in die Mitte setzen oder direkt auf die Fläche ziehen.')}</p>
       {props.children}
+      <button type="button" className="sketch-key-help" onClick={event => {
+        close(); openWhiteboardKeys(event.currentTarget);
+      }}><Keyboard size={16} aria-hidden="true" />{tx('Tastenkürzel')}<kbd>?</kbd></button>
     </div>}
   </div>;
 }

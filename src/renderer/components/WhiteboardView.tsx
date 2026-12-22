@@ -1,7 +1,8 @@
 import { useWorkspaceText, type WorkspacePhrase } from '../workspace-language';
 import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './SketchTextEditor';
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
-import { WhiteboardTools } from './WhiteboardTools';
+import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
+import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { WhiteboardLocalBatch } from './WhiteboardLocalBatch';
 import { whiteboardKey, WhiteboardShortcuts } from './WhiteboardShortcuts';
@@ -1541,7 +1542,13 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     if (!next) throw new Error(tx('Bitte das Whiteboard neu öffnen.'));
     if (latestProjectId.current === projectId) setBoard(next);
   }
+  const hints = useWhiteboardHints();
   const shortcutsEnabled = readyForCanvasAction && !connector.picking && !toolPaletteOpen;
+  function toggleConnector() {
+    setToolPaletteOpen(false);
+    if (connector.picking) connector.stop();
+    else connector.begin(selectedNode?.id);
+  }
   const shortcuts = {
     selectAll: (shortcutsEnabled || selectArea) && board.nodes.length && !areaBusy ? selectAllBoxes : undefined,
     fit: () => { void flowApi.current?.fitView({ padding: 0.18, maxZoom: 1 }); },
@@ -1550,8 +1557,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     list: shortcutsEnabled ? () => addChecklistNode() : undefined,
     column: shortcutsEnabled && !snapshot.team ? () => void addSection(undefined, true) : undefined,
     line: shortcutsEnabled ? toggleLineMode : undefined,
+    connect: connector.available && !toolPaletteOpen ? toggleConnector : undefined,
     escape: selectArea && !areaBusy ? toggleAreaMode : undefined,
   };
+  const selectAll = <WhiteboardSelectAll total={board.nodes.length} selected={selectArea ? areaIds.length : 0}
+    onSelect={shortcuts.selectAll} onClear={clearAreaSelection} />;
   return <div className="wb-view" onKeyDown={event => {
     if (!showRepository && !loading && !batchOpen) whiteboardKey(event, shortcuts);
   }}>
@@ -1582,7 +1592,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           aria-label={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
           title={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
           onClick={switchCanvasMode}><FolderTree size={16} /><span>{canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}</span></button> : null}
-        {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')}</button> : null}
+        {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} disabled={areaBusy || connector.picking} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')}</button> : null}
         {!showRepository ? <WhiteboardShortcuts actions={shortcuts} /> : null}
       </div></div>
     {batchOpen && <WhiteboardLocalBatch key={projectId} snapshot={snapshot} nodes={board.nodes} ids={areaIds}
@@ -1590,7 +1600,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" aria-label={tx('Fehler schließen')} onClick={() => setError('')}>×</button></div> : null}
     {mapResult ? <p className="wb-import-result" role="status">Repo-Struktur übernommen: {mapResult.createdNodes} neue Boxen, {mapResult.reusedNodes} vorhandene Boxen, {mapResult.createdEdges} neue Verbindungen.</p> : null}
     <div className={`wb-workspace${inspectorVisible ? '' : ' wb-workspace-full'}`}>
-      <div ref={canvasRef} onClickCapture={connector.clickPort} className={`wb-canvas${canvasMode !== 'repository' && !selectArea && !loading ? ' wb-canvas-has-rail' : ''}${railContext ? ' wb-canvas-has-context-rail' : ''}`} aria-label="Whiteboard-Arbeitsfläche"
+      <div ref={canvasRef} {...connector.canvasProps} className={`wb-canvas${canvasMode !== 'repository' && !loading ? ' wb-canvas-has-rail' : ''}${railContext ? ' wb-canvas-has-context-rail' : ''}`} aria-label="Whiteboard-Arbeitsfläche"
         tabIndex={showRepository ? undefined : 0} aria-keyshortcuts={canImportImage ? 'Control+V Meta+V' : undefined} onPaste={pasteOnCanvas}
         onKeyDownCapture={event => {
           if (!(event.target instanceof HTMLElement) || !event.target.matches('.wb-column-node') ||
@@ -1620,7 +1630,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
             event.dataTransfer.dropEffect = types.includes('Files') && !canImportImage ? 'none' : 'copy';
           }
         }} onDrop={dropOnCanvas}>
-        {connector.chooser}{connector.navigation}
+        {connector.preview}{connector.chooser}{connector.navigation}
         {loading ? <div className="wb-loading">{tx('Whiteboard wird geladen…')}</div> : <ReactFlow nodes={canvasNodes} edges={flowEdges} nodeTypes={whiteboardNodeTypes} onNodesChange={onNodesChange} {...connector.flowProps}
           onInit={(instance) => { flowApi.current = instance; setFlowReady(true); }}
           onNodeDrag={(event, node) => {
@@ -1649,8 +1659,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           <Background color="var(--border)" gap={24} size={1} /><Controls showInteractive={false} />{!showRepository ? <WhiteboardFreeLineLayer lines={freeLines} draft={freeLineDraft} selectedId={selectedFreeLineId} onSelect={(id) => { if (!mayLeaveNode()) return; discardMoveDraft(); setSelectedFreeLineId(id); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setCardDraft(null); }} /> : null}{(overview?.nodes.length ?? board.nodes.length) > 8 ? <MiniMap pannable zoomable maskColor="var(--surface-2)" /> : null}
         </ReactFlow>}
         {lineMode && !loading ? <div className="wb-line-draw-surface" aria-label="Linie auf der Arbeitsfläche zeichnen" onPointerDown={startLinePointer} onPointerMove={moveLinePointer} onPointerUp={endLinePointer} onPointerCancel={(event) => { if (linePointer.current === event.pointerId) { linePointer.current = null; setFreeLineDraft(null); } }} /> : null}
-        {canvasMode !== 'repository' && !selectArea && !loading ? railContext ? <div className="wb-shape-rail wb-context-rail" role="group" aria-label="Werkzeuge für ausgewähltes Element">
-            <button type="button" className="wb-rail-back" onClick={backToLibrary} aria-label={tx('Zur Formenbibliothek')} title={tx('Zur Formenbibliothek')}><ArrowLeft size={17} aria-hidden="true" /><span>{tx('Alle')}</span></button>
+        {canvasMode !== 'repository' && !loading ? selectArea ? <div className="wb-shape-rail sketch-tools" role="group" aria-label={tx('Auswahl')}>
+          <div className="sketch-shortcuts">{selectAll}
+            <button type="button" onClick={toggleAreaMode} title={tx('Auswahl beenden') + ' (Esc)'} aria-label={tx('Auswahl beenden')} disabled={areaBusy}>
+              <ArrowLeft /><span>Esc</span>
+            </button>
+          </div>
+        </div> : railContext ? <div className="wb-shape-rail wb-context-rail" role="group" aria-label="Werkzeuge für ausgewähltes Element">
+            <button type="button" className="wb-rail-back" onClick={backToLibrary} aria-label={tx('Zur Formenbibliothek')} title={tx('Zur Formenbibliothek')}><ArrowLeft size={17} aria-hidden="true" /><span>{tx('Elemente')}</span></button>
+            {selectedNode && selectAll}
             <strong className="wb-rail-context-title">{newNodeDraft?.contentKind === 'checklist' || selectedNode?.contentKind === 'checklist' ? tx('Aufgabenliste') : selectedNode?.contentKind === 'image' ? tx('Bild') : newNodeDraft ? tx('Entwurf') : selectedColumn ? tx('Spalte') : selectedSection ? tx('Bereich') : edge ? tx('Verbindung') : selectedFreeLine ? tx('Linie') : selectedNode?.materialUrl ? tx('Weblink') : selectedNode?.shape === 'note' ? tx('Notiz') : tx('Element')}</strong>
             {(newNodeDraft?.contentKind === 'checklist' || selectedNode?.contentKind === 'checklist') ? <>
               <button type="button" onClick={focusChecklistTitle}><StickyNote size={18} aria-hidden="true" /><span>{tx('Titel')}</span></button>
@@ -1666,15 +1683,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
             {selectedNode?.contentKind === 'image' ? <button type="button" disabled={busy || contentDirty || geometryPending} onClick={() => void replaceImage()}><ImageIcon size={18} aria-hidden="true" /><span>{tx('Ersetzen')}</span></button> : null}
             {selectedSection ? <><button type="button" disabled={busy} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'note'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => addNode('note')}><StickyNote size={18} aria-hidden="true" /><span>{tx('Notiz')}</span></button><button type="button" disabled={busy} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'checklist'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => addChecklistNode()}><CheckSquare2 size={18} aria-hidden="true" /><span>{tx('Liste')}</span></button><button type="button" disabled={busy} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'image'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => void chooseImage()}><ImageIcon size={18} aria-hidden="true" /><span>{tx('Bild')}</span></button></> : null}
             {selectedNode && board.nodes.length > 1 && <button type="button" disabled={!connector.available} aria-pressed={connector.picking}
-              onClick={() => connector.picking ? connector.stop() : connector.begin(selectedNode.id)}><Link2 size={18} /><span>{tx('Verbinden')}</span></button>}
+              onClick={toggleConnector} aria-keyshortcuts="V" title={tx('Verbinden') + ' (V) · ' + hints.connect}><Link2 size={18} /><span>{tx('Verbinden')}</span></button>}
             {selectedNode?.materialUrl ? <button type="button" onClick={() => void openMaterial()}><ExternalLink size={18} aria-hidden="true" /><span>{tx('Öffnen')}</span></button> : null}
             {selectedNode?.planState === 'draft' ? <button type="button" disabled={busy || contentDirty || geometryPending} onClick={acceptNodeDraft}><CheckSquare2 size={18} aria-hidden="true" /><span>{tx('Plan')}</span></button> : null}
             {selectedNode?.reference?.kind === 'card' ? <button type="button" onClick={() => { if (selectedNode.reference?.kind === 'card') onOpenCard(selectedNode.reference.cardId); }}><ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button> : canPromoteSelectedNode ? <button type="button" onClick={() => { setPromoteOpen(true); setTimeout(() => focusDetail('promote'), 0); }}><ArrowRight size={18} aria-hidden="true" /><span>Board</span></button> : null}
             {edge ? <><button type="button" onClick={() => focusDetail('line-style')}><Minus size={18} aria-hidden="true" /><span>{tx('Stil')}</span></button>{edge.cardId ? <button type="button" onClick={() => onOpenCard(edge.cardId!)}><ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button> : null}</> : null}
             {selectedFreeLine ? <button type="button" onClick={() => focusDetail('line-style')}><Minus size={18} aria-hidden="true" /><span>{tx('Stil')}</span></button> : null}
             {selectedNode ? <button type="button" className="is-danger" disabled={busy} onClick={deleteNode}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedSection ? <button type="button" className="is-danger" disabled={busy} onClick={deleteSection}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : edge ? <button type="button" className="is-danger" disabled={busy} onClick={() => void run(async () => { await window.studio.deleteWhiteboardEdge({ projectId, id: edge.id }); setSelectedEdge(null); setCardDraft(null); })}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedFreeLine ? <button type="button" className="is-danger" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : null}
-        </div> : <WhiteboardTools connecting={connector.picking} connectDisabled={!connector.available}
-          onConnect={() => { setToolPaletteOpen(false); if (connector.picking) connector.stop(); else connector.begin(); }} open={toolPaletteOpen} onOpenChange={setToolPaletteOpen}
+        </div> : <WhiteboardTools selection={selectAll} connecting={connector.picking} connectDisabled={!connector.available}
+          onConnect={toggleConnector} open={toolPaletteOpen} onOpenChange={setToolPaletteOpen}
           disabled={busy || Boolean(newEdgeDraft || freeLineDraft)} dragType={shapeDragType} onShape={addNode} drawing={lineMode}
           lineDisabled={busy || Boolean(newEdgeDraft || freeLineDraft)} onLine={toggleLineMode} onChecklist={() => addChecklistNode()} onImage={() => void chooseImage()}
           onColumn={snapshot.team ? undefined : () => void addSection(undefined, true)}>
@@ -1738,10 +1755,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           {discussionPanel({ kind: 'edge', sourceId: newEdgeDraft.sourceId, targetId: newEdgeDraft.targetId, label: newEdgeDraft.label })}
           <div className="wb-actions"><button className="primary-button" type="button" disabled={busy} onClick={() => void saveNewEdge()}>Verbindung übernehmen</button><button className="text-button" type="button" disabled={busy} onClick={cancelConnection}>{tx('Entwurf verwerfen')}</button></div></>
         : selectArea ? <><h3>{tx('Mit Agent besprechen')}</h3>
-          <div className="wb-selection-actions">
-            <button type="button" className="secondary-button" disabled={!shortcuts.selectAll || areaIds.length === board.nodes.length} onClick={selectAllBoxes}>{tx('Alle auswählen')} <kbd>Ctrl A</kbd></button>
-            {areaIds.length ? <button type="button" className="text-button" disabled={areaBusy} onClick={clearAreaSelection}>{tx('Auswahl aufheben')}</button> : null}
-          </div>{discussionPanel(null)}</>
+          {areaIds.length ? <button type="button" className="text-button" disabled={areaBusy} onClick={clearAreaSelection}>{tx('Auswahl aufheben')}</button> : null}
+          {discussionPanel(null)}</>
         : selectedSection ? <><h3>{tx('Bereich')}</h3><p>Gruppiert Elemente auf der Fläche. Verschieben bewegt zugeordnete Elemente mit; Größe und Name kannst du hier ändern.</p>
           <label>Name<input data-wb-field="title" maxLength={120} value={sectionFields.title} onChange={(event) => setSectionFields({ ...sectionFields, title: event.target.value })} /></label>
           <div className="wb-size-fields" role="group" aria-label="Bereichsgröße"><label>{tx('Breite')}<input data-wb-field="size" type="number" min={260} max={1400} step="1" value={sectionFields.width} onChange={(event) => setSectionFields({ ...sectionFields, width: event.target.value })} /></label><label>{tx('Höhe')}<input type="number" min={180} max={1800} step="1" value={sectionFields.height} onChange={(event) => setSectionFields({ ...sectionFields, height: event.target.value })} /></label></div>

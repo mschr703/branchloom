@@ -1,6 +1,7 @@
 import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './SketchTextEditor';
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
-import { WhiteboardTools } from './WhiteboardTools';
+import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
+import { useWhiteboardHints } from './whiteboard-tool-language';
 import { BoardMapPanel } from './WhiteboardBoardMap';
 import { useTeamBoardAutoFill } from '../use-team-board-auto-fill';
 import { teamWhiteboardCardPreview } from '../../shared/whiteboard-board-map';
@@ -167,6 +168,7 @@ export function TeamSharedWhiteboard(props: TeamSharedWhiteboardProps) {
 function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false,
   canAcceptPlan = false, onOpenCard, openNodeId, registerLeaveGuard, projectMembers }: TeamSharedWhiteboardProps) {
   const tx = useWorkspaceText();
+  const hints = useWhiteboardHints();
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [snapshot, setSnapshot] = useState<TeamWhiteboardSnapshot | null>(null);
@@ -1101,12 +1103,18 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       return true;
     },
   });
+  function toggleConnector() {
+    setToolPaletteOpen(false);
+    if (connector.picking) connector.stop();
+    else connector.begin(linkNodes.some(item => item.id === selectedId) ? selectedId : '');
+  }
   const shortcuts = {
     selectAll: shortcutsEnabled && snapshot?.nodes.length ? () => selectBoxes(true) : undefined,
     fit: () => { void flowApi.current?.fitView({ padding: 0.18, maxZoom: 1 }); },
     note: shortcutsEnabled && writable ? () => placeShape('note') : undefined,
     text: shortcutsEnabled && writable ? () => placeShape('text') : undefined,
     column: shortcutsEnabled && canChangeColumns ? () => createColumn() : undefined,
+    connect: connector.available && !toolPaletteOpen ? toggleConnector : undefined,
     escape: shortcutsEnabled && selectedIds.length ? () => selectBoxes(false) : undefined,
   };
   return <section className="team-shared-whiteboard" aria-label="Gemeinsames Whiteboard"
@@ -1123,11 +1131,12 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           void submit({ kind: 'sync-board-cards', cardIds: cardPreview.cardIds });
         }} />}
       <div className="team-wb-status">
-        {snapshot?.nodes.length ? <button className="team-wb-select-all" type="button" disabled={!shortcuts.selectAll}
-          onClick={shortcuts.selectAll} title={tx('Alle Boxen auswählen') + ' (Ctrl A)'}>{tx('Alle auswählen')}</button> : null}
-        <WhiteboardShortcuts team actions={shortcuts} /><span className={`team-wb-status-dot is-${connection}`} aria-hidden="true" />
-        {connection === 'live' ? 'Live verbunden' : connection === 'connecting' ? 'Verbindung läuft' : 'Verbindung unterbrochen'}
-        <button type="button" onClick={() => void refresh()} aria-label="Whiteboard aktualisieren"><RefreshCw size={16} /></button></div></div>
+        <WhiteboardShortcuts team actions={shortcuts} />
+        <span className="team-wb-connection" role="status" title={hints[connection]}>
+          <span className={`team-wb-status-dot is-${connection}`} aria-hidden="true" />
+          <span className={connection === 'live' ? 'sr-only' : undefined}>{hints[connection]}</span>
+        </span>
+        <button type="button" onClick={() => void refresh()} aria-label={hints.refresh} title={hints.refresh}><RefreshCw size={16} /></button></div></div>
     {error ? <p className="team-wb-error" role="alert">{error}</p> : null}
     {outboxError ? <p className="team-wb-error" role="alert">{outboxError}</p> : null}
     {typeof notice === 'string' && notice ? <p className="team-wb-notice" role="status">{notice}</p> : null}
@@ -1179,11 +1188,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       <WhiteboardTools team open={toolPaletteOpen} onOpenChange={setToolPaletteOpen} dragType={shapeDragType}
         onColumn={snapshot?.columnsEnabled ? () => createColumn() : undefined}
         disabled={!writable || !snapshot || busy || Boolean(unsentText || pending || edgeDraft)} onShape={placeShape}
-        connecting={connector.picking} connectDisabled={!connector.available} onConnect={() => {
-          setToolPaletteOpen(false);
-          if (connector.picking) connector.stop();
-          else connector.begin(linkNodes.some(item => item.id === selectedId) ? selectedId : '');
-        }}>
+        selection={<WhiteboardSelectAll team total={snapshot?.nodes.length ?? 0} selected={selectedIds.length}
+          onSelect={shortcuts.selectAll} onClear={() => selectBoxes(false)} />}
+        connecting={connector.picking} connectDisabled={!connector.available} onConnect={toggleConnector}>
         {shapes.map((item) => <button key={item.id} type="button" data-shape={item.id} disabled={!writable || busy}
           draggable={writable && !busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, item.id); event.dataTransfer.effectAllowed = 'copy'; }}
           onClick={() => placeShape(item.id)}><span className={`team-wb-tool-icon shape-${item.id}`} aria-hidden="true" />{item.label}</button>)}
@@ -1191,7 +1198,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onDragStart={event => { event.dataTransfer.setData(shapeDragType, 'column'); event.dataTransfer.effectAllowed = 'copy'; }}
           onClick={() => createColumn()}><Columns2 size={17} aria-hidden="true" />{tx('Spalte')}</button>}
       </WhiteboardTools>
-      <div className="team-wb-canvas" tabIndex={0} ref={canvasRef} onClickCapture={connector.clickPort} aria-label="Whiteboard-Zeichenfläche"
+      <div className="team-wb-canvas" tabIndex={0} ref={canvasRef} {...connector.canvasProps} aria-label="Whiteboard-Zeichenfläche"
         onKeyDownCapture={event => {
           if (!(event.target instanceof HTMLElement) || !event.target.matches('.react-flow__node') || event.nativeEvent.isComposing) return;
           const id = event.target.dataset.id;
@@ -1224,7 +1231,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           if (shape === 'column') createColumn(point);
           else if (shapes.some(item => item.id === shape)) placeShape(shape as WhiteboardNodeShape, point);
         }}>
-        {connector.chooser}{connector.navigation}
+        {connector.preview}{connector.chooser}{connector.navigation}
         {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={canvasNodes} edges={flowEdges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
           onInit={(instance) => { flowApi.current = instance; }}
           onNodeClick={(event, node) => {

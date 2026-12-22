@@ -1,9 +1,10 @@
-import { useEffect, useState, type RefObject, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ArrowRight, Minus, Pencil, X } from 'lucide-react';
 import { Position, type Connection, type Edge, type OnConnectEnd, type ReactFlowInstance } from '@xyflow/react';
 import type { WhiteboardEdge } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
+import { useWhiteboardHints } from './whiteboard-tool-language';
 import './whiteboard-connector.css';
 
 type Point = { id: string; x: number; y: number };
@@ -79,10 +80,101 @@ interface ConnectorOptions {
   cancelDraft?: () => void;
 }
 
-/** React Flow still handles dragging. A click on a port also allows the second
- * click anywhere on a box. Both paths only prepare the same editable draft. */
+const nodeSelector = '.react-flow__node[data-id]';
+const controlSelector = 'input, textarea, select, button, a, label, [contenteditable]:not([contenteditable=false]), [role=textbox], .nodrag, .react-flow__resize-control';
+type BoxDrag = {
+  pointer: number; source: HTMLElement; id: string; x: number; y: number;
+  moved: boolean; target?: HTMLElement;
+};
+
+/** Keep the temporary line in client coordinates over the canvas, outside React Flow's zoom transform. */
+function useBoxDrag(picking: boolean, sourceAllowed: (id: string) => boolean, valid: (pair: Link) => boolean,
+  connect: (pair: Link) => void) {
+  const active = useRef<BoxDrag | null>(null);
+  const suppressClick = useRef(false);
+  const line = useRef<SVGLineElement>(null);
+
+  function clear() {
+    const drag = active.current;
+    if (!drag) return;
+    active.current = null;
+    delete drag.source.dataset.wbEndpoint;
+    if (drag.target) delete drag.target.dataset.wbEndpoint;
+    line.current?.removeAttribute('visibility');
+    if (drag.source.hasPointerCapture?.(drag.pointer)) drag.source.releasePointerCapture(drag.pointer);
+  }
+  useLayoutEffect(() => {
+    if (!picking) return;
+    window.addEventListener('blur', clear);
+    return () => { window.removeEventListener('blur', clear); clear(); };
+  }, [picking]);
+  // A live refresh may remove a captured node. Its lostpointercapture then goes to the document.
+  useLayoutEffect(() => {
+    const drag = active.current;
+    if (drag && (!drag.source.isConnected || !sourceAllowed(drag.id))) clear();
+  });
+
+  function down(event: ReactPointerEvent<HTMLDivElement>) {
+    if (active.current) return;
+    suppressClick.current = false;
+    if (!picking || event.button !== 0 || !event.isPrimary || !(event.target instanceof Element)) return;
+    const source = event.target.closest<HTMLElement>(nodeSelector);
+    const id = source?.dataset.id;
+    if (!source || !id || !sourceAllowed(id) || event.target.closest('.react-flow__handle,' + controlSelector)) return;
+    // Capture on the node itself so a stationary click still follows the existing two-click path.
+    source.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.stopPropagation();
+    active.current = { pointer: event.pointerId, source, id, x: event.clientX, y: event.clientY, moved: false };
+  }
+  function move(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = active.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
+    drag.moved = true;
+    suppressClick.current = true;
+    const canvas = event.currentTarget;
+    const bounds = canvas.getBoundingClientRect();
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const box = hit?.closest<HTMLElement>(nodeSelector);
+    const id = box?.dataset.id;
+    const target = box && id && canvas.contains(box) && !hit?.closest(controlSelector) &&
+      valid({ sourceId: drag.id, targetId: id }) ? box : undefined;
+    if (drag.target !== target) {
+      if (drag.target) delete drag.target.dataset.wbEndpoint;
+      drag.target = target;
+      if (target) target.dataset.wbEndpoint = 'target';
+    }
+    if (!drag.source.dataset.wbEndpoint) drag.source.dataset.wbEndpoint = 'source';
+    if (line.current) {
+      line.current.setAttribute('x1', String(drag.x - bounds.left));
+      line.current.setAttribute('y1', String(drag.y - bounds.top));
+      line.current.setAttribute('x2', String(event.clientX - bounds.left));
+      line.current.setAttribute('y2', String(event.clientY - bounds.top));
+      line.current.setAttribute('visibility', 'visible');
+    }
+  }
+  function end(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = active.current;
+    if (!drag || event.pointerId !== drag.pointer) return;
+    if (event.type === 'pointerup') move(event);
+    else suppressClick.current = true;
+    const targetId = drag.target?.dataset.id;
+    clear();
+    if (event.type === 'pointerup' && targetId && drag.source.isConnected) connect({ sourceId: drag.id, targetId });
+  }
+  return {
+    suppressClick,
+    events: { onPointerDownCapture: down, onPointerMoveCapture: move, onPointerUpCapture: end,
+      onPointerCancelCapture: end, onLostPointerCaptureCapture: end },
+    preview: picking && <svg className="wb-connection-gesture" aria-hidden="true" visibility="hidden"><line ref={line} /></svg>,
+  };
+}
+
+/** Port drags, direct gestures, keyboard and clicks all prepare the same editable draft. */
 export function useWhiteboardConnector({ projectId, enabled, nodes, edges, onReady, draft, flowApi, focusLabel, cancelDraft }: ConnectorOptions) {
   const tx = useWorkspaceText();
+  const hint = useWhiteboardHints();
   const t = useWhiteboardLabels();
   const [first, setFirst] = useState<{ projectId: string; id: string; target: boolean } | null>(null);
   const available = enabled && nodes.length >= 2;
@@ -127,7 +219,14 @@ export function useWhiteboardConnector({ projectId, enabled, nodes, edges, onRea
     else finish(pair(id));
     return true;
   }
+  const drag = useBoxDrag(picking, id => nodes.some(node => node.id === id),
+    ({ sourceId: source, targetId: target }) => valid({ source, target }),
+    ({ sourceId: source, targetId: target }) => finish({ source, target, sourceHandle: null, targetHandle: null }));
   function clickPort(event: ReactMouseEvent<HTMLDivElement>) {
+    if (drag.suppressClick.current && event.detail > 0) {
+      drag.suppressClick.current = false;
+      event.preventDefault(); event.stopPropagation(); return;
+    }
     if (!(event.target instanceof Element)) return;
     const handle = event.target.closest<HTMLElement>('.react-flow__handle[data-nodeid]');
     if (!handle?.dataset.nodeid) return;
@@ -145,7 +244,7 @@ export function useWhiteboardConnector({ projectId, enabled, nodes, edges, onRea
     finish({ source: reverse ? id : state.fromNode.id, target: reverse ? state.fromNode.id : id, sourceHandle: null, targetHandle: null });
   };
   return {
-    available, picking, begin, pick, stop, clickPort,
+    available, picking, begin, pick, stop, canvasProps: { ...drag.events, onClickCapture: clickPort }, preview: drag.preview,
     flowProps: { connectOnClick: false, onConnect: finish, onConnectEnd, nodesConnectable: available,
       isValidConnection: (link: Connection | Edge) => valid(link) },
     navigation: draft && cancelDraft && <div className="wb-connector-picker wb-connector-preview" role="group"
@@ -163,7 +262,7 @@ export function useWhiteboardConnector({ projectId, enabled, nodes, edges, onRea
       <button className="icon-button" type="button" onClick={cancelDraft} aria-label={tx('Entwurf verwerfen')} title={tx('Entwurf verwerfen') + ' (Esc)'}><X size={16} /></button>
     </div>,
     chooser: anchor && <div className="wb-connector-picker" role="group" aria-label={tx('Zwei Elemente verbinden')}>
-      <label><span aria-live="polite">{title ? title + ' · ' : ''}{prompt}</span>
+      <label><span aria-live="polite">{title ? title + ' · ' + prompt : hint.connect}</span>
         <select value="" aria-label={prompt} onChange={event => pick(event.currentTarget.value)}>
           <option value="" disabled>{prompt}…</option>
           {nodes.filter(node => node.id !== anchor.id).map(node => <option key={node.id} value={node.id}

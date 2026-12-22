@@ -12,6 +12,83 @@ function git(cwd: string, args: string[]): void {
   execFileSync('git', ['-C', cwd, ...args], { windowsHide: true });
 }
 
+/** Run with the synthetic library fixture. Use real browser pointer capture at the current canvas zoom. */
+async function checkBoxConnection(window: BrowserWindow, sourceId: string, targetId: string, capture: string) {
+  const contents = window.webContents;
+  const points = await contents.executeJavaScript(`(async () => {
+    const canvas = document.querySelector('.wb-canvas');
+    document.querySelector('.language-suggestion .icon-button')?.click();
+    canvas.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const zoomOut = canvas.querySelector('.react-flow__controls-zoomout');
+    const viewport = canvas.querySelector('.react-flow__viewport');
+    const readZoom = () => new DOMMatrix(getComputedStyle(viewport).transform).a;
+    const rect = id => canvas.querySelector('.react-flow__node[data-id="' + id + '"]').getBoundingClientRect();
+    const visible = id => {
+      const bounds = canvas.querySelector('.react-flow').getBoundingClientRect();
+      const { left, right, top, bottom } = rect(id);
+      // Reserve the bottom of the narrow canvas for the keyboard picker.
+      return left >= bounds.left && right <= bounds.right && top >= bounds.top && bottom <= bounds.bottom - 140;
+    };
+    for (let i = 0; i < 15 && (readZoom() >= 1 || !visible(${JSON.stringify(sourceId)}) || !visible(${JSON.stringify(targetId)})); i++) {
+      if (!zoomOut || zoomOut.disabled) throw new Error('Whiteboard cannot zoom out to the test boxes.');
+      zoomOut.click();
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    const connect = canvas.querySelector('.wb-tool-connect');
+    if (!connect || connect.disabled || canvas.scrollWidth > canvas.clientWidth + 1)
+      throw new Error('Whiteboard toolbar unavailable or overflowing at ' + innerWidth);
+    connect.click();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const center = id => {
+      const box = canvas.querySelector('.react-flow__node[data-id="' + id + '"]');
+      const rect = box.getBoundingClientRect();
+      const x = Math.round(rect.left + rect.width / 2), y = Math.round(rect.top + rect.height / 2);
+      if (document.elementFromPoint(x, y)?.closest('.react-flow__node') !== box)
+        throw new Error('Whiteboard box obscured at ' + [x, y, innerWidth, innerHeight, document.elementFromPoint(x, y)?.className]);
+      return { x, y };
+    };
+    const zoom = readZoom();
+    if (!(zoom > 0 && zoom < 1))
+      throw new Error('Whiteboard did not fit the fixture at reduced zoom: ' + [innerWidth, canvas.clientWidth, zoom]);
+    return { start: center(${JSON.stringify(sourceId)}), end: center(${JSON.stringify(targetId)}) };
+  })()`);
+  contents.sendInputEvent({ type: 'mouseMove', ...points.start });
+  contents.sendInputEvent({ type: 'mouseDown', button: 'left', ...points.start, clickCount: 1 });
+  try {
+    contents.sendInputEvent({ type: 'mouseMove', modifiers: ['leftButtonDown'], ...points.end });
+    await contents.executeJavaScript(`(async () => {
+      for (let i = 0; i < 80; i++) {
+        const line = document.querySelector('.wb-connection-gesture line');
+        if (line && getComputedStyle(line).visibility === 'visible' &&
+          document.querySelector('[data-wb-endpoint=source]')?.dataset.id === ${JSON.stringify(sourceId)} &&
+          document.querySelector('[data-wb-endpoint=target]')?.dataset.id === ${JSON.stringify(targetId)}) return true;
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+      throw new Error('Missing pointer line or endpoints on the Whiteboard.');
+    })()`);
+    await contents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    writeFileSync(capture, (await contents.capturePage()).toPNG());
+  } finally {
+    contents.sendInputEvent({ type: 'mouseUp', button: 'left', ...points.end, clickCount: 1 });
+  }
+  await contents.executeJavaScript(`(async () => {
+    for (let i = 0; i < 80; i++) {
+      if (document.querySelector('.wb-unsaved-edge') && !document.querySelector('[data-wb-endpoint]')) return true;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    throw new Error('Dropping on a Whiteboard box did not prepare a connection.');
+  })()`);
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await contents.executeJavaScript(`(async () => {
+    for (let i = 0; i < 80; i++) {
+      if (!document.querySelector('.wb-unsaved-edge, .wb-connector-picker, [data-wb-endpoint]')) return true;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    throw new Error('Escape did not discard the Whiteboard connection.');
+  })()`);
+}
+
 /** A saved board can inspect current tracked paths without modifying its layout. */
 export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
   let rendererStep = 0;
@@ -21,13 +98,16 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     catch (error) { throw new Error(`Whiteboard renderer step ${step} failed: ${String(error)}`); }
   };
   const repo = join(root, 'whiteboard-repo');
+  const libraryCapturePath = process.env.BRANCHLOOM_WHITEBOARD_LIBRARY_CAPTURE;
+  const gesture = Boolean(libraryCapturePath && process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_GESTURE === '1');
   mkdirSync(join(repo, 'src', 'ui'), { recursive: true });
   writeFileSync(join(repo, 'README.md'), '# Synthetic project\n');
   writeFileSync(join(repo, 'src', 'ui', 'Button.tsx'), 'export function Button() { return null; }\n');
-  git(repo, ['init', '-q']);
-  git(repo, ['add', '--', 'README.md', 'src/ui/Button.tsx']);
-  git(repo, ['-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic source structure']);
-  const libraryCapturePath = process.env.BRANCHLOOM_WHITEBOARD_LIBRARY_CAPTURE;
+  if (!gesture) {
+    git(repo, ['init', '-q']);
+    git(repo, ['add', '--', 'README.md', 'src/ui/Button.tsx']);
+    git(repo, ['-c', 'user.name=Branchloom Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'Synthetic source structure']);
+  }
   const capturePath = libraryCapturePath ?? process.env.BRANCHLOOM_WHITEBOARD_CAPTURE;
   const planningCapture = Boolean(capturePath && !libraryCapturePath);
   const projectName = capturePath ? 'Atlas map' : 'Whiteboard Smoke';
@@ -82,6 +162,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Whiteboard'), 'whiteboard navigation');
     nav.click();
     await wait(() => document.querySelector('.wb-node')?.textContent?.includes('My saved architecture'), 'saved board node');
+    if (${gesture}) return true;
     const open = await wait(() => [...document.querySelectorAll('.wb-heading-actions button')]
       .find((item) => item.textContent?.includes('Git-Struktur ansehen')), 'source mode control');
     open.click();
@@ -129,7 +210,8 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     const captureHeight = Number(process.env.BRANCHLOOM_WHITEBOARD_CAPTURE_HEIGHT ?? 900);
     if (Number.isInteger(captureWidth) && captureWidth >= 430 && captureWidth <= 2200 &&
       Number.isInteger(captureHeight) && captureHeight >= 650 && captureHeight <= 1400) {
-      window.setSize(captureWidth, captureHeight);
+      if (gesture) window.setContentSize(captureWidth, captureHeight);
+      else window.setSize(captureWidth, captureHeight);
       await runRenderer(`(async () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         document.querySelector('.react-flow__controls-fitview')?.click();
@@ -174,6 +256,14 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
         }
         throw new Error('Whiteboard tool palette did not open.');
       })()`);
+    }
+    if (libraryCapturePath && gesture) {
+      const target = before.nodes.find(node => node.title === 'Start / Finish');
+      if (!target) throw new Error('Missing Whiteboard target fixture.');
+      await checkBoxConnection(window, saved.id, target.id, libraryCapturePath);
+      const current = whiteboardSnapshot(store, project.id);
+      if (JSON.stringify(current) !== JSON.stringify(before)) throw new Error('A Whiteboard gesture changed the saved plan.');
+      return;
     }
     window.showInactive();
     try {
