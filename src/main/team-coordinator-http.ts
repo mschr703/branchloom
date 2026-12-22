@@ -25,6 +25,8 @@ import { codeAccess } from './team-code-access';
 import { applyTeamBoardChange } from './team-board-change';
 import { changeTeamColumn, columnOrderRevision, reorderTeamColumn, teamBoardColumns } from './team-board-column';
 import { TEAM_COLUMN_BYTES, TEAM_COLUMN_CONFLICT } from '../shared/team-board-column';
+import { TEAM_COLUMN_PLAN_BYTES } from '../shared/column-plan';
+import { applyTeamColumnPlan } from './column-plan';
 import { teamCardReferences } from './team-card-references';
 import { REFERENCE_LOCKED } from './card-reference-lock';
 import { checkedReferenceRequest, REFERENCE_INVALID } from '../shared/card-reference';
@@ -1147,7 +1149,7 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
-            supportsColumnSettings: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
+            supportsColumnSettings: true, supportsColumnPlan: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
             columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
             supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
             supportsRunSupplements: true,
@@ -1497,15 +1499,16 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(assignment[1]!, assignment[2]!, result.revision);
         return;
       }
-      const boardColumns = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns$/.exec(path);
+      const boardColumns = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns(\/plan)?$/.exec(path);
       if (request.method === 'POST' && boardColumns) {
         const id = boardColumns[1]!;
         if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
         if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
-        const input = await body(request, TEAM_COLUMN_BYTES);
+        const plan = boardColumns[2] !== undefined;
+        const input = await body(request, plan ? TEAM_COLUMN_PLAN_BYTES : TEAM_COLUMN_BYTES);
         if (input.projectId !== id) throw Error('Invalid request body');
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
-        return reply(response, 200, Object.hasOwn(input, 'targetColumnId')
+        return reply(response, 200, plan ? applyTeamColumnPlan(this.store, actorCredential, input) : Object.hasOwn(input, 'targetColumnId')
           ? reorderTeamColumn(this.store, actorCredential, input) : changeTeamColumn(this.store, actorCredential, input));
       }
       const positions = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/positions$/.exec(path);

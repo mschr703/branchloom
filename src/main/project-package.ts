@@ -1,4 +1,5 @@
 import type { CardPriority, ColumnTint } from '../shared/types';
+import { columnLook, validColumnPurpose, type ColumnSymbol } from '../shared/column-plan';
 import { PLAN_LIMITS, validateWorkflowPlan, type WorkflowPlan } from '../shared/workflow-plan';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { checkDependencyGraph } from './workflow-plan-dependencies';
@@ -15,7 +16,7 @@ export interface ProjectPackage {
   templates: PackageTemplate[];
   links: PackageLink[];
   name: string;
-  columns: Array<{ id: string; name: string; position: number; tint?: ColumnTint }>;
+  columns: Array<{ id: string; name: string; position: number; tint?: ColumnTint; purpose?: string; symbol?: ColumnSymbol }>;
   cards: Array<{ id: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; position: number; archived: boolean; criteria?: string[] }>;
   notes: Array<{ title: string; body: string; tags: string[]; links: string[] }>;
   workflows: Array<{ name: string; cardIds: string[]; steps: Array<{ columnId: string; requireApproval: boolean }> }>;
@@ -90,7 +91,8 @@ export function parseProjectPackage(json: string): ProjectPackage {
     const row = object(item, 'Spalte');
     if (row.tint !== undefined && (typeof row.tint !== 'string' || !['default', 'lilac', 'blue', 'sand', 'coral'].includes(row.tint)))
       throw new Error('Spaltenfarbe ist ungültig.');
-    return { id: string(row.id, 'Spalten-ID', 100), name: string(row.name, 'Spaltenname', 200).trim(), position: index(row.position, 'Spaltenposition'), tint: row.tint as ColumnTint | undefined };
+    if (row.purpose !== undefined && !validColumnPurpose(row.purpose)) throw new Error('Spaltenzweck ist ungültig.');
+    return { id: string(row.id, 'Spalten-ID', 100), name: string(row.name, 'Spaltenname', 200).trim(), position: index(row.position, 'Spaltenposition'), tint: row.tint as ColumnTint | undefined, ...columnLook(row) };
   });
   if (!columns.length) throw new Error('Projektpaket enthält keine Spalten.');
   unique(columns.map((item) => item.id), 'Spalten');

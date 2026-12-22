@@ -69,7 +69,7 @@ export interface WhiteboardFreeLine { id: string; projectId: string; x1: number;
 export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; sections?: WhiteboardSection[]; history?: import('./whiteboard-history').WhiteboardHistoryState }
 export interface WhiteboardCardNodeLinks { nodes: Array<{ id: string; planState: 'draft' | 'accepted' }>; total: number }
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
-export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint }
+export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint; purpose?: string; symbol?: import('./column-plan').ColumnSymbol }
 export interface Card { id: string; projectId: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; wireframeRequired: boolean; position: number; createdAt: string; updatedAt: string; archivedAt: string | null; assigneeMemberId: string | null; plannedDueDate?: string | null; completedAt?: string | null; planningArea?: string | null; nextStep?: string | null }
 export type BulkCardAction = ({ projectId: string; cardIds: string[]; action: 'move'; columnId: string } | { projectId: string; cardIds: string[]; action: 'archive' } | { projectId: string; cardIds: string[]; action: 'priority'; priority: CardPriority }) & { expectedRevisions?: Record<string, number> };
 export interface CardAttachment { id: string; cardId: string; name: string; size: number; addedAt: string; available: boolean; canOpen: boolean }
@@ -399,6 +399,7 @@ export interface StudioAPI {
   changeTeamBoard(input: import('./team-board-change').TeamBoardChange): Promise<import('./team-board-change').TeamBoardReceipt>;
   changeTeamColumn(input: import('./team-board-column').TeamColumnChange): Promise<import('./team-board-column').TeamColumnReceipt>;
   reorderTeamColumn(input: import('./team-board-column').TeamColumnOrder): Promise<import('./team-board-column').TeamColumnOrderReceipt>;
+  applyTeamColumnPlan(input: import('./column-plan').TeamColumnPlan): Promise<import('./column-plan').ColumnPlanReceipt>;
   teamCardArchive(input: import('./team-card-archive').ArchiveQuery): Promise<import('./team-card-archive').TeamArchivePage>;
   changeTeamCardArchive(input: import('./team-card-archive').TeamArchiveChange): Promise<import('./team-card-archive').TeamArchiveReceipt>;
   reviewTeamCardArchive(input: import('./team-card-archive').TeamArchiveReview): Promise<import('./team-card-archive').TeamArchiveReceipt>;
@@ -640,6 +641,7 @@ export interface StudioAPI {
   createColumn(input: { projectId: string; name: string; autoStart?: boolean; agentId?: string | null; model?: string | null; effort?: ColumnEffort | null }): Promise<Column>;
   updateColumn(input: { id: string; name?: string; autoStart?: boolean; agentId?: string | null; model?: string | null; effort?: ColumnEffort | null; tint?: ColumnTint }): Promise<Column>;
   reorderColumn(input: import('./team-board-column').LocalColumnMove): Promise<Column>;
+  applyColumnPlan(input: import('./column-plan').ColumnPlan): Promise<import('./column-plan').ColumnPlanReceipt>;
   deleteColumn(id: string): Promise<void>;
   createCard(input: { projectId: string; columnId: string; title: string; description?: string; priority?: CardPriority; labels?: string[] }): Promise<Card>;
   designTaskCandidate(input: { projectId: string; selectionId: string }): Promise<CardDesignContextCandidate>;

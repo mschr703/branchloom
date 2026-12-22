@@ -952,6 +952,7 @@ function installIpc(): void {
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
   bind('changeTeamColumn', (input: Parameters<StudioAPI['changeTeamColumn']>[0]) => teamRemoteClient.changeBoardColumn(input));
   bind('reorderTeamColumn', (input: Parameters<StudioAPI['reorderTeamColumn']>[0]) => teamRemoteClient.reorderBoardColumn(input));
+  bind('applyTeamColumnPlan', (input: Parameters<StudioAPI['applyTeamColumnPlan']>[0]) => teamRemoteClient.applyColumnPlan(input));
   bind('teamCardArchive', (input: Parameters<StudioAPI['teamCardArchive']>[0]) => teamRemoteClient.cardArchive(input));
   bind('changeTeamCardArchive', (input: Parameters<StudioAPI['changeTeamCardArchive']>[0]) => teamRemoteClient.changeCardArchive(input));
   bind('reviewTeamCardArchive', (input: Parameters<StudioAPI['reviewTeamCardArchive']>[0]) => teamRemoteClient.reviewCardArchive(input));
@@ -1348,6 +1349,7 @@ function installIpc(): void {
   bind('createColumn', (input: Parameters<StudioAPI['createColumn']>[0]) => db.createColumn(input));
   bind('updateColumn', (input: Parameters<StudioAPI['updateColumn']>[0]) => db.updateColumn(input));
   bind('reorderColumn', (input: Parameters<StudioAPI['reorderColumn']>[0]) => db.reorderColumn(input));
+  bind('applyColumnPlan', (input: Parameters<StudioAPI['applyColumnPlan']>[0]) => db.applyColumnPlan(input));
   bind('deleteColumn', (id: string) => db.deleteColumn(id));
   bind('createCard', (input: Parameters<StudioAPI['createCard']>[0]) => {
     const card = db.createCard(input);

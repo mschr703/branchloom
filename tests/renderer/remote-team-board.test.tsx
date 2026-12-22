@@ -253,6 +253,37 @@ it.each(['viewer', 'editor', 'read-only admin', 'old server', 'old client', 'arc
   },
 );
 
+it.each(['admin', 'viewer'])('shows all columns to %s and lets only owner and admin change them together', async role => {
+  const dialogs = HTMLDialogElement.prototype;
+  Object.assign(dialogs, { showModal() { (this as unknown as HTMLDialogElement).open = true; }, close() { (this as unknown as HTMLDialogElement).open = false; } });
+  const view = setup(true, false, false, role, { canAcceptPlan: role === 'admin' });
+  const initial = { ...board, supportsColumnSettings: true, supportsColumnPlan: true, columnOrderRevision: 'a'.repeat(64),
+    columns: [{ ...board.columns[0]!, revision: 6, tint: 'default', purpose: 'Next tasks', symbol: 'inbox' }] };
+  view.teamBoard.mockResolvedValue(initial);
+  const applyTeamColumnPlan = vi.fn(async () => ({ columnOrderRevision: 'b'.repeat(64) }));
+  Object.assign(window.studio, { applyTeamColumnPlan, changeTeamColumn: vi.fn() });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} language="en" />));
+    expect(!!view.host.querySelector('.column-settings-trigger')).toBe(role === 'admin');
+    await act(async () => [...view.host.querySelectorAll('button')].find(item => item.textContent === 'All columns')!.click());
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.column-manager')!;
+    expect(dialog.textContent).toContain('Next tasks');
+    if (role === 'viewer') {
+      expect(dialog.querySelector('input, .primary-button')).toBeNull();
+      return;
+    }
+    await act(async () => dialog.querySelector<HTMLButtonElement>('button[data-tint="blue"]')!.click());
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.primary-button')!.click());
+    expect(applyTeamColumnPlan).not.toHaveBeenCalled();
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.primary-button')!.click());
+    expect(applyTeamColumnPlan).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
+      expectedOrder: 'a'.repeat(64), columns: [{ id: columnId, name: 'To Do', purpose: 'Next tasks', symbol: 'inbox', tint: 'blue' }] });
+    expect(document.querySelector('dialog.column-manager')).toBeNull();
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); for (const name of ['showModal', 'close']) Reflect.deleteProperty(dialogs, name); }
+});
+
 it('keeps the draft on conflict and does not apply the stale choice over another column revision', async () => {
   const view = setup(true, false, false, 'admin');
   const column = { ...board.columns[0]!, revision: 3, tint: 'default', startsAgent: true };

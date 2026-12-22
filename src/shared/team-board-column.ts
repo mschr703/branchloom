@@ -5,7 +5,7 @@ import type { TeamBoardSnapshot } from './team-board';
 export const TEAM_COLUMN_BYTES = 2048;
 export const TEAM_COLUMN_CONFLICT = 'Team data changed. Reload before retrying.';
 export const TEAM_COLUMN_TINTS = ['default', 'lilac', 'blue', 'sand', 'coral'] as const satisfies readonly ColumnTint[];
-export type TeamBoardColumn = TeamBoardSnapshot['columns'][number] & { revision?: number; tint?: ColumnTint };
+export type TeamBoardColumn = TeamBoardSnapshot['columns'][number] & { revision?: number; tint?: ColumnTint; purpose?: string; symbol?: import('./column-plan').ColumnSymbol };
 export type TeamColumnChange = {
   workspaceId: string; projectId: string; expectedMemberId: string; columnId: string;
   expectedRevision: number; name?: string; tint?: ColumnTint;

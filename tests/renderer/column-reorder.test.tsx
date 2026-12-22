@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BoardView, ColumnAgentSettings } from '../../src/renderer/components/BoardView';
-import { ColumnSettingsSheet } from '../../src/renderer/components/ColumnSettingsSheet';
+import { ColumnFlowSettings } from '../../src/renderer/components/ColumnFlowSettings';
 import type { Column, ProjectSnapshot } from '../../src/shared/types';
 
 const stamp = '2026-01-01T00:00:00Z';
@@ -17,12 +17,12 @@ const snapshot: ProjectSnapshot = {
   queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
 };
 
-function renderSheet(current: ProjectSnapshot, column: Column, deleteReason = ''): string {
-  return renderToStaticMarkup(<ColumnSettingsSheet column={column} columns={[...current.columns].sort((a, b) => a.position - b.position)} snapshot={current} mutate={mutate} onClose={() => undefined} onSelectCard={() => undefined} onReorderColumn={async () => undefined} renameLocked={column.name === 'To Do' && current.queue.state !== 'off'} deleteReason={deleteReason}><ColumnAgentSettings column={column} agents={current.agents} mutate={mutate} /></ColumnSettingsSheet>);
+function renderFlow(current: ProjectSnapshot, column: Column, deleteReason = ''): string {
+  return renderToStaticMarkup(<ColumnFlowSettings column={column} snapshot={current} mutate={mutate} onSelectCard={() => undefined} deleteReason={deleteReason}><ColumnAgentSettings column={column} agents={current.agents} mutate={mutate} /></ColumnFlowSettings>);
 }
 
 describe('board column settings', () => {
-  it('keeps the header trigger and add action visible while settings live in a sheet', () => {
+  it('keeps the header trigger and add action visible while settings live in a dialog', () => {
     const html = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate }));
     expect(html.indexOf('Spalte Zuerst')).toBeLessThan(html.indexOf('Spalte Später'));
     expect(html).toContain('aria-label="Spalte Zuerst einstellen"');
@@ -30,31 +30,24 @@ describe('board column settings', () => {
     expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('aria-label="Karte in Zuerst hinzufügen"');
     expect(html).not.toContain('column-agent-details');
-    const settings = renderSheet(snapshot, snapshot.columns[1]!);
-    expect(settings).toContain('role="dialog"');
-    expect(settings).toContain('aria-label="Spalte Zuerst nach links verschieben"');
-    expect(settings).toContain('title="Erste Spalte"');
-    expect(settings).toContain('aria-label="Spalte Zuerst nach rechts verschieben"');
+    const settings = renderFlow(snapshot, snapshot.columns[1]!);
     expect(settings).toContain('aria-label="Agent für Zuerst"');
-    expect(settings).toContain('aria-label="Farbe für Spalte Zuerst"');
-    expect(settings).toContain('Koralle für Spalte Zuerst');
     expect(settings).toContain('Agent beim Verschieben in diese Spalte automatisch starten');
   });
 
-  it('marks the saved board tint in both the column and its settings', () => {
-    const tinted = { ...snapshot.columns[1]!, tint: 'coral' as const };
+  it('marks the saved board tint, symbol and purpose in the column', () => {
+    const tinted = { ...snapshot.columns[1]!, tint: 'coral' as const, symbol: 'review' as const, purpose: 'Somebody else looks at it.' };
     const current = { ...snapshot, columns: [snapshot.columns[0]!, tinted] };
     const board = renderToStaticMarkup(createElement(BoardView, { snapshot: current, mutate }));
     expect(board).toContain('data-tint="coral"');
-    const settings = renderSheet(current, tinted);
-    expect(settings).toMatch(/data-tint="coral"[^>]*aria-label="Koralle für Spalte Zuerst"[^>]*aria-pressed="true"/);
+    expect(board).toContain('lucide-eye');
+    expect(board).toContain('<h3 title="Somebody else looks at it.">Zuerst</h3>');
   });
 
-  it('explains a locked To Do name and a blocked deletion', () => {
+  it('explains a blocked deletion', () => {
     const todo = { ...snapshot.columns[1]!, name: 'To Do' };
     const paused = { ...snapshot, columns: [snapshot.columns[0]!, todo], queue: { ...snapshot.queue, state: 'paused' as const } };
-    const html = renderSheet(paused, todo, 'Spalte enthält aktive oder archivierte Karten');
-    expect(html).toContain('To Do kann erst nach Ausschalten der Warteschlange umbenannt werden.');
+    const html = renderFlow(paused, todo, 'Spalte enthält aktive oder archivierte Karten');
     expect(html).toContain('Spalte enthält aktive oder archivierte Karten');
     expect(html).toMatch(/<button[^>]*(?=[^>]*disabled="")(?=[^>]*aria-label="Spalte To Do löschen")[^>]*>/);
   });
@@ -68,7 +61,7 @@ describe('board column settings', () => {
       { id: 'run', projectId: 'p', cardId: card.id, agentId: 'codex', state: 'running' as const, startedAt: stamp, endedAt: null, exitCode: null, output: '' },
       { id: 'other-run', projectId: 'p', cardId: elsewhere.id, agentId: 'codex', state: 'exited' as const, startedAt: stamp, endedAt: stamp, exitCode: 0, output: '' },
     ] };
-    const html = renderSheet(current, first, 'Spalte enthält aktive oder archivierte Karten');
+    const html = renderFlow(current, first, 'Spalte enthält aktive oder archivierte Karten');
     expect(html).toContain('Sitzungen aktueller Karten');
     expect(html).toContain('Draft');
     expect(html).toContain('Läuft');

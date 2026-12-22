@@ -96,6 +96,8 @@ import { checkedColumnChange, checkedColumnReceipt, TEAM_COLUMN_BYTES, validColu
   type TeamBoardColumn, type TeamColumnChange, type TeamColumnReceipt } from '../shared/team-board-column';
 import { checkedColumnOrder, checkedColumnOrderReceipt, validColumnOrder,
   type TeamColumnOrder, type TeamColumnOrderReceipt } from '../shared/team-board-column';
+import { checkedColumnPlanReceipt, checkedTeamColumnPlan, columnLook, TEAM_COLUMN_PLAN_BYTES, validColumnPurpose,
+  type ColumnPlanReceipt, type TeamColumnPlan } from '../shared/column-plan';
 import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
   type ReviewTaskCommand } from '../shared/manager-review-task';
 import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
@@ -239,6 +241,7 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   columns: TeamBoardColumn[];
   supportsColumnSettings?: boolean;
   columnOrderRevision?: string;
+  supportsColumnPlan?: boolean;
   supportsBoardChanges?: boolean;
   supportsTableEdits?: boolean;
   supportsCardArchive?: boolean;
@@ -722,7 +725,9 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     if (item.supportsColumnSettings !== true) return basic;
     if (!validColumnRevision(column.revision) || !validColumnTint(column.tint))
       throw new Error('Coordinator returned an invalid team board.');
-    return { ...basic, revision: column.revision, tint: column.tint };
+    if ((column.purpose !== undefined && !validColumnPurpose(column.purpose)))
+      throw new Error('Coordinator returned an invalid team board.');
+    return { ...basic, revision: column.revision, tint: column.tint, ...columnLook(column) };
   });
   const columnIds = new Set(columns.map((column) => column.id));
   const archive = item.supportsCardArchive === true && item.cardArchiveVersion === ARCHIVE_VERSION;
@@ -812,6 +817,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
     ...(validColumnOrder(item.columnOrderRevision) ? { columnOrderRevision: item.columnOrderRevision } : {}),
+    ...(item.supportsColumnPlan === true && item.supportsColumnSettings === true && validColumnOrder(item.columnOrderRevision) ? { supportsColumnPlan: true } : {}),
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
     ...(archive && item.pendingArchiveRequests === true ? { pendingArchiveRequests: true } : {}),
@@ -3150,6 +3156,17 @@ export class TeamRemoteClient {
     return checkedColumnOrderReceipt(result, change);
   }
 
+  async applyColumnPlan(input: TeamColumnPlan): Promise<ColumnPlanReceipt> {
+    const plan = checkedTeamColumnPlan(input);
+    const { workspaceId, projectId, expectedMemberId } = plan;
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const result = await this.authenticated(workspaceId, `/v1/projects/${projectId}/board/columns/plan`,
+      { ...plan }, TEAM_COLUMN_PLAN_BYTES, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedColumnPlanReceipt(result);
+  }
+
   async changeBoardColumn(input: TeamColumnChange): Promise<TeamColumnReceipt> {
     const change = checkedColumnChange(input);
     if (change.name !== undefined && sharedTeamTitle(change.name) !== change.name) throw Error('Invalid request body');
@@ -3499,7 +3516,7 @@ export class TeamRemoteClient {
       if (path.endsWith('/manager/order') && response.status === 409) throw Error(TEAM_ORDER_CHANGED);
       if (path.endsWith('/manager/order') && response.status === 400) throw Error(TEAM_ORDER_INVALID);
     }
-    if (response.status === 409 && (path.endsWith('/joint-results') || path.endsWith('/column'))) {
+    if (response.status === 409 && (path.endsWith('/joint-results') || path.endsWith('/column') || path.endsWith('/columns/plan'))) {
       const detail = record(await limitedJson(response, 2_048).catch(() => null));
       if (detail?.error === 'Required review pending.') throw Error(pendingReview);
     }

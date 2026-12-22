@@ -13,15 +13,15 @@
 
   .modal-backdrop:not(:has(> .memory-vault-dialog)),
   .drawer-backdrop:not(.wb-preview-backdrop),
-  .column-settings-backdrop, .remote-team-card-backdrop,
+  .remote-team-card-backdrop,
   dialog[open]:is(.team-access-dialog, .team-manager-dialog, .member-profile-dialog,
-    .manager-signal-dialog, .joint-sheet, .card-check-dialog)::backdrop {
+    .manager-signal-dialog, .joint-sheet, .card-check-dialog, .column-manager)::backdrop {
     animation: backdrop-enter 120ms ease-out;
   }
 
   .modal-backdrop > .dialog:not(.memory-vault-dialog),
   dialog[open]:is(.team-access-dialog, .team-manager-dialog, .member-profile-dialog,
-    .manager-signal-dialog, .joint-sheet, .card-check-dialog),
+    .manager-signal-dialog, .joint-sheet, .card-check-dialog, .column-manager),
   .project-switcher-panel, .notification-panel, .project-actions[open] > .project-actions-menu {
     animation: panel-enter 140ms ease-out;
   }
