@@ -7,7 +7,7 @@ import { languageLocale } from '../language';
 import { workCopy } from './work-chat-copy';
 import { useUiLanguage } from '../ui-language';
 import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
-import { trashLocalCard, type TrashChange } from '../card-trash-source';
+import { trashBoardCard, type TrashChange } from '../card-trash-source';
 import { TrashChangeDialog } from './CardTrash';
 import { CardReferenceNotice } from './CardReference';
 import { cardTrashText } from './card-trash-language';
@@ -83,6 +83,8 @@ interface Props {
   teamReviewFocus?: TeamReviewFocus | null;
   coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
   onTeamCardChanged?: () => Promise<void>;
+  /** Set where this device hosts the team of the project and holds its owner access. */
+  ownerMemberId?: string;
   card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; focusWorktree?: { target: 'basis' | 'integration'; token: number }; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
 }
 
@@ -122,7 +124,7 @@ export function CardConversationActions({ card, onOpenWorkChat, onOpenPrivateCha
   </>;
 }
 
-export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged }: Props) {
+export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
   const besideChat = useChatBesideCard(true);
@@ -436,7 +438,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     if (changed) onClose();
   }
 
-  const unsavedTrash = unsavedCard || !!prompt.trim() || !!message.trim();
+  const unsavedTrash = unsavedCard || teamEditing || !!prompt.trim() || !!message.trim();
+  const trashChange = trashBoardCard(mutate, snapshot, card, ownerMemberId);
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session || sessionInputMode !== 'interactive' || !message.trim()) return;
@@ -566,10 +569,12 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         </fieldset></form>
         <div className="archive-controls">
           {card.archivedAt ? <><p>{t.archiveDate.replace('{date}', new Date(card.archivedAt).toLocaleString(locale))}</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> {t.restore}</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> {t.archive}</button>}
-          {!snapshot.team && <>
-            <button className="text-button card-delete-action" type="button" aria-haspopup="dialog" disabled={unsavedTrash} onClick={() => setTrash(trashLocalCard(mutate, card))}><Trash2 size={15} /> {t.deleteCard}</button>
+          {trashChange && <>
+            <button className="text-button card-delete-action" type="button" aria-haspopup="dialog" disabled={unsavedTrash} onClick={() => setTrash(trashChange)}><Trash2 size={15} /> {t.deleteCard}</button>
             {unsavedTrash && <p className="card-delete-reason" role="status">{cardTrashText[language].dirty}</p>}
-            {trash && <TrashChangeDialog change={trash} language={language} close={() => setTrash(undefined)} done={onClose} />}
+            {trash && <TrashChangeDialog change={trash} language={language} team={!!snapshot.team}
+              close={stale => { setTrash(undefined); if (stale && snapshot.team) void refreshTeamCard().catch(() => undefined); }}
+              done={() => { onClose(); if (snapshot.team) void refreshTeamCard().catch(() => undefined); }} />}
           </>}
         </div>
         {archiveError ? <p className="inline-error" role="alert">{archiveError}</p> : null}

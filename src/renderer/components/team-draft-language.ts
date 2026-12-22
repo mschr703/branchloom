@@ -1,0 +1,51 @@
+import type { LanguagePreference } from '../language';
+
+const copy = {
+  region: ['Gemeinsamer Entwurf für {0}', 'Shared draft for {0}', 'Brouillon partagé pour {0}', '{0} 的共享草稿', 'Общий черновик: {0}'],
+  loading: ['Lade Entwurf…', 'Loading draft…', 'Chargement du brouillon…', '正在加载草稿…', 'Загрузка черновика…'],
+  syncing: ['Synchronisiere…', 'Saving…', 'Enregistrement…', '正在保存…', 'Сохранение…'],
+  saved: ['Synchronisiert', 'Saved', 'Enregistré', '已保存', 'Сохранено'],
+  resuming: ['Wiederhole ausstehende Änderungen…', 'Sending outstanding changes…', 'Envoi des modifications en attente…', '正在发送未同步的更改…', 'Отправка несохранённых изменений…'],
+  unsaved: ['Nicht synchronisiert', 'Not saved', 'Non enregistré', '未保存', 'Не сохранено'],
+  offline: ['Nicht verbunden', 'Not connected', 'Non connecté', '未连接', 'Нет соединения'],
+  access: ['Zugang geändert', 'Access changed', 'Accès modifié', '访问权限已更改', 'Доступ изменён'],
+  local: ['Lokale Eingabe · nicht gesendet', 'Local input · not sent', 'Saisie locale · non envoyée', '本地输入 · 未发送', 'Локальный ввод · не отправлен'],
+  conflict: ['Konflikt · nicht synchronisiert', 'Conflict · not saved', 'Conflit · non enregistré', '冲突 · 未保存', 'Конфликт · не сохранено'],
+  version: ['Stand {0}', 'version {0}', 'version {0}', '版本 {0}', 'версия {0}'],
+  accessHint: ['Der Teamzugang hat sich geändert. Öffne den Entwurf erneut, um den aktuellen Stand zu laden.', 'Your team access changed. Open the draft again to load the current version.',
+    'Votre accès à l’équipe a changé. Rouvrez le brouillon pour charger la version actuelle.', '你的团队访问权限已更改。请重新打开草稿以加载最新版本。', 'Доступ к команде изменился. Откройте черновик снова, чтобы загрузить текущую версию.'],
+  localHint: ['Die Eingabe war beim Rechtewechsel noch nicht abgeschlossen. Sie wurde nicht gesendet. Kopiere sie bei Bedarf, bevor du den gespeicherten Stand lädst.',
+    'Your input was not finished when your access changed. It was not sent. Copy it if you need it before loading the saved version.',
+    'Votre saisie n’était pas terminée lors du changement de droits. Elle n’a pas été envoyée. Copiez-la si besoin avant de charger la version enregistrée.',
+    '权限更改时你的输入尚未完成，因此未发送。如有需要，请先复制，再加载已保存的版本。', 'Ввод не был завершён при смене прав и не отправлен. При необходимости скопируйте его перед загрузкой сохранённой версии.'],
+  conflictHint: ['Eine gleichzeitige Änderung betrifft dieselbe Textstelle. Deine Eingabe wurde nicht gesendet. Kopiere sie bei Bedarf, bevor du den gespeicherten Stand lädst.',
+    'Someone changed the same passage at the same time. Your input was not sent. Copy it if you need it before loading the saved version.',
+    'Le même passage a été modifié en même temps. Votre saisie n’a pas été envoyée. Copiez-la si besoin avant de charger la version enregistrée.',
+    '有人同时修改了同一处文字。你的输入未发送。如有需要，请先复制，再加载已保存的版本。', 'Этот фрагмент одновременно изменил другой участник. Ваш ввод не отправлен. При необходимости скопируйте его перед загрузкой сохранённой версии.'],
+  live: ['Live verbunden', 'Connected live', 'Connecté en direct', '已实时连接', 'Подключено'],
+  connecting: ['Live-Verbindung wird aufgebaut…', 'Connecting live…', 'Connexion en direct…', '正在建立实时连接…', 'Подключение…'],
+  interrupted: ['Live-Verbindung unterbrochen', 'Live connection interrupted', 'Connexion en direct interrompue', '实时连接已中断', 'Соединение прервано'],
+  retrying: ['Der regelmäßige Abgleich versucht weiter zu verbinden.', 'Regular updates keep trying to connect.', 'La synchronisation régulière continue d’essayer.', '定期同步会继续尝试连接。', 'Регулярная синхронизация продолжает попытки.'],
+  editing: ['Bearbeitet gerade: ', 'Editing now: ', 'Modifie en ce moment : ', '正在编辑：', 'Сейчас редактирует: '],
+  together: [' bearbeiten gemeinsam den Entwurf.', ' are editing the draft together.', ' modifient le brouillon ensemble.', ' 正在共同编辑草稿。', ' вместе редактируют черновик.'],
+  and: [' und ', ' and ', ' et ', '和', ' и '],
+  viewing: ['Geöffnet von: ', 'Opened by: ', 'Ouvert par : ', '已打开：', 'Открыли: '],
+  copyLabel: ['Nicht gesendeten Kartenentwurf kopieren', 'Copy unsent card draft', 'Copier le brouillon non envoyé', '复制未发送的卡片草稿', 'Скопировать неотправленный черновик'],
+  editLabel: ['Gemeinsamen Kartenentwurf bearbeiten', 'Edit shared card draft', 'Modifier le brouillon partagé', '编辑共享卡片草稿', 'Редактировать общий черновик'],
+  readLabel: ['Gemeinsamen Kartenentwurf lesen', 'Read shared card draft', 'Lire le brouillon partagé', '阅读共享卡片草稿', 'Читать общий черновик'],
+  readOnly: ['Für dieses Projekt ist dein Zugang auf Lesen begrenzt.', 'You have read access to this project.', 'Votre accès à ce projet est en lecture seule.', '你对此项目只有阅读权限。', 'В этом проекте у вас доступ только для чтения.'],
+  keep: ['Eingaben ohne Host-Bestätigung bleiben hier sichtbar. Geschütztes lokales Speichern kann bei diesem Fehler nicht vorausgesetzt werden.',
+    'Input without confirmation from the host stays visible here. With this error, a protected local copy is not guaranteed.',
+    'Les saisies non confirmées par l’hôte restent visibles ici. Avec cette erreur, une copie locale protégée n’est pas garantie.',
+    '未经主机确认的输入会保留在此处。出现此错误时，无法保证已安全保存到本地。', 'Ввод без подтверждения хоста остаётся здесь. При этой ошибке защищённая локальная копия не гарантирована.'],
+  discard: ['Nicht gesendete lokale Eingabe verwerfen und den gespeicherten Entwurf laden?', 'Discard the unsent local input and load the saved draft?',
+    'Abandonner la saisie locale non envoyée et charger le brouillon enregistré ?', '要放弃未发送的本地输入并加载已保存的草稿吗？', 'Отменить неотправленный ввод и загрузить сохранённый черновик?'],
+  loadSaved: ['Gespeicherten Stand laden', 'Load saved version', 'Charger la version enregistrée', '加载已保存的版本', 'Загрузить сохранённую версию'],
+  syncNow: ['Jetzt synchronisieren', 'Save now', 'Enregistrer maintenant', '立即保存', 'Сохранить сейчас'],
+  reconnect: ['Erneut verbinden', 'Reconnect', 'Se reconnecter', '重新连接', 'Подключиться снова'],
+} satisfies Record<string, [string, string, string, string, string]>;
+
+const index = { de: 0, en: 1, fr: 2, 'zh-CN': 3, ru: 4 } as const;
+export type DraftText = keyof typeof copy;
+export const draftLabels = (language: LanguagePreference) => (key: DraftText, value: string | number = '') =>
+  copy[key][index[language]].replace('{0}', String(value));

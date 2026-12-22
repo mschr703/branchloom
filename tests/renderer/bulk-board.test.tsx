@@ -21,7 +21,7 @@ const base: ProjectSnapshot = {
 };
 const mutate = async <T,>(action: () => Promise<T>) => action();
 
-async function localMenu(layout: 'kanban' | 'table', initial = base, owner = false) {
+async function localMenu(layout: 'kanban' | 'table', initial = base, owner = false, activity = {}) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -38,12 +38,19 @@ async function localMenu(layout: 'kanban' | 'table', initial = base, owner = fal
     ({ ...base.cards.find(card => card.id === id)!, archivedAt: archived ? stamp : null }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('confirm', confirm);
+  const teamEffects = vi.fn(async (input: object) => ({ ...input, revision: 4, archiveStamp: 'a'.repeat(32), archivedAt: null as string | null, deletedAt: null,
+    locked: false, trello: 'none', discussions: 0, drafts: 1, dependencies: 0, proofs: 0, other: false }));
+  const teamChange = vi.fn(async (_command: object) => ({}));
+  const teamTrash = vi.fn(async (scope: object) => ({ ...scope, next: null, requests: [], cards: [{ id: 'old', title: 'Old', columnName: 'To Do',
+    revision: 2, archiveStamp: 'b'.repeat(32), archived: false, deletedAt: stamp, plannedDueDate: null, completedAt: null }] }));
+  const changed = vi.fn();
   vi.stubGlobal('studio', {
+    teamCardTrash: teamTrash, teamCardTrashEffects: teamEffects, changeTeamCardTrash: teamChange,
     setCardArchived: archive,
     localCardTrash: trash,
     localCardTrashEffects: effects,
     cardRunGate: async (cardId: string) => ({ projectId: 'p', cardId, dependencies: [] }),
-    hostedTeamMemberActivity: async () => owner ? { ownerMemberId: 'owner', observedAt: stamp, runs: [], recent: [] } : null,
+    hostedTeamMemberActivity: async () => owner ? { ownerMemberId: 'owner', observedAt: stamp, runs: [], recent: [], ...activity } : null,
   });
   const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
   proto.showModal = function () { this.open = true; };
@@ -54,7 +61,7 @@ async function localMenu(layout: 'kanban' | 'table', initial = base, owner = fal
     proto.showModal = show; proto.close = close;
     host.remove(); localStorage.clear(); vi.unstubAllGlobals();
   });
-  const render = (snapshot: ProjectSnapshot) => act(async () => { root.render(<BoardView snapshot={snapshot} mutate={mutate} />); });
+  const render = (snapshot: ProjectSnapshot) => act(async () => { root.render(<BoardView snapshot={snapshot} mutate={mutate} onTeamCardChanged={changed} />); });
   const click = (button: HTMLButtonElement) => act(async () => button.click());
   const command = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')]
     .find(button => button.textContent?.trim() === label)!;
@@ -62,7 +69,7 @@ async function localMenu(layout: 'kanban' | 'table', initial = base, owner = fal
   await render(initial);
   const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog.card-trash-change button')]
     .find(entry => entry.textContent?.trim() === label)!;
-  return { host, confirm, archive, effects, trash, render, click, open, command, button };
+  return { host, confirm, archive, effects, trash, render, click, open, command, button, teamEffects, teamChange, teamTrash, changed };
 }
 
 describe('local trash', () => {
@@ -142,6 +149,47 @@ describe('local trash', () => {
   });
 });
 
+describe('trash of a team on this device', () => {
+  const hosted = { ...base, team: { workspaceId: 'local', revisions: { active: 4, archived: 7 } } };
+  const scope = { workspaceId: 'local', projectId: 'p', expectedMemberId: 'owner' };
+  const change = () => document.querySelector('dialog.card-trash-change');
+
+  it('sends the exact card through the team server and refreshes the board', async () => {
+    const { command, open, click, button, teamEffects, teamChange, trash, changed, host } = await localMenu('kanban', hosted, true);
+    await open();
+    await click(command('In den Papierkorb'));
+    expect(teamEffects).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: 'active' });
+    expect(change()?.textContent).toContain('verschwindet für alle vom Board');
+    expect(teamChange).not.toHaveBeenCalled();
+    await click(button('In den Papierkorb'));
+    expect(teamChange).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId: 'active', action: 'trash', expectedRevision: 4,
+      expectedArchiveStamp: 'a'.repeat(32), expectedArchivedAt: null, confirmed: true, mutationId: expect.any(String) });
+    expect(trash).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalled();
+    expect(host.querySelector('.board-bulk-result')?.textContent).toContain('Papierkorb');
+  });
+
+  it('stops when the card changed after the board was read', async () => {
+    const { command, open, click, button, teamEffects, teamChange } = await localMenu('table', hosted, true);
+    teamEffects.mockResolvedValueOnce({ ...await teamEffects({}), revision: 5 });
+    await open();
+    await click(command('In den Papierkorb'));
+    expect(change()?.querySelector('[role=alert]')?.textContent).toContain('geändert');
+    expect(button('In den Papierkorb').disabled).toBe(true);
+    expect(teamChange).not.toHaveBeenCalled();
+  });
+
+  it('opens the shared trash from the board menu and marks waiting suggestions', async () => {
+    const { host, click, teamTrash } = await localMenu('kanban', hosted, true, { pendingTrashRequests: true, pendingArchiveRequests: true });
+    const entry = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('.board-more-tools button')].find(item => item.textContent?.includes(text));
+    expect(host.querySelector('.board-archive-pending')?.textContent).toContain('Archiv, Papierkorb');
+    expect(entry('Archiv · Review nötig')).toBeDefined();
+    await click(entry('Papierkorb')!);
+    expect(teamTrash).toHaveBeenCalledExactlyOnceWith(scope);
+    expect(document.querySelector('dialog.card-trash[open]')?.textContent).toContain('Old');
+  });
+});
+
 describe('local archive menu', () => {
   it.each(['kanban', 'table'] as const)('confirms archive and restore in the %s menu', async layout => {
     const { host, confirm, archive, click, open, command } = await localMenu(layout);
@@ -194,7 +242,6 @@ describe('local archive menu', () => {
       ...base, team: { workspaceId: 'local', revisions: { active: 4, archived: 7 } },
     }, true);
     await open();
-    expect(command('In den Papierkorb')).toBeUndefined();
     await click(command('Karte archivieren'));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('alle im Team'));
     expect(archive).toHaveBeenCalledWith(expect.objectContaining({ expected: expect.objectContaining({

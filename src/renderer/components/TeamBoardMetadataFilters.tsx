@@ -8,15 +8,16 @@ import './team-board-metadata-filters.css';
 import type { ReviewData } from './useBoardReviewData';
 import { ReviewFilter } from './BoardReviews';
 import { useBoardAreaFilter } from './BoardAreaFilter';
+import { referenceText } from './card-reference-language';
 
 type Metadata = Pick<CollaborativeTeamBoard['cards'][number], 'priority' | 'labels'> &
-  Partial<Pick<CollaborativeTeamBoard['cards'][number], 'planningArea'>>;
+  Partial<Pick<CollaborativeTeamBoard['cards'][number], 'planningArea' | 'id'>>;
 const planningArea = (card: Metadata) => card.planningArea;
 const labelKey = (name: string) => name.toLocaleLowerCase('de-DE');
 
 /** Match only the current authenticated projection. Never persist project text as a preference. */
 export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefined, language: LanguagePreference, reviews?: ReviewData,
-  assignee?: { label: string; control: ReactNode }) {
+  assignee?: { label: string; control: ReactNode }, references?: ReadonlySet<string>) {
   const t = boardLabels(language);
   const [priority, setPriority] = useState<Metadata['priority'] | ''>('');
   const [selected, setSelected] = useState('');
@@ -35,9 +36,11 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
 
   const area = useBoardAreaFilter(cards, planningArea, language);
 
-  const active = Boolean(priority || label || area.key || reviews?.filter || assignee?.label);
-  const reset = () => { setPriority(''); setSelected(''); area.reset(); reviews?.setFilter(''); };
+  const [onlyReferences, setOnlyReferences] = useState(false);
+  const active = Boolean(priority || label || area.key || onlyReferences || reviews?.filter || assignee?.label);
+  const reset = () => { setPriority(''); setSelected(''); setOnlyReferences(false); area.reset(); reviews?.setFilter(''); };
   const matches = (card: Metadata) => (!priority || priority === card.priority) && area.matches(card)
+    && (!onlyReferences || Boolean(card.id && references?.has(card.id)))
     && (!label || Boolean(card.labels?.some(name => labelKey(name) === selected)));
   const controls = <details className="board-filter-options remote-team-metadata-filter"
     onBlur={event => {
@@ -69,10 +72,18 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
           {labels.map(name => <option key={name} value={name}>{name}</option>)}
         </select>
       </label>}
+      {(!!references?.size || onlyReferences) && <label>
+        <span>{t('status')}</span>
+        <select aria-label={t('byArchive')} value={onlyReferences ? 'references' : ''} onChange={event => setOnlyReferences(!!event.currentTarget.value)}>
+          <option value="">{t('activeCards')}</option>
+          <option value="references">{referenceText(language)('references')} ({references?.size ?? 0})</option>
+        </select>
+      </label>}
       {reviews && <ReviewFilter model={reviews} />}
     </div>
   </details>;
   return { active, matches, controls, reset,
-    labels: [assignee?.label ?? '', priority && t(priority), area.label, label, reviews?.filter ? reviews.t('checks') : ''],
-    scopeKey: JSON.stringify([priority, label, ...(reviews?.filter ? [reviews.filter] : []), ...(area.key ? ['area', area.key] : [])]) };
+    labels: [assignee?.label ?? '', priority && t(priority), area.label, label, onlyReferences ? referenceText(language)('references') : '', reviews?.filter ? reviews.t('checks') : ''],
+    scopeKey: JSON.stringify([priority, label, ...(reviews?.filter ? [reviews.filter] : []), ...(area.key ? ['area', area.key] : []),
+      ...(onlyReferences ? ['references'] : [])]) };
 }

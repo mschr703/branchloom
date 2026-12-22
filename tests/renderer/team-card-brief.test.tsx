@@ -2,8 +2,10 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { TeamCardBrief } from '../../src/renderer/components/TeamCardBrief';
+import { TeamCardDescription } from '../../src/renderer/components/TeamCardDescription';
 import type { TeamCardBrief as Brief } from '../../src/shared/team-card-brief';
+
+vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({ TeamCardDraftEditor: () => null }));
 
 const scope = { workspaceId: 'ws', projectId: 'p', expectedMemberId: 'reader', cardId: 'i', expectedRevision: 3 };
 const reply: Brief = { workspaceId: 'ws', projectId: 'p', memberId: 'reader', cardId: 'i', revision: 3, description: 'Accepted' };
@@ -16,7 +18,9 @@ function setup(read: () => Promise<Brief | null>) {
   return {
     host,
     render: async (change: Partial<typeof scope> = {}) => act(async () => {
-      root.render(<TeamCardBrief language="de" scope={{ ...scope, ...change }} />);
+      const { expectedRevision, ...target } = { ...scope, ...change };
+      root.render(<TeamCardDescription language="de" scope={target} revision={expectedRevision} readable reviewable cardTitle="Card" canEdit={false}
+        onAccepted={() => undefined} onPending={() => undefined} />);
     }),
     close: async () => act(async () => root.unmount()),
   };

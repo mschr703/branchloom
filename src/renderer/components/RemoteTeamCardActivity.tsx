@@ -4,6 +4,7 @@ import { useId, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, ChevronDown } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamPresenceMember } from '../../shared/team-presence';
+import { cardDetailLabels } from './card-detail-language';
 import { projectMemberColor } from '../../shared/team-member-color';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import './team-member-color.css';
@@ -145,27 +146,27 @@ export function CardRunReport({ card, observedAt, offline, members, language = '
   </>;
 }
 
-export function OpenCardActivity({ card, observedAt, members, people = [], language = 'de' }: {
+/** Others on this card in one line each for editing and viewing, followed by a reported run. */
+export function OpenCardActivity({ card, observedAt, members, people = [], onOpenRun, language = 'de' }: {
   language?: LanguagePreference;
-  card: Card; observedAt: string; members: Roster; people?: TeamPresenceMember[];
+  card: Card; observedAt: string; members: Roster; people?: TeamPresenceMember[]; onOpenRun?: () => void;
 }) {
   if (!card.memberRun && !card.runningSince && !people.length) return null;
   const t = boardLabels(language);
-  const ordered = [...people].sort((a, b) => Number(Boolean(b.editing)) - Number(Boolean(a.editing)));
-  const personRow = (person: TeamPresenceMember) => <div key={person.memberId} className="remote-card-people"
-    data-editing={person.editing === true}>
-    <Face person={person} members={members} />
-    <span><bdi>{person.displayName}</bdi> {activity(person.editing === true, false, language)}</span>
+  const row = (group: TeamPresenceMember[]) => group.length > 0 && <div className="remote-card-people" data-editing={group[0]!.editing === true}>
+    <PeerNames people={group.slice(0, 3)} members={members} language={language} />
+    {group.length > 3 && <details>
+      <summary>{boardCount(language, 'morePeople', group.length - 3)}</summary>
+      <PeerNames people={group.slice(3)} members={members} language={language} />
+    </details>}
   </div>;
   return <div className="remote-open-card-activity" role="group" aria-label={t('activity')}>
-    {ordered.slice(0, 3).map(personRow)}
-    {ordered.length > 3 && <details>
-      <summary>{boardCount(language, 'morePeople', ordered.length - 3)}</summary>
-      {ordered.slice(3).map(personRow)}
-    </details>}
+    {row(people.filter(person => person.editing))}
+    {row(people.filter(person => !person.editing))}
     {(card.memberRun || card.runningSince) && <div className="remote-open-card-run"
       data-report={reportedCardState(card, observedAt, false)}>
       <CardRunReport language={language} card={card} observedAt={observedAt} offline={false} members={members} />
+      {onOpenRun && <button type="button" className="text-button" onClick={onOpenRun}>{cardDetailLabels(language)('toExecution')}</button>}
     </div>}
   </div>;
 }

@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import * as Y from 'yjs';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
 import type { LanguagePreference } from '../language';
 import { detailCopy } from './TeamCardBrief';
+import { draftLabels, type DraftText } from './team-draft-language';
 import './team-workspace-view.css';
 import './team-member-color.css';
 
@@ -16,6 +17,9 @@ type SelectionAnchor = { doc: Y.Doc; start: Y.RelativePosition; end: Y.RelativeP
   direction: HTMLTextAreaElement['selectionDirection'] };
 type CompositionDraft = { doc: Y.Doc; original: string };
 type VisibleDraft = { doc: Y.Doc; text: string };
+/** Problems the editor words itself. Anything else is the exact message of a failed request. */
+type DraftProblem = '' | { key: DraftText } | { message: string };
+export type SharedDraftState = { text: string; ready: boolean; saved: boolean };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 function changedText(previous: string, value: string): { start: number; end: number; inserted: string } {
@@ -27,9 +31,25 @@ function changedText(previous: string, value: string): { start: number; end: num
   return { start, end: previous.length - suffix, inserted: value.slice(start, value.length - suffix) };
 }
 
+/** The same start in the same draft gets the same ID. Two people who begin at once then share one text instead of doubling it. */
+function startId(state: Uint8Array, value: string): number {
+  let hash = 0x811c9dc5;
+  for (const byte of [...state, ...new TextEncoder().encode(value)]) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  return hash;
+}
+
 /** Collaborative text is still a proposal; this editor never changes the accepted card. */
-export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle, canEdit, onCardChanged, projectMembers, ownMemberId, language }: {
+export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle, canEdit, onCardChanged, projectMembers, ownMemberId, language,
+  embedded, collapsed, start, onState, children }: {
   ownMemberId?: string; language?: LanguagePreference;
+  /** Part of a card that already names its people and its description. */
+  embedded?: boolean;
+  /** Hides the text field. Connection problems and people who edit stay visible. */
+  collapsed?: boolean;
+  /** A new token focuses the field and fills an empty draft with this text first. */
+  start?: { token: number; text: string };
+  onState?: (state: SharedDraftState) => void;
+  children?: ReactNode;
   workspaceId: string; projectId: string; cardId: string; cardTitle: string; canEdit: boolean;
   onCardChanged?: () => void;
   projectMembers?: TeamProjectMember[] | null;
@@ -46,11 +66,11 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   const [text, setText] = useState('');
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [status, setStatus] = useState('Lade Entwurf…');
+  const [status, setStatus] = useState<DraftText>('loading');
   const [members, setMembers] = useState<PresentMember[]>([]);
   const [fallbackMembers, setFallbackMembers] = useState<TeamProjectMember[] | null>(null);
   const [streamStatus, setStreamStatus] = useState<'connecting' | 'live' | 'interrupted'>('connecting');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<DraftProblem>('');
   const [accessLost, setAccessLost] = useState(false);
   const [conflictText, setConflictText] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
@@ -71,10 +91,8 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     conflictRef.current = true;
     setConflictText(value);
     setText(value);
-    setStatus(rightsChanged ? 'Lokale Eingabe · nicht gesendet' : 'Konflikt · nicht synchronisiert');
-    setError(rightsChanged
-      ? 'Die Eingabe war beim Rechtewechsel noch nicht abgeschlossen. Sie wurde nicht gesendet. Kopiere sie bei Bedarf, bevor du den gespeicherten Stand lädst.'
-      : 'Eine gleichzeitige Änderung betrifft dieselbe Textstelle. Deine Eingabe wurde nicht gesendet. Kopiere sie bei Bedarf, bevor du den gespeicherten Stand lädst.');
+    setStatus(rightsChanged ? 'local' : 'conflict');
+    setError({ key: rightsChanged ? 'localHint' : 'conflictHint' });
     visibleDraftRef.current?.doc.destroy(); visibleDraftRef.current = null;
   };
 
@@ -133,7 +151,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     setAccessLost(false);
     setRevision(0);
     setError('');
-    setStatus('Lade Entwurf…');
+    setStatus('loading');
     setMembers([]);
     setStreamStatus('connecting');
     let active = true;
@@ -180,13 +198,13 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       selectionRestoreRef.current = null;
       conflictRef.current = false; setConflictText(null);
       setText(''); setRevision(0); setReady(false); setMembers([]); setAccessLost(true);
-      setStatus('Zugang geändert');
-      setError('Der Teamzugang hat sich geändert. Öffne den Entwurf erneut, um den aktuellen Stand zu laden.');
+      setStatus('access');
+      setError({ key: 'accessHint' });
       return true;
     };
-    const syncFailed = (reason: unknown, label = 'Nicht synchronisiert') => {
+    const syncFailed = (reason: unknown, label: DraftText = 'unsaved') => {
       if (!active || loseAccess(reason) || conflictRef.current) return;
-      setStatus(label); setError(messageOf(reason));
+      setStatus(label); setError({ message: messageOf(reason) });
     };
     const resume = () => canEditRef.current ? window.studio.resumeTeamCardDraftUpdates(source) : Promise.resolve(0);
     const applyRemote = (update: string) => {
@@ -219,7 +237,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       while (active && canEditRef.current && pending.length) {
         const next = pending[0]!;
         try {
-          if (!conflictRef.current) setStatus('Synchronisiere…');
+          if (!conflictRef.current) setStatus('syncing');
           const saved = await window.studio.updateTeamCardDraft({ ...source, ...next });
           if (!active) return;
           pending.shift();
@@ -231,13 +249,13 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
         }
       }
       sending = false;
-      if (active && !pending.length && !conflictRef.current) setStatus('Synchronisiert');
-      if (active && pending.length && !canEditRef.current && !conflictRef.current) setStatus('Nicht synchronisiert');
+      if (active && !pending.length && !conflictRef.current) setStatus('saved');
+      if (active && pending.length && !canEditRef.current && !conflictRef.current) setStatus('unsaved');
     };
     retrySyncRef.current = async () => {
       if (!active || recovering || sending || polling || (pending.length && !canEditRef.current)) return;
       recovering = true;
-      setStatus('Synchronisiere…');
+      setStatus('syncing');
       try {
         await flush();
         if (!active || pending.length) return;
@@ -247,7 +265,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
         if (!active || pending.length || conflictRef.current) return;
         applyRemote(draft.update);
         setRevision((value) => Math.max(value, draft.revision));
-        setError(''); setStatus('Synchronisiert');
+        setError(''); setStatus('saved');
       } catch (reason) {
         syncFailed(reason);
       } finally { recovering = false; }
@@ -303,19 +321,19 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
         applyRemote(draft.update);
         for (const item of pendingOnDisk) applyRemote(item.update);
         setRevision((current) => Math.max(current, draft.revision));
-        setStatus(pendingOnDisk.length ? 'Wiederhole ausstehende Änderungen…' : 'Synchronisiert');
+        setStatus(pendingOnDisk.length ? 'resuming' : 'saved');
         if (pendingOnDisk.length) {
           await resume();
           if (!active) return;
           const current = await window.studio.teamCardDraft(source);
           if (!active) return;
           applyRemote(current.update); setRevision((value) => Math.max(value, current.revision));
-          setStatus('Synchronisiert');
+          setStatus('saved');
         }
         loaded = true; setReady(true);
         setError('');
       } catch (reason) {
-        syncFailed(reason, 'Nicht verbunden');
+        syncFailed(reason, 'offline');
       } finally { loadingInitial = false; }
     };
     void loadInitial();
@@ -329,8 +347,8 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
         if (!active) return;
         applyRemote(draft.update); setRevision((value) => Math.max(value, draft.revision));
         if (pending.length) void flush();
-        else if (!conflictRef.current) { setStatus('Synchronisiert'); setError(''); }
-      }).catch((reason: unknown) => syncFailed(reason, 'Nicht verbunden'))
+        else if (!conflictRef.current) { setStatus('saved'); setError(''); }
+      }).catch((reason: unknown) => syncFailed(reason, 'offline'))
         .finally(() => { polling = false; });
     }, 5_000);
     const unsubscribe = window.studio.onTeamDraftEvent((event) => {
@@ -369,6 +387,28 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       retrySyncRef.current = () => undefined;
     };
   }, [workspaceId, projectId, cardId, retryToken]);
+
+  const [startedWith, setStartedWith] = useState(0);
+  useEffect(() => {
+    const document = documentRef.current;
+    if (!start || start.token === startedWith || !document || !ready || !canEdit || conflictRef.current) return;
+    setStartedWith(start.token);
+    if (start.text && !document.getText('body').length) {
+      const copy = new Y.Doc();
+      const state = Y.encodeStateAsUpdate(document);
+      Y.applyUpdate(copy, state);
+      copy.clientID = startId(state, start.text);
+      const before = Y.encodeStateVector(copy);
+      copy.getText('body').insert(0, start.text);
+      Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, before), 'start');
+      copy.destroy();
+      setText(document.getText('body').toString());
+    }
+    textareaRef.current?.focus();
+  }, [start, startedWith, ready, canEdit]);
+
+  const saved = ready && status === 'saved' && !error;
+  useEffect(() => { onState?.({ text, ready, saved }); }, [text, ready, saved]);
 
   const edit = (value: string) => {
     const document = documentRef.current;
@@ -458,35 +498,38 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     setText(merged);
   };
 
+  const label = draftLabels(language ?? 'de');
   const t = language && detailCopy(language);
   const others = ownMemberId ? members.filter(member => member.memberId !== ownMemberId) : members;
   const editors = others.filter((member) => member.editing);
-  const viewers = others.filter((member) => !member.editing);
+  const viewers = embedded ? [] : others.filter((member) => !member.editing);
   const colorMembers = projectMembers === undefined ? fallbackMembers : projectMembers;
   const names = (people: PresentMember[], together = false) => people.map((member, index) =>
     <Fragment key={member.memberId}>
-      {index > 0 && (together && index === people.length - 1 ? ' und ' : ', ')}
+      {index > 0 && (together && index === people.length - 1 ? label('and') : ', ')}
       <span className="team-card-presence-person" data-color={projectMemberColor(member.memberId, colorMembers)}>
         {member.displayName}
       </span>
     </Fragment>);
 
-  return <section className="team-card-draft" aria-label={`Gemeinsamer Entwurf für ${cardTitle}`}>
-    <div className="team-card-draft-heading"><div>
+  // Nobody writes here right now. A draft that says nothing needs no status of its own.
+  const quiet = collapsed || (embedded && status === 'saved' && !text);
+  return <section className="team-card-draft" aria-label={label('region', cardTitle)}>
+    <div className="team-card-draft-heading" hidden={quiet && !error}>{!embedded && <div>
       {t ? <><h4>{t('draft')}</h4><p>{t('draftHint')}</p></> :
         <><h3>{cardTitle}</h3><p>Gemeinsamer Entwurf · noch nicht als Kartenbeschreibung übernommen</p></>}
-    </div>
-      <span className="team-card-save-state" data-state={error ? 'error' : status === 'Synchronisiert' ? 'saved' : 'pending'} role="status">{status}{revision ? ` · Stand ${revision}` : ''}</span></div>
-    {!accessLost && <div className="team-card-presence" aria-live="polite">
-      <span className="team-card-presence-state" data-state={streamStatus}>
-        {streamStatus === 'live' ? 'Live verbunden' : streamStatus === 'connecting' ? 'Live-Verbindung wird aufgebaut…' : 'Live-Verbindung unterbrochen'}</span>
-      {streamStatus === 'live' && editors.length ? <span className="team-card-presence-editing" data-together={editors.length > 1}>
-        {editors.length === 1 && 'Bearbeitet gerade: '}{names(editors, true)}
-        {editors.length > 1 && ' bearbeiten gemeinsam den Entwurf.'}
-      </span> : null}
-      {streamStatus === 'live' && viewers.length ? <span>Geöffnet von: {names(viewers)}</span> : null}
-      {streamStatus === 'interrupted' ? <span>Der regelmäßige Abgleich versucht weiter zu verbinden.</span> : null}
     </div>}
+      <span className="team-card-save-state" data-state={error ? 'error' : status === 'saved' ? 'saved' : 'pending'} role="status">{label(status)}{revision && !embedded ? ` · ${label('version', revision)}` : ''}</span></div>
+    {!accessLost && !(quiet && collapsed) && <div className="team-card-presence" aria-live="polite">
+      <span className="team-card-presence-state" data-state={streamStatus}>{label(streamStatus)}</span>
+      {streamStatus === 'live' && editors.length ? <span className="team-card-presence-editing" data-together={editors.length > 1}>
+        {editors.length === 1 && label('editing')}{names(editors, true)}
+        {editors.length > 1 && label('together')}
+      </span> : null}
+      {streamStatus === 'live' && viewers.length ? <span>{label('viewing')}{names(viewers)}</span> : null}
+      {streamStatus === 'interrupted' ? <span>{label('retrying')}</span> : null}
+    </div>}
+    <div hidden={collapsed && conflictText === null}>
     <textarea ref={textareaRef} value={text} onChange={(event) => {
       const value = event.currentTarget.value;
       if (compositionRef.current) { setText(value); return; }
@@ -495,19 +538,21 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
       edit(value);
     }} onCompositionStart={startComposition} onCompositionEnd={(event) => endComposition(event.currentTarget)}
       disabled={!ready} readOnly={!canEdit || conflictText !== null} maxLength={20_000}
-      aria-label={conflictText !== null ? 'Nicht gesendeten Kartenentwurf kopieren' : canEdit ? 'Gemeinsamen Kartenentwurf bearbeiten' : 'Gemeinsamen Kartenentwurf lesen'}
+      aria-label={label(conflictText !== null ? 'copyLabel' : canEdit ? 'editLabel' : 'readLabel')}
       placeholder={t ? (canEdit ? t('write') : '') : 'Was soll das Team an dieser Karte planen?'} />
-    {!canEdit ? <p className="team-workspace-muted">Für dieses Projekt ist dein Zugang auf Lesen begrenzt.</p> : null}
-    {error ? <div className="team-card-sync-error inline-error" role="alert"><p>{error}</p>
-      {!accessLost && <p>Eingaben ohne Host-Bestätigung bleiben hier sichtbar. Geschütztes lokales Speichern kann bei diesem Fehler nicht vorausgesetzt werden.</p>}
+    {!canEdit ? <p className="team-workspace-muted">{label('readOnly')}</p> : null}
+    {children}
+    </div>
+    {error ? <div className="team-card-sync-error inline-error" role="alert"><p>{'key' in error ? label(error.key) : error.message}</p>
+      {!accessLost && <p>{label('keep')}</p>}
       {(!ready || canEdit || conflictText !== null) && <button type="button" className="text-button" onClick={() => {
         if (conflictText !== null) {
-          if (!window.confirm('Nicht gesendete lokale Eingabe verwerfen und den gespeicherten Entwurf laden?')) return;
+          if (!window.confirm(label('discard'))) return;
           conflictRef.current = false; setConflictText(null); setError('');
           setText(documentRef.current?.getText('body').toString() ?? '');
           retrySyncRef.current();
         } else if (ready) retrySyncRef.current();
         else setRetryToken((value) => value + 1);
-      }}>{conflictText !== null ? 'Gespeicherten Stand laden' : ready ? 'Jetzt synchronisieren' : 'Erneut verbinden'}</button>}</div> : null}
+      }}>{label(conflictText !== null ? 'loadSaved' : ready ? 'syncNow' : 'reconnect')}</button>}</div> : null}
   </section>;
 }

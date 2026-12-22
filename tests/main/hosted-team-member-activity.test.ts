@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamLocalService } from '../../src/main/team-local-service';
-import { acceptTeamMemberInvite } from '../../src/main/team-workspace';
+import { changeTeamCardTrash, readTeamTrashEffects } from '../../src/main/team-card-trash';
+import { acceptTeamMemberInvite, authenticateTeamMember } from '../../src/main/team-workspace';
 import { StudioStore } from '../../src/main/store';
 
 const secure = {
@@ -61,6 +62,17 @@ it('shows only bounded active member reports to the authenticated owner without 
     expect((await host.hostedMemberActivity(project.id))?.runs).toEqual([]);
     expect((await host.hostedMemberActivity(project.id))?.recent.map((item) => item.runId))
       .toEqual(expect.arrayContaining([runId, finishedId]));
+    expect(await host.hostedMemberActivity(project.id)).not.toHaveProperty('pendingTrashRequests');
+    const editor = await host.invite(project.id, 'editor');
+    const { credential } = acceptTeamMemberInvite(store.db, editor.inviteSecret, 'Editor');
+    const target = { workspaceId: workspace.workspaceId, projectId: project.id, expectedMemberId: authenticateTeamMember(store.db, credential).id,
+      cardId: expiredCard.id };
+    const { revision, archiveStamp } = readTeamTrashEffects(store, credential, project.id, expiredCard.id);
+    changeTeamCardTrash(store, credential, { ...target, action: 'propose', reason: 'Twice', expectedRevision: revision,
+      expectedArchiveStamp: archiveStamp, mutationId: randomUUID(), confirmed: true });
+    const waiting = await host.hostedMemberActivity(project.id);
+    expect(waiting).toMatchObject({ pendingTrashRequests: true });
+    expect(waiting).not.toHaveProperty('pendingArchiveRequests');
     const saved = await connections.get(workspace.workspaceId);
     await connections.save({ ...saved!, memberId: member.id });
     await expect(host.hostedMemberActivity(project.id)).rejects.toThrow('owner credential');

@@ -142,13 +142,14 @@ export function TeamCardArchiveAction({ scope, language, disabled, card, onSaved
   </div>;
 }
 
-export function TeamCardArchive(props: Props & { pending?: boolean }) {
+/** `reviewOnly` is for a board that opens its archive itself. Then only waiting suggestions need this entry. */
+export function TeamCardArchive({ reviewOnly, ...props }: Props & { pending?: boolean; reviewOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   return <>
-    <button className="text-button team-archive-open" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    {(!reviewOnly || props.pending) && <button className="text-button team-archive-open" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <Archive size={15} aria-hidden /> {boardLabels(props.language)('archive')}
       {props.pending && <> · {boardLabels(props.language)('reviewNeeded')}</>}
-    </button>
+    </button>}
     {open && <ArchiveDialog {...props} close={() => setOpen(false)} />}
   </>;
 }

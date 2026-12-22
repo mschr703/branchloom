@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { Card } from '../shared/types';
 import { titleRelevance } from './project-card-context';
-import { withheldCardDescription } from './team-card-brief';
+import { READ_DESCRIPTION, withheldCardDescription } from './team-card-brief';
 import { teamMemberHasProjectCapability } from './team-workspace';
 
 const MAX_CARDS = 8;
@@ -23,7 +23,7 @@ export const PROTECTED_REPLY_NOTICE =
 
 /** Same right as opening an approved description. An answer made from it never widens that circle. */
 export function mayOpenDescriptions(db: Database.Database, memberId: string, projectId: string): boolean {
-  return teamMemberHasProjectCapability(db, memberId, projectId, 'start_agent');
+  return teamMemberHasProjectCapability(db, memberId, projectId, READ_DESCRIPTION);
 }
 
 export function visibleReply(row: { body: string; cited_cards_json: string; protected_json: string | null }, allowed: boolean):

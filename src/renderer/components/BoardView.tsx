@@ -1,8 +1,9 @@
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { CardReferenceDialog, ReferenceMark, type ReferenceAction } from './CardReference';
 import { referenceText } from './card-reference-language';
-import { localTrash } from '../card-trash-source';
+import { hostedTrashScope, localTrash, sharedTrash } from '../card-trash-source';
 import { CardTrashButton } from './CardTrash';
+import { TeamCardArchive } from './TeamCardArchive';
 import { localArchiveText } from './local-archive-language';
 import { cardTrashText } from './card-trash-language';
 import { BoardTools, ResetBoardFilters } from './BoardTools';
@@ -424,8 +425,11 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     } finally { setBulkBusy(false); }
   }
 
+  const hostedScope = hostedTrashScope(snapshot, memberActivity?.ownerMemberId);
+  const refreshTeam = () => { void onTeamCardChanged?.().catch(() => undefined); };
+  const trashPlace = (item: { archived: boolean; columnName: string }) => (item.archived ? t('archive') + ' · ' : '') + item.columnName;
   const cardCommands: LocalCardCommands = { snapshot, language, mutate, activity: memberActivity, bulk: bulkMode || bulkBusy,
-    onOpenSession: id => openBoardCard(id, true), onAnnounce: setAnnouncement, onNotice: setBulkNotice };
+    onOpenSession: id => openBoardCard(id, true), onAnnounce: setAnnouncement, onNotice: setBulkNotice, onTeamChange: refreshTeam };
   return <BoardReviews model={reviews} cards={snapshot.cards} visible={visibleCards} columns={columns}
     preferenceId={snapshot.project.id} blocked={bulkMode || bulkBusy}>
     <div className="board-page">
@@ -436,14 +440,22 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
         onOpenCard={openBoardCard} />}
       <div className="board-header-tools">
       <button className="project-pause-button" type="button" aria-label={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} title={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} disabled={runPauseState === 'requested'} onClick={() => void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: runPauseState === 'active' }))}>{runPauseState === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')}</span></button>
-        <BoardTools language={language}>
+        <BoardTools language={language} pendingArchive={!!hostedScope && memberActivity?.pendingArchiveRequests}
+          pendingTrash={!!hostedScope && memberActivity?.pendingTrashRequests}>
           <button type="button" className="secondary-button" onClick={event => {
             event.currentTarget.closest('details')!.open = false;
             setVisibility(visibility === 'archived' ? 'active' : 'archived');
           }}><Archive size={16} aria-hidden />{visibility === 'archived' ? t('activeCards') : t('archive') + ' (' + archivedCount + ')'}</button>
         {!snapshot.team && <CardTrashButton key={'trash-' + snapshot.project.id} language={language} count={snapshot.trash?.count ?? 0}
-          source={localTrash(snapshot.project.id, mutate, item => (item.archived ? t('archive') + ' · ' : '') + item.columnName)}
+          source={localTrash(snapshot.project.id, mutate, trashPlace)}
           disabled={bulkMode || bulkBusy} waiting={snapshot.queue?.state === 'running' ? localArchiveText[language].queue : undefined} />}
+        {hostedScope && <>
+          <TeamCardArchive scope={hostedScope} language={language} disabled={bulkMode || bulkBusy} reviewOnly
+            pending={memberActivity?.pendingArchiveRequests} onSaved={refreshTeam} />
+          <CardTrashButton team language={language} source={sharedTrash(hostedScope, trashPlace)} pending={memberActivity?.pendingTrashRequests}
+            disabled={bulkMode || bulkBusy} waiting={snapshot.queue?.state === 'running' ? localArchiveText[language].queue : undefined}
+            onChanged={refreshTeam} />
+        </>}
         {!snapshot.team && <ProjectPlanningButton boardMenu scope={{ projectId: snapshot.project.id }} language={language} className="secondary-button"
           disabled={bulkMode || bulkBusy} onApplied={onTeamCardChanged} />}
         <button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title={t('prepareHint')}><MessageCircle size={16} /> {t('prepare')}</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> {t('trello')}</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} />
@@ -553,6 +565,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       focusDesignReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'design' ? checkTarget : null}
       focusDisclosureReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'disclosure' ? checkTarget : null}
       teamReviewFocus={reviewTarget?.cardId === selected.id ? reviewTarget : null} onTeamCardChanged={onTeamCardChanged}
+      ownerMemberId={memberActivity?.ownerMemberId}
       onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenDesignOverview={onOpenDesignOverview} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null}
       focusWorktree={checkTarget?.cardId === selected.id && checkTarget.kind === 'worktree' && !snapshot.team && !selected.archivedAt
         ? checkTarget : undefined}

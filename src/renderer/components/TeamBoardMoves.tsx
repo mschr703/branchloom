@@ -120,8 +120,9 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
   }
   const drag = useBoardCardDrag(board?.cards ?? [], move, { enabled: active && !busy && !choice,
     canLift: movable, canDrop: allowed });
+  const result = feedback && <p className={feedback.failed ? 'inline-error' : feedback.quiet ? 'sr-only' : 'inline-note'}
+    role={feedback.failed ? 'alert' : 'status'}>{feedback.text}</p>;
   const control = <>
-    {feedback && <p className={feedback.failed ? 'inline-error' : feedback.quiet ? 'sr-only' : 'inline-note'} role={feedback.failed ? 'alert' : 'status'}>{feedback.text}</p>}
     {choice && available(choice) && <MoveChoice language={language} card={choice.card} target={choice.to}
       columns={columns.filter(c => c.id !== choice.card.columnId)} cancel={() => setChoice(null)}
       confirm={id => { setChoice(null); void send(begin(choice.card, id)); }} />}
@@ -132,6 +133,6 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
     event.preventDefault();
     setChoice(begin(card, ''));
   }
-  return { drag, movable, allowed, control, onKeyDown, busy: busy || !!choice,
+  return { drag, movable, allowed, control, feedback: result, onKeyDown, busy: busy || !!choice,
     openMove: (card: Item) => { if (movable(card)) setChoice(begin(card, '')); } };
 }

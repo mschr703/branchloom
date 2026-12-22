@@ -19,7 +19,7 @@
 .team-planner-table-task { padding: 0 !important; }
 .team-planner-table-task button { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; min-height: 57px; padding: 7px 12px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .team-planner-table-task button:hover strong { text-decoration: underline; text-underline-offset: 2px; }
-.team-planner-table-task:has(.team-table-card-actions .card-quick-trigger) { position: relative; padding-inline-end: 40px; }
+.team-planner-table-task:has(.team-table-card-actions .card-quick-trigger) { position: relative; padding-inline-end: 34px !important; }
 .team-planner-table-task .team-table-card-actions .card-quick-trigger {
   position: absolute;
   display: inline-flex;

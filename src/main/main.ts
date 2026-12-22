@@ -944,6 +944,9 @@ function installIpc(): void {
   bind('reviewTeamCardArchive', (input: Parameters<StudioAPI['reviewTeamCardArchive']>[0]) => teamRemoteClient.reviewCardArchive(input));
   bind('teamCardTrash', (input: Parameters<StudioAPI['teamCardTrash']>[0]) => teamRemoteClient.cardTrash(input));
   bind('teamCardTrashEffects', (input: Parameters<StudioAPI['teamCardTrashEffects']>[0]) => teamRemoteClient.cardTrashEffects(input));
+  bind('teamCardDescription', (input: Parameters<StudioAPI['teamCardDescription']>[0]) => teamRemoteClient.cardDescription(input));
+  bind('teamCardDescriptionVersion', (input: Parameters<StudioAPI['teamCardDescriptionVersion']>[0]) => teamRemoteClient.cardDescriptionVersion(input));
+  bind('acceptTeamCardDescription', (input: Parameters<StudioAPI['acceptTeamCardDescription']>[0]) => teamRemoteClient.acceptCardDescription(input));
   bind('changeTeamCardTrash', (input: Parameters<StudioAPI['changeTeamCardTrash']>[0]) => teamRemoteClient.changeCardTrash(input));
   bind('moveTeamCard', (input: Parameters<StudioAPI['moveTeamCard']>[0]) => teamRemoteClient.moveCard(input));
   bind('teamCardBrief', (input: Parameters<StudioAPI['teamCardBrief']>[0]) => teamRemoteClient.cardBrief(input));

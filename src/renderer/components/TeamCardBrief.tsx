@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { LanguagePreference } from '../language';
 import type { TeamCardBriefRequest as Scope } from '../../shared/team-card-brief';
+import { cardDetailLabels } from './card-detail-language';
 
 function row(de: string, en: string, fr: string, zh: string, ru: string) {
   return { de, en, fr, 'zh-CN': zh, ru };
@@ -23,47 +24,52 @@ const labels = {
 };
 export const detailCopy = (language: LanguagePreference) => (key: keyof typeof labels) => labels[key][language];
 
-type Result = { state: 'loading' | 'old' | 'unavailable' | 'hidden' } | { state: 'ready'; text: string };
+type Result = { state: 'loading' | 'old' | 'unavailable' | 'hidden' | 'denied' } | { state: 'ready'; text: string };
 
-export function TeamCardBrief({ scope, language }: { scope: Scope; language: LanguagePreference }) {
-  // Remount across accounts, cards and revisions before a prior response can be painted.
-  const key = JSON.stringify([scope.workspaceId, scope.projectId, scope.expectedMemberId, scope.cardId, scope.expectedRevision]);
-  return <Description key={key} {...scope} language={language} />;
-}
-
-function Description({ workspaceId, projectId, expectedMemberId, cardId, expectedRevision, language }: Scope & { language: LanguagePreference }) {
-  const t = detailCopy(language);
-  const [result, setResult] = useState<Result>({ state: 'loading' });
-  const [expanded, setExpanded] = useState(false);
+/** Reads the approved text for exactly this member, card and revision. The team server decides who may see it. */
+export function useCardBrief(scope: Scope | null): [Result | null, () => void] {
+  const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision } = scope ?? {};
+  // An answer for another account or card is never painted. A new revision of the same card replaces its text once it has arrived.
+  const card = scope && JSON.stringify([workspaceId, projectId, expectedMemberId, cardId]);
+  const [result, setResult] = useState<{ card: string | null; value: Result }>({ card: null, value: { state: 'loading' } });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (!card || !workspaceId || !projectId || !expectedMemberId || !cardId || expectedRevision === undefined) return;
     let live = true;
-    setResult({ state: 'loading' });
-    async function read() {
+    const settle = (value: Result) => { if (live) setResult({ card, value }); };
+    setResult(old => old.card === card && old.value.state === 'ready' ? old : { card, value: { state: 'loading' } });
+    async function read(request: Scope) {
       try {
-        const response = await window.studio.teamCardBrief({ workspaceId, projectId, expectedMemberId, cardId, expectedRevision });
-        if (!live) return;
-        if (!response) return setResult({ state: 'old' });
-        if (response.memberId !== expectedMemberId || response.workspaceId !== workspaceId || response.projectId !== projectId ||
-            response.cardId !== cardId || response.revision !== expectedRevision) return setResult({ state: 'unavailable' });
-        setResult(response.description === null ? { state: 'hidden' } : { state: 'ready', text: response.description });
-      } catch {
-        if (live) setResult({ state: 'unavailable' });
+        if (typeof window.studio.teamCardBrief !== 'function') return settle({ state: 'old' });
+        const response = await window.studio.teamCardBrief(request);
+        if (!response) return settle({ state: 'old' });
+        if (response.memberId !== request.expectedMemberId || response.workspaceId !== request.workspaceId || response.projectId !== request.projectId ||
+            response.cardId !== request.cardId || response.revision !== request.expectedRevision) return settle({ state: 'unavailable' });
+        settle(response.description === null ? { state: 'hidden' } : { state: 'ready', text: response.description });
+      } catch (reason) {
+        settle({ state: /not permitted/i.test(reason instanceof Error ? reason.message : String(reason)) ? 'denied' : 'unavailable' });
       }
     }
-    void read();
+    void read({ workspaceId, projectId, expectedMemberId, cardId, expectedRevision });
     return () => { live = false; };
-  }, [workspaceId, projectId, expectedMemberId, cardId, expectedRevision, attempt]);
-  const text = result.state === 'ready' ? result.text : '';
+  }, [card, expectedRevision, attempt]);
+  if (!card) return [null, () => undefined];
+  return [result.card === card ? result.value : { state: 'loading' }, () => setAttempt(value => value + 1)];
+}
+
+export function ApprovedText({ text, language }: { text: string; language: LanguagePreference }) {
+  const t = detailCopy(language);
+  const [expanded, setExpanded] = useState(false);
   const long = text.length > 420 || text.split('\n').length > 8;
-  return <section className="team-card-brief" aria-label={t('title')}>
-    <h4>{t('title')}{result.state === 'ready' && text && <small>{t('current')}</small>}</h4>
-    {result.state === 'ready' && text ? <>
-      <p className={long && !expanded ? 'is-short' : undefined}><bdi>{text}</bdi></p>
-      {long && <button type="button" className="text-button" aria-expanded={expanded}
-        onClick={() => setExpanded(old => !old)}>{t(expanded ? 'less' : 'more')}</button>}
-    </> : <p className="brief-state" role="status">{t(result.state === 'ready' ? 'empty' : result.state)}</p>}
-    {result.state === 'unavailable' && <button className="text-button" type="button"
-      onClick={() => setAttempt(x => x + 1)}>{t('retry')}</button>}
-  </section>;
+  return <div className="team-card-brief">
+    <p className={long && !expanded ? 'is-short' : undefined}><bdi>{text}</bdi></p>
+    {long && <button type="button" className="text-button" aria-expanded={expanded}
+      onClick={() => setExpanded(old => !old)}>{t(expanded ? 'less' : 'more')}</button>}
+  </div>;
+}
+
+export function BriefState({ state, language, reload }: { state: Exclude<Result['state'], 'ready'> | 'empty'; language: LanguagePreference; reload?: () => void }) {
+  const t = detailCopy(language);
+  return <p className="brief-state" role="status">{state === 'denied' ? cardDetailLabels(language)('denied') : t(state)}
+    {state === 'unavailable' && reload && <> <button className="text-button" type="button" onClick={reload}>{t('retry')}</button></>}</p>;
 }

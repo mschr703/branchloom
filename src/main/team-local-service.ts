@@ -8,6 +8,7 @@ import { proofId, PROOF_DENIED, PROOF_UNAVAILABLE, type HostedProofKey, type Hos
 import type { TeamCoordinationLink } from '../shared/team-coordination';
 import { TeamConnectionStore, teamCoordinatorTransport, type SavedTeamConnection,
   type TeamConnectionSecret } from './team-connection-store';
+import { hasArchiveRequests } from './team-archive-requests';
 import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from './team-coordinator-http';
 import { activeTailnetIPv4 } from './team-review-tailnet';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
@@ -45,6 +46,9 @@ export interface TeamTailnetStatus { enabled: boolean; coordinatorUrl: string | 
 
 export interface HostedTeamMemberActivity {
   coordinationByCard?: Record<string, TeamCoordinationLink>;
+  /** Suggestions that wait for this owner. Their content is read only when the owner opens the review. */
+  pendingArchiveRequests?: true;
+  pendingTrashRequests?: true;
   ownerMemberId: string;
   observedAt: string;
   truncated: boolean;
@@ -208,7 +212,10 @@ export class TeamLocalService {
         AND run.state IN ('succeeded','failed')
       ORDER BY run.updated_at DESC, run.id DESC LIMIT 5`)
       .all(owned.row.id, projectId) as HostedTeamMemberActivity['recent'];
+    const owner = authenticateTeamMember(this.store.db, owned.connection.credential);
     return { ownerMemberId: owned.connection.memberId, observedAt,
+      ...(hasArchiveRequests(this.store.db, owner, projectId) ? { pendingArchiveRequests: true } : {}),
+      ...(hasArchiveRequests(this.store.db, owner, projectId, 'trash') ? { pendingTrashRequests: true } : {}),
       coordinationByCard: projectCoordinationLinks(this.store.db, projectId),
       runs: rows.slice(0, 200), recent, truncated: rows.length > 200 };
   }

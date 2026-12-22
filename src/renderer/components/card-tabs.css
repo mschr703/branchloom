@@ -1,0 +1,36 @@
+.card-tabs-bar {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: stretch;
+  background: var(--surface); border-bottom: 1px solid var(--border); margin-bottom: 18px;
+}
+.card-tabs-bar > [role="tablist"] { display: flex; min-width: 0; }
+.card-tabs-bar :is([role="tab"], .card-tabs-more > button, .card-tabs-measure > span) {
+  display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: 38px; padding: 8px 12px 7px; margin: 0;
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted);
+  font: inherit; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; cursor: pointer;
+}
+/* The first tab lines up with the text of the card. */
+.card-tabs-bar :is([role="tab"], .card-tabs-measure > span):first-child { padding-left: 2px; }
+.card-tabs-bar :is(button:hover, [aria-selected="true"]) { color: var(--text); }
+.card-tabs-bar button[role="tab"][aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 600; }
+.card-tabs-bar .card-tabs-measure > span { font-weight: 600; }
+.card-tabs-bar button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.card-tabs-bar svg { flex: none; }
+.card-tab-count { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text); }
+.card-tabs-measure { position: absolute; display: flex; visibility: hidden; height: 0; overflow: hidden; pointer-events: none; }
+.card-tabs-more { position: relative; }
+.card-tabs-menu {
+  position: absolute; right: 0; top: calc(100% + 4px); display: grid; min-width: 190px; padding: 5px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+.card-tabs-menu button {
+  display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 7px 9px; border: 0; border-radius: 5px;
+  background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.card-tabs-menu button:is(:hover, :focus-visible) { background: var(--surface-2); }
+.card-tab-panel[hidden] { display: none; }
+.card-tab-empty { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.card-tab-panel > :not(.card-tab-empty) ~ .card-tab-empty { display: none; }
+@media (max-width: 650px) {
+  .card-tabs-bar :is([role="tab"], .card-tabs-more > button, .card-tabs-measure > span) { min-height: 44px; padding-inline: 10px; }
+  .card-tabs-menu button { min-height: 44px; }
+}

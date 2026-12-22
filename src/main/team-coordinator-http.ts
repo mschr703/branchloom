@@ -65,6 +65,8 @@ import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { checkedBriefRequest, readTeamCardBrief } from './team-card-brief';
+import { handleTeamCardDescription } from './team-card-description';
+import { checkedDescriptionRequest, DESCRIPTION_VERSION } from '../shared/team-card-description';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import type { TeamBoardMaintenance } from './team-whiteboard-auto-fill';
 import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
@@ -1138,6 +1140,7 @@ export class TeamCoordinatorHttp {
             cardArchiveVersion: ARCHIVE_VERSION,
             ...(hasArchiveRequests(this.store.db, reader, board[1]!) ? { pendingArchiveRequests: true } : {}),
             supportsCardTrash: true, cardTrashVersion: TRASH_VERSION,
+            supportsDescriptionReview: true, descriptionReviewVersion: DESCRIPTION_VERSION,
             ...(hasArchiveRequests(this.store.db, reader, board[1]!, 'trash') ? { pendingTrashRequests: true } : {}),
             cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             archiveStamp: stamps.get(card.id),
@@ -1339,6 +1342,18 @@ export class TeamCoordinatorHttp {
         if (input.projectId !== cardBrief[1] || input.cardId !== cardBrief[2]) throw Error('Invalid request body');
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
         return reply(response, 200, readTeamCardBrief(this.store, actorCredential, input));
+      }
+      const description = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/description$/.exec(path);
+      if (description && request.method === 'POST') {
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        const input = checkedDescriptionRequest(await body(request, 2048));
+        if (input.projectId !== description[1] || input.cardId !== description[2]) throw Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        const result = handleTeamCardDescription(this.store, actorCredential, input);
+        reply(response, 200, result);
+        if ('repeated' in result && !result.repeated) this.broadcastCard(input.projectId, result.cardId, result.revision);
+        return;
       }
       const draft = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft$/.exec(path);
       const draftEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft\/events$/.exec(path);

@@ -613,3 +613,30 @@ it('recovers the initial draft by polling if the live stream stays unavailable',
     expect(view.host.querySelector('[role="alert"]')).toBeNull();
   } finally { await view.cleanup(); vi.useRealTimers(); }
 });
+
+it('takes the approved description over once when two people start at the same moment', async () => {
+  const merged = new Y.Doc();
+  const begin = async (typed: string) => {
+    const view = setup();
+    try {
+      const render = (start?: { token: number; text: string }) => act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace"
+        projectId="project" cardId="card" cardTitle="Example" canEdit embedded start={start} />); });
+      await render();
+      await act(async () => { view.emit({ type: 'connected' }); });
+      await render({ token: 1, text: 'Approved text' });
+      const field = view.host.querySelector('textarea')!;
+      expect(field.value).toBe('Approved text');
+      await act(async () => { setInput(field, 'Approved text' + typed); });
+      // The same start again must not write into a draft that has text by now.
+      await render({ token: 2, text: 'Approved text' });
+      expect(field.value).toBe('Approved text' + typed);
+      for (const [input] of view.update.mock.calls) Y.applyUpdate(merged, decoded(input.update));
+    } finally { await view.cleanup(); }
+  };
+  await begin(' A');
+  await begin(' B');
+  const text = merged.getText('body').toString();
+  expect(text.match(/Approved text/g)).toHaveLength(1);
+  expect(text).toContain(' A');
+  expect(text).toContain(' B');
+});

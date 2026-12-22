@@ -41,6 +41,15 @@ describe('card dialog accessibility', () => {
     expect(html).not.toContain('Fast-Forward bestätigt übernehmen');
   });
 
+  it('offers the trash of a shared card only with the confirmed owner and a known revision', () => {
+    const html = (ownerMemberId?: string, revisions: Record<string, number> = { 'synthetic-card': 4 }) =>
+      renderToStaticMarkup(createElement(CardPanel, { card, ownerMemberId, snapshot: { ...snapshot, team: { workspaceId: 'team', revisions } },
+        mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
+    expect(html('owner')).toContain('In den Papierkorb');
+    expect(html()).not.toContain('In den Papierkorb');
+    expect(html('owner', {})).not.toContain('In den Papierkorb');
+  });
+
   it('says on the opened card that a reference cannot be started and offers the way back', () => {
     const html = (references?: string[]) => renderToStaticMarkup(createElement(CardPanel, { card, snapshot: { ...snapshot, references },
       mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));

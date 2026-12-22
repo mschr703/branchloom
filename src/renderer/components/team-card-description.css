@@ -1,0 +1,40 @@
+.team-card-description { margin-bottom: 20px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.team-card-description > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 4px; }
+.team-card-description > header small { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.team-card-description > header h4:focus { outline: none; }
+.team-card-description .brief-state { margin: 0; font-size: 13px; color: var(--muted); }
+.remote-team-card-detail .team-card-description .team-card-draft { margin: 0; }
+.remote-team-card-detail .team-card-description .team-card-draft-heading { margin: 0 0 6px; justify-content: flex-start; }
+.team-card-description .team-card-draft-heading[hidden] { display: none; }
+.team-card-description .team-card-draft-hint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.team-card-description-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
+.team-card-copy-hint { margin: 12px 0 0; font-size: 13px; }
+.team-card-description-actions:empty { display: none; }
+.team-card-description-actions button { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; }
+.team-card-description-actions .text-button { padding-inline: 0; }
+.team-card-approved { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.remote-team-card-detail .team-card-approved .team-card-brief { margin: 0; }
+.card-trash.team-description-review { width: min(720px, calc(100vw - 32px)); }
+.team-description-history { margin-bottom: 18px; font-size: 14px; }
+.team-description-history ol { list-style: none; margin: 0; padding: 0; }
+.team-description-history li { padding: 9px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.team-description-history li > p { margin: 0; line-height: 1.5; }
+.team-description-history time { color: var(--muted); font-size: 13px; }
+.team-description-history li > button { padding: 4px 0; font-size: 13px; }
+.team-description-history .brief-state { margin: 0; font-size: 13px; color: var(--muted); }
+.team-description-version { margin-top: 6px; }
+.remote-team-card-detail .team-description-version .team-card-brief { margin: 0; }
+.text-diff { min-height: 60px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 0; font-size: 14px; }
+.text-diff:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.text-diff > p { position: relative; margin: 0; padding: 2px 12px 2px 28px; color: var(--text); white-space: pre-wrap; line-height: 1.5; }
+.text-diff > p.text-diff-gap { color: var(--muted); font-size: 12px; padding-block: 6px; }
+.text-diff > [data-kind]::before { position: absolute; left: 12px; color: var(--muted); }
+.text-diff > [data-kind="removed"]::before { content: '−'; }
+.text-diff > [data-kind="added"]::before { content: '+'; }
+.text-diff > [data-kind="removed"] { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.text-diff > [data-kind="added"] { background: color-mix(in srgb, var(--positive) 10%, transparent); }
+.text-diff :is(ins, del) { text-decoration: none; }
+.text-diff mark { color: inherit; border-radius: 2px; }
+.text-diff del mark { background: color-mix(in srgb, var(--danger) 24%, transparent); text-decoration: line-through; }
+.text-diff ins mark { background: color-mix(in srgb, var(--positive) 26%, transparent); }
+@media (max-width: 650px) { :is(.team-card-description-actions button, .team-description-history li > button) { min-height: 44px; } }

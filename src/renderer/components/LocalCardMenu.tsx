@@ -4,7 +4,7 @@ import { Archive, BookOpen, Copy, FolderOpen, MoreHorizontal, RotateCcw, Termina
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
 import type { Card, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
-import { trashLocalCard, type TrashChange } from '../card-trash-source';
+import { trashBoardCard, type TrashChange } from '../card-trash-source';
 import type { LanguagePreference } from '../language';
 import { cardPanelCopy } from './card-panel-language';
 import { CardReferenceDialog, type ReferenceAction } from './CardReference';
@@ -22,6 +22,8 @@ export interface LocalCardCommands {
   onOpenSession: (id: string) => void;
   onAnnounce: (message: string) => void;
   onNotice: (message: string) => void;
+  /** The team server saved a change. The board reads the project again. */
+  onTeamChange: () => void;
 }
 
 function archiveTarget(card: Card, snapshot: ProjectSnapshot) {
@@ -45,6 +47,7 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
   const [error, setError] = useState('');
   const [reference, setReference] = useState<ReferenceAction>();
   const [trash, setTrash] = useState<TrashChange>();
+  const trashChange = trashBoardCard(commands.mutate, snapshot, card, activity?.ownerMemberId);
   const referenceAction = snapshot.references?.includes(card.id) ? 'restore' : 'convert';
   const anchor = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
@@ -146,15 +149,16 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
       {!snapshot.team && !commands.bulk && !card.archivedAt && <button type="button" disabled={busy} aria-haspopup="dialog"
         onClick={() => { setMenu(undefined); commands.onNotice(''); setReference(referenceAction); }}>
         <BookOpen size={15} aria-hidden />{referenceText(language)(referenceAction)} …</button>}
-      {!snapshot.team && !commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
-        aria-haspopup="dialog" onClick={() => { setMenu(undefined); anchor.current?.focus(); commands.onNotice(''); setTrash(trashLocalCard(commands.mutate, card)); }}>
+      {trashChange && !commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
+        aria-haspopup="dialog" onClick={() => { setMenu(undefined); anchor.current?.focus(); commands.onNotice(''); setTrash(trashChange); }}>
         <Trash2 size={15} aria-hidden />{panel.deleteCard}</button>}
       {locked && !commands.bulk && <p className="local-archive-lock" role="status" id={id + '-lock'}>{locked}</p>}
       {error && <p className="card-quick-error" role="alert">{error}</p>}
     </div>, document.body)}
     {reference && <CardReferenceDialog snapshot={snapshot} cardIds={[card.id]} action={reference} language={language}
       mutate={commands.mutate} onDone={commands.onNotice} dismiss={() => { setReference(undefined); anchor.current?.focus(); }} />}
-    {trash && <TrashChangeDialog change={trash} language={language} close={() => setTrash(undefined)}
-      done={() => { setTrash(undefined); commands.onNotice(trashDone('trash', language)); }} />}
+    {trash && <TrashChangeDialog change={trash} language={language} team={!!snapshot.team}
+      close={stale => { setTrash(undefined); if (stale && snapshot.team) commands.onTeamChange(); }}
+      done={() => { setTrash(undefined); commands.onNotice(trashDone('trash', language)); if (snapshot.team) commands.onTeamChange(); }} />}
   </>;
 }

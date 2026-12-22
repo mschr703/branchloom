@@ -74,6 +74,9 @@ import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
 import { checkedBriefRequest, checkedCardBrief } from './team-card-brief';
+import { checkedDescriptionReceipt, checkedDescriptionRequest, checkedDescriptionReview, checkedDescriptionVersion, DESCRIPTION_VERSION,
+  type DescriptionAccept, type DescriptionReceipt, type DescriptionRequest, type DescriptionReview, type DescriptionTarget,
+  type DescriptionVersionQuery, type DescriptionVersionText } from '../shared/team-card-description';
 import type { TeamCardDraft } from './team-card-draft';
 import type { TeamCardPlanningDecisionList, TeamCardPlanningRequest, TeamCardPlanningSource } from './team-card-planning-requests';
 import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
@@ -238,6 +241,7 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   supportsCardArchive?: boolean;
   pendingArchiveRequests?: boolean;
   supportsCardTrash?: boolean;
+  supportsDescriptionReview?: boolean;
   pendingTrashRequests?: boolean;
   supportsWorkflowPlans?: boolean;
   supportsRunSupplements?: boolean;
@@ -804,6 +808,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     ...(archive ? { supportsCardArchive: true } : {}),
     ...(archive && item.pendingArchiveRequests === true ? { pendingArchiveRequests: true } : {}),
     ...(trash ? { supportsCardTrash: true } : {}),
+    ...(item.supportsDescriptionReview === true && item.descriptionReviewVersion === DESCRIPTION_VERSION ? { supportsDescriptionReview: true } : {}),
     ...(trash && item.pendingTrashRequests === true ? { pendingTrashRequests: true } : {}),
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
@@ -1314,6 +1319,23 @@ export class TeamRemoteClient {
     const scope = checkedBriefRequest(input);
     const result = await this.projectRead(scope, '/v1/projects/' + scope.projectId + '/cards/' + scope.cardId + '/brief', scope);
     return result === unsupportedCardBrief ? null : checkedCardBrief(scope, result);
+  }
+
+  private cardDescriptionRequest(input: DescriptionRequest) {
+    const request = checkedDescriptionRequest(input);
+    return this.projectRead(request, '/v1/projects/' + request.projectId + '/cards/' + request.cardId + '/description', { ...request });
+  }
+
+  async cardDescription(input: DescriptionTarget): Promise<DescriptionReview> {
+    return checkedDescriptionReview(await this.cardDescriptionRequest({ ...input, action: 'review' }), input);
+  }
+
+  async cardDescriptionVersion(input: DescriptionVersionQuery): Promise<DescriptionVersionText> {
+    return checkedDescriptionVersion(await this.cardDescriptionRequest({ ...input, action: 'version' }), input);
+  }
+
+  async acceptCardDescription(input: DescriptionAccept): Promise<DescriptionReceipt> {
+    return checkedDescriptionReceipt(await this.cardDescriptionRequest({ ...input, action: 'accept' }), input);
   }
 
   async cardDraft(input: TeamDraftTarget & { expectedMemberId?: string }): Promise<TeamCardDraft> {

@@ -1,7 +1,7 @@
 import { trashRequest, type TrashEffects, type TrashRequest } from '../shared/card-trash';
 import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, type ArchiveRequest, type ArchiveScope } from '../shared/team-card-archive';
 import { TRASH_PROTECTED, type TeamTrashCommand } from '../shared/team-card-trash';
-import type { Card } from '../shared/types';
+import type { Card, ProjectSnapshot } from '../shared/types';
 import type { Mutate } from './components/shared';
 
 export type TrashIntent = 'trash' | 'propose' | 'restore' | 'purge' | 'accept' | 'reject';
@@ -51,7 +51,7 @@ const localChange = (mutate: Mutate, request: Exclude<TrashRequest, { action: 'l
       throw Error('unexpected');
   });
 
-export function trashLocalCard(mutate: Mutate, card: Card): TrashChange {
+function trashLocalCard(mutate: Mutate, card: Card): TrashChange {
   const { projectId, id: cardId, title } = card;
   return { intent: 'trash', title, effects: () => local(null, () => window.studio.localCardTrashEffects({ projectId, cardId })),
     save: localChange(mutate, trashRequest(card)) };
@@ -105,6 +105,34 @@ function sharedChange(scope: ArchiveScope, card: SharedCard, step: Step): TrashC
 /** Whoever may decide moves the card. Everyone else with a say sends the same change to the admins. */
 export const trashSharedCard = (scope: ArchiveScope, card: SharedCard, propose: boolean): TrashChange =>
   sharedChange(scope, card, propose ? { action: 'propose', reason: '' } : { action: 'trash', expectedArchivedAt: null });
+
+/** The board of the hosting device knows the revision only. The check adds the stamp that the change needs. */
+function trashHostedCard(scope: ArchiveScope, { id, title, archivedAt }: Card, revision: number): TrashChange {
+  let reviewed: TrashChange | undefined;
+  return { intent: 'trash', title,
+    effects: () => shared(async () => {
+      const effects = await window.studio.teamCardTrashEffects({ ...scope, cardId: id });
+      if (effects.revision !== revision || effects.archivedAt !== archivedAt || effects.deletedAt) throw new TrashProblem('stale');
+      reviewed = sharedChange(scope, { id, title, revision, archiveStamp: effects.archiveStamp }, { action: 'trash', expectedArchivedAt: archivedAt });
+      return effects;
+    }, 'failed'),
+    save: async input => {
+      if (!reviewed) throw new TrashProblem('stale');
+      return reviewed.save(input);
+    } };
+}
+
+/** A shared project needs its confirmed owner on this device. Then the change takes the same way as in the team view. */
+export function hostedTrashScope({ team, project }: ProjectSnapshot, ownerMemberId?: string): ArchiveScope | undefined {
+  return team && ownerMemberId ? { workspaceId: team.workspaceId, projectId: project.id, expectedMemberId: ownerMemberId } : undefined;
+}
+
+/** `undefined` where this board must not offer the trash. */
+export function trashBoardCard(mutate: Mutate, snapshot: ProjectSnapshot, card: Card, ownerMemberId?: string): TrashChange | undefined {
+  if (!snapshot.team) return trashLocalCard(mutate, card);
+  const scope = hostedTrashScope(snapshot, ownerMemberId), revision = snapshot.team.revisions[card.id];
+  return scope && revision !== undefined ? trashHostedCard(scope, card, revision) : undefined;
+}
 
 export const sharedTrash = (scope: ArchiveScope, place: (item: { archived: boolean; columnName: string }) => string): TrashSource =>
   async before => {

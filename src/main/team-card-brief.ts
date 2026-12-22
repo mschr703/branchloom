@@ -2,7 +2,10 @@ import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-br
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { StudioStore } from './store';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
-import { requireTeamProjectCapability } from './team-workspace';
+import { requireTeamProjectCapability, type TeamCapability } from './team-workspace';
+
+/** The one place that decides who may read an approved description: here, in its comparison and in manager answers built from it. */
+export const READ_DESCRIPTION = 'start_agent' satisfies TeamCapability;
 
 export function checkedBriefRequest(input: unknown): TeamCardBriefRequest {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid request body');
@@ -34,7 +37,7 @@ export function checkedCardBrief(input: TeamCardBriefRequest, result: unknown): 
 export function readTeamCardBrief(store: StudioStore, credential: string, input: TeamCardBriefRequest): TeamCardBrief {
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision } = input;
   return store.db.transaction(() => {
-    const actor = requireTeamProjectCapability(store.db, credential, projectId, 'start_agent');
+    const actor = requireTeamProjectCapability(store.db, credential, projectId, READ_DESCRIPTION);
     if (actor.workspaceId !== workspaceId || actor.id !== expectedMemberId) {
       throw Error('Team member is not permitted for this project action.');
     }

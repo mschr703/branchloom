@@ -76,8 +76,7 @@
 }
 .remote-team-card-detail > header > div { min-width: 0; overflow-wrap: anywhere; }
 .remote-open-card-activity {
-  display: grid; gap: 6px; margin-bottom: 16px; padding-bottom: 12px;
-  border-bottom: 1px solid var(--border); overflow-wrap: anywhere;
+  display: grid; gap: 6px; margin-bottom: 8px; overflow-wrap: anywhere;
 }
 .remote-open-card-activity :is(.remote-card-people, .remote-open-card-run) { font-size: 13px; gap: 8px; }
 .remote-open-card-activity bdi { color: var(--text); font-weight: 550; }
