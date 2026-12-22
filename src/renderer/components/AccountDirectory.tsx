@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowUpRight, ChevronRight, Cloud, Folder, KeyRound, Laptop, LogOut, Pencil, Plus, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Cloud, Folder, GitBranch, KeyRound, Laptop, LogOut, Pencil, Plus, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
 import { communityPageUrl } from '../../shared/community-page';
 import type { Membership, PersonalAccount } from '../../shared/personal-account';
@@ -11,6 +11,8 @@ import { useUiLanguage } from '../ui-language';
 import { teamAccessText } from './team-access-language';
 import { teamAccountText } from './team-account-language';
 import { accountText } from './account-language';
+import { githubText } from './account-github-language';
+import type { GithubAccount } from './AccountGithub';
 import { LocalPlanBackups } from './LocalPlanBackups';
 import { OpenPlanCopy } from './TeamPlanFile';
 import { ProfileFace } from './AccountProfile';
@@ -80,15 +82,16 @@ function CloudBeta({ redeem }: { redeem: () => void }) {
   </section>;
 }
 
-export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut, showCloudBeta, canRedeem, accountOffline }: {
-  personal: PersonalAccount | null; teams: AccountTeam[]; showCloudBeta?: boolean; canRedeem?: boolean; accountOffline?: boolean;
-  go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security' | 'redeemBeta') => void;
+export function AccountDirectory({ personal, github, teams, go, open, publish, add, signedOut, showCloudBeta, canRedeem, accountOffline }: {
+  personal: PersonalAccount | null; github?: GithubAccount['status']; teams: AccountTeam[]; showCloudBeta?: boolean; canRedeem?: boolean; accountOffline?: boolean;
+  go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security' | 'github' | 'redeemBeta') => void;
   open: (team: AccountTeam, id?: string) => void; publish: (team: AccountTeam) => void;
   add: (team: AccountTeam) => void; signedOut: () => void;
 }) {
   const language = useUiLanguage();
   const t = accountText(language);
   const a = teamAccessText[language];
+  const g = githubText(language);
   const roles = { owner: t('owner'), admin: a.admin, editor: a.member, developer: a.developer, viewer: a.viewer };
   const person = personal?.account;
   const inactive = accountOffline ? [] : personal?.inactiveOwnedTeams ?? [];
@@ -98,15 +101,22 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
   return <div className="account-directory">
     {person ? <div className="account-line">
       <ProfileFace name={person.displayName} photo={person.picture} />
-      <div className="account-primary"><strong>{person.displayName}</strong><small>@{person.username}</small></div>
+      <div className="account-primary"><strong>{person.displayName}</strong><small>@{person.username}</small>
+        {github?.connection && <small>GitHub: <bdi>{github.connection.login}</bdi></small>}</div>
       <button className="text-button" type="button" onClick={() => go('edit')}><Pencil size={15} />{t('edit')}</button>
     </div> : <div className="account-line">
       <button type="button" className="primary-button" onClick={() => go('login')}>{t('login')}</button>
       <button type="button" className="text-button" onClick={() => go('register')}>{t('register')}</button>
     </div>}
-    {person && <button type="button" className="account-project" onClick={() => go('security')}>
-      <ShieldCheck size={16} aria-hidden />{teamAccountText[language].security}<ChevronRight size={16} aria-hidden />
-    </button>}
+    {person && <div>
+      <button type="button" className="account-project" onClick={() => go('security')}>
+        <ShieldCheck size={16} aria-hidden />{teamAccountText[language].security}<ChevronRight size={16} aria-hidden />
+      </button>
+      {(github === null || github?.available || github?.connection) && <button type="button" className="account-project" onClick={() => go('github')}>
+        <GitBranch size={16} aria-hidden />{g('title')}{github && <span className="account-github-state">{g(github.connection ? 'on' : 'off')}</span>}
+        <ChevronRight size={16} aria-hidden />
+      </button>}
+    </div>}
     <div className="account-actions">
       <button type="button" className="secondary-button" onClick={() => go('join')}><KeyRound size={16} />{t('join')}</button>
       <button type="button" className="text-button" onClick={() => go('devices')}><Laptop size={16} />{t('devices')}</button>

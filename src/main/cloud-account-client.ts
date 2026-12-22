@@ -3,7 +3,7 @@ import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapaci
   ManagedProjectArchive, ManagedProjectArchiveChange, ManagedTeamProjectCreate,
   TeamProjectAccessLevel, TeamProjectDirectory } from '../shared/cloud-account';
 import type { ImportTeamPlan, TransferReceipt } from '../shared/team-plan-transfer';
-import { MAX_TEAM_DIRECTORY_PROJECTS } from '../shared/cloud-account';
+import { invitationTerms, MAX_TEAM_DIRECTORY_PROJECTS } from '../shared/cloud-account';
 import { libraryLimit } from '../shared/team-workflow-plan';
 import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore } from './team-connection-store';
@@ -140,8 +140,10 @@ export class CloudAccountClient {
         !['owner', 'admin', 'developer', 'editor', 'viewer'].includes(data.role) ||
         (data.role === 'owner' && cloudShortCodePattern.test(inviteCode)) ||
         !isoTime(data.expiresAt)) throw new Error('CLOUD_UNAVAILABLE');
+    const terms = invitationTerms(data);
+    if (!terms) throw new Error('CLOUD_UNAVAILABLE');
     if (Date.parse(data.expiresAt) <= Date.now()) throw new Error('CLOUD_INVALID');
-    return { workspaceName: data.workspaceName, projectName: data.projectName, role: data.role, expiresAt: data.expiresAt };
+    return { workspaceName: data.workspaceName, projectName: data.projectName, role: data.role, ...terms, expiresAt: data.expiresAt };
   }
 
   async connect(input: CloudAccountInput): Promise<SavedTeamConnection> {

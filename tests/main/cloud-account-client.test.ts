@@ -71,6 +71,19 @@ it('checks and redeems compact codes only at the configured service', async () =
 
 const compactCode = ['WXYZ', '0123', '4567', '89AB'].join('-');
 
+it('says before joining that an invitation is for planning only, and refuses an implausible one', async () => {
+  const { client, request, issued } = fixture();
+  const preview = { workspaceName: 'Team', projectName: 'One', role: 'developer', expiresAt: issued.expiresAt };
+  for (const change of [{ planningOnly: true }, { planningOnly: true, githubRequired: false }, { githubRequired: true }]) {
+    request.mockResolvedValueOnce(Response.json({ ...preview, ...change, inviteId: 'internal' }));
+    expect(await client.previewInvitation(compactCode)).toEqual({ ...preview, ...change });
+  }
+  for (const change of [{ planningOnly: false }, { role: 'admin', planningOnly: true }, { githubRequired: 'yes' }]) {
+    request.mockResolvedValueOnce(Response.json({ ...preview, ...change }));
+    await expect(client.previewInvitation(compactCode)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  }
+});
+
 it.each(['workspaceName', 'projectName'])('refuses compact code echoes in %s without exposing them', async field => {
   const { client, request, store, issued } = fixture();
   const preview = { workspaceName: 'Team', projectName: 'Bookshop', role: 'editor', expiresAt: issued.expiresAt };

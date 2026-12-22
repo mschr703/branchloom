@@ -10,6 +10,9 @@ export interface Membership {
   memberId: string;
   displayName: string;
   role: TeamRole;
+  planningOnly?: true;
+  /** Code actions wait for a confirmed GitHub account. */
+  codePaused?: true;
   projects: Array<{ id: string; name: string }>;
   access?: { status: 'active'; endsAt: string; seats?: number; used?: number; projectLimit?: number; kind?: 'beta' };
 }

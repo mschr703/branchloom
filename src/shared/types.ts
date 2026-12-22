@@ -250,6 +250,9 @@ export interface StudioAPI {
   personalDeviceSessions(accountId: string): Promise<import('./cloud-account').CloudSession[]>;
   revokePersonalSession(input: import('./account-security').PersonalSessionRevoke): Promise<void>;
   personalMfa(input: import('./account-security').PersonalMfaAction): Promise<import('./account-security').PersonalMfaResult>;
+  personalGithub(input: import('./account-github').PersonalGithubAction): Promise<import('./account-github').PersonalGithubResult>;
+  /** Opens GitHub's own page for entering a code. The address is fixed. */
+  openGithubVerification(): Promise<void>;
   changePersonalPassword(input: import('./account-security').PersonalPasswordChange): Promise<void>;
   personalAccount(input: import('./personal-account').AccountAction): Promise<import('./personal-account').PersonalAccount | null>;
   inspectAccountInvitation(accountId: string, code: string): Promise<import('./personal-account').AccountInvitation>;

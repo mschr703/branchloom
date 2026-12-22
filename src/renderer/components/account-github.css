@@ -1,0 +1,15 @@
+.account-github .account-primary bdi { overflow-wrap: anywhere; }
+.account-github .account-github-name:focus { outline: none; }
+.account-github .account-github-name:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 4px; border-radius: 4px; }
+.account-github-code {
+  justify-self: start; padding: 10px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-3);
+  font: 600 22px/1.3 ui-monospace, monospace; letter-spacing: .06em; color: var(--text); user-select: all;
+}
+.account-github > small { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.account-github .primary-button { justify-self: start; }
+.account-github-confirm { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.account-github-state { margin-inline-start: auto; color: var(--muted); font-size: 12.5px; }
+.account-hub .account-project .account-github-state + svg:last-child { margin-left: 0; }
+@media (max-width: 510px), (pointer: coarse) {
+  .account-github button { min-height: 44px; }
+}

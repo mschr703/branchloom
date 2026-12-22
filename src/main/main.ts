@@ -17,6 +17,7 @@ import { isReminderCheck, type ReminderDesktop } from './background-reminder-des
 import { checkRemindersWithoutWindow, claimReminderProfile, createReminderDesktop, reminderTest, reminderTestProfile } from './background-reminder-app';
 import { readTeamInviteCode } from '../shared/team-invite-code';
 import { communityPageUrl } from '../shared/community-page';
+import { githubVerification } from '../shared/account-github';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { LocalKnowledge } from './local-knowledge';
@@ -597,6 +598,8 @@ function installIpc(): void {
   bind('personalDeviceSessions', (accountId: string) => identity.sessions(accountId));
   bind('revokePersonalSession', (input: Parameters<StudioAPI['revokePersonalSession']>[0]) => identity.revoke(input));
   bind('personalMfa', (input: Parameters<StudioAPI['personalMfa']>[0]) => identity.mfa(input));
+  bind('personalGithub', (input: Parameters<StudioAPI['personalGithub']>[0]) => identity.github(input));
+  bind('openGithubVerification', () => shell.openExternal(githubVerification));
   bind('changePersonalPassword', (input: Parameters<StudioAPI['changePersonalPassword']>[0]) => identity.password(input));
   bind('personalAccount', (input: Parameters<StudioAPI['personalAccount']>[0]) => {
     if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); clearGitSessions(); }

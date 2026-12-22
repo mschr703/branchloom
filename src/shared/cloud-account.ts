@@ -33,7 +33,19 @@ export interface CloudInvitationPreview {
   workspaceName: string;
   projectName: string;
   role: 'owner' | 'admin' | 'developer' | 'editor' | 'viewer';
+  /** Planning without code. The role stays "developer", the closest one that older apps know. */
+  planningOnly?: true;
+  /** Fixed when the code was created. Absent when the service has no GitHub confirmation. */
+  githubRequired?: boolean;
   expiresAt: string;
+}
+
+/** The terms fixed with the code. Null when the service names a combination that cannot exist. */
+export function invitationTerms({ role, planningOnly, githubRequired }: Record<string, unknown>):
+  Pick<CloudInvitationPreview, 'planningOnly' | 'githubRequired'> | null {
+  if ((planningOnly !== undefined && (planningOnly !== true || role !== 'developer')) ||
+      (githubRequired !== undefined && typeof githubRequired !== 'boolean')) return null;
+  return { ...(planningOnly && { planningOnly }), ...(githubRequired !== undefined && { githubRequired }) };
 }
 
 export interface CloudCapacity {

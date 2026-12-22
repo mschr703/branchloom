@@ -18,6 +18,14 @@ Open your profile and select **Password and sessions**. If the server offers **T
 
 After a correct password, sign-in requests a new code. A code can only be used once. If you have lost the authenticator, choose **Lost your authenticator?** and enter your account name, password and recovery code. This removes the factor and signs out all devices. Sign in again and set up a new factor. This procedure does not replace a forgotten password.
 
+## Confirm your GitHub account
+
+If the server offers it, your profile shows **GitHub account**. **Connect GitHub** requests a short code. Sign in to GitHub in your browser, enter the code at `github.com/login/device` and confirm it there. Branchloom opens only this fixed address and never asks for a GitHub password. Only enter a code that you requested yourself.
+
+The server learns the name and number of the account and shows the name next to your profile. This gives no access to repositories and does not change any permission on GitHub. One GitHub account belongs to one Branchloom profile. A team can require a confirmed account for code access. You need none for local projects or for planning only.
+
+Leaving the page or choosing **Cancel** ends the attempt, so a later confirmation connects nothing. A declined or expired code connects nothing either. **Disconnect** first names the effect: teams that require a confirmed account block your code actions until you connect one again, while planning and team access remain.
+
 ## Keep a reading copy of a project
 
 While the project is accessible, open your profile, manage a team you own, then expand **Take your plan offline**. Choose a project and save it under a new JSON filename. You need a working connection to a compatible coordinator. A locally hosted team needs its listener running. A different signed-in account or a session change during the file dialog cancels the request.

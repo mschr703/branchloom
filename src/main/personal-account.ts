@@ -10,9 +10,11 @@ import type { TeamSecretStorage } from './team-secret-storage';
 import type { CloudAccountClient } from './cloud-account-client';
 import { cloudAccountOrigin } from './cloud-account-origin';
 import { cloudJson } from './cloud-json';
-import type { CloudSession } from '../shared/cloud-account';
+import { invitationTerms, type CloudSession } from '../shared/cloud-account';
 import { validBackupCode, validTotp, type PersonalMfaAction, type PersonalMfaResult } from '../shared/account-security';
 import { validAccountPassword, type PersonalPasswordChange, type PersonalSessionRevoke } from '../shared/account-security';
+import { githubVerification, validGithubId, validGithubLogin, type PersonalGithub, type PersonalGithubAction,
+  type PersonalGithubResult } from '../shared/account-github';
 
 type Session = {
   origin: string; credential: string; accountId: string; expiresAt: string;
@@ -51,6 +53,20 @@ function teamAccess(data: unknown, owner: boolean, projects: number): NonNullabl
   return { ...active, seats, used, projectLimit, ...(kind === 'beta' && { kind:'beta' as const }) };
 }
 
+/** An implausible combination must never read as ordinary code access. */
+function codeMarks({ role, planningOnly, codePaused }: Record<string, unknown>): Pick<Membership, 'planningOnly' | 'codePaused'> {
+  if ((planningOnly !== undefined && (planningOnly !== true || role !== 'developer' || codePaused !== undefined)) ||
+      (codePaused !== undefined && (codePaused !== true || role === 'owner'))) return unavailable();
+  return { ...(planningOnly && { planningOnly }), ...(codePaused && { codePaused }) };
+}
+
+function githubAccount(data: unknown): PersonalGithub {
+  if (!record(data) || !validGithubId(data.id) || !validGithubLogin(data.login) || !date(data.connectedAt)) return unavailable();
+  return { id: data.id, login: data.login, connectedAt: data.connectedAt };
+}
+
+const seconds = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 && v <= 900;
+
 function directory(data: unknown, credential: string, expected?: string): PersonalAccount {
   if (!record(data) || !record(data.account) || !Array.isArray(data.teams) || data.teams.length > 100) return unavailable();
   const a = data.account;
@@ -68,7 +84,7 @@ function directory(data: unknown, credential: string, expected?: string): Person
       ids.add(p.id);
       return { id: p.id, name: p.name };
     });
-    return { workspaceId: team.workspaceId, memberId: team.memberId, role: team.role, displayName: team.displayName,
+    return { workspaceId: team.workspaceId, memberId: team.memberId, role: team.role, ...codeMarks(team), displayName: team.displayName,
       workspaceName: team.workspaceName, projects, ...(team.access !== undefined && {
         access: teamAccess(team.access, team.role === 'owner', projects.length),
       }) };
@@ -93,7 +109,7 @@ function directory(data: unknown, credential: string, expected?: string): Person
 export class PersonalAccountClient {
   private readonly file: string;
   private preview?: { id: string; account: string; code: string; token: string; expires: number; workspaceId: string;
-    role: string; beta?: boolean; attempted?: boolean };
+    role: string; planningOnly?: true; beta?: boolean; attempted?: boolean };
   private pending: Promise<void> = Promise.resolve();
   constructor(userData: string, private readonly storage: Storage, private readonly origin: string | null,
     private readonly connections: TeamConnectionStore, private readonly accounts: CloudAccountClient,
@@ -153,7 +169,7 @@ export class PersonalAccountClient {
 
   private async call(route: 'register' | 'login' | 'me' | 'profile' | 'share' | 'preview' | 'accept' | 'open' | 'logout' |
     'sessions' | 'sessions/revoke' | 'password' | 'mfa' | 'mfa/setup' | 'mfa/confirm' | 'mfa/disable' | 'mfa/reset' |
-    'beta/preview' | 'beta/accept',
+    'github' | 'github/start' | 'github/check' | 'github/cancel' | 'github/disconnect' | 'beta/preview' | 'beta/accept',
     body: object | null, credential?: string) {
     if (!this.origin || this.origin !== cloudAccountOrigin(this.origin)) return unavailable();
     let response: Response;
@@ -173,17 +189,21 @@ export class PersonalAccountClient {
       if (!response.redirected && status === 401 && (route === 'login' || route === 'password')) {
         const challenge = await cloudJson(response, 1024).catch(() => null);
         if (challenge?.mfaRequired === true) throw new Error('CLOUD_MFA');
-      } else if (!response.redirected && credential && route === 'preview' && status === 409) {
+      } else if (!response.redirected && credential && status === 409 &&
+          (route === 'preview' || route === 'accept' || route.startsWith('github/'))) {
         const detail = await cloudJson(response, 512).catch(() => null);
         if (detail?.error === 'Access denied' && Object.keys(detail).length === 2) {
-          if (detail.inviteIssue === 'full') throw new Error('CLOUD_INVITE_FULL');
-          if (detail.inviteIssue === 'alreadyMember') throw new Error('CLOUD_INVITE_MEMBER');
+          if (route === 'preview' && detail.inviteIssue === 'full') throw new Error('CLOUD_INVITE_FULL');
+          if (route === 'preview' && detail.inviteIssue === 'alreadyMember') throw new Error('CLOUD_INVITE_MEMBER');
+          if (route === 'accept' && detail.inviteIssue === 'githubRequired') throw new Error('CLOUD_INVITE_GITHUB');
+          if (detail.githubIssue === 'githubConnected') throw new Error('CLOUD_GITHUB_CONNECTED');
+          if (detail.githubIssue === 'githubInUse') throw new Error('CLOUD_GITHUB_TAKEN');
         }
       } else await response.body?.cancel().catch(() => undefined);
       if (response.redirected) return unavailable();
       if (status === 401 && (route === 'mfa/confirm' || route === 'mfa/disable' ||
         (route === 'password' && body && 'totp' in body))) throw new Error('CLOUD_FACTOR');
-      if (route === 'mfa' && status === 404) throw new Error('CLOUD_UPDATE');
+      if ((route === 'mfa' || route.startsWith('github')) && status === 404) throw new Error('CLOUD_UPDATE');
       if ((route === 'password' || route.startsWith('mfa/')) && status === 422) throw new Error('CLOUD_PASSWORD');
       if (route === 'sessions/revoke' && (status === 404 || status === 409)) throw new Error('CLOUD_DEVICE');
       if ((route === 'sessions' || route === 'password') && status === 404) throw new Error('CLOUD_UPDATE');
@@ -192,7 +212,7 @@ export class PersonalAccountClient {
         status === 404 && (route === 'register' || route === 'login') ? 'CLOUD_UPDATE' :
         [400, 401, 404].includes(status) ? 'CLOUD_INVALID' : 'CLOUD_UNAVAILABLE');
     }
-    return cloudJson(response, route.startsWith('mfa') || route === 'sessions' || route === 'sessions/revoke' || route === 'password' ? 16_384 : 512 * 1024);
+    return cloudJson(response, route.startsWith('mfa') || route.startsWith('github') || route === 'sessions' || route === 'sessions/revoke' || route === 'password' ? 16_384 : 512 * 1024);
   }
 
   private async securitySession(accountId: string) {
@@ -263,6 +283,51 @@ export class PersonalAccountClient {
       if (action === 'disable') return { action };
       if (!validBackupCode(result.backupCode)) return unavailable();
       return { action, backupCode: result.backupCode };
+    });
+  }
+
+  /** Confirms who the person is on GitHub. Neither the app nor the service keeps an access token. */
+  github(input: PersonalGithubAction): Promise<PersonalGithubResult> {
+    return this.serial<PersonalGithubResult>(async () => {
+      const { credential } = await this.securitySession(input?.accountId);
+      const status = (value: unknown) => {
+        if (!record(value) || typeof value.available !== 'boolean' || value.connection === undefined) return unavailable();
+        return { available: value.available, connection: value.connection === null ? null : githubAccount(value.connection) };
+      };
+      switch (input.action) {
+        case 'status':
+          try { return { action: 'status', ...status(await this.call('github', null, credential)) }; }
+          catch (e) {
+            if (!(e instanceof Error && e.message === 'CLOUD_UPDATE')) throw e;
+            return { action: 'status', available: false, connection: null };
+          }
+        case 'start': {
+          const value = await this.call('github/start', {}, credential);
+          if (!id(value?.attemptId) || value.verificationUri !== githubVerification || !seconds(value.interval) ||
+              typeof value.userCode !== 'string' || !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(value.userCode) ||
+              !date(value.expiresAt) || Date.parse(value.expiresAt) <= Date.now()) return unavailable();
+          return { action: 'start', attemptId: value.attemptId, userCode: value.userCode, expiresAt: value.expiresAt, interval: value.interval };
+        }
+        case 'check': {
+          if (!id(input.attemptId)) return invalid();
+          const value = await this.call('github/check', { attemptId: input.attemptId }, credential);
+          if (value?.state === 'connected') return { action: 'check', state: 'connected', connection: githubAccount(value.connection) };
+          if (value?.state === 'denied' || value?.state === 'expired') return { action: 'check', state: value.state };
+          if (value?.state !== 'pending' || !seconds(value.retryAfter)) return unavailable();
+          return { action: 'check', state: 'pending', retryAfter: value.retryAfter };
+        }
+        case 'cancel':
+          if (!id(input.attemptId)) return invalid();
+          if ((await this.call('github/cancel', { attemptId: input.attemptId }, credential))?.ok !== true) return unavailable();
+          return { action: 'cancel' };
+        case 'disconnect': {
+          if (!validGithubId(input.githubId)) return invalid();
+          const value = status(await this.call('github/disconnect', { githubId: input.githubId }, credential));
+          if (value.connection) return unavailable();
+          return { action: 'disconnect', ...value };
+        }
+        default: return invalid();
+      }
     });
   }
 
@@ -353,7 +418,8 @@ export class PersonalAccountClient {
           this.preview = undefined;
           const result = await update('accept', { inviteCode: p.code, previewToken: p.token, displayName: data.displayName,
             sharePicture: data.sharePicture });
-          if (!result.teams.some(t => t.workspaceId === p.workspaceId && t.role === p.role)) return unavailable();
+          if (!result.teams.some(t => t.workspaceId === p.workspaceId && t.role === p.role && t.planningOnly === p.planningOnly))
+            return unavailable();
           return result;
         }
         default: return invalid();
@@ -385,12 +451,14 @@ export class PersonalAccountClient {
       if (!id(v?.workspaceId) || !validProfileName(v.workspaceName) || !validProfileName(v.projectName) ||
           !role(v.role) || (v.role === 'owner' && cloudShortCodePattern.test(code)) || !token(v.previewToken) ||
           !date(v.expiresAt) || Date.parse(v.expiresAt) <= Date.now()) return invalid();
+      const terms = invitationTerms(v);
+      if (!terms) return invalid();
       const previewId = randomUUID();
       const result = { workspaceId: v.workspaceId, workspaceName: v.workspaceName, projectName: v.projectName,
-        expiresAt: v.expiresAt, role: v.role, previewId };
+        expiresAt: v.expiresAt, role: v.role, ...terms, previewId };
       if ([s.credential, code.replace(/^BLC1\./, ''), v.previewToken].some(secret => JSON.stringify(result).includes(secret))) return unavailable();
       this.preview = { id: previewId, code, token: v.previewToken, expires: Date.parse(v.expiresAt), account: accountId,
-        workspaceId: v.workspaceId, role: v.role };
+        workspaceId: v.workspaceId, role: v.role, planningOnly: terms.planningOnly };
       return result;
     });
   }
