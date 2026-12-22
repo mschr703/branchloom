@@ -15,36 +15,42 @@ export function useTypingSignals({ workspaceId, projectId, memberId, topicCardId
   const pulse = useRef((_: boolean) => {});
   useEffect(() => {
     if (!enabled || typeof window.studio.setTeamDiscussionTyping !== 'function') return;
-    const clientId = crypto.randomUUID();
-    let wants = false, sending = false, published = false;
-    let last = Number.NEGATIVE_INFINITY;
+    let current: { clientId: string; started: number; pending: boolean } | undefined;
+    let reusableId: string | undefined;
     let idle: ReturnType<typeof setTimeout> | undefined;
-    async function flush() {
-      if (sending || (!wants && !published) || (wants && published && Date.now() - last < 2400)) return;
-      sending = true;
-      published = wants;
-      last = Date.now();
+    async function send(clientId: string, typing: boolean) {
       try {
         await window.studio.setTeamDiscussionTyping({ workspaceId, projectId, expectedMemberId: memberId,
-          clientId, topicCardId, typing: published });
-      } catch { /* Optional, short-lived presence must never affect delivery. */ }
-      finally {
-        sending = false;
-        if (wants !== published) void flush();
-      }
+          clientId, topicCardId, typing });
+        return true;
+      } catch { return false; } // Presence must never block message delivery.
     }
     function stop() {
       clearTimeout(idle);
-      wants = false;
-      void flush();
+      const previous = current;
+      if (!previous) return;
+      current = undefined;
+      // Only reuse a window ID after both requests have finished in order.
+      const settled = !previous.pending;
+      void send(previous.clientId, false).then(ok => {
+        if (ok && settled && !current) reusableId = previous.clientId;
+      });
     }
     function visibility() { if (document.hidden) stop(); }
     pulse.current = active => {
       if (!active || document.hidden) { stop(); return; }
       clearTimeout(idle);
       idle = setTimeout(stop, 4200);
-      wants = true;
-      void flush();
+      const now = performance.now();
+      if (current && (current.pending || now - current.started < 2400)) return;
+      const signal = { clientId: current?.clientId ?? reusableId ?? crypto.randomUUID(), started: now, pending: true };
+      reusableId = undefined;
+      current = signal;
+      void send(signal.clientId, true).then(() => {
+        signal.pending = false;
+        // A stop can reach the coordinator before the start it cancels.
+        if (current !== signal) void send(signal.clientId, false);
+      });
     };
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('blur', stop);

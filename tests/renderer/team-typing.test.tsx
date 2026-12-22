@@ -172,21 +172,34 @@ describe('useTypingSignals in team discussion', () => {
     expect(signal).toHaveBeenLastCalledWith({ ...signal.mock.calls[0]![0], typing: false });
   });
 
-  it('stops on keyboard send without relying on blur or waiting for the post to finish', async () => {
+  it.each([false, true])('stops on keyboard send without relying on blur or waiting for the post to finish (start pending: %s)', async startPending => {
     const { render, field, input, signal, post } = discussion();
+    const start = deferred<void>();
+    if (startPending) signal.mockReturnValueOnce(start.promise);
     const pending = deferred<void>();
     const send = post.getMockImplementation()!;
     post.mockImplementationOnce(async input => { await pending.promise; return send(input); });
     await render();
     await input('Ready');
+    expect(signal).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: memberId,
+      topicCardId: null, clientId: expect.any(String), typing: true });
+    const first = signal.mock.calls[0]![0];
     await act(async () => {
       field().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', ctrlKey: true }));
     });
     expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: 'Ready' }));
-    expect(signal.mock.calls.map(([pulse]) => pulse.typing)).toEqual([true, false]);
+    expect(signal).toHaveBeenCalledTimes(2);
+    expect(signal).toHaveBeenLastCalledWith({ ...first, typing: false });
     await act(async () => pending.resolve());
     expect(field().value).toBe('');
     expect(signal).toHaveBeenCalledTimes(2);
+    if (startPending) {
+      await act(async () => start.resolve());
+      expect(signal).toHaveBeenCalledTimes(3);
+      expect(signal).toHaveBeenLastCalledWith({ ...first, typing: false });
+      await tick(5_000);
+      expect(signal).toHaveBeenCalledTimes(3);
+    }
   });
 
   it('stops once in the background and waits for another edit after returning', async () => {
@@ -208,24 +221,76 @@ describe('useTypingSignals in team discussion', () => {
     expect(signal.mock.calls.map(([pulse]) => pulse.typing)).toEqual([true, false, true, false]);
   });
 
-  it('clears only the old topic when its start completes after a switch', async () => {
+  it.each([
+    { action: 'clearing the draft', topicCardId: null },
+    { action: 'a topic switch', topicCardId: card.id },
+  ])('clears only the old signal when its start completes after $action and another edit', async ({ topicCardId }) => {
     const { render, input, signal } = discussion();
     const pending = deferred<void>();
     signal.mockReturnValueOnce(pending.promise);
     await render();
     await input('First draft');
+    expect(signal).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: memberId,
+      topicCardId: null, clientId: expect.any(String), typing: true });
     const first = signal.mock.calls[0]![0];
-    expect(first).toMatchObject({ topicCardId: null, typing: true });
-    await render({ cardId: card.id, token: 1 });
+    if (topicCardId === null) await input('');
+    else await render({ cardId: topicCardId, token: 1 });
+    expect(signal).toHaveBeenCalledTimes(2);
+    expect(signal).toHaveBeenLastCalledWith({ ...first, typing: false });
     await input('Another draft');
-    const second = signal.mock.calls[1]![0];
-    expect(second).toMatchObject({ topicCardId: card.id, typing: true });
+    expect(signal).toHaveBeenCalledTimes(3);
+    const second = signal.mock.calls[2]![0];
+    expect(second).toEqual({ ...first, topicCardId, clientId: expect.any(String) });
     expect(second.clientId).not.toBe(first.clientId);
     await act(async () => pending.resolve());
+    expect(signal).toHaveBeenCalledTimes(4);
     expect(signal).toHaveBeenLastCalledWith({ ...first, typing: false });
     await render(undefined, false);
     expect(signal).toHaveBeenLastCalledWith({ ...second, typing: false });
+    expect(signal).toHaveBeenCalledTimes(5);
+  });
+
+  it.each(['delayed', 'failed'])('isolates new edits from a %s stop on the same topic', async mode => {
+    const { render, input, signal } = discussion();
+    const stop = deferred<void>();
+    await render();
+    await input('First draft');
+    const first = signal.mock.calls[0]![0];
+    if (mode === 'failed') signal.mockRejectedValueOnce(new Error('Offline'));
+    else signal.mockReturnValueOnce(stop.promise);
+    await input('');
+    expect(signal).toHaveBeenLastCalledWith({ ...first, typing: false });
+    await input('New draft');
+    const next = signal.mock.calls[2]![0];
+    expect(next).toEqual({ ...first, clientId: expect.any(String) });
+    expect(next.clientId).not.toBe(first.clientId);
+    await act(async () => stop.resolve());
+    expect(signal).toHaveBeenCalledTimes(3);
+    await tick(4_200);
     expect(signal).toHaveBeenCalledTimes(4);
+    expect(signal).toHaveBeenLastCalledWith({ ...next, typing: false });
+  });
+
+  it('renews typing only on an edit after 2400 ms of elapsed time even if the system clock moves backwards', async () => {
+    const { render, input, signal } = discussion();
+    await render();
+    await input('Draft');
+    expect(signal).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: memberId,
+      topicCardId: null, clientId: expect.any(String), typing: true });
+    const first = signal.mock.calls[0]![0];
+    await tick(1_000);
+    vi.setSystemTime(Date.now() - 60_000);
+    await tick(1_399);
+    await input('Draft!');
+    expect(signal).toHaveBeenCalledTimes(1);
+    await tick(1);
+    expect(signal).toHaveBeenCalledTimes(1);
+    await input('Draft!!');
+    expect(signal).toHaveBeenCalledTimes(2);
+    expect(signal).toHaveBeenLastCalledWith(first);
+    await tick(5_000);
+    expect(signal).toHaveBeenCalledTimes(3);
+    expect(signal).toHaveBeenLastCalledWith({ ...first, typing: false });
   });
 
   it('counts time spent waiting for the page even if the system clock moves backwards during the request', async () => {
