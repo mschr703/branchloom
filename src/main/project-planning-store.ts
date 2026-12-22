@@ -5,13 +5,16 @@ import { teamIdeaPlanning } from './project-planning-team-ideas';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
 import { validPlanningArea, type PlanningCard, type PlanningChange, type PlanningEdit, type PlanningInventory } from '../shared/project-planning';
 import { obviousTerminalColumnName } from '../shared/review-destination';
+import { REFERENCE_LIMIT, type ReferenceRequest } from '../shared/card-reference';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
+import { localCardReferences } from './card-reference';
 import { referenceIds } from './card-reference-lock';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { insertManualRunDependency, runDependencyRows } from './parallel-runs';
 import { projectPauseRequested } from './project-pause';
 import { scanModelContext, sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
+import { teamCardReferences } from './team-card-references';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 
 export const PLANNING_CHANGED = 'Team data changed. Reload before retrying.';
@@ -38,8 +41,8 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
       !change.edits.length || change.edits.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
   const ids = new Set<string>();
   const edits = Array.from(change.edits, edit => {
-    const named = (key: 'area' | 'reference') => ideas && !!edit && typeof edit === 'object' && key in edit;
-    const area = named('area'), reference = named('reference');
+    const named = (key: 'area' | 'reference') => !!edit && typeof edit === 'object' && key in edit;
+    const area = ideas && named('area'), reference = named('reference');
     if (!edit || typeof edit !== 'object' || Array.isArray(edit) || Object.keys(edit).length !== 3 + Number(area) + Number(reference) ||
         (area && !validPlanningArea(edit.area)) || (reference && edit.reference !== true) ||
         !uuid(edit.id) || ids.has(edit.id) || !CARD_PRIORITIES.some(p => p.value === edit.priority) ||
@@ -50,11 +53,12 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
       throw Error(TEAM_ORDER_INVALID);
     return { id: edit.id, priority: edit.priority, after, ...(area && { area: edit.area }), ...(reference && { reference: true as const }) };
   });
+  // A reference never delivers a result, so it cannot be a prerequisite or wait for one.
+  const references = new Set(edits.filter(edit => edit.reference).map(edit => edit.id));
+  if (edits.some(edit => edit.after.some(parent => edit.reference || references.has(parent)))) throw Error(TEAM_ORDER_INVALID);
   if (change.source === 'ideas') {
     // Every prerequisite must be in this same confirmed selection. Resolve all IDs before inserting a card.
-    // A reference never delivers a result, so it cannot be a prerequisite or wait for one.
-    for (const edit of edits) if (edit.reference) ids.delete(edit.id);
-    if (edits.some(edit => edit.reference ? edit.after.length : edit.after.some(parent => !ids.has(parent)))) throw Error(TEAM_ORDER_INVALID);
+    if (edits.some(edit => edit.after.some(parent => !ids.has(parent)))) throw Error(TEAM_ORDER_INVALID);
     checkCycles(new Map(edits.map(edit => [edit.id, new Set(edit.after)])));
     return { action: 'apply', source: 'ideas', confirmed: true, digest: change.digest, columnId: change.columnId,
       edits, reorder: true, ...(placed && { place: change.place }) };
@@ -158,7 +162,18 @@ function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeo
     id, title: actor ? teamLabel(title) : title, columnId, column: actor ? teamLabel(column) : column,
     priority, after: [...graph.get(id)!],
   }));
-  return { rows, graph, active, inventory: { digest, cards, excluded, canPlan, canApply } };
+  // An older app accepts no further field in the answer of a team server. It reads the server's capabilities instead.
+  return { rows, graph, active, inventory: { digest, cards, excluded, canPlan, canApply, ...(!actor && { cardReferences: true as const }) } };
+}
+
+/** The same check, marker and log as a reference chosen by hand. One protected card refuses the whole transaction. */
+function markReferences(store: StudioStore, projectId: string, ids: string[], credential?: string) {
+  const run = (request: ReferenceRequest) => credential === undefined ? localCardReferences(store, request) :
+    teamCardReferences(store, credential, request);
+  for (let start = 0; start < ids.length; start += REFERENCE_LIMIT) {
+    const { preview } = run({ projectId, action: 'preview', cardIds: ids.slice(start, start + REFERENCE_LIMIT) });
+    run({ projectId, action: 'convert', confirmed: true, cards: preview!.map(({ id, stamp }) => ({ id, stamp })) });
+  }
 }
 
 /** One non-recursive topological pass over the final graph, even for chains thousands of cards long. */
@@ -239,8 +254,10 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
     if (!before.inventory.canApply) throw Error(TEAM_ORDER_LOCKED);
     if (input.digest !== before.inventory.digest) throw Error(PLANNING_CHANGED);
     if (input.edits.some(edit => !before.active.has(edit.id))) throw Error(TEAM_ORDER_INVALID);
-    checkEdges(before, input.edits);
-    const order = input.reorder ? reorder(before.rows, before.active, input.edits) : null;
+    // A reference keeps its priority, place and revision. Only the marker is new.
+    const tasks = input.edits.filter(edit => !edit.reference);
+    checkEdges(before, tasks);
+    const order = input.reorder ? reorder(before.rows, before.active, tasks) : null;
     const stamp = new Date().toISOString();
     const update = db.prepare(`UPDATE cards SET priority=?, position=?, updated_at=?,
       content_revision=content_revision+? WHERE project_id=? AND id=? AND content_revision=?`);
@@ -248,7 +265,7 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
     const log = db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
       command, payload_json, base_revision, committed_revision, created_at)
       VALUES (?, ?, ?, ?, ?, 'project_planning', ?, ?, ?, ?)`);
-    for (const edit of input.edits) {
+    for (const edit of tasks) {
       const row = before.active.get(edit.id)!;
       const position = order?.positions.get(row.id) ?? row.position;
       const content = row.priority !== edit.priority || edit.after.length > 0;
@@ -263,6 +280,7 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
       if (actor) log.run(actor.workspaceId, randomUUID(), actor.id, projectId, row.id,
         JSON.stringify({ priority: edit.priority, after: edit.after, position }), row.revision, row.revision + Number(content), stamp);
     }
+    markReferences(store, projectId, input.edits.filter(edit => edit.reference).map(edit => edit.id), credential);
     const after = snapshot(store, projectId, actor);
     // Legacy duplicate positions may not be able to express the requested permutation.
     // Roll back the entire batch if a tie would silently change a different slot.

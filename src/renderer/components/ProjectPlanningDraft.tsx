@@ -4,6 +4,7 @@ import type { LanguagePreference } from '../language';
 import { boardLabels, boardCount } from '../board-language';
 import { planningAreaLimit, planningKinds, type PlanningPlace, type PlanningCard, type PlanningChoice, type PlanningEdit, type PlanningKind,
   type PlanningSuggestion, type ProjectPlanningState } from '../../shared/project-planning';
+import { referenceText } from './card-reference-language';
 import { planningText } from './project-planning-language';
 import { planningPreview, type PlannedRow } from './project-planning-preview';
 import { reviewCopy } from './board-review-language';
@@ -24,9 +25,8 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   const [columnId, setColumnId] = useState(state.ideaColumns?.[0]?.id ?? '');
   const target = state.ideaColumns?.find(column => column.id === columnId);
   const canApply = !busy && state.canApply && (!ideas || !!target);
-  const b = boardLabels(language), t = planningText(language, ideas), r = reviewCopy(language);
+  const b = boardLabels(language), t = planningText(language, ideas), r = reviewCopy(language), info = referenceText(language);
   const [draft, setDraft] = useState(state.suggestions);
-  const [selected, setSelected] = useState(new Set<string>());
   const [reorder, setReorder] = useState(true);
   const [query, search] = useState('');
   const [filter, setFilter] = useState('');
@@ -41,8 +41,17 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   const triaged = state.suggestions.some(s => s.kind);
   const isTask = (item: PlanningSuggestion) => !triaged || item.kind === 'task';
   const isReference = (item: PlanningSuggestion) => !!state.cardReferences && (item.kind === 'concept' || item.kind === 'reference');
-  const canTake = (item: PlanningSuggestion) => isTask(item) || isReference(item);
-  const review = (item: PlanningSuggestion) => !isTask(item) || !!item.duplicateOf || !!item.incomplete;
+  const canTake = (item: PlanningSuggestion) => isTask(item) || isReference(item) && !item.protected;
+  /** Tasks that would wait forever for this card once it is a reference. */
+  const blocks = (item: PlanningSuggestion) => !isReference(item) || item.protected ? [] : (item.waiting ?? []).filter(({ id }) => {
+    const peer = draft.find(row => row.id === id);
+    return !peer || !isReference(peer);
+  }).map(peer => peer.title);
+  const review = (item: PlanningSuggestion) => !isTask(item) && (ideas || !canTake(item) || blocks(item).length > 0) ||
+    !!item.duplicateOf || !!item.incomplete;
+  // The confirmation of an existing board starts with everything that is clear. New ideas stay an explicit choice.
+  const [selected, setSelected] = useState(() => new Set(ideas || !triaged ? [] :
+    state.suggestions.filter(item => !review(item)).map(item => item.id)));
   const unclassified = useMemo(() => new Set(state.unclassified), [state.unclassified]);
   const preview = useMemo(() => planningPreview(state.cards, draft.map(row => isReference(row) ? { ...row, reference: true } : row),
     selected, reorder, ideas), [state.cards, state.cardReferences, draft, selected, reorder, ideas]);
@@ -69,7 +78,8 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   const item = page.find(s => s.id === active) ?? page[0];
   const card = item && cards.get(item.id);
   const explaining = !!state.cardReferences && (filter === 'concept' || filter === 'reference');
-  const bulk = triaged && !explaining ? shown.filter(s => s.timing === 'now' && !review(s)).slice(0, 8) : shown;
+  const bulk = !triaged ? shown : explaining ? shown.filter(canTake) : ideas ? shown.filter(s => s.timing === 'now' && !review(s)).slice(0, 8) :
+    shown.filter(s => !review(s));
   const all = bulk.length > 0 && bulk.every(s => selected.has(s.id));
 
   function mark(ids: string[], checked: boolean) {
@@ -101,7 +111,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   }
   function editor(card: PlanningCard, suggestion: PlanningSuggestion) {
     const { id } = card;
-    const peers = shown.filter(other => ideas ? selected.has(other.id) : rows.get(other.id)?.card.columnId === card.columnId);
+    const peers = shown.filter(other => ideas ? selected.has(other.id) : isTask(other) && rows.get(other.id)?.card.columnId === card.columnId);
     const at = peers.findIndex(peer => peer.id === id);
     const prev = at > 0 ? peers[at - 1] : undefined, next = at >= 0 ? peers[at + 1] : undefined;
     const links = offered.get(id)!.after.filter(peer => !card.after.includes(peer));
@@ -116,7 +126,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
       {triaged && <>
         <label className="pp-field">{t('kind')}
           <select className="pp-kind" value={suggestion.kind ?? 'unclear'} disabled={!state.canApply}
-            onChange={event => change({ ...suggestion, kind: event.target.value as PlanningKind, timing: 'later' }, false)}>
+            onChange={event => change({ ...suggestion, kind: event.target.value as PlanningKind, timing: 'later' }, !ideas)}>
             {planningKinds.map(kind => <option key={kind} value={kind}>{t(kind)}</option>)}
           </select>
         </label>
@@ -125,7 +135,9 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
             onChange={event => change({ ...suggestion, timing: event.target.value as PlanningChoice['timing'] }, false)}>
             <option value="now">{t('now')}</option><option value="later">{t('later')}</option>
           </select>
-        </label> : <p>{t(isReference(suggestion) ? 'referenceHint' : state.cardReferences ? 'typeFirst' : 'taskOnly')}</p>}
+        </label> : isReference(suggestion) && suggestion.protected ? <p>{info('kept')} · {info(suggestion.protected)}</p> :
+          <p>{t(isReference(suggestion) ? 'referenceHint' : state.cardReferences ? 'typeFirst' : 'taskOnly')}</p>}
+        {blocks(suggestion).length > 0 && <p className="pp-skipped">{info('waiting', { cards: blocks(suggestion).join(', ') })}</p>}
         <small>{scope}</small>
       </>}
       <label className="pp-choice"><input type="checkbox" checked={selected.has(id)} disabled={!state.canApply || !canTake(suggestion)}
@@ -146,7 +158,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
           }} />
         <datalist id="pp-known-areas">{[...new Set(draft.map(topic))].filter(Boolean).map(name => <option key={name} value={name} />)}</datalist>
       </label>}
-      {reorder && state.canApply && canTake(suggestion) && <div className="pp-order">
+      {reorder && state.canApply && (ideas ? canTake(suggestion) : isTask(suggestion)) && <div className="pp-order">
         <b>{t('order')}{row && ' · ' + (ideas ? row.to : row.from + (row.from === row.to ? '' : ' → ' + row.to))}</b>
         <div>
           <button type="button" className="icon-button" disabled={!prev} aria-label={t('up')} title={t('up')}
@@ -176,7 +188,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
 
   if (checking) return <>
     <PlanningConfirmation language={language} rows={preview.rows} names={names} preview={preview} target={target?.name}
-      explanation={triaged ? scope : undefined} place={place} onPlace={state.placement && !busy ? setPlace : undefined} />
+      warning={id => blocks(draft.find(row => row.id === id)!)} explanation={triaged ? scope : undefined} place={place} onPlace={state.placement && !busy ? setPlace : undefined} />
     <footer>
       <button type="button" className="secondary-button" disabled={busy} onClick={() => setChecking(false)}>
         <ArrowLeft size={16} aria-hidden />{t('edit')}</button>
@@ -207,7 +219,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
         {state.canApply && <div className="pp-actions">
           <label className="pp-choice"><input type="checkbox" checked={all} disabled={!bulk.length}
             ref={el => { if (el) el.indeterminate = !all && bulk.some(s => selected.has(s.id)); }}
-            onChange={event => mark(bulk.map(s => s.id), event.target.checked)} />{t(triaged && !explaining ? 'firstTasks' : 'selectResults')} ({bulk.length})</label>
+            onChange={event => mark(bulk.map(s => s.id), event.target.checked)} />{t(!triaged || explaining ? 'selectResults' : ideas ? 'firstTasks' : 'clearOnes')} ({bulk.length})</label>
           {ideas ? <label className="pp-target">{t('target')}
             <select value={columnId} disabled={!state.ideaColumns?.length} onChange={event => {
               setColumnId(event.target.value); onEdit();
@@ -233,6 +245,8 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
                   <span className="pp-title">{source.title}
                     <small>{source.column}
                       {s.kind && <span>{t(s.kind)}{s.kind === 'task' && s.timing && ' · ' + t(s.timing)}</span>}
+                      {isReference(s) && s.protected && <span>{info('kept')}</span>}
+                      {blocks(s).length > 0 && <span className="pp-skipped">{t('blocks')}</span>}
                       {s.incomplete && <span>{t('incomplete')}</span>}
                       {isTask(s) && s.after.length > 0 && <span><Link2 size={13} aria-hidden />{t('links')} · {s.after.length}</span>}
                       {isTask(s) && s.reviewer && <span><UserRoundCheck size={13} aria-hidden />{r(s.reviewer)}</span>}
@@ -270,13 +284,14 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   </>;
 }
 
-export function PlanningConfirmation({ language, rows, preview, names, target, explanation, place = 'end', onPlace }: {
+export function PlanningConfirmation({ language, rows, preview, names, target, explanation, warning, place = 'end', onPlace }: {
   place?: PlanningPlace; onPlace?: (place: PlanningPlace) => void;
   explanation?: string;
+  /** Titles of tasks that would stay blocked. */ warning?: (id: string) => string[];
   language: LanguagePreference; target?: string; rows: PlannedRow[]; preview: ReturnType<typeof planningPreview>; names: (id: string) => string;
 }) {
   const ideas = target !== undefined;
-  const b = boardLabels(language), t = planningText(language, ideas);
+  const b = boardLabels(language), t = planningText(language, ideas), info = referenceText(language);
   const pages = usePlanPages(language, rows.length, '');
   return <section className="pp-list pp-confirm" aria-label={t('preview')}>
     <div className="pp-summary">
@@ -300,7 +315,8 @@ export function PlanningConfirmation({ language, rows, preview, names, target, e
           <div className="pp-title">{ideas && '#' + to + ' · '}{card.title}<small>{card.column}</small></div>
           <div className="pp-diff">
             {!changed && <span>{t('same')}</span>}
-            {suggestion.reference ? <span>{t('asReference')}</span> : ideas ? <span>{b('priority')} · {b(suggestion.priority)}</span> : card.priority !== suggestion.priority &&
+            {suggestion.reference ? <><span>{t('asReference')}</span>
+              {!!warning?.(card.id).length && <span className="pp-skipped">{info('waiting', { cards: warning(card.id).join(', ') })}</span>}</> : ideas ? <span>{b('priority')} · {b(suggestion.priority)}</span> : card.priority !== suggestion.priority &&
               <span>{b('priority')} · {b(card.priority)} → {b(suggestion.priority)}</span>}
             {suggestion.area && <span>{b('area')} · <bdi>{suggestion.area}</bdi></span>}
             {!ideas && from !== to && <span>{t('order')} · {from} → {to}</span>}

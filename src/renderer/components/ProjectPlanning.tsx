@@ -88,6 +88,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const transferButton = useRef<HTMLButtonElement>(null);
   const [receipt, setReceipt] = useState<{ count: number; column?: string; first?: string; recovered: boolean; heldFailed: boolean }>();
   const receiptButton = useRef<HTMLButtonElement>(null);
+  const [references, setReferences] = useState(0);
   const busy = !!pending && pending !== 'status';
   const saving = pending === 'apply' || pending === 'transfer';
   const running = state?.status === 'running';
@@ -130,6 +131,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
         setReceipt({ count: reply.created ?? reply.applied ?? 0, column: reply.ideaColumns?.find(column => column.id === columnId)?.name,
           first: reply.cardIds?.[first], recovered: reply.interrupted === 'saved', heldFailed: !!reply.heldUnavailable });
       }
+      setReferences(action.action === 'apply' ? action.edits.filter(edit => edit.reference).length : 0);
       setState(result);
       if (action.action === 'read' && chatGoal && result.jobGoal !== chatGoal) setEarlierJob(result.jobId);
       if (result.status === 'idle') {
@@ -293,7 +295,8 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
       <div className="pp-center" role="status">
         {state.status === 'applied' && <Check size={26} aria-hidden />}
         <h3>{message}</h3>
-        {state.status === 'applied' && state.applied !== undefined && <p>{boardCount(language, 'cards', state.applied)}</p>}
+        {state.status === 'applied' && state.applied !== undefined && <p>{boardCount(language, 'cards', state.applied)}{references > 0 && ' · ' + t('reference') + ' · ' + references}</p>}
+        {state.status === 'applied' && references > 0 && <p>{t('referenceUndo')}</p>}
         {state.status !== 'applied' && <span>{t('calls')} · {state.completed} / {state.total}</span>}
       </div>
       <footer>

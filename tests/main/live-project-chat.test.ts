@@ -106,7 +106,8 @@ liveIt('understands everyday messages and orders with a real CLI', async () => {
     turns = [];
     const single = await ask('mach die münzen karte weg das ist ja keine aufgabe');
     expect(single.organize).toMatch(/Münzen/);
-    expect(titles(single)).toEqual(['Münzen']);
+    // The answer may cite another card as evidence, but the named card comes first.
+    expect(titles(single)[0]).toBe('Münzen');
     turns = [];
     const tutorial = await ask('wie macht man eigentlich ein gutes tutorial für so ein spiel');
     expect(tutorial.answer).not.toMatch(/was für ein(?:e art)? spiel/i);

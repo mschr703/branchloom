@@ -1,3 +1,4 @@
+import type { ReferenceProtection } from './card-reference';
 import type { RoleScope } from './custom-roles';
 import type { DeviceManagerEffort } from './device-manager';
 import type { CardPriority } from './types';
@@ -43,7 +44,7 @@ export type PlanningInventory = {
   areas?: true;
   /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
   placement?: true;
-  /** Ideas only: a new card can be kept as a reference that no agent can start. */
+  /** A new or existing card can be kept as a reference that no agent can start. Missing with an older coordinator. */
   cardReferences?: true;
   created?: number;
   /** New cards in confirmed order. Present only after a change that names a place. */
@@ -58,7 +59,7 @@ export type PlanningEdit = {
   after: string[];
   /** Topic of a new card. Existing cards keep their own area. */
   area?: string;
-  /** Keep the new card for context only. It never waits for a task, and no task waits for it. */
+  /** Keep the card for context only. It gets no new link in either direction. An existing card keeps its priority and place. */
   reference?: true;
 };
 export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true } | ({
@@ -76,6 +77,10 @@ export type PlanningSuggestion = PlanningEdit & {
   kind?: PlanningKind;
   timing?: PlanningChoice['timing'];
   incomplete?: boolean;
+  /** Why an existing card has to stay a task. */
+  protected?: ReferenceProtection;
+  /** Open cards that would stay blocked if this card became a reference. */
+  waiting?: { id: string; title: string }[];
   phase: string;
   reason: string;
   role: PlanningRole;

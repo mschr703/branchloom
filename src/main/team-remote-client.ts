@@ -2330,10 +2330,10 @@ export class TeamRemoteClient {
     if (command.action === 'apply' && command.edits.some(edit => edit.area && suspiciousTeamPlanText(edit.area)))
       throw Error(TEAM_ORDER_INVALID);
     // An older coordinator rejects an unknown field. Ask before the first write and never drop a confirmed choice silently.
-    const capabilities = command.source === 'ideas' ?
-      record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities) : undefined;
-    const areas = capabilities?.ideaAreas === 1, placement = capabilities?.ideaPlacement === 1;
-    const cardReferences = capabilities?.cardReferences === 1;
+    const ideas = command.source === 'ideas';
+    const capabilities = record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities);
+    const areas = ideas && capabilities?.ideaAreas === 1, placement = ideas && capabilities?.ideaPlacement === 1;
+    const cardReferences = capabilities?.[ideas ? 'cardReferences' : 'boardReferences'] === 1;
     if (command.action === 'apply' && !cardReferences && command.edits.some(edit => edit.reference)) throw Error(PLANNING_CHANGED);
     if (named && !areas || command.source === 'ideas' && command.action === 'apply' && command.place && !placement) throw Error(PLANNING_CHANGED);
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.

@@ -238,10 +238,12 @@ export async function designProjectPlan(input: {
   const order=[...proposed,...missing];
   const edges = new Map(rows.map(row=>[row.n,new Set(row.after)]));
   const additions=new Map<number,number[]>();
+  // An explanation never delivers a result. A task that waits for one would stay blocked.
+  const explains=(n:number)=>kinds.get(n)==='concept' || kinds.get(n)==='reference';
   // Never break an existing prerequisite. Discard a suggested cycle instead of rewriting a project.
   for (const {item,after} of links) {
     const set=edges.get(item)!;
-    if (!labels.has(item) || !labels.has(after) || set.has(after) ||
+    if (explains(item) || explains(after) || !labels.has(item) || !labels.has(after) || set.has(after) ||
         cards[item-1]!.after.length + (additions.get(item)?.length ?? 0) >= 8) continue;
     const visited = new Set<number>();
     const stack=[after];
