@@ -84,8 +84,8 @@ function CloudBeta({ redeem }: { redeem: () => void }) {
   </section>;
 }
 
-export function AccountDirectory({ personal, github, teams, go, open, publish, add, signedOut, showCloudBeta, canRedeem, accountOffline }: {
-  personal: PersonalAccount | null; github?: GithubAccount['status']; teams: AccountTeam[]; showCloudBeta?: boolean; canRedeem?: boolean; accountOffline?: boolean;
+export function AccountDirectory({ personal, github, teams, go, open, publish, add, signedOut, showCloudBeta, canRedeem, accountOffline, localFailed }: {
+  personal: PersonalAccount | null; github?: GithubAccount['status']; teams: AccountTeam[]; showCloudBeta?: boolean; canRedeem?: boolean; accountOffline?: boolean; localFailed?: boolean;
   go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security' | 'github' | 'redeemBeta') => void;
   open: (team: AccountTeam, id?: string) => void; publish: (team: AccountTeam) => void;
   add: (team: AccountTeam) => void; signedOut: () => void;
@@ -122,7 +122,7 @@ export function AccountDirectory({ personal, github, teams, go, open, publish, a
       <button type="button" className="secondary-button" onClick={() => go('join')}><KeyRound size={16} />{t('join')}</button>
       <button type="button" className="text-button" onClick={() => go('devices')}><Laptop size={16} />{t('devices')}</button>
     </div>
-    {!teams.length && !inactive.length && !accountOffline && <p>{t('empty')}</p>}
+    {!teams.length && !inactive.length && !accountOffline && !localFailed && <p>{t('empty')}</p>}
     {[true, false].map(owner => {
       const group = teams.filter(team => (team.role === 'owner') === owner);
       if (!group.length) return null;
@@ -130,8 +130,8 @@ export function AccountDirectory({ personal, github, teams, go, open, publish, a
         <h3>{owner ? t('ownedTeams') : t('other')}</h3>
         {group.map(team => {
           const { workspaceId, projects, memberId } = team;
-          const access = team.source === 'personal' && !accountOffline && team.access &&
-            Date.parse(team.access.endsAt) > Date.now() ? team.access : null;
+          const pastDeadline = team.source === 'personal' && team.access && !(Date.parse(team.access.endsAt) > Date.now());
+          const access = team.source === 'personal' && !accountOffline && !pastDeadline ? team.access : null;
           const local = team.source === 'local';
           const Icon = local ? Laptop : team.source === 'remote' ? UsersRound : Cloud;
           const first = projects[0];
@@ -150,15 +150,15 @@ export function AccountDirectory({ personal, github, teams, go, open, publish, a
                   {access.projectLimit && <> · {t('projectSlots')} {projects.length}/{access.projectLimit}</>}
                 </small>}
               </div>
-              {owner && !!first && <button className="text-button" type="button" onClick={() => open(team)}>
+              {!pastDeadline && owner && !!first && <button className="text-button" type="button" onClick={() => open(team)}>
                 <Settings2 size={15} />{t('manage')}</button>}
             </div>
-            {projects.map(p => <button key={p.id} type="button" className="account-project" onClick={() => open(team, p.id)}>
+            {!pastDeadline && projects.map(p => <button key={p.id} type="button" className="account-project" onClick={() => open(team, p.id)}>
               <Folder size={16} aria-hidden="true" /><bdi>{names.get(p.id)}</bdi><ChevronRight size={16} aria-hidden="true" />
             </button>)}
-            {!first && <p>{t('noAccess')}</p>}
-            <div className="account-line account-team-tools">
-              {owner && team.source !== 'remote' && <button type="button" className="text-button" onClick={() => add(team)}>
+            {!pastDeadline && !first && <p>{t('noAccess')}</p>}
+            {!pastDeadline && <div className="account-line account-team-tools">
+              {owner && !localFailed && team.source !== 'remote' && <button type="button" className="text-button" onClick={() => add(team)}>
                 <Plus size={15} />{t('add')}</button>}
               {team.source === 'personal' && <button className="text-button" type="button" onClick={() => publish(team)}>
                 <ArrowUpRight size={15} />{t('publish')}</button>}
@@ -166,7 +166,7 @@ export function AccountDirectory({ personal, github, teams, go, open, publish, a
                 scope={{ memberId, expectedMemberId: memberId, workspaceId, projectId: first.id }} />}
               {team.source === 'cloud' && <TeamAccountButton workspaceId={workspaceId} displayName={team.displayName}
                 onSignedOut={signedOut} onReconnected={signedOut} />}
-            </div>
+            </div>}
           </div>;
         })}
       </section>;

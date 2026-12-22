@@ -464,6 +464,156 @@ it.each(LANGUAGE_OPTIONS)('separates active roles and management-only notices in
   expect(host.textContent).not.toContain(copy('inactiveHelp'));
 });
 
+const accessStart = Date.parse('2030-01-02T09:00:00.000Z');
+const endsAfter = (ms: number) => new Date(accessStart + ms).toISOString();
+const ownerWithAccess = (ms = 1_000, seats = 5): Membership => ({ ...mine,
+  access: { status: 'active', endsAt: endsAfter(ms), used: 2, seats, projectLimit: 3 } });
+
+function timedDirectory(teams: Membership[] = [ownerWithAccess()]) {
+  vi.useFakeTimers({ now: accessStart, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const hub = setup({ page: 'teams' }, { ...signedIn, teams });
+  const personalGithub = vi.fn().mockResolvedValue({ action: 'status', available: true, connection: null });
+  Object.assign(hub.api, { personalGithub });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  return { ...hub, advance, personalGithub };
+}
+
+it.each(['expired', 'suspended', 'renewed'] as const)(
+  'hides quotas at the deadline and waits for the account to confirm %s', async status => {
+    const { host, api, actions, render, advance, personalGithub } = timedDirectory();
+    await render();
+    let confirm!: (value: PersonalAccount) => void;
+    const response = new Promise<PersonalAccount>(resolve => { confirm = resolve; });
+    actions.reload.mockImplementationOnce(async () => {
+      const current = await response;
+      actions.replace(current);
+      return current;
+    });
+    await advance(999);
+    expect(actions.reload).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain(t('seats') + ' 3/5');
+    expect(host.textContent).toContain(t('projectSlots') + ' 1/3');
+    expect(host.querySelector('time')?.dateTime).toBe(endsAfter(1_000));
+
+    await advance(1);
+    expect(actions.reload).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain(mine.workspaceName);
+    expect(host.textContent).toContain(t('accessUnknown'));
+    expect(host.textContent).not.toContain(t('seats'));
+    expect(host.textContent).not.toContain(t('projectSlots'));
+    expect(host.textContent).not.toContain(t('inactiveOwned'));
+    expect(host.querySelector('time')).toBeNull();
+    expect(host.querySelector('.account-team button')).toBeNull();
+
+    const endsAt = endsAfter(status === 'expired' ? 1_000 : 3_600_000);
+    await act(async () => {
+      confirm(status === 'renewed' ? { ...signedIn, teams: [ownerWithAccess(3_600_000, 8)] } :
+        { ...signedIn, teams: [], inactiveOwnedTeams: [{
+          workspaceId: mine.workspaceId, workspaceName: mine.workspaceName, status, endsAt,
+        }] });
+    });
+    const time = host.querySelector('time')!;
+    expect(time.dateTime).toBe(endsAt);
+    expect(host.textContent).not.toContain(t('accessUnknown'));
+    if (status === 'renewed') {
+      expect(time.textContent).toContain(t('accessUntil').split('{date}')[0]);
+      expect(host.textContent).toContain(t('seats') + ' 6/8');
+      expect(host.textContent).toContain(t('projectSlots') + ' 1/3');
+      expect(host.textContent).toContain(t('manage'));
+    } else {
+      expect(time.textContent).toContain(t(status === 'expired' ? 'accessExpired' : 'accessPaused').split('{date}')[0]);
+      expect(host.querySelector('.account-team button')).toBeNull();
+      expect(host.textContent).not.toContain(t('seats'));
+      expect(host.textContent).not.toContain(t('projectSlots'));
+    }
+    await advance(5_000);
+    expect(actions.reload).toHaveBeenCalledTimes(2);
+    expect(api.localTeamDirectory).toHaveBeenCalledOnce();
+    expect(api.transferredProjects).toHaveBeenCalledOnce();
+    expect(personalGithub).toHaveBeenCalledOnce();
+    expect(api.personalAccount).not.toHaveBeenCalled();
+  });
+
+it('waits past the browser timeout limit and refreshes simultaneous deadlines only once', async () => {
+  const delay = 2 ** 31 + 1_000;
+  const { host, render, actions, advance } = timedDirectory([
+    ownerWithAccess(delay), { ...other, access: { status: 'active', endsAt: endsAfter(delay) } },
+  ]);
+  await render();
+  await advance(2 ** 31 - 1);
+  await advance(1_000);
+  expect(actions.reload).toHaveBeenCalledOnce();
+  expect(host.querySelectorAll('time')).toHaveLength(2);
+  expect(host.textContent).toContain(t('seats') + ' 3/5');
+  await advance(1);
+  expect(host.querySelector('time')).toBeNull();
+  expect(host.textContent).not.toContain(t('seats'));
+  expect([...host.querySelectorAll('.account-team')].map(row => row.textContent)).toEqual([
+    expect.stringContaining(t('accessUnknown')), expect.stringContaining(t('accessUnknown')),
+  ]);
+  expect(actions.reload).toHaveBeenCalledTimes(2);
+});
+
+it('checks missed deadlines on focus and leaves even later allocations unconfirmed after a failed reload', async () => {
+  const { host, render, actions, advance } = timedDirectory([
+    ownerWithAccess(60_000), { ...other, access: { status: 'active', endsAt: endsAfter(1_000) } },
+  ]);
+  await render();
+  actions.reload.mockRejectedValueOnce(new Error('private failure details'));
+  vi.setSystemTime(accessStart + 10_000);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(actions.reload).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(a.offline);
+  expect(host.textContent).not.toContain('private failure details');
+  expect(host.querySelector('time')).toBeNull();
+  expect(host.textContent).not.toContain(t('seats'));
+  expect(host.textContent).not.toContain(t('projectSlots'));
+  expect(host.textContent).toContain(t('accessUnknown'));
+  await advance(1_000);
+  expect(actions.reload).toHaveBeenCalledTimes(2);
+});
+
+it.each(['account', 'page'])('cancels the previous directory deadline on a change of %s', async change => {
+  const { render, click, actions, advance } = timedDirectory();
+  await render();
+  if (change === 'account') await render({ account: { ...signedIn.account, id: 'second-id' }, teams: [] });
+  else await click(t('edit'));
+  await advance(1_000);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(actions.reload).toHaveBeenCalledOnce();
+});
+
+it('ignores a late failure after a newer account read has confirmed an extension', async () => {
+  const { host, actions, click, render, advance } = timedDirectory();
+  await render();
+  let decline!: () => void;
+  actions.reload.mockImplementationOnce(() => new Promise<PersonalAccount>((_, reject) => {
+    decline = () => reject(new Error('offline'));
+  }));
+  await advance(1_000);
+  expect(host.querySelector('time')).toBeNull();
+  const renewed = { ...signedIn, teams: [ownerWithAccess(60_000, 6)] };
+  actions.reload.mockImplementationOnce(async () => { actions.replace(renewed); return renewed; });
+  await click(a.refresh);
+  expect(host.textContent).toContain(t('seats') + ' 4/6');
+  await act(async () => { decline(); });
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain(t('seats') + ' 4/6');
+  expect(actions.reload).toHaveBeenCalledTimes(3);
+});
+
+it('retries the local directory on the device page without fetching a cloud account', async () => {
+  const { host, actions, api, click, render } = setup({ page: 'devices' }, null);
+  api.localTeamDirectory.mockRejectedValueOnce(new Error('local read failed'));
+  await render();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('localDirectoryError'));
+  await click(a.refresh);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(actions.reload).not.toHaveBeenCalled();
+  expect(api.localTeamDirectory).toHaveBeenCalledTimes(2);
+});
+
 it('does not present a cached team allocation as current when refresh failed', async () => {
   const { host, render, actions } = setup({ page: 'teams' }, { ...signedIn, teams: [{ ...mine,
     access: { status: 'active', endsAt: new Date(Date.now() + 600000).toISOString(), used: 3, seats: 5 } }] });
@@ -603,19 +753,51 @@ it('replaces an unsaved private profile draft after reloading a newer revision',
   expect(api.personalAccount).not.toHaveBeenCalled();
 });
 
-it.each(['account', 'local'] as const)('allows retrying a failed %s directory load without exposing details', async source => {
+it.each([
+  ['account', a.offline], ['local', t('localDirectoryError')], ['both', t('directoriesError')],
+] as const)('allows retrying a failed %s directory load without exposing details', async (source, message) => {
   const { host, api, render, click, actions } = setup();
   const failure = new Error('private failure details');
-  if (source === 'account') actions.reload.mockRejectedValueOnce(failure);
-  else api.localTeamDirectory.mockRejectedValueOnce(failure);
+  if (source !== 'local') actions.reload.mockRejectedValueOnce(failure);
+  if (source !== 'account') api.localTeamDirectory.mockRejectedValueOnce(failure);
   await render();
-  expect(host.querySelector('[role="alert"]')!.textContent).toBe(a.offline);
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(message);
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
   expect(host.textContent).not.toContain(failure.message);
   await click(host.querySelector('[role="alert"]')!.parentElement!.querySelector('button')!);
   expect(actions.reload).toHaveBeenCalledTimes(2);
   expect(api.localTeamDirectory).toHaveBeenCalledTimes(2);
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(host.textContent).toContain(other.workspaceName);
+});
+
+it('drops stale local teams after a local refresh failure and keeps the confirmed Cloud allocation', async () => {
+  const { host, api, render, click } = timedDirectory();
+  api.localTeamDirectory.mockResolvedValueOnce([{ workspaceId: 'device', name: 'Local team', projects: [local] }])
+    .mockRejectedValueOnce(new Error('local read failed'));
+  await render();
+  expect(host.textContent).toContain('Local team');
+  expect(host.textContent).toContain(local.name);
+  await click(a.refresh);
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('localDirectoryError'));
+  expect(host.textContent).not.toContain('Local team');
+  expect(host.textContent).not.toContain(local.name);
+  expect(host.textContent).toContain(mine.workspaceName);
+  expect(host.textContent).toContain(t('seats') + ' 3/5');
+  expect(host.textContent).toContain(t('projectSlots') + ' 1/3');
+  expect(host.querySelector('time')?.dateTime).toBe(endsAfter(1_000));
+  expect(host.textContent).not.toContain(t('accessUnknown'));
+});
+
+it('only reports an empty directory after the local listing succeeds', async () => {
+  const { host, api, render, click } = setup({ page: 'teams' }, { ...signedIn, teams: [] });
+  api.localTeamDirectory.mockRejectedValueOnce(new Error('local read failed'));
+  await render();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('localDirectoryError'));
+  expect(host.textContent).not.toContain(t('empty'));
+  await click(a.refresh);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain(t('empty'));
 });
 
 it('uses only the freshly authorized member and project names after connecting', async () => {

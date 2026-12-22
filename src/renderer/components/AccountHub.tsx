@@ -6,6 +6,7 @@ import type { Project, StudioAPI } from '../../shared/types';
 import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
+import { useAccountExpiry } from './useAccountExpiry';
 import { teamAccessText } from './team-access-language';
 import { cloudAccountError, useCloudOrigin } from './TeamCloudAccount';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
@@ -52,6 +53,8 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const directoryGeneration = useRef(0);
   const [host, setHost] = useState('');
   const [local, setLocal] = useState<Awaited<ReturnType<StudioAPI['localTeamDirectory']>>>([]);
+  const [localFailed, setLocalFailed] = useState(false);
+  const localRead = useRef(0);
   const [loading, setLoading] = useState(true);
   const [loginMode, setLoginMode] = useState<'unknown' | 'legacy' | 'personal'>('unknown');
   const [busy, setBusy] = useState(false);
@@ -68,9 +71,14 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const previousPerson = useRef(person?.id);
   const project = projects.find(p => p.id === projectId);
   const trashIssue = useTrashShareIssue(page === 'confirmLocal' ? project?.id : undefined, language);
-  const available = projects.filter(p => !local.some(team => team.projects.some(localProject => localProject.id === p.id)));
+  const available = localFailed ? [] : projects.filter(p => !local.some(team => team.projects.some(localProject => localProject.id === p.id)));
   const [attempt, setAttempt] = useState(0);
   const [accountOffline, setAccountOffline] = useState(false);
+  const [localOnly, setLocalOnly] = useState(target.page === 'localTeam' || target.page === 'devices');
+  function requestDirectory(deviceOnly = false) {
+    setLocalOnly(deviceOnly);
+    setAttempt(v => v + 1);
+  }
   const [betaLogin, setBetaLogin] = useState(false);
   const [pending, setPending] = useState<Awaited<ReturnType<StudioAPI['pendingTeamTransfers']>>>([]);
   useEffect(() => {
@@ -136,27 +144,43 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   useEffect(() => {
     if (modal.current) modal.current.scrollTop = 0;
   }, [page]);
+  // Access is checked separately. Do not interrupt a form or refresh unrelated directories at expiry.
+  const accessRead = useRef(0);
+  useLayoutEffect(() => () => { accessRead.current++; }, [attempt, page, personal, reload]);
+  useAccountExpiry(page === 'teams' && !loading && !accountOffline && !localOnly ? personal : null, () => {
+    const read = ++accessRead.current;
+    void reload().catch(() => {
+      if (read !== accessRead.current) return;
+      setAccountOffline(true);
+      setError(localFailed ? t('directoriesError') : a.offline);
+    });
+  });
   useEffect(() => {
     let live = true;
+    const read = ++localRead.current;
     setLoading(true);
     setError('');
-    const localOnly = !attempt && (target.page === 'localTeam' || target.page === 'devices');
     void Promise.allSettled([window.studio.localTeamDirectory?.() ?? Promise.resolve([]),
       localOnly ? Promise.resolve(null) : reload()]).then(([localResult, account]) => {
       if (!live) return;
-      if (localResult.status === 'fulfilled') setLocal(localResult.value);
-      setAccountOffline(account.status === 'rejected');
+      const failed = localResult.status === 'rejected';
+      if (read === localRead.current) {
+        setLocal(failed ? [] : localResult.value);
+        setLocalFailed(failed);
+      }
+      if (!localOnly) setAccountOffline(account.status === 'rejected');
       if (account.status === 'fulfilled') {
         if (account.value && (target.page === 'login' || target.page === 'register')) go('teams');
         if (!account.value && (target.code || target.page === 'github')) go('login');
       }
-      if (account.status === 'rejected' || localResult.status === 'rejected') setError(a.offline);
+      if (failed) setError(t(account.status === 'rejected' ? 'directoriesError' : 'localDirectoryError'));
+      else if (account.status === 'rejected') setError(a.offline);
       setLoading(false);
     });
     return () => { live = false; };
-  }, [attempt, reload, a, go, target.code, target.page]);
+  }, [attempt, localOnly, reload, a, go, target.code, target.page]);
   // A new account is read on its own. This only follows a requested refresh.
-  useEffect(() => { if (attempt) github.reload(); }, [attempt]);
+  useEffect(() => { if (attempt && !localOnly) github.reload(); }, [attempt, localOnly]);
 
   useEffect(() => {
     if (loading || (page !== 'login' && page !== 'register') || loginMode !== 'unknown') return;
@@ -239,8 +263,12 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     void run(async () => {
       if (team.source === 'local') {
         if (!id) {
-          const current = (await window.studio.localTeamDirectory()).find(row => row.workspaceId === team.workspaceId);
+          const rows = await window.studio.localTeamDirectory().catch(() => null);
           if (generation !== accountGeneration.current) return;
+          if (!rows) {
+            setLocal([]); setLocalFailed(true); setError(t('localDirectoryError')); return;
+          }
+          const current = rows.find(row => row.workspaceId === team.workspaceId);
           if (!current?.projects.length) throw new Error('CLOUD_CONFLICT');
           setAdminStart(current.projects.find(p => p.id === activeId)?.id ??
             (current.projects.length === 1 ? current.projects[0]!.id : ''));
@@ -283,7 +311,13 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     if (!project) return;
     if (connectingDevice) {
       setHost(workspaceId); refresh(); go('host');
-      void window.studio.localTeamDirectory().then(setLocal).catch(() => setError(a.offline));
+      const read = ++localRead.current;
+      void window.studio.localTeamDirectory().then(rows => {
+        if (read === localRead.current) { setLocal(rows); setLocalFailed(false); }
+      }).catch(() => {
+        if (read !== localRead.current) return;
+        setLocal([]); setLocalFailed(true); setError(t('localDirectoryError'));
+      });
     }
     else onOpenLocal(project.id, workspaceId);
   }
@@ -296,7 +330,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       setSelected(null); go('share'); return;
     }
     go('teams');
-    setAttempt(v => v + 1);
+    requestDirectory();
   }
 
   const title = page === 'teams' ? t('profileTeams') : page === 'publish' ? t('publish') :
@@ -354,7 +388,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     </div>;
     if (page === 'join') return person && code ?
       <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} github={github} busy={busy} onBusy={setBusy} submit={submit}
-        showTeams={() => { go('teams'); setAttempt(v => v + 1); }}
+        showTeams={() => { go('teams'); requestDirectory(); }}
         clearError={clearError} back={() => { setCode(''); setError(''); }} /> :
       <TeamWorkspaceSettings mode="start" joinOnly onAccountCode={onCode} onBusyChange={setBusy}
         onConnectionChange={onConnected} onSignedOut={refresh} />;
@@ -400,9 +434,10 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         <button type="button" className="secondary-button" onClick={() => go('login')}><Cloud size={16} />{t('login')}</button>}
       {!waiting && <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>}
     </div>;
-    return <AccountDirectory personal={personal} github={github.status} teams={teams} go={go} open={open} accountOffline={accountOffline}
-      canRedeem={!!origin && !accountOffline && !error}
-      showCloudBeta={!!origin && !error && !accountOffline && !personal?.inactiveOwnedTeams?.length && !owners.some(team => team.source !== 'local') &&
+    const showOffers = !!origin && !accountOffline && (!error || localFailed);
+    return <AccountDirectory personal={personal} github={github.status} teams={teams} go={go} open={open}
+      accountOffline={accountOffline} localFailed={localFailed} canRedeem={showOffers}
+      showCloudBeta={showOffers && !personal?.inactiveOwnedTeams?.length && !owners.some(team => team.source !== 'local') &&
         !connections.some(row => !row.personal && row.role === 'owner' && row.coordinatorUrl === origin + '/cloud')}
       add={team => { setSelected(team); setProjectId(''); go('share'); }}
       publish={team => { setSelected(team); go('publish'); }} signedOut={() => { refresh(); close(); }} />;
@@ -414,11 +449,11 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       {page !== 'teams' && <button className="icon-button" disabled={busy} type="button" onClick={back} aria-label={t('back')}><ArrowLeft size={18} /></button>}
       <h2 id="account-heading">{title}</h2>
       {page === 'teams' && <button className="icon-button" disabled={busy || loading} type="button" aria-label={a.refresh}
-        onClick={() => { refresh(); setAttempt(v => v + 1); }}><RefreshCw size={16} /></button>}
+        onClick={() => { refresh(); requestDirectory(); }}><RefreshCw size={16} /></button>}
       <button className="icon-button" disabled={busy} type="button" onClick={close} aria-label={a.close}><X size={19} /></button>
     </header>
     {error && <div className="account-line"><p className="inline-error" role="alert">{error}</p>
-      <button type="button" className="text-button" disabled={busy} onClick={() => setAttempt(v => v + 1)}>{a.refresh}</button></div>}
+      <button type="button" className="text-button" disabled={busy} onClick={() => requestDirectory(page === 'localTeam' || page === 'devices' || page === 'host')}>{a.refresh}</button></div>}
     {notice && <p className="inline-note" role="status">{notice}</p>}
     <fieldset disabled={busy} aria-busy={busy}>{content()}</fieldset>
   </dialog>;
