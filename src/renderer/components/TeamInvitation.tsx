@@ -4,10 +4,8 @@ import { languageLocale } from '../language';
 import { useEffect, useState } from 'react';
 import { Check, Copy, RefreshCw, UsersRound } from 'lucide-react';
 import type { CloudCapacity } from '../../shared/cloud-account';
-import type { ActiveTeamInvitation } from '../../main/team-workspace';
+import type { AssignableTeamRole } from '../../main/team-workspace';
 import './team-invitation.css';
-
-type InviteRole = ActiveTeamInvitation['role'];
 
 export function useInvitationCapacity(workspaceId: string | undefined, remote: boolean) {
   const [state, setState] = useState<{ id: string; value: CloudCapacity | null; failed?: boolean } | null>(null);
@@ -65,15 +63,29 @@ export function InvitationCapacity({ state }: { state: ReturnType<typeof useInvi
   </div>;
 }
 
-export function InviteRoleHint({ role }: { role: InviteRole }) {
+export function InviteRoleHint({ role }: { role: AssignableTeamRole }) {
   const t = teamAccessText[useUiLanguage()];
-  const descriptions: Record<InviteRole, string> = {
+  const descriptions: Record<AssignableTeamRole, string> = {
     viewer: t.viewerRole,
+    planner: t.plannerRole,
     editor: t.editorRole,
     developer: t.developerRole,
     admin: t.adminRole,
   };
   return <small className="team-invite-role-hint" id="team-invite-role-hint">{descriptions[role]}</small>;
+}
+
+/** The service decides again whenever the code is created or used and before any later role with code. */
+export function InviteGithub({ role, required, disabled, onChange }: {
+  role: AssignableTeamRole; required: boolean; disabled: boolean; onChange: (required: boolean) => void;
+}) {
+  const t = teamAccessText[useUiLanguage()];
+  const fixed = role !== 'planner';
+  return <div className="team-invite-github">
+    <label><input type="checkbox" checked={required} disabled={disabled || fixed} aria-describedby="team-invite-github-hint"
+      onChange={event => onChange(event.currentTarget.checked)} />{t.githubRequired}</label>
+    <small id="team-invite-github-hint">{fixed ? t.githubLocked : t.githubChoice}</small>
+  </div>;
 }
 
 export function CopyInvite({ code, copy, joinUrl }: { code: string; copy: (code: string) => Promise<boolean>; joinUrl?: string }) {

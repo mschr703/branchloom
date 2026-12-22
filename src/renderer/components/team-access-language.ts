@@ -1,3 +1,4 @@
+import type { AssignableTeamRole, TeamRole } from '../../main/team-workspace';
 import type { LanguagePreference } from '../language';
 
 const labels = {
@@ -158,6 +159,7 @@ const labels = {
   member: { de: 'Mitglied', en: 'Member', fr: 'Membre', 'zh-CN': '成员', ru: 'Участник' },
   developer: { de: 'Entwicklung', en: 'Developer', fr: 'Développeur', 'zh-CN': '开发者', ru: 'Разработчик' },
   viewer: { de: 'Ansicht', en: 'Viewer', fr: 'Lecteur', 'zh-CN': '查看者', ru: 'Наблюдатель' },
+  planner: { de: 'Nur Planung', en: 'Planning only', fr: 'Planification seule', 'zh-CN': '仅规划', ru: 'Только планирование' },
   expired: {
     de: 'Diese Einladung ist abgelaufen. Bitte um einen neuen Code.',
     en: 'This invitation has expired. Ask for a new code.',
@@ -209,6 +211,13 @@ const labels = {
     fr: 'Vous pouvez consulter ce projet. Les modifications et le lancement d’agents sont désactivés.',
     'zh-CN': '你可以查看项目，但不能编辑或启动智能体。',
     ru: 'Можно просматривать проект. Редактирование и запуск агентов недоступны.',
+  },
+  plannerHint: {
+    de: 'Du kannst mitplanen. Quellcode, Code-Belege und Agentenstarts sind für dich gesperrt.',
+    en: 'You can take part in planning. Source code, code evidence and starting agents are locked for you.',
+    fr: 'Vous pouvez participer à la planification. Le code source, les preuves liées au code et le lancement d’agents vous sont fermés.',
+    'zh-CN': '你可以参与规划，但不能查看源代码和代码凭证，也不能启动智能体。',
+    ru: 'Вы можете участвовать в планировании. Исходный код, подтверждения по коду и запуск агентов для вас закрыты.',
   },
   agentApproval: {
     de: 'Für eigene Agentenstarts brauchst du eine Freigabe des Owners.',
@@ -312,6 +321,30 @@ const labels = {
     fr: 'Peut contribuer aux brouillons et aux propositions. Vous pourrez autoriser son agent après son arrivée.',
     'zh-CN': '可以提交草稿和建议。加入团队后，你可以授权其启动自己的智能体。',
     ru: 'Может предлагать черновики и изменения. После вступления вы можете разрешить запуск личного агента.',
+  },
+  plannerRole: {
+    de: 'Kann Entwürfe bearbeiten und Pläne vorschlagen. Quellcode, Code-Belege und Agentenstarts bleiben gesperrt, auch mit verbundenem GitHub.',
+    en: 'Can edit drafts and propose plans. Source code, code evidence and starting agents stay locked, even with GitHub connected.',
+    fr: 'Peut modifier les brouillons et proposer des plans. Le code source, les preuves liées au code et le lancement d’agents restent bloqués, même avec GitHub connecté.',
+    'zh-CN': '可以编辑草稿和提出计划。即使已关联 GitHub，也不能查看源代码和代码凭证或启动智能体。',
+    ru: 'Может редактировать черновики и предлагать планы. Исходный код, подтверждения по коду и запуск агентов закрыты даже с подключённым GitHub.',
+  },
+  githubRequired: { de: 'GitHub-Verbindung erforderlich', en: 'GitHub connection required', fr: 'Connexion GitHub obligatoire', 'zh-CN': '需要关联 GitHub', ru: 'Требуется подключение GitHub' },
+  githubOptional: { de: 'Ohne GitHub-Verbindung möglich', en: 'No GitHub connection needed', fr: 'Sans connexion GitHub', 'zh-CN': '无需关联 GitHub', ru: 'Подключение GitHub не требуется' },
+  githubLocked: { de: 'Nur bei „Nur Planung“ abwählbar.', en: 'Only “Planning only” can do without it.', fr: 'Facultatif uniquement pour « Planification seule ».', 'zh-CN': '只有“仅规划”可以取消此项。', ru: 'Отключить можно только для роли «Только планирование».' },
+  githubChoice: {
+    de: 'Ohne Häkchen kann die Person auch ohne GitHub-Konto mitplanen.',
+    en: 'Clear this to let the person plan without a GitHub account.',
+    fr: 'Décochez pour permettre à la personne de planifier sans compte GitHub.',
+    'zh-CN': '取消勾选后，对方没有 GitHub 账号也能参与规划。',
+    ru: 'Снимите отметку, чтобы человек мог планировать без аккаунта GitHub.',
+  },
+  inviteChanged: {
+    de: 'Die Regeln für Einladungen haben sich geändert. Prüfe Rolle und GitHub-Verbindung und erstelle den Code dann erneut.',
+    en: 'The rules for invitations have changed. Check the role and the GitHub connection, then create the code again.',
+    fr: 'Les règles d’invitation ont changé. Vérifiez le rôle et la connexion GitHub, puis créez à nouveau le code.',
+    'zh-CN': '邀请规则已更改。请检查角色和 GitHub 关联，然后重新创建邀请码。',
+    ru: 'Правила приглашений изменились. Проверьте роль и подключение GitHub, затем создайте код заново.',
   },
   adminRole: {
     de: 'Kann Pläne bestätigen, Aufgaben verwalten, Agenten starten und Ergebnisse teilen.',
@@ -669,6 +702,7 @@ const labels = {
     ru: 'Участник · Черновики и предложения',
   },
   developerOption: { de: 'Entwicklung · Entwürfe', en: 'Developer · Drafts', fr: 'Développeur · Brouillons', 'zh-CN': '开发者 · 草稿', ru: 'Разработчик · Черновики' },
+  plannerOption: { de: 'Nur Planung · ohne Code', en: 'Planning only · No code', fr: 'Planification seule · Sans code', 'zh-CN': '仅规划 · 无代码权限', ru: 'Только планирование · Без кода' },
   viewerOption: { de: 'Ansicht · lesen', en: 'Viewer · Read only', fr: 'Lecteur · Lecture seule', 'zh-CN': '查看者 · 只读', ru: 'Наблюдатель · Чтение' },
   adminOption: { de: 'Admin · erweiterte Rechte', en: 'Admin · Extended permissions', fr: 'Administrateur · Droits étendus', 'zh-CN': '管理员 · 扩展权限', ru: 'Администратор · Расширенные права' },
   connection: { de: 'Verbindung', en: 'Connection', fr: 'Connexion', 'zh-CN': '连接', ru: 'Подключение' },
@@ -895,3 +929,16 @@ function localize(language: LanguagePreference): Labels {
 export const teamAccessText: Record<LanguagePreference, Labels> = {
   de: localize('de'), en: localize('en'), fr: localize('fr'), 'zh-CN': localize('zh-CN'), ru: localize('ru'),
 };
+
+/** Planning only is stored as a developer without code rights. Always name what the person may do. */
+export function teamRoleName(language: LanguagePreference,
+  { role, planningOnly }: { role: TeamRole | AssignableTeamRole; planningOnly?: boolean }): string {
+  const t = teamAccessText[language];
+  if (planningOnly) return t.planner;
+  return { owner: t.owner, admin: t.admin, editor: t.member, developer: t.developer, planner: t.planner, viewer: t.viewer }[role];
+}
+
+/** The same words for the person who invites and the one who joins. Services without the condition say nothing. */
+export function githubCondition(language: LanguagePreference, required: boolean | undefined): string {
+  return required === undefined ? '' : teamAccessText[language][required ? 'githubRequired' : 'githubOptional'];
+}

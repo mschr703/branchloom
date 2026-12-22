@@ -657,6 +657,8 @@ function sameMemberTransfer(left: MemberTransferManifest, right: MemberTransferM
     left.changedPaths.every((path, index) => path === right.changedPaths[index]);
 }
 
+const validCondition = (value: unknown): value is boolean | undefined => value === undefined || typeof value === 'boolean';
+
 /** Why a member has no code rights. Older coordinators send neither mark. */
 function codeMarks(item: Record<string, unknown>): Pick<TeamMember, 'planningOnly' | 'codePaused'> | null {
   const { planningOnly, codePaused } = item;
@@ -1143,9 +1145,11 @@ export class TeamRemoteClient {
       displayName: member.displayName, role: member.role, coordinatorUrl, credential: input.credential });
   }
 
-  async inviteHostedMember(input: { workspaceId: string; projectId?: string; expectedMemberId?: string; role: AssignableTeamRole }):
-    Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }> {
+  async inviteHostedMember(input: Parameters<StudioAPI['inviteHostedMember']>[0]): ReturnType<StudioAPI['inviteHostedMember']> {
     if (!ASSIGNABLE_ROLES.includes(input.role)) throw new Error('Invalid invited team role.');
+    const { githubRequired } = input;
+    if (githubRequired !== undefined && githubRequired !== true && (githubRequired !== false || input.role !== 'planner'))
+      throw new Error('Only planning can do without a confirmed GitHub account.');
     const connection = await this.connections.get(input.workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     if (input.expectedMemberId !== undefined && connection.memberId !== input.expectedMemberId)
@@ -1155,9 +1159,10 @@ export class TeamRemoteClient {
     const endpoint = input.projectId ? `/v1/projects/${input.projectId}/invitations` : '/v1/workspace/invitations';
     const session = { memberId: connection.memberId, fingerprint: sessionFingerprint(connection) };
     const value = record(await this.authenticated(input.workspaceId, endpoint,
-      { role: input.role }, MAX_RESPONSE, connection.memberId, 15_000, session));
+      { role: input.role, ...(githubRequired !== undefined && { githubRequired }) }, MAX_RESPONSE, connection.memberId, 15_000, session));
     await this.checkoutSession(input.workspaceId, session);
     if (!value || value.projectId !== input.projectId || typeof value.inviteId !== 'string' || !UUID.test(value.inviteId) ||
+      !validCondition(value.githubRequired) || (githubRequired !== undefined && value.githubRequired !== githubRequired) ||
       typeof value.secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.secret) ||
       typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt)))
       throw new Error('Coordinator returned an invalid invitation.');
@@ -1166,6 +1171,7 @@ export class TeamRemoteClient {
       typeof shortCode !== 'string' || !cloudShortCodePattern.test(shortCode)))
       throw new Error('Coordinator returned an invalid invitation.');
     return { inviteId: value.inviteId, inviteSecret: value.secret, ...(shortCode ? { shortCode } : {}),
+      ...(value.githubRequired !== undefined && { githubRequired: value.githubRequired }),
       coordinatorUrl: connection.coordinatorUrl, expiresAt: value.expiresAt };
   }
 
@@ -1181,11 +1187,13 @@ export class TeamRemoteClient {
         (row.projectId !== undefined && (typeof row.projectId !== 'string' || !UUID.test(row.projectId))) ||
         !['admin', 'editor', 'developer', 'viewer'].includes(String(row.role)) ||
         (row.planningOnly !== undefined && (row.planningOnly !== true || row.role !== 'developer')) ||
+        !validCondition(row.githubRequired) ||
         typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
         typeof row.expiresAt !== 'string' || !Number.isFinite(Date.parse(row.expiresAt)))
         throw new Error('Coordinator returned an invalid invitation list.');
       return { id: row.id, role: row.role as ActiveTeamInvitation['role'],
         ...(row.planningOnly ? { planningOnly: true as const } : {}),
+        ...(row.githubRequired !== undefined && { githubRequired: row.githubRequired }),
         ...(typeof row.projectId === 'string' ? { projectId: row.projectId } : {}),
         createdAt: row.createdAt, expiresAt: row.expiresAt };
     });
@@ -1314,8 +1322,10 @@ export class TeamRemoteClient {
         canShareResult: project.canShareResult, canProposePlan: project.canProposePlan,
         canAcceptPlan: project.canAcceptPlan };
     });
+    const offers = record(value.protocolCapabilities);
     return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }),
-      ...(record(value.protocolCapabilities)?.planningRole === 1 ? { planningRole: true as const } : {}) };
+      ...(offers?.planningRole === 1 && { planningRole: true as const }),
+      ...(offers?.githubInvites === 1 && { githubInvites: true as const }) };
   }
 
   async cardBrief(input: TeamCardBriefRequest): Promise<TeamCardBrief | null> {

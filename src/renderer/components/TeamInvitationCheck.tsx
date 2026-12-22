@@ -1,5 +1,5 @@
 import { useUiLanguage } from '../ui-language';
-import { teamAccessText } from './team-access-language';
+import { githubCondition, teamAccessText, teamRoleName } from './team-access-language';
 import { languageLocale, type LanguagePreference } from '../language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ClipboardPaste, Eye, EyeOff, X } from 'lucide-react';
@@ -160,16 +160,16 @@ export function InvitationCodeField({ value, busy, canPaste, origin, onChange }:
 export function InvitationSummary({ preview, onChange, busy }: { preview: CloudInvitationPreview; onChange: () => void; busy: boolean }) {
   const language = useUiLanguage();
   const t = teamAccessText[language];
-  const roles = { owner: t.owner, admin: t.admin, editor: t.member, developer: t.developer, viewer: t.viewer };
-  const { projectName, workspaceName, role, expiresAt } = preview;
+  const { projectName, workspaceName, role, planningOnly, githubRequired, expiresAt } = preview;
   return <div className="team-code-summary" role="status">
-    <div><bdi>{projectName}</bdi> <span>{roles[role]}</span>
+    <div><bdi>{projectName}</bdi> <span>{teamRoleName(language, preview)}</span>
       <button disabled={busy} className="text-button team-invitation-change" type="button" onClick={onChange}>{t.changeCode}</button>
     </div>
     {workspaceName !== projectName && <span>{t.team} <bdi>{workspaceName}</bdi></span>}
     <span>{t.validUntil} <time dateTime={expiresAt}>{new Date(expiresAt).toLocaleString(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' })}</time></span>
     {role === 'viewer' && <span>{t.viewerHint}</span>}
-    {(role === 'developer' || role === 'editor') && <span>{t.agentApproval}</span>}
+    {planningOnly ? <span>{t.plannerHint}</span> : (role === 'developer' || role === 'editor') && <span>{t.agentApproval}</span>}
+    {githubRequired !== undefined && <span>{githubCondition(language, githubRequired)}</span>}
   </div>;
 }
 

@@ -26,6 +26,14 @@ The server learns the name and number of the account and shows the name next to 
 
 Leaving the page or choosing **Cancel** ends the attempt, so a later confirmation connects nothing. A declined or expired code connects nothing either. **Disconnect** first names the effect: teams that require a confirmed account block your code actions until you connect one again, while planning and team access remain.
 
+### Invite with a role and a GitHub condition
+
+On such a server, **GitHub connection required** stands directly below the role of a new invitation. It is set and fixed for every role. Only **Planning only** lets you clear it, and choosing another role sets it again. The server decides when the code is created, when it is used and before any later role with code. The list of open invitations shows the saved condition.
+
+The invited person first sees the team, project, role and condition, and confirms the GitHub account only then. The name for the team follows after that. If the connection is removed in the meantime, the server refuses the code without using it up. The person can connect again and continue on the same page.
+
+**Planning only** lets someone edit drafts and suggest plans. Source code, code results and agent starts stay blocked, even with a connected GitHub account. People who joined earlier keep their access.
+
 ## Keep a reading copy of a project
 
 While the project is accessible, open your profile, manage a team you own, then expand **Take your plan offline**. Choose a project and save it under a new JSON filename. You need a working connection to a compatible coordinator. A locally hosted team needs its listener running. A different signed-in account or a session change during the file dialog cancels the request.

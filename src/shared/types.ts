@@ -279,13 +279,13 @@ export interface StudioAPI {
   inspectTeamInviteCode(inviteCode: string): Promise<{ coordinatorUrl: string }>;
   joinTeam(input: { inviteCode: string; displayName: string } | { coordinatorUrl: string; inviteSecret: string; displayName: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   connectHostedOwner(input: { coordinatorUrl: string; credential: string }): Promise<import('../main/team-connection-store').SavedTeamConnection>;
-  inviteHostedMember(input: { workspaceId: string; projectId?: string; expectedMemberId?: string; role: import('../main/team-workspace').AssignableTeamRole }): Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }>;
+  inviteHostedMember(input: { workspaceId: string; projectId?: string; expectedMemberId?: string; role: import('../main/team-workspace').AssignableTeamRole; githubRequired?: boolean }): Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; githubRequired?: boolean; coordinatorUrl: string; expiresAt: string }>;
   teamInvitations(input: string | { workspaceId: string; expectedMemberId: string }): Promise<import('../main/team-workspace').ActiveTeamInvitation[]>;
   revokeTeamInvitation(input: { workspaceId: string; expectedMemberId?: string; inviteId: string }): Promise<void>;
   revokeHostedMember(input: { workspaceId: string; expectedMemberId?: string; memberId: string }): Promise<void>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; planningRole?: true; projects: Array<{ id: string; name: string; archived?: boolean; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; planningRole?: true; githubInvites?: true; projects: Array<{ id: string; name: string; archived?: boolean; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamProjectProfile(input: import('./team-project-profile').ProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
   teamMemberProfile(input: import('./team-profile').ProfileScope): Promise<import('./team-profile').MemberProfile>;
   saveTeamMemberProfile(input: import('./team-profile').ProfileScope & { change: import('./team-profile').ProfileChange }): Promise<import('./team-profile').MemberProfile>;

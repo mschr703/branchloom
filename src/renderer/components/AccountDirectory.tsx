@@ -8,7 +8,7 @@ import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
 import { choiceLabels } from '../project-choice';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
-import { teamAccessText } from './team-access-language';
+import { teamAccessText, teamRoleName } from './team-access-language';
 import { teamAccountText } from './team-account-language';
 import { accountText } from './account-language';
 import { githubText } from './account-github-language';
@@ -35,7 +35,8 @@ export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirec
     if (confirmed?.memberId !== team.memberId) return { ...team, source: 'personal', access: undefined };
     const projects = shared.filter(p => p.workspaceId === team.workspaceId && p.expectedMemberId === team.memberId && !p.archived)
       .map(p => ({ id: p.projectId, name: p.projectName }));
-    return { ...team, source: 'personal', projects, role: confirmed.role ?? team.role };
+    return { ...team, source: 'personal', projects,
+      ...(confirmed.role && { role: confirmed.role, planningOnly: confirmed.planningOnly }) };
   });
   const ids = new Set(owned.map(team => team.workspaceId));
   const other = connections.flatMap((c): AccountTeam[] => {
@@ -43,8 +44,9 @@ export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirec
     const matching = shared.filter(p => p.workspaceId === c.workspaceId && p.expectedMemberId === c.memberId && !p.archived);
     if (!matching.length) return [];
     const cloud = !!origin && c.coordinatorUrl === origin + '/cloud';
+    const confirmed = checked?.get(c.workspaceId);
     return [{ source: cloud ? 'cloud' : 'remote', memberId: c.memberId, displayName: c.displayName,
-      role: c.role, workspaceId: c.workspaceId, workspaceName: matching[0]!.workspaceName || matching[0]!.projectName,
+      role: c.role, ...(confirmed?.memberId === c.memberId && confirmed.planningOnly && { planningOnly: true }), workspaceId: c.workspaceId, workspaceName: matching[0]!.workspaceName || matching[0]!.projectName,
       projects: matching.map(p => ({ id: p.projectId, name: p.projectName })) }];
   });
   const all = [...linked, ...other, ...owned];
@@ -92,7 +94,6 @@ export function AccountDirectory({ personal, github, teams, go, open, publish, a
   const t = accountText(language);
   const a = teamAccessText[language];
   const g = githubText(language);
-  const roles = { owner: t('owner'), admin: a.admin, editor: a.member, developer: a.developer, viewer: a.viewer };
   const person = personal?.account;
   const inactive = accountOffline ? [] : personal?.inactiveOwnedTeams ?? [];
   const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
@@ -140,7 +141,7 @@ export function AccountDirectory({ personal, github, teams, go, open, publish, a
               <Icon size={20} aria-hidden="true" />
               <div className="account-primary">
                 <strong>{team.label ?? team.workspaceName}{team.source === 'cloud' && ' · ' + team.displayName}</strong>
-                <small>{local ? t('onDevice') : team.source === 'remote' ? a.team : 'Cloud'} · {roles[team.role]}</small>
+                <small>{local ? t('onDevice') : team.source === 'remote' ? a.team : 'Cloud'} · {team.role === 'owner' ? t('owner') : teamRoleName(language, team)}</small>
                 {team.source === 'personal' && <small>
                   {access ? until(owner ? access.kind === 'beta' ? 'betaUntil' : 'accessUntil' : 'viaTeam', access.endsAt) : t('accessUnknown')}
                 </small>}

@@ -151,6 +151,8 @@ type InviteRow = { id: string; workspace_id: string; role: 'admin' | 'editor' | 
 export interface ActiveTeamInvitation {
   id: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; createdAt: string; expiresAt: string;
   projectId?: string; planningOnly?: true;
+  /** Fixed by a hosted service when the code was created. */
+  githubRequired?: boolean;
 }
 
 const secret = (): string => randomBytes(32).toString('base64url');

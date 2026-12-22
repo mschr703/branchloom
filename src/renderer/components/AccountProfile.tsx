@@ -8,6 +8,8 @@ import { factorText } from './factor-language';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { teamAccessText } from './team-access-language';
+import { AccountGithub, type GithubAccount } from './AccountGithub';
+import { githubText } from './account-github-language';
 import { readCloudCredentials, TeamCloudAccountFields, useCloudOrigin } from './TeamCloudAccount';
 import { InvitationSummary } from './TeamInvitationCheck';
 import { makePortrait, memberMonogram, Portrait } from './TeamProfile';
@@ -114,8 +116,9 @@ export function PersonalEditor({ profile, busy, submit }: Action & { profile: Pe
   </form>;
 }
 
-export function PersonalInvite({ profile, code, back, busy, submit, clearError, showTeams }: Action & {
-  profile: PersonalProfile; code: string; back: () => void; clearError: () => void; showTeams: () => void;
+export function PersonalInvite({ profile, code, github, back, busy, onBusy, submit, clearError, showTeams }: Action & {
+  profile: PersonalProfile; code: string; github: GithubAccount; onBusy: (pending: boolean) => void;
+  back: () => void; clearError: () => void; showTeams: () => void;
 }) {
   const language = useUiLanguage();
   const t = accountText(language);
@@ -125,6 +128,18 @@ export function PersonalInvite({ profile, code, back, busy, submit, clearError, 
   const [name, setName] = useState(profile.displayName);
   const [picture, setPicture] = useState(false);
   const [retry, setRetry] = useState(0);
+  const login = github.status?.connection?.login;
+  const nameField = useRef<HTMLInputElement>(null);
+  const connecting = useRef(false);
+  const missing = !!preview?.githubRequired && !!github.status && !login;
+  // The confirmed account answers the refusal that asked for it, and the name is the next step.
+  useEffect(() => {
+    if (missing) connecting.current = true;
+    else if (login && connecting.current) {
+      connecting.current = false;
+      clearError(); nameField.current?.focus();
+    }
+  }, [missing, login, clearError]);
   useEffect(() => {
     let live = true;
     setPreview(null); setError(''); setPicture(false);
@@ -148,14 +163,23 @@ export function PersonalInvite({ profile, code, back, busy, submit, clearError, 
       <button className="secondary-button" type="button" onClick={() => setRetry(v => v + 1)}>{a.retry}</button>}
     <button className="text-button" type="button" onClick={back}>{a.changeCode}</button></div>;
   if (!preview) return <p role="status">{t('checking')}</p>;
+  const summary = <InvitationSummary preview={preview} busy={busy} onChange={back} />;
+  if (preview.githubRequired && !login) return <div className="account-form">{summary}
+    <AccountGithub accountId={profile.id} github={github} busy={onBusy} invited /></div>;
+  const [joining, end] = githubText(language)('joinAs').split('{login}');
   return <form className="account-form" onSubmit={event => {
     event.preventDefault();
     if (busy || !validProfileName(name.trim())) return;
     void submit({ action: 'accept', accountId: profile.id, previewId: preview.previewId,
-      displayName: name.trim(), sharePicture: picture }).then(success => { if (!success) setRetry(v => v + 1); });
+      displayName: name.trim(), sharePicture: picture }).then(success => {
+      if (success) return;
+      setRetry(v => v + 1);
+      if (preview.githubRequired) github.reload();
+    });
   }}>
-    <InvitationSummary preview={preview} busy={busy} onChange={back} />
-    <label>{t('asName')}<input value={name} maxLength={80} required onChange={event => setName(event.target.value)} /></label>
+    {summary}
+    {preview.githubRequired && <p>{joining}<bdi>{login}</bdi>{end}</p>}
+    <label>{t('asName')}<input ref={nameField} value={name} maxLength={80} required onChange={event => setName(event.target.value)} /></label>
     {profile.picture && <label className="account-checkbox"><input type="checkbox" checked={picture}
       onChange={event => setPicture(event.currentTarget.checked)} />{t('usePhoto')}</label>}
     <button className="primary-button" disabled={busy || !validProfileName(name.trim())}>{preview.role === 'owner' ? a.activate : t('join')}</button>

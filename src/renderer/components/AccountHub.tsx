@@ -124,6 +124,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     }
     if (String(reason).includes('CLOUD_NAME')) return t('exists');
     if (page === 'join' && code && String(reason).includes('CLOUD_CONFLICT')) return t('inviteConflict');
+    if (String(reason).includes('CLOUD_INVITE_GITHUB')) return githubText(language)('inviteLost');
     if (/CLOUD_CONFLICT|CLOUD_EXPIRED/.test(String(reason))) return t('changed');
     return cloudAccountError(reason, page === 'login', false, language);
   };
@@ -351,7 +352,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         workspaceId: selected.workspaceId, expectedRevision: person.revision })}>{t('publish')}</button>
     </div>;
     if (page === 'join') return person && code ?
-      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} busy={busy} submit={submit}
+      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} github={github} busy={busy} onBusy={setBusy} submit={submit}
         showTeams={() => { go('teams'); setAttempt(v => v + 1); }}
         clearError={clearError} back={() => { setCode(''); setError(''); }} /> :
       <TeamWorkspaceSettings mode="start" joinOnly onAccountCode={onCode} onBusyChange={setBusy}

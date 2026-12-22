@@ -41,8 +41,10 @@ function problemOf(reason: unknown): Problem {
 }
 
 /** The person confirms the account on GitHub. This view only shows the code and waits for the service. */
-export function AccountGithub({ accountId, github, busy }: {
+export function AccountGithub({ accountId, github, busy, invited }: {
   accountId: string; github: GithubAccount; busy: (pending: boolean) => void;
+  /** An invitation asks for it, so the general introduction would only repeat that. */
+  invited?: boolean;
 }) {
   const language = useUiLanguage();
   const t = githubText(language);
@@ -165,6 +167,7 @@ export function AccountGithub({ accountId, github, busy }: {
   if (!attempt && status === undefined) return <p role="status">{t('loading')}</p>;
   const connection = status?.connection;
   return <section className="account-form account-github" aria-label={t('title')} ref={section}>
+    {invited && <p>{t('invited')}</p>}
     {problem && <p role="alert">{problem === 'limit' ? account.securityLimit : problem === 'session' ? account.sessionExpired : t(problem)}</p>}
     {attempt ? <>
       <p>{t('enter')}</p>
@@ -200,7 +203,7 @@ export function AccountGithub({ accountId, github, busy }: {
         </div>
       </div>}
     </> : !status?.available ? <p>{t('unavailable')}</p> : <>
-      <p>{t('intro')}</p>
+      {!invited && <p>{t('intro')}</p>}
       <p>{t('reads')}</p>
       <button type="button" className="primary-button account-github-connect" disabled={writing} onClick={() => void connect()}>
         {writing ? t('starting') : t('connect')}</button>
