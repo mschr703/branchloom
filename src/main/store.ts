@@ -1041,13 +1041,23 @@ export class StudioStore {
     this.db.prepare('UPDATE cards SET archived_at=?, updated_at=?, content_revision=content_revision+? WHERE id=?')
       .run(archive ? stamp : null, stamp, Number(shared), card.id);
   }
-  setCardArchived(input: { id: string; archived: boolean }): Card {
+  setCardArchived(input: Parameters<import('../shared/types').StudioAPI['setCardArchived']>[0]): Card {
     if (typeof input.archived !== 'boolean') throw new Error('Archivstatus muss wahr oder falsch sein.');
     return this.db.transaction(() => {
       const old = this.card(input.id);
+      const team = this.db.prepare('SELECT workspace_id FROM team_projects WHERE project_id=?').pluck().get(old.projectId) as string | undefined;
+      const expected = input.expected;
+      if (expected !== undefined) {
+        if (!expected || expected.projectId !== old.projectId || expected.columnId !== old.columnId ||
+          expected.title !== old.title || expected.updatedAt !== old.updatedAt || expected.archivedAt !== old.archivedAt ||
+          (team ? expected.team?.workspaceId !== team || expected.team.revision !==
+            this.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(old.id) : expected.team !== null))
+          throw new Error('Die Karte wurde geändert. Prüfe den aktuellen Stand erneut.');
+        if (this.projectQueue(old.projectId).state === 'running') throw new Error('Warteschlange vor der Archivänderung pausieren.');
+      }
       if (Boolean(old.archivedAt) === input.archived) return old;
       if (input.archived) assertNoTeamMemberRun(this.db, old.id);
-      const shared = Boolean(this.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(old.projectId));
+      const shared = Boolean(team);
       if (input.archived && !shared) {
         if (cardSessionOccupied(this.db, old.id)) throw new Error('Laufende Agentensitzung zuerst stoppen.');
         const running = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state = 'running'").all(old.projectId) as Array<{ card_ids_json: string }>;

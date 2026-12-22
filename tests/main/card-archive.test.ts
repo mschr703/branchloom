@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { WorkflowEngine } from '../../src/main/workflows';
 import type { SessionRunner } from '../../src/main/cli';
 
@@ -22,6 +23,37 @@ function fixture() {
 }
 
 describe('card archive', () => {
+  it('checks the displayed card and queue in the same transaction before changing archive state', () => {
+    const { store, card } = fixture();
+    try {
+      const expected = { ...card, team: null };
+      store.updateCard({ id: card.id, title: 'Revised' });
+      expect(() => store.setCardArchived({ id: card.id, archived: true, expected })).toThrow('geändert');
+      const current = store.card(card.id);
+      store.db.prepare("INSERT INTO project_queues (project_id, state, updated_at) VALUES (?, 'running', ?) ON CONFLICT(project_id) DO UPDATE SET state='running'")
+        .run(card.projectId, current.updatedAt);
+      expect(() => store.setCardArchived({ id: card.id, archived: true, expected: { ...current, team: null } })).toThrow('pausieren');
+      expect(store.card(card.id).archivedAt).toBeNull();
+    } finally { store.close(); }
+  });
+
+  it('checks the local team link and revision on both archive and restore', () => {
+    const { store, project, card } = fixture();
+    try {
+      const { workspaceId } = createTeamWorkspace(store.db, { workspaceName: 'Local', ownerName: 'Owner', projectId: project.id });
+      const revision = store.snapshot(project.id).team!.revisions[card.id]!;
+      const current = store.card(card.id);
+      for (const team of [null, { workspaceId: 'other', revision }, { workspaceId, revision: revision + 1 }])
+        expect(() => store.setCardArchived({ id: card.id, archived: true, expected: { ...current, team } })).toThrow('geändert');
+      const archived = store.setCardArchived({ id: card.id, archived: true, expected: { ...current, team: { workspaceId, revision } } });
+      expect(archived.archivedAt).toBeTruthy();
+      expect(() => store.setCardArchived({ id: card.id, archived: false, expected: { ...archived, team: { workspaceId, revision } } })).toThrow('geändert');
+      const restored = store.setCardArchived({ id: card.id, archived: false, expected: { ...archived, team: { workspaceId, revision: revision + 1 } } });
+      expect(restored.archivedAt).toBeNull();
+      expect(restored.columnId).toBe(card.columnId);
+    } finally { store.close(); }
+  });
+
   it('persists archive and restore without deleting card, work history or board position', () => {
     const { store, dbPath, project, columns, card } = fixture();
     const originalPosition = card.position;

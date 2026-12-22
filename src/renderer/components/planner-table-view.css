@@ -19,6 +19,14 @@
 .planner-table-scroll tbody tr:last-child td { border-bottom: 0; }
 .planner-table-scroll tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
 .planner-table-task { padding: 0 !important; }
+.planner-table-task:has(> .card-quick-trigger) { position: relative; }
+.planner-table-task:has(> .card-quick-trigger) > button:first-child { padding-right: 42px; }
+:root[data-theme] .planner-table-task > button.card-quick-trigger {
+  top: 50%; right: 4px; transform: translateY(-50%); width: 34px; min-height: 34px; height: 34px;
+  grid-template-columns: 1fr; padding: 0; color: var(--muted);
+}
+.planner-table-task > button.card-quick-trigger:is(:hover, [aria-expanded=true]) { background: var(--surface-2); }
+.local-archive-lock { margin: 3px 7px 5px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .planner-table-task button { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-content: center; gap: 2px 9px; width: 100%; min-height: 61px; padding: 7px 14px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .planner-table-task button:hover strong { text-decoration: underline; text-underline-offset: 2px; }
 .planner-table-task button:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: 4px; }

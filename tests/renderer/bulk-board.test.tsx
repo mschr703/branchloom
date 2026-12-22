@@ -2,7 +2,8 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { saveBoardLayout } from '../../src/renderer/board-view-preference';
 import { BoardView, BulkArchiveConfirmation, BulkPriorityConfirmation } from '../../src/renderer/components/BoardView';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
@@ -19,6 +20,91 @@ const base: ProjectSnapshot = {
   queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
 };
 const mutate = async <T,>(action: () => Promise<T>) => action();
+
+async function localMenu(layout: 'kanban' | 'table', initial = base, owner = false) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const confirm = vi.fn(() => true);
+  const archive = vi.fn(async ({ id, archived }: { id: string; archived: boolean }) =>
+    ({ ...base.cards.find(card => card.id === id)!, archivedAt: archived ? stamp : null }));
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('confirm', confirm);
+  vi.stubGlobal('studio', {
+    setCardArchived: archive,
+    cardRunGate: async (cardId: string) => ({ projectId: 'p', cardId, dependencies: [] }),
+    hostedTeamMemberActivity: async () => owner ? { ownerMemberId: 'owner', observedAt: stamp, runs: [], recent: [] } : null,
+  });
+  saveBoardLayout(localStorage, 'p', layout);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove(); localStorage.clear(); vi.unstubAllGlobals();
+  });
+  const render = (snapshot: ProjectSnapshot) => act(async () => { root.render(<BoardView snapshot={snapshot} mutate={mutate} />); });
+  const click = (button: HTMLButtonElement) => act(async () => button.click());
+  const command = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')]
+    .find(button => button.textContent?.trim() === label)!;
+  const open = () => click(host.querySelector<HTMLButtonElement>('.card-quick-trigger')!);
+  await render(initial);
+  return { host, confirm, archive, render, click, open, command };
+}
+
+describe('local archive menu', () => {
+  it.each(['kanban', 'table'] as const)('confirms archive and restore in the %s menu', async layout => {
+    const { host, confirm, archive, click, open, command } = await localMenu(layout);
+    expect(!!host.querySelector('.planner-table-view')).toBe(layout === 'table');
+    await open();
+    confirm.mockReturnValueOnce(false);
+    await click(command('Karte archivieren'));
+    expect(archive).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Active'));
+    await click(command('Karte archivieren'));
+    expect(archive).toHaveBeenCalledExactlyOnceWith({ id: 'active', archived: true, expected: {
+      projectId: 'p', title: 'Active', columnId: 'todo', updatedAt: stamp, archivedAt: null, team: null,
+    } });
+    expect(document.querySelector('.card-quick-actions')).toBeNull();
+    await click([...host.querySelectorAll<HTMLButtonElement>('.board-more-tools button')].find(button => button.textContent?.includes('Archiv ('))!);
+    await open();
+    confirm.mockReturnValueOnce(false);
+    await click(command('Wiederherstellen'));
+    expect(archive).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Archived'));
+    await click(command('Wiederherstellen'));
+    expect(archive).toHaveBeenLastCalledWith({ id: 'archived', archived: false, expected: expect.objectContaining({ archivedAt: stamp }) });
+    expect(host.querySelector('.board-bulk-result')?.textContent).toContain('wiederhergestellt');
+  });
+
+  it('blocks stale menus, running agents and unconfirmed local team access', async () => {
+    const { render, open, command, confirm, archive } = await localMenu('kanban');
+    await open();
+    await render({ ...base, cards: [{ ...base.cards[0]!, title: 'Changed' }] });
+    expect(command('Karte archivieren').disabled).toBe(true);
+    expect(document.querySelector('.local-archive-lock')?.textContent).toContain('geändert');
+    await render({ ...base, sessions: [{ id: 's', projectId: 'p', agentId: 'agent', cardId: 'active', state: 'running',
+      startedAt: stamp, endedAt: null, exitCode: null, output: '' }] });
+    expect(command('Karte archivieren').disabled).toBe(true);
+    expect(document.querySelector('.local-archive-lock')?.textContent).toContain('aktiven Lauf');
+    await open();
+    await render({ ...base, team: { workspaceId: 'w', revisions: { active: 3 } } });
+    await open();
+    expect(command('Karte archivieren').disabled).toBe(true);
+    expect(document.querySelector('.local-archive-lock')?.textContent).toContain('Teamzugriff');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+  });
+
+  it('confirms the team impact and binds the exact hosted revision', async () => {
+    const { confirm, archive, click, open, command } = await localMenu('table', {
+      ...base, team: { workspaceId: 'local', revisions: { active: 4, archived: 7 } },
+    }, true);
+    await open();
+    await click(command('Karte archivieren'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('alle im Team'));
+    expect(archive).toHaveBeenCalledWith(expect.objectContaining({ expected: expect.objectContaining({
+      team: { workspaceId: 'local', revision: 4 },
+    }) }));
+  });
+});
 
 describe('bulk board controls', () => {
   it('keeps bulk controls out of the default reading path', () => {

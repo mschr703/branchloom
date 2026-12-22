@@ -2,6 +2,7 @@ import { changedPlan, plannedDateDraft, PlannerEditButton, PlannerForm, PlannerP
   planningDraft, type PlanningDraft } from './PlannerRowControls';
 export { plannedDateDraft } from './PlannerRowControls';
 import { ReviewMarks, useReviewTargets } from './BoardReviews';
+import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import { boardLabels, boardCount } from '../board-language';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { Fragment, useState } from 'react';
@@ -14,6 +15,7 @@ import { cardPlanningArea, groupPlannerCards, latestCardSession, type PlannerGro
 import './planner-table-view.css';
 
 interface Props {
+  commands?: LocalCardCommands;
   cards: Card[];
   reportedRuns?: ReadonlyMap<string, string>;
   coordinationByCard?: Record<string, import('../../shared/team-coordination').TeamCoordinationLink>;
@@ -64,7 +66,7 @@ function observedRunStatus(session: Session | null, language: LanguagePreference
   return null;
 }
 
-export function PlannerTableView({ reportedRuns, coordinationByCard, cards, columns, sessions, projectMembers, groupBy, sortBy = 'board', language, onOpenCard, onSavePlanning, onSavePriority }: Props) {
+export function PlannerTableView({ commands, reportedRuns, coordinationByCard, cards, columns, sessions, projectMembers, groupBy, sortBy = 'board', language, onOpenCard, onSavePlanning, onSavePriority }: Props) {
   const reviewTarget = useReviewTargets();
   const groups = groupPlannerCards(cards, columns, groupBy, sortBy);
   const t = boardLabels(language);
@@ -140,7 +142,9 @@ export function PlannerTableView({ reportedRuns, coordinationByCard, cards, colu
               <td className="planner-table-task"><button type="button" aria-describedby={[coordinationByCard?.[card.id]?.openQuestions ? `team-question-${card.id}` : null, report ? `team-run-${card.id}` : null].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
                 <TeamQuestionHint cardId={card.id} link={coordinationByCard?.[card.id]} language={language} />
                 {report && <span className="planner-table-report" id={`team-run-${card.id}`}>{report}</span>}
-                <span className="planner-table-description">{card.description || (t('noDescription'))}</span></button><ReviewMarks id={card.id} table /></td>
+                <span className="planner-table-description">{card.description || (t('noDescription'))}</span></button><ReviewMarks id={card.id} table />
+                {commands && !review.check && <LocalCardMenu card={card} commands={commands}
+                  disabled={!!editing || saving || !!savingPriority} />}</td>
               <td data-label={t('responsibility')}><span className="planner-table-owner">{person.initials ? <span className="planner-table-avatar" aria-hidden="true">{person.initials}</span> : null}<span>{person.name}</span></span></td>
               <td data-label={t('nextStep')}><div className="planner-table-next-cell"><span className={`planner-table-next is-${next.tone}`} title={next.tone === 'planned' ? `${next.label} · ${t('manualPlan')}` : next.label}>{next.tone === 'running' ? <LoaderCircle size={13} aria-hidden="true" /> : next.tone === 'failed' ? <CircleAlert size={13} aria-hidden="true" /> : null}{next.label}</span>{!review.check && onSavePlanning && !card.archivedAt ? <PlannerEditButton language={language} title={card.title} focus="area" editing={isEditing} disabled={saving}
                 onClick={() => { if (isEditing) { setEditing(null); setError(''); } else openEditor(card, 'area'); }} /> : null}</div>{runStatus ? <span className={`planner-table-run-status is-${runStatus.tone}`}>{runStatus.tone === 'running' ? <LoaderCircle size={12} aria-hidden="true" /> : <CircleAlert size={12} aria-hidden="true" />}{runStatus.label}</span> : null}</td>

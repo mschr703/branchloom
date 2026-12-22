@@ -2369,6 +2369,63 @@ it('limits bulk moves to the visible cards across both layouts and clears a draf
 const archivePreview = { archiveStamp: 'a'.repeat(32), plannedDueDate: '2028-04-04', completedAt: null };
 const archiveBoard = { ...board, supportsCardArchive: true, cards: [{ ...board.cards[0]!, ...archivePreview }] };
 
+it.each(['board', 'table', 'stale', 'running', 'denied', 'cancel'])('previews archiving from shared quick actions without opening a draft: %s', async mode => {
+  vi.useFakeTimers();
+  localStorage.removeItem(positionsLayout);
+  const view = setup(true, false, false, mode === 'denied' ? 'editor' : 'owner',
+    { canAcceptPlan: mode !== 'denied', canProposePlan: true });
+  const archive = vi.fn().mockResolvedValue({});
+  Object.assign(window.studio, { changeTeamCardArchive: archive, teamCardArchive: vi.fn() });
+  const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
+  try {
+    view.teamBoard.mockResolvedValue(mode === 'running'
+      ? { ...archiveBoard, cards: [{ ...archiveBoard.cards[0]!, runningSince: board.observedAt }] } : archiveBoard);
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Board" onTeam={() => undefined} />); });
+    if (mode === 'table') await act(async () => { view.host.querySelector<HTMLButtonElement>('.board-layout-switch button:last-child')!.click(); });
+    const trigger = view.host.querySelector<HTMLButtonElement>(mode === 'table' ? '.team-planner-table .card-quick-trigger' : '.card-quick-trigger');
+    if (mode === 'running' || mode === 'denied') {
+      expect(trigger).toBeNull();
+      return;
+    }
+    await act(async () => trigger!.click());
+    const option = document.querySelector<HTMLButtonElement>('.card-quick-actions button[aria-haspopup="dialog"]')!;
+    expect(option.textContent).toContain('archivieren');
+    await act(async () => option.click());
+    const preview = view.host.querySelector<HTMLDialogElement>('.team-quick-archive')!;
+    expect(preview.textContent).toContain('Build sign-in');
+    expect(preview.textContent).toContain('To Do');
+    expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
+    expect(archive).not.toHaveBeenCalled();
+    const confirm = preview.querySelector<HTMLButtonElement>('footer button:last-child')!;
+    if (mode === 'stale') {
+      view.teamBoard.mockResolvedValue({ ...archiveBoard, cards: [{ ...archiveBoard.cards[0]!, revision: 1 }] });
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      expect(confirm.disabled).toBe(true);
+      expect(preview.querySelector('[role="alert"]')).not.toBeNull();
+      expect(archive).not.toHaveBeenCalled();
+      return;
+    }
+    if (mode === 'cancel') {
+      await act(async () => { preview.querySelector<HTMLButtonElement>('footer button')!.click(); });
+      expect(archive).not.toHaveBeenCalled();
+    } else {
+      await act(async () => confirm.click());
+      expect(archive).toHaveBeenCalledTimes(1);
+      expect(archive).toHaveBeenCalledWith(expect.objectContaining({ action: 'archive', workspaceId, projectId, cardId,
+        expectedMemberId: uuid('000000000097'), expectedRevision: 0, expectedArchiveStamp: archivePreview.archiveStamp,
+        expectedArchivedAt: null, confirmed: true }));
+    }
+    expect(view.host.querySelector('.team-quick-archive')).toBeNull();
+  } finally {
+    await view.cleanup(); vi.useRealTimers(); localStorage.removeItem(positionsLayout);
+    proto.showModal = show; proto.close = close;
+  }
+});
+
 it.each([false, true])('keeps one archive action across work area, presence and title updates (joint results: %s)', async joint => {
   vi.useFakeTimers();
   const view = setup(true, false, false, 'owner', { canAcceptPlan: true, canProposePlan: true });

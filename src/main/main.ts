@@ -1383,7 +1383,11 @@ function installIpc(): void {
   bind('deleteCardCriterion', (input: Parameters<StudioAPI['deleteCardCriterion']>[0]) => deleteCardCriterion(db, input));
   bind('linkCardCriterionEvidence', (input: Parameters<StudioAPI['linkCardCriterionEvidence']>[0]) => linkCardCriterionEvidence(db, input));
   bind('unlinkCardCriterionEvidence', (input: Parameters<StudioAPI['unlinkCardCriterionEvidence']>[0]) => unlinkCardCriterionEvidence(db, input));
-  bind('setCardArchived', (input: { id: string; archived: boolean }) => {
+  bind('setCardArchived', async (input: Parameters<StudioAPI['setCardArchived']>[0]) => {
+    if (input.expected?.team) {
+      const owner = await teamLocalService!.hostedProjectOwner(input.expected.projectId);
+      if (owner?.workspaceId !== input.expected.team.workspaceId) throw Error('Teamzugriff nicht mehr bestätigt.');
+    }
     const card = db.setCardArchived(input);
     queueEngine.onBoardChanged(card.projectId);
     return card;

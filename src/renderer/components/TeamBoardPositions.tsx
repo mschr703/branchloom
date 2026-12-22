@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, MoreHorizontal } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, MoreHorizontal } from 'lucide-react';
+import { archiveLabels } from './team-archive-language';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamBoardChange } from '../../shared/team-board-change';
 import type { LanguagePreference } from '../language';
@@ -58,9 +59,9 @@ export function useTeamBoardPositions({ workspaceId, projectId, memberId, enable
   return { busy, reorder, feedback, move: (cards: Card[], id: string) => submit('move', cards, id) };
 }
 
-export function TeamCardActions({ card, previous, next, move, reorder, language }: {
+export function TeamCardActions({ card, previous, next, move, archive, reorder, language }: {
   card: Card; previous?: Card; next?: Card; language: LanguagePreference;
-  move?: () => void; reorder: (other: Card, direction: Direction) => void;
+  archive?: () => void; move?: () => void; reorder?: (other: Card, direction: Direction) => void;
 }) {
   const t = boardLabels(language);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -85,7 +86,7 @@ export function TeamCardActions({ card, previous, next, move, reorder, language 
       document.removeEventListener('scroll', outside, true);
     };
   }, [position]);
-  if (!move && !previous && !next) return null;
+  if (!move && !archive && !previous && !next) return null;
   return <>
     <button ref={anchor} type="button" className="card-quick-trigger" aria-label={t('quick', card.title)}
       aria-controls={position ? id : undefined} aria-expanded={!!position}
@@ -100,10 +101,12 @@ export function TeamCardActions({ card, previous, next, move, reorder, language 
       style={position} className="card-quick-actions card-quick-popover"
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
       {move && <button type="button" onClick={() => { close(); move(); }}>{t('move')} <kbd>M</kbd></button>}
-      {previous && <button type="button" onClick={() => { close(); reorder(previous, 'up'); }}>
+      {previous && reorder && <button type="button" onClick={() => { close(); reorder(previous, 'up'); }}>
         <ArrowUp size={15} aria-hidden />{t('before', previous.title)}</button>}
-      {next && <button type="button" onClick={() => { close(); reorder(next, 'down'); }}>
+      {next && reorder && <button type="button" onClick={() => { close(); reorder(next, 'down'); }}>
         <ArrowDown size={15} aria-hidden />{t('after', next.title)}</button>}
+      {archive && <button type="button" aria-haspopup="dialog" onClick={() => { close(); archive(); }}>
+        <Archive size={15} aria-hidden />{archiveLabels(language)('archive')}</button>}
     </div>, document.body)}
   </>;
 }

@@ -31,6 +31,7 @@ interface Props {
   sortBy?: BoardTableSort;
   language: LanguagePreference;
   checkbox?: (card: TeamCard) => React.ReactNode;
+  actions?: (card: TeamCard) => React.ReactNode;
   onOpenCard: (cardId: string) => void;
   canPropose?: boolean;
   canReview?: boolean;
@@ -87,7 +88,7 @@ function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, langua
     color: projectMemberColor(member.id, members) };
 }
 
-export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, members, presence, groupBy, sortBy = 'board', language, onOpenCard,
+export function TeamPlannerTableView({ checkbox, actions, board, allCards = board.cards, members, presence, groupBy, sortBy = 'board', language, onOpenCard,
   canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
   onOpenProposal, onReviewRequest, edit, registerLeaveGuard }: Props) {
   const t = boardLabels(language);
@@ -128,7 +129,7 @@ export function TeamPlannerTableView({ checkbox, board, allCards = board.cards, 
                   <TeamRunBlocker card={card} cards={allCards} language={language} />
                   <TeamQuestionHint cardId={card.id} link={card.coordination} language={language} />
                   <CardPresenceLines cardId={card.id} people={people} members={members} language={language} />
-                </button><ReviewMarks id={card.id} table /></td>
+                </button><ReviewMarks id={card.id} table />{!edits.editor && !review.check && actions?.(card)}</td>
                 <td data-label={t('responsibility')}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
                 <td data-label={t('nextStep')} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>
                   <div className="planner-table-next-cell"><span>{card.nextStep?.trim() || t('notSet')}</span>{!review.check && edits.trigger(card, 'area')}</div>

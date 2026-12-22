@@ -43,7 +43,7 @@ import { TeamCardPlanLinks } from './TeamCardPlanLinks';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { TeamCardTitleControl } from './TeamCardTitleControl';
 import { TeamCardPlanningControl } from './TeamCardPlanningControl';
-import { TeamCardArchive, TeamCardArchiveAction, TeamCardArchiveProposal } from './TeamCardArchive';
+import { QuickTeamArchive, TeamCardArchive, TeamCardArchiveAction, TeamCardArchiveProposal } from './TeamCardArchive';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamColumnSettings } from './TeamColumnSettingsSheet';
@@ -187,6 +187,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [titleEditing, setTitleEditing] = useState(false);
   const [planningEditing, setPlanningEditing] = useState(false);
   const [archiveEditing, setArchiveEditing] = useState(false);
+  const [quickArchive, setQuickArchive] = useState<{ memberId: string; cardId: string } | null>(null);
   const [supplementEditing, setSupplementEditing] = useState(false);
   const hasDraft = teamEditing || titleEditing || planningEditing || archiveEditing || supplementEditing;
   const [selectedId, setSelectedId] = useState<string | null>(initialCardId ?? null);
@@ -658,6 +659,16 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     enabled: canManage && boardLayout === 'kanban' && !selection.selecting && !positions.busy,
     canStart: !!rights?.canStartAgent, busyCardIds: busyWorkerCards, onSending: setMoving,
   });
+  const quickTarget = quickArchive && archiveScope?.expectedMemberId === quickArchive.memberId
+    ? board?.cards.find(card => card.id === quickArchive.cardId) : null;
+  const quickBlocked = (card: CollaborativeTeamBoard['cards'][number]) => Boolean(
+    !canManage || tableSaving || selection.selecting || positions.busy || moving || hasDraft || selectedId ||
+    card.runningSince || card.memberRun || busyWorkerCards.includes(card.id));
+  const offerArchive = (card: CollaborativeTeamBoard['cards'][number]) => archiveScope && card.archiveStamp && !quickBlocked(card)
+    ? () => setQuickArchive({ memberId: archiveScope.expectedMemberId, cardId: card.id }) : undefined;
+  useEffect(() => {
+    if (quickArchive && (!quickTarget?.archiveStamp || selectedId || !archiveScope)) setQuickArchive(null);
+  }, [quickTarget, archiveScope, quickArchive, selectedId]);
   const canSwap = (card?: CollaborativeTeamBoard['cards'][number]) => canArrange && !!card &&
     !card.runningSince && !card.memberRun && !busyWorkerCards.includes(card.id) && matching.includes(card);
   useEffect(() => {
@@ -756,6 +767,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     {!board && !error ? <p className="content-message" role="status">{t('loadingBoard')}</p> : null}
     {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView checkbox={selection.checkbox} board={{ ...board, cards: matching }} allCards={board.cards} members={members} presence={presence} groupBy={groupBy} sortBy={tableSort} language={language}
       key={ownMemberId} registerLeaveGuard={guardTable}
+      actions={archiveScope ? card => <span className="team-table-card-actions">
+        <TeamCardActions card={card} language={language} archive={offerArchive(card)} />
+      </span> : undefined}
       edit={board.supportsTableEdits && ownMemberId && rights?.canManageTask && !rights.archived ? {
         workspaceId, projectId, expectedMemberId: ownMemberId, canPlan: canApplyPlanning, reload,
         locked: offline || selection.selecting || positions.busy || moving || board.queueState === 'running',
@@ -819,6 +833,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             {canManage && !selection.selecting && !moving && !positions.busy &&
               <TeamCardActions key={JSON.stringify([card.revision, previous?.id, next?.id])}
                 card={card} language={language} move={canMove ? () => openMove(card) : undefined}
+                archive={offerArchive(card)}
                 previous={canReorder && canSwap(previous) ? previous : undefined}
                 next={canReorder && canSwap(next) ? next : undefined}
                 reorder={(other, direction) => void positions.reorder(card, other, direction, column.name)} />}
@@ -833,6 +848,15 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">{t('limitCards')}</p> : null}</> : null}
+    {archiveScope && board && quickTarget?.archiveStamp && !selectedId &&
+      <QuickTeamArchive scope={archiveScope} language={language} disabled={quickBlocked(quickTarget)}
+        card={{ ...quickTarget, archiveStamp: quickTarget.archiveStamp,
+          columnName: board.columns.find(column => column.id === quickTarget.columnId)?.name ?? '—' }}
+        close={() => setQuickArchive(null)} onSaved={() => {
+          setQuickArchive(null);
+          setFocusNotice(t('archivedOne'));
+          void reload().catch(() => undefined);
+        }} />}
     {selected && rights && board ? <dialog ref={detail} className="remote-team-card-backdrop" role="dialog"
       aria-modal={besideChat ? undefined : true} aria-label={t('cardTitle', selected.title)}
       onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); closeDetails(); } }}

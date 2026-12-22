@@ -19,6 +19,21 @@
 .team-planner-table-task { padding: 0 !important; }
 .team-planner-table-task button { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; min-height: 57px; padding: 7px 12px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .team-planner-table-task button:hover strong { text-decoration: underline; text-underline-offset: 2px; }
+.team-planner-table-task:has(.team-table-card-actions .card-quick-trigger) { position: relative; padding-inline-end: 40px; }
+.team-planner-table-task .team-table-card-actions .card-quick-trigger {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inset-inline-end: 5px;
+  top: 5px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  opacity: 1;
+  color: var(--muted);
+}
+.team-planner-table-task .team-table-card-actions .card-quick-trigger:hover { color: var(--text); background: var(--surface-2); }
 .team-planner-table-task button:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: 4px; }
 .team-planner-table-id { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .team-planner-table-task strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 660; }

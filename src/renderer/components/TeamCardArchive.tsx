@@ -61,6 +61,41 @@ function useArchiveCommand(language: LanguagePreference, onSaved: (action: Actio
   return { busy, problem, retry, reset, submit };
 }
 
+/** Freeze the card revision before confirmation without opening the full card editor. */
+export function QuickTeamArchive({ scope, card, language, disabled, close, onSaved }: Props & {
+  card: Target; close: () => void;
+}) {
+  const t = boardLabels(language), label = archiveLabels(language);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [preview] = useState(() => ({
+    command: { ...scope, action: 'archive', cardId: card.id, expectedRevision: card.revision,
+      expectedArchiveStamp: card.archiveStamp, expectedArchivedAt: null, confirmed: true, mutationId: crypto.randomUUID() } as const,
+    card,
+  }));
+  const { busy, problem, retry, submit } = useArchiveCommand(language, onSaved, close);
+  const changed = card.id !== preview.card.id || card.revision !== preview.card.revision ||
+    card.archiveStamp !== preview.card.archiveStamp || scope.expectedMemberId !== preview.command.expectedMemberId;
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog ref={dialog} className="team-card-archive team-quick-archive" aria-label={label('archive')}
+    onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
+    <h2>{label('archive')}</h2>
+    <p><bdi>{preview.card.title}</bdi></p>
+    <Details card={preview.card} language={language} />
+    <p>{label('archiveHint')}</p>
+    {(changed || problem || disabled) && <p role="alert" className="inline-error">
+      {problem || label(changed ? 'stale' : 'locked')}</p>}
+    <footer>
+      <button type="button" className="text-button" disabled={busy} onClick={close}>{t('cancel')}</button>
+      <button type="button" className="secondary-button" disabled={busy || disabled || changed}
+        onClick={() => void submit(preview.command)}>{busy ? t('saving') : retry ? t('verifyTableEdit') : label('archive')}</button>
+    </footer>
+  </dialog>;
+}
+
 /** Freeze the reviewed revision until the user cancels or the server confirms the exact command. */
 export function TeamCardArchiveAction({ scope, language, disabled, card, onSaved, requestId, onDenied }:
   Omit<Props, 'onSaved'> & { card: Target; requestId?: string; onSaved: (action: Action) => void; onDenied?: () => void }) {
