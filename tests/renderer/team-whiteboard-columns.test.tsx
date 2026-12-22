@@ -100,7 +100,7 @@ it('previews only missing team cards and ignores the local automatic preference 
     const { mutate, load, teamBoard } = await setup(snapshot, true, false, { ...cards, cards: [] });
     teamBoard.mockResolvedValue(cards);
     await click('[data-wb-board-map=preview]');
-    expect(teamBoard).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person' });
+    expect(teamBoard).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', cards: 'first' });
     expect(find('[data-wb-board-map=auto]')).toBeNull();
     expect([...document.querySelectorAll('.wb-board-map-list li')].map(item => item.textContent)).toEqual(['New', 'Finished']);
     expect(find('.wb-board-map-panel').textContent).toContain('nur sichtbare Karten');
@@ -292,7 +292,7 @@ it('opts in per team member, project and workspace and reconciles only fresh mis
   teamBoard.mockResolvedValue({ ...cards, cards: cards.cards.slice(0, 2) });
   mutate.mockResolvedValue({ projectId: 'p', revision: 9, added: 1 });
   await click(teamAuto);
-  expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person' });
+  expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', cards: 'first' });
   expect(mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', operation: { kind: 'sync-board-cards', cardIds: ['b'] },
   }));

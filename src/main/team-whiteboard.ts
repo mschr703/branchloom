@@ -6,7 +6,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
   TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { StudioStore } from './store';
 import { teamBoardSnapshot } from './team-board';
-import { MAX_TEAM_BOARD_CARDS, teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
+import { MAX_FULL_TEAM_BOARD_CARDS, MAX_TEAM_BOARD_CARDS, teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
 import { installTeamBoardAutoFill, teamBoardAutoFill, setTeamBoardAutoFill, reconcileTeamBoardCards,
   type TeamBoardMaintenance } from './team-whiteboard-auto-fill';
 import { placeWhiteboardCards } from './whiteboard-board-map';
@@ -258,13 +258,17 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
   return item as TeamWhiteboardOperation;
 }
 
+/** Boxes keep the name of their card on boards with more cards than one Whiteboard change may place. */
+const allBoardCards = (store: StudioStore, projectId: string) =>
+  teamBoardSnapshot(store, projectId, undefined, MAX_FULL_TEAM_BOARD_CARDS);
+
 function nodeResult(store: StudioStore, projectId: string, id: string): TeamWhiteboardNode {
   const value = whiteboardSnapshot(store, projectId).nodes.find((node) => node.id === id);
   const row = store.db.prepare('SELECT content_revision, plan_state FROM whiteboard_nodes WHERE id = ? AND project_id = ?')
     .get(id, projectId) as { content_revision: number; plan_state: 'draft' | 'accepted' } | undefined;
   if (!value || !row) throw new Error(CHANGED);
   if (value.reference?.kind === 'card') {
-    const shared = teamBoardSnapshot(store, projectId);
+    const shared = allBoardCards(store, projectId);
     const cardId = value.reference.cardId;
     const card = shared.cards.find((item) => item.id === cardId);
     const columnName = shared.columns.find((item) => item.id === card?.columnId)?.name;
@@ -299,7 +303,7 @@ export function flushTeamBoardAutoFill(store: StudioStore, policy: TeamBoardMain
 // Only called during an authorized read or to enforce the same wire limits on a background write.
 function projectWhiteboardSnapshot(store: StudioStore, input: { projectId: string }): TeamWhiteboardSnapshot {
   const board = whiteboardSnapshot(store, input.projectId);
-  const sharedBoard = teamBoardSnapshot(store, input.projectId);
+  const sharedBoard = allBoardCards(store, input.projectId);
   const sharedCards = new Map(sharedBoard.cards.map((card) => [card.id, card]));
   const sharedColumns = new Map(sharedBoard.columns.map((column) => [column.id, column.name]));
   const nodeVersions = new Map((store.db.prepare('SELECT id, content_revision, plan_state FROM whiteboard_nodes WHERE project_id = ?')
@@ -472,7 +476,7 @@ function promotionPreview(store: StudioStore, input: { workspaceId: string; proj
   }
   if (card && card.projectId !== input.projectId) throw new Error('Linked card belongs to another project.');
   if (card && card.columnId !== column.id) throw new Error(CHANGED);
-  const sharedBoard = teamBoardSnapshot(store, input.projectId);
+  const sharedBoard = allBoardCards(store, input.projectId);
   const sharedCard = card ? sharedBoard.cards.find((item) => item.id === card.id) : null;
   if (card && !sharedCard) throw new Error('Card is unavailable in the shared Board excerpt.');
   const sharedColumn = sharedBoard.columns.find((item) => item.id === column.id);

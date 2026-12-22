@@ -189,15 +189,16 @@ it('rejects swapped responses, malformed documents, unsafe fields and oversized 
   await expect(send({ snapshot: { ...snapshot, projectName: huge }, memberId })).rejects.toThrow(/too large/);
 });
 
-it('fails explicitly when the board is truncated instead of losing later cards', async () => {
+it.each([[300, 200], [1_001, 413]])('with %i open cards answers %i and never loses later cards', async (count, status) => {
   const f = await fixture();
   const insert = f.db.prepare('INSERT INTO cards (id, project_id, column_id, title, description, position, created_at, updated_at) ' +
     'SELECT ?, project_id, column_id, title, description, ?, created_at, updated_at FROM cards WHERE id = ?');
   f.db.transaction(() => {
-    for (let i = 1; i <= 200; i++) insert.run(randomUUID(), i, f.card.id);
+    for (let i = 1; i < count; i++) insert.run(randomUUID(), i, f.card.id);
   })();
-  expect((await f.request()).status).toBe(413);
-  await expect(f.client().teamPlanSnapshot(f.target)).rejects.toThrow(SNAPSHOT_TOO_LARGE);
+  expect((await f.request()).status).toBe(status);
+  if (status === 200) expect((await f.client().teamPlanSnapshot(f.target)).cards).toHaveLength(count);
+  else await expect(f.client().teamPlanSnapshot(f.target)).rejects.toThrow(SNAPSHOT_TOO_LARGE);
 });
 
 it('drops an agreement with a missing peer and a damaged checklist without retaining source identifiers', async () => {

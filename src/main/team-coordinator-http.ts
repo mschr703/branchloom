@@ -37,6 +37,7 @@ import { checkedReviewCommand } from '../shared/manager-review-task';
 import { ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION } from '../shared/team-card-archive';
 import { checkedTeamLabels } from './team-board-labels';
 import { readTeamPlanSnapshot, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
+import { MAX_FULL_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 import { teamBoardSnapshot } from './team-board';
 import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from './team-design-proofs';
 import { PROOF_BODY_LIMIT, PROOF_UNAVAILABLE, type ProofCommand } from '../shared/team-design-proofs';
@@ -1087,9 +1088,15 @@ export class TeamCoordinatorHttp {
         const focusValues = requestUrl.searchParams.getAll('focusCardId');
         if (focusValues.length > 1 || (focusValues.length === 1 && !UUID.test(focusValues[0]!)))
           return reply(response, 400, { error: 'Invalid focused card ID' });
+        // Older apps refuse more than 200 cards. Only an app that asks for all of them gets more.
+        const cardValues = requestUrl.searchParams.getAll('cards');
+        if (cardValues.length > 1 || (cardValues.length === 1 && cardValues[0] !== 'all'))
+          return reply(response, 400, { error: 'Invalid card selection' });
         const view = this.store.db.transaction(() => {
           const reader = requireTeamProjectCapability(this.store.db, actorCredential, board[1]!, 'read');
-          const snapshot = teamBoardSnapshot(this.store, board[1]!, focusValues[0]);
+          const snapshot = teamBoardSnapshot(this.store, board[1]!, focusValues[0], cardValues.length ? MAX_FULL_TEAM_BOARD_CARDS : undefined);
+          const totalCards = this.store.db.prepare('SELECT COUNT(*) FROM cards WHERE project_id = ? AND archived_at IS NULL')
+            .pluck().get(board[1]!) as number;
           const visibleCardIds = snapshot.cards.map((card) => card.id);
           const labels = new Map<string, string[]>();
           const shared = this.sharedLabels?.(board[1]!, visibleCardIds);
@@ -1139,7 +1146,7 @@ export class TeamCoordinatorHttp {
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
-          return { ...snapshot, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
+          return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
             columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
             supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,

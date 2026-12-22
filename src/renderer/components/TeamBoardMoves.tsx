@@ -50,6 +50,8 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
   const pending = useRef<Move | null>(null);
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [movedId, setMovedId] = useState<string | null>(null);
+  const follow = useRef<{ id: string; to: string } | null>(null);
   const active = Boolean(enabled && memberId && board && board.queueState !== 'running');
   const columns = board?.columns.filter(c => !c.startsAgent || canStart) ?? [];
   const allowed = (id: string) => columns.some(c => c.id === id);
@@ -64,6 +66,16 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
     if (!active || (choice && !available(choice))) setChoice(null);
   }, [active, board, memberId, choice, canStart]);
   useEffect(() => { pending.current = null; setFeedback(null); }, [memberId]);
+  // The card leaves its old column together with the focus. Go on at its new place, but never interrupt anything else.
+  useEffect(() => {
+    const target = follow.current;
+    if (!target || board?.cards.find(card => card.id === target.id)?.columnId !== target.to) return;
+    follow.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const row = [...document.querySelectorAll<HTMLElement>('.remote-team-board :is(.board-card-wrap, tr)[data-card-id]')]
+      .find(item => item.dataset.cardId === target.id);
+    row?.querySelector<HTMLElement>('.task-card, .team-planner-table-task > button')?.focus();
+  }, [board, movedId]);
   useEffect(() => {
     if (!feedback || feedback.failed) return;
     const timer = setTimeout(() => setFeedback(null), 2800);
@@ -82,6 +94,8 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
       const result = await window.studio.moveTeamCard({ workspaceId, projectId, cardId: card.id, columnId: to,
         expectedRevision: card.revision, mutationId, expectedAutoStart: !!target.startsAgent });
       pending.current = null;
+      follow.current = { id: card.id, to };
+      setMovedId(card.id);
       const state = result.agentLaunch?.state;
       const suffix = state === 'started' ? t('autoStarted') : state === 'failed' ? t('startFailed') : state ? t('startRequested') : '';
       setFeedback({ text: t('moved', card.title, target.name, suffix), failed: state === 'failed', quiet: !state });
@@ -133,6 +147,6 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
     event.preventDefault();
     setChoice(begin(card, ''));
   }
-  return { drag, movable, allowed, control, feedback: result, onKeyDown, busy: busy || !!choice,
+  return { drag, movable, allowed, control, feedback: result, onKeyDown, movedId, busy: busy || !!choice,
     openMove: (card: Item) => { if (movable(card)) setChoice(begin(card, '')); } };
 }

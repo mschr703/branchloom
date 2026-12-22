@@ -105,6 +105,7 @@ import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validA
 import { checkedTrashCommand, checkedTrashEffects, checkedTrashEffectsQuery, checkedTrashPage, checkedTrashReceipt, TRASH_PROTECTED,
   TRASH_VERSION, type TeamTrashCommand, type TeamTrashEffects, type TeamTrashPage, type TeamTrashReceipt,
   type TrashEffectsQuery } from '../shared/team-card-trash';
+import { MAX_FULL_TEAM_BOARD_CARDS, MAX_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import { isManagerQuestion, managerQuestionPageSize, markedForOwner, questionsUnsupported, questionChanged,
   discussionCatalogVersion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES, type TeamDiscussionPage,
@@ -182,6 +183,7 @@ function checkedPlanningSource(value: unknown, requestId: string, cardId: string
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
 const ASSIGNABLE_ROLES: readonly AssignableTeamRole[] = ['admin', 'editor', 'developer', 'planner', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
+const MAX_BOARD_RESPONSE = 4 * 1024 * 1024;
 const unsupportedCardBrief = Symbol('unsupportedCardBrief');
 function checkedStepDigest(value: unknown): { stepDigest?: string } {
   if (value === undefined) return {};
@@ -689,7 +691,7 @@ function checkedDraft(value: unknown, projectId: string, cardId: string): TeamCa
   return { projectId, cardId, revision: item.revision, update: item.update, updatedAt: item.updatedAt as string | null };
 }
 
-export function checkedBoard(value: unknown): CollaborativeTeamBoard {
+export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): CollaborativeTeamBoard {
   const item = record(value);
   if (item && item.projectPauseState === undefined) {
     throw new Error('Dem Koordinator fehlt der Projektpausenstatus. Aktualisiere Branchloom auf beiden Geräten auf dieselbe aktuelle Version.');
@@ -699,7 +701,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     !['off', 'running', 'paused'].includes(String(item.queueState)) ||
     !['active', 'requested', 'paused'].includes(String(item.projectPauseState)) ||
     typeof item.truncated !== 'boolean' ||
-    !Array.isArray(item.columns) || item.columns.length > 50 || !Array.isArray(item.cards) || item.cards.length > 200 ||
+    !Array.isArray(item.columns) || item.columns.length > 50 || !Array.isArray(item.cards) || item.cards.length > limit ||
+    (item.totalCards !== undefined && (!Number.isSafeInteger(item.totalCards) || Number(item.totalCards) < item.cards.length)) ||
     !Array.isArray(item.recentMemberRuns) || item.recentMemberRuns.length > 5) {
     throw new Error('Coordinator returned an invalid team board.');
   }
@@ -812,7 +815,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     ...(trash && item.pendingTrashRequests === true ? { pendingTrashRequests: true } : {}),
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
-    truncated: item.truncated, recentMemberRuns };
+    truncated: item.truncated, ...(item.totalCards !== undefined ? { totalCards: Number(item.totalCards) } : {}), recentMemberRuns };
 }
 
 function validReviewMove(value: unknown, state: unknown, at: unknown, revision?: number): boolean {
@@ -1818,11 +1821,15 @@ export class TeamRemoteClient {
     return value.members as TeamWhiteboardSelectionMember[];
   }
 
-  async board(input: { workspaceId: string; projectId: string; focusCardId?: string; expectedMemberId?: string }): Promise<CollaborativeTeamBoard> {
+  /** `all` loads every open card, `first` and the default the bounded list. An older team server always answers with its first 200. */
+  async board(input: { workspaceId: string; projectId: string; focusCardId?: string; expectedMemberId?: string; cards?: 'all' | 'first' }):
+    Promise<CollaborativeTeamBoard> {
     if (!UUID.test(input.projectId) || (input.focusCardId !== undefined && !UUID.test(input.focusCardId)))
       throw new Error('Invalid team project.');
-    const focus = input.focusCardId ? `?focusCardId=${encodeURIComponent(input.focusCardId)}` : '';
-    return checkedBoard(await this.projectRead(input, `/v1/projects/${input.projectId}/board${focus}`));
+    const all = input.cards === 'all';
+    const query = new URLSearchParams({ ...(input.focusCardId && { focusCardId: input.focusCardId }), ...(all && { cards: 'all' }) }).toString();
+    return checkedBoard(await this.projectRead(input, `/v1/projects/${input.projectId}/board${query && '?' + query}`, undefined, 15_000,
+      all ? MAX_BOARD_RESPONSE : MAX_RESPONSE), all ? MAX_FULL_TEAM_BOARD_CARDS : MAX_TEAM_BOARD_CARDS);
   }
 
   private async cardCreationSession({ workspaceId, expectedMemberId }: { workspaceId: string; expectedMemberId?: string }) {

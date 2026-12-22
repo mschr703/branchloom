@@ -163,7 +163,6 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
       : reviewCoverage === 'truncated'
         ? t('overviewTruncated')
         : t('overviewError')}</p> : null}
-    {board.truncated ? <p className="team-planner-table-note">{t('truncated')}</p> : null}
     {sortBy === 'due' ? <p className="team-planner-table-note">{t('teamDateHint')}</p> : null}
   </section>;
 }

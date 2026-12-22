@@ -63,7 +63,7 @@ it('uses the project calendar grid with team-only sources, source links and expl
   expect(api.hostedTeamProject).not.toHaveBeenCalled();
   expect(api.teamCalendarEvents).not.toHaveBeenCalled();
   expect(host.querySelector('.project-calendar-grid')).not.toBeNull();
-  expect(host.textContent).toContain('ersten 200 Karten');
+  expect(host.textContent).toContain('die ersten Karten');
   expect(host.textContent).toContain('letzten 100 Laufmeldungen');
   expect(host.querySelectorAll('.project-calendar-event')).toHaveLength(3);
   const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());

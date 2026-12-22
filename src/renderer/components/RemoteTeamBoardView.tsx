@@ -1,6 +1,7 @@
 import type { LanguagePreference } from '../language';
 import { BoardTools, ResetBoardFilters } from './BoardTools';
 import { boardLabels, boardCount } from '../board-language';
+import { ColumnCards } from './ColumnCards';
 import { requireProjectMember } from '../project-member';
 import { teamCardNumbers } from '../team-card-numbers';
 import { AgentIdentity } from './AgentIdentity';
@@ -506,7 +507,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   }, [selectedId, closeDetails, besideChat]);
 
   // Use the same authorized snapshot for deep links, post-write refreshes and polling.
-  // A focused card can be outside the first 200, even immediately after creation.
+  // A focused card can be outside the loaded part, even immediately after creation.
   const readBoard = useCallback(async (target = focusedCard.current) => {
     if (!mounted.current) return null;
     const generation = ++boardRead.current;
@@ -681,7 +682,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     visibleCards: matching, columns: board?.columns ?? [], language, busyCardIds: busyWorkerCards,
     enabled: canArrange, busy: moving || positions.busy, onMove: positions.move,
   });
-  const { drag, movable, allowed, control, feedback: moveFeedback, onKeyDown, openMove } = useTeamBoardMoves({
+  const { drag, movable, allowed, control, feedback: moveFeedback, onKeyDown, openMove, movedId } = useTeamBoardMoves({
     workspaceId, projectId, memberId: ownMemberId, board, language, reload,
     enabled: canManage && !selection.selecting && !positions.busy && !tableSaving,
     canStart: !!rights?.canStartAgent, busyCardIds: busyWorkerCards, onSending: setMoving,
@@ -749,7 +750,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     <div className="board-page remote-team-board" aria-label={t('sharedBoard')}>
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
       <span>{rights?.archived ? t('sharedArchived') : t('sharedProject')} · {board ? <>
-        {boardCount(language, 'cards', board.cards.length, board.truncated)}
+        {boardCount(language, 'cards', board.totalCards ?? board.cards.length, board.totalCards === undefined && board.truncated)}
         {' · '}{boardCount(language, 'columns', board.columns.length)}
       </> : t('connection')}</span></div>
       {board && ownMemberId && !error && !rights?.archived && <BoardAgentExchange language={language}
@@ -873,7 +874,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               title={t('newCardIn', column.name)} disabled={!createReady} onClick={addHere}><Plus size={16} aria-hidden /></button>}
           </div>}
         </header>
-        <div className="column-body">{cards.map((card) => {
+        <div className="column-body"><ColumnCards cards={cards} show={[selectedId, movedId, ...positions.movedIds]} language={language}>{card => {
           const report = reportedCardState(card, board.observedAt, offline);
           const people = presence.get(card.id);
           const describedBy = [card.labels?.length ? 'team-labels-' + card.id : null,
@@ -909,7 +910,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 next={canReorder && canSwap(next) ? next : undefined}
                 reorder={(other, direction) => void positions.reorder(card, other, direction, column.name)} />}
           </div>}</ReviewTarget>;
-        })}{cards.length === 0 ? <p className="empty-column">{filtered ? t('noCards') : t('empty')}</p> : null}</div>
+        }}</ColumnCards>{cards.length === 0 ? <p className="empty-column">{filtered ? t('noCards') : t('empty')}</p> : null}</div>
         {showCreate && <footer className="column-footer">
           <button type="button" className="column-add-task" aria-label={t('addCardIn', column.name)}
             disabled={!createReady} onClick={addHere}><Plus size={17} aria-hidden /> {t('addTaskFooter')}</button>
@@ -918,7 +919,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     })}</BoardScroll></ColumnOrder>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
-      {board.truncated ? <p className="remote-team-board-limit">{t('limitCards')}</p> : null}</> : null}
+      {board.truncated ? <p className="remote-team-board-limit">{board.totalCards === undefined
+        ? t('partialBoardOld', board.cards.length) : t('partialBoard', board.cards.length, board.totalCards)}</p> : null}</> : null}
     {changeScope && board && quickTarget?.archiveStamp &&
       <QuickTeamArchive scope={changeScope} language={language} disabled={!!changeLock(quickTarget)} propose={!archiveScope}
         card={{ ...quickTarget, archiveStamp: quickTarget.archiveStamp,

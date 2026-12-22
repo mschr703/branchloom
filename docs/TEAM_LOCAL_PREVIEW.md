@@ -26,7 +26,7 @@ While the project is accessible, open your profile, manage a team you own, then 
 
 The file is unencrypted. Store it privately. Text may contain confidential information even after automated filtering. Local attachments, sensitive passages recognized by the filter and unavailable references can be omitted. The reader lists the types of omissions. Code, local files, private conversations, credentials, full card descriptions, archived cards and run history are outside its scope. Keep a separate backup for project recovery.
 
-Limits are 200 active cards, 50 columns, the shared whiteboard size limit and 4 MiB for the document. An oversized plan is rejected instead of being silently truncated.
+Limits are 1,000 active cards, 50 columns, the shared whiteboard size limit and 4 MiB for the document. An oversized plan is rejected instead of being silently truncated.
 
 ## Move a local plan to a hosted team
 

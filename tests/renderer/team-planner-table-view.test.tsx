@@ -142,11 +142,10 @@ it('does not infer a missing member identity while the roster loads', async () =
   } finally { await view.cleanup(); }
 });
 
-it('shows the empty board and disclosure of a truncated board without making up tasks', async () => {
-  const view = await render('area', { ...board, cards: [], truncated: true });
+it('shows the empty board without making up tasks', async () => {
+  const view = await render('area', { ...board, cards: [] });
   try {
     expect(view.host.textContent).toContain('No tasks on this board.');
-    expect(view.host.textContent).toContain('Some tasks may not be shown.');
     expect(view.host.querySelectorAll('tbody tr')).toHaveLength(0);
   } finally { await view.cleanup(); }
 });

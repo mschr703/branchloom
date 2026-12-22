@@ -79,7 +79,7 @@ const de = {
   requested: 'Angefordert',
   automatic: 'Spalten mit Autostart',
   waiting: 'Karten mit offenen Voraussetzungen',
-  truncated: 'Nur die ersten 200 Karten wurden geprüft.',
+  truncated: 'Nur die ersten Karten wurden geprüft.',
 };
 
 export const settingsCopy = {
@@ -163,7 +163,7 @@ export const settingsCopy = {
     requested: 'Requested',
     automatic: 'Columns with automatic start',
     waiting: 'Cards waiting on prerequisites',
-    truncated: 'Only the first 200 cards were checked.',
+    truncated: 'Only the first cards were checked.',
   },
   fr: {
     app: 'App',
@@ -244,7 +244,7 @@ export const settingsCopy = {
     requested: 'Demandée',
     automatic: 'Colonnes à démarrage automatique',
     waiting: 'Cartes en attente de prérequis',
-    truncated: 'Seules les 200 premières cartes ont été vérifiées.',
+    truncated: 'Seules les premières cartes ont été vérifiées.',
   },
   'zh-CN': {
     app: '应用',
@@ -325,7 +325,7 @@ export const settingsCopy = {
     requested: '已请求',
     automatic: '自动启动的列数',
     waiting: '等待满足前提条件的卡片',
-    truncated: '仅检查了前 200 张卡片。',
+    truncated: '仅检查了前面部分卡片。',
   },
   ru: {
     app: 'Приложение',
@@ -406,6 +406,6 @@ export const settingsCopy = {
     requested: 'Запрошена',
     automatic: 'Столбцы с автозапуском',
     waiting: 'Карточки с невыполненными условиями',
-    truncated: 'Проверены только первые 200 карточек.',
+    truncated: 'Проверены только первые карточки.',
   },
 } satisfies Record<LanguagePreference, Record<keyof typeof de, string>>;

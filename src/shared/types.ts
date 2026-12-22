@@ -296,7 +296,8 @@ export interface StudioAPI {
   changeTeamMemberColor(input: { workspaceId: string; projectId: string; memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
     expectedRevision: number; mutationId: string }): Promise<{ memberId: string; colorKey: import('../main/team-workspace').TeamMemberColor;
     revision: number; repeated: boolean }>;
-  teamBoard(input: { workspaceId: string; projectId: string; focusCardId?: string; expectedMemberId?: string }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
+  /** Every open card, unless a view asks for the bounded list that shared Whiteboard changes are checked against. */
+  teamBoard(input: { workspaceId: string; projectId: string; focusCardId?: string; expectedMemberId?: string; cards?: 'first' }): Promise<import('../main/team-remote-client').CollaborativeTeamBoard>;
   teamMemberReviewRoute(input: import('./team-member-review-route').TeamMemberReviewScope):
     Promise<import('./team-member-review-route').TeamMemberReviewRoute>;
   saveTeamMemberReviewRoute(input: import('./team-member-review-route').SaveTeamMemberReviewRoute):

@@ -3,6 +3,7 @@ import { validCalendarDate } from '../shared/card-schedule';
 import { TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT } from '../shared/team-coordination';
 import { TEAM_PLAN_SNAPSHOT_LIMIT, type TeamPlanOmission, type TeamPlanSnapshot,
   type TeamPlanSnapshotTarget } from '../shared/team-plan-snapshot';
+import { MAX_FULL_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../shared/whiteboard-free-line';
 import { WHITEBOARD_MAX_POSITION, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH,
   WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT } from '../shared/whiteboard-geometry';
@@ -71,7 +72,7 @@ function checkedSnapshot(value: unknown): TeamPlanSnapshot {
     valid(text(column.name, 160));
     columns.add(column.id);
   }
-  limit(doc.cards, 200);
+  limit(doc.cards, MAX_FULL_TEAM_BOARD_CARDS);
   const cards = new Map<string, string>();
   for (const card of doc.cards) {
     fields(card, 'id columnId title priority planningArea nextStep labels plannedDueDate completedAt');
@@ -188,7 +189,7 @@ export function readTeamPlanSnapshot(store: StudioStore, credential: string, pro
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
     if (actor.role !== 'owner') throw Error('Team plan snapshot is not permitted.');
     const { workspaceId } = actor;
-    const board = teamBoardSnapshot(store, projectId);
+    const board = teamBoardSnapshot(store, projectId, undefined, MAX_FULL_TEAM_BOARD_CARDS);
     if (board.truncated) throw Error(SNAPSHOT_TOO_LARGE);
     limit(board.columns, 50);
     const skipped = new Set<TeamPlanOmission>();

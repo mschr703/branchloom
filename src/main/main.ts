@@ -684,7 +684,7 @@ function installIpc(): void {
   bind('changeTeamMemberRole', (input: Parameters<StudioAPI['changeTeamMemberRole']>[0]) => teamRemoteClient.changeMemberRole(input));
   bind('changeTeamMemberColor', (input: Parameters<StudioAPI['changeTeamMemberColor']>[0]) => teamRemoteClient.changeMemberColor(input));
   bind('teamBoard', async (input: Parameters<StudioAPI['teamBoard']>[0]) => {
-    const board = await teamRemoteClient.board(input);
+    const board = await teamRemoteClient.board({ ...input, cards: input.cards ?? 'all' });
     void replayPendingMemberReports();
     return board;
   });

@@ -98,7 +98,7 @@ it('points to existing agent and workflow views and only reports scoped shared s
   expect(row('Projektpause')).toBe('Angefordert');
   expect(row('Spalten mit Autostart')).toBe('1');
   expect(row('Karten mit offenen Voraussetzungen')).toBe('1');
-  expect(panel().textContent).toContain('200 Karten');
+  expect(panel().textContent).toContain('Nur die ersten Karten wurden geprüft.');
   await act(async () => open().click());
   expect(props.onOpenWorkflows).toHaveBeenCalledOnce();
   expect(api.agents).not.toHaveBeenCalled();

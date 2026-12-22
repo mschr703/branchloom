@@ -965,7 +965,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     const request = ++boardRequest.current;
     if (!background) { setCheckingBoard(true); setMapError(''); setReviewBoard(null); }
     try {
-      const current = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId });
+      const current = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId, cards: 'first' });
       if (request !== boardRequest.current || generation.current !== scope) return null;
       setReviewBoard(current); setMapError('');
       return current;

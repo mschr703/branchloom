@@ -20,6 +20,8 @@ export interface TeamBoardSnapshot {
   queueState: 'off' | 'running' | 'paused';
   projectPauseState: 'active' | 'requested' | 'paused';
   truncated: boolean;
+  /** All open cards of the project, also those that this answer leaves out. Older team servers do not say. */
+  totalCards?: number;
 }
 
 export interface CreatedTeamBoardInvite {

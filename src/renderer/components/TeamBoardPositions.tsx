@@ -19,6 +19,7 @@ export function useTeamBoardPositions({ workspaceId, projectId, memberId, enable
   const t = boardLabels(language);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  const [movedIds, setMovedIds] = useState<string[]>([]);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   useEffect(() => {
     if (!notice || notice.error) return;
@@ -36,6 +37,7 @@ export function useTeamBoardPositions({ workspaceId, projectId, memberId, enable
       await window.studio.changeTeamBoard({ workspaceId, projectId, expectedMemberId: memberId,
         action, columnId, mutationId: crypto.randomUUID(),
         cards: cards.map(c => ({ cardId: c.id, from: c.columnId, revision: c.revision })) });
+      setMovedIds(cards.map(card => card.id));
       return true;
     } catch (reason) {
       if (action !== 'move') {
@@ -58,7 +60,7 @@ export function useTeamBoardPositions({ workspaceId, projectId, memberId, enable
   }
   const feedback = notice && <p className={notice.error ? 'inline-error' : 'sr-only'}
     role={notice.error ? 'alert' : 'status'}>{notice.text}</p>;
-  return { busy, reorder, feedback, move: (cards: Card[], id: string) => submit('move', cards, id) };
+  return { busy, reorder, feedback, movedIds, move: (cards: Card[], id: string) => submit('move', cards, id) };
 }
 
 /** The same menu on the board, in the table and in the card. Without the right to decide, it sends a suggestion instead. */

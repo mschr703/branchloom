@@ -2,6 +2,8 @@ import type { Card, Column, WhiteboardNode } from './types';
 
 export const MAX_WHITEBOARD_NODES = 500;
 export const MAX_TEAM_BOARD_CARDS = 200;
+/** A current app asks for every open card. Only a board beyond this size stays partial. */
+export const MAX_FULL_TEAM_BOARD_CARDS = 1_000;
 export type MapCard = Pick<Card, 'projectId' | 'id' | 'columnId' | 'position' | 'title' | 'archivedAt' | 'createdAt'>;
 export type MapColumn = Pick<Column, 'projectId' | 'id' | 'name' | 'position'>;
 

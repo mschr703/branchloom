@@ -199,7 +199,7 @@ it('shows only explicit team-card completions for the selected period and opens 
   expect(mount?.textContent).not.toContain('Old completion');
   expect(mount?.textContent).not.toContain('Not completed');
   expect(mount?.textContent).toContain('aus dem Teamboard · ausdrücklich markiert');
-  expect(mount?.textContent).toContain('nur erste 200 Karten');
+  expect(mount?.textContent).toContain('nur die ersten Karten');
   const completedDay = new Date(completed);
   const completedDate = `${completedDay.getFullYear()}-${String(completedDay.getMonth() + 1).padStart(2, '0')}-12`;
   expect(mount!.querySelector(`button[aria-label^="${completedDate}"]`)?.getAttribute('aria-label'))
