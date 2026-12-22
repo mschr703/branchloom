@@ -1678,7 +1678,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await wait(() => document.querySelector('.sidebar-projects .project-switcher-name')
       ?.textContent?.trim() === ${JSON.stringify(projectName)}, 'selected project after reload');
     ${selectTeamArea('whiteboard')}
-    await wait(() => document.querySelector('.team-wb-status')?.textContent?.includes('Live verbunden'), 'live Whiteboard');
+    // Reconnected and current, so only the open change is named. An interrupted or outdated board would add its own part.
+    await wait(() => document.querySelector('.team-wb-connection')?.textContent?.trim() === 'Ausstehend: 1', 'live Whiteboard with one open change');
     let row;
     try {
       row = await wait(() => [...document.querySelectorAll('.team-wb-outbox li')]
