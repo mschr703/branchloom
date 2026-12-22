@@ -13,7 +13,7 @@ async function fixture(initialQuestion = '', selected = false) {
     profiles: [{ id: 'agent', name: 'Lou', model: 'synthetic' }], attempts: 0, limit: 5, truncated: false,
     cards: [{ id: 'card', title: 'Waterwheel', column: 'Review' }] };
   const api = vi.fn(async (command: PrivateChatRequest): Promise<PrivateChatView | null> => {
-    if (command.action === 'check' || command.action === 'close') return null;
+    if (command.action === 'check' || command.action === 'close' || command.action === 'stop') return null;
     if (command.action === 'select') return { ...profile, ticket: 'selected', agentId: command.agentId };
     if (command.action === 'ask') return { ...profile, agentId: command.agentId, ticket: 'answered',
       answer: 'Only this reader', attempts: 1 };
@@ -24,8 +24,8 @@ async function fixture(initialQuestion = '', selected = false) {
   const host = document.createElement('main');
   document.body.append(host);
   const root = createRoot(host);
-  const show = (memberId = scope.memberId) => act(async () => root.render(
-    <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={initialQuestion} onPrivateWork={onPrivateWork} />));
+  const show = (memberId = scope.memberId, question = initialQuestion, active = true) => act(async () => root.render(
+    <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={question} active={active} onPrivateWork={onPrivateWork} />));
   onTestFinished(async () => {
     await act(async () => root.unmount());
     host.remove(); vi.unstubAllGlobals();
@@ -41,7 +41,8 @@ async function fixture(initialQuestion = '', selected = false) {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, value);
     element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
   });
-  return { scope, profile, api, onPrivateWork, host, field, enter, type, show };
+  const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  return { scope, profile, api, onPrivateWork, host, field, enter, type, show, poll };
 }
 
 it('opens an empty private composer, selects a local profile and sends only deliberately submitted messages', async () => {
@@ -88,7 +89,7 @@ it('stops a request and ignores its late answer without replaying it', async () 
   f.api.mockReturnValueOnce(waiting.promise);
   await f.enter();
   await act(async () => { f.host.querySelector<HTMLButtonElement>('.secondary-button')!.click(); });
-  expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'close', ticket: 'ticket' });
+  expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'stop', ticket: 'ticket' });
   await act(async () => { waiting.resolve({ ...f.profile, ticket: 'late', answer: 'Do not display this' }); });
   expect(f.host.textContent).not.toContain('Do not display this');
   expect(f.api.mock.calls.filter(([input]) => input.action === 'ask')).toHaveLength(1);
@@ -104,4 +105,116 @@ it('waits for the original call and reports an unconfirmed stop', async () => {
   await act(async () => { waiting.reject(Error(codes.stop)); });
   expect(f.host.querySelector('[role=alert]')?.textContent).toContain('bestätigt');
   expect(f.host.textContent).not.toContain('Anfrage abgebrochen');
+});
+
+it('hides the conversation during an outage, keeps the draft and brings everything back after the next check', async () => {
+  const f = await fixture('First question', true);
+  await f.enter();
+  await f.type('Unsent follow-up');
+  f.api.mockRejectedValueOnce(Error(codes.unavailable));
+  await f.poll();
+  expect(f.host.textContent).not.toMatch(/Only this reader|First question|Waterwheel/);
+  expect(f.host.querySelector('[role=status]')?.textContent).toContain('Verbindung unterbrochen');
+  expect(f.field().value).toBe('Unsent follow-up');
+  await f.enter();
+  expect(f.api.mock.calls.filter(([input]) => input.action === 'ask')).toHaveLength(1);
+  await f.poll();
+  expect(f.host.textContent).toContain('Only this reader');
+  expect(f.host.textContent).not.toContain('Verbindung unterbrochen');
+  expect(f.field().value).toBe('Unsent follow-up');
+  await f.enter();
+  expect(f.api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'ask', ticket: 'answered', question: 'Unsent follow-up' }));
+  expect(f.api.mock.calls.some(([input]) => input.action === 'close')).toBe(false);
+});
+
+it.each([['stop', codes.cancelled, 'abgebrochen'], ['timeout', codes.timeout, 'Keine bestätigte Antwort'], ['outage', codes.unavailable, 'Keine bestätigte Antwort'],
+  ['card', codes.changed, 'geändert']] as const)('keeps earlier answers and the question after a failed one (%s)', async (kind, code, message) => {
+  const f = await fixture('First question', true);
+  await f.enter();
+  await f.type('Second question');
+  const waiting = Promise.withResolvers<PrivateChatView>();
+  f.api.mockReturnValueOnce(waiting.promise);
+  await f.enter();
+  if (kind === 'stop') await act(async () => { f.host.querySelector<HTMLButtonElement>('.secondary-button')!.click(); });
+  await act(async () => { waiting.reject(Error(code)); });
+  expect(f.host.querySelector('[role=alert]')?.textContent).toContain(message);
+  expect(f.host.textContent).toContain('Only this reader');
+  expect(f.field().value).toBe('Second question');
+  expect(f.field().disabled).toBe(false);
+  await f.enter();
+  expect(f.host.querySelector('[role=alert]')).toBeNull();
+  expect(f.api.mock.calls.map(([input]) => input.action)).not.toContain('close');
+  expect(f.api.mock.calls.filter(([input]) => input.action === 'ask')).toHaveLength(3);
+});
+
+it.each([codes.changed, codes.denied])('clears the conversation if the service ended it after a failed answer (%s)', async code => {
+  const f = await fixture('First question', true);
+  await f.enter();
+  await f.type('Second question');
+  f.api.mockRejectedValueOnce(Error(codes.changed)).mockRejectedValueOnce(Error(code));
+  await f.enter();
+  expect(f.host.textContent).not.toMatch(/Only this reader|First question|Waterwheel/);
+  expect(f.host.querySelector('textarea')).toBeNull();
+  expect(f.host.querySelector('[role=alert]')).toBeTruthy();
+});
+
+it('adds a question from the feed to an open conversation without replacing a draft or sending it', async () => {
+  const f = await fixture('First question', true);
+  await f.enter();
+  await f.show(undefined, 'Why did the run stop?');
+  expect(f.field().value).toBe('Why did the run stop?');
+  await f.type('My own draft');
+  await f.show(undefined, 'What changed?');
+  expect(f.field().value).toBe('My own draft\n\nWhat changed?');
+  expect(f.host.textContent).toContain('Only this reader');
+  expect(f.api.mock.calls.filter(([input]) => input.action === 'ask')).toHaveLength(1);
+});
+
+it('stays quiet behind another tab and shows an answer only after checking access again', async () => {
+  const f = await fixture('First question', true);
+  const waiting = Promise.withResolvers<PrivateChatView>();
+  f.api.mockReturnValueOnce(waiting.promise);
+  await f.enter();
+  await f.show(undefined, undefined, false);
+  const team = document.createElement('input');
+  document.body.append(team); onTestFinished(() => team.remove());
+  team.focus();
+  await act(async () => { waiting.resolve({ ...f.profile, ticket: 'answered', answer: 'Only this reader' }); });
+  expect(document.activeElement).toBe(team);
+  expect(f.host.textContent).not.toMatch(/Only this reader|Waterwheel/);
+  const checks = () => f.api.mock.calls.filter(([input]) => input.action === 'check').length;
+  const before = checks();
+  await f.poll();
+  expect(checks()).toBe(before);
+  const access = Promise.withResolvers<null>();
+  f.api.mockReturnValueOnce(access.promise);
+  await f.show();
+  expect(f.host.textContent).toContain('Projektzugriff prüfen');
+  expect(f.host.textContent).not.toContain('Only this reader');
+  await act(async () => { access.resolve(null); });
+  expect(f.host.textContent).toContain('Only this reader');
+  expect(document.activeElement).toBe(f.field());
+});
+
+it('starts over on request and keeps only the unsent question', async () => {
+  const f = await fixture('First question', true);
+  const restart = () => [...f.host.querySelectorAll('button')].find(row => row.textContent === 'Neues Gespräch');
+  expect(restart()).toBeUndefined();
+  await f.enter();
+  await f.type('Unsent follow-up');
+  await act(async () => restart()!.click());
+  expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'open' });
+  expect(f.host.textContent).not.toMatch(/First question|Only this reader/);
+  expect(f.field().value).toBe('Unsent follow-up');
+});
+
+it('starts empty for another member and ends the previous conversation', async () => {
+  const f = await fixture('First question', true);
+  await f.enter();
+  await f.type('Unsent follow-up');
+  f.api.mockImplementation(async command => command.action === 'open' ? { ...f.profile, memberId: 'other', ticket: 'other' } : null);
+  await f.show('other', '');
+  expect(f.api).toHaveBeenCalledWith({ ...f.scope, action: 'close', ticket: 'answered' });
+  expect(f.host.textContent).not.toMatch(/First question|Only this reader/);
+  expect(f.field().value).toBe('');
 });

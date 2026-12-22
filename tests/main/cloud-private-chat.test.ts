@@ -32,7 +32,8 @@ function fixture(live = false) {
   const select = async () => (await service.cloudPrivateChat({ ...scope, action: 'select', agentId, ticket: (await open()).ticket }))!;
   const ask = (ticket: string, question = 'Synthetic question', cardId?: string) =>
     service.cloudPrivateChat({ ...scope, action: 'ask', ticket, agentId, question, confirmed: true, cardId });
-  return { scope, service, workspace, board, secret, card, open, select, ask, run, remote, agentId };
+  const edit = (changes: { model: string }) => store.db.prepare('UPDATE agents SET model = ? WHERE id = ?').run(changes.model, agentId);
+  return { scope, service, workspace, board, secret, card, open, select, ask, run, remote, agentId, edit };
 }
 
 it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('answers privately using a real agent without publishing a message or changing the board', async () => {
@@ -92,6 +93,100 @@ it.each(['revoked', 'archived', 'paused', 'identity', 'card'] as const)('discard
   await expect(f.ask(view.ticket, 'Synthetic question', f.card.id)).rejects.toThrow(/DEVICE_MANAGER_(DENIED|CHANGED)/);
   expect(f.run).toHaveBeenCalledOnce();
   expect(f.remote.postProjectMessage).not.toHaveBeenCalled();
+});
+
+it.each(['outage before', 'outage after', 'timeout', 'unsafe input', 'moved card', 'stop', 'early stop'] as const)(
+  'continues the same private conversation after %s without a second paid call', async trouble => {
+  const f = fixture();
+  const first = (await f.ask((await f.select()).ticket, 'Earlier question', f.card.id))!;
+  const offline = () => f.remote.board.mockRejectedValueOnce(new TypeError('fetch failed'));
+  let expected: string = errors.unavailable;
+  let question = 'Next question';
+  const stop = () => f.service.cloudPrivateChat({ ...f.scope, action: 'stop', ticket: first.ticket });
+  if (trouble === 'outage before') offline();
+  if (trouble === 'outage after') f.run.mockImplementationOnce(async () => { offline(); return 'Unverified response'; });
+  if (trouble === 'timeout') { expected = errors.timeout; f.run.mockRejectedValueOnce(Error(errors.timeout)); }
+  if (trouble === 'unsafe input') { expected = errors.input; question = '-----BEGIN ' + 'PRIVATE KEY-----'; }
+  if (trouble === 'moved card') {
+    expected = errors.changed;
+    f.run.mockImplementationOnce(async () => { f.card.revision++; return 'Unverified response'; });
+  }
+  if (trouble === 'stop') {
+    expected = errors.cancelled;
+    f.run.mockImplementationOnce((_agent, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(Error(errors.cancelled)), { once: true });
+      void stop();
+    }));
+  }
+  if (trouble === 'early stop') {
+    expected = errors.cancelled;
+    f.remote.board.mockImplementationOnce(async () => { await stop(); return structuredClone(f.board); });
+  }
+  await expect(f.ask(first.ticket, question, f.card.id)).rejects.toThrow(expected);
+  expect(f.run).toHaveBeenCalledTimes(['outage before', 'unsafe input', 'early stop'].includes(trouble) ? 1 : 2);
+  expect(f.service.busy).toBe(false);
+  await expect(f.service.cloudPrivateChat({ ...f.scope, action: 'check', ticket: first.ticket })).resolves.toBeNull();
+  expect((await f.ask(first.ticket, 'Third question', f.card.id))!.answer).toBe('Synthetic advice');
+  const prompt = f.run.mock.lastCall![2];
+  expect(prompt).toContain('Earlier question');
+  expect(prompt).not.toMatch(/Next question|Unverified response|PRIVATE KEY/);
+  expect(f.remote.postProjectMessage).not.toHaveBeenCalled();
+});
+
+it('sends the current column of a card that moved since the last answer', async () => {
+  const f = fixture();
+  const first = (await f.ask((await f.select()).ticket, 'Earlier question', f.card.id))!;
+  f.card.revision++;
+  f.board.columns[0]!.name = 'Review';
+  const next = (await f.ask(first.ticket, 'Which column now?', f.card.id))!;
+  expect(f.run.mock.lastCall![2]).toContain('"column":"Review"');
+  expect(next.cards[0]!.column).toBe('Review');
+  f.board.cards.splice(0, 1);
+  await expect(f.ask(next.ticket, 'And now?', f.card.id)).rejects.toThrow(errors.changed);
+  expect(f.run).toHaveBeenCalledTimes(2);
+});
+
+it.each(['revoked', 'role', 'identity', 'profile'] as const)('ends the conversation for good after %s changes', async change => {
+  const f = fixture();
+  const first = (await f.ask((await f.select()).ticket))!;
+  const project = f.workspace.projects[0]!;
+  const { memberId } = f.secret;
+  if (change === 'revoked') f.workspace.projects.length = 0;
+  if (change === 'role') f.workspace.member.role = 'editor';
+  if (change === 'identity') f.secret.memberId = randomUUID();
+  if (change === 'profile') f.edit({ model: 'another-model' });
+  await expect(f.ask(first.ticket, 'Next question')).rejects.toThrow(/DEVICE_MANAGER_(DENIED|CHANGED)/);
+  expect(f.run).toHaveBeenCalledOnce();
+  f.workspace.projects[0] = project;
+  f.workspace.member.role = 'viewer';
+  f.secret.memberId = memberId;
+  await expect(f.service.cloudPrivateChat({ ...f.scope, action: 'check', ticket: first.ticket })).rejects.toThrow(errors.changed);
+});
+
+it.each([['one missed check', 'x', ''], ['two separate missed checks', 'x-x', ''], ['a lasting outage', 'xx', errors.unavailable],
+  ['revoked access', '', errors.denied]] as const)(
+  'treats %s during a running answer for what it is', async (_name, checks, expected) => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const f = fixture();
+  const view = await f.select();
+  const done = Promise.withResolvers<string>();
+  const started = Promise.withResolvers<void>();
+  f.run.mockImplementationOnce((_agent, signal) => {
+    signal.addEventListener('abort', () => done.reject(Error(String(signal.reason))), { once: true });
+    started.resolve();
+    return done.promise;
+  });
+  const result = f.ask(view.ticket).then(next => next!.answer, (reason: Error) => reason.message);
+  await started.promise;
+  for (const check of checks) {
+    if (check === 'x') f.remote.workspace.mockRejectedValueOnce(new TypeError('fetch failed'));
+    else f.remote.workspace.mockImplementationOnce(async () => structuredClone(f.workspace));
+  }
+  if (!checks) f.workspace.projects.length = 0;
+  await vi.advanceTimersByTimeAsync(18_500);
+  done.resolve('Synthetic advice');
+  expect(await result).toBe(expected || 'Synthetic advice');
 });
 
 it('aborts only the matching ticket and will not launch twice or retry a paid attempt', async () => {

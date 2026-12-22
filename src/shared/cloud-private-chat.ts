@@ -4,7 +4,7 @@ export type PrivateChatRequest = DeviceManagerScope & (
   | { action: 'open' }
   | { action: 'select'; ticket: string; agentId: string }
   | { action: 'ask'; ticket: string; agentId: string; question: string; cardId?: string; confirmed: true }
-  | { action: 'close' | 'check'; ticket: string }
+  | { action: 'close' | 'check' | 'stop'; ticket: string }
 );
 
 export interface PrivateChatView extends DeviceManagerScope {

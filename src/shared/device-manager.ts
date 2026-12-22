@@ -102,3 +102,14 @@ export const deviceManagerErrors = {
   stop: 'DEVICE_MANAGER_STOP',
   cleanup: 'DEVICE_MANAGER_CLEANUP',
 } as const;
+
+/** Keep only a known code. Anything else may carry submitted text or server details. */
+export function deviceManagerFailure(reason: unknown): Error {
+  if (reason instanceof Error) {
+    const code = Object.values(deviceManagerErrors).find(value => reason.message === value);
+    if (code) return new Error(code);
+    if (reason.name === 'TeamRemoteAccessDeniedError' || reason.message === 'Team access was revoked or is unavailable.')
+      return new Error(deviceManagerErrors.denied);
+  }
+  return new Error(deviceManagerErrors.unavailable);
+}

@@ -2,10 +2,11 @@
   display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1;
   gap: 12px; padding: 16px; overflow: auto; color: var(--text);
 }
-.cloud-private-chat header strong, .cloud-private-compose > div {
+.cloud-private-chat header :is(div, strong), .cloud-private-compose > div {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between;
 }
-.cloud-private-chat header strong { justify-content: flex-start; margin-bottom: 4px; }
+.cloud-private-chat header strong { justify-content: flex-start; }
+.cloud-private-chat header div { margin-bottom: 4px; }
 .cloud-private-chat small { font-size: 13px; line-height: 1.45; color: var(--muted); }
 .cloud-private-log { flex: 1; min-height: 64px; overflow: auto; overflow-wrap: anywhere; }
 .cloud-private-log strong { font-size: 13px; }

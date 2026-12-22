@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { deviceManagerEfforts, deviceManagerErrors as errors } from '../shared/device-manager';
+import { deviceManagerEfforts, deviceManagerErrors as errors, deviceManagerFailure as safeFailure } from '../shared/device-manager';
 import { codexManagerEfforts } from './codex-manager-efforts';
 import { checkedDeputy, validDeputyCommand, type DeputyCommand, type DeviceDeputy,
   type TeamManagerDeputy } from '../shared/team-manager-deputy';
@@ -54,15 +54,6 @@ const limit = 5;
 const day = 86_400_000;
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function fail(code: Code): never { throw new Error(code); }
-function safeFailure(reason: unknown): Error {
-  if (reason instanceof Error) {
-    const code = Object.values(errors).find(value => reason.message === value);
-    if (code) return new Error(code);
-    if (reason.name === 'TeamRemoteAccessDeniedError' || reason.message === 'Team access was revoked or is unavailable.')
-      return new Error(errors.denied);
-  }
-  return new Error(errors.unavailable);
-}
 
 function scopeOf(input: DeviceManagerScope): DeviceManagerScope {
   if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) fail(errors.input);
@@ -677,6 +668,7 @@ export class DeviceManagerService {
         const check = active.personal?.check ?? active.followup;
         if (check) {
           if (!await check() && !finished) controller.abort(errors.changed);
+          missed = 0;
           return;
         }
         const [workspace, grant] = await Promise.all([
@@ -688,7 +680,7 @@ export class DeviceManagerService {
         missed = 0;
       } catch (reason) {
         if (finished || signal.aborted) return;
-        if (active.personal || active.followup || active.deputy || safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
+        if (active.followup || active.deputy || safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
         else if (++missed >= 2) controller.abort(errors.unavailable);
       } finally { probing = false; }
     }, 6_000);

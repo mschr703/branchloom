@@ -160,6 +160,9 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('app');
   const [privateManager, setPrivateManager] = useState(false);
   const [privateChatWork, setPrivateChatWork] = useState(false);
+  // This conversation waits behind other tabs, pages and a closed chat. Only leaving the project ends it.
+  const [cloudPrivateWork, setCloudPrivateWork] = useState(false);
+  const [privatePage, setPrivatePage] = useState<string | null>(null);
   const [teamDraftWork, setTeamDraftWork] = useState(false);
   const [publicQuestionWork, setPublicQuestionWork] = useState(false);
   const [handoffFocus, setHandoffFocus] = useState<{ workspaceId: string; projectId: string; memberId: string }>();
@@ -266,7 +269,8 @@ export function App() {
   const agentDraft = useRef(false);
   const markAgentDraft = useCallback((dirty: boolean) => { agentDraft.current = dirty; }, []);
   const canLeaveProject = () => canLeaveCurrentView() &&
-    (!agentDraft.current || window.confirm(workCopy(language)('leaveDraft')));
+    (!agentDraft.current || window.confirm(workCopy(language)('leaveDraft'))) &&
+    (!cloudPrivateWork || window.confirm(managerEntry[language].leave));
   useLayoutEffect(() => privateChatWork || publicQuestionWork || teamDraftWork ? register.chat(() =>
     window.confirm(teamDraftWork ? questionLabel(language)('leaveChat')
       : publicQuestionWork ? questionLabel(language)('leave') : managerEntry[language].leave)) : undefined,
@@ -861,6 +865,10 @@ export function App() {
   useLayoutEffect(() => {
     if (!cloudChat || chatScope !== 'private' || (!chatVisible && view !== 'chat')) setCloudQuestion(undefined);
   }, [cloudChat, chatScope, chatVisible, view]);
+  const privateShown = chatScope === 'private' && (chatVisible || view === 'chat');
+  useLayoutEffect(() => {
+    setPrivatePage(page => !cloudChat ? null : privateShown ? pageKey : page === pageKey ? page : null);
+  }, [cloudChat, privateShown, pageKey]);
   const feedVisible = chatScope === 'agents' && (chatVisible || view === 'chat') && !accessLost;
   const teamTarget = selectedWorkspace && selectedProject && !accessLost && (!remoteBoard || remoteMemberId)
     ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: remoteMemberId } : null;
@@ -1289,11 +1297,12 @@ export function App() {
           if (activeProjectId.current !== sourceProjectId) return;
           if (showWhiteboard(node.id)) setChatDockOpen(false);
         }} /></Suspense></div>}
-        {remoteBoard && chatScope === 'private' && (chatVisible || view === 'chat') && <div hidden={selectionChat.active}>
+        {remoteBoard && (privateShown || (cloudChat && privatePage === pageKey)) && <div hidden={selectionChat.active || !privateShown}>
           {cloudChat && remoteMemberId ? <Suspense fallback={<p role="status">{text.loadingChat}</p>}>
             <CloudPrivateChat workspaceId={remoteBoard.workspaceId} projectId={selectedProject} memberId={remoteMemberId}
               initialQuestion={cloudQuestion?.workspaceId === remoteBoard.workspaceId && cloudQuestion.projectId === selectedProject &&
-                cloudQuestion.memberId === remoteMemberId ? cloudQuestion.text : undefined} onPrivateWork={setPrivateChatWork} />
+                cloudQuestion.memberId === remoteMemberId ? cloudQuestion.text : undefined}
+              active={privateShown && !selectionChat.active} onPrivateWork={setCloudPrivateWork} />
           </Suspense> : <p role="alert">{projectChatText[language].accessChanged}</p>}
         </div>}
         <div className="project-chat-team" hidden={chatScope !== 'team'}>
