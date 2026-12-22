@@ -2,6 +2,7 @@ import { languageText, type LanguagePreference } from './language';
 import { viewName, type View } from './project-views';
 import { accountText } from './components/account-language';
 import { agentLabels } from './components/agent-language';
+import { deviceRunCopy } from './components/device-runs-language';
 import { notificationCopy } from './components/notification-language';
 import { projectSettingsCopy } from './components/project-settings-language';
 import type { SettingsSection } from './components/ProjectSettingsView';
@@ -39,6 +40,7 @@ function entries(source: SettingsSource): Entry[] {
     add('theme', general('theme'), w.theme, 'device', { section: 'app', target: '[aria-labelledby="app-theme-heading"]' }),
     add('language', language => languageText(language, 'language'), w.language, 'device', { section: 'app', target: '[aria-labelledby="app-language-heading"]' }),
     add('dictation', general('dictation'), w.dictation, 'device', { section: 'app', target: '[aria-labelledby="app-dictation-heading"]' }),
+    add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'app', target: '.device-run-settings' }),
     ...local ? [
       add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'project', target: '.project-agent-rights' }),
       add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),

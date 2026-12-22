@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { activityGroups, activityItems, formatDuration, sessionDuration } from '../../src/renderer/activity-data';
+import { displayActivity } from '../../src/renderer/components/activity-language';
 import { ActivityView } from '../../src/renderer/components/ActivityView';
 
 const t0 = '2026-01-01T10:00:00.000Z';
@@ -55,6 +56,17 @@ describe('activity data', () => {
     expect(all.find((item) => item.id === 'failed')).toMatchObject({ status: 'attention', statusLabel: 'Fehlgeschlagen', exitCode: 2 });
     expect(all.find((item) => item.id === 'w')).toMatchObject({ status: 'attention', statusLabel: 'Prüfung nötig', durationMs: null });
     expect(activityItems(snapshot, Date.parse(t1), 'card').map((item) => item.id)).toEqual(['c1', 'c2']);
+  });
+
+  it('does not call a route running while it waits for a free slot', () => {
+    const waiting = { ...snapshot.workflows[0]!, state: 'running' as const, pauseReason: undefined, slotWait: 'device' as const };
+    const item = activityItems({ ...snapshot, workflows: [waiting] }, Date.parse(t1)).find((row) => row.id === waiting.id)!;
+    expect(item).toMatchObject({ status: 'idle', statusLabel: 'Wartet auf Platz', detail: 'Wartet auf einen freien Platz auf diesem Gerät' });
+    for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) {
+      const shown = displayActivity(item, language);
+      expect(shown.statusLabel).not.toBe(item.statusLabel);
+      expect(shown.detail).not.toBe(item.detail);
+    }
   });
 
   it('pins active work before recent completions and separates card updates from run dates', () => {

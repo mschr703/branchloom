@@ -19,6 +19,11 @@ describe('settings search', () => {
     expect(ids(query, 'local', language)[0]).toBe(id);
   });
 
+  it.each([['de', 'gleichzeitig'], ['de', 'Obergrenze'], ['en', 'parallel'], ['fr', 'simultané'], ['zh-CN', '同时'], ['ru', 'одновременно']] as const)(
+    'finds the limit of this device for %s "%s" even without a project', (language, query) => {
+      expect(findSettings(query, 'none', language)[0]).toMatchObject({ id: 'deviceRuns', scope: 'device' });
+    });
+
   it('ignores case, accents and hyphens', () => {
     expect(ids('NACHT-MODUS')[0]).toBe('theme');
     expect(ids('invite', 'local', 'fr')[0]).toBe('guestLink');

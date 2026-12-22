@@ -1,0 +1,95 @@
+import { useEffect, useRef, type ReactNode } from 'react';
+import { X } from 'lucide-react';
+import type { DevicePaused, DeviceRunning, DeviceWaiting } from '../../shared/device-runs';
+import { languageLocale, type LanguagePreference } from '../language';
+import { useDeviceRuns } from '../useDeviceRuns';
+import { deviceRunCopy } from './device-runs-language';
+import { DeviceRunLimit } from './DeviceRunLimit';
+
+/** One recorded place in one local project. */
+export interface DeviceRunTarget { kind: 'session' | 'workflow' | 'queue' | 'question' | 'project'; projectId: string; sourceId: string }
+
+export function DeviceRunsDialog({ language, onClose, onOpen }: {
+  language: LanguagePreference; onClose: () => void; onOpen: (target: DeviceRunTarget) => void;
+}) {
+  const t = deviceRunCopy(language);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { overview, failed, accept } = useDeviceRuns(5_000);
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  const time = (value: string) => {
+    const date = new Date(value);
+    const sameDay = date.toDateString() === new Date().toDateString();
+    return <time dateTime={value}>{date.toLocaleString(languageLocale(language),
+      sameDay ? { timeStyle: 'short' } : { dateStyle: 'short', timeStyle: 'short' })}</time>;
+  };
+  const open = (label: string, title: string, target: DeviceRunTarget, primary = false) =>
+    <button type="button" className={primary ? 'primary-button small' : 'secondary-button small'} aria-label={`${label}: ${title}`}
+      onClick={() => onOpen(target)}>{label}</button>;
+  const entry = (id: string, title: string, where: ReactNode, state: ReactNode, action: ReactNode) => <li key={id}>
+    <div className="device-run-work"><strong>{title}</strong><small>{where}</small></div>
+    <div className="device-run-state">{state}</div>
+    {action}
+  </li>;
+
+  const running = (run: DeviceRunning) => {
+    const title = run.title ?? t.memberRun;
+    const own = run.kind === 'session';
+    return entry(run.id, title,
+      <>{[run.title && !own ? t.memberRun : null, run.projectName, run.agentName].filter(Boolean).join(' · ')}{own || run.projectName ? ' · ' : ''}{t.since} {time(run.startedAt)}</>,
+      <>{run.stopping ? <span>{t.stopping}</span>
+        : run.question ? <span className="device-run-attention">{t.question}, {t.since} {time(run.question.askedAt)}</span>
+          : !own && !run.title ? <span>{t.memberHint}</span> : null}
+      {own && !run.stopping ? <small>{run.lastOutputAt ? <>{t.output} {time(run.lastOutputAt)}</> : t.noOutput}</small> : null}</>,
+      !own ? null : run.question
+        ? open(t.answer, title, { kind: 'question', projectId: run.projectId, sourceId: run.question.id }, true)
+        : open(t.open, title, { kind: 'session', projectId: run.projectId, sourceId: run.id }));
+  };
+  const waiting = (item: DeviceWaiting) => entry(item.id, item.title, item.projectName,
+    <><span>{item.detail && item.reason === 'prerequisite' ? item.detail : t.reasons[item.reason]}</span>
+      {item.detail && item.reason !== 'prerequisite' ? <small>{item.detail}</small> : null}
+      {item.position || item.since || item.behind ? <small>{[item.position ? t.place(item.position) : null, item.behind ? t.behind(item.behind) : null]
+        .filter(Boolean).join(' · ')}{item.since ? <>{item.position || item.behind ? ' · ' : ''}{t.since} {time(item.since)}</> : null}</small> : null}</>,
+    open(t.open, item.title, item.workflowId ? { kind: 'workflow', projectId: item.projectId, sourceId: item.workflowId }
+      : { kind: 'queue', projectId: item.projectId, sourceId: item.projectId }));
+  const paused = (item: DevicePaused) => {
+    const title = item.title || item.projectName;
+    return entry(item.id, title, <>{item.title ? `${item.projectName} · ` : ''}{t.since} {time(item.since)}</>,
+      <><span>{t.pauses[item.reason]}</span>{item.detail ? <small>{item.detail}</small> : null}</>,
+      open(t.open, title, { kind: item.kind, projectId: item.projectId, sourceId: item.sourceId }));
+  };
+  const section = (heading: string, count: number, rows: ReactNode) => count ? <section>
+    <h3>{heading} <span>{count}</span></h3><ul>{rows}</ul></section> : null;
+
+  return <dialog ref={dialog} className="device-runs" aria-labelledby="device-runs-heading"
+    onCancel={event => { event.preventDefault(); onClose(); }}>
+    <header>
+      <div><h2 id="device-runs-heading">{t.title}</h2><p>{t.intro}</p></div>
+      <button className="icon-button" type="button" aria-label={t.close} onClick={onClose}><X size={18} /></button>
+    </header>
+    <div className="device-runs-body" aria-busy={!overview && !failed}>
+      {failed && <p role="alert">{overview ? t.staleData : t.loadFailed}</p>}
+      {overview && <>
+        <div className="device-runs-limit">
+          <div><strong role="status">{overview.limit === null ? t.unlimited(overview.occupied) : t.occupied(overview.occupied, overview.limit)}</strong>
+            <p>{t.limitHint}</p></div>
+          <div className="device-runs-choice"><span id="device-runs-limit-label">{t.limit}</span>
+            <DeviceRunLimit language={language} overview={overview} onSaved={accept} labelledBy="device-runs-limit-label" /></div>
+        </div>
+        {section(t.running, overview.running.length, overview.running.map(running))}
+        {section(t.waiting, overview.waiting.length, overview.waiting.map(waiting))}
+        {section(t.paused, overview.paused.length + overview.morePaused, <>{overview.paused.map(paused)}
+          {overview.morePaused ? <li className="device-runs-older">{t.older(overview.morePaused)}</li> : null}</>)}
+        {!overview.running.length && !overview.waiting.length && !overview.paused.length && <p className="device-runs-idle">{t.idle}</p>}
+        {overview.projects.length > 0 && <section data-device-limits><h3>{t.limits}</h3><ul>
+          {overview.projects.map(item => <li key={item.projectId}><strong>{item.projectName}</strong>
+            <span>{t.atMost(item.effective.value)}</span><small>{t.sources[item.effective.source]} · {t.now(item.running)}</small></li>)}
+        </ul></section>}
+      </>}
+    </div>
+  </dialog>;
+}
