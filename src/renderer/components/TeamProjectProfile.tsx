@@ -91,11 +91,11 @@ function ProjectDetails({ scope, name, editable, showContact, ownerName, onSaved
     {!editable && showContact && <span className="team-project-contact">
       {beforeOwner}{ownerName && <> (<bdi>{ownerName}</bdi>)</>}{afterOwner}
     </span>}
-    {editable && failed && <span role="status">{text(failed)}
+    {failed && <span role="status">{text(failed)}
       {failed === 'failed' && <button type="button" className="text-button"
         onClick={() => setRetry(value => value + 1)}>{teamPeopleText[language].retry}</button>}
     </span>}
-    {editable && editing && profile && createPortal(<ProjectEditor scope={scope} original={profile}
+    {editable && editing && profile && createPortal(<ProjectEditor scope={scope} baseline={profile} onReload={setProfile}
       close={() => setEditing(false)} saved={updated => {
         setProfile(updated); setEditing(false);
         projectProfileUpdates.dispatchEvent(new Event('saved'));
@@ -127,8 +127,9 @@ function ProjectTextField({ name, value, valid, busy, stale, onChange }: {
   </>;
 }
 
-function ProjectEditor({ scope, original, saved, close }: {
-  scope: ProjectProfileScope; original: ProjectProfile; saved: (profile: ProjectProfile) => void; close: () => void;
+function ProjectEditor({ scope, baseline, onReload, saved, close }: {
+  scope: ProjectProfileScope; baseline: ProjectProfile; onReload: (profile: ProjectProfile) => void;
+  saved: (profile: ProjectProfile) => void; close: () => void;
 }) {
   const language = useUiLanguage();
   const text = projectProfileText(language);
@@ -137,11 +138,10 @@ function ProjectEditor({ scope, original, saved, close }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const live = useRef(false);
-  const [baseline, setBaseline] = useState(original);
-  const [name, setName] = useState(original.name);
-  const [description, setDescription] = useState(original.description ?? '');
-  const [details, setDetails] = useState(original.details ?? emptyDetails);
-  const [picture, setPicture] = useState(original.picture);
+  const [name, setName] = useState(baseline.name);
+  const [description, setDescription] = useState(baseline.description ?? '');
+  const [details, setDetails] = useState(baseline.details ?? emptyDetails);
+  const [picture, setPicture] = useState(baseline.picture);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
@@ -179,7 +179,7 @@ function ProjectEditor({ scope, original, saved, close }: {
       if (!live.current) return;
       setName(fresh.name); setPicture(fresh.picture); setDescription(fresh.description ?? '');
       setDetails(fresh.details ?? emptyDetails);
-      setBaseline(fresh); setStale(false); setError('');
+      onReload(fresh); setStale(false); setError('');
     } catch { if (live.current) setError(text('failed')); }
     finally { if (live.current) setBusy(false); }
   }

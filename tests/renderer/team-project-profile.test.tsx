@@ -316,6 +316,35 @@ it('keeps unsaved text on a conflict until the owner explicitly reloads, and clo
   expect(saved).not.toHaveBeenCalled();
 });
 
+it('keeps the explicitly reloaded profile and revision when reopened before the next read finishes', async () => {
+  const { host, open, call, save, change, dialog, input, draft, saved, refresh, writes } = await setup();
+  await open();
+  await change('Draft');
+  call.mockRejectedValueOnce(Error(projectProfileConflict));
+  await act(async () => save().click());
+  const latest = { ...initial, name: 'Updated board', details, revision: 7 };
+  call.mockResolvedValueOnce(latest);
+  await act(async () => dialog()!.querySelector<HTMLButtonElement>('form > .secondary-button')!.click());
+  call.mockReturnValueOnce(new Promise<ProjectProfile>(() => {}));
+  await act(async () => dialog()!.querySelector<HTMLButtonElement>('footer [type=button]')!.click());
+  expect(call).toHaveBeenNthCalledWith(4, scope);
+  expect(host.querySelector('[data-project-id="p"]')?.textContent).toBe(latest.name);
+  expect(host.textContent).toContain(details.goal);
+  await open();
+  expect(input().value).toBe(latest.name);
+  expect(draft()).toEqual(details);
+  expect(save().disabled).toBe(true);
+  expect(saved).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+  await change('Final board');
+  call.mockResolvedValue({ ...latest, name: 'Final board', revision: 8 });
+  await act(async () => save().click());
+  expect(writes()).toEqual([
+    { expectedRevision: 3, name: 'Draft', picture: null },
+    { expectedRevision: 7, name: 'Final board', picture: null },
+  ]);
+});
+
 it('confirms the second project and the original title against their own IDs after switching back', async () => {
   const { host, call, render } = await setup();
   host.className = 'team-workspace-switches';
@@ -347,6 +376,29 @@ it('closes the owner draft on loss of edit access and shows readers only saved d
   expect(host.textContent).not.toMatch(/Draft goal|Draft rules|Blue|You are the team owner/);
   expect(host.querySelector('button, input, textarea, select')).toBeNull();
   expect(writes()).toEqual([]);
+});
+
+it('clears stale details and lets readers retry a failed refresh without edit access', async ({ onTestFinished }) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const { host, call, dialog } = await setup({ editable: false, profile: { ...initial, details } });
+  expect(host.textContent).toContain(details.goal);
+  call.mockRejectedValueOnce(Error('Offline'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  const status = host.querySelector('[role=status]');
+  expect(status?.textContent).toContain('could not confirm');
+  const retry = status!.querySelector('button')!;
+  expect(retry.textContent).toBe('Check again');
+  expect(host.querySelectorAll('button')).toHaveLength(1);
+  expect(host.querySelector('details, input, textarea, select')).toBeNull();
+  expect(host.textContent).not.toContain(details.goal);
+  expect(host.textContent).not.toContain(details.standards);
+  await act(async () => retry.click());
+  expect(call.mock.calls).toEqual([[scope], [scope], [scope]]);
+  expect(host.textContent).toContain(details.goal);
+  expect(host.querySelector('[role=status], button, input, textarea, select')).toBeNull();
+  expect(dialog()).toBeNull();
 });
 
 it('keeps readers informed and offers no mutation on an older server', async () => {
