@@ -142,7 +142,7 @@ import { scanProjectComponents } from './component-catalog';
 import { componentRecommendations } from './component-recommendations';
 import { addCardComponentChoice, addCardComponentVariant, cardComponentChoiceState, cardComponentVariantScreenshot, projectComponentLibrary, removeCardComponentChoice, removeCardComponentVariant } from './card-component-choice';
 import { checkoutMilestone, compareMilestone, createMilestone, createMilestoneWithPreview, listMilestones, milestonePreviewImage } from './milestones';
-import { createReviewComment, listReviewComments, previewCardDiff } from './diff-review';
+import { createReviewComment, expandCardDiff, listReviewComments, previewCardDiff } from './diff-review';
 import { acknowledgeGuestInboxComment, acknowledgeQaInboxReport, acknowledgeReviewInboxComment, reviewInboxItems } from './review-inbox';
 import { agentQuestionDecisionCount, agentQuestions, answerAgentQuestions } from './agent-questions';
 import { globalInboxItems } from './global-inbox';
@@ -1748,7 +1748,8 @@ function installIpc(): void {
   });
   bind('previewCardWorktreeCleanup', (cardId: string) => previewCardWorktreeCleanup(db, cardId));
   bind('previewPrDraft', (cardId: string) => previewPrDraft(db, cardId));
-  bind('previewCardDiff', (cardId: string) => previewCardDiff(db, cardId));
+  bind('previewCardDiff', (cardId: string, view: Parameters<StudioAPI['previewCardDiff']>[1]) => previewCardDiff(db, cardId, view));
+  bind('expandCardDiff', (input: Parameters<StudioAPI['expandCardDiff']>[0]) => expandCardDiff(db, input));
   bind('listReviewComments', (cardId: string) => listReviewComments(db, cardId));
   bind('createReviewComment', (input: Parameters<StudioAPI['createReviewComment']>[0]) => createReviewComment(db, input));
   bind('reviewInboxItems', (input: Parameters<StudioAPI['reviewInboxItems']>[0]) => reviewInboxItems(db, input));

@@ -3,7 +3,7 @@ import type { ConflictRadarResult, ProjectConflictRadarResult } from './conflict
 import type { CardMemoryRequest, CardMemoryPreview, CardMemorySelection } from './card-memory';
 import type { DraftTurn, TaskDraftReply } from './task-draft';
 import type { ProjectChatInput, ProjectChatReply } from './project-chat';
-import type { CardDiffPreview, CreateReviewComment, ReviewComment } from './diff-review';
+import type { CardDiffPreview, CardDiffView, CreateReviewComment, ExpandCardDiff, ExpandedCardDiff, ReviewComment } from './diff-review';
 import type { ChangelogPeriod, ChangelogScope, ProjectChangelog } from './changelog';
 import type { CommunityPage } from './community-page';
 import type { ThemeTokenInventory, ThemeTokenDefinition, ThemeTokenEditPreview, ThemeTokenEditResult } from './theme-tokens';
@@ -819,7 +819,8 @@ export interface StudioAPI {
   openCardWorktree(input: { projectId: string; cardId: string }): Promise<void>;
   previewCardWorktreeCleanup(cardId: string): Promise<import('./worktree-cleanup').WorktreeCleanupPreview | null>;
   previewPrDraft(cardId: string): Promise<PrDraftPreview | null>;
-  previewCardDiff(cardId: string): Promise<CardDiffPreview | null>;
+  previewCardDiff(cardId: string, view?: CardDiffView): Promise<CardDiffPreview | null>;
+  expandCardDiff(input: ExpandCardDiff): Promise<ExpandedCardDiff>;
   listReviewComments(cardId: string): Promise<ReviewComment[]>;
   createReviewComment(input: CreateReviewComment): Promise<ReviewComment>;
   reviewInboxItems(input: ReviewInboxQuery): Promise<ReviewInboxPage>;

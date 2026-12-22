@@ -13,14 +13,55 @@ export interface DiffFile {
   lines: DiffLine[];
 }
 
-export interface CardDiffPreview {
+/** Everything since the card left the base branch, only uncommitted work, or only the last commit. */
+export type DiffScope = 'base' | 'working' | 'commit';
+
+export interface CardDiffView {
+  scope: DiffScope;
+  ignoreWhitespace: boolean;
+}
+
+/** The complete comparison. Integration and earlier comments refer to this one. */
+export const FULL_CARD_DIFF: CardDiffView = { scope: 'base', ignoreWhitespace: false };
+
+export interface CardDiffFile extends DiffFile {
+  /** `mode` changes file permissions only, `conflict` still has unmerged versions. */
+  status: 'added' | 'modified' | 'deleted' | 'mode' | 'conflict';
+  /** Changed lines of the file, including those left out as white space. */
+  added: number;
+  removed: number;
+  binary: boolean;
+  /** Changed lines this view does not show because only white space differs. */
+  hidden: number;
+}
+
+export interface CardDiffPreview extends CardDiffView {
   cardId: string;
   sourceHead: string;
   targetHead: string;
+  targetBranch: string | null;
+  /** Common ancestor of card and base branch. Equal to `sourceHead` without a commit of its own. */
   baseHead: string;
+  /** Commit on the left side, null for the very first commit. */
+  from: string | null;
+  /** Last commit of the card checkout. */
+  head: { commit: string; subject: string; at: string };
   fingerprint: string;
+  files: CardDiffFile[];
+  /** New files unknown to Git. They are never part of the comparison. */
+  untracked: { count: number; paths: string[] };
+}
+
+export interface ExpandCardDiff extends CardDiffView {
+  cardId: string;
+  fingerprint: string;
+  paths: string[];
+}
+
+export interface ExpandedCardDiff {
+  /** The same changes with every unchanged line around them. */
   files: DiffFile[];
-  warnings: string[];
+  tooLarge: string[];
 }
 
 export interface ReviewComment {
@@ -41,4 +82,6 @@ export interface CreateReviewComment {
   side: DiffSide;
   line: number;
   body: string;
+  /** The comparison on screen. Without it, the complete comparison is meant. */
+  view?: CardDiffView;
 }
