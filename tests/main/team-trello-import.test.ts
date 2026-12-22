@@ -113,8 +113,15 @@ it('uses descriptions on explicit request, differentiates identical titles and s
   expect(plan.suggestions.every(s=>!s.duplicateOf)).toBe(true);
   expect(plan.cards.some(c=>c.description)).toBe(false);
   expect(store.snapshot(projectId).cards).toHaveLength(0);
-  await planner.handle({...scope,action:'apply',jobId:plan.jobId!,columnId:plan.ideaColumns![0]!.id,
-    digest:plan.digest,edits:plan.suggestions,reorder:true,confirmed:true});
+  // A legacy model can plan the order without classifying the source. It must not
+  // silently turn unclassified notes into executable cards, even when titles match.
+  expect(plan.suggestions.map(item=>item.kind)).toEqual(['unclear','unclear']);
+  const apply={...scope,action:'apply' as const,jobId:plan.jobId!,columnId:plan.ideaColumns![0]!.id,
+    digest:plan.digest,edits:plan.suggestions,reorder:true,confirmed:true as const};
+  await expect(planner.handle(apply)).rejects.toThrow('Invalid planning choice');
+  expect(store.snapshot(projectId).cards).toHaveLength(0);
+  const choices=plan.suggestions.map(({id,priority})=>({id,priority,kind:'task' as const,timing:'now' as const}));
+  await planner.handle({...apply,choices});
   const notes=store.snapshot(projectId).cards.map(c=>c.description).join('\n');
   expect(notes).toContain('glowing sign');
   expect(notes).toContain('lighthouse');
