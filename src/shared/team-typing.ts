@@ -13,11 +13,11 @@ export type DiscussionActivity = {
 export function visibleActivity(activity: DiscussionActivity): DiscussionActivity {
   if (activity.lifetimeMs === TYPING_VISIBILITY_MS) return activity;
   const excess = TYPING_LIFETIME_MS - TYPING_VISIBILITY_MS;
-  return {
-    lifetimeMs: TYPING_VISIBILITY_MS, manager: activity.manager,
-    people: activity.people.filter(person => person.visibleForMs > excess)
-      .map(person => ({ ...person, visibleForMs: person.visibleForMs - excess })),
-  };
+  const people = activity.people.filter(person => person.visibleForMs > excess)
+    .map(person => ({ ...person, visibleForMs: person.visibleForMs - excess }));
+  // Keep the existing empty response shape when no lease needs a duration.
+  return people.length ? { people, manager: activity.manager, lifetimeMs: TYPING_VISIBILITY_MS }
+    : { people, manager: activity.manager };
 }
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;

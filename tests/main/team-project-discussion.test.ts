@@ -106,6 +106,9 @@ it('shortens legacy typing leases exactly once and rejects inconsistent server d
   const current = visibleActivity(readActivity(legacy)!);
   expect(current).toEqual({ lifetimeMs: 5_000, people: [{ ...person, visibleForMs: 5_000 }], manager: true });
   expect(visibleActivity(readActivity(current)!)).toEqual(current);
+  expect(visibleActivity({ people: [], manager: false })).toEqual({ people: [], manager: false });
+  expect(visibleActivity({ people: [{ ...person, visibleForMs: 2_000 }], manager: true }))
+    .toEqual({ people: [], manager: true });
   expect(readActivity({ ...legacy, lifetimeMs: 5_000 })).toBeUndefined();
   expect(readActivity({ ...current, lifetimeMs: 6_000 })).toBeUndefined();
 });
@@ -141,6 +144,7 @@ it('shows only authenticated typing in the exact discussion and drops expired or
     const pulse = { ...scope, expectedMemberId: editor.member.id, clientId: randomUUID(), typing: true };
     const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Card' });
     const read = async (topicCardId: string | null = null) => (await admin.discussionPage({ ...scope, topicCardId })).activity;
+    expect(await read()).toEqual({ people: [], manager: false });
     await expect(observer.setDiscussionTyping({ ...pulse, expectedMemberId: viewer.member.id })).rejects.toThrow();
     await expect(author.setDiscussionTyping({ ...pulse, expectedMemberId: owner.owner.id })).rejects.toThrow();
     await expect(author.setDiscussionTyping({ ...pulse, typing: true, manager: true } as typeof pulse)).rejects.toThrow();
