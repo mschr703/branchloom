@@ -33,10 +33,20 @@ it('keeps one owner-selected manager profile per team across restart without gra
       model: 'sample-model', effort: 'high', initiative: 'quiet',
       memberQuestionsEnabled: true, revision: 1 });
     expect(readTeamManagerSettings(store, member.credential)).toEqual(saved);
+    expect(initial).not.toHaveProperty('profileModel');
+    // Members see the model that will run, also when the profile decides.
+    store.saveAgent({ ...agent, model: 'profile-model' });
+    expect(readTeamManagerSettings(store, member.credential)).toMatchObject({ model: 'sample-model', profileModel: 'profile-model' });
+    store.saveAgent({ ...agent, model: null });
+    expect(readTeamManagerSettings(store, member.credential)).toEqual({ ...saved, profileModel: null });
     expect(checkedTeamManagerSettings({ ...saved, agentKind: undefined }, owner.workspaceId).agentName).toBe(agent.name);
     expect(checkedTeamManagerSettings({ ...saved, agentEnabled: undefined }, owner.workspaceId).agentEnabled).toBeUndefined();
+    // Older hosts leave the field out. A profile without a model says so explicitly.
+    for (const profileModel of [undefined, null, 'm'.repeat(200)])
+      expect(checkedTeamManagerSettings({ ...saved, profileModel }, owner.workspaceId).profileModel).toBe(profileModel);
     for (const invalid of [{ ...saved, agentEnabled: 'yes' }, { ...initial, agentEnabled: true },
-      { ...saved, repliesSupported: 1 }]) {
+      { ...saved, repliesSupported: 1 }, { ...saved, profileModel: 'm'.repeat(201) }, { ...saved, profileModel: ' ' },
+      { ...saved, profileModel: 5 }, { ...initial, profileModel: 'profile-model' }]) {
       expect(() => checkedTeamManagerSettings(invalid, owner.workspaceId)).toThrow(/invalid team manager settings/i);
     }
     expect(() => checkedTeamManagerSettings({ ...saved, agentKind: 'unsupported' }, owner.workspaceId))

@@ -1,0 +1,26 @@
+/* Name, provider and level stay readable. Only a long model name shortens, the title keeps all of it. */
+.agent-setup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.agent-setup > .agent-identity { flex: none; max-width: 20ch; }
+.agent-setup-details {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: pre;
+}
+.agent-setup-details > span { flex: none; }
+.agent-setup-details > [data-part='model'] {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-setup-hint { grid-column: 1 / -1; }
+.agent-setup-hint .text-button { padding: 0; min-height: 0; }

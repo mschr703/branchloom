@@ -61,7 +61,7 @@ async function setup(history?: 'legacy' | 'same' | 'different', start: { active?
 it('keeps a private template when the backend refuses a stale profile, then needs consent and a separate send', async () => {
   const { api, host, field, button, click, change } = await setup();
   expect(api.workflowAgentSettings).toHaveBeenCalledWith('private');
-  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Fritz · model-a · low');
+  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Fritz · Codex · model-a · Low');
   await click('.manager-prompts-toggle');
   await click('[data-question=board]');
   const text = field.value;
@@ -71,7 +71,7 @@ it('keeps a private template when the backend refuses a stale profile, then need
   await click('.chat-send');
   expect(api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recipientKey: first.key }));
   expect(field.value).toBe(text);
-  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · model-b · high');
+  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · Codex · model-b · High');
   expect(button('.chat-send').disabled).toBe(true);
   expect(button('.chat-discuss').disabled).toBe(true);
   await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', ctrlKey: true })); });
@@ -159,7 +159,7 @@ it.each([
   expect(chat.button('.chat-send').disabled).toBe(true);
   expect(chat.host.querySelector('.project-chat-destination')).toBeNull();
   await chat.profileLoaded();
-  expect(chat.host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · model-a · low');
+  expect(chat.host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · Codex · model-a · Low');
   expect(chat.field.value).toBe(text);
   expect(chat.api.discussProject).not.toHaveBeenCalled();
   await chat.click('.chat-send');
@@ -178,7 +178,7 @@ it('still asks when the profile changes after an early draft was shown with its 
   await render(true, fromFeed);
   expect(button('.chat-send').disabled).toBe(true);
   await profileLoaded();
-  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · model-b · high');
+  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · Codex · model-b · High');
   expect(host.querySelector('.project-chat-destination [role=alert]')).not.toBeNull();
   expect(field.value).toBe(fromFeed.followUp);
   expect(button('.chat-send').disabled).toBe(true);
@@ -209,7 +209,7 @@ it('takes the first deliberate agent choice as consent for the waiting question,
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await act(async () => document.querySelector<HTMLButtonElement>('.project-agent-picker .secondary-button')!.click());
-  expect(host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · model-a · low');
+  expect(host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · Codex · model-a · Low');
   expect(field.value).toBe(text);
   expect(button('.chat-send').disabled).toBe(false);
   await render(false);
@@ -218,4 +218,12 @@ it('takes the first deliberate agent choice as consent for the waiting question,
   expect(host.querySelector('.project-chat-destination [role=alert]')).not.toBeNull();
   expect(button('.chat-send').disabled).toBe(true);
   expect(api.discussProject).not.toHaveBeenCalled();
+});
+
+it('names the profile as the origin of an inherited model and never calls a CLI default a chosen value', async () => {
+  const inherited = await setup(undefined, { saved: { ...first, modelFrom: 'profile' } as Profile });
+  expect(inherited.host.querySelector('.project-chat-destination')?.textContent)
+    .toBe('Empfänger · Fritz · Codex · model-a (Profil) · Low');
+  const open = await setup(undefined, { saved: { ...first, model: null, effort: null } as unknown as Profile });
+  expect(open.host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · Codex · CLI-Standard');
 });

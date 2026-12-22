@@ -23,6 +23,8 @@ export interface TeamManagerSettings {
   /** Absent on older hosts, which only ever use shared planning fields. */
   descriptionsSupported?: boolean;
   model: string | null;
+  /** Runs when the team sets no model of its own. Absent without an agent and on older hosts. */
+  profileModel?: string | null;
   effort: ColumnEffort | null;
   initiative: TeamManagerInitiative;
   memberQuestionsEnabled: boolean;
@@ -54,7 +56,7 @@ function current(store: StudioStore, workspaceId: string): TeamManagerSettings {
     .get(workspaceId) as Row | undefined;
   const agent = row?.agent_id ? store.agents().find((item) => item.id === row.agent_id) : null;
   return { workspaceId, agentId: row?.agent_id ?? null, agentName: agent?.name ?? null,
-    ...(agent ? { agentKind: agent.kind, agentEnabled: agent.enabled } : {}),
+    ...(agent ? { agentKind: agent.kind, agentEnabled: agent.enabled, profileModel: agent.model ?? null } : {}),
     model: row?.agent_id ? row.model : null, effort: row?.agent_id ? row.effort : null,
     initiative: row?.initiative ?? 'attentive', memberQuestionsEnabled: row?.member_questions_enabled === 1,
     revision: row?.revision ?? 0,

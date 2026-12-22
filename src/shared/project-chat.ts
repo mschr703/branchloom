@@ -2,7 +2,11 @@ import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
 
 export interface ProjectChatRun { cardId: string; sessionId: string }
-export interface ProjectChatRecipient { key: string; name: string; model: string | null; effort: string | null }
+export interface ProjectChatRecipient {
+  key: string; name: string; model: string | null; effort: string | null;
+  /** The agent profile decides because no model was chosen for conversations. */
+  modelFrom?: 'profile';
+}
 export const recipientChanged = 'PROJECT_CHAT_RECIPIENT_CHANGED';
 export interface ProjectChatInput {
   projectId: string; turns: DraftTurn[]; run?: ProjectChatRun;

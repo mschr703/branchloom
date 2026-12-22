@@ -82,15 +82,16 @@
   padding: 6px var(--chat-inset); min-height: 44px; flex: none; gap: 4px 10px;
   border-bottom: 1px solid var(--border); font-size: 13px;
 }
-.team-discussion-heading > .team-discussion-manager { flex: 0 1 auto; gap: 4px; max-width: 46%; }
+.team-discussion-heading > .team-discussion-manager { flex: 0 1 auto; flex-wrap: nowrap; gap: 4px; max-width: 58%; }
 .team-discussion-manager .agent-identity { font-weight: 550; }
-.team-discussion-heading .team-discussion-manager .agent-identity { min-width: 0; flex: 1 1 0; }
 .team-discussion-heading .team-discussion-manager .team-manager-configure {
   flex: none; min-height: 36px; min-width: 36px; justify-content: center; max-width: 100%; color: var(--muted);
 }
 @container team-chat (max-width: 520px) {
+  /* The topic and its two actions share the first row. The manager gets the second one. */
   .team-discussion-heading { flex-wrap: wrap; }
   .team-discussion-heading .team-discussion-topic { min-width: 120px; }
+  .team-discussion-heading > .team-discussion-manager { order: 1; flex: 1 0 100%; max-width: none; justify-content: space-between; }
   .team-discussion-heading .team-discussion-manager .team-manager-configure { min-height: 44px; min-width: 44px; }
 }
 .team-discussion-main > .team-discussion-manager button { margin-left: auto; }

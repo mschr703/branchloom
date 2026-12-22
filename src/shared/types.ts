@@ -757,6 +757,8 @@ export interface StudioAPI {
   conversationAgent(scope: import('./conversation-agent').ConversationScope): Promise<import('./conversation-agent').ConversationProfile>;
   saveConversationAgent(input: import('./conversation-agent').ConversationChoice): Promise<import('./conversation-agent').ConversationProfile>;
   saveWorkflowAgentSettings(input: WorkflowAgentSettings): Promise<WorkflowAgentSettings>;
+  /** Models and reasoning levels that the Codex CLI on this device currently advertises. */
+  codexModels(): Promise<import('./codex-models').CodexModel[]>;
   suggestWorkflowPlan(input: import('./workflow-plan').WorkflowSuggestionInput): Promise<import('./workflow-plan').WorkflowSuggestion>;
   cancelWorkflowPlanSuggestion(requestId: string): Promise<void>;
   proposeWorkflow(input: { projectId: string; request: string }): Promise<WorkflowProposal>;

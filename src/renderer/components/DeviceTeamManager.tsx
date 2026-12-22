@@ -11,7 +11,8 @@ import { memberRunFreshness } from '../../shared/member-run-freshness';
 import { managerFactLines } from '../../shared/manager-memory';
 import { includeTokens, type TokenTotals } from '../token-usage';
 import { activityFormats, activityText, displayTokens } from './activity-language';
-import { AgentIdentity, agentRoleName } from './AgentIdentity';
+import { agentRoleName } from './AgentIdentity';
+import { AgentSetupLine, levelName } from './AgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
@@ -456,9 +457,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
       {settings ? <>
         {(settings.profiles.length > 0 || settings.agentId) && <div className="device-manager-profile">
           {available ? <>
-            <AgentIdentity agentId={selected.id} name={selected.name} kind="codex" role="management" />
+            <AgentSetupLine name={selected.name} kind="codex" role="management" model={selected.model}
+              modelFrom={selected.model ? 'profile' : undefined} effort={effort ?? null} />
             {selected.role && selected.role !== 'management' && <span>{agentRoleName(selected.role, language)}</span>}
-            <span>{selected.model ?? t.default} · {t.managerEffort} {effort ? t[effort] : t.default}</span>
             {!projection && <button type="button" className="text-button" disabled={blocked}
               onClick={() => {
                 if ((answer || history.length) && !window.confirm(entry.change)) return;
@@ -479,8 +480,8 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             <select value={effort ?? ''} disabled={blocked || Boolean(projection) || (!effort && !selected.efforts?.length)}
               onChange={event => { clear(); setEffort(event.currentTarget.value as DeviceManagerEffort || undefined); }}>
               <option value="">{t.default}</option>
-              {unsupported && effort && <option value={effort} disabled>{t[effort]}</option>}
-              {selected.efforts?.map(value => <option key={value} value={value}>{t[value]}</option>)}
+              {unsupported && effort && <option value={effort} disabled>{levelName(effort, language)}</option>}
+              {selected.efforts?.map(value => <option key={value} value={value}>{levelName(value, language)}</option>)}
             </select>
           </label>}
           {dirty ? <button className="secondary-button small" type="button" disabled={blocked || unsupported}

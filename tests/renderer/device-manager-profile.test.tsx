@@ -126,11 +126,12 @@ it('shows only advertised levels and keeps changes private until the manager sel
     level.dispatchEvent(new Event('change', { bubbles: true }));
   });
   expect(Array.from(readLevel().options, o => o.value)).toEqual(['', 'high', 'xhigh']);
+  expect(Array.from(readLevel().options, o => o.textContent)).toEqual(['CLI-Standard', 'High', 'Extra High']);
   await choose('xhigh');
   expect(api.saveDeviceManager).not.toHaveBeenCalled();
   await click('Als Manager festlegen');
   expect(api.saveDeviceManager).toHaveBeenLastCalledWith(expect.objectContaining({ effort: 'xhigh', effortModel: 'model-a' }));
-  expect(host.querySelector('.device-manager-profile')?.textContent).toContain('model-a · Denkstufe Sehr hoch');
+  expect(host.querySelector('.device-manager-profile')?.textContent).toContain('Codex · model-a (Profil) · Extra High');
   await click('Profil ändern');
   expect(readLevel().value).toBe('xhigh');
   await choose('high');

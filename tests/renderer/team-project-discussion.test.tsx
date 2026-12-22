@@ -582,6 +582,23 @@ it.each([{ agentEnabled: false }, { repliesSupported: false }, { repliesSupporte
   } finally { await view.unmount(); }
 });
 
+it('shows members the provider, model and level that will answer, with the origin of an inherited model', async () => {
+  for (const [settings, text] of [
+    [{ model: null, profileModel: 'model-a', effort: 'xhigh' }, 'Codex · model-a (Profil) · Extra High'],
+    [{ model: 'team-model', profileModel: 'model-a', effort: null }, 'Codex · team-model · Denkstufe: CLI-Standard'],
+    // An older host does not say which model its profile uses. Do not claim the CLI default.
+    [{ model: null, effort: 'high' }, 'Codex · High'],
+  ] as const) {
+    const view = mount({ teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, memberQuestionsEnabled: true, ...settings }),
+      listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], false, true);
+    try {
+      await act(async () => { view.root.render(view.view()); });
+      expect(view.host.querySelector('.team-discussion-manager .agent-setup-details')?.textContent).toBe(text);
+      expect(view.host.querySelector('.team-discussion-manager .agent-setup')?.getAttribute('title')).toBe('Mira · ' + text);
+    } finally { await view.unmount(); }
+  }
+});
+
 it('refreshes a changed manager without automatically resending a question', async () => {
   const teamManagerSettings = vi.fn().mockResolvedValueOnce(fixedManager)
     .mockResolvedValue({ ...fixedManager, agentName: 'Lina', agentId: 'other', revision: 4 });

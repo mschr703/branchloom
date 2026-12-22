@@ -580,6 +580,7 @@ const studio: StudioAPI = {
   conversationAgent: scope => invoke('conversationAgent', scope),
   saveConversationAgent: input => invoke('saveConversationAgent', input),
   saveWorkflowAgentSettings: (input) => invoke('saveWorkflowAgentSettings', input),
+  codexModels: () => invoke('codexModels'),
   suggestWorkflowPlan: (input) => invoke('suggestWorkflowPlan', input),
   cancelWorkflowPlanSuggestion: (requestId) => invoke('cancelWorkflowPlanSuggestion', requestId),
   proposeWorkflow: (input) => invoke('proposeWorkflow', input),

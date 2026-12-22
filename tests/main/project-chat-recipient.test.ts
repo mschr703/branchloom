@@ -25,13 +25,17 @@ it('checks the displayed profile, model, effort and command before either privat
   const { store, first, settings, input } = fixture();
   const second = store.saveAgent({ ...first, id: undefined, name: 'Second' });
   const execute = vi.fn(async () => { throw Error('unexpected model call'); });
-  expect(projectChatSettings(store).recipient).toEqual({ name: 'First', key: input.recipientKey, model: 'test-model', effort: 'low' });
+  expect(projectChatSettings(store).recipient).toEqual({ name: 'First', key: input.recipientKey,
+    model: 'test-model', modelFrom: 'profile', effort: 'low' });
   expect(() => requireProjectRecipient(store, undefined)).toThrow(recipientChanged);
   for (const change of [{ agentId: second.id }, { effort: 'high' as const }, { model: 'other-model' }, { agentId: null }]) {
     store.saveWorkflowAgentSettings({ ...settings, ...change });
     await expect(discussProject(store, input, execute)).rejects.toThrow(recipientChanged);
     await expect(discussIdea(store, { ...input, title: '', body: '', category: 'idea' }, execute)).rejects.toThrow(recipientChanged);
   }
+  store.saveWorkflowAgentSettings({ ...settings, model: 'other-model' });
+  expect(projectChatSettings(store).recipient).toMatchObject({ model: 'other-model' });
+  expect(projectChatSettings(store).recipient).not.toHaveProperty('modelFrom');
   store.saveWorkflowAgentSettings(settings);
   store.saveAgent({ ...first, command: 'changed-codex' });
   await expect(discussProject(store, input, execute)).rejects.toThrow(recipientChanged);

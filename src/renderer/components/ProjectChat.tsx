@@ -14,6 +14,7 @@ import { deadlineError } from './workflow-language';
 import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
 import { HostedDraftPreview } from './HostedDraftPreview';
 import { BranchloomMark } from './BranchloomMark';
+import { agentSetup } from './AgentSetup';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
 import './project-chat.css';
@@ -512,7 +513,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             }}>{t.reference} {card.title}</button>}
           {active && (scopedCard || (!runScope && card)) && !snapshot.team && <CardCaptureCompare projectId={projectId} card={scopedCard || card!} language={language} />}
           {recipient && !queueRequest && <div className="project-chat-destination">
-            <small className="project-chat-muted">{t.recipient} · {[recipient.name, recipient.model ?? 'Codex', recipient.effort].filter(Boolean).join(' · ')}</small>
+            <small className="project-chat-muted">{t.recipient} · {agentSetup({ ...recipient, kind: 'codex' }, language)}</small>
             {checkRecipient && <div role="alert">{t.checkRecipient}{' '}
               <button type="button" className="text-button" disabled={busy} onClick={() => {
                 bindDraft(recipient.key); approveHistory(recipient.key); setError(''); messageField.current?.focus();

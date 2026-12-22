@@ -15,7 +15,8 @@ function selectedProfile(store: StudioStore) {
   const key = createHash('sha256').update(JSON.stringify([
     agent.id, agent.name, agent.command, agent.args, model, settings.effort,
   ])).digest('hex');
-  return { settings, agent, recipient: { key, name: agent.name, model, effort: settings.effort } };
+  return { settings, agent, recipient: { key, name: agent.name, model, effort: settings.effort,
+    ...(model && !settings.model && { modelFrom: 'profile' as const }) } };
 }
 
 export function projectChatSettings(store: StudioStore) {

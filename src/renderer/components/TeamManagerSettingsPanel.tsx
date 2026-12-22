@@ -1,12 +1,21 @@
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
 import { managerEntry } from './ManagerNavigation';
-import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { AgentModelFields, AgentSetupLine, levelChoices, useCodexModels } from './AgentSetup';
+import { agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, ChevronDown, X } from 'lucide-react';
 import './team-manager-settings.css';
 import type { TeamManagerSettings, TeamManagerInitiative } from '../../main/team-manager-settings';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
+
+/** The host reports its profile model. This device only adds what it knows about the same local profile. */
+export function teamManagerSetup(settings: TeamManagerSettings, profile?: Pick<AgentPreset, 'kind' | 'model'>) {
+  const inherited = profile ? profile.model ?? null : settings.profileModel;
+  return { name: settings.agentName ?? '', kind: profile?.kind ?? settings.agentKind, role: 'management' as const,
+    model: settings.model ?? inherited, effort: settings.effort,
+    ...(!settings.model && inherited && { modelFrom: 'profile' as const }) };
+}
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 interface SettingsProps {
@@ -46,6 +55,13 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   const savedProfile = profiles?.find((item) => item.id === currentSaved?.agentId);
   const executableAgent = !agentId || choices.some((item) => item.id === agentId && item.kind === 'codex');
   const hasCodex = choices.some((item) => item.kind === 'codex');
+  const codex = useCodexModels(Boolean(canEdit && currentSaved));
+  const selected = choices.find((item) => item.id === agentId);
+  const unverified = Boolean(agentId) && levelChoices({ kind: selected?.kind, model: model.trim() || selected?.model || null,
+    effort: effort || null, models: codex.models }).problem === 'unverified';
+  // A saved combination may outlive the local catalog. Only a new one needs proof.
+  const levelBlocked = unverified && (agentId !== currentSaved?.agentId || model.trim() !== (currentSaved.model ?? '') ||
+    effort !== (currentSaved.effort ?? ''));
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
@@ -65,7 +81,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
       if (!active) return;
       const suggested = suggestedAgent?.enabled && suggestedAgent.kind === 'codex' && suggestedAgent.id !== value.agentId
         ? suggestedAgent : null;
-      setSaved(value); setAgentId(suggested?.id ?? value.agentId ?? ''); setModel((suggested ? suggested.model : value.model) ?? '');
+      setSaved(value); setAgentId(suggested?.id ?? value.agentId ?? ''); setModel(suggested ? '' : value.model ?? '');
       setEffort(suggested ? '' : value.effort ?? ''); setInitiative(value.initiative);
       setMemberQuestionsEnabled(!suggested && value.memberQuestionsEnabled === true);
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
@@ -76,7 +92,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   }, [workspaceId, expectedMemberId, isOwner, localOwner, Boolean(profiles), suggestedAgent?.id, refresh]);
 
   const save = async () => {
-    if (!currentSaved || !canEdit || !executableAgent || busy) return;
+    if (!currentSaved || !canEdit || !executableAgent || levelBlocked || busy) return;
     const generation = viewGeneration.current;
     setBusy(true); onBusyChange?.(true); setError(''); setNotice('');
     try {
@@ -111,15 +127,13 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
         <div className="team-manager-fields">
           <label>{t.assigned}<select value={agentId} disabled={busy} onChange={(event) => {
             const id = event.currentTarget.value;
-            setAgentId(id); setModel(choices.find((item) => item.id === id)?.model ?? ''); setEffort('');
+            setAgentId(id); setModel(''); setEffort('');
             if (id !== agentId) setMemberQuestionsEnabled(false);
           }}><option value="">{t.noAgent}</option>{agentId && !choices.some((item) => item.id === agentId) ?
             <option value={agentId} disabled>{currentSaved.agentName ?? t.missing} {t.notRunnable}</option> : null}{choices.map((item) =>
             <option key={item.id} value={item.id} disabled={item.kind !== 'codex'}>{agentOptionLabel(item, item.role, language)}{item.kind !== 'codex' ? ' ' + t.codexOnly : ''}</option>)}</select></label>
-          <label>{t.model}<input value={model} disabled={!agentId || busy} maxLength={200} onChange={(event) => setModel(event.currentTarget.value)} placeholder={t.default} /></label>
-          <label>{t.effort}<select value={effort} disabled={!agentId || busy} onChange={(event) => setEffort(event.currentTarget.value as ColumnEffort | '')}>
-            <option value="">{t.default}</option>{(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const).map((value) =>
-              <option key={value} value={value}>{t[value]}</option>)}</select></label>
+          <AgentModelFields profile={selected} model={model} effort={effort} codex={codex} disabled={busy}
+            onModel={setModel} onEffort={setEffort} />
           <label>{t.initiative}<select disabled={busy} value={initiative} onChange={(event) => setInitiative(event.currentTarget.value as TeamManagerInitiative)}>
             {Object.entries(initiativeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         </div>
@@ -131,7 +145,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
             <small>{t.attempts}</small></span></label>
         <p>{t.hostWarning}</p>
         {!executableAgent ? <p role="status">{t.cannotRun}</p> : null}
-        <button type="button" className="primary-button" disabled={busy || !executableAgent || (!hasCodex && !currentSaved.agentId)} onClick={() => void save()}>{busy ? t.saving : t.save}</button>
+        <button type="button" className="primary-button" disabled={busy || !executableAgent || levelBlocked || (!hasCodex && !currentSaved.agentId)} onClick={() => void save()}>{busy ? t.saving : t.save}</button>
       </> : currentSaved && !unavailable && !isOwner ? <p>{currentSaved.agentId && currentSaved.memberQuestionsEnabled ? t.allowed : t.notAllowed} {t.ownerOnly}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
@@ -139,8 +153,8 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   if (onSaved) return content;
   return <details className="team-manager-settings">
     <summary><span className="manager-picker-title"><Bot size={17} aria-hidden="true" />{t.teamManager}</span>
-      <small>{currentSaved?.agentName ? <><AgentIdentity name={savedProfile?.name ?? currentSaved.agentName}
-        kind={savedProfile?.kind ?? currentSaved.agentKind ?? agents.find((item) => item.id === currentSaved.agentId)?.kind} role="management" />
+      <small>{currentSaved?.agentName ? <><AgentSetupLine {...teamManagerSetup(currentSaved, savedProfile ??
+        agents.find((item) => item.id === currentSaved.agentId))} name={savedProfile?.name ?? currentSaved.agentName} />
         {(savedProfile?.enabled ?? currentSaved.agentEnabled) === false && ' ' + t.disabled}</>
         : error ? t.noChoice : !currentSaved ? t.loading : memberEntry ? entry.member : t.notSelected}</small>
       <span className="team-manager-edit">{canEdit ? currentSaved?.agentId ? t.changeProfile : t.choose : t.details}<ChevronDown size={15} aria-hidden="true" /></span>

@@ -9,8 +9,8 @@ import { ArrowDown, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, Messag
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import { Portrait } from './TeamProfile';
 import { useChatPortraits } from './use-chat-portraits';
-import { AgentIdentity } from './AgentIdentity';
-import { TeamManagerDialog } from './TeamManagerSettingsPanel';
+import { AgentSetupLine } from './AgentSetup';
+import { TeamManagerDialog, teamManagerSetup } from './TeamManagerSettingsPanel';
 import { ManagerNavigation, managerEntry, type ManagerNavigate } from './ManagerNavigation';
 import { isManagerQuestion, markedForOwner, type TeamDiscussionCatalog, type TeamProjectMessage } from '../../shared/team-project-discussion';
 import { ManagerQuestions, type QuestionFocus } from './ManagerQuestions';
@@ -287,7 +287,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const managerInHeader = !managerHostDisabled && (mayAskManager || (canConfigure && !manager?.agentId));
   const managerControl = active && !readError && <div className="team-discussion-manager">
     {!managerInHeader && <span className="team-manager-heading">{!manager?.agentId && <Bot size={16} aria-hidden="true" />}{t.manager}</span>}
-    {manager?.agentName && manager.agentId && <AgentIdentity name={manager.agentName} kind={manager.agentKind} role="management" />}
+    {manager?.agentName && manager.agentId && <AgentSetupLine {...teamManagerSetup(manager)} />}
     {managerHostDisabled && deviceDeputy && <DeputyIdentity assignment={deviceDeputy} />}
     {manager?.repliesSupported === false && onDeviceManager ? <button type="button" disabled={answering}
       onClick={() => topicCardId && onDiscussCard ? onDiscussCard(topicCardId) : onDeviceManager()}>

@@ -40,6 +40,7 @@ import { DesignProofCollector, designProofs, removeLocalProof } from './design-p
 import { boundedPng, proofRgb } from './bounded-png';
 import { TeamProofPreview } from './team-proof-preview';
 import { conversationAgent, standardCodexStatus } from './conversation-agent';
+import { codexModels } from './codex-manager-efforts';
 import { CardCheckDeliveryService } from './card-check-delivery';
 import { VisualCheckService } from './visual-check-service';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, runCardQa, runCardQaBatch } from './card-qa';
@@ -1647,6 +1648,7 @@ function installIpc(): void {
   bind('saveConversationAgent', (input: Parameters<StudioAPI['saveConversationAgent']>[0]) =>
     conversationAgent(db, teamRemoteClient, input.scope, input.agentId));
   bind('saveWorkflowAgentSettings', (input: WorkflowAgentSettings) => db.saveWorkflowAgentSettings(input));
+  bind('codexModels', () => codexModels());
   bind('suggestWorkflowPlan', (input: Parameters<StudioAPI['suggestWorkflowPlan']>[0]) => suggestions.suggest(input));
   bind('cancelWorkflowPlanSuggestion', (requestId: string) => suggestions.cancel(requestId));
   bind('proposeWorkflow', (input: { projectId: string; request: string }) => proposeWorkflow(db, input));

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { TeamManagerSettingsPanel } from '../../src/renderer/components/TeamManagerSettingsPanel';
 
 const previousStudio = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -141,8 +141,89 @@ it('preselects a proposed profile without saving or carrying over team-wide memb
   try {
     await act(async () => root.render(<TeamManagerSettingsPanel workspaceId="ws" isOwner profiles={[agent]} suggestedAgent={agent} />));
     expect(host.querySelector<HTMLSelectElement>('.team-manager-fields select')?.value).toBe('next');
-    expect(host.querySelector<HTMLInputElement>('.team-manager-fields input')?.value).toBe('new-model');
+    // The team keeps following the profile's model. The old team choice does not carry over.
+    expect(host.querySelector<HTMLInputElement>('.team-manager-fields input')?.value).toBe('');
+    expect(host.querySelector<HTMLInputElement>('.team-manager-fields input')?.placeholder).toBe('new-model (Profil)');
     expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(false);
     expect(saveTeamManagerSettings).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); }
+});
+
+async function levelSetup(saved: Record<string, unknown>, codexModels = vi.fn().mockResolvedValue([
+  { id: 'model-a', efforts: ['low', 'high', 'xhigh'] },
+  { id: 'model-b', efforts: ['low'] },
+  { id: 'model-old', efforts: ['low'], hidden: true },
+])) {
+  const settings = { workspaceId: 'workspace', agentId: 'nora', agentName: 'Nora', agentKind: 'codex', agentEnabled: true,
+    model: null, effort: null, initiative: 'balanced', memberQuestionsEnabled: false, revision: 1, updatedAt: null, ...saved };
+  const saveTeamManagerSettings = vi.fn(async (input: object) => ({ ...settings, ...input, revision: 2 }));
+  Object.defineProperty(window, 'studio', { configurable: true, value: {
+    teamManagerSettings: vi.fn().mockResolvedValue(settings), saveTeamManagerSettings, codexModels,
+    agents: vi.fn().mockResolvedValue([
+      { id: 'nora', name: 'Nora', kind: 'codex', command: 'codex', args: [], model: 'model-a', enabled: true },
+      { id: 'ida', name: 'Ida', kind: 'codex', command: 'codex', args: [], model: null, enabled: true },
+    ]),
+  } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => { await act(async () => { root.unmount(); }); host.remove(); });
+  await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="workspace" isOwner />); });
+  const field = <T extends HTMLElement>(label: string) => [...host.querySelectorAll('.team-manager-fields label')]
+    .find(item => item.textContent?.startsWith(label))!.querySelector<T>('input, select')!;
+  const set = (label: string, value: string) => act(async () => {
+    const target = field<HTMLInputElement | HTMLSelectElement>(label);
+    const type = target instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(type.prototype, 'value')!.set!.call(target, value);
+    target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+  const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === name)!;
+  const levels = () => [...field<HTMLSelectElement>('Denkstufe').options].map(option => option.value);
+  return { host, field, set, button, levels, codexModels, saveTeamManagerSettings };
+}
+
+it('offers only the levels verified for the inherited or chosen model and saves them', async () => {
+  const { host, field, set, button, levels, saveTeamManagerSettings } = await levelSetup({});
+  expect(field<HTMLInputElement>('Modell').placeholder).toBe('model-a (Profil)');
+  expect([...host.querySelectorAll('datalist option')].map(item => item.getAttribute('value'))).toEqual(['model-a', 'model-b']);
+  expect(levels()).toEqual(['', 'low', 'high', 'xhigh']);
+  expect([...field<HTMLSelectElement>('Denkstufe').options].map(option => option.textContent))
+    .toEqual(['CLI-Standard', 'Low', 'High', 'Extra High']);
+  await set('Denkstufe', 'xhigh');
+  await act(async () => { button('Auswahl speichern').click(); });
+  // The profile keeps deciding about the model.
+  expect(saveTeamManagerSettings).toHaveBeenLastCalledWith(expect.objectContaining({ agentId: 'nora', model: null, effort: 'xhigh' }));
+  await set('Modell', 'model-b');
+  expect(field<HTMLSelectElement>('Denkstufe').value).toBe('xhigh');
+  expect(host.querySelector('.agent-setup-hint')?.textContent).toContain('für das Modell nicht bestätigt');
+  expect(button('Auswahl speichern').disabled).toBe(true);
+  await set('Denkstufe', 'low');
+  expect(host.querySelector('.agent-setup-hint')).toBeNull();
+  await act(async () => { button('Auswahl speichern').click(); });
+  expect(saveTeamManagerSettings).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'model-b', effort: 'low' }));
+});
+
+it('does not copy the profile model into the team choice when the agent changes', async () => {
+  const { host, field, set, button, levels, saveTeamManagerSettings } = await levelSetup({ agentId: 'ida', agentName: 'Ida' });
+  expect(levels()).toEqual(['']);
+  expect(host.querySelector('.agent-setup-hint')?.textContent).toContain('Wähle zuerst ein Modell');
+  await set('Festes Agentenprofil', 'nora');
+  expect(field<HTMLInputElement>('Modell').value).toBe('');
+  expect(field<HTMLInputElement>('Modell').placeholder).toBe('model-a (Profil)');
+  await act(async () => { button('Auswahl speichern').click(); });
+  expect(saveTeamManagerSettings).toHaveBeenLastCalledWith(expect.objectContaining({ agentId: 'nora', model: null, effort: null }));
+});
+
+it('keeps a saved level visible without a current catalog, does not block other changes and checks again', async () => {
+  const codexModels = vi.fn().mockRejectedValueOnce(new Error('internal path')).mockResolvedValue([{ id: 'model-a', efforts: ['high'] }]);
+  const { host, field, set, button, levels, saveTeamManagerSettings } = await levelSetup({ effort: 'high' }, codexModels);
+  expect(host.textContent).not.toContain('internal path');
+  expect(field<HTMLSelectElement>('Denkstufe').selectedOptions[0]!.textContent).toBe('High · nicht bestätigt');
+  await set('Aufmerksamkeit', 'quiet');
+  await act(async () => { button('Auswahl speichern').click(); });
+  expect(saveTeamManagerSettings).toHaveBeenLastCalledWith(expect.objectContaining({ initiative: 'quiet', effort: 'high' }));
+  await act(async () => { button('Erneut prüfen').click(); });
+  expect(codexModels).toHaveBeenCalledTimes(2);
+  expect(levels()).toEqual(['', 'high']);
+  expect(host.querySelector('.agent-setup-hint')).toBeNull();
 });

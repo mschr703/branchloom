@@ -957,6 +957,8 @@ export function checkedTeamManagerSettings(value: unknown, workspaceId: string):
     (item.agentName !== null && (typeof item.agentName !== 'string' ||
       !item.agentName.trim() || item.agentName.length > 80)) ||
     (item.model !== null && (typeof item.model !== 'string' || !item.model.trim() || item.model.length > 200)) ||
+    (item.profileModel !== undefined && (item.agentId === null || (item.profileModel !== null &&
+      (typeof item.profileModel !== 'string' || !item.profileModel.trim() || item.profileModel.length > 200)))) ||
     (item.effort !== null && !['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(String(item.effort))) ||
     !['attentive', 'balanced', 'quiet'].includes(String(item.initiative)) ||
     (item.memberQuestionsEnabled !== undefined && typeof item.memberQuestionsEnabled !== 'boolean') ||

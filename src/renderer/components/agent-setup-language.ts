@@ -1,0 +1,39 @@
+import type { LanguagePreference } from '../language';
+
+const row = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
+
+/** One set of names wherever a level is shown or chosen. */
+export const levelNames = {
+  low: row('Low', 'Low', 'Faible', '低', 'Низкая'),
+  medium: row('Medium', 'Medium', 'Moyen', '中', 'Средняя'),
+  high: row('High', 'High', 'Élevé', '高', 'Высокая'),
+  xhigh: row('Extra High', 'Extra high', 'Très élevé', '很高', 'Очень высокая'),
+  max: row('Max', 'Max', 'Maximal', '最高', 'Максимальная'),
+  ultra: row('Ultra', 'Ultra', 'Ultra', '超高', 'Ультра'),
+};
+
+const copy = {
+  model: row('Modell', 'Model', 'Modèle', '模型', 'Модель'),
+  level: row('Denkstufe', 'Reasoning level', 'Niveau de raisonnement', '推理强度', 'Глубина рассуждений'),
+  cliDefault: row('CLI-Standard', 'CLI default', 'Par défaut de la CLI', 'CLI 默认值', 'По умолчанию в CLI'),
+  profile: row('Profil', 'profile', 'profil', '来自配置', 'из профиля'),
+  unverified: row('nicht bestätigt', 'not verified', 'non confirmé', '未确认', 'не подтверждено'),
+  checking: row('Denkstufen werden geprüft …', 'Checking reasoning levels…', 'Vérification des niveaux…', '正在检查推理强度…', 'Проверка уровней…'),
+  needModel: row('Wähle zuerst ein Modell. Die Denkstufen hängen davon ab.', 'Choose a model first. The reasoning levels depend on it.',
+    'Choisissez d’abord un modèle. Les niveaux de raisonnement en dépendent.', '请先选择模型。可用的推理强度取决于模型。',
+    'Сначала выберите модель. От неё зависят уровни рассуждений.'),
+  noCatalog: row('Für dieses Modell hat die Codex CLI auf diesem Gerät keine aktuellen Denkstufen gemeldet. Prüfe den Modellnamen oder starte Codex einmal.',
+    'The Codex CLI on this device has not reported current levels for this model. Check the model name or start Codex once.',
+    'La CLI Codex de cet appareil n’a signalé aucun niveau à jour pour ce modèle. Vérifiez le nom du modèle ou lancez Codex une fois.',
+    '此设备上的 Codex CLI 未提供该模型的最新推理强度。请检查模型名称，或先启动一次 Codex。',
+    'Codex CLI на этом устройстве не сообщил актуальные уровни для этой модели. Проверьте название модели или один раз запустите Codex.'),
+  notVerified: row('Diese Denkstufe ist für das Modell nicht bestätigt. Wähle eine angebotene Stufe oder den CLI-Standard.',
+    'This level is not verified for the model. Choose an offered level or the CLI default.',
+    'Ce niveau n’est pas confirmé pour ce modèle. Choisissez un niveau proposé ou la valeur par défaut de la CLI.',
+    '尚未确认该模型支持此推理强度。请选择列出的推理强度或 CLI 默认值。',
+    'Этот уровень не подтверждён для модели. Выберите предложенный уровень или оставьте выбор за CLI.'),
+  recheck: row('Erneut prüfen', 'Check again', 'Vérifier à nouveau', '重新检查', 'Проверить снова'),
+};
+
+export type AgentSetupKey = keyof typeof copy;
+export const agentSetupText = (language: LanguagePreference) => (key: AgentSetupKey) => copy[key][language];
