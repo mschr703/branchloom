@@ -396,6 +396,85 @@ it('shows held sources in order on a fresh read and blocks manual conversion of 
     confirmed:true,ideaIds:['card2'],reviewed:['card2'] });
 });
 
+it('shows the area of each new card before confirmation and lets people correct it', async () => {
+  const suggestions: PlanningSuggestion[] = [
+    { ...make(0), kind: 'task', timing: 'now', area: 'Accessibility' },
+    { ...make(1), kind: 'task', timing: 'now', area: 'Accessibility' },
+    { ...make(2), kind: 'task', timing: 'later', phase: 'Look', area: 'Look' },
+  ];
+  state = { ...ready, areas: true, suggestions, ideaColumns, cards: cards.slice(0, 3), unclassified: [] };
+  await open(ideaScope);
+  const headings = () => [...document.querySelectorAll('.pp-scroll h3')].map(row => row.textContent);
+  expect(headings()).toEqual(['Accessibility', 'Look']);
+  await click('.pp-actions input');
+  await click('.pp-scroll > :nth-child(2) .pp-card');
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('Accessibility');
+  expect(get<HTMLInputElement>('.pp-area').maxLength).toBe(80);
+  await input('.pp-area', '  Eingabe ');
+  await act(async () => get('.pp-area').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  expect(headings()).toEqual(['Accessibility', 'Eingabe', 'Look']);
+  expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(2);
+  await click('.pp-dialog > footer .primary-button');
+  expect([...document.querySelectorAll('.pp-confirm .pp-diff')].map(row => row.textContent)).toEqual([
+    expect.stringContaining('Planungsbereich · Accessibility'), expect.stringContaining('Planungsbereich · Eingabe')]);
+  expect(get('.pp-summary').textContent).toContain('Der Planungsbereich wird auf der Karte gespeichert');
+  expect(get('.pp-summary').textContent).not.toContain('nur im Entwurf');
+  await click('.pp-dialog > footer .primary-button');
+  expect(api.mock.calls[1]![0]).toMatchObject({ action: 'apply',
+    edits: [{ id: 'card0', area: 'Accessibility' }, { id: 'card1', area: 'Eingabe' }],
+    choices: [{ id: 'card0', area: 'Accessibility' }, { id: 'card1', area: 'Eingabe' }, { id: 'card2', area: 'Look' }] });
+});
+
+it('omits a cleared area and promises none when the coordinator cannot store it', async () => {
+  const suggestions: PlanningSuggestion[] = [{ ...make(0), kind: 'task', timing: 'now', area: 'Accessibility' }];
+  state = { ...ready, areas: true, suggestions, ideaColumns, cards: cards.slice(0, 1), unclassified: [] };
+  await open(ideaScope);
+  await click('.pp-actions input');
+  await input('.pp-area', ' ');
+  await act(async () => get('.pp-area').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  expect(get('.pp-scroll h3').textContent).toBe('Ohne Bereich');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-confirm .pp-diff').textContent).not.toContain('Planungsbereich');
+  await click('.pp-dialog > footer .primary-button');
+  expect(api.mock.calls[1]![0]).toMatchObject({ edits: [{ id: 'card0', priority: 'none', after: [] }] });
+  expect(JSON.stringify(api.mock.calls[1]![0])).not.toContain('area');
+
+  await act(async () => root.render(<div />));
+  const { area: _, ...older } = suggestions[0]!;
+  state = { ...ready, suggestions: [older], ideaColumns, cards: cards.slice(0, 1), unclassified: [] };
+  await open(ideaScope);
+  expect(get('.pp-scroll h3').textContent).toBe('Accessibility');
+  expect(document.querySelector('.pp-area')).toBeNull();
+  await click('.pp-actions input');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-summary').textContent).toContain('Themen gelten nur im Entwurf');
+});
+
+it('filters remembered ideas by area and carries it into a transfer without a model', async () => {
+  state = { ...initial, areas: true, ideaColumns, held: { changed: true, rows: [
+    { id: 'card2', kind: 'task', timing: 'later', priority: 'medium', area: 'Look' },
+    { id: 'card0', kind: 'task', timing: 'later', priority: 'high', area: 'Accessibility' },
+    { id: 'card1', kind: 'concept', timing: 'later', priority: 'none' },
+  ] } };
+  await open(ideaScope);
+  expect([...document.querySelectorAll('.pp-scroll h3')].map(row => row.textContent)).toEqual(['Look', 'Accessibility', 'Ohne Bereich']);
+  expect(get('.pp-row .pp-title').textContent).toBe('Colour optionsTo do · Unklar');
+  await input('.pp-tools input', 'look');
+  expect(document.querySelectorAll('.pp-row')).toHaveLength(1);
+  await input('.pp-tools input', '');
+  expect([...get<HTMLSelectElement>('.pp-tools .pp-areas').options].map(option => option.text)).toEqual(
+    ['Alle Bereiche', 'Accessibility (1)', 'Look (1)', 'Ohne Bereich (2)']);
+  await input('.pp-tools .pp-areas', 'Accessibility');
+  expect(document.querySelectorAll('.pp-row')).toHaveLength(1);
+  expect(get('.pp-row .pp-title').textContent).toContain('Keyboard');
+  await click('.pp-row input');
+  await click('.pp-transfer-open');
+  await click('.pp-transfer .pp-choice input');
+  await click('.pp-destinations button');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-confirm .pp-diff').textContent).toContain('Planungsbereich · Accessibility');
+});
+
 it('takes eight of 300 ideas to a chosen column in reviewed order, without sending anything to a planner', async () => {
   const sources = Array.from({ length: 300 }, (_, i) =>
     ({ ...cards[0]!, id: 'item' + i, title: 'Source ' + i, columnId: 'ideas', column: i < 292 ? 'Later' : 'Pilot' }));

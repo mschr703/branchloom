@@ -62,7 +62,8 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
   }
 
   if (checking && target && complete && !unresolved.length) {
-    const edits = ids.map(id => ({ id, priority: transferPriority(cards.get(id)!,state.held,saved.get(id)), after: [] }));
+    const edits = ids.map(id => ({ id, priority: transferPriority(cards.get(id)!,state.held,saved.get(id)), after: [],
+      ...(state.areas && { area: saved.get(id)?.area }) }));
     const preview = planningPreview(state.cards, edits, sources, true, true);
     return <>
       <PlanningConfirmation language={language} rows={preview.rows} preview={preview}

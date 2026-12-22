@@ -37,7 +37,7 @@ export function planningPreview(cards: PlanningCard[], draft: PlanningEdit[], se
     skipped += omitted.length;
     // Removing fixed points leaves the same permutation on the remaining selected slots.
     if (!changed) continue;
-    edits.push({ id, priority, after });
+    edits.push({ id, priority, after, ...(suggestion.area && { area: suggestion.area }) });
     if (!ideas && from !== to) moved++;
     if (priority !== card.priority) priorities++;
     links += after.length;

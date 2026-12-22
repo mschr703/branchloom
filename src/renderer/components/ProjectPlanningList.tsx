@@ -57,6 +57,7 @@ export function PlanningInventoryList({ language, cards: inventory, ideas, selec
     ...inventory.filter(card => !saved.has(card.id))] : inventory;
   const [query, search] = useState('');
   const [column, filter] = useState('');
+  const [area, filterArea] = useState('');
   const [selectedOnly, review] = useState(false);
   const t = planningText(language, ideas), b = boardLabels(language);
   // All imported lists share one virtual column. Group by their source label.
@@ -67,12 +68,19 @@ export function PlanningInventoryList({ language, cards: inventory, ideas, selec
     const previous = saved.get(card.id);
     const kind = effectiveKind(card,held,previous);
     if (!kind) return;
-    return previous && !held?.changed && kind === 'task' ?
-      [t(kind),t(previous.timing),b(previous.priority)].join(' · ') : t(kind);
+    return [t(kind), ...previous && !held?.changed && kind === 'task' ? [t(previous.timing),b(previous.priority)] : []].join(' · ');
   };
+  // Stored areas are trimmed, so a single space can stand for ideas without one.
+  const areaOf = (card: PlanningCard) => saved.get(card.id)?.area ?? ' ';
+  const areas = new Map<string, number>();
+  if (held?.rows.some(row => row.area)) for (const card of cards) areas.set(areaOf(card), (areas.get(areaOf(card)) ?? 0) + 1);
+  const areaName = (name: string) => name === ' ' ? b('noArea') : name;
+  const heading = (card: PlanningCard) => areas.size ? areaName(areaOf(card)) : card.column;
+  const note = (card: PlanningCard) => [areas.size && card.column, ideas && classification(card)].filter(Boolean).join(' · ');
   const term = query.trim().toLocaleLowerCase();
   const rows = cards.filter(c => (!selectedOnly || selection?.sources.has(c.id)) && (!column || column === source(c))
-    && (!term || [c.title, c.column, b(c.priority), saved.has(c.id) ? t('held') : '', ideas && classification(c)]
+    && (!area || !areas.size || area === areaOf(c))
+    && (!term || [c.title, c.column, b(c.priority), saved.has(c.id) ? t('held') : '', saved.get(c.id)?.area, ideas && classification(c)]
       .some(v => v && v.toLocaleLowerCase().includes(term))));
   const all = !!selection && rows.length > 0 && rows.every(row => selection.sources.has(row.id));
   const select = (items: PlanningCard[], checked: boolean) => {
@@ -82,12 +90,17 @@ export function PlanningInventoryList({ language, cards: inventory, ideas, selec
     if (!ids.size) review(false);
     selection.change(ids);
   };
-  const pages = usePlanPages(language, rows.length, JSON.stringify([query, column, selectedOnly]), ideas);
+  const pages = usePlanPages(language, rows.length, JSON.stringify([query, column, area, selectedOnly]), ideas);
   return <section className="pp-list" aria-label={t('inventory')}>
     <PlanningSearch ideas={ideas} language={language} query={query} onChange={search}>
       {columns.size > 1 && <select aria-label={ideas ? t('source') : b('byColumn')} value={column} onChange={event => filter(event.target.value)}>
         <option value="">{ideas ? t('allSources') : b('allCards')}</option>
         {[...columns].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>}
+      {areas.size > 0 && <select className="pp-areas" aria-label={b('area')} value={area} onChange={event => filterArea(event.target.value)}>
+        <option value="">{t('allAreas')}</option>
+        {[...areas].sort(([a], [z]) => a === ' ' ? 1 : z === ' ' ? -1 : a.localeCompare(z)).map(([name, count]) =>
+          <option key={name} value={name}>{areaName(name)} ({count})</option>)}
       </select>}
     </PlanningSearch>
     {selection && <div className="pp-actions">
@@ -95,14 +108,14 @@ export function PlanningInventoryList({ language, cards: inventory, ideas, selec
         ref={el => { if (el) el.indeterminate = !all && rows.some(row => selection.sources.has(row.id)); }}
         onChange={event => select(rows, event.target.checked)} />{t('selectResults')} ({rows.length})</label>
       {selection.sources.size > 0 && <button type="button" className="text-button" disabled={selection.disabled}
-        aria-pressed={selectedOnly} onClick={() => { search(''); filter(''); review(!selectedOnly); }}>
+        aria-pressed={selectedOnly} onClick={() => { search(''); filter(''); filterArea(''); review(!selectedOnly); }}>
         {selectedOnly ? t('allSources') : t('reviewSources') + ' (' + selection.sources.size + ')'}
       </button>}
     </div>}
     {held && <p className="pp-message" role="status">{t('held')} · {held.rows.length} {held.changed && t('heldChanged')}</p>}
     <div className="pp-scroll" ref={pages.scroll}>
       {pages.slice(rows).map((card, index, page) => <div key={card.id}>
-        {(!index || source(card) !== source(page[index - 1]!)) && <h3>{card.column}</h3>}
+        {(!index || heading(card) !== heading(page[index - 1]!) || !areas.size && source(card) !== source(page[index - 1]!)) && <h3>{heading(card)}</h3>}
         <div className="pp-row">
           {selection && <label className="pp-select">
             <input type="checkbox" checked={selection.sources.has(card.id)} disabled={selection.disabled}
@@ -110,7 +123,7 @@ export function PlanningInventoryList({ language, cards: inventory, ideas, selec
           </label>}
           <span className="pp-number">#{numbers.get(card.id)}</span>
           <div className="pp-title">{card.title}
-            {ideas && classification(card) && <small>{classification(card)}</small>}
+            {note(card) && <small>{note(card)}</small>}
             {!!card.after.length && <small>{t('existing')} · {card.after.map(id =>
               numbers.has(id) ? '#' + numbers.get(id) : '—').join(', ')}</small>}
           </div>

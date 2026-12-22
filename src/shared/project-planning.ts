@@ -4,6 +4,9 @@ import type { CardPriority } from './types';
 
 export const planningBatchSize = 80;
 export const planningFanIn = 8;
+export const planningAreaLimit = 80;
+export const validPlanningArea = (area: unknown): area is string => typeof area === 'string' && !!area &&
+  area === area.trim() && area.length <= planningAreaLimit && !/[\x00-\x1f\x7f]/.test(area);
 export const planningBatches = (count: number) => Math.ceil(count / planningBatchSize);
 
 export function planningCallCount(count: number) {
@@ -33,6 +36,8 @@ export type PlanningInventory = {
   canApply: boolean;
   /** Present only for drafts. The user must choose a safe destination before creating cards. */
   ideaColumns?: { id: string; name: string }[];
+  /** Ideas only: a confirmed area is stored with the new card. Missing with an older coordinator. */
+  areas?: true;
   created?: number;
 };
 export type PlanningEdit = {
@@ -40,6 +45,8 @@ export type PlanningEdit = {
   priority: CardPriority;
   /** Only new links. Existing links cannot be removed here. */
   after: string[];
+  /** Topic of a new card. Existing cards keep their own area. */
+  area?: string;
 };
 export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true } | ({
   action:'apply'; digest:string; confirmed:true;
@@ -50,7 +57,7 @@ export type PlanningRole = 'design' | 'code' | 'test' | 'planning' | 'general';
 export type PlanningReview = 'design' | 'ux' | 'qa' | 'security';
 export const planningKinds = ['task', 'concept', 'reference', 'mixed', 'unclear'] as const;
 export type PlanningKind = typeof planningKinds[number];
-export type PlanningChoice = { id: string; kind: PlanningKind; timing: 'now' | 'later'; priority: CardPriority };
+export type PlanningChoice = { id: string; kind: PlanningKind; timing: 'now' | 'later'; priority: CardPriority; area?: string };
 export type HeldIdeas = { changed: boolean; rows: PlanningChoice[] };
 export type PlanningSuggestion = PlanningEdit & {
   kind?: PlanningKind;

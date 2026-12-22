@@ -1,4 +1,4 @@
-import { planningKinds, type HeldIdeas, type PlanningChoice, type PlanningEdit, type PlanningInventory,
+import { planningKinds, validPlanningArea, type HeldIdeas, type PlanningChoice, type PlanningEdit, type PlanningInventory,
   type PlanningScope, type PlanningSuggestion } from '../shared/project-planning';
 import type { StudioStore } from './store';
 
@@ -12,21 +12,24 @@ function choices(rows: PlanningChoice[]) {
   if (!Array.isArray(rows) || rows.length > 5000) throw Error(invalid);
   return Array.from(rows, row => {
     if (!row || typeof row.id !== 'string' || seen.has(row.id) || !planningKinds.includes(row.kind) ||
-        !['now','later'].includes(row.timing) || !['none','low','medium','high','urgent'].includes(row.priority)) throw Error(invalid);
+        !['now','later'].includes(row.timing) || !['none','low','medium','high','urgent'].includes(row.priority) ||
+        row.area !== undefined && !validPlanningArea(row.area)) throw Error(invalid);
     seen.add(row.id);
-    const {id,kind,timing,priority} = row;
-    return {id,kind,timing,priority};
+    const {id,kind,timing,priority,area} = row;
+    return {id,kind,timing,priority,...(area && {area})};
   });
 }
 
 /** Reclassification is a local decision. Only explicitly chosen tasks can become cards. */
 export function checkedChoices(suggestions: PlanningSuggestion[], edits: PlanningEdit[], input?: PlanningChoice[]) {
-  const rows = choices(input ?? suggestions.map(({id, kind, timing, priority}) =>
-    ({id,kind:kind ?? 'unclear',timing:timing ?? 'later',priority})));
+  const rows = choices(input ?? suggestions.map(({id, kind, timing, priority, area}) =>
+    ({id,kind:kind ?? 'unclear',timing:timing ?? 'later',priority,...(area && {area})})));
   const byId = new Map(rows.map(row => [row.id, row]));
   if (rows.length !== suggestions.length || suggestions.some(row => !byId.has(row.id)) ||
-      edits.some(edit => byId.get(edit.id)?.kind !== 'task' || input && byId.get(edit.id)?.priority !== edit.priority))
-    throw Error(invalid);
+      edits.some(edit => {
+        const row = byId.get(edit.id);
+        return row?.kind !== 'task' || input && (row.priority !== edit.priority || !!row.area && row.area !== edit.area);
+      })) throw Error(invalid);
   return rows;
 }
 
@@ -41,7 +44,8 @@ export function heldIdeas(store: StudioStore, scope: PlanningScope, data: Planni
   if (rows.length) return {changed:saved.digest !== data.digest, rows};
 }
 
-/** Keep no titles, goals, descriptions, reasons or model text. Never send these preferences to a coordinator. */
+/** Keep no titles, goals, descriptions or reasons. The confirmed topic is the only name that stays.
+ * Never send these preferences to a coordinator. */
 export function rememberHeld(store: StudioStore, scope: PlanningScope, data: PlanningInventory, rows: PlanningChoice[]) {
   if (scope.source !== 'ideas') return;
   const open = new Set(data.cards.map(card => card.id));

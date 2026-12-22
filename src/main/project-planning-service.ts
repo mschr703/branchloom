@@ -3,13 +3,14 @@ import { planningProfile, rememberPlanningProfile } from './project-planning-pro
 import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
   type PendingTransfer } from './project-planning-held';
 import { effectiveKind, needsManualReview, transferPriority } from '../shared/planning-triage';
-import type { PlanningChange, PlanningChoice, PlanningProfile, PlanningScope } from '../shared/project-planning';
+import { validPlanningArea, type PlanningChange, type PlanningChoice, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
 import type { AgentPreset, CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
 import { TeamRemoteAccessDeniedError, type TeamRemoteClient } from './team-remote-client';
 import type { DeviceManagerService } from './device-manager';
 import { boardReviewProfiles } from './board-review-service';
+import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { projectPlanningData } from './project-planning-store';
 import { isVisualReviewer } from './visual-review-cli';
 import { runIsolatedTextReview } from './device-manager-cli';
@@ -44,17 +45,19 @@ function sameScope(a:PlanningScope,b:PlanningScope) {
     a.team?.expectedMemberId===b.team?.expectedMemberId;
 }
 
-/** Never forward a model answer, device profile, private goal or card title to the coordinator. */
-function selectedEdits(job:Job,edits:PlanningEdit[]) {
+/** Never forward a model answer, device profile, private goal or card title to the coordinator. The confirmed area of a
+ * new card is the only name that leaves the proposal. */
+function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
   const available=new Map(job.suggestions.map(row=>[row.id,row]));
   const known:CardPriority[]=['none','low','medium','high','urgent'];
   if (!Array.isArray(edits) || !edits.length || edits.length>available.size) throw Error(invalid);
   return Array.from(edits,edit=>{
     const row=available.get(edit?.id);
     if (!row || !known.includes(edit.priority) || !Array.isArray(edit.after) || edit.after.length>8 ||
-        new Set(edit.after).size!==edit.after.length || [...edit.after].some(id=>!row.after.includes(id))) throw Error(invalid);
+        new Set(edit.after).size!==edit.after.length || [...edit.after].some(id=>!row.after.includes(id)) ||
+        edit.area!==undefined && (!job.data.areas || !validPlanningArea(edit.area))) throw Error(invalid);
     available.delete(row.id);
-    return {id:row.id,priority:edit.priority,after:[...edit.after]};
+    return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area})};
   });
 }
 
@@ -145,7 +148,8 @@ export class ProjectPlanningService {
       job.suggestions=answer.suggestions.map(row=>{
         const matches=agents.filter(a=>a.role && a.role===names[row.role]);
         const reviewer=mappings.find(m=>m.role===row.reviewer);
-        return {...row, agentName:matches.length===1 ? matches[0]!.name : undefined,
+        const area=data.areas && row.phase && !(job.scope.team && suspiciousTeamPlanText(row.phase)) && row.phase;
+        return {...row, ...(area && {area}), agentName:matches.length===1 ? matches[0]!.name : undefined,
           reviewerName:reviewer ? agents.find(a=>a.id===reviewer.agent_id && isVisualReviewer(a))?.name : undefined };
       });
       job.unclassified=answer.unclassified;
@@ -237,7 +241,8 @@ export class ProjectPlanningService {
           const card=available.get(id);
           if (!card) throw Error(stale);
           if (needsManualReview(effectiveKind(card,held,deferred.get(id))) && !reviewed.delete(id)) throw Error(invalid);
-          return {id,priority:transferPriority(card,held,deferred.get(id)),after:[]};
+          const area=before.areas && deferred.get(id)?.area;
+          return {id,priority:transferPriority(card,held,deferred.get(id)),after:[],...(area && {area})};
         });
         if (reviewed.size) throw Error(invalid);
         return await this.promote(scope,{action:'apply',source:'ideas',digest:before.digest,

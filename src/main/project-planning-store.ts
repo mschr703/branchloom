@@ -3,7 +3,7 @@ import { planningDescription } from './planning-description';
 import { localIdeaPlanning } from './project-planning-ideas';
 import { teamIdeaPlanning } from './project-planning-team-ideas';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
-import type { PlanningCard, PlanningChange, PlanningEdit, PlanningInventory } from '../shared/project-planning';
+import { validPlanningArea, type PlanningCard, type PlanningChange, type PlanningEdit, type PlanningInventory } from '../shared/project-planning';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { referenceIds } from './card-reference-lock';
@@ -21,7 +21,7 @@ const uuid = (id: unknown): id is string => typeof id === 'string' &&
 export const planningDigest = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
-/** Rebuild the wire payload before a connection is opened. Never forward a proposal's model text. */
+/** Rebuild the wire payload before a connection is opened. Never forward a proposal's model text apart from a confirmed area. */
 export function checkedPlanningChange(change: PlanningChange): PlanningChange {
   if (!change || typeof change !== 'object' || Array.isArray(change)) throw Error(TEAM_ORDER_INVALID);
   const ideas = change.source === 'ideas';
@@ -36,14 +36,16 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
       !change.edits.length || change.edits.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
   const ids = new Set<string>();
   const edits = Array.from(change.edits, edit => {
-    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || Object.keys(edit).length !== 3 ||
+    const area = ideas && !!edit && typeof edit === 'object' && 'area' in edit;
+    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || Object.keys(edit).length !== 3 + Number(area) ||
+        (area && !validPlanningArea(edit.area)) ||
         !uuid(edit.id) || ids.has(edit.id) || !CARD_PRIORITIES.some(p => p.value === edit.priority) ||
         !Array.isArray(edit.after) || edit.after.length > 8) throw Error(TEAM_ORDER_INVALID);
     ids.add(edit.id);
     const after = Array.from(edit.after);
     if (!after.every(uuid) || after.includes(edit.id) || new Set(after).size !== after.length)
       throw Error(TEAM_ORDER_INVALID);
-    return { id: edit.id, priority: edit.priority, after };
+    return { id: edit.id, priority: edit.priority, after, ...(area && { area: edit.area }) };
   });
   if (change.source === 'ideas') {
     // Every prerequisite must be in this same confirmed selection. Resolve all IDs before inserting a card.

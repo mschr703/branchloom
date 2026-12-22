@@ -63,7 +63,7 @@
 .pp-inspector b, .pp-summary h3 { font-weight: 600; }
 .pp-inspector .pp-back { display: none; }
 .pp-field { display: flex; flex-direction: column; gap: 6px; font-weight: 550; }
-.pp-dialog .pp-field :is(textarea,select) { font-weight: 400; }
+.pp-dialog .pp-field :is(textarea,select,input) { font-weight: 400; }
 .pp-counts, .pp-budget { display: grid; gap: 4px; }
 .pp-advice { border-top: 1px solid var(--border); padding-top: 16px; }
 .pp-advice p, .pp-advice small, .pp-note small { margin-top: 6px; }
@@ -130,12 +130,16 @@
   .pp-body:not(.pp-edit) { overflow: auto; }
   .pp-body:not(.pp-edit) > .pp-list { flex: 0 0 36dvh; min-height: 208px; }
   .pp-body:not(.pp-edit) > .pp-list:has(.pp-actions) { min-height: 280px; }
+  .pp-body:not(.pp-edit) > .pp-list:has(.pp-areas) { min-height: 440px; }
+  .pp-dialog .pp-tools:has(.pp-areas) { flex-wrap: wrap; }
+  .pp-tools:has(.pp-areas) > .pp-search { flex-basis: 100%; }
+  .pp-dialog .pp-tools:has(.pp-areas) > select { flex: 1; min-width: 0; }
   .pp-dialog .pp-target select { min-height: 44px; }
   .pp-inspector { flex: none; overflow: visible; border: 0; padding: 16px; }
   .pp-edit:not([data-detail]) > .pp-inspector, .pp-edit[data-detail] > .pp-list { display: none; }
   .pp-edit[data-detail] > .pp-inspector { flex: 1; overflow: auto; }
   .pp-inspector .pp-back { display: inline-flex; padding-left: 0; margin-bottom: 8px; }
-  .pp-dialog :is(button,select,input[type="search"],.pp-choice) { min-height: 44px; }
+  .pp-dialog :is(button,select,input[type="search"],.pp-area,.pp-choice) { min-height: 44px; }
   .pp-dialog .icon-button { min-width: 44px; }
   .pp-dialog .pp-select, .pp-edit .pp-row[data-current] .pp-select { padding-inline: 12px 16px; }
   .pp-dialog .pp-scroll { padding-inline: 12px; }

@@ -96,7 +96,8 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
   if (change.digest !== before.digest) throw Error(changed);
   const eligible = new Set(before.cards.map(c => c.id));
   if (!store.db.inTransaction || !change.confirmed || !change.reorder ||
-      !before.ideaColumns.some(c => c.id === change.columnId) || change.edits.some(e => !eligible.has(e.id)))
+      !before.ideaColumns.some(c => c.id === change.columnId) || change.edits.some(e => !eligible.has(e.id) ||
+        e.area && suspiciousTeamPlanText(e.area)))
     throw Error(TEAM_ORDER_INVALID);
   const ids = new Map<string, string>();
   const mark = store.db.prepare(`UPDATE team_trello_ideas SET card_id=?, promoted_by=?, promoted_at=?
@@ -109,6 +110,7 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
       // The model receives an optional excerpt. The card receives the full confirmed text.
       const card = store.createCard({ projectId, columnId: change.columnId, title: source.title,
         description: source.description, priority: edit.priority });
+      if (edit.area) store.updateCard({ id: card.id, planningArea: edit.area });
       if (mark.run(card.id, actorId, stamp, projectId, source.id, source.source_id).changes !== 1) throw Error(changed);
       link.run(projectId, source.source_id, card.id, stamp);
       ids.set(edit.id, card.id);
@@ -120,7 +122,8 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
       mutationId: randomUUID(), previewToken: preview.previewToken });
     if (receipt.repeated || receipt.nodeId !== edit.id) throw Error(changed);
     ids.set(edit.id, receipt.cardId);
-    if (edit.priority !== 'none') store.updateCard({ id: receipt.cardId, priority: edit.priority });
+    if (edit.priority !== 'none' || edit.area) store.updateCard({ id: receipt.cardId, priority: edit.priority,
+      ...(edit.area && { planningArea: edit.area }) });
   }
   for (const edit of change.edits) for (const parent of edit.after)
     insertManualRunDependency(store, ids.get(edit.id)!, ids.get(parent)!);

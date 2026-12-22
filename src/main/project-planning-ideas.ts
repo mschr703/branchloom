@@ -68,7 +68,7 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
       ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
         row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body)) });
   }
-  return { open, result: { cards, ideaColumns, digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
+  return { open, result: { cards, ideaColumns, areas: true as const, digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
 }
 
 /** The caller validates the selected dependency graph and holds an immediate transaction for the entire conversion. */
@@ -87,6 +87,7 @@ export function localIdeaPlanning(store: StudioStore, projectId: string, change:
     const row = open.get(edit.id)!;
     const card = store.createCard({ projectId, columnId: change.columnId, title: row.title, description: row.body,
       priority: edit.priority });
+    if (edit.area) store.updateCard({ id: card.id, planningArea: edit.area });
     // The existing source attachment keeps Trello deduplication and any draft Whiteboard node on this same card.
     linkSynthesisSourcesToCard(store, projectId, [{ id: row.id, title: row.title, reviewedUpdatedAt: row.updated_at,
       currentUpdatedAt: row.updated_at, currentDisposition: 'open' }], card.id);

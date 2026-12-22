@@ -2,7 +2,7 @@ import { pendingReview, teamReviewPayload } from './board-reviews';
 import { checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
 import type { TeamTrelloChange, TeamTrelloResult } from '../shared/team-trello';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
-import { checkedPlanningChange, planningDigest, PLANNING_LIMIT } from './project-planning-store';
+import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT } from './project-planning-store';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
 import { checkedData, type Change as RepoChange } from './project-repository-data';
 import { checkedRunRepository, repositoryChanged, requireRunRepository, type RunRepository } from './project-repository-run';
@@ -2269,10 +2269,18 @@ export class TeamRemoteClient {
 
   async projectPlanning(input: PlanningScope, change: PlanningChange): Promise<PlanningInventory> {
     const command = checkedPlanningChange(change);
+    const named = command.action === 'apply' && command.edits.some(edit => edit.area);
+    if (command.action === 'apply' && command.edits.some(edit => edit.area && suspiciousTeamPlanText(edit.area)))
+      throw Error(TEAM_ORDER_INVALID);
+    // An older coordinator rejects an unknown field. Ask before the first write and never drop a confirmed area silently.
+    const areas = command.source === 'ideas' &&
+      record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.ideaAreas === 1;
+    if (named && !areas) throw Error(PLANNING_CHANGED);
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.
     const data = await this.projectRead(input, projectPlanningPath(input),
       command.action === 'read' && !command.source && !command.includeDescriptions ? undefined : command, 30_000, 32 * 1024 * 1024);
-    return checkedPlanningInventory(data, command);
+    const inventory = checkedPlanningInventory(data, command);
+    return areas ? { ...inventory, areas } : inventory;
   }
 
   async checkProjectPlanning(input: PlanningScope, digest: string, source?: 'ideas'): Promise<void> {
