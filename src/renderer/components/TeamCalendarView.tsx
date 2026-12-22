@@ -8,6 +8,7 @@ import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
 import { useUiLanguage } from '../ui-language';
 import { calendarCopy, calendarFormat } from './calendar-language';
+import { GoogleCalendarDialog } from './GoogleCalendarDialog';
 import { teamRoleName } from './team-access-language';
 import './team-member-color.css';
 import './team-calendar-view.css';
@@ -130,6 +131,15 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   const [error, setError] = useState<CalendarError>('');
   const [notice, setNotice] = useState<'' | 'opened' | 'saved' | 'cancelledEvent' | 'alreadySaved'>('');
   const [stale, setStale] = useState(false);
+  const [googleAvailable, setGoogleAvailable] = useState(false);
+  useEffect(() => {
+    if (proposal || !window.studio.googleCalendarAvailable) return;
+    let active = true;
+    void window.studio.googleCalendarAvailable().then(available => {
+      if (active) setGoogleAvailable(available);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [proposal]);
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editing, setEditing] = useState<TeamCalendarEvent | null>(proposal?.original ?? null);
@@ -385,6 +395,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   return <section className="team-calendar" aria-label={t.teamCalendar}>
     {!proposal && <header className="team-calendar-header"><div><h3>{t.teamCalendar}</h3><p>{t.meetings}</p></div>
       <div className="team-calendar-top-actions">
+        {googleAvailable && snapshot && <GoogleCalendarDialog scope={scope} snapshot={snapshot} stale={stale} />}
         <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh} onClick={() => void refresh('manual')}><RefreshCw size={16} /><span className="sr-only">{t.refresh}</span></button>
         {canManage && snapshot && <button type="button" className="primary-button" aria-label={t.newEvent} disabled={busy} onClick={startNew}><Plus size={16} />{t.newItem}</button>}
       </div></header>}

@@ -1,0 +1,199 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { GoogleCalendarDialog } from '../../src/renderer/components/GoogleCalendarDialog';
+import { googleCalendarCopy } from '../../src/renderer/components/google-calendar-language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { GoogleCalendarRequest, GoogleCalendarResult } from '../../src/shared/google-calendar';
+import type { TeamCalendarEvent, TeamCalendarSnapshot } from '../../src/shared/team-calendar';
+
+const t = googleCalendarCopy.de;
+const scope = { workspaceId: 'ws', projectId: 'p', expectedMemberId: 'member' };
+const stamp = new Date().toISOString();
+const event: TeamCalendarEvent = {
+  id: 'review', projectId: 'p', kind: 'review', title: 'Release review', agenda: 'Internal notes',
+  startsAt: new Date(2099, 3, 14, 14, 25).toISOString(), endsAt: new Date(2099, 3, 14, 15, 10).toISOString(),
+  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, participantIds: ['other', 'member'],
+  revision: 3, cardId: 'card', cancelledAt: null, createdBy: 'other', createdAt: stamp, updatedAt: stamp,
+};
+const snapshot: TeamCalendarSnapshot = { projectId: 'p', observedAt: stamp, truncated: false, events: [
+  event,
+  { ...event, id: 'outside', title: 'Other meeting', participantIds: ['other'], createdBy: 'member' },
+  { ...event, id: 'cancelled', title: 'Cancelled review', cancelledAt: stamp },
+] };
+const connected: GoogleCalendarResult = {
+  ok: true, connection: { expiresAt: Date.now() + 60_000, calendar: 'new', links: [] },
+};
+
+const dialog = () => document.querySelector<HTMLDialogElement>('dialog[open]');
+const button = (label: string) => [...document.querySelectorAll('button')]
+  .find(item => item.textContent?.trim() === label || item.getAttribute('aria-label') === label);
+const click = (label: string) => act(async () => {
+  const target = button(label);
+  expect(target, label).toBeDefined();
+  target!.click();
+});
+const selectEvent = () => act(async () => {
+  const select = dialog()!.querySelector('select')!;
+  select.value = event.id;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+});
+
+async function openCalendar(connection = Promise.resolve(connected)) {
+  const googleCalendar = vi.fn(async (input: GoogleCalendarRequest): Promise<GoogleCalendarResult> => {
+    if (input.action === 'connect') return connection;
+    if (input.action === 'publish') return { ok: false, issue: 'conflict' };
+    return { ok: true, connection: null };
+  });
+  vi.stubGlobal('studio', { googleCalendar });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const proto = HTMLDialogElement.prototype;
+  const stub = !proto.showModal;
+  if (stub) {
+    proto.showModal = function () { this.open = true; };
+    proto.close = function () {
+      if (!this.open) return;
+      this.open = false;
+      this.dispatchEvent(new Event('close'));
+    };
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    if (stub) { Reflect.deleteProperty(proto, 'showModal'); Reflect.deleteProperty(proto, 'close'); }
+  });
+  const render = (identity = scope, data = snapshot) => act(async () => root.render(
+    <UiLanguageContext.Provider value="de">
+      <GoogleCalendarDialog scope={identity} snapshot={data} stale={false} />
+    </UiLanguageContext.Provider>));
+  await render();
+  expect(googleCalendar).not.toHaveBeenCalled();
+  await click(t.title);
+  expect(dialog()).toBeTruthy();
+  expect(googleCalendar).toHaveBeenCalledExactlyOnceWith({ ...scope, action: 'status',
+    sessionId: expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i) });
+  const session = { ...scope, sessionId: googleCalendar.mock.calls[0]![0].sessionId };
+  await click(t.connect);
+  expect(googleCalendar).toHaveBeenNthCalledWith(2, { ...session, action: 'connect' });
+  return { googleCalendar, session, render };
+}
+
+it('previews only active invitations and publishes the selected revision once on confirmation', async () => {
+  const { googleCalendar, session } = await openCalendar();
+  const select = dialog()!.querySelector('select')!;
+  expect(select.value).toBe('');
+  expect([...select.options].map(option => option.value)).toEqual(['', event.id]);
+  await selectEvent();
+  const preview = dialog()!.cloneNode(true) as HTMLDialogElement;
+  preview.querySelector('select')!.remove();
+  expect(preview.textContent).toContain(event.title);
+  expect(preview.textContent).toContain('14:25');
+  expect(preview.textContent).toContain('15:10');
+  expect(dialog()!.textContent).not.toContain(event.agenda);
+  expect(googleCalendar).toHaveBeenCalledTimes(2);
+  await click(t.add);
+  expect(dialog()!.textContent).toContain(t.problems.conflict);
+  expect(googleCalendar.mock.calls.slice(2)).toStrictEqual([
+    [{ ...session, action: 'publish', eventId: event.id, expectedRevision: event.revision }],
+  ]);
+});
+
+it('requires a new selection when the reviewed revision changes', async () => {
+  const { googleCalendar, render } = await openCalendar();
+  await selectEvent();
+  expect(button(t.add)?.disabled).toBe(false);
+  await render(scope, { ...snapshot, events: [{ ...event, revision: event.revision + 1 }] });
+  expect(button(t.add)?.matches(':enabled')).not.toBe(true);
+  expect(googleCalendar).toHaveBeenCalledTimes(2);
+});
+
+it.each(['close', 'member change'])('ends pending sign-in on %s and ignores its late result', async reason => {
+  let complete!: (result: GoogleCalendarResult) => void;
+  const pending = new Promise<GoogleCalendarResult>(resolve => { complete = resolve; });
+  const { googleCalendar, session, render } = await openCalendar(pending);
+  const nextScope = reason === 'close' ? scope : { ...scope, expectedMemberId: 'other' };
+  if (reason === 'close') await click(t.close);
+  else await render(nextScope);
+  expect(googleCalendar).toHaveBeenCalledWith({ ...session, action: 'close' });
+  expect(dialog()).toBeNull();
+  await click(t.title);
+  expect(googleCalendar).toHaveBeenLastCalledWith({ ...nextScope, action: 'status', sessionId: expect.any(String) });
+  expect(googleCalendar.mock.calls.at(-1)![0].sessionId).not.toBe(session.sessionId);
+  await act(async () => complete(connected));
+  expect(button(t.connect)?.disabled).toBe(false);
+  expect(dialog()!.querySelector('select')).toBeNull();
+});
+
+it('shows only calendar recovery after losing the create response and restores keyboard focus on cancel', async () => {
+  const { googleCalendar } = await openCalendar();
+  await selectEvent();
+  googleCalendar.mockResolvedValueOnce({ ok: false, issue: 'uncertain' })
+    .mockResolvedValueOnce({ ok: true, connection: { expiresAt: Date.now() + 60_000, calendar: 'creating', links: [] } });
+  await click(t.add);
+  expect(dialog()!.textContent).toContain(t.creationWarning);
+  expect(button(t.add)).toBeUndefined();
+  expect(dialog()!.querySelector('select')).toBeNull();
+  await click(t.resetCreation);
+  expect(document.activeElement).toBe(button(t.cancel));
+  await click(t.cancel);
+  expect(document.activeElement).toBe(button(t.resetCreation));
+  expect(googleCalendar).toHaveBeenCalledTimes(4);
+});
+
+it('does not present a stale receipt as confirmation of a new revision', async () => {
+  const { googleCalendar, render } = await openCalendar();
+  await selectEvent();
+  googleCalendar.mockResolvedValueOnce({ ok: true, connection: { calendar: 'ready', expiresAt: Date.now() + 60_000,
+    links: [{ eventId: event.id, revision: event.revision, pending: false }] } });
+  await click(t.add);
+  expect(dialog()!.textContent).toContain(t.saved);
+  await render(scope, { ...snapshot, events: [{ ...event, revision: event.revision + 1 }] });
+  expect(dialog()!.textContent).not.toContain(t.saved);
+  expect(button(t.update)).toBeUndefined();
+  expect(googleCalendar).toHaveBeenCalledTimes(3);
+});
+
+it('closes the connection if rechecking a pending transfer reports loss of access', async () => {
+  const { googleCalendar } = await openCalendar();
+  await selectEvent();
+  googleCalendar.mockResolvedValueOnce({ ok: false, issue: 'offline' })
+    .mockResolvedValueOnce({ ok: false, issue: 'access' });
+  await click(t.add);
+  expect(dialog()!.textContent).toContain(t.problems.access);
+  expect(dialog()!.textContent).not.toContain(t.connected);
+  expect(button(t.connect)?.disabled).toBe(false);
+});
+
+it('discards a late reply if the session expired during the transfer', async () => {
+  const { googleCalendar } = await openCalendar();
+  await selectEvent();
+  let resolve!: (value: GoogleCalendarResult) => void;
+  googleCalendar.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await click(t.add);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+  try {
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(button(t.connect)?.disabled).toBe(false);
+    await act(async () => resolve(connected));
+    expect(dialog()!.textContent).toContain(t.problems.expired);
+    expect(dialog()!.textContent).not.toContain(t.saved);
+    expect(dialog()!.querySelector('select')).toBeNull();
+  } finally { clock.mockRestore(); }
+});
+
+it('keeps recovery available when checking the missing calendar fails', async () => {
+  const { googleCalendar } = await openCalendar();
+  await selectEvent();
+  googleCalendar.mockResolvedValueOnce({ ok: false, issue: 'missingCalendar' })
+    .mockResolvedValueOnce({ ok: false, issue: 'offline' });
+  await click(t.add);
+  await click(t.resetCalendar); await click(t.confirm);
+  expect(dialog()!.textContent).toContain(t.problems.offline);
+  expect(button(t.resetCalendar)?.disabled).toBe(false);
+  expect(dialog()!.querySelector('select')).toBeNull();
+  expect(button(t.add)).toBeUndefined();
+});

@@ -1,0 +1,39 @@
+.google-calendar-dialog {
+  box-sizing: border-box;
+  width: min(490px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 22px 24px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 45px #0002;
+  font: 14px/1.5 'IBM Plex Sans Variable', 'Segoe UI', sans-serif;
+  overflow-wrap: anywhere;
+}
+.google-calendar-dialog::backdrop { background: rgb(18 18 21 / 30%); }
+.google-calendar-dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.google-calendar-dialog :is(header, footer, .google-calendar-disconnect) {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.google-calendar-dialog h2 { font-size: 20px; font-weight: 610; margin: 0; }
+.google-calendar-dialog p { margin: 0; }
+.google-calendar-dialog label { display: grid; gap: 5px; font-weight: 560; }
+.google-calendar-dialog select { min-width: 0; width: 100%; min-height: 40px; font: inherit; font-weight: 430; }
+.google-calendar-dialog button[type] { min-height: 38px; white-space: normal; }
+.google-calendar-dialog footer { justify-content: flex-end; }
+.google-calendar-dialog footer:empty { display: none; }
+.google-calendar-dialog [role=alert] { color: var(--danger); }
+.google-calendar-selection { font-variant-numeric: tabular-nums; }
+.google-calendar-selection strong { font-weight: 600; font-size: 16px; }
+.google-calendar-dialog .google-calendar-note, .google-calendar-selection small { color: var(--muted); font-size: 13px; }
+.google-calendar-disconnect { padding-top: 10px; border-top: 1px solid var(--border); }
+.google-calendar-disconnect .text-button { padding-inline: 0; }
+@media (max-width: 560px) {
+  .google-calendar-dialog { padding: 16px; }
+  .google-calendar-dialog button[type], .google-calendar-dialog select { min-height: 44px; }
+}
