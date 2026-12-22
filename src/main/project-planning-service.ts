@@ -55,9 +55,11 @@ function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
     const row=available.get(edit?.id);
     if (!row || !known.includes(edit.priority) || !Array.isArray(edit.after) || edit.after.length>8 ||
         new Set(edit.after).size!==edit.after.length || [...edit.after].some(id=>!row.after.includes(id)) ||
-        edit.area!==undefined && (!job.data.areas || !validPlanningArea(edit.area))) throw Error(invalid);
+        edit.area!==undefined && (!job.data.areas || !validPlanningArea(edit.area)) ||
+        edit.reference!==undefined && (!job.data.cardReferences || edit.reference!==true)) throw Error(invalid);
     available.delete(row.id);
-    return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area})};
+    return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area}),
+      ...(edit.reference && {reference:edit.reference})};
   });
 }
 
@@ -247,15 +249,18 @@ export class ProjectPlanningService {
         const deferred=new Map(held?.rows.map(row=>[row.id,row]));
         if (request.reviewed!==undefined && (!Array.isArray(request.reviewed) || request.reviewed.length>request.ideaIds.length))
           throw Error(invalid);
-        const reviewed=new Set(request.reviewed);
+        if (request.references!==undefined && (!before.cardReferences || !Array.isArray(request.references) ||
+            new Set(request.references).size!==request.references.length)) throw Error(invalid);
+        const reviewed=new Set(request.reviewed), references=new Set(request.references);
         const edits=request.ideaIds.map(id=>{
           const card=available.get(id);
           if (!card) throw Error(stale);
-          if (needsManualReview(effectiveKind(card,held,deferred.get(id))) && !reviewed.delete(id)) throw Error(invalid);
           const area=before.areas && deferred.get(id)?.area;
+          if (references.delete(id)) return {id,priority:'none' as const,after:[],reference:true as const,...(area && {area})};
+          if (needsManualReview(effectiveKind(card,held,deferred.get(id))) && !reviewed.delete(id)) throw Error(invalid);
           return {id,priority:transferPriority(card,held,deferred.get(id)),after:[],...(area && {area})};
         });
-        if (reviewed.size) throw Error(invalid);
+        if (reviewed.size || references.size) throw Error(invalid);
         return await this.promote(scope,{action:'apply',source:'ideas',digest:before.digest,
           columnId:request.columnId,reorder:true,edits,confirmed:true,...placeOf(request,before)},before);
       } finally { this.applying=false; }

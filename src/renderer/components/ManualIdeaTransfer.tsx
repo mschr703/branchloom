@@ -16,7 +16,7 @@ type Props = {
   busy: boolean;
   onOrder(ids: Set<string>): void;
   onBack(): void;
-  onConfirm(columnId: string, reviewed: string[], place?: PlanningPlace): void;
+  onConfirm(columnId: string, reviewed: string[], references: string[], place?: PlanningPlace): void;
 };
 
 /** Reorder the pending selection only. Both drag and keyboard end at the same confirmation screen. */
@@ -25,12 +25,21 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
   const cards = useMemo(() => new Map(state.cards.map(card => [card.id, card])), [state.cards]);
   const ids = [...sources];
   const saved = new Map(state.held?.rows.map(row => [row.id,row]));
-  const [reviewed, setReviewed] = useState(new Set<string>());
+  const [types, setTypes] = useState(new Map<string, string>());
   const needsReview = (id: string) => {
     const card = cards.get(id);
     return card && needsManualReview(effectiveKind(card, state.held, saved.get(id)));
   };
-  const unresolved = ids.filter(id => needsReview(id) && !reviewed.has(id));
+  /** A known concept is preset as a reference and shown again before confirmation. Mixed and unclear entries need a decision. */
+  const typeOf = (id: string) => {
+    const chosen = types.get(id);
+    if (chosen !== undefined) return chosen;
+    if (!needsReview(id)) return 'task';
+    const kind = effectiveKind(cards.get(id)!, state.held, saved.get(id));
+    return state.cardReferences && (kind === 'concept' || kind === 'reference') ? 'reference' : '';
+  };
+  const unresolved = ids.filter(id => !typeOf(id));
+  const references = ids.filter(id => typeOf(id) === 'reference');
   const [destination, setDestination] = useState('');
   const [checking, setChecking] = useState(false);
   const [place, setPlace] = useState<PlanningPlace>('end');
@@ -64,7 +73,8 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
 
   if (checking && target && complete && !unresolved.length) {
     const edits = ids.map(id => ({ id, priority: transferPriority(cards.get(id)!,state.held,saved.get(id)), after: [],
-      ...(state.areas && { area: saved.get(id)?.area }) }));
+      ...(state.areas && { area: saved.get(id)?.area }),
+      ...(typeOf(id) === 'reference' && { reference: true as const }) }));
     const preview = planningPreview(state.cards, edits, sources, true, true);
     return <>
       <PlanningConfirmation language={language} rows={preview.rows} preview={preview}
@@ -74,7 +84,8 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
         <button type="button" ref={edit} className="secondary-button" disabled={busy} onClick={() => setChecking(false)}>
           <ArrowLeft size={16} aria-hidden />{t('edit')}
         </button>
-        <button type="button" className="primary-button" disabled={locked} onClick={() => onConfirm(target.id, [...reviewed], state.placement && place)}>
+        <button type="button" className="primary-button" disabled={locked} onClick={() => onConfirm(target.id,
+          ids.filter(id => needsReview(id) && typeOf(id) === 'task'), references, state.placement && place)}>
           {busy ? t('saving') : t('apply') + ' (' + ids.length + ')'}
         </button>
       </footer>
@@ -107,15 +118,16 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
               }}>
               <GripVertical size={16} aria-hidden />
               <span className="pp-number">#{index + 1}</span>
-              <div className="pp-title"><bdi>{card.title}</bdi><small>{card.column}</small>
-                {needsReview(id) && <label className="pp-choice">
-                  <input type="checkbox" checked={reviewed.has(id)} disabled={locked} onChange={event => {
-                    const next = new Set(reviewed);
-                    if (event.target.checked) next.add(id); else next.delete(id);
-                    setReviewed(next);
-                  }} />{t(effectiveKind(card,state.held,saved.get(id))!)} · {t('asTask')}
-                </label>}
+              <div className="pp-title"><bdi>{card.title}</bdi><small>{card.column}
+                {needsReview(id) && <span>{t(effectiveKind(card, state.held, saved.get(id))!)}</span>}</small>
               </div>
+              {(state.cardReferences || needsReview(id)) && <select className="pp-as" aria-label={t('takeAs') + ' · ' + card.title}
+                value={typeOf(id)} disabled={locked} data-open={!typeOf(id) || undefined}
+                onChange={event => setTypes(new Map(types).set(id, event.target.value))}>
+                {!typeOf(id) && <option value="">{t('chooseType')}</option>}
+                <option value="task">{t('task')}</option>
+                {state.cardReferences && <option value="reference">{t('reference')}</option>}
+              </select>}
               <button type="button" className="icon-button" disabled={locked || index === 0}
                 aria-label={t('up') + ' · ' + card.title} onClick={() => move(id, index - 1)}><ArrowUp size={16} aria-hidden /></button>
               <button type="button" className="icon-button" disabled={locked || index === ids.length - 1}
@@ -128,7 +140,7 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
       <aside className="pp-inspector">
         <h3>{t('target')} · {ids.length}</h3>
         <p>{t('manualTarget')}</p>
-        {!!unresolved.length && <p role="status">{t('toReview')} · {unresolved.length}. {t('taskOnly')}</p>}
+        {!!unresolved.length && <p role="status">{t('toReview')} · {unresolved.length}. {t(state.cardReferences ? 'typeFirst' : 'taskOnly')}</p>}
         <div className="pp-destinations">
           {state.ideaColumns?.map(column => <button type="button" className="secondary-button" key={column.id}
             aria-pressed={destination === column.id} disabled={locked} onClick={() => setDestination(column.id)}

@@ -38,20 +38,23 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
       !change.edits.length || change.edits.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
   const ids = new Set<string>();
   const edits = Array.from(change.edits, edit => {
-    const area = ideas && !!edit && typeof edit === 'object' && 'area' in edit;
-    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || Object.keys(edit).length !== 3 + Number(area) ||
-        (area && !validPlanningArea(edit.area)) ||
+    const named = (key: 'area' | 'reference') => ideas && !!edit && typeof edit === 'object' && key in edit;
+    const area = named('area'), reference = named('reference');
+    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || Object.keys(edit).length !== 3 + Number(area) + Number(reference) ||
+        (area && !validPlanningArea(edit.area)) || (reference && edit.reference !== true) ||
         !uuid(edit.id) || ids.has(edit.id) || !CARD_PRIORITIES.some(p => p.value === edit.priority) ||
         !Array.isArray(edit.after) || edit.after.length > 8) throw Error(TEAM_ORDER_INVALID);
     ids.add(edit.id);
     const after = Array.from(edit.after);
     if (!after.every(uuid) || after.includes(edit.id) || new Set(after).size !== after.length)
       throw Error(TEAM_ORDER_INVALID);
-    return { id: edit.id, priority: edit.priority, after, ...(area && { area: edit.area }) };
+    return { id: edit.id, priority: edit.priority, after, ...(area && { area: edit.area }), ...(reference && { reference: true as const }) };
   });
   if (change.source === 'ideas') {
     // Every prerequisite must be in this same confirmed selection. Resolve all IDs before inserting a card.
-    if (edits.some(edit => edit.after.some(parent => !ids.has(parent)))) throw Error(TEAM_ORDER_INVALID);
+    // A reference never delivers a result, so it cannot be a prerequisite or wait for one.
+    for (const edit of edits) if (edit.reference) ids.delete(edit.id);
+    if (edits.some(edit => edit.reference ? edit.after.length : edit.after.some(parent => !ids.has(parent)))) throw Error(TEAM_ORDER_INVALID);
     checkCycles(new Map(edits.map(edit => [edit.id, new Set(edit.after)])));
     return { action: 'apply', source: 'ideas', confirmed: true, digest: change.digest, columnId: change.columnId,
       edits, reorder: true, ...(placed && { place: change.place }) };
@@ -214,6 +217,7 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
         teamIdeaPlanning(store, projectId, input, credential);
       if (result.cards.length > PLANNING_LIMIT || !result.ideaColumns) throw Error(TEAM_ORDER_INVALID);
       if (input.action === 'apply') {
+        if (!result.cardReferences && input.edits.some(edit => edit.reference)) throw Error(TEAM_ORDER_INVALID);
         if (result.created !== input.edits.length || result.cardIds?.length !== result.created) throw Error(PLANNING_CHANGED);
         // Only a client that names a place knows the list of new cards in the answer.
         if (!input.place) delete result.cardIds;

@@ -19,6 +19,9 @@ export function planningPreview(cards: PlanningCard[], draft: PlanningEdit[], se
     if (selected.has(card.id)) column.slots.push(column.count);
   }
 
+  // A reference never delivers a result. It cannot wait for a task, and no task can wait for it.
+  const references = new Set(draft.filter(row => row.reference && selected.has(row.id)).map(row => row.id));
+  const linked = (peer: string) => selected.has(peer) && !references.has(peer);
   const edits: PlanningEdit[] = [];
   let moved = 0, priorities = 0, links = 0, skipped = 0;
   const rows: PlannedRow[] = [];
@@ -28,19 +31,19 @@ export function planningPreview(cards: PlanningCard[], draft: PlanningEdit[], se
     const { card, position: from } = source;
     const column = columns.get(card.columnId)!;
     const to = ideas ? rows.length + 1 : reorder ? column.slots[column.next++]! : from;
-    const { id, priority } = suggestion;
+    const { id, reference } = suggestion, priority = reference ? 'none' : suggestion.priority;
     // Only selected ideas become cards. Links to unselected ideas have no destination.
-    const omitted = ideas ? suggestion.after.filter(peer => !selected.has(peer)) : [];
-    const after = suggestion.after.filter(peer => ideas ? selected.has(peer) : !card.after.includes(peer));
+    const omitted = ideas && !reference ? suggestion.after.filter(peer => !linked(peer)) : [];
+    const after = reference ? [] : suggestion.after.filter(peer => ideas ? linked(peer) : !card.after.includes(peer));
     const changed = ideas || from !== to || priority !== card.priority || !!after.length;
     rows.push({ card, suggestion: { ...suggestion, after }, from, to, changed, omitted });
     skipped += omitted.length;
     // Removing fixed points leaves the same permutation on the remaining selected slots.
     if (!changed) continue;
-    edits.push({ id, priority, after, ...(suggestion.area && { area: suggestion.area }) });
+    edits.push({ id, priority, after, ...(suggestion.area && { area: suggestion.area }), ...(reference && { reference }) });
     if (!ideas && from !== to) moved++;
     if (priority !== card.priority) priorities++;
     links += after.length;
   }
-  return { rows, edits, moved, priorities, links, skipped };
+  return { rows, edits, moved, priorities, links, skipped, references: references.size };
 }

@@ -1,5 +1,5 @@
 import { planningKinds, validPlanningArea, type HeldIdeas, type PlanningChoice, type PlanningEdit, type PlanningInventory,
-  type PlanningScope, type PlanningSuggestion } from '../shared/project-planning';
+  type PlanningKind, type PlanningScope, type PlanningSuggestion } from '../shared/project-planning';
 import type { StudioStore } from './store';
 
 const owner = ({projectId, team}: PlanningScope) => JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId]);
@@ -20,7 +20,8 @@ function choices(rows: PlanningChoice[]) {
   });
 }
 
-/** Reclassification is a local decision. Only explicitly chosen tasks can become cards. */
+/** Reclassification is a local decision. Only explicitly chosen tasks can become startable cards.
+ * A concept or reference can only arrive as a reference. Mixed and unclear entries need a decision first. */
 export function checkedChoices(suggestions: PlanningSuggestion[], edits: PlanningEdit[], input?: PlanningChoice[]) {
   const rows = choices(input ?? suggestions.map(({id, kind, timing, priority, area}) =>
     ({id,kind:kind ?? 'unclear',timing:timing ?? 'later',priority,...(area && {area})})));
@@ -28,7 +29,9 @@ export function checkedChoices(suggestions: PlanningSuggestion[], edits: Plannin
   if (rows.length !== suggestions.length || suggestions.some(row => !byId.has(row.id)) ||
       edits.some(edit => {
         const row = byId.get(edit.id);
-        return row?.kind !== 'task' || input && (row.priority !== edit.priority || !!row.area && row.area !== edit.area);
+        const kinds: (PlanningKind | undefined)[] = edit.reference ? ['concept', 'reference'] : ['task'];
+        return !kinds.includes(row?.kind) || input && (!edit.reference && row!.priority !== edit.priority ||
+          !!row!.area && row!.area !== edit.area);
       })) throw Error(invalid);
   return rows;
 }

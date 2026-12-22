@@ -2,10 +2,15 @@
 .pp-transfer .pp-row[draggable=true] { cursor: grab; }
 .pp-transfer .pp-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pp-transfer .pp-row > svg { flex: none; color: var(--muted); }
+.pp-dialog .pp-as { flex: none; width: 128px; min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.pp-dialog .pp-as[data-open] { border-color: var(--danger); }
 .pp-destinations { display: grid; gap: 8px; }
 .pp-destinations button { justify-content: flex-start; text-align: left; min-height: 38px; white-space: normal; overflow-wrap: anywhere; }
 .pp-destinations button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
 @media (max-width: 700px) {
   .pp-transfer .icon-button, .pp-destinations button { min-height: 44px; }
+  .pp-transfer .pp-row { flex-wrap: wrap; }
+  .pp-transfer .pp-title { flex-basis: calc(100% - 72px); }
+  .pp-dialog .pp-as { flex: 1; margin-left: 60px; }
   .pp-transfer .pp-row > svg { display: none; }
 }

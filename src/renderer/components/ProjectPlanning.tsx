@@ -123,8 +123,10 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
       setError(undefined);
       if (created) {
         const columnId = 'columnId' in action ? action.columnId : undefined;
+        const first = action.action === 'apply' ? action.edits.findIndex(edit => !edit.reference) :
+          action.action === 'transfer' ? action.ideaIds.findIndex(id => !action.references?.includes(id)) : -1;
         setReceipt({ count: reply.created ?? reply.applied ?? 0, column: reply.ideaColumns?.find(column => column.id === columnId)?.name,
-          first: reply.cardIds?.[0], recovered: reply.interrupted === 'saved', heldFailed: !!reply.heldUnavailable });
+          first: reply.cardIds?.[first], recovered: reply.interrupted === 'saved', heldFailed: !!reply.heldUnavailable });
       }
       setState(result);
       if (action.action === 'read' && chatGoal && result.jobGoal !== chatGoal) setEarlierJob(result.jobId);
@@ -299,8 +301,8 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
     </>}
     {state && (state.status === 'idle' || running) && <>
       {manual && choosing && <ManualIdeaTransfer state={state} language={language} sources={sources} busy={busy}
-        onOrder={setSources} onBack={leaveManual} onConfirm={(columnId, reviewed, place) => void request({ action: 'transfer',
-          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true, ...(reviewed.length && {reviewed}), ...(place && {place}) }, undefined, state.digest)} />}
+        onOrder={setSources} onBack={leaveManual} onConfirm={(columnId, reviewed, references, place) => void request({ action: 'transfer',
+          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true, ...(reviewed.length && {reviewed}), ...(references.length && {references}), ...(place && {place}) }, undefined, state.digest)} />}
       <div className="pp-body" hidden={manual}>
         {state.cards.length ? <PlanningInventoryList key={jobId} cards={state.cards} language={language} ideas={ideas} held={state.held}
           selection={choosing ? { sources, change: choose, disabled: busy } : undefined} /> :

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
+import { markCardReferences } from './card-reference';
 import { planningDescription } from './planning-description';
 import { linkSynthesisSourcesToCard } from './ideas';
 import { insertManualRunDependency } from './parallel-runs';
@@ -68,7 +69,8 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
       ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
         row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body)) });
   }
-  return { open, result: { cards, ideaColumns, areas: true as const, placement: true as const, digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
+  return { open, result: { cards, ideaColumns, areas: true as const, placement: true as const, cardReferences: true as const,
+    digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
 }
 
 /** New cards were appended in confirmed order. Existing cards only move back and keep their order, revision and evidence. */
@@ -106,6 +108,7 @@ export function localIdeaPlanning(store: StudioStore, projectId: string, change:
   for (const edit of change.edits) for (const parent of edit.after)
     insertManualRunDependency(store, cardIds.get(edit.id)!, cardIds.get(parent)!);
   const created = [...cardIds.values()];
+  markCardReferences(store, change.edits.flatMap(edit => edit.reference ? cardIds.get(edit.id)! : []));
   if (change.place === 'start') placeCardsFirst(store, change.columnId, created);
   return { ...inventory(store, projectId).result, created: created.length, cardIds: created };
 }

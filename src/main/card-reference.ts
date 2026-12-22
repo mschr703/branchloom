@@ -61,6 +61,13 @@ function preview(store: StudioStore, projectId: string, ids: string[]): Referenc
   });
 }
 
+/** The caller has confirmed these cards and holds the transaction. */
+export function markCardReferences({ db }: StudioStore, ids: string[]) {
+  const insert = db.prepare('INSERT INTO card_references(id,stamp,created_at) VALUES(?,?,?)');
+  const now = new Date().toISOString();
+  for (const id of ids) insert.run(id, randomUUID(), now);
+}
+
 function list(store: StudioStore, projectId: string): CardReference[] {
   return store.db.prepare(`SELECT c.id, c.title, col.name AS columnName, r.stamp FROM card_references r
     JOIN cards c ON c.id=r.id JOIN columns col ON col.id=c.column_id
@@ -85,9 +92,7 @@ export function localCardReferences(store: StudioStore, input: ReferenceRequest)
       if (current.some(card => card.reference) || cards.some(card => stamps.get(card.id) !== card.stamp)) throw Error(changed);
       const held = current.find(card => card.protection);
       if (held) throw Error(`„${held.title}“ ist geschützt und bleibt eine Aufgabe.`);
-      const insert = db.prepare('INSERT INTO card_references(id,stamp,created_at) VALUES(?,?,?)');
-      const now = new Date().toISOString();
-      for (const card of cards) insert.run(card.id, randomUUID(), now);
+      markCardReferences(store, cards.map(card => card.id));
     } else if (action === 'restore') {
       // The queue would pick the card up at once. Starting it must stay a separate decision.
       if (store.projectQueue(projectId).state === 'running') throw Error('Warteschlange zuerst pausieren.');

@@ -376,6 +376,64 @@ it('selects only the first tasks and requires reclassification and an explicit c
     choices:[{id:'card0',kind:'task'}, {id:'card1',kind:'task'}, {id:'card2',timing:'later'}, {id:'card3',timing:'now'}] });
 });
 
+it('takes a chosen concept to the board as a reference and opens the first real task afterwards', async () => {
+  const opened = vi.fn();
+  const suggestions: PlanningSuggestion[] = [
+    { ...make(1), kind: 'concept', timing: 'later', priority: 'high' },
+    { ...make(0), kind: 'task', timing: 'now', after: ['card1'] },
+    { ...make(2), kind: 'reference', timing: 'later' },
+    { ...make(3), kind: 'mixed', timing: 'later' },
+  ];
+  state = { ...ready, cardReferences: true, placement: true, suggestions, ideaColumns, unclassified: [] };
+  await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" onApplied={applied} onOpenCard={opened} />));
+  await click('.pp-open');
+  // The usual first step still offers tasks only.
+  await click('.pp-actions input');
+  expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(1);
+  await input('.pp-tools select', 'mixed');
+  expect(get<HTMLButtonElement>('.pp-select input').disabled).toBe(true);
+  expect(get('.pp-inspector').textContent).toContain('Lege zuerst den Typ fest');
+  await input('.pp-tools select', 'concept');
+  expect(get('.pp-inspector').textContent).toContain('Kommt als Referenz ins Board');
+  expect(get('.pp-inspector').textContent).not.toContain('Priorität');
+  expect(get('.pp-actions').textContent).toContain('Alle Treffer (1)');
+  await click('.pp-actions input');
+  await input('.pp-tools select', '');
+  expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(2);
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-summary').textContent).toContain('Referenz · 1');
+  expect([...document.querySelectorAll('.pp-confirm .pp-diff')].map(row => row.textContent)).toEqual([
+    'Als Referenz', expect.stringContaining('nicht als Aufgabe ausgewählt')]);
+  api.mockResolvedValueOnce({ ...initial, digest: 'second', ideaColumns, status: 'applied', created: 2, applied: 2, cardIds: ['info', 'work'] });
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'apply', edits: [
+    { id: 'card1', priority: 'none', after: [], reference: true }, { id: 'card0', priority: 'none', after: [] }] }));
+  await click('.pp-receipt button');
+  expect(opened).toHaveBeenCalledExactlyOnceWith('work');
+});
+
+it('lets people decide without a model which ideas become references', async () => {
+  state = { ...initial, cardReferences: true, ideaColumns, held: { changed: false, rows: [
+    { id: 'card1', kind: 'concept', timing: 'later', priority: 'high' }, { id: 'card2', kind: 'mixed', timing: 'later', priority: 'medium' },
+  ] } };
+  await open(ideaScope);
+  await click('.pp-actions input');
+  await click('.pp-transfer-open');
+  await click('.pp-destinations button');
+  const selects = () => [...document.querySelectorAll<HTMLSelectElement>('.pp-transfer .pp-as')].map(select => select.value);
+  // A known concept is preset and shown again before confirmation. A mixed entry needs a decision.
+  expect(selects()).toEqual(['reference', '', 'task', 'task']);
+  expect(get<HTMLButtonElement>('.pp-dialog > footer .primary-button').disabled).toBe(true);
+  await input('.pp-transfer .pp-row:nth-child(2) .pp-as', 'task');
+  await input('.pp-transfer .pp-row:nth-child(4) .pp-as', 'reference');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-summary').textContent).toContain('Referenz · 2');
+  api.mockResolvedValueOnce({ ...state, held: undefined, status: 'applied', applied: 4, created: 4 });
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'transfer', digest: 'first', columnId: 'todo', confirmed: true,
+    ideaIds: ['card1', 'card2', 'card0', 'card3'], reviewed: ['card2'], references: ['card1', 'card3'] });
+});
+
 it('shows held sources in order on a fresh read and blocks manual conversion of a mixed note without review', async () => {
   state = { ...initial, ideaColumns, held: { changed:false, rows:[
     {id:'card2',kind:'mixed',timing:'later',priority:'medium'}, {id:'card0',kind:'task',timing:'later',priority:'high'},
@@ -388,7 +446,7 @@ it('shows held sources in order on a fresh read and blocks manual conversion of 
   await click('.pp-transfer-open');
   await click('.pp-destinations button');
   expect(get<HTMLButtonElement>('.pp-dialog > footer .primary-button').disabled).toBe(true);
-  await click('.pp-transfer .pp-choice input');
+  await input('.pp-transfer .pp-as', 'task');
   await click('.pp-dialog > footer .primary-button');
   expect(api).toHaveBeenCalledTimes(1);
   api.mockResolvedValueOnce({ ...state, status:'applied', applied:1, created:1 });
@@ -470,7 +528,7 @@ it('filters remembered ideas by area and carries it into a transfer without a mo
   expect(get('.pp-row .pp-title').textContent).toContain('Keyboard');
   await click('.pp-row input');
   await click('.pp-transfer-open');
-  await click('.pp-transfer .pp-choice input');
+  await input('.pp-transfer .pp-as', 'task');
   await click('.pp-destinations button');
   await click('.pp-dialog > footer .primary-button');
   expect(get('.pp-confirm .pp-diff').textContent).toContain('Planungsbereich · Accessibility');
@@ -719,12 +777,12 @@ it('creates cards only after destination confirmation and warns about unselected
   await input('.pp-target select', 'triage');
   await click('.pp-row input');
   await click('.pp-scroll > :nth-child(2) .pp-row input');
-  expect(get('.pp-inspector').textContent).toContain('Diese Vorgänger fehlen');
+  expect(get('.pp-inspector').textContent).toContain('Diese Vorgänger sind nicht als Aufgabe ausgewählt');
   await click('.pp-order button:last-child');
   await click('.pp-dialog footer .primary-button');
   expect(api).toHaveBeenCalledExactlyOnceWith({ ...ideaScope, action: 'read' });
   expect(get('.pp-summary').textContent).toContain('Zielspalte · Triage');
-  expect(get('.pp-summary').textContent).toContain('Vorgänger nicht ausgewählt · 1');
+  expect(get('.pp-summary').textContent).toContain('Vorgänger ohne Verknüpfung · 1');
   expect(get('.pp-confirm .pp-row').textContent).toContain('#1 · Check tab order');
   expect(get('.pp-confirm').textContent).toContain('Neue Vorgänger · Check tab order');
   expect(get('.pp-confirm .pp-diff .pp-skipped').textContent).toContain('Keyboard');

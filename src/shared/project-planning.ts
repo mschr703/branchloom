@@ -40,6 +40,8 @@ export type PlanningInventory = {
   areas?: true;
   /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
   placement?: true;
+  /** Ideas only: a new card can be kept as a reference that no agent can start. */
+  cardReferences?: true;
   created?: number;
   /** New cards in confirmed order. Present only after a change that names a place. */
   cardIds?: string[];
@@ -53,6 +55,8 @@ export type PlanningEdit = {
   after: string[];
   /** Topic of a new card. Existing cards keep their own area. */
   area?: string;
+  /** Keep the new card for context only. It never waits for a task, and no task waits for it. */
+  reference?: true;
 };
 export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true } | ({
   action:'apply'; digest:string; confirmed:true;
@@ -80,7 +84,8 @@ export type PlanningSuggestion = PlanningEdit & {
 };
 export type ProjectPlanningRequest = PlanningScope & (
   {action:'read'} |
-  {action:'transfer'; source:'ideas'; digest:string; columnId:string; ideaIds:string[]; confirmed:true; reviewed?:string[]; place?:PlanningPlace} |
+  {action:'transfer'; source:'ideas'; digest:string; columnId:string; ideaIds:string[]; confirmed:true; reviewed?:string[];
+    references?:string[]; place?:PlanningPlace} |
   {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]; includeDescriptions?:boolean;
     profileKey?:string; rememberProfile?:true} |
   {action:'status' | 'stop' | 'discard'; jobId:string} |
