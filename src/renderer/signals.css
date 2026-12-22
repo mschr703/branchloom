@@ -316,7 +316,8 @@
 }
 :root[data-theme] .board-card-wrap > .task-card .task-card-footer { min-height: 32px; background: var(--surface); color: var(--muted); }
 :root[data-theme] .board-column .column-run-summary { display: none; }
-:root[data-theme] .board-column .column-header { min-height: 43px; align-items: center; }
+/* Same height with and without cards. A long column must not squeeze its own header. */
+:root[data-theme] .board-column .column-header { flex: none; min-height: 43px; padding-block: 5px; align-items: center; }
 :root[data-theme] .column-header-actions { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
 :root[data-theme] .column-header-add { display: inline-grid; place-items: center; width: 27px; height: 27px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
 :root[data-theme] .column-header-add:hover { border-color: var(--border); background: var(--surface); color: var(--text); }

@@ -123,6 +123,19 @@ const copy = {
     'The current version is not reachable. Your entry is kept; you can check the same change again.',
     'La version actuelle n’est pas accessible. Votre saisie est conservée ; vous pouvez vérifier à nouveau la même modification.',
     '无法访问当前版本。你的输入已保留，可以再次检查同一更改。', 'Текущая версия недоступна. Введённое сохранено; можно снова проверить то же изменение.'],
+
+  stop: ['Stopp anfordern', 'Request stop', 'Demander l’arrêt', '请求停止', 'Запросить остановку'],
+  stopping: ['Stopp wird angefordert…', 'Requesting stop…', 'Demande d’arrêt…', '正在请求停止…', 'Запрашиваем остановку…'],
+  stopQuestion: ['Agentenlauf auf dem anderen Gerät stoppen? Das Gerät erfährt es beim nächsten Kontakt. Die Karte bleibt belegt, bis es den Abschluss meldet.',
+    'Stop the agent run on the other device? The device learns about it at its next contact. The card stays occupied until it reports the end.',
+    'Arrêter l’exécution sur l’autre appareil ? Il l’apprendra au prochain contact. La carte reste occupée jusqu’à ce qu’il signale la fin.',
+    '停止另一台设备上的智能体运行？该设备会在下次联系时收到通知。在其报告结束之前，卡片保持占用。',
+    'Остановить запуск агента на другом устройстве? Устройство узнает об этом при следующем подключении. Карточка остаётся занятой, пока оно не сообщит о завершении.'],
+  stopFailed: ['Der Stopp ist nicht bestätigt. {0} Ein erneuter Versuch sendet dieselbe Anfrage und stoppt nichts doppelt.',
+    'The stop is not confirmed. {0} Trying again sends the same request and does not stop anything twice.',
+    'L’arrêt n’est pas confirmé. {0} Un nouvel essai envoie la même demande et n’arrête rien deux fois.',
+    '停止尚未确认。{0} 再次尝试会发送同一请求，不会重复停止。',
+    'Остановка не подтверждена. {0} Повторная попытка отправит тот же запрос и ничего не остановит дважды.'],
 } satisfies Record<string, [string, string, string, string, string]>;
 
 const index = { de: 0, en: 1, fr: 2, 'zh-CN': 3, ru: 4 } as const;

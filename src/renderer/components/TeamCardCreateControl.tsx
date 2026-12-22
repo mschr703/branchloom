@@ -5,7 +5,7 @@ import type { PendingTeamCardCreate } from '../../main/team-card-create-outbox';
 import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
-import { failureText } from '../failure-text';
+import { teamFailure } from '../team-failure';
 import { cardCreateLabels } from './team-card-create-language';
 
 export type TeamCardCreateHandle = { openInColumn(columnId: string): void };
@@ -84,7 +84,7 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
     if (!canCreate || !loading || offline) return;
     void readPending()
       .then((item) => { if (active) { setPending(item); setLoading(false); } })
-      .catch((reason: unknown) => { if (active) { setError(failureText(reason)); setLoading(false); } });
+      .catch((reason: unknown) => { if (active) { setError(teamFailure(reason, language ?? uiLanguage)); setLoading(false); } });
     return () => { active = false; };
   }, [readPending, canCreate, loading, offline]);
 
@@ -115,11 +115,11 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
         if (!saved) {
           if (command.before) { setPending(null); setOrderRejected(true); setOpen(false); return; }
           setPending(null); setOpen(true); setTitle(command.title); setColumnId(command.columnId);
-          setFormError(failureText(reason)); return;
+          setFormError(teamFailure(reason, language ?? uiLanguage)); return;
         }
         setPending(saved);
       } catch { /* Keep the uncertain command visible until storage and access can be checked. */ }
-      setError(failureText(reason));
+      setError(teamFailure(reason, language ?? uiLanguage));
     }
     finally { sending.current = false; setBusy(false); }
   };

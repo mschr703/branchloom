@@ -3,6 +3,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
 import { failureText } from '../failure-text';
+import { teamFailure } from '../team-failure';
 import { useUiLanguage } from '../ui-language';
 import { cardProposalLabels } from './team-card-proposal-language';
 import './card-team-draft.css';
@@ -31,7 +32,7 @@ export function CardTeamDraftSection(props: Props) {
 }
 
 function HostedCard(props: Props) {
-  const t = cardProposalLabels(useUiLanguage());
+  const language = useUiLanguage(), t = cardProposalLabels(language);
   const { projectId, cardId } = props;
   const focus = props.teamReviewFocus?.cardId === cardId ? props.teamReviewFocus : null;
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
@@ -51,7 +52,7 @@ function HostedCard(props: Props) {
       // Only a successful lookup can establish that local-only controls are safe to use.
       props.onWorkspace?.(id);
       if (!id && focus) setError(t('noTeam'));
-    }).catch((reason) => { if (active) setError(failureText(reason)); });
+    }).catch((reason) => { if (active) setError(teamFailure(reason, language)); });
     return () => { active = false; };
   }, [projectId, retry]);
 
@@ -73,7 +74,7 @@ function HostedCard(props: Props) {
 }
 
 function TeamCardContent({ workspaceId, projectId, cardId, cardTitle, updatedAt, teamReviewFocus, onTeamCardChanged }: Props & { workspaceId: string }) {
-  const t = cardProposalLabels(useUiLanguage());
+  const language = useUiLanguage(), t = cardProposalLabels(language);
   const [access, setAccess] = useState<TeamCardAccess | null>(null);
   const [error, setError] = useState('');
   const [refreshError, setRefreshError] = useState('');
@@ -105,7 +106,7 @@ function TeamCardContent({ workspaceId, projectId, cardId, cardTitle, updatedAt,
         const detail = failureText(reason);
         // Keep the protected offline draft on transport failure only. A denied read clears the displayed data.
         if (!/(?:^|: )Coordinator is unavailable\.$/.test(detail)) setAccess(null);
-        setError(detail);
+        setError(teamFailure(reason, language));
       }
     }
     void read();

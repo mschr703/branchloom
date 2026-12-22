@@ -4,6 +4,7 @@ import type { TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
+import { teamFailure } from '../team-failure';
 import { detailCopy } from './TeamCardBrief';
 import { draftLabels, type DraftText } from './team-draft-language';
 import './team-workspace-view.css';
@@ -545,7 +546,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     {!canEdit ? <p className="team-workspace-muted">{label('readOnly')}</p> : null}
     {children}
     </div>
-    {error ? <div className="team-card-sync-error inline-error" role="alert"><p>{'key' in error ? label(error.key) : error.message}</p>
+    {error ? <div className="team-card-sync-error inline-error" role="alert"><p>{'key' in error ? label(error.key) : teamFailure(error.message, language ?? uiLanguage)}</p>
       {!accessLost && <p>{label('keep')}</p>}
       {(!ready || canEdit || conflictText !== null) && <button type="button" className="text-button" onClick={() => {
         if (conflictText !== null) {

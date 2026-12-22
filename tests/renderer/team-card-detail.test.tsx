@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import type { SharedDraftState } from '../../src/renderer/components/TeamCardDraftEditor';
 
 let write: (state: SharedDraftState) => void;
@@ -124,6 +125,36 @@ it('shows readers the priority as a fact instead of a field', async () => {
   await f.click(f.sheet().querySelector('header .icon-button:last-child'));
   await f.openCard(shop);
   expect(facts()).toEqual([]);
+});
+
+it('names the chosen agent beside the next step and leads to the start', async () => {
+  const f = await open();
+  const choice = () => f.panel().querySelector<HTMLButtonElement>('.team-card-agent button');
+  await f.openCard(price);
+  // Nothing was chosen on this device. The first profile in the list is not a choice.
+  expect(choice()?.textContent).toBe('Agent wählen…');
+  await act(async () => {
+    const select = f.panel().querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
+    select.value = uuid(12); select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(choice()?.textContent).toBe('Local Codex · CLI-Standard');
+  await f.click(choice());
+  expect(document.activeElement).toBe(f.panel().querySelector('.remote-card-execution h4'));
+});
+
+it('starts with the agent saved for this project and shows none without the right to start', async () => {
+  localStorage.setItem(memberAgentPreferenceKey(workspaceId, projectId, memberId), uuid(12));
+  const owner = await open();
+  await owner.openCard(price);
+  expect(owner.panel().querySelector('.team-card-agent')?.textContent).toBe('Agent für diesen LaufLocal Codex · CLI-Standard');
+  const other = await open({ role: 'developer' });
+  await other.openCard(price);
+  expect(other.panel().querySelector('.team-card-agent')).toBeNull();
+});
+
+it('marks only the planning area as such on a board card', async () => {
+  const f = await open({ cards: [{ ...card(price, 'Price'), nextStep: 'Compare' }, { ...card(shop, 'Shop'), planningArea: 'Sales', nextStep: 'Open' }] });
+  expect([...f.host.querySelectorAll('.remote-card-plan .card-plan-area')].map(item => item.textContent)).toEqual(['Sales']);
 });
 
 it('says next to the start that open draft changes are not part of the task', async () => {

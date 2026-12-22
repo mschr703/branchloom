@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUiLanguage } from '../ui-language';
-import { failureText } from '../failure-text';
+import { teamFailure } from '../team-failure';
 import { cardFieldLabels } from './team-card-fields-language';
 import type { HostedCardAssigneeOptions } from '../../main/team-local-service';
 
@@ -10,7 +10,7 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId,
   updatedAt?: string;
   onRevision?: (revision: number | null) => void;
 }) {
-  const t = cardFieldLabels(useUiLanguage());
+  const language = useUiLanguage(), t = cardFieldLabels(language);
   const [options, setOptions] = useState<HostedCardAssigneeOptions | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [choice, setChoice] = useState('');
@@ -40,7 +40,7 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId,
       // A failed or revoked roster read must not leave the old member name or edit rights visible.
       currentOptions.current = null;
       setOptions(null); setLoaded(true);
-      setError(failureText(reason));
+      setError(teamFailure(reason, language));
     } finally {
       if (id === request.current) inFlight.current = false;
     }
@@ -80,7 +80,7 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId,
       pending.current = null;
       await refresh();
     } catch (reason) {
-      setError(failureText(reason));
+      setError(teamFailure(reason, language));
     } finally { busyRef.current = false; setBusy(false); }
   };
   return <div className="hosted-card-assignee">

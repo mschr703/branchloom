@@ -4,7 +4,7 @@ import { useUiLanguage } from '../ui-language';
 import { useEffect, useRef, useState } from 'react';
 import type { TeamCardPlanningRequest, TeamCardPlanningSource } from '../../main/team-card-planning-requests';
 import { validCalendarDate } from '../../shared/card-schedule';
-import { failureText } from '../failure-text';
+import { teamFailure } from '../team-failure';
 import { languageLocale } from '../language';
 import { cardProposalLabels } from './team-card-proposal-language';
 import './team-card-planning-requests.css';
@@ -85,7 +85,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         if (active && generation === currentGeneration) { setRequests(next); setHasConfirmedList(true); setListState('current'); setError('');
           setSourceReview((current) => current && next.some((request) => request.id === current.requestId) ? current : null); }
       } catch (reason) {
-        if (active && generation === currentGeneration) { setRequests([]); setHasConfirmedList(false); setListState('stale'); setSourceReview(null); setError(t('listFailed', failureText(reason))); }
+        if (active && generation === currentGeneration) { setRequests([]); setHasConfirmedList(false); setListState('stale'); setSourceReview(null); setError(t('listFailed', teamFailure(reason, language))); }
       } finally {
         pending = false;
         if (active && rerunWhenIdle && !offline && !document.hidden) { rerunWhenIdle = false; void load(true); }
@@ -119,7 +119,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
       proposalMutation.current = null;
       setRationale(''); setNotice(t('submitted'));
       setRefresh((value) => value + 1);
-    } catch (reason) { setError(failureText(reason)); }
+    } catch (reason) { setError(teamFailure(reason, language)); }
     finally { setBusy(false); }
   }
 
@@ -136,7 +136,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
     if (offline || sourceLoadingId) return;
     setSourceLoadingId(request.id); setError(''); setSourceReview(null);
     try { setSourceReview(await inspectSource(request)); }
-    catch (reason) { setError(t('sourceFailed', failureText(reason))); }
+    catch (reason) { setError(t('sourceFailed', teamFailure(reason, language))); }
     finally { setSourceLoadingId(null); }
   }
 
@@ -166,7 +166,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
         try { await onReload(); }
         catch { setError(t('acceptedNotLoaded')); }
       }
-    } catch (reason) { setError(failureText(reason)); }
+    } catch (reason) { setError(teamFailure(reason, language)); }
     finally { setBusy(false); }
   }
 

@@ -2,6 +2,7 @@ import type { LanguagePreference } from '../language';
 import { BoardTools, ResetBoardFilters } from './BoardTools';
 import { boardLabels, boardCount } from '../board-language';
 import { failureText } from '../failure-text';
+import { teamFailure } from '../team-failure';
 import { ColumnCards } from './ColumnCards';
 import { requireProjectMember } from '../project-member';
 import { teamCardNumbers } from '../team-card-numbers';
@@ -145,7 +146,7 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
       <span className="joint-report-hint">{supplementLabels(language)(card.supplement.state)}</span>}
     {!offline && card.coordination?.reportSharedAt && <span className="joint-report-hint">
       <Files size={13} aria-hidden="true" /> {t('sharedReport')} </span>}
-    {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span>{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
+    {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span className="card-plan-area">{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
     <CardPresenceLines language={language} cardId={card.id} people={people} members={members} />
     {(showReport || card.assigneeMemberId) && <span className="task-card-footer" data-report={report}>
       {showReport && <span className="task-card-agent-state" data-freshness={report === 'running' ? 'fresh' : report === 'uncertain' ? 'stale' : undefined}>
@@ -393,7 +394,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         }
       } catch (reason) {
         // An expired permission must not leave a previously resolved name visible.
-        if (live) { setMembers(null); setMemberNames({}); setRosterError(errorText(reason)); }
+        if (live) { setMembers(null); setMemberNames({}); setRosterError(teamFailure(reason, language)); }
       } finally { pending = false; }
     };
     void loadRoster();
@@ -478,7 +479,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       } catch (reason) {
         if (live) {
           setAgentList('error');
-          setWorkerErrors((current) => ({ ...current, [selectedId]: errorText(reason) }));
+          setWorkerErrors((current) => ({ ...current, [selectedId]: teamFailure(reason, language) }));
         }
       }
     };
@@ -635,8 +636,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const offline = Boolean(error && isTransportOutage(error));
   // Without a board there is nothing to search, filter or switch. Only a new attempt remains.
   const refused = Boolean(error && !offline && !board);
+  const explained = teamFailure(error, language);
   const refusal = /Team action is not permitted/.test(error) || error === t('denied') ? t('denied')
-    : /Team access was revoked/.test(error) ? t('accessEnded') : t('unreachable') + error;
+    : explained === error ? t('unreachable') + error : explained;
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 6_000);
@@ -970,6 +972,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {!selected.reviewSource && selected.nextStep && <div className="remote-card-next">
             <h4>{detailCopy(language)('next')}</h4><bdi>{selected.nextStep}</bdi>
           </div>}
+          {rights.canStartAgent && !offline && !selected.completedAt && agents.length > 0 && <dl className="team-card-fact team-card-agent">
+            <dt>{t('localAgent')}</dt><dd><button className="text-button" type="button" onClick={showExecution}>{profile
+              ? <><bdi>{profile.name}</bdi> · {modelOverride.trim() || profile.model || t('defaultCli')}</> : t('pickAgent')}</button></dd></dl>}
           <BoardCardLabels labels={selected.labels} expanded />
           {selected.reviewSource && <ReviewTaskSource source={selected.reviewSource} board={board}
             nextStep={selected.nextStep} openCard={offline ? undefined : switchDetail} />}
@@ -1100,14 +1105,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                   setPendingReports((current) => ({ ...current, [selected.id]: null }));
                   const pending = await window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selected.id });
                   setPendingReports((current) => ({ ...current, [selected.id]: pending }));
-                } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
+                } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: teamFailure(reason, language) })); }
                 finally { setBusyWorkerCards((current) => current.filter((id) => id !== selected.id)); }
               }}>{t('launch')}</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>{t('stop')}</button> : null}
                 {visibleMemberRun && visibleMemberRun.actorId === ownMemberId && ['succeeded', 'failed'].includes(visibleMemberRun.state) ? <button type="button" className="text-button" onClick={async () => {
                   try {
                     const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId: selected.id, runId: visibleMemberRun.id });
                     if (!path) setWorkerErrors((current) => ({ ...current, [selected.id]: t('missingTree') }));
-                  } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: errorText(reason) })); }
+                  } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: teamFailure(reason, language) })); }
                 }}>{t('openWorktree')}</button> : null}</div>}
               </TeamStepStart>
               {ownMemberId && visibleMemberRun && visibleMemberRun.actorId === ownMemberId && !offline &&

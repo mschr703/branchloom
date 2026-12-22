@@ -1,0 +1,51 @@
+import type { LanguagePreference } from './language';
+import { failureText } from './failure-text';
+
+const languages: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
+const reasons: [RegExp, string[]][] = [
+  [/^(?:Coordinator is unavailable|Coordinator request failed \(HTTP 5\d\d\))\.$/, [
+    'Der Teamserver ist gerade nicht erreichbar. Versuch es gleich noch einmal.',
+    'The team server is not reachable right now. Try again in a moment.',
+    'Le serveur d’équipe est injoignable pour le moment. Réessayez dans un instant.',
+    '目前无法连接团队服务器。请稍后重试。', 'Сервер команды сейчас недоступен. Повторите попытку чуть позже.']],
+  [/^Team access was revoked/, [
+    'Dein Teamzugang ist nicht mehr gültig. Frag den Team-Owner nach einer neuen Einladung.',
+    'Your team access is no longer valid. Ask the team owner for a new invitation.',
+    'Votre accès à l’équipe n’est plus valable. Demandez une nouvelle invitation au propriétaire.',
+    '你的团队访问权限已失效。请向团队所有者索取新邀请。', 'Ваш доступ к команде больше не действует. Попросите у владельца новое приглашение.']],
+  [/^Team action is not permitted/, [
+    'Dafür hast du in diesem Projekt kein Recht. Frag den Team-Owner oder einen Projekt-Admin.',
+    'You do not have the right to do this in this project. Ask the team owner or a project admin.',
+    'Vous n’avez pas ce droit dans ce projet. Adressez-vous au propriétaire ou à un administrateur du projet.',
+    '你在此项目中没有该权限。请联系团队所有者或项目管理员。', 'В этом проекте у вас нет такого права. Обратитесь к владельцу или администратору проекта.']],
+  [/^Team account changed/, [
+    'Das Teamkonto auf diesem Gerät hat gewechselt. Öffne das Projekt noch einmal.',
+    'The team account on this device has changed. Open the project again.',
+    'Le compte d’équipe de cet appareil a changé. Ouvrez à nouveau le projet.',
+    '此设备上的团队账户已切换。请重新打开项目。', 'На этом устройстве сменился аккаунт команды. Откройте проект заново.']],
+  [/team workspace is not saved on this device/, [
+    'Dieser Teamzugang ist auf diesem Gerät nicht gespeichert. Tritt dem Team hier noch einmal bei.',
+    'This team access is not saved on this device. Join the team here again.',
+    'Cet accès à l’équipe n’est pas enregistré sur cet appareil. Rejoignez à nouveau l’équipe ici.',
+    '此设备未保存该团队访问权限。请在此重新加入团队。', 'Этот доступ к команде не сохранён на устройстве. Присоединитесь к команде здесь ещё раз.']],
+  [/^Card changed\. Reload/, [
+    'Die Karte wurde inzwischen geändert. Lade den aktuellen Stand und entscheide dann neu.',
+    'The card has changed in the meantime. Load the current version, then decide again.',
+    'La carte a été modifiée entre-temps. Chargez la version actuelle, puis décidez à nouveau.',
+    '卡片已被更改。请加载当前版本后再决定。', 'Карточка тем временем изменилась. Загрузите текущую версию и решите заново.']],
+  [/^Team card is unavailable\.$/, [
+    'Diese Karte ist im Team nicht mehr verfügbar.', 'This card is no longer available in the team.',
+    'Cette carte n’est plus disponible dans l’équipe.', '团队中已无法使用此卡片。', 'Эта карточка больше недоступна в команде.']],
+  [/^Coordinator returned an invalid/, [
+    'Der Teamserver hat unerwartet geantwortet. Prüfe, ob Branchloom hier und beim Team-Owner aktuell ist.',
+    'The team server gave an unexpected answer. Check that Branchloom is up to date here and at the team owner.',
+    'Le serveur d’équipe a donné une réponse inattendue. Vérifiez que Branchloom est à jour ici et chez le propriétaire.',
+    '团队服务器返回了意外的响应。请检查此处和团队所有者的 Branchloom 是否为最新版本。',
+    'Сервер команды дал неожиданный ответ. Проверьте, обновлён ли Branchloom здесь и у владельца команды.']],
+];
+
+/** Says what a refused or failed team request means. An unknown reason stays as it is, so nothing gets hidden. */
+export function teamFailure(reason: unknown, language: LanguagePreference): string {
+  const message = failureText(reason);
+  return reasons.find(([pattern]) => pattern.test(message))?.[1][languages.indexOf(language)] ?? message;
+}

@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../ui-language';
+import { teamFailure } from '../team-failure';
 import { decisionCopy } from './decision-language';
 import { focusTeamRequest, TeamRequestGroup } from './TeamRequestGroup';
 import { languageLocale } from '../language';
@@ -7,7 +8,6 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamPlanBundleRequest } from '../../shared/team-whiteboard';
 import './team-plan-bundle-inbox.css';
 
-const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, focusRequestId, onOpenNode }: {
   workspaceId: string; projectId: string; board: CollaborativeTeamBoard | null; canDecide: boolean;
@@ -33,7 +33,7 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
       try {
         const next = await window.studio.listTeamPlanBundles({ workspaceId, projectId });
         if (active) { setRequests(next.filter((item) => item.projectId === projectId)); setError(''); setLoading(false); }
-      } catch (failure) { if (active) { setRequests([]); setError(messageOf(failure)); setLoading(false); } }
+      } catch (failure) { if (active) { setRequests([]); setError(teamFailure(failure, language)); setLoading(false); } }
       finally { pending = false; }
     };
     void load();
@@ -65,7 +65,7 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
       mutationIds.current.delete(key);
       setRequests((current) => current.map((item) => item.id === request.id ? result.request : item));
       setNotice(decision === 'approve' ? t.planAccepted : t.planRejected);
-    } catch (failure) { setError(`${messageOf(failure)} ${t.uncertain}`); }
+    } catch (failure) { setError(`${teamFailure(failure, language)} ${t.uncertain}`); }
     finally { setBusyId(''); }
   }
 

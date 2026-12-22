@@ -791,13 +791,6 @@ const labels = {
     'zh-CN': '你目前无权访问此项目。请联系团队所有者或项目管理员。',
     ru: 'Сейчас у вас нет доступа к этому проекту. Обратитесь к владельцу команды или администратору проекта.',
   },
-  accessEnded: {
-    de: 'Dein Teamzugang ist nicht mehr gültig. Frag den Team-Owner nach einer neuen Einladung.',
-    en: 'Your team access is no longer valid. Ask the team owner for a new invitation.',
-    fr: 'Votre accès à l’équipe n’est plus valable. Demandez une nouvelle invitation au propriétaire de l’équipe.',
-    'zh-CN': '你的团队访问权限已失效。请向团队所有者索取新的邀请。',
-    ru: 'Ваш доступ к команде больше не действует. Попросите у владельца команды новое приглашение.',
-  },
   gone: {
     de: 'Die angeforderte Karte ist nicht mehr verfügbar.',
     en: 'The requested card is no longer available.',
