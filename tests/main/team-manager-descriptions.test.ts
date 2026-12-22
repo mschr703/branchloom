@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import * as Y from 'yjs';
+import { setTeamMemberCodeAccess } from '../../src/main/coordinator-runtime';
 import { saveProjectChatThread } from '../../src/main/project-chat-history';
 import { StudioStore } from '../../src/main/store';
 import { applyTeamCardDraftUpdate } from '../../src/main/team-card-draft';
@@ -17,7 +18,7 @@ import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { checkedTeamManagerSettings, TeamRemoteClient } from '../../src/main/team-remote-client';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
-import type { TeamRole } from '../../src/main/team-workspace';
+import type { AssignableTeamRole, TeamRole } from '../../src/main/team-workspace';
 
 type Supplied = { id: string; title: string; column: string; description?: string; descriptionState?: string };
 type Citation = { id: string; quote: string };
@@ -28,7 +29,7 @@ function fixture() {
   onTestFinished(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
   const project = store.createProject({ name: 'Synthetic harbour', path: root });
   const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
-  const join_ = (role: Exclude<TeamRole, 'owner'>, name: string) => acceptTeamMemberInvite(store.db,
+  const join_ = (role: AssignableTeamRole, name: string) => acceptTeamMemberInvite(store.db,
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, role).secret, name);
   const agent = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
   const settings = { credential: owner.credential, agentId: agent.id, model: null, effort: null, initiative: 'attentive' as const };
@@ -96,16 +97,22 @@ it('shows an answer from descriptions only to members who may open them right no
   const card = f.card('Steg', 'Für den Belag sind sechs Bohlen eingeplant.');
   const developer = f.join('developer', 'Colleague');
   const admin = f.join('admin', 'Lead');
+  const planner = f.join('planner', 'Planner');
   const { reply } = await f.ask('Wie viele Bohlen braucht der Steg?', () => ({ answer: 'Es sind sechs Bohlen eingeplant.',
     citedCards: [{ id: card.id, quote: 'sechs Bohlen' }] }));
   const grant = (active: boolean) => setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
     developer.member.id, 'start_agent', active);
-  const hidden = () => {
-    const [seen] = f.list(developer.credential);
+  const hidden = (credential = developer.credential) => {
+    const [seen] = f.list(credential);
     expect(seen).toMatchObject({ id: reply.id, question: reply.question, restricted: true, citedCards: [] });
     expect(JSON.stringify(seen)).not.toMatch(/sechs|Steg"/);
     expect(seen!.body.trim()).not.toBe('');
   };
+  expect(f.list(admin.credential)).toEqual([reply]);
+  hidden(planner.credential);
+  setTeamMemberCodeAccess(f.store.db, admin.member.id, false);
+  hidden(admin.credential);
+  setTeamMemberCodeAccess(f.store.db, admin.member.id, true);
   expect(f.list(admin.credential)).toEqual([reply]);
   hidden();
   grant(true);

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { setTeamMemberCodeAccess } from '../../src/main/coordinator-runtime';
 import { StudioStore } from '../../src/main/store';
 import * as bases from '../../src/main/team-agent-base';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -14,7 +15,7 @@ import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { recoverTeamMemberReports } from '../../src/main/team-member-report-recovery';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { PlannerExecutor } from '../../src/main/workflow-planner';
-import type { TeamManagerProof } from '../../src/shared/team-manager-coordination';
+import { MANAGER_CODE_HIDDEN, type TeamManagerProof } from '../../src/shared/team-manager-coordination';
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
@@ -63,7 +64,11 @@ async function fixture() {
     return target;
   };
   const status = async () => (await host.teamManagerCoordination(scope)).groups[0]!;
-  return { scope, host, one, two, store, guest, owner, coordinatorUrl, save, a, b, execute, start, status, git };
+  const join_ = (role: 'planner' | 'admin') => {
+    const login = acceptTeamMemberInvite(store.db, createTeamMemberInvite(store.db, owner.credential, workspaceId, role).secret, role);
+    return { id: login.member.id, remote: client(login.member.id, login.credential) };
+  };
+  return { scope, host, one, two, store, guest, owner, coordinatorUrl, save, a, b, execute, start, status, git, join: join_ };
 }
 
 it('keeps recommendations read-only and binds paid analysis and approval to distinct live permissions', async () => {
@@ -195,3 +200,50 @@ it('reports general overlap even without a file contract and never promotes exit
   await two.reportMemberRun({ ...outcome, ...await start(two, b), changedPaths: ['other.lua'] });
   expect(await status()).toMatchObject({ state: 'unchecked', detail: expect.stringContaining('Funktionstest') });
 }, 25000);
+
+it('shows a planning-only member which runs ended but no file names, fingerprints or verdict about the code', async () => {
+  const { scope, host, one, two, save, a, b, start, status, join: invite } = await fixture();
+  const planner = invite('planner').remote;
+  await host.saveTeamCoordination(save);
+  const seen = async () => (await planner.teamManagerCoordination(scope)).groups[0]!;
+  const report = { state: 'succeeded' as const, exitCode: 0 };
+  const first = await start(one, a);
+  expect(await seen()).toMatchObject({ state: 'blocked', agreement: save.agreement, runs: [{ state: 'uncertain' }, { state: 'waiting' }] });
+  await one.reportMemberRun({ ...first, ...report, changedPaths: ['shop.json'], managerProof: proof('mapping') });
+  expect((await status()).runs[0]).toHaveProperty('digest');
+  expect(await seen()).toMatchObject({ state: 'waiting', runs: [{ state: 'finished', runId: first.runId }, { state: 'waiting' }] });
+  expect((await seen()).runs[0]).not.toHaveProperty('digest');
+  // Passed, failed and overlapping results look the same. The difference would already describe the code.
+  const outcomes = [
+    ['passed', { changedPaths: ['inventory.json'], managerProof: proof('records') }],
+    ['failed', { changedPaths: ['inventory.json'], managerProof: proof('records', 'b') }],
+    ['blocked', { changedPaths: ['inventory.json', 'shop.json'], managerProof: proof('records') }],
+  ] as const;
+  for (const [state, result] of outcomes) {
+    await two.reportMemberRun({ ...await start(two, b), ...report, ...result, changedPaths: [...result.changedPaths] });
+    expect(await status()).toMatchObject({ state, check: save.check });
+    const group = await seen();
+    expect(group).toMatchObject({ state: 'unchecked', detail: MANAGER_CODE_HIDDEN, runs: [{ state: 'finished' }, { state: 'finished' }] });
+    expect(JSON.stringify(group)).not.toMatch(/\.json|digest|[a-f0-9]{40}/);
+  }
+  const card = await planner.teamCoordination({ ...scope, cardId: a });
+  expect(card.group).toMatchObject({ agreement: save.agreement });
+  expect(card.group).not.toHaveProperty('check');
+}, 25_000);
+
+it('lets a paused admin change an agreement without seeing, replacing or losing its file check', async () => {
+  const { scope, host, store, save, a, join: invite } = await fixture();
+  const admin = invite('admin');
+  const group = (await host.saveTeamCoordination(save)).group!;
+  expect((await admin.remote.teamCoordination({ ...scope, cardId: a })).group).toMatchObject({ check: save.check });
+  expect(setTeamMemberCodeAccess(store.db, admin.id, false)).toBe(true);
+  const change = { ...save, groupId: group.id, expectedRevision: 1, check: undefined, agreement: 'Agree on units as well.' };
+  for (const check of [null, { ...save.check, mappingFile: 'guess.json' }])
+    await expect(admin.remote.saveTeamCoordination({ ...change, check })).rejects.toThrow('hat sich geändert');
+  const saved = await admin.remote.saveTeamCoordination(change);
+  expect(saved.group).toMatchObject({ revision: 2, agreement: change.agreement });
+  expect(saved.group).not.toHaveProperty('check');
+  expect((await host.teamCoordination({ ...scope, cardId: a })).group).toMatchObject({ revision: 2, check: save.check });
+  setTeamMemberCodeAccess(store.db, admin.id, true);
+  expect((await admin.remote.teamCoordination({ ...scope, cardId: a })).group).toMatchObject({ check: save.check });
+}, 25_000);

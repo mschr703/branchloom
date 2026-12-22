@@ -3,12 +3,14 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
-import type { TeamManagerCheck, TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal } from '../../src/shared/team-manager-coordination';
+import { MANAGER_CODE_HIDDEN, type TeamManagerCheck, type TeamManagerCoordinationOverview, type TeamManagerGroupStatus,
+  type TeamManagerProposal } from '../../src/shared/team-manager-coordination';
 import type { TeamCoordinationSave, TeamCoordinationTarget } from '../../src/shared/team-coordination';
 import { checkedAgreementOrder, TEAM_ORDER_CYCLE } from '../../src/shared/team-run-order';
 import { TeamManagerAttention } from '../../src/renderer/components/TeamManagerAttention';
 import { managerSignals, managerReportKey } from '../../src/renderer/team-manager-attention';
 import { managerMoments } from '../../src/renderer/manager-moments';
+import { mayHaveReport } from '../../src/renderer/team-manager-evidence';
 import { TEAM_RUN_READY, TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
 import { DeviceTeamManager } from '../../src/renderer/components/DeviceTeamManager';
 import { TeamMemoryView } from '../../src/renderer/components/TeamMemoryView';
@@ -47,7 +49,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function setup(report = overview, index = board) {
+async function setup(report = overview, index = board, rights = {}) {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const read = vi.fn(async (_input: typeof scope) => report);
@@ -60,7 +62,7 @@ async function setup(report = overview, index = board) {
   const teamBoard = vi.fn(async () => index);
   const teamWorkspace = vi.fn(async () => ({
     member: { workspaceId: scope.workspaceId, id: 'manager', role: 'admin', revokedAt: null },
-    projects: [{ id: scope.projectId, canAcceptPlan: true }, { id: 'other', canAcceptPlan: true }],
+    projects: [{ id: scope.projectId, canAcceptPlan: true, ...rights }, { id: 'other', canAcceptPlan: true }],
   }));
   const teamCoordination = vi.fn(async (target: TeamCoordinationTarget) => ({ ...target, canManage: true, group: null }));
   vi.stubGlobal('studio', { teamWorkspace, teamBoard, teamCoordination, saveTeamCoordination: save,
@@ -204,6 +206,21 @@ it('shows who waits for whom and supporting run facts without turning a finished
   expect(ui.panel().textContent).toContain('Gemeinsamer Test bestanden');
   expect(ui.panel().textContent).toContain('dddddddddd');
   expect(ui.panel().textContent).not.toContain('Feldnamen stimmen');
+});
+
+it('states that results need code access instead of calling them unchecked or offering a check', async () => {
+  const ended = { ...group, state: 'unchecked' as const, detail: MANAGER_CODE_HIDDEN,
+    runs: group.runs.map(run => ({ ...run, state: 'finished' as const, at: stamp, runId: 'run-' + run.cardId })) };
+  const ui = await setup({ ...overview, groups: [ended] }, board, { canReadCode: false });
+  await ui.click(ui.toggle());
+  expect(ui.panel().querySelector('small')?.textContent).toBe('Läufe beendet');
+  expect(ui.panel().textContent).toContain(MANAGER_CODE_HIDDEN);
+  expect(ui.panel().textContent).toContain(group.agreement);
+  expect(ui.panel().textContent).not.toMatch(/Ungeprüft|Feldprüfung|Test zeigen/);
+  ui.read.mockResolvedValue({ ...overview, groups: [{ ...ended, state: 'waiting', detail: 'Startet jede Karte.', runs: group.runs }] });
+  await tick();
+  expect(ui.panel().textContent).toContain('Wartet');
+  expect(ui.panel().textContent).not.toContain('Feldprüfung');
 });
 
 it('keeps automatic evidence visible while an explicit, profile-bound analysis runs and deduplicates results', async () => {
@@ -569,6 +586,10 @@ it('separates field matches, shared reports and current combined tests for the s
   expect(linked(finished({ runs: result.runs.map(r => ({ ...r, runId: null })) }))).toEqual([]);
   expect(linked(finished({ state: 'unchecked' }))[0]?.results).toBeUndefined();
   expect(linked(finished({ state: 'unchecked', check: undefined }))[0]?.results).toBe('report');
+  // Without code access there is nothing to review and no report to open.
+  const hidden = finished({ state: 'unchecked', check: undefined, detail: MANAGER_CODE_HIDDEN });
+  expect(linked(hidden)).toEqual([]);
+  expect(mayHaveReport(hidden)).toBe(false);
   data.cards[0]!.revision++;
   expect(linked(result)).toEqual([]);
 });

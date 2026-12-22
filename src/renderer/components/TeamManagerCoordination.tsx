@@ -12,6 +12,7 @@ import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { TeamJointReview } from './TeamJointResults';
 import { useUiLanguage } from '../ui-language';
 import { jointDiscrepancy, jointLabels } from '../manager-joint-checks';
+import { hiddenResults } from '../team-manager-evidence';
 import { areasForMember } from '../team-work-areas';
 import { TeamAreaPanel, useAreaExpiry } from './TeamWorkAreas';
 import { areaText } from './team-work-area-language';
@@ -21,6 +22,8 @@ import './team-manager-coordination.css';
 interface Props extends TeamManagerScope {
   memberId: string;
   canManage?: boolean;
+  /** Without code access no file check is offered or described. The coordinator withholds its contents. */
+  readsCode?: boolean;
   board: CollaborativeTeamBoard;
   offline: boolean;
   deviceSuggestions?: TeamManagerProposal[];
@@ -107,7 +110,7 @@ function waitingFor(group: TeamManagerGroupStatus, cards: Map<string, Card>) {
   return '';
 }
 
-function GroupEvidence({ group, cards, issue }: { group: TeamManagerGroupStatus; cards: Map<string, Card>;
+function GroupEvidence({ group, cards, issue, readsCode }: { group: TeamManagerGroupStatus; cards: Map<string, Card>; readsCode: boolean;
   issue?: ReturnType<typeof jointDiscrepancy> }) {
   const waiting = waitingFor(group, cards);
   const check = group.check;
@@ -138,7 +141,7 @@ function GroupEvidence({ group, cards, issue }: { group: TeamManagerGroupStatus;
       {group.combinedTest ? <p>Gemeinsamer npm-Test · <code title={group.combinedTest.head}>{group.combinedTest.head.slice(0, 10)}</code>
         {' · '}<time dateTime={group.combinedTest.at}>{asDate(group.combinedTest.at)}</time>
         {check && ' · Feldprüfung bestanden'}</p>
-        : <p>{check ? 'Die Feldprüfung vergleicht Feldnamen und einheitliche Datentypen.' : 'Keine Feldprüfung vereinbart.'} Ob die Funktionen zusammenspielen, muss ein Test zeigen.</p>}
+        : readsCode && <p>{check ? 'Die Feldprüfung vergleicht Feldnamen und einheitliche Datentypen.' : 'Keine Feldprüfung vereinbart.'} Ob die Funktionen zusammenspielen, muss ein Test zeigen.</p>}
     </details>
   </>;
 }
@@ -227,7 +230,7 @@ export function TeamManagerCoordination(props: Props) {
   return <ProjectManager key={[props.workspaceId, props.projectId, props.memberId, props.canManage].join('/')} {...props} />;
 }
 
-function ProjectManager({ workspaceId, projectId, memberId, canManage: workspaceAllows, board, offline, refresh, cardEditing, onEditing, onOpenCard,
+function ProjectManager({ workspaceId, projectId, memberId, canManage: workspaceAllows, readsCode = true, board, offline, refresh, cardEditing, onEditing, onOpenCard,
   onSelect, onSaved, onAccessDenied, deviceSuggestions, onOverview, review, standalone = false, workflow = false, canReorder = true, onSaving }: Props) {
   const panelId = useId();
   const language = useUiLanguage();
@@ -429,7 +432,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
       group.runs.some(run => run.cardId === id && run.state === 'finished' && run.digest));
     const stateLabel = !ready ? 'Letzter Stand' : stale ? 'Erneut prüfen' :
       group && (group.combinedTest ? group.combinedTest.state === 'passed' ? 'Gemeinsamer Test bestanden' : 'Gemeinsamer Test fehlgeschlagen'
-        : group.state === 'passed' && !matching ? 'Prüfbeleg fehlt' : status[group.state]);
+        : group.state === 'passed' && !matching ? 'Prüfbeleg fehlt' : hiddenResults(group) ? 'Läufe beendet' : status[group.state]);
     const suggestion = 'source' in item && item.source === 'manager' && item.suggestedPredecessorId;
     const advised = suggestion && directions(item, cards).find(pair => pair.before.id === suggestion);
     const fixed = advised && directions(item, cards).some(pair =>
@@ -452,7 +455,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
               onClick={() => setJoint(group.groupId)}>{jointLabels(language).open}</button>}
           {inspect && !standalone && <button className="text-button" type="button" disabled={cardEditing || !ready}
             onClick={() => { onSelect(inspect); setExpanded(false); }}>Verlauf</button>}
-          {canManage && (!group || item.cardIds.length === 2) &&
+          {canManage && (!group || (readsCode && item.cardIds.length === 2)) &&
             <button type="button" className="secondary-button small" disabled={!ready || cardEditing || busy || unavailable(item, cards)}
               onClick={() => { setNotice(''); setDraft(startEdit(item)); }}>
               {group ? group.check ? 'Feldprüfung ändern' : 'Feldprüfung einrichten' : 'Vorschlag prüfen'}
@@ -464,7 +467,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
         {advised && !fixed && !full(advised) && <p>Vorschlag für den Start&ensp;
           <bdi>{cardName(advised.before, advised.after)}</bdi> vor <bdi>{cardName(advised.after, advised.before)}</bdi>
         </p>}
-      </> : <GroupEvidence group={item} cards={cards} issue={issue} />}
+      </> : <GroupEvidence group={item} cards={cards} issue={issue} readsCode={readsCode} />}
       {group && ready && <TeamManagerNextStep group={group} cards={board.cards}
         onOpenCard={!cardEditing ? onOpenCard : undefined} />}
       {busy && canManage && <p>Änderungen sind nach dem Lauf möglich.</p>}
@@ -503,7 +506,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
           {!!choices.length && !conflict && <OrderChoice draft={draft} choices={choices} existing={existing}
             update={setDraft} disabled={!ready || locked || orderLocked || cardEditing} />}
           {!!choices.length && !existing && orderLocked && <p role="status">Die Reihenfolge lässt sich erst bei aktivem Projekt und ruhender Warteschlange festlegen.</p>}
-          {draft.item.cardIds.length === 2 && <CheckEditor draft={draft} cards={cards} update={setDraft} />}
+          {readsCode && draft.item.cardIds.length === 2 && <CheckEditor draft={draft} cards={cards} update={setDraft} />}
           <p>Die Agenten erhalten die Absprache und dürfen Fragen, Antworten und Hinweise austauschen. Es startet kein Lauf.</p>
           {saved && <p className="manager-wait">Die Bestätigung erstellt eine neue Version. Bisherige Meldungen und offene Fragen entfallen.</p>}
         </fieldset>

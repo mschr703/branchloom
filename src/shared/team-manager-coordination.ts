@@ -1,3 +1,6 @@
+/** Shown instead of any result that describes code. Older apps display it as an ordinary explanation. */
+export const MANAGER_CODE_HIDDEN = 'Die Läufe sind beendet. Ergebnisse und Prüfungen sehen Personen mit Zugriff auf den Code.';
+
 /** Shared projections. Proofs stay between a run and the coordinator. */
 export interface TeamManagerCheck {
   kind: 'json-fields';

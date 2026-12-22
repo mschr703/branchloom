@@ -3,7 +3,8 @@ import type Database from 'better-sqlite3';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { TeamAgentBase } from '../shared/team-agent-setup';
 import type { TeamCoordinationGroup } from '../shared/team-coordination';
-import type { TeamManagerCheck, TeamManagerGroupStatus, TeamManagerProof, TeamManagerRunStatus } from '../shared/team-manager-coordination';
+import { MANAGER_CODE_HIDDEN, type TeamManagerCheck, type TeamManagerGroupStatus, type TeamManagerProof,
+  type TeamManagerRunStatus } from '../shared/team-manager-coordination';
 import { collectManagerProof, compareManagerProofs, validManagerCheck, validManagerProof } from './team-manager-check';
 import { hasSupersededInput } from './team-run-handoff';
 import { combinedManagerTest } from './team-manager-combined';
@@ -77,7 +78,8 @@ type Row = { runId: string; state: string; at: string | null; code: number | nul
   planningArea: string | null; nextStep: string | null; plannedDueDate: string | null;
   proof: string | null; paths: string | null; revision: number | null };
 
-export function managerGroupResult(db: Database.Database, group: TeamCoordinationGroup, currentBase?: () => TeamAgentBase):
+/** Without `readsCode` the runs stay visible, but nothing that was derived from their files, commits or tests. */
+export function managerGroupResult(db: Database.Database, group: TeamCoordinationGroup, currentBase?: () => TeamAgentBase, readsCode = true):
   Pick<TeamManagerGroupStatus, 'runs' | 'state' | 'detail' | 'combinedTest'> {
   // Select the latest *start*, including failures. A later exit of a previous run can never replace it.
   const lookup = db.prepare(`SELECT b.run_id AS runId, b.origin = 'member' AS member, COALESCE(s.state, r.state) AS state,
@@ -132,7 +134,7 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
     const proof: unknown = row.proof && JSON.parse(row.proof);
     if (validManagerProof(proof)) receipts.set(cardId, proof);
     const digest = receipts.get(cardId)?.digest;
-    return { cardId, runId, at, state: 'finished', ...(digest ? { digest } : {}) };
+    return { cardId, runId, at, state: 'finished', ...(digest && readsCode ? { digest } : {}) };
   });
   const result = (state: TeamManagerGroupStatus['state'], detail: string) => ({ runs, state, detail });
   if (group.stale) return result('blocked', 'Die Karten haben sich geändert. Prüft die Absprache vor dem nächsten Lauf.');
@@ -153,6 +155,7 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
   if (runs.some((r) => r.state === 'failed')) return result('failed', 'Mindestens ein Lauf ist fehlgeschlagen oder wurde abgebrochen.');
   if (runs.some((r) => r.state === 'running')) return result('running', 'Nach Abschluss aller Läufe vergleicht der Manager die Ergebnisse.');
   if (runs.some((r) => r.state === 'waiting')) return result('waiting', 'Startet jede beteiligte Karte mit der aktuellen Absprache.');
+  if (!readsCode) return result('unchecked', MANAGER_CODE_HIDDEN);
   if (bases.size !== 1 || bases.has(null)) return result('blocked', 'Die Läufe brauchen denselben belegten Git-Ausgangsstand.');
   if (overlap) return result('blocked', 'Mehrere Karten ändern dieselbe Datei. Prüft die Überschneidung vor dem Zusammenführen.');
   if (limited) return result('unchecked', 'Die Liste der Änderungen könnte gekürzt sein. Prüft die Dateien gemeinsam.');

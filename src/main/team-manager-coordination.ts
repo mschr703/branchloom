@@ -47,6 +47,7 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
     const canManage = (actor.role === 'owner' || actor.role === 'admin')
       && teamMemberHasProjectCapability(store.db, actor.id, projectId, 'accept_plan');
     const manager = canManage && actor.role === 'owner' && modelAvailable ? readTeamManagerSettings(store, credential) : null;
+    const readsCode = teamMemberHasProjectCapability(store.db, actor.id, projectId, 'read_code');
     const canAnalyze = manager?.agentKind === 'codex' && manager.agentEnabled === true;
     const rows = store.db.prepare(`SELECT g.id, MIN(c.id) AS cardId,
       EXISTS (SELECT 1 FROM team_joint_check_status s WHERE s.group_id = g.id AND s.summary_json IS NOT NULL) AS shared
@@ -63,11 +64,11 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
       const cardIds = group.cards.map((card) => card.id);
       const expectedCards = Object.fromEntries(group.cards.flatMap((card) =>
         card.revision === undefined ? [] : [[card.id, card.revision]]));
-      const status = managerGroupResult(store.db, group, currentBase);
+      const status = managerGroupResult(store.db, group, currentBase, readsCode);
       const item: TeamManagerGroupStatus = { groupId: group.id, revision: group.revision, agreement: group.agreement, cardIds,
         expectedCards, expectedMessages: group.messages.length, stale: group.stale,
-        locked: busyCards(store.db, new Set(cardIds)), ...(group.check ? { check: group.check } : {}), ...status };
-      if (includeChecks && row.shared && !item.locked && !item.stale && !status.combinedTest &&
+        locked: busyCards(store.db, new Set(cardIds)), ...(group.check && readsCode ? { check: group.check } : {}), ...status };
+      if (includeChecks && readsCode && row.shared && !item.locked && !item.stale && !status.combinedTest &&
         status.state === (group.check ? 'passed' : 'unchecked')) {
         try {
           // Recheck the live contributions, their permissions and the exact fingerprint once per group.

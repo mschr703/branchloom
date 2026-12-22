@@ -1,4 +1,4 @@
-import type { TeamManagerGroupStatus } from '../shared/team-manager-coordination';
+import { MANAGER_CODE_HIDDEN, type TeamManagerGroupStatus } from '../shared/team-manager-coordination';
 import type { TeamCoordinationLink } from '../shared/team-coordination';
 
 /** A result needs one distinct, completed run per card on the current agreement. */
@@ -9,9 +9,14 @@ export function finishedGroup(group: TeamManagerGroupStatus) {
     group.cardIds.every(id => group.runs.some(run => run.cardId === id && run.runId && run.state === 'finished'));
 }
 
+/** The coordinator keeps results about code from this person. They can neither review them nor open a report. */
+export function hiddenResults(group: TeamManagerGroupStatus) {
+  return group.state === 'unchecked' && group.detail === MANAGER_CODE_HIDDEN;
+}
+
 /** A previously shared report remains a separate source even after a joint test. */
 export function mayHaveReport(group: TeamManagerGroupStatus) {
-  return finishedGroup(group) && (group.state === 'passed' || (group.state === 'unchecked' && !group.check));
+  return finishedGroup(group) && !hiddenResults(group) && (group.state === 'passed' || (group.state === 'unchecked' && !group.check));
 }
 
 export function reviewableGroup(group: TeamManagerGroupStatus) {

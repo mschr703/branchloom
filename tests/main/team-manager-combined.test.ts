@@ -13,6 +13,7 @@ import { StudioStore } from '../../src/main/store';
 import { recordTeamCoordinationLaunch, saveTeamCoordination } from '../../src/main/team-coordination';
 import { combinedManagerTest } from '../../src/main/team-manager-combined';
 import { managerGroupResult } from '../../src/main/team-manager-results';
+import { MANAGER_CODE_HIDDEN } from '../../src/shared/team-manager-coordination';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 
 vi.mock('node:child_process', { spy: true });
@@ -131,6 +132,9 @@ it('projects the existing npm check that actually exercised both card outputs at
   expect(status.state).toBe('passed');
   expect(status.combinedTest).toMatchObject({ state: 'passed', head: test.sourceHead, at: test.endedAt });
   expect(JSON.stringify(status)).not.toMatch(/Verified both inputs|verify\.js|\.json|branchloom-combined/);
+  const planning = managerGroupResult(db, f.group, undefined, false);
+  expect(planning).toEqual({ state: 'unchecked', detail: MANAGER_CODE_HIDDEN, runs: status.runs });
+  expect(JSON.stringify(planning)).not.toContain(test.sourceHead);
 }, 35_000);
 
 it('does not resurface an older combined pass after the other card tests its separate changes', () => {

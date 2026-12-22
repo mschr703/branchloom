@@ -26,6 +26,7 @@ interface Plan {
   board: CollaborativeTeamBoard;
   memberId: string;
   coordinate: boolean;
+  readsCode: boolean;
   reorder: boolean;
 }
 
@@ -42,7 +43,8 @@ function Workflows(props: Props) {
   const { data, error, refresh, interrupted } = useTeamProjectRead<Plan>(props, async (scope, { member, project }) => {
     const board = await window.studio.teamBoard(scope);
     const coordinate = (member.role === 'owner' || member.role === 'admin') && project.canAcceptPlan;
-    return { board, memberId: member.id, coordinate, reorder: coordinate && project.canManageTask };
+    return { board, memberId: member.id, coordinate, reorder: coordinate && project.canManageTask,
+      readsCode: project.canReadCode !== false };
   });
   const reload = () => { setRevision(value => value + 1); refresh(); };
   // A transport failure should not destroy an in-progress agreement. Keep
@@ -69,13 +71,13 @@ function Workflows(props: Props) {
     {denied || (error && !offline) ? <p role="alert">{error ?? t('denied')}</p>
       : !plan ? <p role="status">{t('loadingOrder')}</p>
       : <div hidden={offline} inert={offline}>
-          <PlanEditor key={[plan.memberId, plan.coordinate, plan.reorder].join('/')} {...props} {...plan}
+          <PlanEditor key={[plan.memberId, plan.coordinate, plan.reorder, plan.readsCode].join('/')} {...props} {...plan}
             offline={offline} onAccessDenied={deny} revision={revision} reload={reload} />
         </div>}
   </div>;
 }
 
-function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinate, reorder, board, onOpenCard,
+function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinate, reorder, readsCode, board, onOpenCard,
   registerLeaveGuard, onAccessDenied, revision, reload, offline }: Props & Plan & {
     offline: boolean; onAccessDenied: () => void; revision: number; reload: () => void;
   }) {
@@ -127,7 +129,7 @@ function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinat
           reload();
         } : undefined} />
       <TeamManagerCoordination {...scope} workflow canReorder={reorder} board={board} offline={offline}
-        refresh={revision} canManage={coordinate} onAccessDenied={onAccessDenied} onOpenCard={onOpenCard}
+        refresh={revision} canManage={coordinate} readsCode={readsCode} onAccessDenied={onAccessDenied} onOpenCard={onOpenCard}
         onSelect={setSelected} onEditing={setManagerEditing} onSaving={setSaving}
         cardEditing={agreementEditing || orderEditing || unlinking || saving} onSaved={id => { setSelected(id); reload(); }} />
       {!managerEditing && !unlinking && <section className="workflow-plan" aria-label={t('linkCards')}>

@@ -385,6 +385,8 @@ export function teamCoordination(store: StudioStore, input: TeamCoordinationTarg
     && teamMemberHasProjectCapability(store.db, actor.id, scope.projectId, 'accept_plan');
   const group = coordinationForCard(store, scope.cardId);
   const locked = busyCards(store.db, new Set(group?.cards.map((card) => card.id) ?? [scope.cardId]));
+  // The agreement is planning. Its file check names project files.
+  if (group && !teamMemberHasProjectCapability(store.db, actor.id, scope.projectId, 'read_code')) delete group.check;
   return { ...scope, canManage, locked, group };
 }
 
@@ -426,6 +428,8 @@ export function saveTeamCoordination(store: StudioStore, input: TeamCoordination
     const actor = requireTeamProjectCapability(db, input.credential, scope.projectId, 'accept_plan');
     const before = teamCoordination(store, input);
     if (!before.canManage) throw new Error(DENIED);
+    // Nobody replaces or removes a check they cannot see. Leaving it out keeps the saved one.
+    if (input.check !== undefined && !teamMemberHasProjectCapability(db, actor.id, scope.projectId, 'read_code')) throw new Error(CHANGED);
     if ((before.group?.id ?? null) !== groupId || (before.group?.revision ?? 0) !== expectedRevision) throw new Error(CHANGED);
     if (input.expectedMessages !== undefined && (before.group?.messages.length ?? 0) !== input.expectedMessages)
       throw new Error(CHANGED);
@@ -447,7 +451,7 @@ export function saveTeamCoordination(store: StudioStore, input: TeamCoordination
       return planHash(card);
     });
     const id = groupId ?? randomUUID();
-    const check = input.check === undefined ? before.group?.check : input.check;
+    const check = input.check === undefined ? coordinationForCard(store, scope.cardId)?.check : input.check;
     if (check && (cardIds.length !== 2 || !validManagerCheck(check, cardIds))) throw new Error(CHANGED);
     db.prepare(`INSERT INTO team_coordination_groups (id, workspace_id, project_id, revision, agreement, updated_by, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision = excluded.revision,
@@ -459,7 +463,7 @@ export function saveTeamCoordination(store: StudioStore, input: TeamCoordination
     db.prepare('DELETE FROM team_manager_checks WHERE group_id = ?').run(id);
     if (check) db.prepare('INSERT INTO team_manager_checks (group_id, revision, check_json) VALUES (?, ?, ?)')
       .run(id, expectedRevision + 1, JSON.stringify(check));
-    return { ...before, group: coordinationForCard(store, scope.cardId) };
+    return { ...before, group: teamCoordination(store, input).group };
   }).immediate();
 }
 

@@ -36,7 +36,7 @@ export function TeamMemoryView(props: Props) {
 /** Fetch one bounded, authenticated board index, then only the selected agreement. */
 function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCard, onEditing, registerLeaveGuard, restart }: Props & { restart: () => void }) {
   const viewer = useRef<string | null>(null);
-  const [reader, setReader] = useState<{ memberId: string; canManage: boolean } | null>(null);
+  const [reader, setReader] = useState<{ memberId: string; canManage: boolean; readsCode: boolean } | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<MemoryFilter>('all');
@@ -90,7 +90,7 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
         requireProjectMember(member, workspaceId, expectedMemberId);
         const project = projects.find((item) => item.id === projectId);
         if (!project || member.workspaceId !== workspaceId || !member.id || member.revokedAt) return clearDenied();
-        const identity = `${member.id}:${member.role}:${project.canAcceptPlan}:${project.canManageTask}`;
+        const identity = `${member.id}:${member.role}:${project.canAcceptPlan}:${project.canManageTask}:${project.canReadCode !== false}`;
         if (viewer.current && viewer.current !== identity) return restart();
         viewer.current = identity;
         const focusCardId = pinned.current?.id;
@@ -98,7 +98,8 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
           ...(focusCardId ? { focusCardId } : {}) });
         if (!active || pendingIndex.current !== updates) return;
         for (const [groupId, count] of updates) next = withQuestions(next, groupId, count);
-        setReader({ memberId: member.id, canManage: (member.role === 'owner' || member.role === 'admin') && project.canAcceptPlan });
+        setReader({ memberId: member.id, readsCode: project.canReadCode !== false,
+          canManage: (member.role === 'owner' || member.role === 'admin') && project.canAcceptPlan });
         setBoard(next); setOffline(false); setFailed(false);
       } catch (reason) {
         if (!active || pendingIndex.current !== updates) return;
@@ -162,7 +163,7 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
     </div>
     {offline && <p role="status">{t('offline')}</p>}
     {board && reader && !failed && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId}
-      memberId={reader.memberId} canManage={reader.canManage}
+      memberId={reader.memberId} canManage={reader.canManage} readsCode={reader.readsCode}
       board={board} offline={offline} refresh={refresh} cardEditing={cardEditing || reviewEditing} onOverview={setOverview}
       onOpenCard={onOpenCard} onEditing={setManagerEditing} onAccessDenied={clearDenied}
       onSelect={selectFromManager} onSaved={(id) => { selectFromManager(id); reload(); }} />}

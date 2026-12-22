@@ -1,6 +1,6 @@
 import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus, TeamManagerProposal } from '../shared/team-manager-coordination';
-import { finishedGroup, jointTest, reportTime, reviewableGroup } from './team-manager-evidence';
+import { finishedGroup, hiddenResults, jointTest, reportTime, reviewableGroup } from './team-manager-evidence';
 import { TEAM_RUN_WAITING } from '../shared/team-run-gate';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import type { LanguagePreference } from './language';
@@ -48,7 +48,7 @@ function problem(group: TeamManagerGroupStatus, cards: Card[], language: Languag
       check.recordsCardId);
     return item('failed', 'Ergebnisse passen noch nicht zusammen', 'Prüfe den letzten Bericht und die beteiligten Karten.');
   }
-  if ((group.state === 'unchecked' || group.state === 'passed') && finishedGroup(group) && !jointTest(group)) {
+  if ((group.state === 'unchecked' || group.state === 'passed') && finishedGroup(group) && !jointTest(group) && !hiddenResults(group)) {
     if (!reviewableGroup(group)) return item('check', 'Prüfnachweis fehlt',
       'Öffne die beteiligten Karten und prüfe, welche Nachweise zum aktuellen Stand vorliegen.');
     const discrepancy = jointDiscrepancy(group, new Map(cards.map(c => [c.id, c])), language);
