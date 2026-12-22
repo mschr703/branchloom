@@ -213,42 +213,52 @@ function breadcrumbSchema(siteUrl, label, route, homeLabel = 'Home', homeRoute =
   };
 }
 
-function softwareApplicationSchema(siteUrl) {
+function softwareApplicationSchema(siteUrl, home) {
   return {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
+    '@id': `${siteUrl}/#software`,
     name: SITE_FACTS.name,
     applicationCategory: 'DeveloperApplication',
     operatingSystem: 'Windows 11',
     softwareVersion: SITE_FACTS.releaseVersion,
     softwareRequirements: SITE_FACTS.osRequirement,
-    description: SITE_FACTS.shortDescription,
+    description: home.description,
+    featureList: home.pillars.map(pillar => pillar.heading),
     url: `${siteUrl}/`,
     downloadUrl: SITE_FACTS.installerUrl,
     releaseNotes: SITE_FACTS.releaseNotesUrl,
     license: SITE_FACTS.licenseUrl,
     image: `${siteUrl}${SITE_FACTS.ogImagePath}`,
     screenshot: `${siteUrl}/assets/media/atlas-board.png`,
-    featureList: [
-      'AI coding agent orchestration for Codex CLI, Claude Code, Gemini CLI, Antigravity CLI (preview), and custom commands',
-      'Isolated per-card Git worktrees and parallel runs (1 to 4 concurrent agents)',
-      'Read-only Conflict Radar across active and saved card worktrees',
-      'Kanban board, Table view, visual architecture Whiteboard, Ideas, and Project Memory',
-      'Team planning boards, roles, member-owned CLI runs, and quarantined review handoffs (preview)',
-      'Bounded in-app Git diff review and checked local git merge --ff-only integration queue',
-    ],
+    fileSize: SITE_FACTS.installerSizeLabel.split(' (')[0],
     sameAs: [SITE_FACTS.repoUrl],
   };
 }
 
-function webSiteSchema(siteUrl, { inLanguage = 'en', route = '/', description = SITE_FACTS.shortDescription } = {}) {
+function webSiteSchema(siteUrl, description) {
   return {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
+    '@id': `${siteUrl}/#website`,
     name: SITE_FACTS.name,
-    url: `${siteUrl}${route}`,
+    url: `${siteUrl}/`,
     description,
-    inLanguage,
+  };
+}
+
+function webPageSchema(siteUrl, page) {
+  const url = `${siteUrl}${page.route}`;
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${url}#webpage`,
+    name: page.title,
+    url,
+    description: page.description,
+    inLanguage: page.lang,
+    isPartOf: { '@id': `${siteUrl}/#website` },
+    about: { '@id': `${siteUrl}/#software`, name: SITE_FACTS.name },
   };
 }
 
@@ -437,11 +447,9 @@ async function main() {
         route: localizeRoute(langDef, '/'),
         basePath: '/',
         bodyHtml: renderHomeBody({ page: p.home, agents: bundle.agents, basePrefix, ui: bundle.ui }),
-        jsonLd: siteUrl
-          ? [
-              webSiteSchema(siteUrl, { inLanguage: langDef.htmlLang, route: homeHref, description: p.home.description }),
-              ...(langDef.code === 'en' ? [softwareApplicationSchema(siteUrl)] : []),
-            ]
+        // Define the site and software once. Localized WebPages reference the same IDs.
+        jsonLd: siteUrl && langDef.code === 'en'
+          ? [webSiteSchema(siteUrl, p.home.description), softwareApplicationSchema(siteUrl, p.home)]
           : [],
       },
       {
@@ -450,7 +458,7 @@ async function main() {
         route: localizeRoute(langDef, '/demo/'),
         basePath: '/demo/',
         breadcrumbLabel: bundle.demo.breadcrumb,
-        bodyHtml: renderDemoBody(bundle.demo, { langCode: langDef.code, links: { download: downloadHref, docs: docsHref } }),
+        bodyHtml: renderDemoBody(bundle.demo, { guide: bundle.guide, basePrefix, langCode: langDef.code, links: { download: downloadHref, docs: docsHref } }),
         extraStyles: ['/assets/demo.css'],
         extraScripts: ['/assets/demo.js'],
         jsonLd: siteUrl
@@ -463,7 +471,7 @@ async function main() {
         route: localizeRoute(langDef, '/multi-agent-orchestration/'),
         basePath: '/multi-agent-orchestration/',
         breadcrumbLabel: p.orchestration.breadcrumb,
-        bodyHtml: renderOrchestrationBody({ page: p.orchestration, agents: bundle.agents, basePrefix, ui: bundle.ui }),
+        bodyHtml: renderOrchestrationBody({ page: p.orchestration, agents: bundle.agents, basePrefix, ui: bundle.ui, guide: bundle.guide }),
         jsonLd: siteUrl
           ? [
               breadcrumbSchema(
@@ -558,7 +566,7 @@ async function main() {
         route: downloadHref,
         basePath: '/download/',
         breadcrumbLabel: p.download.breadcrumb,
-        bodyHtml: renderDownloadBody({ page: p.download, ui: bundle.ui }),
+        bodyHtml: renderDownloadBody({ page: p.download, ui: bundle.ui, guide: bundle.guide }),
         jsonLd: siteUrl
           ? [breadcrumbSchema(siteUrl, p.download.breadcrumb, downloadHref, homeLabel, homeHref)]
           : [],
@@ -590,7 +598,7 @@ async function main() {
         route: localizeRoute(langDef, '/compare/'),
         basePath: '/compare/',
         breadcrumbLabel: p.compare.breadcrumb,
-        bodyHtml: renderCompareBody({ page: p.compare, basePrefix, ui: bundle.ui }),
+        bodyHtml: renderCompareBody({ page: p.compare, basePrefix, ui: bundle.ui, guide: bundle.guide }),
         jsonLd: siteUrl
           ? [
               breadcrumbSchema(
@@ -644,6 +652,7 @@ async function main() {
   for (const page of publicRoutes) {
     const html = renderPage({
       ...page,
+      jsonLd: siteUrl ? [webPageSchema(siteUrl, page), ...page.jsonLd] : [],
       hreflangLinks: getHreflangAlternates(page.basePath),
       languageSwitcher: getLanguageSwitcher(page.langCode || 'en', page.basePath),
       buildContext,

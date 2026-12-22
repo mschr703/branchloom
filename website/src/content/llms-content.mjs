@@ -11,7 +11,7 @@ export function buildLlmsTxt(siteUrl) {
 Verified product baseline: ${SITE_FACTS.verifiedDate}
 Latest Windows release page: ${SITE_FACTS.releasesUrl}
 Verified Windows installer snapshot: ${SITE_FACTS.releaseTag} (${SITE_FACTS.releaseDate}, ${SITE_FACTS.signingStatus})
-Audited source checkout: main @ ${SITE_FACTS.sourceCommitShort} (source-ahead notes ${SITE_FACTS.sourceAheadNote})
+Verified source: ${SITE_FACTS.sourceAheadBaselineTag} at ${SITE_FACTS.sourceAuditCommit}
 Source license: ${SITE_FACTS.licenseName}. Commercial use requires a separate written license.
 
 ## Can two developers use Codex and Claude Code on the same project?
@@ -19,15 +19,24 @@ Source license: ${SITE_FACTS.licenseName}. Commercial use requires a separate wr
 Yes, in the team preview. Split a feature into two cards and assign a separate Git worktree to each task. One developer can run Codex CLI and the other Claude Code. Check file overlap, review each diff and run tests before accepting changes. The developers coordinate through tasks and reviews. The local coordinator requires the owner PC to stay awake with Branchloom open.
 
 - [Team preview and two-developer walkthrough](${url('/team-collaboration/')}#two-developer-walkthrough)
-- [How to separate parallel changes](${url('/multi-agent-orchestration/')})
+- [Run Codex and Claude Code in parallel on Windows](${url('/multi-agent-orchestration/')}#codex-claude-worktrees)
 - [Try the browser simulation](${url('/demo/')}): Uses fictional sample data and starts no real agents.
-- [Installer release notes](${SITE_FACTS.releaseNotesUrl}) and [audited source](${SITE_FACTS.repoUrl}/tree/${SITE_FACTS.sourceCommitShort}) document different versions.
+- [Installer release notes](${SITE_FACTS.releaseNotesUrl}) and [verified source](${SITE_FACTS.repoUrl}/tree/${SITE_FACTS.sourceAuditCommit})
+- [Verify the installer with PowerShell](${url('/download/')}#verify-installer)
 - [Documentation in English](${url('/docs/')}), [Deutsch](${url('/de/docs/')}), [Français](${url('/fr/docs/')}), [简体中文](${url('/zh-cn/docs/')}), [Español](${url('/es/docs/')}), [日本語](${url('/ja/docs/')}), [Português do Brasil](${url('/pt-br/docs/')}), [Русский](${url('/ru/docs/')})
+
+## Can I start from a Trello board?
+
+Select the Trello cards you need and import them into Ideas to refine their descriptions before creating Kanban tasks. You can also import directly into a board column. Importing cards does not start an agent. See [Trello import options](${SITE_FACTS.docsBaseUrl}/IMPORT.md).
+
+## What should I check before merging two agent results?
+
+Use separate worktrees for independent tasks. Check file overlap, review the diffs and test both changes together. For example, an offline map cache and its status banner can disagree about when a download has finished even when they touch different files. Worktrees are not a security sandbox. See [Conflict Radar](${SITE_FACTS.docsBaseUrl}/CONFLICT_RADAR.md) and [parallel runs](${SITE_FACTS.docsBaseUrl}/PARALLEL_RUNS.md).
 
 ## Core Pages
 
 - [Product Overview](${url('/')}): Core positioning, dual pillars (agent orchestration + visual planning), real desktop demos (source checkout captures), and supported coding agents.
-- [Interactive Workspace Demo](${url('/demo/')}): Browser-based interactive simulation of the Atlas sample project (Kanban/Table, Whiteboard draft promotion, simulated parallel Codex & Claude Code runs, Conflict Radar, Decision Inbox, and sample Diff Review — sample data only, no real agent execution).
+- [Interactive Workspace Demo](${url('/demo/')}): Browser-based interactive simulation of the Atlas sample project (Kanban/Table, Whiteboard draft promotion, simulated parallel Codex & Claude Code runs, Conflict Radar, Decision Inbox, and sample Diff Review with fictional data, no real agent execution).
 - [Multi-Agent Orchestration on Windows](${url('/multi-agent-orchestration/')}): Parallel runs (1-4 agents), isolated Git worktrees per card, conflict radar, time-boxed queues, Decision Inbox, Codex session resume, diff review, and fast-forward integration queue.
 - [Collaborative Planning & Team Workflows](${url('/team-collaboration/')}): Kanban and Table views on one card ID, visual architecture whiteboards, project memory, and Team workspace preview (roles, member-owned CLI runs, quarantined bundle handoff, and internal read-only iPhone TestFlight preview).
 - [Codex CLI on Windows](${url('/integrations/codex/')}): OpenAI Codex CLI detection, WinGet setup, interactive & one-shot JSONL runs, column reasoning effort, verified session resume, read-only planner/reviewer gates, and Team Memory preview tools.

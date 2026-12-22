@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveReleaseLocalization } from '../src/content/changelog-translations.mjs';
 import { getLocaleBundle } from '../src/content/i18n/index.mjs';
+import { escapeHtml } from '../src/templates/escape.mjs';
 import {
   BASE_PAGE_DEFS,
   getAllOfflineDocsEntries,
@@ -727,6 +728,28 @@ function checkHtmlQuality(html, route, { dir, mode, siteUrl, seenTrackEvents }) 
     // Validate 2026 Google & Schema.org compliance: no deprecated FAQPage rich results, no fabricated prices/ratings/reviews, exact BreadcrumbList parity
     const forbiddenKeys = new Set(['aggregateRating', 'offers', 'review']);
     assert.ok(ldBlocks.length >= 1, `${route}: expected at least 1 JSON-LD schema`);
+    const ofType = type => ldBlocks.filter(block => block['@type'] === type);
+    const pages = ofType('WebPage');
+    assert.equal(pages.length, 1, `${route}: expected a single WebPage`);
+    const [page] = pages;
+    assert.equal(page.url, siteUrl + route);
+    assert.equal(page['@id'], page.url + '#webpage');
+    assert.equal(page.isPartOf['@id'], siteUrl + '/#website');
+    assert.equal(page.about['@id'], siteUrl + '/#software');
+    assert.equal(page.inLanguage, html.match(/<html lang="([^"]+)"/)?.[1]);
+    assert.equal(escapeHtml(page.name), title);
+    assert.equal(escapeHtml(page.description), desc);
+    assert.equal(ofType('WebSite').length, route === '/' ? 1 : 0);
+    if (route === '/') assert.equal(ofType('WebSite')[0]['@id'], page.isPartOf['@id']);
+    const apps = ofType('SoftwareApplication');
+    assert.equal(apps.length, route === '/' ? 1 : 0);
+    if (route === '/') {
+      const release = JSON.parse(readFileSync(releaseJsonPath, 'utf8'));
+      assert.equal(apps[0]['@id'], page.about['@id']);
+      assert.equal(apps[0].softwareVersion, release.version);
+      assert.equal(apps[0].downloadUrl, release.installerUrl);
+      assert.equal(apps[0].releaseNotes, release.releaseNotesUrl);
+    }
 
     let sawBreadcrumbSchema = false;
 
@@ -980,6 +1003,7 @@ async function main() {
       }
 
       if (entry.key === 'docs') {
+        assert.ok(html.includes('Trello'), `${entry.route}: missing Trello import guidance`);
         const expectedOffHref = getOfflineDocsRoute(langDef);
         assert.ok(html.includes(`href="${expectedOffHref}"`), `${entry.route}: must link to localized offline docs ${expectedOffHref}`);
       }
@@ -1009,8 +1033,20 @@ async function main() {
         }
       }
 
+      if (entry.basePath === '/multi-agent-orchestration/') {
+        assert.ok(html.includes('id="codex-claude-worktrees"'));
+        for (const target of ['/integrations/codex/', '/integrations/claude-code/', '/demo/']) {
+          assert.ok(html.includes(`href="${localizeRoute(langDef, target)}"`), `${entry.route}: missing ${target}`);
+        }
+      }
+      if (entry.basePath === '/compare/') {
+        const workflow = localizeRoute(langDef, '/multi-agent-orchestration/');
+        assert.ok(html.includes(`href="${workflow}#codex-claude-worktrees"`));
+      }
       // Product-fact parity on every language's /download/
       if (entry.key === 'download') {
+        assert.ok(html.includes('id="verify-installer"'));
+        assert.ok(html.includes(`Get-FileHash -LiteralPath '.\\${release.installerName}' -Algorithm SHA256`));
         assert.ok(html.includes(release.tag), `${entry.route}: missing release tag ${release.tag}`);
         assert.ok(html.includes(release.installerSha256), `${entry.route}: missing exact SHA-256 ${release.installerSha256}`);
         assert.ok(html.includes('PolyForm Noncommercial'), `${entry.route}: missing PolyForm Noncommercial license name`);

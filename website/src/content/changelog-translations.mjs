@@ -102,6 +102,19 @@ export const CHANGELOG_LOCALIZED_UI = {
  * notes NEVER inherit outdated or mismatched translations.
  */
 export const CHANGELOG_TRANSLATIONS = {
+  'v0.1.26': {
+    originalLang: 'en',
+    sourceHash: 'ef0624bd308c223a',
+    summaries: {
+      de: { summary: 'Die Release-Notizen beschreiben die neue mehrsprachige Website, die interaktive Board-Demo im Browser und die überarbeiteten Beiträge zur Projektdokumentation.', highlights: [] },
+      fr: { summary: 'Les notes de version présentent le site multilingue, la démonstration interactive du tableau dans le navigateur et les nouveaux guides de contribution.', highlights: [] },
+      'zh-cn': { summary: '发布说明介绍了多语言网站、可在浏览器中操作的看板演示和更新后的贡献指南。', highlights: [] },
+      es: { summary: 'Las notas de la versión presentan el sitio multilingüe, la demo interactiva del tablero en el navegador y las guías de contribución actualizadas.', highlights: [] },
+      ja: { summary: 'リリースノートでは、多言語サイト、ブラウザーで操作できるボードのデモ、更新されたコントリビューションガイドを紹介しています。', highlights: [] },
+      'pt-br': { summary: 'As notas da versão apresentam o site multilíngue, a demonstração interativa do quadro no navegador e as orientações atualizadas para contribuições.', highlights: [] },
+      ru: { summary: 'В примечаниях к выпуску описаны многоязычный сайт, интерактивная демонстрация доски в браузере и обновлённое руководство для участников проекта.', highlights: [] },
+    },
+  },
   'v0.1.25': {
     originalLang: 'de',
     sourceHash: 'b1a0b1b1b1c038f6',

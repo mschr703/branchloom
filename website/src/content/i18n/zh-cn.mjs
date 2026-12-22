@@ -14,7 +14,7 @@ const FOOTER_SIGNING =
       ? '已签名'
       : '签名待核验';
 
-const SOURCE_AHEAD = `当前源码版本，领先于安装程序 ${SITE_FACTS.sourceAheadBaselineTag}`;
+const SOURCE_AHEAD = `源码版本 ${SITE_FACTS.sourceAheadBaselineTag}`;
 
 export const LOCALE_ZH_CN = {
   code: 'zh-cn',
@@ -189,11 +189,11 @@ export const LOCALE_ZH_CN = {
   pages: {
     home: {
       route: '/zh-cn/',
-      title: 'Branchloom — Windows 编程智能体编排与协作规划工作区',
+      title: 'Branchloom | 在 Windows 11 上规划项目并管理 AI 编程智能体',
       description: '在 Windows 11 上用看板和白板分配开发任务。在独立的 Git 工作树中并行运行 Codex CLI 和 Claude Code，检查冲突并在合并前审查差异。',
       hero: {
         heading: '协作规划，用你的智能体构建。',
-        lead: '将 AI 编程智能体编排与可视化项目规划融为一体的 Windows 桌面工作区。在隔离的 Git 工作树中运行 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI 或自定义命令——没有 AI 账号也能规划任务。',
+        lead: '无需 AI 账号，即可在 Branchloom 中用看板、表格或白板规划开发任务。在 Windows 11 上，让 Codex CLI 和 Claude Code 分别在独立的 Git 工作树中运行，合并前逐一审查代码差异。',
         primaryCta: { href: '/download/', label: `下载 Windows 版（${SITE_FACTS.releaseTag}）`, track: 'download_page_click' },
         secondaryCta: { href: SITE_FACTS.repoUrl, label: '在 GitHub 查看', external: true, track: 'github_repository_click' },
         demoLink: { href: '/demo/', label: '体验互动演示' },
@@ -233,11 +233,11 @@ export const LOCALE_ZH_CN = {
     },
     orchestration: {
       route: '/zh-cn/multi-agent-orchestration/',
-      title: 'Windows 多智能体编排 — Branchloom',
+      title: '如何在 Windows 上并行运行 Codex 和 Claude Code | Branchloom',
       description: '在 Windows 上借助隔离 Git 工作树、冲突检查、限时队列、Codex 会话恢复和差异审查并行运行多个 AI 编程智能体。',
       breadcrumb: '多智能体编排',
       heading: 'Windows 上的多智能体编排',
-      lead: '在同一面板中并行运行 Codex CLI、Claude Code、Gemini CLI、Antigravity CLI 或自定义命令，每张卡片串联任务说明、隔离工作树、实时终端与合并前审查。',
+      lead: '为每个智能体创建一张任务卡，并分别启用独立的 Git 工作树。Branchloom 会标出双方都改动过的文件，由你决定合并哪些更改。每个 CLI 都需要单独配置和登录。',
       sections: [
         { id: 'parallel-worktrees', heading: '基于隔离 Git 工作树的并行运行', body: '默认单个智能体在项目目录运行；为并行推进独立任务，可按卡片或步骤启用位于主目录之外的隔离 Git 工作树。', bullets: ['每个项目可配置 1–4 个并发智能体（默认 2），采用事务性 SQLite 槽位锁。', '每张卡片最多 8 个前置依赖，前置未通过验证前不会自动抢跑。', '明确边界：Git 工作树提供目录与分支隔离而非操作系统沙箱，CLI 仍使用你的本地用户权限。'] },
         { id: 'conflict-radar', heading: '跨工作树的只读冲突检查', body: '多个智能体在同项目运行时，Branchloom 基于真实 Git 路径定期检查已追踪、未追踪和已提交文件，提前预警路径重叠。', bullets: ['覆盖最多 20 个并发会话或同项目已保存工作树。', '在确认本地 git merge --ff-only 前再次校验，存在重叠时要求二次确认。', '定位为早期预警信号，而非自动合并冲突解决器。'] },
@@ -254,7 +254,7 @@ export const LOCALE_ZH_CN = {
     },
     collaboration: {
       route: '/zh-cn/team-collaboration/',
-      title: '可视化项目规划与团队协作 — Branchloom',
+      title: '团队协作规划与 AI 编程智能体 | Branchloom',
       description: '使用看板、表格、可视化白板和项目记忆规划软件——无需 AI 账号即可独自使用，或在团队预览中协同自有智能体。',
       breadcrumb: '规划与团队工作流',
       heading: '可视化项目规划与团队协作',
@@ -275,7 +275,7 @@ export const LOCALE_ZH_CN = {
     },
     download: {
       route: '/zh-cn/download/',
-      title: `下载 Windows 版 Branchloom ${SITE_FACTS.releaseTag} — Branchloom`,
+      title: `下载 Windows 版 Branchloom ${SITE_FACTS.releaseTag} | Branchloom`,
       description: `下载已核验的 Windows 11 安装程序 Branchloom ${SITE_FACTS.releaseTag}，核对 SHA-256 校验和与签名说明，或使用 Node.js 24 从源码构建。`,
       breadcrumb: '下载',
       heading: '下载 Windows 版 Branchloom',
@@ -317,7 +317,7 @@ export const LOCALE_ZH_CN = {
     },
     docs: {
       route: '/zh-cn/docs/',
-      title: '文档、产品事实与常见问题 — Branchloom',
+      title: '文档、产品事实与常见问题 | Branchloom',
       description: '可检索的 Branchloom 中文文档中心：Windows 11 快速入门、编程智能体 CLI、经核验的故障排查、产品事实与常见问题。',
       breadcrumb: '文档与产品事实',
       heading: '文档与已核验产品事实',
@@ -325,7 +325,7 @@ export const LOCALE_ZH_CN = {
       productFacts: [
         { label: '核验日期', value: SITE_FACTS.verifiedDate },
         { label: '已验证 Windows 安装包', value: `${SITE_FACTS.releaseTag}（${SITE_FACTS.releaseDate}，${FOOTER_SIGNING}）— 建议在 GitHub Releases 确认更新` },
-        { label: '审计源码版本', value: `main @ ${SITE_FACTS.sourceCommitShort}（含桌面录屏、5 语言 UI 与团队访问改进；${SOURCE_AHEAD}）` },
+        { label: '审计源码版本', value: `${SITE_FACTS.sourceCommitShort}（含桌面录屏、5 语言 UI 与团队访问改进；${SOURCE_AHEAD}）` },
         { label: '操作系统', value: 'Windows 11 桌面应用（Electron、TypeScript、React、SQLite）。暂无原生 macOS 或 Linux 桌面版。' },
         { label: '支持的编程智能体', value: 'Codex CLI、Claude Code、Gemini CLI、Antigravity CLI（预览）及自定义 CLI 命令。' },
         { label: '是否需要 AI 账号', value: '可选。看板、表格、白板、创意、日历和项目记忆均可无 AI 账号使用。' },
@@ -353,8 +353,8 @@ export const LOCALE_ZH_CN = {
       description: '从平台支持、许可证、编程智能体 CLI、Git 工作树、可视化规划与团队协作维度客观对比 Branchloom 与同类工具。',
       breadcrumb: '方案对比',
       heading: 'Branchloom 与其他编程智能体工作区对比',
-      lead: '不同多智能体工具在平台覆盖、开源许可、适配器数量和规划深度上各有取舍。下表基于 2026 年 12 月公开资料采用统一维度对比。',
-      criteriaNote: `参考来源：Branchloom 仓库（${SITE_FACTS.sourceAheadBaselineTag} / main @ ${SITE_FACTS.sourceCommitShort}）及 Kangentic、Vibe Kanban、Conductor 截至 2026 年 12 月公开文档。`,
+      lead: '团队选型时，先确认智能体在哪台电脑上运行，以及谁有权合并改动。个人开发者可以先按操作系统、支持的 CLI 和许可证筛选。',
+      criteriaNote: `参考来源：Branchloom 仓库（${SITE_FACTS.sourceAheadBaselineTag} / ${SITE_FACTS.sourceCommitShort}）及 Kangentic、Vibe Kanban、Conductor 截至 2026 年 12 月公开文档。`,
       rows: [
         { criterion: '桌面平台', branchloom: 'Windows 11 桌面端（Electron），暂无原生 macOS/Linux 版。', kangentic: 'macOS、Windows、Linux 桌面端（Electron）。', vibeKanban: '通过 npx vibe-kanban 启动的跨平台本地 Web UI（Rust + React）。', conductor: '原生 macOS 桌面应用。' },
         { criterion: '许可与价格', branchloom: 'PolyForm Noncommercial 1.0.0（非商用免费；商用需书面许可）。自带智能体账号。', kangentic: 'AGPL-3.0 开源（个人/OSS 免费）。自带账号。', vibeKanban: 'Apache-2.0 开源（本地免费；云服务已于 2026 年 4 月停运）。自带账号。', conductor: '闭源商业软件（提供免费本地 Mac 版及付费 Pro/Teams/Enterprise）。自带账号。' },
@@ -372,7 +372,7 @@ export const LOCALE_ZH_CN = {
     },
     codexIntegration: {
       route: '/zh-cn/integrations/codex/',
-      title: '在 Windows 上将 Codex CLI 与看板、Git 工作树结合 — Branchloom',
+      title: '在 Windows 上将 Codex CLI 与看板、Git 工作树结合 | Branchloom',
       description: '在 Branchloom 中运行本地 OpenAI Codex CLI：隔离 Git 工作树、按列推理强度、会话恢复、只读规划与差异审查。',
       breadcrumb: 'Codex CLI 集成',
       heading: '在 Windows 上用看板与隔离工作树运行 Codex CLI',
@@ -391,7 +391,7 @@ export const LOCALE_ZH_CN = {
     },
     claudeCodeIntegration: {
       route: '/zh-cn/integrations/claude-code/',
-      title: '在 Windows 上将 Claude Code 与看板、Git 工作树结合 — Branchloom',
+      title: '在 Windows 上将 Claude Code 与看板、Git 工作树结合 | Branchloom',
       description: '在 Branchloom 中运行本地 Anthropic Claude Code：看板、隔离 Git 工作树、按列选模型、差异审查与透明的适配器边界。',
       breadcrumb: 'Claude Code 集成',
       heading: '在 Windows 上用看板与隔离工作树运行 Claude Code',
@@ -410,7 +410,7 @@ export const LOCALE_ZH_CN = {
     },
     changelog: {
       route: '/zh-cn/changelog/',
-      title: 'Windows 版本历史与更新日志 — Branchloom',
+      title: 'Windows 版本历史与更新日志 | Branchloom',
       description: `Branchloom 在 GitHub Releases 已发布的 Windows 安装程序历史记录（最新核验版本：${SITE_FACTS.releaseTag}），含发布日期、大小与 SHA-256。`,
       breadcrumb: '更新日志',
       heading: '已发布的 Windows 版本历史',
@@ -422,7 +422,7 @@ export const LOCALE_ZH_CN = {
   demo: {
     ...DEMO_CONTENT_EN,
     route: '/zh-cn/demo/',
-    title: '互动工作区演示（Atlas 示例）— Branchloom',
+    title: '在线试用 Branchloom | 交互式看板演示',
     description: '在浏览器中使用 Atlas 示例数据体验 Branchloom。规划任务，模拟 Codex 和 Claude Code 并行执行，发现冲突并审查差异，无需安装。',
     breadcrumb: '互动演示',
     heading: '互动工作区模拟体验',

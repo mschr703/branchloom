@@ -1,6 +1,6 @@
 export const DEMO_CONTENT_EN = {
   route: '/demo/',
-  title: 'Interactive Workspace Demo (Atlas Sample) — Branchloom',
+  title: 'Try Branchloom online | Interactive Kanban demo',
   description:
     'Try Branchloom with sample data. Plan a feature, simulate parallel Codex and Claude Code runs and review the diff in your browser. No installation needed.',
   breadcrumb: 'Interactive Demo',

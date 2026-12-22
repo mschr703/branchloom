@@ -1,8 +1,26 @@
 {
   "repo": "mschr703/branchloom",
-  "syncedAt": "2026-12-18",
-  "latestTag": "v0.1.25",
+  "syncedAt": "2026-12-22",
+  "latestTag": "v0.1.26",
   "releases": [
+    {
+      "tag": "v0.1.26",
+      "version": "0.1.26",
+      "publishedAt": "2026-12-21",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.26",
+      "installerName": "Branchloom-Setup-0.1.26.exe",
+      "installerSizeLabel": "137.9 MiB",
+      "installerSha256": "19ad0c40a32e9f6bb137abc2f269f8db2d230ca9c317540273c5cfbad20a4e05",
+      "originalLang": "en",
+      "summary": "",
+      "highlights": [
+        "Clarify contribution guidance and add focused issue forms by @mschr703 in https://github.com/mschr703/branchloom/pull/27",
+        "Publish the multilingual Branchloom website and interactive demo by @mschr703 in https://github.com/mschr703/branchloom/pull/28",
+        "Link the interactive Atlas demo from all eight READMEs by @mschr703 in https://github.com/mschr703/branchloom/pull/29",
+        "Make the Branchloom demo clear across all eight READMEs by @mschr703 in https://github.com/mschr703/branchloom/pull/30",
+        "Use the desktop board in the browser demo and refresh release notes by @mschr703 in https://github.com/mschr703/branchloom/pull/31"
+      ]
+    },
     {
       "tag": "v0.1.25",
       "version": "0.1.25",
@@ -61,6 +79,7 @@
       "installerName": "Branchloom-Setup-0.1.22.exe",
       "installerSizeLabel": "133.7 MiB",
       "installerSha256": "e6c9c35fb6096e32567bf482ad60e2c8f80005d405c10f7e73c8d42aababd697",
+      "originalLang": null,
       "summary": "",
       "highlights": []
     },
@@ -72,6 +91,7 @@
       "installerName": "Branchloom-Setup-0.1.21.exe",
       "installerSizeLabel": "133.6 MiB",
       "installerSha256": "571252ad7b0de7d6ee2037846c8dbaeb000904bcb8fd098d112a9e35c9dd768d",
+      "originalLang": null,
       "summary": "",
       "highlights": []
     },
@@ -101,6 +121,7 @@
       "installerName": "Branchloom-Setup-0.1.19.exe",
       "installerSizeLabel": "133.5 MiB",
       "installerSha256": "1ddee6b62140c03d46a41d6ec1b62d6c5efd5159622d989f104e698d16f42e8c",
+      "originalLang": null,
       "summary": "",
       "highlights": []
     },
@@ -112,6 +133,7 @@
       "installerName": "Branchloom-Setup-0.1.18.exe",
       "installerSizeLabel": "133.5 MiB",
       "installerSha256": "2981f99cc7b38b219c8689cbf1f8d2f659af1c9c7f6f9ee7bc9cfebc4040350c",
+      "originalLang": null,
       "summary": "",
       "highlights": []
     },
@@ -123,6 +145,7 @@
       "installerName": "Branchloom-Setup-0.1.17.exe",
       "installerSizeLabel": "133.5 MiB",
       "installerSha256": "a5258fc72a927f67e0397d8ee8168d55e5370dd04570075be1d9f95d4aab3c8a",
+      "originalLang": null,
       "summary": "",
       "highlights": []
     },
@@ -134,8 +157,26 @@
       "installerName": "Branchloom-Setup-0.1.16.exe",
       "installerSizeLabel": "133.5 MiB",
       "installerSha256": "67b68c498eaf05c6917f1930152c595339bab3a940e2781b4ef68a2b712be0dd",
+      "originalLang": null,
       "summary": "",
       "highlights": []
+    },
+    {
+      "tag": "v0.1.15",
+      "version": "0.1.15",
+      "publishedAt": "2026-11-30",
+      "releaseUrl": "https://github.com/mschr703/branchloom/releases/tag/v0.1.15",
+      "installerName": "Branchloom-Setup-0.1.15.exe",
+      "installerSizeLabel": "133.5 MiB",
+      "installerSha256": "843de0566eb889ab409fef63a1ecfcb2b919f25e5e43a5a7764f1321a065aaaf",
+      "originalLang": "en",
+      "summary": "Branchloom 0.1.15 makes the two-device team preview easier to set up and troubleshoot.",
+      "highlights": [
+        "The invitation form reminds both members to use the same current Branchloom version and to keep the host's team access enabled.",
+        "If an older host omits the required project pause state, the member board stays closed and explains how to update both devices. Other invalid board responses are still rejected.",
+        "Team connection errors appear near the page heading. After a connection loss, the shared Board points to the host app, Tailscale, and the enabled team listener while keeping the last confirmed state visible.",
+        "The saved-connection text now describes the existing shared card and Whiteboard draft paths accurately."
+      ]
     }
   ]
 }

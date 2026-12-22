@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 const RELEASE = JSON.parse(readFileSync(new URL('./release.json', import.meta.url), 'utf8'));
 
 const SIGNING_STATE = RELEASE.signingState || 'unverified';
-const IS_AT_SOURCE_BASELINE = RELEASE.tag === RELEASE.sourceAheadBaselineTag;
 
 const SIGNING_DOWNLOAD_NOTES = {
   unsigned: `Verified release snapshot (${RELEASE.tag}, checked ${RELEASE.verifiedAt}). Unsigned community build: Windows SmartScreen may show an unrecognized publisher warning on first launch. Verify the SHA-256 checksum below or check GitHub Releases for newer builds.`,
@@ -24,9 +23,8 @@ const FOOTER_SIGNING_LABEL =
       ? 'signed'
       : 'signing unverified';
 
-const SOURCE_AHEAD_NOTE = IS_AT_SOURCE_BASELINE
-  ? `ahead of installer ${RELEASE.sourceAheadBaselineTag}`
-  : `audited at main @ ${RELEASE.sourceAuditCommit} — check ${RELEASE.tag} release notes`;
+// The source review is pinned independently of future installer syncs.
+const SOURCE_NOTE = `source checked at ${RELEASE.sourceAheadBaselineTag}`;
 
 export const SITE_FACTS = {
   name: 'Branchloom',
@@ -53,14 +51,14 @@ export const SITE_FACTS = {
   footerSigningLabel: FOOTER_SIGNING_LABEL,
   sourceAuditCommit: RELEASE.sourceAuditCommit,
   sourceAheadBaselineTag: RELEASE.sourceAheadBaselineTag,
-  sourceAheadNote: SOURCE_AHEAD_NOTE,
+  sourceAheadNote: SOURCE_NOTE,
   licenseName: 'PolyForm Noncommercial License 1.0.0',
   licenseUrl: 'https://github.com/mschr703/branchloom/blob/main/LICENSE',
   commercialLicenseDocUrl:
     'https://github.com/mschr703/branchloom/blob/main/docs/COMMERCIAL_LICENSING.md',
-  docsBaseUrl: 'https://github.com/mschr703/branchloom/blob/main/docs',
+  docsBaseUrl: `https://github.com/mschr703/branchloom/blob/${RELEASE.sourceAheadBaselineTag}/docs`,
   verifiedDate: RELEASE.verifiedAt,
-  sourceCommitShort: RELEASE.sourceAuditCommit,
+  sourceCommitShort: RELEASE.sourceAuditCommit.slice(0, 7),
   osRequirement: 'Windows 11 (64-bit desktop app)',
   sourceBuildRequirement: 'Windows 11, Node.js 24, Git (Visual Studio C++ Build Tools for native rebuilds)',
   ogImagePath: '/assets/og-image.png',
