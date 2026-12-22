@@ -148,7 +148,25 @@ it('rejects local paths, private content, unknown fields and malformed images wi
   expect((await remote.projectProfile(scope)).revision).toBe(0);
 });
 
+it.each(['React/Next.js', 'Node/Express.js', 'iOS/iPadOS/macOS'])('reads and saves the project name %s', async name => {
+  const { store, project, scope, remote } = await fixture();
+  const { projectId, workspaceId } = scope;
+  const setLegacyName = store.db.prepare('UPDATE projects SET name = ? WHERE id = ?');
+  setLegacyName.run(name, projectId);
+  const profile = { projectId, name, picture: null, revision: 0 };
+  expect(await remote.projectProfile(scope)).toEqual(profile);
+  expect((await remote.workspace(workspaceId)).projects).toMatchObject([{ id: projectId, name }]);
+
+  setLegacyName.run(project.name, projectId);
+  const change = { expectedRevision: 0, name, picture: null };
+  const saved = await remote.projectProfile({ ...scope, change });
+  expect(saved).toEqual({ ...profile, revision: 1 });
+  expect(store.project(projectId).name).toBe(name);
+  expect(await remote.projectProfile(scope)).toEqual(saved);
+});
+
 const privateProjectNames = [
+  'docs/plan.md', 'src/app.js', 'sample/.env', 'docs/../notes', 'Src/Index.js', 'Documents/Notes.md', 'Work/API/Client',
   '../sample/notes', './draft', 'docs/sample/notes', '..\\sample\\notes', '.\\draft', 'docs\\notes',
   'C:/sample/notes', 'BLB1.' + randomUUID(),
 ];
@@ -189,7 +207,7 @@ it('rejects unsafe or malformed descriptions on write and on receipt', async () 
   const profile = { projectId: scope.projectId, name: 'Board', picture: null, revision: 0 };
   for (const description of [' untrimmed ', 'a'.repeat(161), 'a\nb', 'a\u2028b', 'a\u202eb', 'sk-' + 'X'.repeat(32),
     'Notes in C:\\work\\sample\\notes', 'See /opt/sample/notes', 'file:///local/notes', '~/draft', '\\\\host\\share',
-    'See ../sample/notes', '.\\notes', 'See ./notes', 'See C:/work/draft']) {
+    'See ../sample/notes', '.\\notes', 'See ./notes', 'See C:/work/draft', 'iOS/iPadOS/macOS']) {
     const request = { ...scope, change: { ...change, description } };
     expect((await call(request)).status).toBe(400);
     await expect(remote.projectProfile(request)).rejects.toThrow();

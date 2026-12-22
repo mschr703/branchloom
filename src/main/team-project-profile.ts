@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { profileNameKey } from '../shared/team-profile';
 import { checkedProjectProfile, checkedProjectProfileInput, matchesProjectProfileEdit, projectProfileConflict, projectProfileTaken,
-  containsPrivateProjectText, validProjectDescription, validProjectLabel, validProjectProfileDetails, type ProjectProfile } from '../shared/team-project-profile';
+  containsPrivateProjectName, validProjectDescription, validProjectLabel, validProjectProfileDetails, type ProjectProfile } from '../shared/team-project-profile';
 import { sharedTeamTitle } from './sensitive-content';
 import { requireTeamProjectCapability } from './team-workspace';
 
@@ -21,7 +21,7 @@ type StoredProfile = Pick<ProjectProfile, 'name' | 'picture' | 'revision'> & {
 
 // Local projects created before sharing can have names that the profile editor would reject.
 export function sharedProjectTitle(name: string): string {
-  return containsPrivateProjectText(name) ? '[Sensitive title hidden]' : sharedTeamTitle(name);
+  return containsPrivateProjectName(name) ? '[Sensitive title hidden]' : sharedTeamTitle(name);
 }
 
 function sharedProfile(projectId: string, row: StoredProfile): ProjectProfile {

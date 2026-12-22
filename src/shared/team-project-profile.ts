@@ -19,12 +19,12 @@ export const projectProfileTaken = 'This project name is already in use.';
 const credentialAssignment = /(?:api[_-]?key|access[_-]?token|client[_-]?secret|secret[_-]?(?:access[_-]?)?key|github_token|password|passwort)["']?\s*[:=]\s*\S/i;
 
 export function validProjectLabel(value: unknown): value is string {
-  return validProfileName(value) && !containsPrivateProjectText(value);
+  return validProfileName(value) && !containsPrivateProjectName(value);
 }
 
 // Screen both directions before text crosses the client boundary. The server also checks sharedTeamTitle.
 const privateProjectPatterns = [
-  /(?:\bfile:|\\|[a-z]:\/|[.~]\/|(?:^|[^\p{L}\p{N}])\/\S|\/\S+[/.]\S)/iu,
+  /(?:\bfile:|\\|[a-z]:\/|[.~]\/|(?:^|[^\p{L}\p{N}])\/\S|\/\.)/iu,
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i,
   /(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})/,
   credentialAssignment,
@@ -34,13 +34,25 @@ const privateProjectPatterns = [
   /(?:\b(?:einladung(?:scode)?|kurzcode|invite(?:[ _-]?code)?|invitation(?:[ _-]?code)?)|\/cloud\/join)["' :=]+(?:[0-9A-HJKMNP-TV-Z]{4}[ -]?){3}[0-9A-HJKMNP-TV-Z]{4}/i,
 ];
 
-export function containsPrivateProjectText(value: string) {
-  return privateProjectPatterns.some(pattern => pattern.test(value));
+const relativePath = /\/\S+[/.]\S/;
+
+// A stack name may combine brands or acronyms with slashes. Keep this exception out of free text.
+function stackName(word: string) {
+  if (/^(?:docs?|src|lib|config|users|home|projects?|private|tmp|work)\//i.test(word)) return false;
+  const parts = word.split('/');
+  return parts.every(part => /^\p{L}[\p{L}\p{N}]*(?:\.js)?$/u.test(part) && /\p{Lu}/u.test(part)) &&
+    (parts.length === 2 || parts.some(part => /\p{L}\p{Lu}/u.test(part)));
+}
+
+export function containsPrivateProjectName(value: string) {
+  return privateProjectPatterns.some(pattern => pattern.test(value)) ||
+    value.split(/\s+/).some(word => relativePath.test(word) && !stackName(word));
 }
 
 export function validProjectDescription(value: unknown): value is string {
   return typeof value === 'string' && value.length <= projectDescriptionLimit && value === value.trim() &&
-    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) && !containsPrivateProjectText(value);
+    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) && !relativePath.test(value) &&
+    !privateProjectPatterns.some(pattern => pattern.test(value));
 }
 
 function exact(value: unknown, fields: string[]): value is Record<string, unknown> {
