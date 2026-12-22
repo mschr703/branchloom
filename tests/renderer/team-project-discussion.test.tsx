@@ -41,11 +41,7 @@ it('opens one sourced run from the card topic and keeps its cursor scoped to tha
     false, [{ id: cardId, title: 'Review setup' }]);
   try {
     await act(async () => { view.root.render(view.view()); });
-    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseFirstCard(view.host);
     expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
     expect(view.host.querySelector('.team-discussion-run-latest-checkpoint')).toBeNull();
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-link')!.click(); });
@@ -87,6 +83,11 @@ const fixedManager = { workspaceId, agentId: 'agent-id', agentName: 'Mira', agen
   agentEnabled: true, memberQuestionsEnabled: false, repliesSupported: true,
   model: null, effort: null, initiative: 'attentive', revision: 3, updatedAt: null };
 
+async function chooseFirstCard(host: HTMLElement) {
+  await act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-start')!.click(); });
+  await act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-picker button[title]')!.click(); });
+}
+
 function mount(api: Record<string, unknown>, canPost = true,
   topicCards: Array<{ id: string; title: string }> = [], canAskManager = false, canPropose = false, onDraftWork?: (held: boolean) => void) {
   Object.defineProperty(window, 'studio', { configurable: true, value: {
@@ -108,6 +109,43 @@ function mount(api: Record<string, unknown>, canPost = true,
       topicCards={topicCards} focusTopic={focusTopic} active={active} />;
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
+
+it('lists two active conversations and searches 300 cards even though the board has only 200 loaded', async () => {
+  const cards = Array.from({ length: 300 }, (_, i) => ({ id: 'key-' + i, title: 'Card ' + i }));
+  const topicCards = cards.slice(0, 200);
+  const topicCatalog = { version: 'a'.repeat(64), truncated: false };
+  const page = { messages: [], topicCardIds: ['key-250', 'archived', 'key-7'], topicCatalog };
+  const teamDiscussionPage = vi.fn().mockResolvedValueOnce({ ...page, topicCatalog: { ...topicCatalog, cards } })
+    .mockResolvedValue(page);
+  const postTeamProjectMessage = vi.fn();
+  const view = mount({ teamDiscussionPage, postTeamProjectMessage }, true, topicCards);
+  const titles = () => [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-channels button[title]')].map(b => b.title);
+  try {
+    await act(async () => view.root.render(view.view()));
+    expect(titles()).toEqual(['Card 250', 'Card 7']);
+    expect(view.host.textContent).not.toContain('Card 299');
+    expect(teamDiscussionPage).toHaveBeenCalledOnce();
+    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
+    expect(select.options).toHaveLength(4);
+    await act(async () => { select.value = 'pick'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    const search = view.host.querySelector<HTMLInputElement>('.team-discussion-picker input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'card 299');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(view.host.querySelectorAll('.team-discussion-picker button[title]')).toHaveLength(1);
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-picker button[title]')!.click(); });
+    expect(teamDiscussionPage).toHaveBeenCalledTimes(2);
+    expect(teamDiscussionPage).toHaveBeenLastCalledWith(expect.objectContaining({ topicCardId: 'key-299', catalogVersion: topicCatalog.version }));
+    expect(titles()).toEqual(['Card 250', 'Card 7']);
+    expect(view.host.querySelector('.team-discussion-topic h3')?.textContent).toBe('Card 299');
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    teamDiscussionPage.mockRejectedValueOnce(Error('Team access was revoked'));
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+    expect(titles()).toEqual([]);
+    expect(view.host.textContent).not.toContain('Card 299');
+  } finally { await view.unmount(); }
+});
 
 it('marks a public question for owner review without contacting or impersonating the manager', async () => {
   const postTeamProjectMessage = vi.fn(async input => ({ message: sample({ ...input, authorId: memberId }) }));
@@ -171,11 +209,7 @@ it('shows one sourced reservation-end notice in the card topic without a second 
       hasMore: false, observedAt: now }) }, false, [{ id: cardId, title: 'Review setup' }]);
   try {
     await act(async () => { view.root.render(view.view()); });
-    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseFirstCard(view.host);
     expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
     expect(view.host.querySelectorAll('.team-discussion-run-updates > ol')).toHaveLength(1);
     expect(view.host.textContent).toContain('Quelle #24');
@@ -274,7 +308,7 @@ it('makes a sourced, editable proposal for a current card and leaves acceptance 
     expect(draftWork).toHaveBeenLastCalledWith(true);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     try {
-      await act(async () => { view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-channels button')[1]!.click(); });
+      await chooseFirstCard(view.host);
       expect(confirm).toHaveBeenCalledOnce();
       expect(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')?.value)
         .toBe('The team agreed to review ownership.');
@@ -751,11 +785,7 @@ it('shows only source-backed run notices for the selected card topic', async () 
   try {
     await act(async () => { view.root.render(view.view()); });
     expect(view.host.textContent).not.toContain('Agentenlauf');
-    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseFirstCard(view.host);
     expect(view.host.textContent).toContain('Fehler gemeldet');
     expect(view.host.textContent).toContain('Quelle #17');
     expect(view.host.textContent).toContain('Zuletzt abgerufen');
@@ -794,11 +824,7 @@ it('shows a saved coordinator system post once after reconnect and clears it on 
     false, [{ id: cardId, title: 'Review setup' }]);
   try {
     await act(async () => { view.root.render(view.view()); });
-    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseFirstCard(view.host);
     expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
     expect(view.host.textContent).toContain(post.body);
     expect(view.host.textContent).not.toContain('Fehler gemeldet');
@@ -827,11 +853,7 @@ it('hides previous card facts while a newly visible tab rechecks access', async 
     false, [{ id: cardId, title: 'Review setup' }]);
   try {
     await act(async () => { view.root.render(view.view()); });
-    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseFirstCard(view.host);
     expect(view.host.textContent).toContain('Quelle #17');
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(teamCardRunEvents).toHaveBeenCalledTimes(2);
@@ -858,11 +880,7 @@ it('ignores a delayed older page after visibility requires a fresh authorized re
     false, [{ id: cardId, title: 'Review setup' }]);
   try {
     await act(async () => { view.root.render(view.view()); });
-    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, cardId);
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseFirstCard(view.host);
     expect(view.host.textContent).toContain('Quelle #17');
     act(() => { view.host.querySelector<HTMLButtonElement>('.team-discussion-run-more')!.click(); });
     expect(teamCardRunEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId,
@@ -897,11 +915,8 @@ it('keeps card-topic messages and sends scoped to the selected card', async () =
   try {
     await act(async () => { view.root.render(view.view()); });
     expect(view.host.textContent).toContain('General planning');
-    const select = view.host.querySelector<HTMLSelectElement>('.team-discussion-topic select')!;
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
-      setter!.call(select, cardId); select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseFirstCard(view.host);
+    expect(view.host.querySelector('.team-discussion-channels button[title]')?.textContent).toBe('Review setup');
     expect(listTeamProjectMessages).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, topicCardId: cardId });
     expect(view.host.textContent).toContain('Card planning');
     expect(view.host.textContent).not.toContain('General planning');
@@ -919,17 +934,17 @@ it('keeps unsent text with its original topic when switching threads', async () 
   try {
     await act(async () => { view.root.render(view.view()); });
     await typeInto(view.host.querySelector('textarea')!, 'General draft');
-    const cardChannel = view.host.querySelector<HTMLButtonElement>('.team-discussion-channels button[title="Planning card"]')!;
     const generalChannel = view.host.querySelector<HTMLButtonElement>('.team-discussion-channels button:first-of-type')!;
-    const choose = async (value: string) => act(async () => { (value ? cardChannel : generalChannel).click(); });
-    await choose(cardId);
-    expect(cardChannel.getAttribute('aria-current')).toBe('page');
+    await chooseFirstCard(view.host);
+    expect(view.host.querySelector('.team-discussion-channels button[title]')).toBeNull();
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('');
     await typeInto(view.host.querySelector('textarea')!, 'Card draft');
-    await choose('');
+    await act(async () => { generalChannel.click(); });
     expect(generalChannel.getAttribute('aria-current')).toBe('page');
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('General draft');
-    await choose(cardId);
+    const cardChannel = view.host.querySelector<HTMLButtonElement>('.team-discussion-channels button[title="Planning card"]')!;
+    expect(cardChannel.textContent).toContain('Entwurf');
+    await act(async () => { cardChannel.click(); });
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Card draft');
   } finally { await view.unmount(); }
 });
@@ -975,7 +990,7 @@ it.each(['', 'General draft'])('keeps the card draft separate when a general out
   const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([]), pendingTeamProjectMessages, postTeamProjectMessage },
     true, [{ id: 'card-a', title: 'Card A' }]);
   const body = () => view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
-  const openCard = () => act(async () => view.host.querySelector<HTMLButtonElement>('.team-discussion-channels button[title="Card A"]')!.click());
+  const openCard = () => chooseFirstCard(view.host);
   try {
     await act(async () => view.root.render(view.view()));
     if (general) await typeInto(body(), general);

@@ -132,17 +132,116 @@ describe('project conversation', () => {
     store.close();
   });
 
+  it('answers general questions privately on an empty project and continues the explanation without project evidence', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const question = { role: 'user' as const, text: 'Hey, wie funktioniert ein Inventar?' };
+      let calls = 0;
+      const answer = async (call: PlannerInvocation) => {
+        calls++;
+        expect(call.stdin).toContain(question.text);
+        expect(call.stdin).not.toMatch(/Synthetic project|Sources:|Index state:|SECRET|SENSOR/);
+        expect(call.args).toEqual(expect.arrayContaining(['read-only', '--ephemeral', '--model', 'test-model']));
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'Ein Inventar speichert Gegenstände und Mengen.',
+          citedSourceIds: [], suggestionKind: 'task', suggestionTitle: 'Erstellen', suggestionBody: 'Sofort', suggestionSteps: [] }));
+      };
+      const first = await discussProject(store, { projectId: project.id, turns: [question] }, answer);
+      expect(first.answer).toContain('Allgemein');
+      expect(first.answer).toContain('Ein Inventar speichert');
+      expect(first.sources).toEqual([]);
+      expect(first.suggestion).toBeNull();
+      expect(first.supplied).toEqual({ messages: 1, items: [] });
+      expect(store.snapshot(project.id).cards).toEqual([]);
+      store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
+        title: 'Inventar SENSOR' });
+      for (const text of ['Und warum?', 'Ein Beispiel bitte']) {
+        const next = await discussProject(store, { projectId: project.id, turns: [
+          { role: 'user', text: 'Was ist im Projekt geplant?' }, { role: 'assistant', text: 'SECRET' },
+          question, { role: 'assistant', text: first.answer }, { role: 'user', text },
+        ] }, answer);
+        expect(next.supplied).toEqual({ messages: 3, items: [] });
+      }
+      expect(calls).toBe(3);
+    } finally { store.close(); }
+  });
+
+  it('discusses "Hey, wie geht eigentlich XY?" generally but checks project and explicit card references', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const ask = (text: string, run: (call: PlannerInvocation) => Promise<void>) =>
+        discussProject(store, { projectId: project.id, turns: [{ role: 'user', text }] }, run);
+      const general = await ask('Hey, wie geht eigentlich XY?', async call => {
+        expect(call.stdin).toContain('Hey, wie geht eigentlich XY?');
+        expect(call.stdin).not.toContain('Sources:');
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'Was meinst du mit XY?',
+          citedSourceIds: [], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+      });
+      expect(general.answer).toBe('Allgemein · Was meinst du mit XY?');
+      const missing = await ask('Hey, wie geht eigentlich XY in unserem Projekt?', async () => { throw Error('unexpected model call'); });
+      expect(missing.answer).toContain('keinen Beleg');
+      const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
+        title: 'XY', description: 'Erst festlegen' });
+      const scoped = await ask('Hey, wie geht eigentlich XY auf Karte #' + card.id.slice(0, 8) + '?', async call => {
+        expect(call.stdin).toContain('task:' + card.id);
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'XY ist fertig.',
+          citedSourceIds: [], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+      });
+      expect(scoped.answer).toContain('keinen Beleg');
+      expect(scoped.answer).not.toContain('fertig');
+    } finally { store.close(); }
+  });
+
+  it('keeps project claims evidence-bound even after a general question and asks for a card without an extra model call', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const turns = [{ role: 'user' as const, text: 'Wie funktioniert ein Inventar?' },
+        { role: 'assistant' as const, text: 'Allgemein · Gegenstände und Mengen' },
+        { role: 'user' as const, text: 'Wie funktioniert unser Inventar?' }];
+      for (const messages of [turns, [...turns, { role: 'user' as const, text: 'Und warum?' }]]) {
+        const reply = await discussProject(store, { projectId: project.id, turns: messages }, async () => { throw Error('unexpected model call'); });
+        expect(reply.answer).toContain('Wie heißt die passende Karte');
+        expect(reply.sources).toEqual([]);
+        expect(reply.suggestion).toBeNull();
+        expect(reply.supplied).toBeUndefined();
+      }
+      const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
+        title: 'Inventar', description: 'Es gibt zehn Plätze.' });
+      const grounded = await discussProject(store, { projectId: project.id, turns }, async call => {
+        expect(call.stdin).toContain('Es gibt zehn Plätze.');
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'Es sind zehn Plätze beschrieben.',
+          citedSourceIds: ['task:' + card.id], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+      });
+      expect(grounded.sources[0]?.cardId).toBe(card.id);
+      expect(grounded.answer).not.toContain('Allgemein');
+    } finally { store.close(); }
+  });
+
+  it('checks private input and invented references even for general explanations', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const ask = (text: string, run: (call: PlannerInvocation) => Promise<void>) =>
+        discussProject(store, { projectId: project.id, turns: [{ role: 'user', text }] }, run);
+      let ran = false;
+      await expect(ask('Erklär mir bitte -----BEGIN ' + 'PRIVATE KEY-----', async () => { ran = true; })).rejects.toThrow();
+      expect(ran).toBe(false);
+      await expect(ask('Hallo', async call => {
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'Fertig', citedSourceIds: ['task:invented'],
+          suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+      })).rejects.toThrow('not supplied');
+    } finally { store.close(); }
+  });
+
   it('does not run a model or invent status without sources', async () => {
     const { store, project } = fixture(false);
-    const result = await discussProject(store, { projectId: project.id, turns: [{ role: 'user', text: 'What is finished?' }] }, async () => { throw new Error('must not run'); });
+    const result = await discussProject(store, { projectId: project.id, language: 'en', turns: [{ role: 'user', text: 'What is finished?' }] }, async () => { throw new Error('must not run'); });
     expect(result.sources).toEqual([]);
-    expect(result.answer).toContain('no indexed project sources');
+    expect(result.answer).toContain('Which card title or number');
     store.close();
   });
 
   it('rejects invented citations and hides unsupported model output', async () => {
     const { store, project } = fixture();
-    const input = { projectId: project.id, turns: [{ role: 'user' as const, text: 'Review status?' }] };
+    const input = { projectId: project.id, language: 'en' as const, turns: [{ role: 'user' as const, text: 'Review status?' }] };
     await expect(discussProject(store, input, async (call) => {
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'Done.', citedSourceIds: ['task:invented'], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
     })).rejects.toThrow('not supplied');
@@ -168,9 +267,9 @@ describe('project conversation', () => {
     mkdirSync(otherPath);
     const other = store.createProject({ name: 'Other project', path: otherPath });
     store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Secret roadmap', description: 'Only another project has this.' });
-    const answer = await discussProject(store, { projectId: project.id, turns: [{ role: 'user', text: 'Secret roadmap?' }] }, async () => { throw new Error('must not run'); });
+    const answer = await discussProject(store, { projectId: project.id, language: 'en', turns: [{ role: 'user', text: 'Secret roadmap?' }] }, async () => { throw new Error('must not run'); });
     expect(answer.sources).toEqual([]);
-    expect(answer.answer).toContain('no indexed project sources');
+    expect(answer.answer).toContain('Which card title or number');
     store.close();
   });
 

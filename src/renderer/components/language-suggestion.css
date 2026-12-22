@@ -1,0 +1,22 @@
+.language-suggestion {
+  position: fixed;
+  z-index: 109;
+  right: 16px;
+  bottom: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  max-width: min(390px, calc(100vw - 32px));
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 16px 48px #0002, 0 2px 6px #0001;
+}
+.language-suggestion strong { font-size: 14px; line-height: 1.4; font-weight: 650; overflow-wrap: anywhere; }
+.language-suggestion-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.language-suggestion-actions button { min-height: 36px; white-space: normal; }
+.language-suggestion button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+body:has(.release-update-floating) .language-suggestion { display: none; }

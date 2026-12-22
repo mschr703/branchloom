@@ -85,7 +85,8 @@ async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported' | 'd
     });
     const { App } = await import('../../src/renderer/App');
     await act(async () => root.render(<App />));
-    await click('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Agenten"]');
+    await click('.header-tools summary');
+    await click('.header-tools-list button[aria-label="Agenten"]');
     await act(async () => { await import('../../src/renderer/components/SharedAgentView'); });
   } else {
     await act(async () => root.render(<TeamWorkspaceView {...scope} onSignedOut={vi.fn()} onOpenCard={openCard} registerLeaveGuard={register}/>));
@@ -116,7 +117,8 @@ it('opens the same team manager directly from Agents and waits for separate acce
   expect(service.changeTeamManagerDeputy).toHaveBeenCalledExactlyOnceWith({ memberId: 'owner', projectId: 'game',
     workspaceId: 'ws', expectedRevision: 1, action: 'accept', assignmentId: 'key' });
   expect(host.querySelector('.device-manager')?.textContent).toContain('Ada vertritt Jana');
-  await click('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Agenten"]');
+  await click('.header-tools summary');
+  await click('.header-tools-list button[aria-label="Agenten"]');
   expect(service.reviewSkills).toHaveBeenCalledExactlyOnceWith({ action: 'list', assignmentId: 'key', assignmentRevision: 2,
     projectId: 'game', team: { workspaceId: 'ws', expectedMemberId: 'owner' } });
   expect(host.querySelector('.review-skills')?.textContent).toContain('während dieser Vertretung');
@@ -219,8 +221,8 @@ it('guards an unsaved agreement during navigation and keeps its text while offli
 it('opens help from the current card without forwarding coordination messages or generating an answer-fetch receipt', async () => {
   const { host, service, click } = await load('owner');
   await click('[data-area=discussion]');
-  const source = [...host.querySelectorAll<HTMLButtonElement>('.team-discussion-channels button')].find(item => item.title === 'Shop')!;
-  await act(async () => source.click());
+  await click('.team-discussion-start');
+  await click('.team-discussion-picker button[title=Shop]');
   expect(service.teamCoordination).toHaveBeenCalledWith({ workspaceId: 'ws', projectId: 'game', cardId: 'Shop', expectedMemberId: 'owner' });
   expect(host.textContent).toContain('Vom fragenden Lauf abgerufen');
   expect(host.textContent).toContain('Offene Frage aus dem Lauf');
@@ -468,7 +470,8 @@ async function discussionQuestion() {
     cards: [{ number: 1, title: 'Inventar', column: 'In Arbeit', linked: true, activity: 'Frage' },
       { number: 2, title: 'Shop', column: 'In Arbeit', linked: true, activity: 'Geplant' }] }));
   await click('[data-area=discussion]');
-  await click('.team-discussion-channels button[title=Shop]');
+  await click('.team-discussion-start');
+  await click('.team-discussion-picker button[title=Shop]');
   const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.device-manager button')]
     .find(item => item.textContent?.trim() === label)!;
   const refresh = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });

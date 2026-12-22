@@ -45,11 +45,11 @@ it('requires a separate access decision before installing on a device', async ()
 });
 
 it('places results after the board for both kinds of project with one selected destination',()=>{
-  const props={language:'en',activeView:'board',resultsActive:true,onResults:vi.fn(),onExtensions:vi.fn(),onView:vi.fn()} as const;
+  const props={language:'en',activeView:'board',resultsActive:true,onResults:vi.fn(),onView:vi.fn()} as const;
   for (const component of [<SharedProjectNavigation {...props}/>,<WorkspaceNavigation {...props} decisionCount={0}/>]) {
     const html=renderToStaticMarkup(component);
     expect(html).toContain('>Results</span>');
-    expect(html).toContain('>Extensions</span>');
+    expect(html).not.toContain('>Extensions</span>');
     expect(html.indexOf('>Results</span>')).toBeGreaterThan(html.indexOf('>Board</span>'));
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
   }

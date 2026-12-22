@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { StudioStore } from './store';
 import { requireTeamProjectCapability } from './team-workspace';
+import { sharedTeamTitle } from './sensitive-content';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
-import { isManagerQuestion } from '../shared/team-project-discussion';
+import { isManagerQuestion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES } from '../shared/team-project-discussion';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_MESSAGES_PER_PROJECT = 5_000;
@@ -65,6 +66,35 @@ export function listTeamProjectMessages(store: StudioStore, input: { credential:
     ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(input.projectId,
       ...(input.topicCardId === undefined ? [] : [input.topicCardId]), MAX_VISIBLE_MESSAGES) as MessageRow[];
   return rows.reverse().map(projectMessage);
+}
+
+/** Only shared conversations on visible cards. The separate picker needs titles, never message or task bodies. */
+export function listTeamDiscussionTopics(store: StudioStore, input: { credential: string; projectId: string }, knownVersion?: string) {
+  const { workspaceId, id } = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
+  const topicCardIds = store.db.prepare(`WITH activity AS (
+      SELECT topic_card_id, created_at, rowid AS seq FROM team_project_messages
+        WHERE project_id = @projectId AND workspace_id = @workspaceId AND topic_card_id IS NOT NULL
+      UNION ALL
+      SELECT topic_card_id, created_at, rowid AS seq FROM team_manager_replies
+        WHERE project_id = @projectId AND workspace_id = @workspaceId AND topic_card_id IS NOT NULL
+    )
+    SELECT c.id FROM activity JOIN cards c ON c.id = activity.topic_card_id
+    WHERE c.project_id = @projectId AND c.archived_at IS NULL
+    GROUP BY c.id ORDER BY MAX(activity.created_at) DESC, MAX(activity.seq) DESC, c.id
+    LIMIT @limit`).pluck().all({ projectId: input.projectId, workspaceId, limit: MAX_MESSAGES_PER_PROJECT }) as string[];
+  const cards: Array<{ id: string; title: string }> = [];
+  let bytes = 2, truncated = false;
+  const rows = store.db.prepare(`SELECT id, title FROM cards
+    WHERE project_id = ? AND archived_at IS NULL ORDER BY column_id, position, created_at, id LIMIT ?`)
+    .iterate(input.projectId, MAX_DISCUSSION_CARDS + 1) as Iterable<{ id: string; title: string }>;
+  for (const row of rows) {
+    const card = { id: row.id, title: sharedTeamTitle(row.title) };
+    bytes += Buffer.byteLength(JSON.stringify(card)) + 1;
+    if (cards.length >= MAX_DISCUSSION_CARDS || bytes > MAX_DISCUSSION_CATALOG_BYTES) { truncated = true; break; }
+    cards.push(card);
+  }
+  const version = createHash('sha256').update(JSON.stringify([workspaceId, id, input.projectId, truncated, cards])).digest('hex');
+  return { topicCardIds, topicCatalog: { version, truncated, ...(version !== knownVersion && { cards }) } };
 }
 
 /** A retry can return its original receipt, but cannot change the actor, project or text. */

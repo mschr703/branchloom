@@ -23,6 +23,9 @@ export function ProjectChatContext({ language, supplied, cited, kinds }: {
   const matches = !open ? [] : !q ? supplied.items : supplied.items.filter(hit =>
     [hit.title, hit.column, hit.sourceId, hit.snippet, hit.gitRef, kinds[hit.kind]].some(s => s?.toLocaleLowerCase().includes(q)));
   const citedKeys = new Set(cited.map(hit => hit.kind + ':' + hit.sourceId));
+  if (!supplied.items.length) return <small className="project-chat-provided">
+    {t[0]} · {t[2]} {supplied.messages} · {t[1]} 0
+  </small>;
   return <details className="project-chat-provided" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t[0]} · {supplied.items.length}{supplied.totalCards && <> / {supplied.totalCards}</>}</summary>
     {open && <>

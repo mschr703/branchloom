@@ -35,6 +35,10 @@
 .account-primary { display: grid; gap: 1px; min-width: min(100%, 105px); flex: 1; }
 .account-primary small { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .account-directory h3 { margin-top: 8px; margin-bottom: 11px; }
+.account-cloud-beta { border-top: 1px solid var(--border); padding-top: 8px; font-size: 13px; }
+.account-cloud-beta p + p { margin-top: 6px; }
+.account-cloud-beta .text-button { padding-inline: 0; }
+.account-cloud-beta bdi { user-select: text; }
 .account-team { border-top: 1px solid var(--border); padding: 17px 0 9px; }
 .account-team .account-line:first-child { margin-bottom: 10px; }
 .account-hub .account-project {

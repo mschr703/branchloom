@@ -3,14 +3,14 @@ import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
+import { ArrowDown, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, MessageSquarePlus, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import { Portrait } from './TeamProfile';
 import { useChatPortraits } from './use-chat-portraits';
 import { AgentIdentity } from './AgentIdentity';
 import { TeamManagerDialog } from './TeamManagerSettingsPanel';
 import { ManagerNavigation, managerEntry, type ManagerNavigate } from './ManagerNavigation';
-import { isManagerQuestion, markedForOwner, type TeamProjectMessage } from '../../shared/team-project-discussion';
+import { isManagerQuestion, markedForOwner, type TeamDiscussionCatalog, type TeamProjectMessage } from '../../shared/team-project-discussion';
 import { ManagerQuestions, type QuestionFocus } from './ManagerQuestions';
 import { questionLabel } from './manager-question-language';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
@@ -30,6 +30,21 @@ import { DirectRunSupplement } from './DirectRunSupplement';
 import './team-project-discussion.css';
 
 const MAX_BODY = 2_000;
+const PICKER_PAGE = 50;
+const pickerLabels = {
+  de: { more: 'Weitere Karten anzeigen', partial: 'Die Suche umfasst nur einen Teil der Karten.' },
+  en: { more: 'Show more cards', partial: 'Search covers only some cards.' },
+  fr: { more: 'Afficher plus de cartes', partial: 'La recherche ne couvre qu’une partie des cartes.' },
+  'zh-CN': { more: '显示更多卡片', partial: '仅搜索部分卡片。' },
+  ru: { more: 'Показать ещё', partial: 'Поиск охватывает только часть карточек.' },
+};
+const topicLabels = {
+  de: { start: 'Gespräch zu Karte starten', choose: 'Karte auswählen', search: 'Karte suchen', none: 'Keine passende Karte', draft: 'Entwurf' },
+  en: { start: 'Start a card conversation', choose: 'Choose a card', search: 'Search cards', none: 'No matching cards', draft: 'Draft' },
+  fr: { start: 'Discuter d’une carte', choose: 'Choisir une carte', search: 'Rechercher une carte', none: 'Aucune carte trouvée', draft: 'Brouillon' },
+  'zh-CN': { start: '发起卡片对话', choose: '选择卡片', search: '搜索卡片', none: '没有匹配的卡片', draft: '草稿' },
+  ru: { start: 'Начать обсуждение карточки', choose: 'Выбрать карточку', search: 'Найти карточку', none: 'Нет подходящих карточек', draft: 'Черновик' },
+};
 const ownerMention = '@Manager ';
 const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
@@ -80,7 +95,7 @@ export function TeamProjectDiscussion(props: DiscussionProps) {
 const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 
-function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards = [], focusTopic, onDeviceManager, deviceManagerName,
+function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards: boardCards = [], focusTopic, onDeviceManager, deviceManagerName,
   focusBoard, checkingDevice, runSettings,
   onDiscussMessage, onDiscussCard, onClarify, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
   onManagerNavigate, onOpenCard, canDecide, handoffs, onQuestionWork, onDraftWork, onBoardDiscussion, revealAgentQuestion, onRevealed }: DiscussionProps) {
@@ -92,6 +107,13 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const [supportsQuestions, setSupportsQuestions] = useState(false);
   const [questionFocus, setQuestionFocus] = useState<QuestionFocus>();
   const [messages, setMessages] = useState<TeamProjectMessage[]>([]);
+  const [topicIds, setTopicIds] = useState<string[]>([]);
+  const [catalog, setCatalog] = useState<TeamDiscussionCatalog>();
+  const catalogVersion = useRef<string | undefined>(undefined);
+  const topicCards = catalog?.cards ?? boardCards;
+  const [pickerLimit, setPickerLimit] = useState(PICKER_PAGE);
+  const [cardSearch, setCardSearch] = useState<string | null>(null);
+  const searchTrigger = useRef<HTMLElement | null>(null);
   const [managerReplies, setManagerReplies] = useState<TeamManagerReply[]>([]);
   const [planningSource, setPlanningSource] = useState<PlanningSource | null>(null);
   const [managerSelected, setManagerSelected] = useState<TeamProjectMessage | null>(null);
@@ -283,8 +305,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     try {
       const readScope = { workspaceId, projectId, expectedMemberId: memberId, topicCardId };
       const [page, mutes, replies] = await Promise.all([
-        typeof window.studio.teamDiscussionPage === 'function' ? window.studio.teamDiscussionPage(readScope) :
-          window.studio.listTeamProjectMessages(readScope).then(messages => ({ messages, supportsManagerQuestions: false })),
+        typeof window.studio.teamDiscussionPage === 'function' ? window.studio.teamDiscussionPage({
+          ...readScope, ...(catalogVersion.current && { catalogVersion: catalogVersion.current }) }) :
+          window.studio.listTeamProjectMessages(readScope).then(messages => ({
+            messages, supportsManagerQuestions: false, topicCardIds: undefined, topicCatalog: undefined })),
         window.studio.listTeamTopicMutes({ workspaceId, projectId, expectedMemberId: memberId }),
         window.studio.listTeamManagerReplies({ workspaceId, projectId, expectedMemberId: memberId, topicCardId }).catch((reason: unknown) => {
           // A member may update before the coordinator host. Its older route
@@ -326,6 +350,17 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       }
       setLastRead(scope);
       setSupportsQuestions(page.supportsManagerQuestions === true);
+      if (!page.topicCatalog || page.topicCatalog.cards) {
+        catalogVersion.current = page.topicCatalog?.version;
+        setCatalog(page.topicCatalog);
+      }
+      // Older coordinators have no topic index. Remember only conversations actually read
+      // in this membership, without downloading or marking unrelated messages as read.
+      if (page.topicCardIds) setTopicIds(page.topicCardIds);
+      else if (topicCardId) setTopicIds(previous => {
+        const remaining = previous.filter(id => id !== topicCardId);
+        return next.length || replies.length ? [topicCardId, ...remaining] : remaining;
+      });
       setMessages(next); setManagerReplies(replies); setMutedTopics(mutes); setLoading(false); setReadError('');
       setPlanningSource((current) => current && (current.messageId === null ? current.topicCardId === topicCardId : current.managerReplyId
         ? replies.some((reply) => reply.id === current.managerReplyId && reply.sourceMessageId === current.messageId)
@@ -354,6 +389,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     } catch (reason) {
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
       // A revoked project must not keep showing cached conversation text.
+      setTopicIds([]); setCardSearch(null);
+      setCatalog(undefined); catalogVersion.current = undefined;
       setMessages([]); setManagerReplies([]); setManagerSelected(null); setMutedTopics([]);
       setPlanningSource(null);
       setLoading(false); setReadError(`${t.chatOffline}: ${errorText(reason)}`);
@@ -368,7 +405,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     // Drop the transcript even while hidden. A member can lose access before returning.
     setMessages([]); setManagerReplies([]); setManagerSelected(null); setPlanningSource(null); setReadError('');
     setLoading(true);
-    if (!active) return;
+    setCardSearch(null);
+    if (!active) { setTopicIds([]); setCatalog(undefined); catalogVersion.current = undefined; return; }
     void load();
     const timer = setInterval(() => {
       if (document.hidden || polling.current) return;
@@ -580,8 +618,22 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (topicCardId || mentionsBoard(managerQuestion)) onBoardDiscussion?.();
     await requestManagerFor(managerSelected, managerQuestion.trim());
   };
-  const topicOptions = topicCardId && !topicCards.some((card) => card.id === topicCardId)
-    ? [{ id: topicCardId, title: t.hiddenCard }, ...topicCards] : topicCards;
+  const labels = topicLabels[language];
+  const startLabel = canPost ? labels.start : labels.choose;
+  const cardsById = new Map(topicCards.map(card => [card.id, card]));
+  const conversations = new Set(topicIds);
+  const onlyDrafts = canPost && !readError && !loading ? topicCards.filter(card => !conversations.has(card.id) &&
+    (card.id === topicCardId ? (!pending && body.trim()) : drafts.current.get(card.id)?.trim())) : [];
+  const topicOptions = [...topicIds.flatMap(id => cardsById.get(id) ?? []), ...onlyDrafts];
+  const optionTitle = (card: { id: string; title: string }) =>
+    conversations.has(card.id) ? card.title : `${labels.draft} · ${card.title}`;
+  const topicBlocked = answering || (canPost && Boolean(pending)) || busy || managerBusy;
+  const startAvailable = !readError && !!topicCards.length;
+  const searchTerm = cardSearch?.trim().toLocaleLowerCase().replace(/^#/, '');
+  const matches = !searchTerm ? topicCards : topicCards.filter(card =>
+    card.title.toLocaleLowerCase().includes(searchTerm) || card.id.startsWith(searchTerm));
+  const openPicker = (trigger: HTMLElement) => { searchTrigger.current = trigger; setPickerLimit(PICKER_PAGE); setCardSearch(''); };
+  const closePicker = () => { setCardSearch(null); searchTrigger.current?.focus(); };
   const visibleMessageIds = new Set(messages.map((message) => message.id));
   const entries = [
     ...messages.map((message) => ({ kind: 'human' as const, id: message.id, time: message.createdAt, message })),
@@ -590,7 +642,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const dayOf = (value: string) => new Date(value).toLocaleDateString(languageLocale(language),
     { weekday: 'long', day: 'numeric', month: 'long' });
   const switchTopic = (next: string | null) => {
-    if (next === topicCardId || (canPost && pending) || busy || managerBusy || answering) return;
+    if (cardSearch !== null) closePicker();
+    if (next === topicCardId || topicBlocked) return;
     if (draftWork && !window.confirm(q('leaveChat'))) return;
     if (next) onBoardDiscussion?.();
     drafts.current.set(topicCardId ?? '', body);
@@ -600,7 +653,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     setNotice(''); setError(''); nearBottom.current = true;
   };
   if (!active || managerDraft) return null;
-  const title = topicCardId ? topicOptions.find(card => card.id === topicCardId)?.title ?? t.cardChat : t.general;
+  const title = topicCardId ? cardsById.get(topicCardId)?.title ?? t.hiddenCard : t.general;
   const muteLabel = muted ? t.enable : t.mute;
   if (accountDenied(readError)) return <section className="team-project-discussion" aria-label={t.teamChat}>
     <p role="alert">{t.accessChanged}</p>
@@ -611,24 +664,29 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       <nav className="team-discussion-channels" aria-label={t.topics}>
         <p>{t.channels}</p>
         <button type="button" aria-current={topicCardId === null ? 'page' : undefined}
-          disabled={answering || (canPost && Boolean(pending)) || busy || managerBusy} onClick={() => switchTopic(null)}>
+          disabled={topicBlocked} onClick={() => switchTopic(null)}>
           <Hash size={15} aria-hidden="true" /><span>{t.general}</span></button>
         <p>{t.cardChats}</p>
-        {topicOptions.length ? topicOptions.map((card) => <button key={card.id} type="button"
+        {startAvailable && <button className="team-discussion-start" type="button" disabled={topicBlocked || loading}
+          aria-expanded={cardSearch !== null} onClick={event => cardSearch === null ? openPicker(event.currentTarget) : closePicker()}>
+          <MessageSquarePlus size={15} aria-hidden="true" />{startLabel}</button>}
+        {topicOptions.map((card) => <button key={card.id} type="button"
           aria-current={topicCardId === card.id ? 'page' : undefined}
-          disabled={answering || (canPost && Boolean(pending)) || busy || managerBusy} title={card.title}
-          onClick={() => switchTopic(card.id)}><Hash size={15} aria-hidden="true" /><span>{card.title}</span></button>)
-          : <small>{t.noCards}</small>}
+          disabled={topicBlocked} title={card.title}
+          onClick={() => switchTopic(card.id)}><Hash size={15} aria-hidden="true" /><span>{optionTitle(card)}</span></button>)}
+        {!topicCards.length && <small>{t.noCards}</small>}
       </nav>
       <div className="team-discussion-main">
         <header className="team-discussion-heading">
           <div className="team-discussion-topic">
             <Hash size={20} aria-hidden="true" />
             <h3 title={title}>{title}</h3>
-            <label>{t.topic}<select value={topicCardId ?? ''} disabled={answering || (canPost && Boolean(pending)) || busy || managerBusy}
-              onChange={(event) => switchTopic(event.currentTarget.value || null)}>
-              <option value="">{t.general}</option>{topicOptions.map((card) =>
-                <option key={card.id} value={card.id}>{t.card} {card.title}</option>)}</select></label>
+            <label>{t.topic}<select value={topicCardId ?? ''} disabled={topicBlocked}
+              onChange={event => event.currentTarget.value === 'pick' ? openPicker(event.currentTarget) : switchTopic(event.currentTarget.value || null)}>
+              <option value="">{t.general}</option>
+              {startAvailable && <option value="pick" disabled={loading}>{startLabel}</option>}
+              {topicCardId && !topicOptions.some(card => card.id === topicCardId) && <option value={topicCardId}>{t.card} {title}</option>}
+              {topicOptions.map(card => <option key={card.id} value={card.id}>{t.card} {optionTitle(card)}</option>)}</select></label>
           </div>
           {managerInHeader && managerControl}
           <button type="button" className="team-discussion-mute" aria-pressed={muted} aria-label={muteLabel} title={muteLabel}
@@ -637,6 +695,19 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           <button type="button" className="team-discussion-refresh" onClick={() => void load()} disabled={loading}
             aria-label={t.refreshChat} title={t.refreshChat}><RefreshCw size={16} aria-hidden="true" /></button>
         </header>
+        {cardSearch !== null && startAvailable && <div className="team-discussion-picker" role="search" aria-label={startLabel}
+          onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePicker(); } }}>
+          <input type="search" autoFocus aria-label={labels.search} placeholder={labels.search} value={cardSearch}
+            onChange={event => { setPickerLimit(PICKER_PAGE); setCardSearch(event.currentTarget.value); }} />
+          <button type="button" onClick={closePicker}>{t.cancel}</button>
+          <div>{catalog?.truncated && <small>{pickerLabels[language].partial}</small>}
+            {matches.length ? matches.slice(0, pickerLimit).map(card => <button key={card.id} type="button" title={card.title}
+            disabled={topicBlocked} onClick={() => switchTopic(card.id)}>{card.title}<small>#{card.id.slice(0, 8)}</small></button>)
+            : <span role="status">{labels.none}</span>}
+            {matches.length > pickerLimit && <button type="button" onClick={() => setPickerLimit(n => n + PICKER_PAGE)}>
+              {pickerLabels[language].more}</button>}
+          </div>
+        </div>}
         {!managerInHeader && managerControl}
         {(mayAnswer || answering) && <ManagerQuestions scope={{ workspaceId, projectId, expectedMemberId: memberId,
           ...(deviceDeputy ? { assignmentId: deviceDeputy.id, assignmentRevision: deviceDeputyRevision } : {}) }}

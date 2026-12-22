@@ -1,8 +1,10 @@
-import { HeaderTools } from './components/HeaderTools';
+import { HeaderTools, ToolbarMenu } from './components/HeaderTools';
+import { extensionsLabel } from './components/extension-copy';
+import { LanguageSuggestion } from './components/LanguageSuggestion';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
 import { ReviewFollowupProvider } from './components/ReviewFollowups';
-import { Cloud, Download, MessageCircle, Moon, MoreHorizontal, PanelsTopLeft, Pause, Play, Plus, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
+import { Bot, ChevronDown, Cloud, Download, FolderCog, Globe2, MessageCircle, Moon, PanelsTopLeft, Pause, Play, Plus, Puzzle, RefreshCw, Search, Settings2, Sun, TerminalSquare, Upload } from 'lucide-react';
 import type { Project, ProjectOrganization, ProjectPackagePreview, ProjectSnapshot, Session } from '../shared/types';
 import type { IdeaReply } from '../shared/ideas';
 import { BoardView } from './components/BoardView';
@@ -237,7 +239,6 @@ export function App() {
   const [creatingProject, setCreatingProject] = useState(false);
   const resumeSetup = useRef<AccountTarget | null>(null);
   useEffect(() => { if (!creatingProject) resumeSetup.current = null; }, [creatingProject]);
-  const projectMenuRef = useRef<HTMLDetailsElement>(null);
   const [newProject, setNewProject] = useState({ name: '', path: '' });
   const [importPreview, setImportPreview] = useState<ProjectPackagePreview | null>(null);
   const [importTarget, setImportTarget] = useState({ name: '', path: '' });
@@ -250,7 +251,11 @@ export function App() {
   const [queueNavigationToken, setQueueNavigationToken] = useState(0);
   const [queueCommand, setQueueCommand] = useState<{ projectId: string; text: string; token: number } | null>(null);
   const [theme, setTheme] = useState<ThemePreference>(currentTheme);
-  const [language, setLanguage] = useState<LanguagePreference>(currentLanguage);
+  const [language, updateLanguage] = useState<LanguagePreference>(currentLanguage);
+  const setLanguage = useCallback((value: LanguagePreference) => {
+    persistLanguage(value);
+    updateLanguage(value);
+  }, []);
   const text = shellText[language];
   // The hub stays mounted across views and closes. Only a change of identity discards its drafts.
   const agentDraft = useRef(false);
@@ -463,7 +468,6 @@ export function App() {
 
   useLayoutEffect(() => {
     document.documentElement.lang = language;
-    persistLanguage(language);
   }, [language]);
 
   useLayoutEffect(() => {
@@ -1052,6 +1056,7 @@ export function App() {
     setJoinRequested(false);
     identity.open(target);
   }, personal: identity.personal }}>
+  <LanguageSuggestion language={language} onChange={setLanguage} />
   <div className={'app-shell' + (welcoming ? ' is-welcome' : '')}>
     <TeamPresenceReporter projectId={selectedWorkspace ? selectedProject ?? null : null}
       workspaceId={selectedWorkspace ?? null} view={view} />
@@ -1066,20 +1071,21 @@ export function App() {
         <span className="side-section-title">{ui('project')}</span>
         <ProjectSwitcher projects={projects} projectId={projectId} organization={projectOrganization} language={language} {...sharedSwitcher}
           onSelect={chooseLocalProject} onOrganizationChange={setProjectOrganization} onError={setError} />
-        <details className="project-actions" ref={projectMenuRef}><summary><MoreHorizontal size={17} aria-hidden="true" /> {ui('projectActions')}</summary><div className="project-actions-menu">
-          <button type="button" onClick={() => { if (projectMenuRef.current) projectMenuRef.current.open = false; setCreatingProject(true); }}><Plus size={15} aria-hidden="true" /> {ui('addFolder')}</button>
-          <button type="button" onClick={() => { if (projectMenuRef.current) projectMenuRef.current.open = false; void previewProjectPackage(); }}><Upload size={15} aria-hidden="true" /> {ui('importPackage')}</button>
-          <button type="button" onClick={() => { if (projectMenuRef.current) projectMenuRef.current.open = false; identity.open({ page: 'teams' }); }}>
-            <Cloud size={15} aria-hidden="true" /> {accountText(language)('teams')}</button>
-          <button type="button" disabled={!projectId} onClick={() => { if (projectMenuRef.current) projectMenuRef.current.open = false; void exportProjectPackage(); }}><Download size={15} aria-hidden="true" /> {ui('exportProject')}</button>
-        </div></details>
+        <ToolbarMenu className="project-actions" listClassName="project-actions-menu"
+          summary={<><FolderCog size={16} aria-hidden />{ui('projectActions')}<ChevronDown size={14} aria-hidden /></>}>
+          {selectedProject && <button type="button" onClick={() => setExtensionsOpen(true)}><Puzzle size={15} aria-hidden /> {extensionsLabel[language]}</button>}
+          <button type="button" onClick={() => identity.open({ page: 'teams' })}><Cloud size={15} aria-hidden /> {accountText(language)('teams')}</button>
+          <button type="button" onClick={() => setCreatingProject(true)}><Plus size={15} aria-hidden /> {ui('addFolder')}</button>
+          <button type="button" onClick={() => void previewProjectPackage()}><Upload size={15} aria-hidden /> {ui('importPackage')}</button>
+          <button type="button" disabled={!projectId} onClick={() => void exportProjectPackage()}><Download size={15} aria-hidden /> {ui('exportProject')}</button>
+        </ToolbarMenu>
       </div> : null}
       {/* The source Electron smoke still drives this non-interactive selector while its UI scripts migrate. */}
       <select id="project-select" hidden aria-hidden="true" tabIndex={-1} value={projectId ?? ''} onChange={(event) => chooseLocalProject(event.target.value || null)}>
         {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select>
-      {projectId ? <WorkspaceNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} onExtensions={() => setExtensionsOpen(true)} activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(localSnapshot, projectId)} teammates={teammates} /> : remoteBoard && remoteBoard.projectId ?
-        <SharedProjectNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} onExtensions={() => setExtensionsOpen(true)} activeView={view} language={language} teammates={teammates} onView={setView} />
+      {projectId ? <WorkspaceNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(localSnapshot, projectId)} teammates={teammates} /> : remoteBoard && remoteBoard.projectId ?
+        <SharedProjectNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} activeView={view} language={language} teammates={teammates} onView={setView} />
         : <button type="button" className="nav-item" onClick={() => setView('team')}>{ui('openTeam')}</button>}
     </aside>
 
@@ -1138,7 +1144,18 @@ export function App() {
                 ? { ...current, focusCardId: target.cardId, focusToken: (current.focusToken ?? 0) + 1 } : current);
               else setNavigationTarget((old) => ({ kind: 'card', id: target.cardId, token: (old?.token ?? 0) + 1 }));
             }} />
+          {selectedProject && <button className="icon-button project-terminal-launcher" type="button"
+            title={viewName('terminal', language)} aria-label={viewName('terminal', language)}
+            aria-current={view === 'terminal' && !resultPage ? 'page' : undefined}
+            disabled={accessLost} onClick={() => setView('terminal')}><TerminalSquare size={17} aria-hidden /></button>}
           <HeaderTools language={language} active={!!selectedProject}>
+            {selectedProject && <>
+              <button type="button" disabled={accessLost} aria-current={view === 'agents' && !resultPage ? 'page' : undefined}
+                onClick={() => setView('agents')} aria-label={viewName('agents', language)}><Bot size={17} aria-hidden />{viewName('agents', language)}</button>
+              <button type="button" disabled={accessLost} aria-current={view === 'browser' && !resultPage ? 'page' : undefined}
+                onClick={() => setView('browser')} aria-label={viewName('browser', language)}><Globe2 size={17} aria-hidden />{viewName('browser', language)}</button>
+              <button type="button" className="mobile-extensions" onClick={() => setExtensionsOpen(true)}><Puzzle size={17} aria-hidden />{extensionsLabel[language]}</button>
+            </>}
             <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} disabled={teamEntryBusy} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" />{selectedProject && ui('settings')}</button>
             <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={() => setTheme((previous) => themeColorScheme(previous) === 'dark' ? 'light' : 'dark')}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}{selectedProject && ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')}</button>
             {projectId || remoteBoard ? <button className="icon-button" type="button" title={ui('refresh')} aria-label={ui('refresh')} onClick={() => { setTeamEpoch((value) => value + 1); void refresh(); }}><RefreshCw size={17} aria-hidden />{ui('refresh')}</button> : null}

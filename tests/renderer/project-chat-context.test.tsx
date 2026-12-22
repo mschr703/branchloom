@@ -30,4 +30,8 @@ it.each(LANGUAGE_OPTIONS)('distinguishes supplied excerpts from citations and fi
   expect(host.querySelectorAll('li')).toHaveLength(1);
   expect(host.querySelector('li')?.textContent).toContain('Detail 20');
   expect(host.querySelector('li span')?.textContent).toContain('Review');
+  await act(async () => root.render(<ProjectChatContext language={language.value} supplied={{ items: [], messages: 3 }}
+    cited={[]} kinds={{ task: 'T', commit: 'C', conversation: 'M', code: 'F' }} />));
+  expect(host.querySelector('details')).toBeNull();
+  expect(host.querySelector('small')?.textContent).toMatch(/3.*0/);
 });

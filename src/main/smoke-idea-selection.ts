@@ -442,8 +442,7 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
   if (!agent) throw new Error('The isolated profile needs a Codex preset.');
   store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
   await window.webContents.executeJavaScript(`(() => {
-    const nav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch');
+    const nav = document.querySelector('.project-chat-launcher');
     if (!(nav instanceof HTMLButtonElement)) throw new Error('ProjectChat navigation unavailable.');
     nav.click();
     return true;

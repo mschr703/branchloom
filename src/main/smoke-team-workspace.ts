@@ -937,6 +937,27 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         throw new Error(`The project search overlaps Safe Stop at laptop width ${width}: ${JSON.stringify(topbar)}`);
       if (topbar.leftSpace < 0 || topbar.rightSpace < 0)
         throw new Error(`Team header actions exceed the window at width ${width}: ${JSON.stringify(topbar)}`);
+      await window.webContents.executeJavaScript(`(async () => {
+        const bar = document.querySelector('.topbar');
+        const selectors = ['.project-chat-launcher', '.project-terminal-launcher', '.header-tools summary', '.topbar-profile', '.project-pause-button'];
+        const controls = selectors.map(selector => bar.querySelector(selector));
+        const visible = el => el && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0;
+        if (!controls.every(visible)) throw new Error('Missing header control before project search at ' + innerWidth);
+        const initial = controls.map(el => el.getBoundingClientRect().left);
+        bar.querySelector('.search-trigger').click();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const input = bar.querySelector('.search-inline input');
+        if (!visible(input) || !controls.every(visible)) throw new Error('Project search hid header controls at ' + innerWidth);
+        const field = input.closest('.search-input-wrap').getBoundingClientRect();
+        controls.forEach((el, i) => {
+          const r = el.getBoundingClientRect();
+          if (Math.abs(initial[i] - r.left) > 1 || (field.left < r.right && field.right > r.left && field.top < r.bottom && field.bottom > r.top))
+            throw new Error('Project search moved or covered ' + selectors[i] + ' at ' + innerWidth);
+        });
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (bar.querySelector('.search-inline')) throw new Error('Project search did not dismiss');
+      })()`);
     }
   } finally { window.setSize(topbarSize[0]!, topbarSize[1]!); if (!topbarWasVisible) window.hide(); }
   const screenshot = process.env.BRANCHLOOM_TEAM_WORKSPACE_SCREENSHOT;

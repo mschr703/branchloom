@@ -92,6 +92,7 @@ import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validA
   type TeamArchiveReceipt, type TeamArchiveReview } from '../shared/team-card-archive';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import { isManagerQuestion, managerQuestionPageSize, markedForOwner, questionsUnsupported, questionChanged,
+  discussionCatalogVersion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES, type TeamDiscussionPage,
   type TeamProjectMessage, type TeamProjectMessageResult, type ManagerQuestionScope,
   type ManagerQuestionPage, type ManagerQuestionQuery, type ManagerQuestionPost } from '../shared/team-project-discussion';
 import { checkQuestionGrant, checkQuestionSelect, checkQuestionPost, managerSourceDigest } from './team-manager-questions';
@@ -1366,31 +1367,61 @@ export class TeamRemoteClient {
   }
 
   private async discussionRequest(scope: { workspaceId: string; expectedMemberId: string }, path: string,
-    body?: Record<string, unknown>, timeout = 15_000, queuedSession?: { memberId: string; fingerprint: string }) {
+    body?: Record<string, unknown>, timeout = 15_000, queuedSession?: { memberId: string; fingerprint: string }, maxBytes = MAX_RESPONSE) {
     const session = queuedSession ?? await this.discussionSession(scope);
-    const result = await this.authenticated(scope.workspaceId, path, body, MAX_RESPONSE, scope.expectedMemberId, timeout, session);
+    const result = await this.authenticated(scope.workspaceId, path, body, maxBytes, scope.expectedMemberId, timeout, session);
     await this.checkoutSession(scope.workspaceId, session);
     return result;
   }
 
   async listProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     topicCardId?: string | null }): Promise<TeamProjectMessage[]> {
-    return (await this.discussionPage(input)).messages;
+    return (await this.discussionPage(input, false)).messages;
   }
 
   async discussionPage(input: { workspaceId: string; projectId: string; expectedMemberId: string;
-    topicCardId?: string | null }) {
-    if (!UUID.test(input.projectId) || (input.topicCardId != null && !UUID.test(input.topicCardId)))
+    topicCardId?: string | null; catalogVersion?: string }, includeIndex = true): Promise<TeamDiscussionPage> {
+    if (!UUID.test(input.projectId) || (input.topicCardId != null && !UUID.test(input.topicCardId)) ||
+      (input.catalogVersion !== undefined && (typeof input.catalogVersion !== 'string' || !discussionCatalogVersion.test(input.catalogVersion))))
       throw new Error('Invalid team project message.');
     const topic = input.topicCardId === undefined ? '' : `?topic=${encodeURIComponent(input.topicCardId === null ? 'general' : `card:${input.topicCardId}`)}`;
+    const index = includeIndex && topic ? '&topics=' + (input.catalogVersion ?? '1') : '';
     const value = record(await this.discussionRequest(input,
-      `/v1/projects/${input.projectId}/discussion/messages${topic}`));
+      `/v1/projects/${input.projectId}/discussion/messages${topic}${index}`, undefined, 15_000, undefined,
+      index ? MAX_RESPONSE + MAX_DISCUSSION_CATALOG_BYTES + MAX_DISCUSSION_CARDS * 40 : MAX_RESPONSE));
     if (!value || !Array.isArray(value.messages) || value.messages.length > 100)
       throw new Error('Coordinator returned invalid team project messages.');
     const messages = value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
     if (input.topicCardId !== undefined && messages.some(row => row.topicCardId !== input.topicCardId))
       throw new Error('Coordinator returned unrelated team project messages.');
-    return { messages, supportsManagerQuestions: value.supportsManagerQuestions === true };
+    const topics = value.topicCardIds;
+    if (topics !== undefined && (!Array.isArray(topics) || topics.length > MAX_DISCUSSION_CARDS ||
+      !topics.every(id => typeof id === 'string' && UUID.test(id)) || new Set(topics).size !== topics.length))
+      throw new Error('Coordinator returned invalid team discussion topics.');
+    let topicCatalog: TeamDiscussionPage['topicCatalog'];
+    if (value.topicCatalog !== undefined) {
+      const catalog = record(value.topicCatalog);
+      if (!catalog || typeof catalog.version !== 'string' || !discussionCatalogVersion.test(catalog.version) ||
+        typeof catalog.truncated !== 'boolean') throw new Error('Coordinator returned an invalid card catalog.');
+      topicCatalog = { version: catalog.version, truncated: catalog.truncated };
+      if (catalog.cards === undefined) {
+        if (catalog.version !== input.catalogVersion) throw new Error('Coordinator returned a missing card catalog.');
+      } else {
+        if (!Array.isArray(catalog.cards) || catalog.cards.length > MAX_DISCUSSION_CARDS ||
+          Buffer.byteLength(JSON.stringify(catalog.cards)) > MAX_DISCUSSION_CATALOG_BYTES)
+          throw new Error('Coordinator returned an invalid card catalog.');
+        const seen = new Set<string>();
+        topicCatalog.cards = catalog.cards.map(raw => {
+          const card = record(raw);
+          if (!card || typeof card.id !== 'string' || !UUID.test(card.id) || seen.has(card.id) ||
+            typeof card.title !== 'string' || card.title.length > 200) throw new Error('Coordinator returned an invalid card title.');
+          seen.add(card.id);
+          return { id: card.id, title: card.title };
+        });
+      }
+    }
+    return { messages, supportsManagerQuestions: value.supportsManagerQuestions === true,
+      ...(topics !== undefined && { topicCardIds: topics as string[] }), ...(topicCatalog && { topicCatalog }) };
   }
 
   private async questionRequest(scope: ManagerQuestionScope, device: Pick<DeviceManagerService, 'deputy'>,

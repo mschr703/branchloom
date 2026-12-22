@@ -229,11 +229,25 @@ it('restores project actions after a saved project loads', async () => {
   try {
     await act(async () => { root.render(<App />); });
     expect(mount.querySelector('.sidebar-projects')).toBeTruthy();
-    expect(mount.querySelector('.project-actions summary')?.textContent).toContain('Projektaktionen');
+    const options = mount.querySelector<HTMLDetailsElement>('.project-actions')!;
+    const summary = options.querySelector('summary')!;
+    expect(summary.textContent).toContain('Projektoptionen');
+    await act(async () => summary.click());
+    expect(options.open).toBe(true);
+    expect(options.querySelector('.project-actions-menu')?.textContent).toContain('Erweiterungen');
+    await act(async () => summary.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(options.open).toBe(false);
+    expect(document.activeElement).toBe(summary);
+    expect(mount.querySelector('.topbar .project-terminal-launcher')?.getAttribute('aria-label')).toBe('Projekt-Terminal');
+    expect(mount.querySelector('.topbar .project-chat-launcher')).toBeTruthy();
     expect(mount.querySelector<HTMLSelectElement>('#project-select')?.value).toBe('synthetic-project');
     expect(mount.querySelector('.project-switcher-trigger')).toBeTruthy();
     expect(mount.querySelector('.topbar-board .topbar-title h1')?.textContent).toBe('Projekte/Board');
-    await act(async () => { mount.querySelector<HTMLButtonElement>('.topbar-actions button[aria-label="Einstellungen"]')!.click(); });
+    await act(async () => { mount.querySelector<HTMLElement>('.header-tools summary')!.click(); });
+    expect(mount.querySelector('.header-tools[open] [aria-label="Agenten"]')).toBeTruthy();
+    expect(mount.querySelector('.header-tools[open] [aria-label="Webvorschau"]')).toBeTruthy();
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.header-tools[open] button[aria-label="Einstellungen"]')!.click(); });
+    expect(mount.querySelector('.header-tools[open]')).toBeNull();
     expect(mount.querySelector('.topbar-context .topbar-title h1')?.textContent).toBe('Projekte/Synthetic project');
     expect(mount.querySelector('.topbar-actions button[aria-label="Einstellungen"]')?.getAttribute('aria-current')).toBe('page');
   } finally {

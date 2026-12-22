@@ -10,6 +10,14 @@ const label = {
 export function HeaderTools({ language, active, children }: {
   language: LanguagePreference; active: boolean; children: ReactNode;
 }) {
+  if (!active) return children;
+  return <ToolbarMenu className="header-tools" listClassName="header-tools-list" label={label[language]}
+    summary={<SlidersHorizontal size={17} aria-hidden />}>{children}</ToolbarMenu>;
+}
+
+export function ToolbarMenu({ className, listClassName, label, summary, children }: {
+  className: string; listClassName: string; label?: string; summary: ReactNode; children: ReactNode;
+}) {
   const panel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const node = panel.current;
@@ -23,9 +31,8 @@ export function HeaderTools({ language, active, children }: {
       document.removeEventListener('pointerdown', dismiss, true);
       document.removeEventListener('focusin', dismiss);
     };
-  }, [active]);
-  if (!active) return children;
-  return <details ref={panel} className="header-tools" onKeyDown={event => {
+  }, []);
+  return <details ref={panel} className={className} onKeyDown={event => {
     if (event.key === 'Escape' && event.currentTarget.open) {
       event.preventDefault();
       event.stopPropagation();
@@ -33,10 +40,8 @@ export function HeaderTools({ language, active, children }: {
       event.currentTarget.querySelector('summary')?.focus();
     }
   }}>
-    <summary className="icon-button" aria-label={label[language]} title={label[language]}>
-      <SlidersHorizontal size={17} aria-hidden />
-    </summary>
-    <div className="header-tools-list" onClick={event => {
+    <summary className={label ? 'icon-button' : undefined} aria-label={label} title={label}>{summary}</summary>
+    <div className={listClassName} onClick={event => {
       if ((event.target as Element).closest('button') && panel.current?.open) {
         panel.current.open = false;
         panel.current.querySelector('summary')?.focus();

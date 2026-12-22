@@ -33,8 +33,7 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
       .find((item) => item.getAttribute('aria-label') === 'Chat idea smoke auswählen'), 'project choice');
     choice.click();
-    const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-      .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
+    const chatNav = await wait(() => document.querySelector('.project-chat-launcher'), 'chat navigation');
     chatNav.click();
     const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
     privateScope.click();
@@ -119,8 +118,7 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
       .find((item) => item.getAttribute('aria-label') === 'Chat idea smoke auswählen'), 'project choice');
     choice.click();
     await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger')?.getAttribute('aria-label') === 'Projekt auswählen: Chat idea smoke', 'selected project');
-    const chatNav = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
-      .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Projektgespräch'), 'chat navigation');
+    const chatNav = await wait(() => document.querySelector('.project-chat-launcher'), 'chat navigation');
     chatNav.click();
     const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
     privateScope.click();

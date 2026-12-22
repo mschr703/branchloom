@@ -24,13 +24,19 @@ export function russianCountForm(n: number, one: string, few: string, many: stri
 }
 
 export const LANGUAGE_STORAGE_KEY = 'branchloom:language';
+export const LANGUAGE_CHOICE_EVENT = 'branchloom:language-choice';
 
 type LanguageStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
+// Older versions also saved the initial default. It may have been chosen deliberately.
+export function storedLanguage(storage: Pick<LanguageStorage, 'getItem'> | null): LanguagePreference | undefined {
+  const stored = storage?.getItem(LANGUAGE_STORAGE_KEY);
+  return LANGUAGE_OPTIONS.find(option => option.value === stored)?.value;
+}
+
 export function readLanguagePreference(storage: Pick<LanguageStorage, 'getItem'> | null): LanguagePreference {
   try {
-    const stored = storage?.getItem(LANGUAGE_STORAGE_KEY);
-    return LANGUAGE_OPTIONS.find(option => option.value === stored)?.value ?? 'de';
+    return storedLanguage(storage) ?? 'de';
   } catch {
     return 'de';
   }
@@ -52,11 +58,13 @@ export function currentLanguage(): LanguagePreference {
 export function persistLanguage(language: LanguagePreference): void {
   if (typeof window === 'undefined') return;
   try { writeLanguagePreference(window.localStorage, language); } catch { /* Browser storage may be blocked. */ }
+  // Selecting the current default also counts as a choice, even without a React state change.
+  window.dispatchEvent(new Event(LANGUAGE_CHOICE_EVENT));
 }
 
 const copy = {
   de: {
-    projects: 'Projekte', project: 'Projekt', projectActions: 'Projektaktionen', addFolder: 'Codeordner hinzufügen', chooseFolder: 'Codeordner auswählen',
+    projects: 'Projekte', project: 'Projekt', projectActions: 'Projektoptionen', addFolder: 'Codeordner hinzufügen', chooseFolder: 'Codeordner auswählen',
     importPackage: 'Branchloom-Paket (.json) importieren', exportProject: 'Projekt sichern', openTeam: 'Team öffnen',
     searchProject: 'Projekt durchsuchen', searchPlaceholder: 'Projekt durchsuchen…', projectConversation: 'Projektgespräch öffnen',
     refresh: 'Aktualisieren', settings: 'Einstellungen', start: 'Start',
@@ -78,7 +86,7 @@ const copy = {
     projectPermissionsTitle: 'Projektberechtigungen',
   },
   en: {
-    projects: 'Projects', project: 'Project', projectActions: 'Project actions', addFolder: 'Add code folder', chooseFolder: 'Choose code folder',
+    projects: 'Projects', project: 'Project', projectActions: 'Project options', addFolder: 'Add code folder', chooseFolder: 'Choose code folder',
     importPackage: 'Import Branchloom package (.json)', exportProject: 'Back up project', openTeam: 'Open team',
     searchProject: 'Search project', searchPlaceholder: 'Search project…', projectConversation: 'Open project chat',
     refresh: 'Refresh', settings: 'Settings', start: 'Start',
@@ -100,7 +108,7 @@ const copy = {
     projectPermissionsTitle: 'Project permissions',
   },
   fr: {
-    projects: 'Projets', project: 'Projet', projectActions: 'Actions du projet', addFolder: 'Ajouter un dossier de code', chooseFolder: 'Choisir un dossier de code',
+    projects: 'Projets', project: 'Projet', projectActions: 'Options du projet', addFolder: 'Ajouter un dossier de code', chooseFolder: 'Choisir un dossier de code',
     importPackage: 'Importer un paquet Branchloom (.json)', exportProject: 'Sauvegarder le projet', openTeam: 'Ouvrir l’équipe',
     searchProject: 'Rechercher dans le projet', searchPlaceholder: 'Rechercher dans le projet…', projectConversation: 'Ouvrir la discussion du projet',
     refresh: 'Actualiser', settings: 'Paramètres', start: 'Accueil',
@@ -122,7 +130,7 @@ const copy = {
     projectPermissionsTitle: 'Autorisations du projet',
   },
   'zh-CN': {
-    projects: '项目', project: '项目', projectActions: '项目操作', addFolder: '添加代码文件夹', chooseFolder: '选择代码文件夹',
+    projects: '项目', project: '项目', projectActions: '项目选项', addFolder: '添加代码文件夹', chooseFolder: '选择代码文件夹',
     importPackage: '导入 Branchloom 项目包 (.json)', exportProject: '备份项目', openTeam: '打开团队',
     searchProject: '搜索项目', searchPlaceholder: '搜索项目…', projectConversation: '打开项目聊天',
     refresh: '刷新', settings: '设置', start: '首页',
@@ -144,7 +152,7 @@ const copy = {
     projectPermissionsTitle: '项目权限',
   },
   ru: {
-    projects: 'Проекты', project: 'Проект', projectActions: 'Действия с проектом', addFolder: 'Добавить папку с кодом', chooseFolder: 'Выбрать папку с кодом',
+    projects: 'Проекты', project: 'Проект', projectActions: 'Параметры проекта', addFolder: 'Добавить папку с кодом', chooseFolder: 'Выбрать папку с кодом',
     importPackage: 'Импортировать пакет Branchloom (.json)', exportProject: 'Создать резервную копию проекта', openTeam: 'Открыть команду',
     searchProject: 'Поиск по проекту', searchPlaceholder: 'Поиск по проекту…', projectConversation: 'Открыть чат проекта',
     refresh: 'Обновить', settings: 'Настройки', start: 'Главная',

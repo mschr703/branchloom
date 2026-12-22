@@ -33,6 +33,7 @@ const workspace = { workspaceName: 'Updated West', projects: [{ id: 'editor', na
 function setup(target: Props['target'] = { page: 'teams' }, initial: PersonalAccount | null = signedIn,
   language: LanguagePreference = 'de') {
   const api = {
+    openCommunityPage: vi.fn().mockResolvedValue(undefined),
     pendingTeamTransfers: vi.fn().mockResolvedValue([]),
     localTeamDirectory: vi.fn().mockResolvedValue([]), transferredProjects: vi.fn().mockResolvedValue([]),
     cloudAccountOrigin: vi.fn().mockResolvedValue('https://account.example'), personalAccountSupported: vi.fn().mockResolvedValue(true),
@@ -196,10 +197,58 @@ async function enter(input: HTMLInputElement, value: string) {
   });
 }
 
+it.each(LANGUAGE_OPTIONS)('offers Cloud beta news to members without their own hosting in $value', async ({ value }) => {
+  const { host, api, render, click, button } = setup({ page: 'teams' }, { ...signedIn, teams: [other] }, value);
+  const labels = accountText(value);
+  await render();
+  const note = host.querySelector('.account-cloud-beta')!;
+  expect(note.querySelector('h3')?.textContent).toBe(labels('cloudBeta'));
+  expect(note.textContent).toContain(labels('cloudBenefit'));
+  expect(note.textContent).toContain(labels('cloudNews'));
+  expect(note.querySelectorAll('button, input, a')).toHaveLength(1);
+  expect(button(labels('discord'), note).title).toBe('https://discord.gg/cFXXkQjUV6');
+  expect(button(labels('join'))).toBeTruthy();
+  expect(button(labels('devices'))).toBeTruthy();
+  expect(api.openCommunityPage).not.toHaveBeenCalled();
+  await click(labels('discord'));
+  expect(api.openCommunityPage).toHaveBeenCalledExactlyOnceWith('discord');
+  expect(api.personalAccount).not.toHaveBeenCalled();
+  expect(api.openMembership).not.toHaveBeenCalled();
+  expect(host.querySelector('dialog')!.open).toBe(true);
+});
+
+it('keeps local hosting distinct and lets users copy the fixed link if the browser fails', async () => {
+  const { host, api, render, click, button, connections } = setup({ page: 'teams' }, null);
+  api.localTeamDirectory.mockResolvedValue([{ workspaceId: 'device', name: 'Local team', projects: [local] }]);
+  api.openCommunityPage.mockRejectedValueOnce(new Error('private failure details'));
+  await render();
+  expect(button(t('manage'))).toBeTruthy();
+  await click(t('discord'));
+  const message = host.querySelector('.account-cloud-beta [role="alert"]')?.textContent;
+  expect(message).toContain(t('discordError'));
+  expect(message).toContain('https://discord.gg/cFXXkQjUV6');
+  expect(message).not.toContain('private failure details');
+  expect(button(t('login'))).toBeTruthy();
+  connections.push({ workspaceId: 'legacy', memberId: 'legacy-owner', role: 'owner', displayName: 'Owner',
+    coordinatorUrl: 'https://account.example/cloud' });
+  await render();
+  expect(host.querySelector('.account-cloud-beta')).toBeNull();
+});
+
+it('does not advertise a Cloud entry when the service is not configured', async () => {
+  const { host, api, render, button } = setup({ page: 'teams' }, null);
+  api.cloudAccountOrigin.mockResolvedValue(null);
+  await render();
+  expect(host.querySelector('.account-cloud-beta')).toBeNull();
+  expect(button(t('join'))).toBeTruthy();
+  expect(button(t('devices'))).toBeTruthy();
+});
+
 it.each(LANGUAGE_OPTIONS)('distinguishes owned teams and other memberships without opening a session in $value', async ({ value }) => {
   const { host, render, api, button } = setup({ page: 'teams' }, signedIn, value);
   const labels = accountText(value);
   await render();
+  expect(host.querySelector('.account-cloud-beta')).toBeNull();
   expect(host.querySelector('dialog')!.open).toBe(true);
   expect(host.querySelector('h2')!.textContent).toBe(labels('profileTeams'));
   expect(host.textContent).toContain('@alex_1');
@@ -311,6 +360,34 @@ it.each([
   expect(host.textContent).toContain(a.joined);
 });
 
+it.each(LANGUAGE_OPTIONS)('explains invitation conflicts without asserting membership or exposing codes in $value', async ({ value }) => {
+  const { api, render, click, host, button } = setup({ page: 'join', code }, { ...signedIn, teams: [] }, value);
+  api.inspectAccountInvitation.mockRejectedValueOnce(new Error('CLOUD_CONFLICT ' + code));
+  await render();
+  const message = host.querySelector('[role="alert"]')?.textContent;
+  expect(message).toBe(accountText(value)('inviteConflict'));
+  expect(message).toContain(accountText(value)('profileTeams'));
+  expect(host.textContent).not.toContain(code);
+  expect(button(teamAccessText[value].changeCode)).toBeTruthy();
+  await click(teamAccessText[value].retry);
+  expect(host.textContent).toContain(invite.workspaceName);
+  expect(api.inspectAccountInvitation).toHaveBeenCalledTimes(2);
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+it('keeps one actionable warning if acceptance and the new invitation preview both conflict', async () => {
+  const { api, render, click, host } = setup({ page: 'join', code });
+  await render();
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_CONFLICT'));
+  api.inspectAccountInvitation.mockRejectedValueOnce(new Error('CLOUD_CONFLICT'));
+  await click(t('join'));
+  expect([...host.querySelectorAll('[role="alert"]')].map(el => el.textContent)).toEqual([t('inviteConflict')]);
+  await click(a.retry);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain(invite.workspaceName);
+  expect(api.personalAccount).toHaveBeenCalledTimes(1);
+});
+
 it('rechecks a failed invitation and asks again before sharing a photo with the new preview', async () => {
   const { api, render, click, host } = setup({ page: 'join', code }, portrait);
   api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_CONFLICT'));
@@ -318,7 +395,7 @@ it('rechecks a failed invitation and asks again before sharing a photo with the 
   await click(host.querySelector('input[type="checkbox"]')!);
   api.inspectAccountInvitation.mockResolvedValueOnce({ ...invite, role: 'editor', previewId: 'refreshed' });
   await click(t('join'));
-  expect(host.querySelector('[role="alert"]')!.textContent).toBe(t('changed'));
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(t('inviteConflict'));
   expect(host.textContent).toContain(a.agentApproval);
   expect(api.inspectAccountInvitation).toHaveBeenCalledTimes(2);
   expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);

@@ -140,11 +140,11 @@ it('keeps a second run separate and sends only the question bound to that run', 
     expect(pending().disabled).toBe(true);
     expect(mount.querySelector('.chat-discuss')).toBeNull();
     await submit();
-    expect(discussProject).toHaveBeenLastCalledWith({ projectId: 'project-1', run: runA,
+    expect(discussProject).toHaveBeenLastCalledWith({ projectId: 'project-1', language: 'de', run: runA,
       turns: [{ role: 'user', text: 'Unsent question A' }] });
     await act(async () => { pending().click(); });
     await submit();
-    expect(discussProject).toHaveBeenLastCalledWith({ projectId: 'project-1', run: runB,
+    expect(discussProject).toHaveBeenLastCalledWith({ projectId: 'project-1', language: 'de', run: runB,
       turns: [{ role: 'user', text: 'Why?' }] });
   } finally {
     await act(async () => root.unmount());

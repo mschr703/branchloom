@@ -112,7 +112,7 @@ it('switches chat controls without rewriting a message, person, project card or 
     authorId: 'other', authorName: 'Mitglieder', body: message, createdAt: '2026-01-01T10:00:00Z',
   };
   Object.assign(api, {
-    listTeamProjectMessages: async () => [input], listTeamTopicMutes: async () => [],
+    teamDiscussionPage: async () => ({ messages: [input], topicCardIds: ['card'] }), listTeamTopicMutes: async () => [],
     listTeamManagerReplies: async () => [], pendingTeamProjectMessages: async () => [],
     teamManagerSettings: async () => ({ workspaceId: scope.workspaceId }),
   });

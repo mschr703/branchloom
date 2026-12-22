@@ -60,7 +60,7 @@ import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromo
   decideTeamPlanBundle, decideTeamPlanRequest, listTeamPlanBundles, listTeamPlanRequests,
   previewTeamPlanBundle, previewTeamPlanRequest, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
-import { listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
+import { listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
 import { answerManagerQuestion, listManagerQuestions } from './team-manager-questions';
 import { questionChanged, questionDenied } from '../shared/team-project-discussion';
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
@@ -788,8 +788,10 @@ export class TeamCoordinatorHttp {
       if (projectMessages && request.method === 'GET') {
         const topic = requestUrl.searchParams.get('topic');
         const topicCardId = topic === null ? undefined : topic === 'general' ? null : topic.startsWith('card:') ? topic.slice(5) : topic;
-        return reply(response, 200, { supportsManagerQuestions: true, messages: listTeamProjectMessages(this.store,
-          { credential: actorCredential, projectId: projectMessages[1]!, topicCardId }) });
+        const scope = { credential: actorCredential, projectId: projectMessages[1]!, topicCardId };
+        const catalog = requestUrl.searchParams.get('topics');
+        return reply(response, 200, { supportsManagerQuestions: true, messages: listTeamProjectMessages(this.store, scope),
+          ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)) });
       }
       if (projectMessages && request.method === 'POST') {
         const value = await body(request, 16 * 1024);

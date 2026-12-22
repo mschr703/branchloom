@@ -18,9 +18,9 @@ async function setup(language: LanguagePreference = 'de', supported = true) {
     current.removed || current.muted || (!source && current.answer) ? [] :
       [{ source: { ...current.question, managerAnswerId: current.answer?.id ?? null }, sourceDigest: current.digest, topicTitle: 'HUD', answer: current.answer }] });
   const api = {
-    teamDiscussionPage: vi.fn(async (input: { topicCardId: string | null }) => {
+    teamDiscussionPage: vi.fn(async (input: { topicCardId: string | null }): ReturnType<typeof window.studio.teamDiscussionPage> => {
       if (!current.available) throw Error('Team access was revoked');
-      return { supportsManagerQuestions: supported, messages: input.topicCardId === 'hud' && current.answer ? [current.answer] : [] };
+      return { supportsManagerQuestions: supported, topicCardIds: ['hud'], messages: input.topicCardId === 'hud' && current.answer ? [current.answer] : [] };
     }),
     listTeamTopicMutes: vi.fn(async () => current.muted ? ['hud'] : []),
     pendingTeamProjectMessages: async () => [], listTeamManagerReplies: async () => [],

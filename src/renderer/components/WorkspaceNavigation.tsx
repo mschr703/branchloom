@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { AgentIdentity } from './AgentIdentity';
-import { ArrowUpRight, PanelsTopLeft, Puzzle } from 'lucide-react';
+import { ArrowUpRight, PanelsTopLeft } from 'lucide-react';
 import { resultPreviewCopy } from './result-preview-copy';
-import { extensionsLabel } from './extension-copy';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { TeamPresenceMember, TeamPresenceView } from '../../shared/team-presence';
 import { russianCountForm, type LanguagePreference } from '../language';
@@ -13,7 +12,6 @@ interface Props {
   activeView: View;
   onResults?: () => void;
   resultsActive?: boolean;
-  onExtensions?: () => void;
   language?: LanguagePreference;
   decisionCount: number | null;
   decisionHasMore?: boolean;
@@ -96,7 +94,7 @@ export function projectNavigationStatus(snapshot: ProjectSnapshot | null, projec
   };
 }
 
-type NavigationProps = Pick<Props, 'activeView' | 'language' | 'teammates' | 'onView' | 'onResults' | 'resultsActive' | 'onExtensions'>;
+type NavigationProps = Pick<Props, 'activeView' | 'language' | 'teammates' | 'onView' | 'onResults' | 'resultsActive'>;
 
 function useNavigationRail(activeView: View | 'results') {
   const rail = useRef<HTMLElement>(null);
@@ -158,11 +156,7 @@ function ProjectNavigation(props: NavigationProps & Partial<Props> & { shared?: 
       {navigationGroups.filter(group => group.id !== 'planning').map(group =>
         <div key={group.id} className="nav-other-group" role="group" aria-label={group[language]}>
           <span className="nav-other-title" aria-hidden="true">{group[language]}</span>
-          <div className="nav-other-items">{group.items.map(item)}
-            {group.id === 'tools' && props.onExtensions && <button className="nav-item" type="button" onClick={props.onExtensions}>
-              <Puzzle size={18} aria-hidden /><span className="nav-label">{extensionsLabel[language]}</span>
-            </button>}
-          </div>
+          <div className="nav-other-items">{group.items.map(item)}</div>
         </div>)}
     </div>
   </nav>;

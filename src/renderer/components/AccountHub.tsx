@@ -53,6 +53,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
+  const clearError = useCallback(() => setError(''), []);
   const [notice, setNotice] = useState('');
   const origin = useCloudOrigin(true);
   const teams = accountTeams(local, personal, connections, teamProjects, origin, checked);
@@ -108,6 +109,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const onCode = (value: string) => { setCode(value); go(person ? 'join' : 'login'); };
   const errorMessage = (reason: unknown) => {
     if (String(reason).includes('CLOUD_NAME')) return t('exists');
+    if (page === 'join' && code && String(reason).includes('CLOUD_CONFLICT')) return t('inviteConflict');
     if (/CLOUD_CONFLICT|CLOUD_EXPIRED/.test(String(reason))) return t('changed');
     return cloudAccountError(reason, page === 'login', false, language);
   };
@@ -292,7 +294,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         reset={input => run(async () => {
           const result = await window.studio.personalMfa(input);
           if (result.action !== 'reset') throw new Error('CLOUD_INVALID');
-        })} clearError={() => setError('')} change={() => go(page === 'login' ? 'register' : 'login')} />;
+        })} clearError={clearError} change={() => go(page === 'login' ? 'register' : 'login')} />;
     }
     if (page === 'manage' && selected) {
       const verified = selected.source !== 'local' && checked?.get(selected.workspaceId)?.memberId === selected.memberId;
@@ -317,7 +319,8 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         workspaceId: selected.workspaceId, expectedRevision: person.revision })}>{t('publish')}</button>
     </div>;
     if (page === 'join') return person && code ?
-      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} busy={busy} submit={submit} back={() => { setCode(''); setError(''); }} /> :
+      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} busy={busy} submit={submit}
+        clearError={clearError} back={() => { setCode(''); setError(''); }} /> :
       <TeamWorkspaceSettings mode="start" joinOnly onAccountCode={onCode} onBusyChange={setBusy}
         onConnectionChange={onConnected} onSignedOut={refresh} />;
     if (page === 'devices') return <DevicePairing projects={projects} activeId={activeId} busy={setBusy}
@@ -362,6 +365,8 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       {!waiting && <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>}
     </div>;
     return <AccountDirectory personal={personal} teams={teams} go={go} open={open}
+      showCloudBeta={!!origin && !error && !owners.some(team => team.source !== 'local') &&
+        !connections.some(row => !row.personal && row.role === 'owner' && row.coordinatorUrl === origin + '/cloud')}
       add={team => { setSelected(team); setProjectId(''); go('share'); }}
       publish={team => { setSelected(team); go('publish'); }} signedOut={() => { refresh(); close(); }} />;
   }

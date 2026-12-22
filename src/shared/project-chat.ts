@@ -2,7 +2,10 @@ import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
 
 export interface ProjectChatRun { cardId: string; sessionId: string }
-export interface ProjectChatInput { projectId: string; turns: DraftTurn[]; run?: ProjectChatRun }
+export interface ProjectChatInput {
+  projectId: string; turns: DraftTurn[]; run?: ProjectChatRun;
+  language?: 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
+}
 export interface ProjectChatSuggestion {
   kind: 'task' | 'canvas';
   title: string;

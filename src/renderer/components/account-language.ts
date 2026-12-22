@@ -134,7 +134,30 @@ const copy = {
   export: line('Projektpaket exportieren', 'Export project package', 'Exporter le projet', '导出项目包', 'Экспортировать проект'),
   unencrypted: line('Enthält private Notizen und wird unverschlüsselt gespeichert.', 'Includes private notes and is saved without encryption.', 'Contient les notes privées et sera enregistré sans chiffrement.', '包含私人笔记，以未加密形式保存。', 'Содержит личные заметки и сохраняется без шифрования.'),
   saved: line('Projektpaket gespeichert.', 'Project package saved.', 'Projet enregistré.', '项目包已保存。', 'Проект сохранён.'),
-  projectGrant: line('Schon im Team? Bitte den Owner, dir das Projekt in der Teamverwaltung freizugeben. Andernfalls prüfe den Code erneut.', 'Already in the team? Ask the owner for access in team settings. Otherwise check the code again.', 'Déjà dans l’équipe ? Demandez au propriétaire de vous donner accès au projet dans les réglages. Sinon, vérifiez le code.', '已经是成员？请让所有者在团队设置中授予项目访问权。否则请重新检查邀请码。', 'Уже в команде? Попросите владельца дать доступ к проекту в настройках команды. Иначе проверьте код ещё раз.'),
+  inviteConflict: line(
+    'Die Einladung konnte nicht bestätigt werden. Prüfe unter „Profil und Teams“, ob du schon Zugriff hast. Falls nicht, lass den Code von der Person prüfen, die dich eingeladen hat.',
+    'We couldn’t confirm the invitation. Check Profile and teams to see if you already have access. If not, ask the person who invited you to check the code.',
+    'Impossible de confirmer l’invitation. Vérifiez dans « Profil et équipes » si vous avez déjà accès au projet. Sinon, demandez à la personne qui vous a invité de vérifier le code.',
+    '无法确认邀请。请在“个人资料和团队”中查看是否已有访问权限。如果没有，请联系邀请你的人核对邀请码。',
+    'Не удалось подтвердить приглашение. Проверьте в разделе «Профиль и команды», есть ли у вас доступ. Если нет, попросите того, кто вас пригласил, проверить код.',
+  ),
+  cloudBeta: line('Branchloom Cloud (Beta)', 'Branchloom Cloud (beta)', 'Branchloom Cloud (bêta)', 'Branchloom Cloud（测试版）', 'Branchloom Cloud (бета)'),
+  cloudBenefit: line(
+    'Dein Team kann auf gemeinsame Boards und Projektgespräche zugreifen, auch wenn dein Rechner ausgeschaltet ist.',
+    'Your team can access shared boards and project conversations even when your computer is off.',
+    'Votre équipe garde accès aux tableaux partagés et aux discussions de projet même si votre ordinateur est éteint.',
+    '即使你的电脑已关机，团队也能访问共享看板和项目对话。',
+    'У команды есть доступ к общим доскам и обсуждениям проектов, даже когда ваш компьютер выключен.',
+  ),
+  cloudNews: line(
+    'Premium startet später. Auf Discord gibt es Neuigkeiten und gelegentlich kostenlose Testcodes.',
+    'Premium sign-ups are coming later. Join our Discord for news and occasional free test codes.',
+    'Les inscriptions à Premium ouvriront plus tard. Sur Discord, vous trouverez les actualités et parfois des codes d’essai gratuits.',
+    'Premium 将稍后开放注册。我们会在 Discord 上发布最新消息，偶尔也会发放免费试用码。',
+    'Регистрация в Premium откроется позже. В Discord мы публикуем новости и иногда раздаём бесплатные пробные коды.',
+  ),
+  discord: line('Discord öffnen', 'Open Discord', 'Ouvrir Discord', '打开 Discord', 'Открыть Discord'),
+  discordError: line('Link konnte nicht geöffnet werden.', 'Couldn’t open the link.', 'Impossible d’ouvrir le lien.', '无法打开链接。', 'Не удалось открыть ссылку.'),
 };
 
 export const accountText = (language: LanguagePreference) => (key: keyof typeof copy) => copy[key][language];

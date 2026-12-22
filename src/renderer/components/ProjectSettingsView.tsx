@@ -64,7 +64,9 @@ export function ProjectSettingsView({ project, sharedProject, language = 'de', o
           <div className="app-language-settings"><div><h4 id="app-language-heading">{languageText(language, 'language')}</h4><p>{languageText(language, 'languageHint')}</p></div>
             <fieldset aria-labelledby="app-language-heading"><legend className="sr-only">{languageText(language, 'language')}</legend>
               {LANGUAGE_OPTIONS.map(({ value, label }) => <label key={value} lang={value}>
-                <input type="radio" name="app-language" value={value} checked={language === value} onChange={() => onLanguageChange?.(value)} />
+                <input type="radio" name="app-language" value={value} checked={language === value}
+                  onClick={language === value ? () => onLanguageChange?.(value) : undefined}
+                  onChange={() => onLanguageChange?.(value)} />
                 {label}
               </label>)}
             </fieldset>

@@ -63,6 +63,7 @@ const studio: StudioAPI = {
   inspectAccountInvitation: (accountId, code) => invoke('inspectAccountInvitation', accountId, code),
   openMembership: input => invoke('openMembership', input),
   cloudAccountOrigin: scope => invoke('cloudAccountOrigin', scope),
+  windowsDisplayLanguage: () => invoke('windowsDisplayLanguage'),
   previewCloudInvitation: (code) => invoke('previewCloudInvitation', code),
   cloudCoreInfo: (scope) => invoke('cloudCoreInfo', scope),
   saveCloudDesktop: (input) => invoke('saveCloudDesktop', input),

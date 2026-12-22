@@ -18,10 +18,9 @@ describe('compact workspace navigation', () => {
     expect(html).toContain('aria-label="Weitere Ansichten"');
     expect(html).toContain('aria-label="Zusammenarbeit"');
     expect(html).toContain('aria-label="Wissen &amp; Entwurf"');
-    expect(html).toContain('aria-label="Verlauf &amp; Prüfung"');
-    expect(html).toContain('aria-label="Werkzeuge"');
-    expect(html.indexOf('aria-label="Whiteboard"')).toBeLessThan(html.indexOf('aria-label="Projektgespräch"'));
-    expect(html.indexOf('aria-label="Entscheidungen"')).toBeLessThan(html.indexOf('aria-label="Memory"'));
+    expect(html).not.toMatch(/aria-label="(Werkzeuge|Verlauf &amp; Prüfung|Projektgespräch|Agenten|Webvorschau|Projekt-Terminal|Einstellungen)"/);
+    expect(html.indexOf('aria-label="Entscheidungen"')).toBeLessThan(html.indexOf('aria-label="Verlauf"'));
+    expect(html.indexOf('aria-label="Verlauf"')).toBeLessThan(html.indexOf('aria-label="Memory"'));
   });
 
   it('announces an open decision count without changing the destination name', () => {

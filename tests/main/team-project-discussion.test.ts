@@ -7,17 +7,97 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { TeamProjectMessageOutboxStore } from '../../src/main/team-project-message-outbox';
-import { installTeamProjectDiscussion, listTeamProjectMessages } from '../../src/main/team-project-discussion';
+import { installTeamProjectDiscussion, listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
-  revokeTeamMember } from '../../src/main/team-workspace';
+  revokeTeamMember, setTeamProjectAccess } from '../../src/main/team-workspace';
 
 const secure = {
   isAsyncEncryptionAvailable: async () => true,
   encryptStringAsync: async (value: string) => Buffer.from(`sealed:${value}`),
   decryptStringAsync: async (value: Buffer) => ({ result: value.toString().slice(7), shouldReEncrypt: false }),
 };
+
+it('indexes only visible shared topics beyond the latest 100 messages and rechecks access', () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-discussion-topics-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const project = store.createProject({ name: 'Synthetic project', path: root });
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const card = (title: string) => store.createCard({ projectId: project.id, columnId, title }).id;
+    const first = card('First');
+    store.db.transaction(() => { for (let i = 0; i < 297; ++i) card('Card ' + i); })();
+    const second = card('Second');
+    const archived = card('Archived');
+    const sensitive = card('-----BEGIN ' + 'PRIVATE KEY-----');
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+    const viewer = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret, 'Viewer');
+    const scope = { projectId: project.id, credential: viewer.credential };
+    const post = (topicCardId: string | null) => postTeamProjectMessage(store, { projectId: project.id,
+      credential: owner.credential, mutationId: randomUUID(), body: 'Private to this topic', topicCardId }).message;
+    const source = post(first);
+    post(second);
+    post(archived);
+    store.db.prepare("UPDATE cards SET archived_at = '2026-01-01' WHERE id = ?").run(archived);
+    store.db.transaction(() => { for (let i = 0; i < 101; ++i) post(null); })();
+    expect(listTeamProjectMessages(store, scope).every(row => !row.topicCardId)).toBe(true);
+    const index = listTeamDiscussionTopics(store, scope);
+    expect(index.topicCardIds).toEqual([second, first]);
+    expect(index.topicCatalog.cards).toHaveLength(300);
+    expect(index.topicCatalog.cards?.at(-1)).toEqual({ id: sensitive, title: '[Sensitive title hidden]' });
+    expect(index.topicCatalog.truncated).toBe(false);
+    expect(JSON.stringify(index)).not.toMatch(/Archived|Private to this topic|PRIVATE KEY/);
+    const version = index.topicCatalog.version;
+    expect(listTeamDiscussionTopics(store, scope, version).topicCatalog).toEqual({ version, truncated: false });
+    store.db.prepare(`INSERT INTO team_manager_replies (id, workspace_id, project_id, mutation_id, requested_by,
+      source_message_id, source_created_at, topic_card_id, question, body, cited_message_ids, agent_id, agent_name, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Question', 'Public answer', '[]', 'agent', 'Agent', '2099-01-01')`)
+      .run(randomUUID(), owner.workspaceId, project.id, randomUUID(), owner.owner.id, source.id, source.createdAt, first);
+    expect(listTeamDiscussionTopics(store, scope, version)).toEqual({
+      topicCardIds: [first, second], topicCatalog: { version, truncated: false } });
+    store.db.prepare('UPDATE cards SET title = ? WHERE id = ?').run('Changed', first);
+    const renamed = listTeamDiscussionTopics(store, scope, version).topicCatalog;
+    expect(renamed.version).not.toEqual(version);
+    expect(renamed.cards?.[0]).toEqual({ id: first, title: 'Changed' });
+    setTeamProjectAccess(store.db, owner.credential, project.id, viewer.member.id, 'none');
+    expect(() => listTeamDiscussionTopics(store, scope, renamed.version)).toThrow();
+    setTeamProjectAccess(store.db, owner.credential, project.id, viewer.member.id, 'read');
+    revokeTeamMember(store.db, owner.credential, viewer.member.id);
+    expect(() => listTeamDiscussionTopics(store, scope)).toThrow();
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('accepts a legacy discussion response but rejects malformed topic metadata', async () => {
+  const scope = { workspaceId: randomUUID(), expectedMemberId: randomUUID(), projectId: randomUUID(), topicCardId: null };
+  const connections = { get: async () => ({ coordinatorUrl: 'http://127.0.0.1:12345',
+    credential: 'synthetic', memberId: scope.expectedMemberId }) } as unknown as TeamConnectionStore;
+  const request = vi.fn(async () => Response.json({ messages: [], supportsManagerQuestions: true }));
+  const client = new TeamRemoteClient(connections, {} as TeamJoinAttemptStore, request as typeof fetch);
+  expect(await client.discussionPage(scope)).toEqual({ messages: [], supportsManagerQuestions: true });
+  const id = randomUUID();
+  const version = 'a'.repeat(64);
+  const catalog = { version, truncated: false };
+  request.mockResolvedValueOnce(Response.json({ messages: [], topicCardIds: [id], topicCatalog: { ...catalog,
+    cards: [{ id, title: 'Visible', description: 'Never forward' }] } }));
+  expect(await client.discussionPage(scope)).toMatchObject({ topicCardIds: [id], topicCatalog: { ...catalog,
+    cards: [{ id, title: 'Visible' }] } });
+  request.mockResolvedValueOnce(Response.json({ messages: [], topicCatalog: catalog }));
+  expect((await client.discussionPage({ ...scope, catalogVersion: version })).topicCatalog).toEqual(catalog);
+  expect(request).toHaveBeenLastCalledWith(expect.stringContaining('&topics=' + version), expect.anything());
+  request.mockResolvedValueOnce(Response.json({ messages: [], topicCatalog: catalog }));
+  await expect(client.discussionPage(scope)).rejects.toThrow('missing card catalog');
+  for (const cards of [[{ id, title: 'a'.repeat(201) }], [{ id, title: 'One' }, { id, title: 'Two' }],
+    Array.from({ length: 1_200 }, () => ({ id: randomUUID(), title: '中'.repeat(160) }))]) {
+    request.mockResolvedValueOnce(Response.json({ messages: [], topicCatalog: { ...catalog, cards } }));
+    await expect(client.discussionPage(scope)).rejects.toThrow('invalid card');
+  }
+  for (const topics of [[id, id], ['card title'], [{ id, text: 'Not metadata' }]]) {
+    request.mockResolvedValueOnce(Response.json({ messages: [], topicCardIds: topics }));
+    await expect(client.discussionPage(scope)).rejects.toThrow('invalid team discussion topics');
+  }
+});
 
 it('shares one persistent project discussion with idempotent posts and current project rights', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-discussion-'));

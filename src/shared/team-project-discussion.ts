@@ -19,6 +19,22 @@ export interface TeamProjectMessageResult {
   repeated: boolean;
 }
 
+export const MAX_DISCUSSION_CARDS = 5_000;
+export const MAX_DISCUSSION_CATALOG_BYTES = 512 * 1024;
+export const discussionCatalogVersion = /^[a-f0-9]{64}$/;
+export interface TeamDiscussionCatalog {
+  version: string;
+  truncated: boolean;
+  /** Omitted only if the caller already has this version. */
+  cards?: Array<{ id: string; title: string }>;
+}
+export interface TeamDiscussionPage {
+  messages: TeamProjectMessage[];
+  supportsManagerQuestions: boolean;
+  topicCardIds?: string[];
+  topicCatalog?: TeamDiscussionCatalog;
+}
+
 export const markedForOwner = (text: string) => /^@Manager(?:\s|$)/u.test(text);
 export const isManagerQuestion = (text: string) => markedForOwner(text) && !!text.slice('@Manager'.length).trim();
 

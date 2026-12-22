@@ -263,13 +263,31 @@ try {
   await selectTeamArea(member.page, 'discussion');
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".team-discussion-topic select"))'),
     'member team conversation');
-  // The topic selector renders before the asynchronously fetched board cards.
-  // Setting a value before its option exists silently selects the default topic.
-  await waitFor(() => member.page.evaluate(`Boolean([...document.querySelectorAll('.team-discussion-topic select option')]
-    .find((option) => option.value === ${JSON.stringify(card.id)}))`), 'member exact card topic option');
-  await member.page.evaluate(`(() => { const select = document.querySelector('.team-discussion-topic select');
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(card.id)});
-    select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  // There is no topic until the first message. Open the card picker in either layout.
+  await waitFor(() => member.page.evaluate(`(() => {
+    const start = document.querySelector('.team-discussion-start:not(:disabled)');
+    if (start?.checkVisibility()) { start.click(); return true; }
+    const select = document.querySelector('.team-discussion-topic select:not(:disabled)');
+    if (!select?.checkVisibility() || !select.querySelector('option[value="pick"]:not(:disabled)')) return false;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'pick');
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`), 'start a conversation for an unmentioned card');
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-discussion-picker input')?.checkVisibility()`),
+    'member card search');
+  await member.page.evaluate(`(() => {
+    const search = document.querySelector('.team-discussion-picker input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, ${JSON.stringify(card.title)});
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await waitFor(() => member.page.evaluate(`(() => {
+    const result = [...document.querySelectorAll('.team-discussion-picker button[title]:not(:disabled)')]
+      .find(button => button.title === ${JSON.stringify(card.title)} &&
+        button.querySelector('small')?.textContent === ${JSON.stringify('#' + card.id.slice(0, 8))});
+    if (!result?.checkVisibility()) return false;
+    result.click();
+    return true;
+  })()`), 'member exact card search result');
   try {
     await waitFor(() => member.page.evaluate(`document.querySelector('.team-discussion-topic select')?.value === ${JSON.stringify(card.id)} &&
       Boolean(document.querySelector('#team-discussion-body:not(:disabled)'))`), 'card-scoped conversation');

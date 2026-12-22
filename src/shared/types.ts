@@ -5,6 +5,7 @@ import type { DraftTurn, TaskDraftReply } from './task-draft';
 import type { ProjectChatInput, ProjectChatReply } from './project-chat';
 import type { CardDiffPreview, CreateReviewComment, ReviewComment } from './diff-review';
 import type { ChangelogPeriod, ChangelogScope, ProjectChangelog } from './changelog';
+import type { CommunityPage } from './community-page';
 import type { ThemeTokenInventory, ThemeTokenDefinition, ThemeTokenEditPreview, ThemeTokenEditResult } from './theme-tokens';
 import type { CreateReviewRuleFromComment, ReviewRule, UpdateReviewRule } from './review-rules';
 import type { ReviewInboxPage, ReviewInboxQuery, AcknowledgeReviewInboxComment, AcknowledgeQaInboxReport, AcknowledgeGuestInboxComment } from './review-inbox';
@@ -234,7 +235,7 @@ export interface StudioAPI {
   addProjectToTeamWorkspace(input: { projectId: string; workspaceId: string }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   inviteTeamMember(input: { projectId: string; role: 'admin' | 'editor' | 'developer' | 'viewer'; transport?: 'local' | 'tailnet' | 'lan'; lanOrigin?: string }): Promise<{ inviteId: string; inviteSecret: string; coordinatorUrl: string; expiresAt: string }>;
   openTeamLanGuide(): Promise<void>;
-  openCommunityPage(page: 'repository' | 'issues'): Promise<void>;
+  openCommunityPage(page: CommunityPage): Promise<void>;
   teamTailnetStatus(projectId: string): Promise<import('../main/team-local-service').TeamTailnetStatus>;
   probeTeamTailnet(): Promise<import('../main/team-review-tailnet').TailnetProbe>;
   testTeamTailnet(projectId: string): Promise<boolean>;
@@ -254,6 +255,7 @@ export interface StudioAPI {
   inspectAccountInvitation(accountId: string, code: string): Promise<import('./personal-account').AccountInvitation>;
   openMembership(input: import('./personal-account').OpenMembership): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cloudAccountOrigin(scope?: 'distribution'): Promise<string | null>;
+  windowsDisplayLanguage(): Promise<string | null>;
   previewCloudInvitation(code: string): Promise<import('./cloud-account').CloudInvitationPreview>;
   cloudCoreInfo(scope: import('./cloud-account').CloudUpdateScope): Promise<import('./cloud-account').CloudCoreInfo | null>;
   saveCloudDesktop(input: import('./cloud-account').CloudDesktopDownload): Promise<'saved' | 'cancelled'>;
@@ -412,8 +414,8 @@ export interface StudioAPI {
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   listTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessage[]>;
-  teamDiscussionPage(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null }):
-    Promise<{ messages: import('./team-project-discussion').TeamProjectMessage[]; supportsManagerQuestions: boolean }>;
+  teamDiscussionPage(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null; catalogVersion?: string }):
+    Promise<import('./team-project-discussion').TeamDiscussionPage>;
   listTeamManagerQuestions(input: import('./team-project-discussion').ManagerQuestionQuery):
     Promise<import('./team-project-discussion').ManagerQuestionPage>;
   answerTeamManagerQuestion(input: import('./team-project-discussion').ManagerQuestionPost):

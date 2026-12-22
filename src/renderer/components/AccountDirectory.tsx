@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { ArrowUpRight, ChevronRight, Cloud, Folder, KeyRound, Laptop, LogOut, Pencil, Plus, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
+import { communityPageUrl } from '../../shared/community-page';
 import type { Membership, PersonalAccount } from '../../shared/personal-account';
 import type { StudioAPI } from '../../shared/types';
 import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
@@ -49,8 +51,31 @@ export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirec
   });
 }
 
-export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut }: {
-  personal: PersonalAccount | null; teams: AccountTeam[];
+function CloudBeta() {
+  const t = accountText(useUiLanguage());
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const url = communityPageUrl('discord');
+  async function visit() {
+    setOpening(true);
+    setFailed(false);
+    try { await window.studio.openCommunityPage('discord'); }
+    catch { setFailed(true); }
+    finally { setOpening(false); }
+  }
+  return <section className="account-cloud-beta">
+    <h3>{t('cloudBeta')}</h3>
+    <p>{t('cloudBenefit')}</p>
+    <p>{t('cloudNews')}</p>
+    <button className="text-button" type="button" disabled={opening} title={url} onClick={() => void visit()}>
+      {t('discord')}<ArrowUpRight size={15} aria-hidden="true" />
+    </button>
+    {failed && <p role="alert">{t('discordError')} <bdi>{url}</bdi></p>}
+  </section>;
+}
+
+export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut, showCloudBeta }: {
+  personal: PersonalAccount | null; teams: AccountTeam[]; showCloudBeta?: boolean;
   go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security') => void;
   open: (team: AccountTeam, id?: string) => void; publish: (team: AccountTeam) => void;
   add: (team: AccountTeam) => void; signedOut: () => void;
@@ -116,6 +141,7 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
         })}
       </section>;
     })}
+    {showCloudBeta && <CloudBeta />}
     <LocalPlanBackups />
     <OpenPlanCopy />
     {person && <div className="account-line">

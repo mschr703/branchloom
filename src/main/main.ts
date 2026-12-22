@@ -14,6 +14,7 @@ import { CloudAccountClient, cloudCode } from './cloud-account-client';
 import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-account-origin';
 import { isTeamJoinLaunch, teamServiceOrigin } from './team-entry';
 import { readTeamInviteCode } from '../shared/team-invite-code';
+import { communityPageUrl } from '../shared/community-page';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { createDiagnosticCard } from './error-catcher';
@@ -551,9 +552,7 @@ function installIpc(): void {
   bind('inviteTeamMember', (input: Parameters<StudioAPI['inviteTeamMember']>[0]) => teamLocalService!.invite(input.projectId, input.role, input.transport, input.lanOrigin));
   bind('openTeamLanGuide', async () => { await shell.openExternal('https://github.com/mschr703/branchloom/blob/main/docs/TEAM_LAN_HTTPS.md'); });
   bind('openCommunityPage', async (page: unknown) => {
-    if (page === 'repository') await shell.openExternal('https://github.com/mschr703/branchloom');
-    else if (page === 'issues') await shell.openExternal('https://github.com/mschr703/branchloom/issues');
-    else throw new Error('Unknown community page');
+    await shell.openExternal(communityPageUrl(page));
   });
   bind('teamTailnetStatus', (projectId: string) => teamLocalService!.tailnetStatus(projectId));
   bind('probeTeamTailnet', () => probeTeamTailnet());
@@ -567,6 +566,7 @@ function installIpc(): void {
   bind('teamConnections', () => teamConnections.list());
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
   bind('cloudAccountOrigin', (scope?: 'distribution') => scope === 'distribution' ? distributionOrigin : cloudOrigin);
+  bind('windowsDisplayLanguage', () => process.platform === 'win32' ? app.getPreferredSystemLanguages()[0] ?? null : null);
   bind('personalAccountSupported', () => identity.supported());
   bind('personalDeviceSessions', (accountId: string) => identity.sessions(accountId));
   bind('revokePersonalSession', (input: Parameters<StudioAPI['revokePersonalSession']>[0]) => identity.revoke(input));
@@ -3557,7 +3557,7 @@ function createWindow(): void {
               for (let attempt = 0; attempt < 100 && !document.querySelector('[role="dialog"][aria-label="Aufgabe besprechen"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('[role="dialog"][aria-label="Aufgabe besprechen"]')) throw new Error('Aufgabenklärung öffnete sich nicht.');
               document.querySelector('[role="dialog"][aria-label="Aufgabe besprechen"] button[aria-label="Schließen"]')?.click();
-              const projectChatNav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Projektgespräch'));
+              const projectChatNav = document.querySelector('.project-chat-launcher');
               if (!projectChatNav) throw new Error('Projektgespräch fehlt in der Navigation.');
               projectChatNav.click();
               const visible = (selector) => document.querySelector(selector)?.checkVisibility();
@@ -4554,7 +4554,8 @@ function createWindow(): void {
               const contractDraft = { method: 'GET', path: '/api/smoke-items', response: 'array', fields: [{ name: 'id', type: 'string', required: true }], error: { status: 404, code: 'NOT_FOUND', message: 'Missing' } };
               const contractPreview = await window.studio.previewApiContract({ projectId: boardProject.id, draft: contractDraft });
               await window.studio.saveApiContract({ projectId: boardProject.id, draft: contractDraft, fingerprint: contractPreview.fingerprint, expectedLatestRevision: contractPreview.expectedLatestRevision });
-              const agentsNav = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.trim() === 'Agenten');
+              document.querySelector('.header-tools summary')?.click();
+              const agentsNav = document.querySelector('.header-tools[open] [aria-label="Agenten"]');
               if (!agentsNav) throw new Error('Agenten-Navigation für API-Vertrag fehlt.');
               agentsNav.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.api-contract__http'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -5961,7 +5962,7 @@ function createWindow(): void {
               if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Terminal-Worktree: Projektauswahl fehlt.');
               setter.call(select, ${JSON.stringify(milestoneProjectId)}); select.dispatchEvent(new Event('change', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select option:checked')?.textContent?.includes('Meilenstein-Vorschau'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((button) => button.textContent?.trim() === 'Projekt-Terminal')?.click();
+              document.querySelector('.project-terminal-launcher')?.click();
               let target;
               for (let attempt = 0; attempt < 100; attempt++) {
                 target = document.querySelector('select[aria-label="Terminal-Arbeitsordner auswählen"]');

@@ -209,7 +209,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     const epoch = projectEpoch.current;
     setBusy(true); setError('');
     try {
-      const answer = await window.studio.discussProject({ projectId, ...(runScope && { run: runScope }),
+      const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }),
         turns: next.map(({ role, text }) => ({ role, text })) });
       if (epoch !== projectEpoch.current) return;
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },

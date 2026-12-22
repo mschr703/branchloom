@@ -114,8 +114,8 @@ export function PersonalEditor({ profile, busy, submit }: Action & { profile: Pe
   </form>;
 }
 
-export function PersonalInvite({ profile, code, back, busy, submit }: Action & {
-  profile: PersonalProfile; code: string; back: () => void;
+export function PersonalInvite({ profile, code, back, busy, submit, clearError }: Action & {
+  profile: PersonalProfile; code: string; back: () => void; clearError: () => void;
 }) {
   const language = useUiLanguage();
   const t = accountText(language);
@@ -131,11 +131,14 @@ export function PersonalInvite({ profile, code, back, busy, submit }: Action & {
     void window.studio.inspectAccountInvitation(profile.id, code).then(invitation => {
       if (live) setPreview(invitation);
     }).catch(reason => {
-      if (live) setError(String(reason).includes('CLOUD_CONFLICT') ? t('projectGrant') :
+      if (!live) return;
+      // When acceptance and its fresh preview both fail, the preview supplies the current recovery actions.
+      if (retry > 0) clearError();
+      setError(String(reason).includes('CLOUD_CONFLICT') ? t('inviteConflict') :
         String(reason).includes('CLOUD_INVALID') ? a.invalidCode : a.checkFailed);
     });
     return () => { live = false; };
-  }, [code, profile.id, retry, a]);
+  }, [code, profile.id, retry, a, clearError]);
   if (error) return <div className="account-form"><p role="alert">{error}</p>
     <button className="secondary-button" type="button" onClick={() => setRetry(v => v + 1)}>{a.retry}</button>
     <button className="text-button" type="button" onClick={back}>{a.changeCode}</button></div>;
