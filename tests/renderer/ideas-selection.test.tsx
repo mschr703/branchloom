@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
@@ -123,4 +125,25 @@ it('reviews two sources and saves an edited synthesis only after a second previe
     if (previousApi) Object.defineProperty(window, 'studio', previousApi);
     else Reflect.deleteProperty(window, 'studio');
   }
+});
+
+it('keeps the question field at its height when the pointer leaves it, so the first click on the button counts', () => {
+  const style = document.createElement('style');
+  style.textContent = readFileSync(resolve(__dirname, '../../src/renderer/components/ideas.css'), 'utf8');
+  document.head.append(style);
+  document.body.innerHTML = '<form class="ideas-ask"><textarea placeholder="Question"></textarea><button>Discuss</button></form>';
+  const field = document.querySelector('textarea')!;
+  let step = 0;
+  // jsdom keeps computed styles until the document changes, focus and typing alone do not count.
+  const height = () => { document.body.dataset.step = String(++step); return getComputedStyle(field).minHeight; };
+  try {
+    expect(height()).not.toBe('150px');
+    field.focus();
+    expect(height()).toBe('150px');
+    field.value = 'How do they fit?';
+    document.querySelector('button')!.focus();
+    expect(height()).toBe('150px');
+    field.value = '';
+    expect(height()).not.toBe('150px');
+  } finally { style.remove(); }
 });

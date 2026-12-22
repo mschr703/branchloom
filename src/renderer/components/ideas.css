@@ -101,7 +101,7 @@
 .ideas-ask { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
 .ideas-ask label { display: grid; gap: 7px; color: var(--soft); font-size: 12px; }
 .ideas-ask textarea { width: 100%; resize: vertical; font-size: 13px; line-height: 1.45; }
-.ideas-ask textarea:focus { min-height: 150px; }
+.ideas-ask textarea:is(:focus, :not(:placeholder-shown)) { min-height: 150px; }
 .ideas-ask .secondary-button { justify-self: end; display: inline-flex; align-items: center; gap: 7px; }
 .ideas-disclosure { margin-top: 19px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .ideas-disclosure summary { cursor: pointer; width: max-content; max-width: 100%; }
