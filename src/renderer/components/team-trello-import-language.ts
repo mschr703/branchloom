@@ -100,6 +100,8 @@ const labels = {
   searchIdeas: line('Trello-Ideen durchsuchen', 'Search Trello ideas', 'Rechercher dans les idées Trello', '搜索 Trello 创意', 'Искать в идеях из Trello'),
   textsFor: line('Die Beschreibungen sehen Besitzer und Admins.', 'Owners and admins can see the descriptions.',
     'Les propriétaires et les administrateurs voient les descriptions.', '所有者和管理员可以查看描述。', 'Описания видят владельцы и администраторы.'),
+  ownReview: line('Die Einordnung siehst nur du. Sie ist auf diesem Gerät gespeichert.', 'Only you can see the classification. It is saved on this device.',
+    'Vous seul voyez ce classement. Il est enregistré sur cet appareil.', '分类只有你能看到，并保存在此设备上。', 'Классификацию видите только вы. Она хранится на этом устройстве.'),
   locked: line('Text gesperrt', 'Text locked', 'Texte verrouillé', '文本已锁定', 'Текст закрыт'),
   lockedWhy: line('Der Text sieht nach Zugangsdaten aus und bleibt auf dem Teamserver.', 'The text looks like access data and stays on the team server.',
     'Le texte ressemble à des identifiants et reste sur le serveur de l’équipe.', '文本疑似包含凭据，因此仅保留在团队服务器上。',

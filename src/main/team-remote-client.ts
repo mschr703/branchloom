@@ -1,6 +1,8 @@
 import { pendingReview, teamReviewPayload } from './board-reviews';
 import { checkedTeamIdeaList, checkedTeamIdeaText, checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
 import type { TeamIdeaList, TeamIdeaText, TeamTrelloChange, TeamTrelloResult, TeamTrelloScope } from '../shared/team-trello';
+import { checkedReturnedIdeas, checkedTeamTransfer, TEAM_TRANSFER_ANSWER_BYTES } from './team-idea-transfer';
+import type { IdeaTransfer, ReturnedIdea } from '../shared/idea-transfer';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT } from './project-planning-store';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
@@ -2394,6 +2396,22 @@ export class TeamRemoteClient {
     return checkedTeamIdeaText(await this.projectRead(input, '/v1/projects/' + input.projectId + '/trello-ideas/' + input.ideaId), input.ideaId);
   }
 
+  /** No answer means that this team server cannot take a transfer back yet. */
+  async teamTransfer(input: TeamTrelloScope): Promise<IdeaTransfer | null | undefined> {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+    if (record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.ideaTransfer !== 1) return undefined;
+    return checkedTeamTransfer(await this.projectRead(input, '/v1/projects/' + input.projectId + '/idea-transfer', undefined, 30_000,
+      TEAM_TRANSFER_ANSWER_BYTES), input.projectId);
+  }
+
+  async undoTeamTransfer(input: TeamTrelloScope, stamp: string): Promise<ReturnedIdea[]> {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+    if (record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.ideaTransfer !== 1)
+      throw Error('Dieser Teamserver kann eine Übernahme noch nicht zurücknehmen. Bitte den Teamserver aktualisieren.');
+    return checkedReturnedIdeas(await this.projectRead(input, '/v1/projects/' + input.projectId + '/idea-transfer',
+      { action: 'undo', stamp, confirmed: true }, 30_000, TEAM_TRANSFER_ANSWER_BYTES), input.projectId);
+  }
+
   async boardReviews(input: { workspaceId: string; expectedMemberId: string; projectId: string },
     change: BoardReviewChange) {
     if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(invalidCoordination);
@@ -3504,7 +3522,7 @@ export class TeamRemoteClient {
       if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');
       if (response.status === 413) throw Error(SNAPSHOT_TOO_LARGE);
     }
-    if (!response.ok && path.endsWith('/project-planning')) {
+    if (!response.ok && (path.endsWith('/project-planning') || path.endsWith('/idea-transfer'))) {
       if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
       if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
       if (response.status === 400) throw Error(TEAM_ORDER_INVALID);

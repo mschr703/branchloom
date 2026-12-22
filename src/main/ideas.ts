@@ -7,13 +7,11 @@ import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
 import { IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoardRow, type IdeaPlacementDraft, type IdeaReply,
   type IdeaSelectionPreview, type IdeaSynthesisPreview } from '../shared/ideas';
-import { effectiveKind } from '../shared/planning-triage';
-import type { PlanningCard } from '../shared/project-planning';
 import { resolveAgentLauncher } from './agent-launcher';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { installIdeaOrder } from './idea-order';
 import { ideaSplitRoles, installIdeaSplits } from './idea-split';
-import { knownChoices } from './project-planning-held';
+import { knownChoices, knownReview } from './project-planning-held';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -196,11 +194,9 @@ export function listIdeas(store: StudioStore, projectId: string): Idea[] {
     const source = sources.get(split && split.role !== 'source' ? split.sourceId : row.id);
     const trelloList = source && importedLine(source, 'Trello-Liste');
     const labels = source && importedLine(source, 'Trello-Labels');
-    const choice = choices.get(row.id);
-    const kind = effectiveKind({ title: row.title } as PlanningCard, undefined, choice);
-    const review = { ...(kind && { kind }), ...(choice?.area && { area: choice.area }), ...(choice && choice.priority !== 'none' && { priority: choice.priority }) };
+    const review = knownReview(row.title, choices.get(row.id));
     return { ...idea(row), acceptedPlanNodeId: row.accepted_plan_node_id, mergedIntoIdeaId: linked.get(row.id) ?? null,
-      ...(trelloList && trelloList !== 'Unbekannt' && { trelloList }), ...(labels && { labels }), ...(Object.keys(review).length && { review }),
+      ...(trelloList && trelloList !== 'Unbekannt' && { trelloList }), ...(labels && { labels }), ...(review && { review }),
       ...(row.own_position !== null && { position: row.own_position }), ...(split && { split }) };
   });
 }

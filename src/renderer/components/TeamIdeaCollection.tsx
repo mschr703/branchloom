@@ -2,8 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { TeamIdeaList, TeamIdeaRow, TeamTrelloScope } from '../../shared/team-trello';
 import { languageLocale } from '../language';
+import { boardLabels } from '../board-language';
+import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { useUiLanguage } from '../ui-language';
+import { IdeaTransferUndo } from './IdeaTransferUndo';
 import { ideasCopy } from './ideas-language';
+import { planningText } from './project-planning-language';
 import { teamKnowledgeText } from './team-knowledge-language';
 import { teamTrelloText } from './team-trello-import-language';
 import { readConfirmedProject } from './useTeamProjectRead';
@@ -14,11 +18,13 @@ type Stage = 'open' | 'board' | 'all';
 type Props = TeamTrelloScope & {
   /** Changes after an import or a transfer. The list then loads again and keeps its filters. */
   version?: string;
+  /** Only for whoever may release plans. Right after a transfer the way back also stands above the open ideas. */
+  undo?: { justTransferred: boolean; disabled: boolean; onBusy(busy: boolean): void; onUndone(): void };
   onOpenCard?: (cardId: string) => void;
 };
 
 /** The collected Trello cards are the shared backlog. Reading them never plans, moves or starts anything. */
-export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, version, onOpenCard }: Props) {
+export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, version, undo, onOpenCard }: Props) {
   const language = useUiLanguage();
   const t = ideasCopy[language], trello = teamTrelloText(language), common = teamKnowledgeText(language);
   const locale = languageLocale(language);
@@ -27,6 +33,7 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   const [query, setQuery] = useState('');
   const [stage, setStage] = useState<Stage>('open');
   const [source, setSource] = useState('all');
+  const [known, setKnown] = useState<KnownFilter>('all');
   const [limit, setLimit] = useState(PAGE);
   useEffect(() => {
     if (typeof window.studio.teamIdeas !== 'function') return;
@@ -52,14 +59,21 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     for (const idea of ideas) if (idea.list) counts.set(idea.list, (counts.get(idea.list) ?? 0) + (shownIn(idea, stage) ? 1 : 0));
     return [...counts].sort(([a], [b]) => a.localeCompare(b, locale));
   }, [list, stage, locale]);
+  const p = planningText(language, true);
+  // Whatever is on the board carries its own fields. The private choices only concern ideas that are still open.
+  const knownOptions = useMemo(() => stage === 'board' ? undefined : knownFilters(ideas, idea => shownIn(idea, stage), known, locale), [list, stage, known, locale]);
   const term = query.trim().toLowerCase();
-  const hits = ideas.filter(idea => shownIn(idea, stage) && (source === 'all' || 'list:' + idea.list === source) &&
+  const hits = ideas.filter(idea => shownIn(idea, stage) && (source === 'all' || 'list:' + idea.list === source) && matchesKnown(idea, knownOptions ? known : 'all') &&
     (!term || [idea.title, idea.excerpt].some(text => text?.toLowerCase().includes(term))));
   const reload = () => setEpoch(value => value + 1);
 
   if (result?.failed) return <section className="team-ideas" aria-label={trello('collection')}><p role="alert">{trello('listGone')}{' '}
     <button type="button" className="text-button" onClick={reload}>{t.retry}</button></p></section>;
-  if (!ideas.length) return null;
+  const wayBack = result && undo && (stage === 'board' || undo.justTransferred && stage === 'open' || !ideas.length) &&
+    <IdeaTransferUndo key={stage} projectId={projectId} team={{ workspaceId, expectedMemberId }} language={language} ideas={version} disabled={undo.disabled}
+      onBusy={undo.onBusy} onUndone={async () => undo.onUndone()} onOpenCard={cardId => onOpenCard?.(cardId)}
+      onShowOpen={stage === 'open' ? undefined : () => { setStage('open'); setSource('all'); setKnown('all'); setQuery(''); setLimit(PAGE); }} />;
+  if (!ideas.length) return wayBack || null;
   return <section className="team-ideas" aria-label={trello('collection')}>
     <header>
       <h2>{trello('collection')} <span>{ideas.length}</span></h2>
@@ -72,12 +86,21 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
         <option value="all">{t.all}</option>
         {lists.map(([name, count]) => <option key={name} value={'list:' + name}>{name} ({count})</option>)}
       </select></label>}
+      {knownOptions && <label>{t.known} <select aria-label={t.known} value={known} onChange={event => { setKnown(event.target.value as KnownFilter); setLimit(PAGE); }}>
+        <option value="all">{t.all}</option>
+        {knownOptions.decision.map(({ filter, count }) => <option key={filter} value={filter}>{t.decision} ({count})</option>)}
+        {knownOptions.kinds.length > 0 && <optgroup label={t.type}>{knownOptions.kinds.map(({ filter, count }) => <option key={filter} value={filter}>
+          {filter === 'none' ? t.unsorted : p(filter.slice(5) as 'task')} ({count})</option>)}</optgroup>}
+        {knownOptions.areas.length > 0 && <optgroup label={t.topic}>{knownOptions.areas.map(({ filter, count }) => <option key={filter} value={filter}>{filter.slice(5)} ({count})</option>)}</optgroup>}
+      </select></label>}
     </div>
     <div className="ideas-stage-filter" role="group" aria-label={common('status')}>
       {([['open', t.open], ['board', t.inBoard], ['all', t.all]] as const).map(([value, name]) =>
         <button key={value} type="button" className={stage === value ? 'active' : ''} aria-pressed={stage === value}
           onClick={() => { setStage(value); setLimit(PAGE); }}>{name} <span>{ideas.filter(idea => shownIn(idea, value)).length}</span></button>)}
     </div>
+    {wayBack}
+    {knownOptions && <small className="team-idea-rule">{trello('ownReview')}</small>}
     {!list!.texts && <small className="team-idea-rule">{trello('textsFor')}</small>}
     {!hits.length ? <p role="status">{t.noMatches}</p> : <ul className={list!.texts ? 'readable' : undefined}>{hits.slice(0, limit).map(idea =>
       <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard} />)}</ul>}
@@ -89,6 +112,8 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
 function TeamIdea({ idea, scope, locale, onOpenCard }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'] }) {
   const language = useUiLanguage();
   const t = ideasCopy[language], trello = teamTrelloText(language);
+  const { review } = idea;
+  const known = review && [review.kind && planningText(language, true)(review.kind), review.area, review.priority && boardLabels(language)(review.priority)].filter(Boolean).join(' · ');
   const [open, setOpen] = useState(false);
   const [text, setText] = useState<string | null>();
   const ticket = useRef(0);
@@ -112,6 +137,7 @@ function TeamIdea({ idea, scope, locale, onOpenCard }: { idea: TeamIdeaRow; scop
       {idea.more ? <button type="button" className="team-idea-title" aria-expanded={open} onClick={toggle}>
         <Chevron size={15} aria-hidden /><strong><bdi>{idea.title}</bdi></strong></button>
         : <div className="team-idea-title"><strong><bdi>{idea.title}</bdi></strong></div>}
+      {known && <small className="team-idea-known"><bdi>{known}</bdi></small>}
       {!open && idea.excerpt && <p><bdi>{idea.excerpt}</bdi></p>}
       {idea.hidden && <p title={trello('lockedWhy')}>{trello('locked')}</p>}
       {open && (text === undefined ? <p role="status">{trello('textLoading')}</p>

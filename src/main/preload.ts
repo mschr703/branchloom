@@ -371,6 +371,7 @@ const studio: StudioAPI = {
   convertIdeaToCard: (input) => invoke('convertIdeaToCard', input),
   teamIdeas: input => invoke('teamIdeas', input),
   teamIdeaText: input => invoke('teamIdeaText', input),
+  teamTransfer: input => invoke('teamTransfer', input),
   previewTeamTrelloIdeas: input => invoke('previewTeamTrelloIdeas', input),
   acceptTeamTrelloIdeas: input => invoke('acceptTeamTrelloIdeas', input),
   previewTrelloIdeas: (input) => invoke('previewTrelloIdeas', input),

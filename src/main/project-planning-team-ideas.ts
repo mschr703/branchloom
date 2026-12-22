@@ -3,6 +3,7 @@ import type { PlanningChange, PlanningInventory } from '../shared/project-planni
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
+import type { TransferredCard } from './idea-transfer';
 import { insertManualRunDependency } from './parallel-runs';
 import { planningDescription } from './planning-description';
 import { placeCardsFirst } from './project-planning-ideas';
@@ -132,5 +133,15 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
   markCardReferences(store, change.edits.flatMap(edit => edit.reference ? ids.get(edit.id)! : []));
   const created = [...ids.values()];
   if (change.place === 'start') placeCardsFirst(store, change.columnId, created);
+  // The state of each card right now is what an undo compares with.
+  const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck();
+  const rows = change.edits.map(({ id, reference, after }): TransferredCard => {
+    const cardId = ids.get(id)!;
+    return { ideaId: id, cardId, updatedAt: store.card(cardId).updatedAt, revision: revision.get(cardId) as number, reference: !!reference,
+      after: after.map(parent => ids.get(parent)!) };
+  });
+  store.db.prepare(`INSERT INTO team_idea_transfers(project_id,actor_id,transferred_at,rows_json) VALUES(?,?,?,?)
+    ON CONFLICT(project_id) DO UPDATE SET actor_id=excluded.actor_id, transferred_at=excluded.transferred_at, rows_json=excluded.rows_json`)
+    .run(projectId, actorId, new Date().toISOString(), JSON.stringify(rows));
   return { ...inventory(store, projectId, credential).result, created: created.length, cardIds: created };
 }

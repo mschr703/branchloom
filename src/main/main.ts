@@ -224,6 +224,7 @@ import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previe
 import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-matches';
 import { orderIdea } from './idea-order';
 import { ideaTransfer } from './idea-transfer';
+import { sharedIdeas, sharedTransfer } from './team-idea-choices';
 import { splitIdea, undoIdeaSplit } from './idea-split';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
 import { transcribeAudio } from './voice/transcribe';
@@ -1263,8 +1264,9 @@ function installIpc(): void {
   bind('saveIdeaSynthesis', (input: Parameters<StudioAPI['saveIdeaSynthesis']>[0]) => saveIdeaSynthesis(db, input));
   bind('previewIdeaCardConversion', (input: Parameters<StudioAPI['previewIdeaCardConversion']>[0]) => previewIdeaCardConversion(db, input));
   bind('convertIdeaToCard', (input: Parameters<StudioAPI['convertIdeaToCard']>[0]) => convertIdeaToCard(db, input));
-  bind('teamIdeas', (input: Parameters<StudioAPI['teamIdeas']>[0]) => teamRemoteClient.teamIdeas(input));
+  bind('teamIdeas', (input: Parameters<StudioAPI['teamIdeas']>[0]) => sharedIdeas(db, teamRemoteClient, input));
   bind('teamIdeaText', (input: Parameters<StudioAPI['teamIdeaText']>[0]) => teamRemoteClient.teamIdeaText(input));
+  bind('teamTransfer', (input: Parameters<StudioAPI['teamTransfer']>[0]) => sharedTransfer(db, teamRemoteClient, input));
   bind('previewTeamTrelloIdeas', (input: Parameters<StudioAPI['previewTeamTrelloIdeas']>[0]) => previewTeamTrelloIdeas(teamRemoteClient, input, trello));
   bind('acceptTeamTrelloIdeas', (input: Parameters<StudioAPI['acceptTeamTrelloIdeas']>[0]) => acceptTeamTrelloIdeas(teamRemoteClient, input, trello));
   bind('previewTrelloIdeas', (input: Parameters<StudioAPI['previewTrelloIdeas']>[0]) => previewTrelloIdeas(db, input));

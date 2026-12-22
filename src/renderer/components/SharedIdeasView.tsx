@@ -32,6 +32,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
   const trello = teamTrelloText(useUiLanguage());
   const [receipt, setReceipt] = useState<TeamTrelloReceipt>();
   const [imports, setImports] = useState(0);
+  const [transferred, setTransferred] = useState(false);
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
   const [message, setMessage] = useState(questions.get(key) ?? '');
   const [agents, setAgents] = useState<AgentPreset[] | null>();
@@ -95,7 +96,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
   }
   const planner = !access.archived && <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }}
     disabled={busy || writing || !!proposal} limitation={access.limitation} className="secondary-button"
-    onApplied={() => { setShared(undefined); setPublished(crypto.randomUUID()); }} onOpenCard={onOpenCard} />;
+    onApplied={() => { setShared(undefined); setTransferred(true); setPublished(crypto.randomUUID()); }} onOpenCard={onOpenCard} />;
   return <section className="shared-ideas" aria-label={t.ideas}>
     {!access.writable && planner}
     {access.writable && <header className="shared-idea-entry">
@@ -120,7 +121,8 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
         onDismiss={() => setWriting(false)} onShared={(id, title) => { setReceipt(undefined); setShared({ id, title }); setPublished(id); setWriting(false); }} />}
     </header>}
-    <TeamIdeaCollection version={imports + published} {...team} projectId={projectId} onOpenCard={onOpenCard} />
+    <TeamIdeaCollection version={imports + published} {...team} projectId={projectId} onOpenCard={onOpenCard}
+      undo={access.plan ? { justTransferred: transferred, disabled: busy || writing || !!proposal, onBusy: setBusy, onUndone: () => setPublished(crypto.randomUUID()) } : undefined} />
     {onOpenWhiteboard && typeof window.studio.teamWhiteboard === 'function' &&
       <SharedIdeaList key={published} {...team} projectId={projectId} disabled={busy || writing}
         onOpenWhiteboard={onOpenWhiteboard} onOpenCard={onOpenCard} />}

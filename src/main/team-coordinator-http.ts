@@ -1,5 +1,6 @@
 import { teamRepositories } from './project-repository-store';
 import { requireTeamTrelloAccess, TEAM_TRELLO_BYTES, teamIdeaList, teamIdeaText, teamTrelloIdeas } from './team-trello-ideas';
+import { readTeamTransfer, TEAM_TRANSFER_BYTES, undoTeamTransfer } from './team-idea-transfer';
 import { repositoryChanged, type RunRepository } from './project-repository-run';
 import type { Change as RepositoryChange } from './project-repository-data';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -402,6 +403,24 @@ export class TeamCoordinatorHttp {
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
         return reply(response, 200, teamTrelloIdeas(this.store, id, command, actorCredential));
       }
+      const ideaTransfer = /^\/v1\/projects\/([0-9a-f-]{36})\/idea-transfer$/.exec(path);
+      if (ideaTransfer && (request.method === 'GET' || request.method === 'POST')) {
+        const id = ideaTransfer[1]!;
+        if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (request.method === 'GET') {
+          if (request.headers['transfer-encoding'] || Number(request.headers['content-length'] ?? 0) !== 0) throw Error('Invalid request body');
+          return reply(response, 200, readTeamTransfer(this.store, id, actorCredential));
+        }
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        requireTeamTrelloAccess(this.store, id, actorCredential);
+        const command = await body(request, TEAM_TRANSFER_BYTES);
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        const result = undoTeamTransfer(this.store, id, command, actorCredential);
+        reply(response, 200, result);
+        // Whoever still has one of these cards open learns that it is gone.
+        for (const { cardId } of result.returned) this.broadcastCard(id, cardId, 0);
+        return;
+      }
       if (projectPlanning && (request.method === 'GET' || request.method === 'POST')) {
         const id = projectPlanning[1]!;
         if (!UUID.test(id) || request.url !== path) throw Error('Invalid request body');
@@ -704,7 +723,7 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { member: { ...actor, ...(access === 'planning' ? { planningOnly: true } : {}),
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
-          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1 },
+          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1 },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
