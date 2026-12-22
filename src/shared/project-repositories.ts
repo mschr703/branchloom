@@ -24,7 +24,7 @@ export type RepoCommand =
   | { action: 'save'; repo: RepoInfo; rules: string; privatePaths: string[]; expectedRevision: number }
   | { action: 'disconnect'; repositoryId: string; expectedRevision: number }
   | { action: 'use' | 'unselect'; repositoryId: string; expectedRevision: number }
-  | { action: 'invite'; target: RepoTarget; user: GitIdentity; choices: RepoChoice[] }
+  | { action: 'invite'; target: { memberId: string }; user: GitIdentity; choices: RepoChoice[]; confirmed: true }
   | { action: 'revoke'; target: RepoTarget; repositoryIds: string[] }
   | { action: 'forget'; target: RepoTarget; repositoryIds: string[] }
   | { action: 'accept' | 'setup'; repositoryIds: string[] }

@@ -87,11 +87,12 @@ it('keeps three repository policies across reload and provisions only the reposi
   expect(saved.repositories).toHaveLength(3);
   expect(saved.repositories[0]?.privatePaths).toEqual(['private/**','notes/*.md']);
   const code = await invite();
-  const target = {inviteId:code.inviteId};
-  const sent = await service.execute({...scope,action:'invite',user,target,choices});
+  const guest = await joinGuest(code);
+  expect((await guest.remote.repositoryData(guest.scope)).repositories).toEqual([]);
+  const target = {memberId:guest.scope.expectedMemberId};
+  const sent = await service.execute({...scope,action:'invite',user,target,choices,confirmed:true});
   expect(sent.problems).toEqual([]);
   expect(sent.grants.map(g=>g.status)).toEqual(['existing','invited']);
-  const guest = await joinGuest(code);
   const other = await joinGuest(await invite());
   expect((await other.remote.repositoryData(other.scope)).repositories).toHaveLength(0);
   expect(JSON.stringify(await guest.remote.repositoryData(guest.scope))).not.toContain(notes.fullName);
@@ -114,10 +115,35 @@ it('keeps three repository policies across reload and provisions only the reposi
   expect((await api.execute({...guest.scope,action:'list'})).repositories.map(r=>r.id)).toEqual([pub.id]);
 });
 
-it('rejects unauthorized and stale changes before contacting GitHub and isolates retries',async()=>{
+it('blocks pending codes in main and at the coordinator while retaining earlier grant receipts',async()=>{
   const {host,scope,invite,service,serverStore,credential} = await fixture();
+  const {inviteId} = await invite();
+  const target = {inviteId};
+  await expect(service.execute({...scope,action:'invite',user,target,choices,confirmed:true} as never)).rejects.toThrow();
+  const key = randomUUID();
+  const reserve = {action:'reserve' as const,repositoryId:priv.id,target,user,key,access:'write' as const,expectedRevision:1};
+  await expect(host.remote.repositoryData(scope,reserve)).rejects.toThrow();
+  expect(host.github.invite).not.toHaveBeenCalled();
+  expect((await host.remote.repositoryData(scope)).grants).toEqual([]);
+  // Simulate an existing receipt written by a previous coordinator.
+  const prior = { repositoryId:priv.id,inviteId,key,access:'write',login:user.login,userId:user.id,
+    invitationId:'458',status:'invited' };
+  serverStore.db.prepare('INSERT INTO project_repository_access VALUES(?,?,?,?,?)')
+    .run(scope.projectId,priv.id,inviteId,inviteId,JSON.stringify(prior));
+  revokeTeamMemberInvite(serverStore.db,credential,inviteId);
+  expect((await service.execute({...scope,action:'list'})).grants[0]).toMatchObject({inviteId,status:'invited'});
+  const reviewed = await service.execute({...scope,action:'revoke',target,repositoryIds:[priv.id]});
+  expect(reviewed.grants[0]?.status).toBe('manual');
+  expect(host.github.revoke).not.toHaveBeenCalled();
+});
+
+it('rejects unauthorized and stale changes before contacting GitHub and isolates retries',async()=>{
+  const {host,scope,invite,joinGuest,service,serverStore,credential} = await fixture();
   const code = await invite();
-  const cmd = {...scope,action:'invite' as const,user,target:{inviteId:code.inviteId},choices};
+  const guest = await joinGuest(code);
+  const memberId = guest.scope.expectedMemberId;
+  const cmd = {...scope,action:'invite' as const,user,target:{memberId},choices,confirmed:true as const};
+  await expect(service.execute({...cmd,confirmed:false} as never)).rejects.toThrow();
   await expect(service.execute({...cmd,expectedMemberId:randomUUID()})).rejects.toThrow();
   await expect(service.execute({...cmd,projectId:randomUUID()})).rejects.toThrow();
   await expect(service.execute({...cmd,user:{...user,id:'89'}})).rejects.toThrow();
@@ -125,25 +151,26 @@ it('rejects unauthorized and stale changes before contacting GitHub and isolates
   await expect(service.execute({...scope,...save(priv)})).rejects.toThrow();
   await service.execute({...scope,...save(priv),rules:'New policy',expectedRevision:1});
   await expect(service.execute(cmd)).rejects.toThrow();
-  revokeTeamMemberInvite(serverStore.db,credential,code.inviteId);
+  revokeTeamMember(serverStore.db,credential,memberId);
   expect((await service.execute({...cmd,choices:choices.slice(0,1)})).problems).toHaveLength(1);
   expect(host.github.invite).not.toHaveBeenCalled();
 });
 
 it('recovers a lost coordinator acknowledgement after restart without a second GitHub invite', async () => {
-  const { host, scope, invite, service } = await fixture();
-  const { inviteId } = await invite();
+  const { host, scope, invite, joinGuest, service } = await fixture();
+  const guest = await joinGuest(await invite());
+  const target = {memberId:guest.scope.expectedMemberId};
   const real = host.remote.repositoryData.bind(host.remote);
   const offline = vi.spyOn(host.remote,'repositoryData').mockImplementation(async (s,change,session) => {
     if (change?.action === 'finish') throw Error('disconnected');
     return real(s,change,session);
   });
-  const pending = await service.execute({...scope,action:'invite',user,target:{inviteId},choices:choices.slice(1)});
+  const pending = await service.execute({...scope,action:'invite',user,target,choices:choices.slice(1),confirmed:true});
   expect(pending.grants[0]?.status).toBe('pending');
   offline.mockRestore();
   const restarted = host.service();
   expect((await restarted.execute({...scope,action:'list'})).grants[0]?.status).toBe('invited');
-  await restarted.execute({...scope,action:'revoke',target:{inviteId},repositoryIds:[priv.id]});
+  await restarted.execute({...scope,action:'revoke',target,repositoryIds:[priv.id]});
   expect(host.github.invite).toHaveBeenCalledTimes(1);
   expect(host.github.revoke).toHaveBeenCalledTimes(1);
 });
@@ -151,13 +178,13 @@ it('recovers a lost coordinator acknowledgement after restart without a second G
 it('retries a transient failure, never duplicates an invitation, and checks server revocation', async()=>{
   const {host,scope,invite,service,joinGuest,serverStore,credential} = await fixture();
   const code = await invite();
-  const cmd = {...scope,action:'invite' as const,user,target:{inviteId:code.inviteId},choices:choices.slice(1)};
+  const guest = await joinGuest(code);
+  const memberId = guest.scope.expectedMemberId;
+  const cmd = {...scope,action:'invite' as const,user,target:{memberId},choices:choices.slice(1),confirmed:true as const};
   host.github.invite.mockRejectedValueOnce(Error('simulated outage'));
   expect((await service.execute(cmd)).grants[0]?.status).toBe('failed');
   await Promise.all([service.execute(cmd),service.execute(cmd)]);
   expect(host.github.invite).toHaveBeenCalledTimes(2);
-  const guest = await joinGuest(code);
-  const memberId = guest.scope.expectedMemberId;
   await expect(service.execute({...scope,action:'disconnect',repositoryId:priv.id,expectedRevision:1})).rejects.toThrow();
   revokeTeamMember(serverStore.db,credential,memberId);
   await expect(guest.service().execute({...guest.scope,action:'list'})).rejects.toThrow();
@@ -204,9 +231,9 @@ it('keeps a device selection pinned across restart and invalidates it on policy,
 },30_000);
 
 it('does not trust coordinator invitations as proof of the right to remove a GitHub collaborator',async()=>{
-  const {host,scope,service,invite} = await fixture();
-  const {inviteId}=await invite(),key=randomUUID();
-  const target={inviteId};
+  const {host,scope,service,invite,joinGuest} = await fixture();
+  const guest = await joinGuest(await invite()),key=randomUUID();
+  const target={memberId:guest.scope.expectedMemberId};
   await host.remote.repositoryData(scope,{action:'reserve',repositoryId:priv.id,target,user,
     key,access:'write',expectedRevision:1});
   await host.remote.repositoryData(scope,{action:'finish',key,repositoryId:priv.id,status:'invited',invitationId:'647'});

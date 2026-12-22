@@ -50,6 +50,7 @@ export class ProjectRepositories {
     const { user, target, choices } = request;
     checkIdentity(user);
     targetId(target);
+    ensure(request.confirmed === true && uuid(target.memberId) && target.memberId !== scope.expectedMemberId);
     ensure(Array.isArray(choices) && choices.length && choices.length <= 16 &&
       new Set(choices.map(c => c.repositoryId)).size === choices.length);
     const confirmed = await this.github.user(user.login);
@@ -67,7 +68,7 @@ export class ProjectRepositories {
         const repo = repoOf(data,repositoryId);
         ensure(same(repoOf(before,repositoryId),repo) && data.grants.some(g => g.key === key && g.status === 'pending'
           && g.repositoryId === repositoryId && matches(g,confirmed) && g.access === access &&
-          ('memberId' in target ? g.memberId === target.memberId : g.inviteId === target.inviteId)));
+          g.memberId === target.memberId && !g.inviteId));
         let grant: GitHubGrant;
         try {
           grant = await this.github.invite(repo,confirmed,access);

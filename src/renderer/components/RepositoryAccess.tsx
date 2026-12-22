@@ -3,18 +3,17 @@ import { GitBranch, X } from 'lucide-react';
 import type { GitIdentity, ProjectRepository, RepoAccess, RepoChoice, RepoGrant, RepoScope, RepoTarget, RepoView } from '../../shared/project-repositories';
 import { useRepositories, type RepositorySession } from './useRepositories';
 
-type Target = RepoTarget | 'new';
+type Member = { memberId: string; displayName: string };
 type Reviewed = { user: GitIdentity; choices: RepoChoice[] };
-const sameTarget = (a: Target, b: Target) => JSON.stringify(a) === JSON.stringify(b);
-function grantsFor(view: RepoView | undefined, target: Target) {
-  if (target === 'new') return [];
+const sameTarget = (a: RepoTarget, b: RepoTarget) => JSON.stringify(a) === JSON.stringify(b);
+function grantsFor(view: RepoView | undefined, target: RepoTarget) {
   return view?.grants.filter(g => g.status !== 'removed' &&
     ('memberId' in target ? g.memberId === target.memberId : g.inviteId === target.inviteId)) ?? [];
 }
 
-function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onReview, cancel, send }: {
-  session: RepositorySession; teamBusy: boolean; review?: Reviewed; confirmed: boolean;
-  onConfirm: (checked: boolean) => void; onReview: (plan?: Reviewed) => void; cancel: () => void; send?: () => void;
+function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onReview, cancel, send, member }: {
+  session: RepositorySession; teamBusy: boolean; review?: Reviewed; confirmed: boolean; member: Member;
+  onConfirm: (checked: boolean) => void; onReview: (plan?: Reviewed) => void; cancel: () => void; send: () => void;
 }) {
   const { t, view, run, pending } = session;
   const [login, setLogin] = useState('');
@@ -36,7 +35,7 @@ function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onRe
     } else setUnverified(true);
   }
   return <div className="repo-stack">
-    <div className="repo-line"><strong>{t('access')}</strong>
+    <div className="repo-line"><strong>{t('access')} · <bdi>{member.displayName}</bdi></strong>
       <button type="button" className="text-button" disabled={busy} onClick={cancel}><X size={14} aria-hidden />{t('cancel')}</button>
     </div>
     {review ? <strong>@{review.user.login} <small>GitHub ID {review.user.id}</small></strong>
@@ -61,11 +60,11 @@ function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onRe
     {repos.some(r => r.ownerType === 'User' && r.visibility !== 'public' && (review ? selected(r) : access[r.id])) &&
       <small>{t('personal')}</small>}
     {review ? <>
-      <small>{t(send ? 'memberHint' : 'shareHint')}</small>
+      <small>{t('memberHint')}</small>
       <button type="button" className="text-button" disabled={busy} onClick={() => onReview()}>{t('editInvite')}</button>
       <label className="repo-check"><input type="checkbox" checked={confirmed} disabled={busy}
         onChange={event => onConfirm(event.currentTarget.checked)} />{t('confirmUser')}</label>
-      {send && <button type="button" className="secondary-button" disabled={!confirmed || busy} onClick={send}>{t('send')}</button>}
+      <button type="button" className="secondary-button" disabled={!confirmed || busy || !unchanged(view, review)} onClick={send}>{t('send')}</button>
     </> : <button type="button" className="secondary-button" disabled={busy || !choices.length || !/^[a-z0-9-]{1,39}$/i.test(userName)}
       onClick={() => void check()}>{t('review')}</button>}
   </div>;
@@ -87,39 +86,44 @@ function unchanged(view: RepoView | undefined, plan: Reviewed) {
 export function useRepositoryAccess(scope: RepoScope | undefined, teamBusy: boolean) {
   const session = useRepositories(scope);
   const { t, key, pending, view, run, message } = session;
-  const [draft, setDraft] = useState<Target>();
+  const [draft, setDraft] = useState<Member>();
   const [review, setReview] = useState<Reviewed>();
   const [confirmed, setConfirmed] = useState(false);
   const [removal, setRemoval] = useState<RepoTarget>();
-  function reset(next?: Target) {
+  function reset(next?: Member) {
     setDraft(next); setReview(undefined); setConfirmed(false);
   }
   useLayoutEffect(() => { reset(); setRemoval(undefined); }, [key]);
   const active = !!key && !!view?.owner && !!view.repositories.length;
   const busy = !!pending && pending !== 'list';
-  const blocked = draft === 'new' && (!confirmed || !review || !unchanged(view, review));
-
-  async function send(target: RepoTarget) {
-    if (!active || !draft || !review || !confirmed || !unchanged(view, review)) return;
-    if (draft !== 'new' && !sameTarget(target, draft)) return;
-    const result = await run({ action: 'invite', target, user: review.user, choices: review.choices });
-    if (result || draft === 'new') reset();
+  async function send(member: Member) {
+    if (!active || !draft || !review || !confirmed || !unchanged(view, review) || teamBusy || busy) return;
+    if (!sameTarget(member, draft)) return;
+    setConfirmed(false);
+    const result = await run({ action: 'invite', target: { memberId: member.memberId }, confirmed: true,
+      user: review.user, choices: review.choices });
+    if (result) reset();
   }
 
-  function editor(target: Target) {
+  function history(target: RepoTarget) {
+    const grants = grantsFor(view, target);
+    return active && grants.length ? <div className="repo-access"><GrantList grants={grants} session={session} /></div> : null;
+  }
+
+  function editor(memberId: string, displayName: string) {
     if (!active) return null;
+    const target = { memberId, displayName };
     const editing = !!draft && sameTarget(draft, target);
-    const fresh = target === 'new';
     const grants = grantsFor(view, target);
     return <div className="repo-access">
       <GrantList grants={grants} session={session} />
       {editing ? <>
         <AccessSelection key={JSON.stringify(target)} session={session} teamBusy={teamBusy} confirmed={confirmed} review={review}
           onConfirm={setConfirmed} onReview={plan => { setReview(plan); setConfirmed(false); }}
-          cancel={() => reset()} send={!fresh ? () => void send(target) : undefined} />
+          member={target} cancel={() => reset()} send={() => void send(target)} />
         {review && !unchanged(view, review) && <small className="repo-alert" role="alert">{t('reviewError')}</small>}
       </> : <button type="button" className="text-button" disabled={busy || teamBusy}
-        onClick={() => reset(target)}><GitBranch aria-hidden size={15} />{fresh ? t('include') : t('access')}</button>}
+        onClick={() => reset(target)}><GitBranch aria-hidden size={15} />{t('access')}</button>}
     </div>;
   }
 
@@ -155,6 +159,6 @@ export function useRepositoryAccess(scope: RepoScope | undefined, teamBusy: bool
     </>}
   </div> : null;
 
-  return { busy, blocked, editor, send, reset, feedback, revokePrompt, afterRemoval,
-    clearRemoval: () => setRemoval(undefined), sendLabel: draft === 'new' ? t('sendCode') : undefined };
+  return { busy, editor, history, feedback, revokePrompt, afterRemoval,
+    clearRemoval: () => setRemoval(undefined), afterJoin: active ? t('afterJoin') : undefined };
 }

@@ -328,7 +328,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
   }
 
   async function invite() {
-    if (busy || git.blocked || loading || deviceBlocked || invitation || seats.full || seats.failed || seats.checking || !projectId || !workspaceId ||
+    if (busy || loading || deviceBlocked || invitation || seats.full || seats.failed || seats.checking || !projectId || !workspaceId ||
       mode !== 'invite' || (!remote && (hosted?.workspaceId !== workspaceId || hosted.projectId !== projectId))) return;
     const scope = ++inviteScope.current;
     setBusy(true); setError(''); setNotice(''); setInvitation(null);
@@ -369,10 +369,6 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         }
         code = created.shortCode;
       } else code = makeTeamInviteCode(created.coordinatorUrl, created.inviteSecret);
-      if (git.sendLabel) {
-        await git.send({ inviteId: created.inviteId });
-        if (scope !== inviteScope.current) return;
-      }
       setInvitation({ id: created.inviteId, code,
         coordinatorUrl: created.coordinatorUrl, expiresAt: created.expiresAt });
       setNotice(t.inviteCreated);
@@ -610,7 +606,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         </span> : <button type="button" className="text-button" disabled={busy}
           onClick={() => { git.clearRemoval(); setRevokeInviteCandidate(row.id); }}>{t.revoke}</button>}
         {row.projectId === projectId && (revokeInviteCandidate === row.id ? git.revokePrompt({ inviteId: row.id })
-          : git.editor({ inviteId: row.id }))}</li>)}</ul>
+          : git.history({ inviteId: row.id }))}</li>)}</ul>
       <small>{t.secretHint}</small>
     </div>;
   }
@@ -758,7 +754,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         </span> : <button type="button" className="text-button" disabled={busy}
           onClick={() => { git.clearRemoval(); setRevokeCandidate(member.id); }}>{t.removeMember}</button> : null}</div>
         {member.role !== 'owner' && (revokeCandidate === member.id ? git.revokePrompt({ memberId: member.id })
-          : git.editor({ memberId: member.id }))}
+          : git.editor(member.id, member.displayName))}
         {member.role !== 'owner' && <TeamProjectRights member={member} defaultAccess={hosted.defaultMemberAccess}
           review={grantCandidate} onReview={setGrantCandidate} busy={busy}
           onAccess={access => void setProjectAccess(member.id, access)}
@@ -775,7 +771,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
               </span> : <button type="button" className="text-button" disabled={busy}
                 onClick={() => { git.clearRemoval(); setRemoteRevokeCandidate(member.id); }}>{t.removeMember}</button> : null}</div>
             {member.role !== 'owner' && (remoteRevokeCandidate === member.id ? git.revokePrompt({ memberId: member.id })
-              : git.editor({ memberId: member.id }))}
+              : git.editor(member.id, member.displayName))}
           </li>)}</ul></> : null}
     </section> : null}
     {mode === 'invite' && workspaceId && ((remote && !deviceOnly) || (hosted?.workspaceId === workspaceId && hosted.projectId === projectId)) ? <div className="team-workspace-hosted">
@@ -799,12 +795,12 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         <small>{t.proxyTarget} {hosted.coordinatorUrl} {t.proxyHint}</small>
         <button type="button" className="text-button" onClick={() => void window.studio.openTeamLanGuide()}>{t.setup}</button>
       </div> : null}
-      {!invitation && git.editor('new')}
+      {git.afterJoin && <p className="team-workspace-muted">{git.afterJoin}</p>}
       {invitation ? <button type="button" className="text-button" disabled={busy} onClick={() => {
-        git.reset(); setInvitation(null); setNotice(t.stillValid);
+        setInvitation(null); setNotice(t.stillValid);
       }}>{t.inviteAnother}</button> : <button type="button" className="primary-button"
-        disabled={busy || git.blocked || loading || deviceBlocked || seats.full || seats.failed || seats.checking}
-        onClick={() => void invite()}>{git.sendLabel ?? t.createInvite}</button>}</div>
+        disabled={busy || loading || deviceBlocked || seats.full || seats.failed || seats.checking}
+        onClick={() => void invite()}>{t.createInvite}</button>}</div>
       {invitation ? <div className="team-workspace-invitation" role="status">
         <p>{t.expires} {validUntil(invitation.expiresAt)}.</p>
         {publicJoin && <div className="team-public-invite">

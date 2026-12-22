@@ -59,13 +59,10 @@ export function teamRepositories(db: Database.Database, credential: string, proj
         const recipient = targetId(target);
         ensure(repo && uuid(key) && (access === 'read' || access === 'write'));
         ensure(access !== 'read' || repo.ownerType !== 'User' || repo.visibility === 'public');
-        if ('inviteId' in target) {
-          ensure(db.prepare(`SELECT 1 FROM team_member_invites i JOIN team_invite_targets t ON i.id=t.invite_id
-            WHERE i.workspace_id=? AND i.id=? AND t.project_id=? AND i.accepted_member_id IS NULL
-            AND i.revoked_at IS NULL AND i.expires_at>?`).get(workspaceId,recipient,projectId,new Date().toISOString()));
-        } else {
-          ensure(recipient !== actor.id && teamMemberHasProjectCapability(db,recipient,projectId,'read'));
-        }
+        // Historical invitation receipts remain available for review and withdrawal.
+        // New grants require the actual member and current access to this project.
+        ensure('memberId' in target && recipient !== actor.id &&
+          teamMemberHasProjectCapability(db,recipient,projectId,access === 'write' ? 'edit_draft' : 'read'));
         const same = (g: StoredGrant) => g.memberId === recipient || g.inviteId === recipient;
         const other = grants(db, projectId).filter(g => same(g) && !['failed','removed'].includes(g.status));
         ensure(other.every(g => g.userId === user.id));
@@ -75,7 +72,7 @@ export function teamRepositories(db: Database.Database, credential: string, proj
           invitationId: null, status: 'pending' };
         db.prepare(`INSERT INTO project_repository_access VALUES(?,?,?,?,?)
           ON CONFLICT(project_id,repository_id,target) DO UPDATE SET data=excluded.data`)
-          .run(projectId,id,recipient,'inviteId' in target ? recipient : null,JSON.stringify(grant));
+          .run(projectId,id,recipient,null,JSON.stringify(grant));
       } else if (change.action === 'forget') {
         ensure(uuid(change.key));
         const grant = assigned.find(g => g.key === change.key);
