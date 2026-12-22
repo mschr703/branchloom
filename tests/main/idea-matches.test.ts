@@ -30,8 +30,8 @@ function idea(store: StudioStore, projectId: string, title: string, body = '') {
 
 describe('local idea duplicate suggestions', () => {
   it('uses conservative title words without model calls or fuzzy false positives', () => {
-    expect(titleMatch('Visueller Diff für Reviews', 'Reviews mit visuellem Diff')).toMatchObject({ reason: '2 gemeinsame Titelbegriffe' });
-    expect(titleMatch('Kalender', 'Kalender')).toMatchObject({ reason: 'Gleicher Titel' });
+    expect(titleMatch('Visueller Diff für Reviews', 'Reviews mit visuellem Diff')).toMatchObject({ sharedWords: 2 });
+    expect(titleMatch('Kalender', 'Kalender')).toMatchObject({ sharedWords: null });
     expect(titleMatch('Gmail öffnen', 'Kalender öffnen')).toBeNull();
     expect(titleMatch('Licht Sensor Zuhause', 'Licht Farbe Büro')).toBeNull();
   });
@@ -49,7 +49,8 @@ describe('local idea duplicate suggestions', () => {
     expect(before.candidates.map((item) => item.id)).toContain(similar.id);
     expect(before.candidates.map((item) => item.id)).toContain(card.id);
     expect(before.candidates.map((item) => item.id)).not.toContain(foreign.id);
-    expect(before.candidates.find((item) => item.id === similar.id)?.origin).toBe('Trello → Ideenraum');
+    expect(before.candidates.find((item) => item.id === similar.id)).toMatchObject({ kind: 'idea', fromTrello: true, hasCard: false, sharedWords: 2 });
+    expect(before.candidates.find((item) => item.id === card.id)).toMatchObject({ kind: 'card', fromTrello: false });
     expect(before.links).toEqual([]);
     expect(listIdeas(store, project.id).find((item) => item.id === similar.id)?.mergedIntoIdeaId).toBeNull();
     const candidate = before.candidates.find((item) => item.id === similar.id)!;
@@ -78,8 +79,18 @@ describe('local idea duplicate suggestions', () => {
         .run(project.id, sourceId, card.id, '2026-01-01T00:00:00.000Z');
     const preview = previewIdeaMatches(store, { projectId: project.id, ideaId: target.id });
     expect(preview.candidates.filter((candidate) => candidate.kind === 'card' && candidate.id === card.id))
-      .toMatchObject([{ origin: 'Trello → Board' }]);
+      .toMatchObject([{ fromTrello: true, sharedWords: null }]);
     expect(preview.limited).toBe(false);
+    store.close();
+  });
+
+  it('keeps a link visible after its source was removed and says so without a made-up title', () => {
+    const { store, project } = fixture();
+    const target = idea(store, project.id, 'Review setup flow');
+    store.db.prepare('INSERT INTO idea_match_links VALUES (?, ?, ?, ?, ?)')
+      .run(project.id, target.id, 'card', 'gone-card', '2026-01-01T00:00:00.000Z');
+    expect(previewIdeaMatches(store, { projectId: project.id, ideaId: target.id }).links)
+      .toEqual([{ kind: 'card', id: 'gone-card', title: null, fromTrello: false, hasCard: false, linkedAt: '2026-01-01T00:00:00.000Z', available: false }]);
     store.close();
   });
 

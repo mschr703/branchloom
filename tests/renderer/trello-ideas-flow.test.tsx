@@ -41,10 +41,10 @@ describe('Trello Ideas import flow', () => {
       await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Karten anzeigen'))!.click(); });
       expect(host.textContent).toContain('Optional: Ideen direkt einsortieren');
       expect(host.querySelector<HTMLSelectElement>('.trello-preview .trello-advanced select')?.value).toBe('idea');
-      await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Ideen sammeln'))!.click(); });
+      await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('1 Idee sammeln'))!.click(); });
       expect(acceptTrelloBoardIdeas).toHaveBeenCalledWith({ projectId: 'p', category: 'idea', boardId: 'board-a', fingerprint: 'synthetic-fingerprint', sourceIds: ['source-a'] });
       expect(onIdeasImported).toHaveBeenCalledOnce();
-      expect(host.textContent).toContain('1 Ideen im Ideenraum gesammelt');
+      expect(host.textContent).toContain('1 Idee im Ideenraum gesammelt.');
       expect(host.textContent).toContain('Bereits im Ideenraum');
       await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Ideenraum ansehen'))!.click(); });
       expect(onClose).toHaveBeenCalledOnce();
@@ -53,7 +53,7 @@ describe('Trello Ideas import flow', () => {
       expect(host.querySelector('.trello-preview')).toBeNull();
       await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Karten anzeigen'))!.click(); });
       expect(previewTrelloBoard).toHaveBeenCalledWith({ projectId: 'p', boardId: 'board-a' });
-      await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Karten importieren'))!.click(); });
+      await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('1 Karte importieren'))!.click(); });
       expect(acceptTrelloBoard).toHaveBeenCalledWith({ projectId: 'p', columnId: 'todo', boardId: 'board-a', fingerprint: 'synthetic-fingerprint', sourceIds: ['source-b'] });
       await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Board ansehen'))!.click(); });
       expect(onBoardImported).toHaveBeenCalledOnce();
