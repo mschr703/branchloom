@@ -7,6 +7,7 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { installTeamProjectProfiles } from '../../src/main/team-project-profile';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
   setTeamProjectAccess } from '../../src/main/team-workspace';
@@ -67,6 +68,39 @@ it('publishes the shared name and bounded picture to readers while keeping the d
   expect(await remote.projectProfile(scope)).toEqual(cleared);
 });
 
+it('shares description-only edits with readers and preserves them across legacy writes until explicitly cleared', async () => {
+  const { store, scope, project, edit, remote, joinTeam, call } = await fixture();
+  const reader = joinTeam('viewer');
+  const description = 'A'.repeat(160);
+  const change = { expectedRevision: 0, name: project.name, picture: null, description };
+  const saved = await remote.projectProfile({ ...scope, change });
+  expect(saved).toEqual({ projectId: scope.projectId, name: project.name, picture: null, description, revision: 1 });
+  expect(await (await call(undefined, reader.credential)).json()).toEqual(saved);
+  expect(store.project(scope.projectId)).toEqual(project);
+  expect((await remote.workspace(scope.workspaceId)).projects[0]).not.toHaveProperty('description');
+  await expect(remote.projectProfile({ ...scope, change: { ...change, expectedRevision: 1 } })).rejects.toThrow(projectProfileConflict);
+  const renamed = await remote.projectProfile({ ...scope, change: { ...edit.change, expectedRevision: 1 } });
+  expect(renamed).toEqual({ ...saved, name: edit.change.name, picture: edit.change.picture, revision: 2 });
+  expect(await remote.projectProfile(scope)).toEqual(renamed);
+  const clear = { ...scope, change: { ...edit.change, expectedRevision: 2, description: '' } };
+  expect(() => checkedProjectProfile({ ...renamed, revision: 3, description: undefined }, clear)).toThrow();
+  expect(await remote.projectProfile(clear)).toEqual({ ...renamed, description: '', revision: 3 });
+  expect((await remote.projectProfile(scope)).description).toBe('');
+});
+
+it('upgrades an existing project profile without changing its picture or revision', async () => {
+  const { store, scope, edit, remote } = await fixture();
+  const previous = await remote.projectProfile(edit);
+  store.db.exec('ALTER TABLE team_project_profiles DROP COLUMN description');
+  installTeamProjectProfiles(store.db);
+  installTeamProjectProfiles(store.db);
+  expect(await remote.projectProfile(scope)).toEqual(previous);
+  const change = { ...edit.change, description: 'Release notes', expectedRevision: previous.revision };
+  expect(await remote.projectProfile({ ...scope, change })).toEqual({ ...previous, description: change.description, revision: 2 });
+  await expect(remote.projectProfile({ ...scope, change: { ...change, description: 'Stale' } })).rejects.toThrow(projectProfileConflict);
+  expect((await remote.projectProfile(scope)).description).toBe(change.description);
+});
+
 it('accepts one concurrent owner edit, rejects duplicate names in the same team, and validates the receipt', async () => {
   const { store, owner, project, edit, scope, remote, call } = await fixture();
   const path = join(project.path, 'second');
@@ -83,15 +117,18 @@ it('accepts one concurrent owner edit, rejects duplicate names in the same team,
 
 it('binds changes to the current owner, respects withdrawal and rejects other workspaces', async () => {
   const { store, owner, scope, edit, remote, joinTeam, call } = await fixture();
+  const descriptionEdit = { ...scope, change: { name: 'Board', picture: null, expectedRevision: 0, description: 'Milestones' } };
   for (const role of ['viewer', 'editor', 'admin'] as const) {
     const user = joinTeam(role);
     expect((await call({ ...edit, expectedMemberId: user.member.id }, user.credential)).status).toBe(403);
+    expect((await call({ ...descriptionEdit, expectedMemberId: user.member.id }, user.credential)).status).toBe(403);
     expect((await call(undefined, user.credential)).status).toBe(200);
     setTeamProjectAccess(store.db, owner.credential, scope.projectId, user.member.id, 'none');
     expect((await call(undefined, user.credential)).status).toBe(403);
   }
   for (const field of ['workspaceId', 'projectId', 'expectedMemberId'])
     expect((await call({ ...edit, [field]: randomUUID() })).status).toBe(403);
+  expect((await call({ ...descriptionEdit, expectedMemberId: randomUUID() })).status).toBe(403);
   await expect(remote.projectProfile({ ...scope, expectedMemberId: randomUUID() })).rejects.toThrow();
   expect((await remote.projectProfile(scope)).revision).toBe(0);
 });
@@ -109,6 +146,23 @@ it('rejects local paths, private content, unknown fields and malformed images wi
   expect((await call(edit, undefined, '?other=1')).status).toBe(400);
   expect((await call({ name: 'A'.repeat(42 * 1024) })).ok).toBe(false);
   expect((await remote.projectProfile(scope)).revision).toBe(0);
+});
+
+it('rejects unsafe or malformed descriptions on write and on receipt', async () => {
+  const { call, scope, remote } = await fixture();
+  const change = { expectedRevision: 0, name: 'Board', picture: null };
+  const profile = { projectId: scope.projectId, name: 'Board', picture: null, revision: 0 };
+  for (const description of [' untrimmed ', 'a'.repeat(161), 'a\nb', 'a\u2028b', 'a\u202eb', 'sk-' + 'X'.repeat(32),
+    'Notes in C:\\work\\sample\\notes', 'See /opt/sample/notes', 'file:///local/notes', '~/draft', '\\\\host\\share',
+    'See ../sample/notes', '.\\notes', 'See ./notes', 'See C:/work/draft']) {
+    const request = { ...scope, change: { ...change, description } };
+    expect((await call(request)).status).toBe(400);
+    await expect(remote.projectProfile(request)).rejects.toThrow();
+    expect(() => checkedProjectProfile({ ...profile, description }, scope)).toThrow();
+  }
+  for (const description of [null, 1])
+    expect((await call({ ...scope, change: { ...change, description } })).status).toBe(400);
+  expect(await remote.projectProfile(scope)).toEqual(profile);
 });
 
 it('requires a new name before saving a picture over an unsupported legacy label', async () => {

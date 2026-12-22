@@ -1,4 +1,5 @@
 import { ArrowRight } from 'lucide-react';
+import { validProfileName } from '../../shared/team-profile';
 import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
@@ -18,6 +19,10 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
     const members = await window.studio.teamProjectMembers(scope);
     const me = members.find(item => item.id === member.id);
     if (!me || me.role !== member.role) throw new Error();
+    const owners = members.filter(item => item.role === 'owner');
+    const owner = owners.length === 1 ? owners[0] : undefined;
+    const ownerName = owner && owner.id !== me.id && owner.projectAccess === 'edit' &&
+      validProfileName(owner.displayName) ? owner.displayName : undefined;
     const grants = {
       canEditDraft: project.canEditDraft && me.canEditDraft,
       canManageTask: project.canManageTask && me.canManageTask,
@@ -27,7 +32,7 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
       canShareResult: project.canShareResult && me.canShareResult !== false,
     };
     return { section, count: members.length, name: me.displayName, role: me.role, edit: me.projectAccess === 'edit',
-      scope, archived: project.archived, grants } as const;
+      scope, archived: project.archived, grants, ownerName } as const;
   }
   if (section === 'agents') {
     const manager = await window.studio.teamManagerSettings(scope.workspaceId, scope.expectedMemberId);
@@ -71,7 +76,7 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
     </div> : !data ? <p role="status">{t.checkingAccess}</p>
       : data.section === 'team' ? <>
         {!data.archived && <TeamProjectProfile scope={data.scope} name={project.projectName}
-          editable={data.role === 'owner' && data.edit} showContact />}
+          editable={data.role === 'owner' && data.edit} showContact ownerName={data.ownerName} />}
         <p>{data.count === 1 ? t.oneMember : t.memberCount.replace('{count}', String(data.count))}</p>
         <h4>{t.yourPermissions} · <bdi>{data.name}</bdi> · {t[data.role]}</h4>
         <dl>{rights.map(right => {

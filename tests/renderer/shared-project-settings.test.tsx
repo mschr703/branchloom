@@ -83,6 +83,32 @@ it('opens project permissions without mounting private panels, and keeps device 
   expect(api.snapshot).not.toHaveBeenCalled();
 });
 
+it('shows readers the description and only names a confirmed project owner from the current roster', async () => {
+  const { api, props, render } = setup();
+  const reader = { ...roster, role: 'viewer', projectAccess: 'read' };
+  const owner = { ...roster, role: 'owner', id: 'owner', displayName: 'Project lead' };
+  const admin = { ...roster, role: 'admin', id: 'admin', displayName: 'Another account' };
+  const profile = { projectId: scope.projectId, name: project.name, description: 'Release notes', picture: null, revision: 1 };
+  const teamProjectProfile = vi.fn().mockResolvedValue(profile);
+  vi.stubGlobal('studio', { ...api, teamProjectProfile });
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: reader });
+  api.teamProjectMembers.mockResolvedValue([reader, admin, owner]);
+  await render();
+  expect(teamProjectProfile).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(panel().textContent).toContain(profile.description);
+  expect(panel().querySelector('.team-project-contact bdi')?.textContent).toBe(owner.displayName);
+  expect(panel().textContent).not.toContain(admin.displayName);
+  expect(panel().querySelector('.team-project-profile button, textarea')).toBeNull();
+  api.teamProjectMembers.mockResolvedValue([reader, owner, { ...admin, role: 'owner' }]);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(panel().textContent).toContain('Teaminhaber');
+  expect(panel().textContent).not.toContain(owner.displayName);
+  expect(panel().textContent).not.toContain(admin.displayName);
+  await render({ sharedProject: { ...props.sharedProject, expectedMemberId: 'different' } });
+  expect(host.textContent).not.toContain(profile.description);
+  expect(teamProjectProfile).toHaveBeenCalledTimes(1);
+});
+
 it('points to existing agent and workflow views and only reports scoped shared settings', async () => {
   const { api, props, render } = setup();
   await render();

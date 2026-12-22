@@ -3,8 +3,21 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
+.team-project-profile > bdi { color: var(--text); font-weight: 550; }
+.team-project-profile .team-project-description, .team-project-contact {
+  flex-basis: 100%;
+  margin: 0;
+  line-height: 1.5;
+}
+.team-project-profile .team-project-description {
+  max-width: none;
+  color: inherit;
+  white-space: pre-wrap;
+}
+.team-project-description bdi { display: block; max-width: 68ch; }
 .team-project-profile .text-button {
   display: inline-flex;
   align-items: center;
@@ -15,5 +28,9 @@
 .team-project-image { position: relative; flex: none; width: 26px; height: 26px; }
 .team-project-image .team-profile-photo { border-radius: 6px; }
 .team-project-editor .profile-picture :is(.profile-preview, .team-profile-photo) { border-radius: 12px; }
+.team-project-editor textarea { min-width: 0; font-weight: 400; resize: vertical; }
+.team-project-description-hint { display: flex; justify-content: space-between; gap: 12px; }
+.team-project-description-hint > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.team-project-description-hint .inline-error { font-size: inherit; }
 .shared-project-settings .team-project-profile { margin-top: 16px; }
 .shared-project-settings .team-project-profile > span:not(.team-project-image) { color: var(--muted); }
