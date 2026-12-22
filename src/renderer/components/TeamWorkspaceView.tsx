@@ -732,6 +732,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         {memberId && !modalChat && <div hidden={workArea !== 'discussion'}>
           <TeamChatChannel {...scoped} memberId={memberId} canPost={!archived && selectedProject.canEditDraft}
             canPropose={!archived && selectedProject.canProposePlan} canAskManager={owner && !archived} localOwner={Boolean(localOwner)}
+            canUseDescriptions={!archived && selectedProject.canStartAgent}
             canPlanProject={!archived && !planningLimitation(admin, selectedProject)} onPlanApplied={refreshMembers}
             handoffs={deviceManager && board?.projectPauseState === 'active' && !!board.cards.length && board.queueState !== 'running'}
             deviceMode={deviceManager && !managerOffline ? 'inline' : undefined} deviceDeputy={deputy.acting}

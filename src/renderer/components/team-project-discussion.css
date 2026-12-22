@@ -154,10 +154,15 @@
   border: 0; padding: 4px 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
 }
 .team-manager-reply-evidence button:hover, .team-manager-ask-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.team-manager-card-source { display: inline-block; max-width: 100%; }
-.team-manager-card-source summary { cursor: pointer; color: var(--text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
-.team-manager-card-source[open] { display: block; flex-basis: 100%; padding: 6px 0; }
-.team-manager-card-source span { display: block; margin-top: 4px; color: var(--muted); }
+.team-manager-card-sources { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.team-manager-card-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-width: 0; max-width: 72ch; }
+.team-manager-card-source button {
+  min-width: 0; border: 0; padding: 4px 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere;
+}
+.team-manager-card-source strong { color: var(--text); font-size: 13px; font-weight: 580; overflow-wrap: anywhere; }
+.team-manager-card-source small { color: var(--muted); font-size: 12px; }
+.team-manager-card-source q { flex-basis: 100%; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .team-discussion-run-updates { border-block: 1px solid var(--border); padding: 10px 0 7px; margin: 0 0 12px; }
 .team-discussion-run-heading { display: flex; align-items: baseline; gap: 12px; color: var(--text); font-size: 12px; }
 .team-discussion-run-heading span { color: var(--muted); font-size: 11px; }
@@ -197,6 +202,8 @@
 .team-manager-ask span, .team-manager-ask > p { color: var(--muted); font-size: 11px; }
 .team-manager-ask > p { margin: 0 0 2px; max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .team-manager-ask textarea { box-sizing: border-box; width: 100%; min-height: 58px; resize: vertical; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; line-height: 1.45; }
+.team-project-discussion .team-manager-describe { display: flex; align-items: center; gap: 8px; width: fit-content; color: var(--text); font-size: 13px; font-weight: 400; cursor: pointer; }
+.team-manager-describe input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--accent); }
 .team-manager-ask-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 13px; }
 .team-manager-ask-actions span { margin-right: auto; }
 .team-manager-ask-actions button { min-height: 31px; border: 1px solid var(--border); border-radius: 5px; padding: 5px 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }

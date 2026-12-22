@@ -1,18 +1,27 @@
 import { BranchloomMark } from './BranchloomMark';
 import { AgentIdentity } from './AgentIdentity';
 import { ModelAnswerText } from './ModelAnswerText';
+import { managerReplyLabel } from './manager-reply-language';
+import { teamPeopleText } from './team-people-language';
+import { languageLocale } from '../language';
+import { useUiLanguage } from '../ui-language';
 import { useEffect, useRef, useState } from 'react';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
 import type { TeamManagerReplySource } from '../../main/team-manager-replies';
 
 /** A cited model suggestion remains visually distinct from human conversation. */
-export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose }: {
+export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard }: {
   reply: TeamManagerReply;
   visibleMessageIds: ReadonlySet<string>;
   onOpenSource: (messageId: string) => void;
   onLoadSource: (replyId: string, messageId: string, topicCardId: string | null) => Promise<TeamManagerReplySource>;
   onPropose?: () => void;
+  onOpenCard?: (cardId: string) => void;
 }) {
+  const language = useUiLanguage();
+  const t = managerReplyLabel(language);
+  const locale = languageLocale(language);
+  const stamp = (value: string) => new Date(value).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
   const [source, setSource] = useState<TeamManagerReplySource | null>(null);
   const [sourceError, setSourceError] = useState('');
   const [loadingSourceId, setLoadingSourceId] = useState<string | null>(null);
@@ -26,7 +35,7 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
       const current = await onLoadSource(reply.id, messageId, reply.topicCardId);
       if (request !== sourceRequest.current) return;
       if (current.replyId !== reply.id || current.message.id !== messageId ||
-        current.message.topicCardId !== reply.topicCardId) throw new Error('Der Host bestätigte eine andere Quelle.');
+        current.message.topicCardId !== reply.topicCardId) throw new Error(t('otherSource'));
       setSource(current);
     } catch (reason) {
       if (request === sourceRequest.current) setSourceError(reason instanceof Error ? reason.message : String(reason));
@@ -35,34 +44,38 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
   return <li className="team-manager-reply" data-manager-reply-id={reply.id}>
     <span className="team-discussion-avatar" aria-hidden="true"><BranchloomMark /></span>
     <div className="team-discussion-entry">
-      <div className="team-discussion-meta"><strong>Manager · <AgentIdentity name={reply.agentName} kind="codex" role="management" /></strong>
-        <time dateTime={reply.createdAt} title={new Date(reply.createdAt).toLocaleString('de-DE')}>
-          {new Date(reply.createdAt).toLocaleTimeString('de-DE', { timeStyle: 'short' })}</time></div>
-      <p className="team-manager-reply-question">Gefragt: {reply.question}</p>
-      <p><ModelAnswerText text={reply.body} /></p>
-      <div className="team-manager-reply-evidence"><span>AI-Vorschlag · keine Planänderung</span>
-        <span>Quellen:</span>{reply.citedMessageIds.map((id) => visibleMessageIds.has(id) ?
+      <div className="team-discussion-meta"><strong>{t('manager')} · <AgentIdentity name={reply.agentName} kind="codex" role="management" /></strong>
+        <time dateTime={reply.createdAt} title={new Date(reply.createdAt).toLocaleString(locale)}>
+          {new Date(reply.createdAt).toLocaleTimeString(locale, { timeStyle: 'short' })}</time></div>
+      <p className="team-manager-reply-question">{t('asked')} {reply.question}</p>
+      <p>{reply.restricted ? t('restricted') : <ModelAnswerText text={reply.body} />}</p>
+      {reply.citedCards?.length ? <ul className="team-manager-card-sources" aria-label={t('cards')}>{reply.citedCards.map(card => {
+        // Titles repeat. Column and number always say which of them this is.
+        const number = '#' + card.id.slice(0, 8);
+        return <li key={card.id} className="team-manager-card-source">
+          {onOpenCard ? <button type="button" onClick={() => onOpenCard(card.id)}
+            aria-label={`${teamPeopleText[language].openCard.replace('{card}', () => card.title)}, ${card.column}, ${number}`}>{card.title}</button>
+            : <strong>{card.title}</strong>}
+          <small>{card.column} · {number} · {t('asOf', stamp(card.updatedAt))}</small>
+          {card.quote ? <q>{card.quote}</q> : reply.usesDescriptions ? <small>{t('noPassage')}</small> : null}
+        </li>; })}</ul> : null}
+      <div className="team-manager-reply-evidence"><span>{t('suggestion')}</span>
+        {reply.usesDescriptions && !reply.restricted ? <span>{t('audience')}</span> : null}
+        <span>{t('sources')}</span>{reply.citedMessageIds.map((id) => visibleMessageIds.has(id) ?
           <button key={id} type="button" onClick={() => onOpenSource(id)}
-            aria-label={`Quellnachricht ${id} anzeigen`}>Nachricht {id.slice(0, 8)}</button>
+            aria-label={t('showSource', id)}>{t('message', id.slice(0, 8))}</button>
           : <button key={id} type="button" disabled={loadingSourceId === id}
             onClick={() => { void inspectOlderSource(id); }}
-            aria-label={`Ältere Quellnachricht ${id} prüfen`}>Nachricht {id.slice(0, 8)} · älter</button>)}
-        {reply.citedCards?.map((card) => <details key={card.id} className="team-manager-card-source">
-          <summary>Karte · {card.title}</summary>
-          <span>{card.column} · Stand {new Date(card.updatedAt).toLocaleString('de-DE',
-            { dateStyle: 'short', timeStyle: 'short' })} · {card.id.slice(0, 8)}</span>
-        </details>)}</div>
-      {loadingSourceId ? <p role="status" className="team-manager-source-state">Lade Quellnachricht …</p> : null}
-      {sourceError ? <p role="alert" className="team-manager-source-state">Quellnachricht nicht erreichbar: {sourceError}</p> : null}
-      {source ? <section className="team-manager-source-review" aria-label="Ältere Quellnachricht">
-        <div><strong>{source.message.authorName}</strong><time dateTime={source.message.createdAt}>{new Date(source.message.createdAt)
-          .toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
-          <button type="button" onClick={() => { sourceRequest.current += 1; setSource(null); }}>Schließen</button></div>
+            aria-label={t('checkSource', id)}>{t('older', id.slice(0, 8))}</button>)}</div>
+      {loadingSourceId ? <p role="status" className="team-manager-source-state">{t('loadingSource')}</p> : null}
+      {sourceError ? <p role="alert" className="team-manager-source-state">{t('sourceOffline')} {sourceError}</p> : null}
+      {source ? <section className="team-manager-source-review" aria-label={t('olderSource')}>
+        <div><strong>{source.message.authorName}</strong><time dateTime={source.message.createdAt}>{stamp(source.message.createdAt)}</time>
+          <button type="button" onClick={() => { sourceRequest.current += 1; setSource(null); }}>{t('close')}</button></div>
         <p tabIndex={0}>{source.message.body}</p>
-        <small>Gespeicherte Teamnachricht · Quelle {source.message.id.slice(0, 8)}</small>
+        <small>{t('savedSource', source.message.id.slice(0, 8))}</small>
       </section> : null}
-      {onPropose ? <button type="button" className="team-manager-ask-link" onClick={onPropose}>
-        Planung aus Antwort vorschlagen</button> : null}
+      {onPropose ? <button type="button" className="team-manager-ask-link" onClick={onPropose}>{t('propose')}</button> : null}
     </div>
   </li>;
 }

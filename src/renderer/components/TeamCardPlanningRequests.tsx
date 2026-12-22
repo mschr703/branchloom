@@ -1,4 +1,6 @@
 import { AgentIdentity } from './AgentIdentity';
+import { managerReplyLabel } from './manager-reply-language';
+import { useUiLanguage } from '../ui-language';
 import { useEffect, useRef, useState } from 'react';
 import type { TeamCardPlanningRequest, TeamCardPlanningSource } from '../../main/team-card-planning-requests';
 import { validCalendarDate } from '../../shared/card-schedule';
@@ -16,6 +18,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
   canPropose: boolean; canDecide: boolean; offline: boolean; onReload: () => Promise<void>;
   focusProposal?: boolean; focusRequestId?: string | null; focusToken?: number;
 }) {
+  const language = useUiLanguage();
   const [requests, setRequests] = useState<TeamCardPlanningRequest[]>([]);
   const [listState, setListState] = useState<'loading' | 'current' | 'stale'>('loading');
   const [hasConfirmedList, setHasConfirmedList] = useState(false);
@@ -201,7 +204,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
           {sourceReview.managerReply ? <><strong>Manager-Antwort · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
             <small>{new Date(sourceReview.managerReply.createdAt).toLocaleString('de-DE')}</small>
             <p className="team-decision-question">{sourceReview.managerReply.question}</p>
-            <p>{sourceReview.managerReply.body}</p></> : null}
+            <p>{sourceReview.managerReply.restricted ? managerReplyLabel(language)('restricted') : sourceReview.managerReply.body}</p></> : null}
         </> : <p role="alert">Die verknüpfte Nachricht oder Manager-Antwort ist nicht mehr verfügbar. Nicht übernehmen; bei Bedarf mit Grund ablehnen.</p>}
       </div> : null}
       {request.baseRevision !== card.revision ? <small>Die Karte hat sich seither geändert. Erst den aktuellen Stand prüfen.</small> : null}

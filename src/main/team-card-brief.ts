@@ -14,6 +14,11 @@ export function checkedBriefRequest(input: unknown): TeamCardBriefRequest {
   return { workspaceId, projectId, expectedMemberId, cardId, expectedRevision };
 }
 
+/** A protected text is withheld as a whole, from people and from the shared manager alike. */
+export function withheldCardDescription(description: string): boolean {
+  return description.length > 100_000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(description) || suspiciousTeamPlanText(description);
+}
+
 export function checkedCardBrief(input: TeamCardBriefRequest, result: unknown): TeamCardBrief {
   const value = result as Partial<TeamCardBrief> | null;
   if (!value || value.workspaceId !== input.workspaceId || value.projectId !== input.projectId ||
@@ -22,8 +27,7 @@ export function checkedCardBrief(input: TeamCardBriefRequest, result: unknown): 
       (value.description !== null && typeof value.description !== 'string')) throw Error('Invalid team card brief.');
   const { workspaceId, projectId, expectedMemberId: memberId, cardId, expectedRevision: revision } = input;
   const { description } = value;
-  const withheld = description === null || description.length > 100_000 ||
-    /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(description) || suspiciousTeamPlanText(description);
+  const withheld = description === null || withheldCardDescription(description);
   return { workspaceId, projectId, memberId, cardId, revision, description: withheld ? null : description };
 }
 

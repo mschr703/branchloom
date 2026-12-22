@@ -20,6 +20,8 @@ export interface TeamManagerSettings {
   agentKind?: AgentPreset['kind'];
   agentEnabled?: boolean;
   repliesSupported?: boolean;
+  /** Absent on older hosts, which only ever use shared planning fields. */
+  descriptionsSupported?: boolean;
   model: string | null;
   effort: ColumnEffort | null;
   initiative: TeamManagerInitiative;

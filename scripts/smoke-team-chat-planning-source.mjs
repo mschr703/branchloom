@@ -15,8 +15,9 @@ mkdirSync(projectPath);
 // This synthetic CLI exercises the desktop -> coordinator -> subprocess ->
 // persisted reply path without contacting a model provider or using a real login.
 const fakeCodexScript = join(root, 'synthetic-codex.cjs');
-const fakeCodexCommand = join(root, 'synthetic-codex.cmd');
-writeFileSync(fakeCodexScript, `const fs = require('node:fs');
+const fakeCodexCommand = process.platform === 'win32' ? join(root, 'synthetic-codex.cmd') : fakeCodexScript;
+writeFileSync(fakeCodexScript, `#!/usr/bin/env node
+const fs = require('node:fs');
 let prompt = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => { prompt += chunk; });
@@ -25,16 +26,24 @@ process.stdin.on('end', () => {
   const overview = prompt.includes('Team question: "Was ist bisher im Projekt geplant?"');
   const cardLine = prompt.match(/Project cards \\([^\\n]+\\): (\\[[^\\n]*\\])/i)?.[1];
   const cards = cardLine ? JSON.parse(cardLine) : [];
+  // Name the wrong one of two cards with the same title. The quoted passage has to correct the link.
+  const passage = 'Der Preis leuchtet neben dem Münzeinwurf';
+  const named = cards.find(card => card.description?.includes(passage));
+  const twin = named && cards.find(card => card.id !== named.id && card.title === named.title);
   const index = process.argv.indexOf('--output-last-message');
   if (!source || index < 0 || !process.argv[index + 1]) process.exit(2);
-  fs.writeFileSync(process.argv[index + 1], JSON.stringify({
+  fs.writeFileSync(process.argv[index + 1], JSON.stringify(named ? {
+    answer: twin ? 'Der Preis ist direkt am Automaten zu sehen.' : 'The second card is missing.',
+    citedMessageIds: [source],
+    citedCards: twin ? [{ id: twin.id, quote: passage }] : [],
+  } : {
     answer: overview ? 'The saved plan includes the review card.' : 'First agree on the review owner and navigation scope.',
     citedMessageIds: [source],
     citedCardIds: overview && cards[0] ? [cards[0].id] : [],
   }));
 });
-`);
-writeFileSync(fakeCodexCommand, '@echo off\r\n"%_prog%" "%~dp0\\synthetic-codex.cjs" %*\r\n');
+`, { mode: 0o755 });
+if (process.platform === 'win32') writeFileSync(fakeCodexCommand, '@echo off\r\n"%_prog%" "%~dp0\\synthetic-codex.cjs" %*\r\n');
 const children = new Set();
 const deadline = Date.now() + 180_000;
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
@@ -186,6 +195,10 @@ try {
   const board = await owner.page.evaluate(`window.studio.snapshot(${JSON.stringify(project.id)})`);
   const card = await owner.page.evaluate(`window.studio.createCard({ projectId: ${JSON.stringify(project.id)},
     columnId: ${JSON.stringify(board.columns[0].id)}, title: 'Review chat plan' })`);
+  const twins = [];
+  for (const [column, description] of [[0, 'Der Preis leuchtet neben dem Münzeinwurf. Er kostet 2,50 €.'], [1, 'Der Automat bekommt einen Aufkleber.']])
+    twins.push(await owner.page.evaluate(`window.studio.createCard({ projectId: ${JSON.stringify(project.id)},
+      columnId: ${JSON.stringify(board.columns[column].id)}, title: 'Getränkeautomat', description: ${JSON.stringify(description)} })`));
   const hosted = await owner.page.evaluate(`window.studio.createLocalTeamWorkspace({ projectId: ${JSON.stringify(project.id)},
     workspaceName: 'Synthetic planning team', ownerName: 'Owner' })`);
   const managerAgent = await owner.page.evaluate(`window.studio.saveAgent({
@@ -334,6 +347,52 @@ try {
     .querySelector('.team-manager-ask-link').click()`);
   await waitFor(() => owner.page.evaluate('Boolean(document.querySelector(".team-manager-ask #team-manager-question"))'),
     'manager confirmation with source and provider notice');
+  // An answer from card descriptions reaches only members who may open them, and names the exact card.
+  const described = 'Der Preis ist direkt am Automaten zu sehen.';
+  const describedNotice = await owner.page.evaluate(`document.querySelector('.team-manager-ask')?.textContent`);
+  if (!describedNotice.includes('Die AI-Antwort sehen nur Mitglieder, die Agenten starten dürfen.'))
+    throw new Error('Manager confirmation omitted the smaller audience of card descriptions.');
+  await owner.page.evaluate(`(() => {
+    const field = document.querySelector('#team-manager-question');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Wo steht am Automaten der Preis?');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    [...document.querySelectorAll('.team-manager-ask button')].find((button) => button.textContent === 'Antwort anfordern').click();
+  })()`);
+  await waitFor(() => owner.page.evaluate(`Boolean([...document.querySelectorAll('.team-manager-reply')]
+    .find((item) => item.textContent.includes(${JSON.stringify(described)}) &&
+      item.querySelector('.team-manager-card-source q')?.textContent === 'Der Preis leuchtet neben dem Münzeinwurf' &&
+      item.querySelector('.team-manager-card-source')?.textContent.includes(${JSON.stringify('#' + twins[0].id.slice(0, 8))})))`),
+    'answer from a card description with its proven passage', 30_000);
+  const repliesFor = (page, id) => page.evaluate(`window.studio.listTeamManagerReplies({ expectedMemberId: ${JSON.stringify(id)},
+    workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)}, topicCardId: ${JSON.stringify(card.id)} })`);
+  const [ownerCopy] = await repliesFor(owner.page, hosted.members[0].id);
+  if (!ownerCopy.usesDescriptions || ownerCopy.citedCards.length !== 1 || ownerCopy.citedCards[0].id !== twins[0].id)
+    throw new Error('The answer links the wrong one of two cards with the same title.');
+  await member.page.command('Page.bringToFront');
+  await member.page.evaluate(`document.querySelector('[aria-label="Teamgespräch aktualisieren"]').click()`);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.team-manager-reply')?.textContent
+    .includes('Du kannst sie lesen, wenn du in diesem Projekt Agenten starten darfst.')`), 'member notice instead of protected content');
+  const [memberCopy] = await repliesFor(member.page, joined.memberId);
+  if (memberCopy.id !== ownerCopy.id || !memberCopy.restricted || memberCopy.citedCards.length ||
+    /Automaten zu sehen|Münzeinwurf/.test(JSON.stringify(memberCopy)))
+    throw new Error('A member without the right received content from a card description.');
+  await owner.page.command('Page.bringToFront');
+  await owner.page.evaluate(`document.querySelector('.team-manager-card-source button').click()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector(${JSON.stringify(`.card-drawer #card-dialog-title-${twins[0].id}`)})?.checkVisibility()`),
+    'exact cited card on the owner board');
+  // A wide window keeps the chat beside the card. A narrow one reopens it from the launcher.
+  await owner.page.evaluate(`document.querySelector('.card-drawer button[aria-label="Karte schließen"]').click()`);
+  await waitFor(() => owner.page.evaluate(`(() => {
+    if (document.querySelector('.card-drawer')) return false;
+    if (!document.querySelector('dialog.project-chat-layer[open]')) { document.querySelector('.project-chat-launcher')?.click(); return false; }
+    return document.querySelector('.team-discussion-topic select')?.value === ${JSON.stringify(card.id)} &&
+      document.querySelector('.team-manager-card-source')?.checkVisibility();
+  })()`), 'same conversation after closing the cited card');
+  await owner.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]
+    .find((item) => item.textContent.includes(${JSON.stringify(sourceBody)})).querySelector('.team-manager-ask-link').click()`);
+  await waitFor(() => owner.page.evaluate(`document.querySelector('.team-manager-ask .team-manager-describe input:not(:disabled)')?.checked`),
+    'description choice in the manager confirmation');
+  await owner.page.evaluate(`document.querySelector('.team-manager-ask .team-manager-describe input').click()`);
   const providerNotice = await owner.page.evaluate(`document.querySelector('.team-manager-ask')?.textContent`);
   if (!providerNotice.includes(sourceBody) || !providerNotice.includes('für alle Projektmitglieder sichtbar'))
     throw new Error('Manager confirmation omitted its source or team visibility notice.');
@@ -346,7 +405,7 @@ try {
   const managerReply = await owner.page.evaluate(`window.studio.listTeamManagerReplies({ expectedMemberId: ${JSON.stringify(hosted.members[0].id)},
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     topicCardId: ${JSON.stringify(card.id)} }).then((items) => items.find((item) =>
-      item.sourceMessageId === ${JSON.stringify(source.id)}))`);
+      item.sourceMessageId === ${JSON.stringify(source.id)} && !item.usesDescriptions))`);
   if (!managerReply || !managerReply.citedMessageIds.includes(source.id))
     throw new Error('Synthetic manager CLI response did not persist with the selected source.');
   await member.page.command('Page.bringToFront');
@@ -538,6 +597,8 @@ try {
       [...item.querySelectorAll('button')].some((button) => button.textContent === 'Manager zu dieser Nachricht fragen')))`),
   'member Manager action on saved team message');
   await waitFor(() => member.page.evaluate(savedManagerVisible), 'member sees the same Manager in the chat composer');
+  if (await member.page.evaluate(`Boolean(document.querySelector('.team-manager-describe'))`))
+    throw new Error('A member without the right to open card descriptions can send them to the Manager.');
   if (await member.page.evaluate(`[...document.querySelectorAll('.team-manager-configure')].some((item) => item.checkVisibility())`))
     throw new Error('A member with permission to ask the Manager can also configure it.');
   await member.page.evaluate(`[...document.querySelectorAll('.team-discussion-messages li')]

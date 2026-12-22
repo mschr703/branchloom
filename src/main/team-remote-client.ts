@@ -560,8 +560,11 @@ function checkedTeamManagerReply(value: unknown, projectId: string): TeamManager
       item.citedCards.some((card) => { const source = record(card); return !source || !UUID.test(String(source.id)) ||
         typeof source.title !== 'string' || !source.title.trim() || source.title.length > 160 ||
         typeof source.column !== 'string' || !source.column.trim() || source.column.length > 160 ||
+        (source.quote !== undefined && (typeof source.quote !== 'string' || !source.quote.trim() || source.quote.length > 240)) ||
         !validDate(source.updatedAt); }) ||
-      new Set(item.citedCards.map((card) => record(card)?.id)).size !== item.citedCards.length)))
+      new Set(item.citedCards.map((card) => record(card)?.id)).size !== item.citedCards.length)) ||
+    [item.usesDescriptions, item.restricted].some(flag => flag !== undefined && flag !== true) ||
+    (item.restricted && (!item.usesDescriptions || (item.citedCards as unknown[] | undefined)?.length)))
     throw new Error('Coordinator returned an invalid manager reply.');
   return item as unknown as TeamManagerReply;
 }
@@ -926,7 +929,7 @@ export function checkedTeamManagerSettings(value: unknown, workspaceId: string):
     (item.agentKind !== undefined && (item.agentId === null || typeof item.agentKind !== 'string' ||
       !['codex', 'claude', 'gemini', 'antigravity', 'custom'].includes(item.agentKind))) ||
     (item.agentEnabled !== undefined && (item.agentId === null || typeof item.agentEnabled !== 'boolean')) ||
-    (item.repliesSupported !== undefined && typeof item.repliesSupported !== 'boolean') ||
+    [item.repliesSupported, item.descriptionsSupported].some(flag => flag !== undefined && typeof flag !== 'boolean') ||
     (item.agentName !== null && (typeof item.agentName !== 'string' ||
       !item.agentName.trim() || item.agentName.length > 80)) ||
     (item.model !== null && (typeof item.model !== 'string' || !item.model.trim() || item.model.length > 200)) ||
@@ -2035,12 +2038,13 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/discussion/manager-replies`, {
         sourceMessageId: input.sourceMessageId, question: input.question, mutationId: input.mutationId,
         expectedManagerRevision: input.expectedManagerRevision, expectedManagerId: input.expectedManagerId,
+        includeDescriptions: input.includeDescriptions,
       }, 100_000));
     if (!value || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid manager reply receipt.');
     const reply = checkedTeamManagerReply(value.reply, input.projectId);
     if (reply.sourceMessageId !== input.sourceMessageId || reply.mutationId !== input.mutationId ||
-      reply.question !== input.question.trim())
+      reply.question !== input.question.trim() || Boolean(reply.usesDescriptions) !== Boolean(input.includeDescriptions))
       throw new Error('Coordinator returned an unrelated manager reply.');
     return { reply, repeated: value.repeated };
   }

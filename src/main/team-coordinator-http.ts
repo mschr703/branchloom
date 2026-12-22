@@ -556,7 +556,7 @@ export class TeamCoordinatorHttp {
       }
       if (path === '/v1/workspace/manager' && request.method === 'GET') {
         return reply(response, 200, { ...readTeamManagerSettings(this.store, actorCredential),
-          repliesSupported: this.managerExecutor !== null });
+          repliesSupported: this.managerExecutor !== null, descriptionsSupported: this.managerExecutor !== null });
       }
       if (path === '/v1/workspace/manager' && request.method === 'POST') {
         const value = await body(request);
@@ -567,7 +567,8 @@ export class TeamCoordinatorHttp {
           initiative: value.initiative as import('./team-manager-settings').TeamManagerInitiative,
           memberQuestionsEnabled: value.memberQuestionsEnabled as boolean | undefined,
         });
-        return reply(response, 200, { ...settings, repliesSupported: this.managerExecutor !== null });
+        return reply(response, 200, { ...settings, repliesSupported: this.managerExecutor !== null,
+          descriptionsSupported: this.managerExecutor !== null });
       }
       const shareGrant = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/result-sharing$/.exec(path);
       if (shareGrant && request.method === 'POST') {
@@ -843,6 +844,7 @@ export class TeamCoordinatorHttp {
           mutationId: value.mutationId as string,
           expectedManagerRevision: value.expectedManagerRevision as number | undefined,
           expectedManagerId: value.expectedManagerId as string | undefined,
+          includeDescriptions: value.includeDescriptions as boolean | undefined,
         }, this.managerExecutor));
       }
       if (managerReplySource && request.method === 'GET') {

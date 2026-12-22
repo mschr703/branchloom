@@ -2,6 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
 import { AgentIdentity } from './AgentIdentity';
+import { managerReplyLabel } from './manager-reply-language';
 import { focusTeamRequest } from './TeamRequestGroup';
 import { useEffect, useRef, useState } from 'react';
 import { teamManagerDecisionItems, type TeamManagerDecisionItem } from '../team-manager-decisions';
@@ -225,7 +226,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
           </>}
           {sourceReview.managerReply ? <><strong>{t.managerAnswer} · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
             <time dateTime={sourceReview.managerReply.createdAt}>{new Date(sourceReview.managerReply.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>
-            <p className="team-decision-question">{sourceReview.managerReply.question}</p><p>{sourceReview.managerReply.body}</p></> : null}</div> : null}
+            <p className="team-decision-question">{sourceReview.managerReply.question}</p><p>{sourceReview.managerReply.restricted ? managerReplyLabel(language)('restricted') : sourceReview.managerReply.body}</p></> : null}</div> : null}
       </li>)}</ol>
         {items.length > MAX_VISIBLE && <button className="text-button" type="button" aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}>{expanded ? t.less : `${t.moreRequests} (${items.length - MAX_VISIBLE})`}</button>}

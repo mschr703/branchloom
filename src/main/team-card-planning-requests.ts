@@ -5,6 +5,7 @@ import { assertCardPlanningIdle, requireTeamProjectCapability, teamMemberHasProj
 import { scanModelContext } from './sensitive-content';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
 import { validCalendarDate } from '../shared/card-schedule';
+import { mayOpenDescriptions, visibleReply } from './team-manager-descriptions';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export interface TeamCardPlanningRequest {
@@ -24,7 +25,7 @@ export interface TeamCardPlanningSource {
   message: { id: string; authorName: string; body: string; createdAt: string;
     topicCardId: string | null } | null;
   managerReply: { id: string; agentName: string; question: string; body: string;
-    createdAt: string } | null;
+    createdAt: string; restricted?: true } | null;
 }
 export interface TeamCardPlanningDecision {
   requestId: string; cardId: string; cardTitle: string; authorName: string;
@@ -120,15 +121,19 @@ export function teamCardPlanningSource(db: Database.Database, input: { credentia
       actor.workspaceId, input.projectId) as TeamCardPlanningSource['message'] : null;
   const message = savedMessage && !savedMessage.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) &&
     (savedMessage.topicCardId === null || savedMessage.topicCardId === input.cardId) ? savedMessage : null;
-  const savedReply = message && request.sourceManagerReplyId ? db.prepare(`SELECT id,
-    agent_name AS agentName, question, body, created_at AS createdAt FROM team_manager_replies
+  const reply = message && request.sourceManagerReplyId ? db.prepare(`SELECT id, agent_name, question, body, created_at,
+    cited_cards_json, protected_json FROM team_manager_replies
     WHERE id = ? AND workspace_id = ? AND project_id = ? AND source_message_id = ?
     AND (topic_card_id IS NULL OR topic_card_id = ?)`)
     .get(request.sourceManagerReplyId, actor.workspaceId, input.projectId,
-      message.id, input.cardId) as TeamCardPlanningSource['managerReply'] : null;
+      message.id, input.cardId) as { id: string; agent_name: string; question: string; body: string; created_at: string;
+        cited_cards_json: string; protected_json: string | null } | undefined : undefined;
+  const shown = reply && visibleReply(reply, mayOpenDescriptions(db, actor.id, input.projectId));
+  const savedReply = reply && shown ? { id: reply.id, agentName: reply.agent_name, question: reply.question, body: shown.body,
+    createdAt: reply.created_at, ...(shown.restricted && { restricted: true as const }) } : null;
   return { requestId: input.requestId, sourceMessageId: request.sourceMessageId,
     sourceManagerReplyId: request.sourceManagerReplyId, message,
-    managerReply: savedReply ?? null,
+    managerReply: savedReply,
     available: Boolean(message && (!request.sourceManagerReplyId || savedReply)) };
 }
 
@@ -176,11 +181,12 @@ export function proposeTeamCardPlanning(store: StudioStore, input: { credential:
         (source.topicCardId !== null && source.topicCardId !== input.cardId))
         throw new Error('Planning source message is unavailable for this card.');
       if (sourceManagerReplyId) {
-        const reply = store.db.prepare(`SELECT 1 FROM team_manager_replies
+        const reply = store.db.prepare(`SELECT protected_json FROM team_manager_replies
           WHERE id = ? AND workspace_id = ? AND project_id = ? AND source_message_id = ?
           AND (topic_card_id IS NULL OR topic_card_id = ?)`).get(sourceManagerReplyId,
-            actor.workspaceId, input.projectId, sourceMessageId, input.cardId);
-        if (!reply) throw new Error('Planning source reply is unavailable for this card.');
+            actor.workspaceId, input.projectId, sourceMessageId, input.cardId) as { protected_json: string | null } | undefined;
+        if (!reply || (reply.protected_json !== null && !mayOpenDescriptions(store.db, actor.id, input.projectId)))
+          throw new Error('Planning source reply is unavailable for this card.');
       }
     }
     const count = store.db.prepare(`SELECT COUNT(*) AS count FROM team_card_planning_requests
