@@ -309,8 +309,11 @@ describe('selected Whiteboard discussion', () => {
   it('delivers saved card-linked Whiteboard context through a real local CLI session', async () => {
     const { store, project, card } = fixture();
     const node = createWhiteboardNode(store, { projectId: project.id, title: 'Saved screen sketch', description: 'Navigation and detail panel', x: 0, y: 0, shape: 'note', reference: { kind: 'card', cardId: card.id } });
+    // Capture the argument before the terminal wraps long lines.
+    const promptPath = join(project.path, 'received-prompt.txt');
     const agent = store.saveAgent({ name: 'Synthetic prompt reader', kind: 'custom', command: process.execPath,
-      args: ['-e', 'console.log(process.argv[1])', '{prompt}'], model: null, enabled: true });
+      args: ['-e', 'require("node:fs").writeFileSync(process.argv[2], process.argv[1]); console.log("Prompt saved")',
+        '{prompt}', promptPath], model: null, enabled: true });
     let finish!: () => void;
     const finished = new Promise<void>((resolve) => { finish = resolve; });
     const runner = new SessionRunner(store, () => undefined, () => finish());
@@ -318,9 +321,11 @@ describe('selected Whiteboard discussion', () => {
       const session = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot' });
       await Promise.race([finished, new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Local CLI did not exit.')), 10_000))]);
       expect(store.session(session.id).state).toBe('exited');
-      expect(store.session(session.id).output).toContain(`[whiteboard:${node.id}]`);
-      expect(store.session(session.id).output).toContain('[shape:note]');
-      expect(store.session(session.id).output).toContain('Navigation and detail panel');
+      expect(store.session(session.id).output).toContain('Prompt saved');
+      const prompt = readFileSync(promptPath, 'utf8');
+      expect(prompt).toContain(`[whiteboard:${node.id}]`);
+      expect(prompt).toContain('[shape:note]');
+      expect(prompt).toContain('Navigation and detail panel');
     } finally { runner.dispose(); store.close(); }
   }, 15_000);
 

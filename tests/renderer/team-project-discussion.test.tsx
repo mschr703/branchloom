@@ -114,7 +114,7 @@ it('reports actual input without its contents and clears composing on blur, inac
   vi.useFakeTimers();
   const signal = vi.fn().mockResolvedValue(undefined);
   const page = vi.fn().mockResolvedValue({ messages: [], supportsManagerQuestions: false,
-    activity: { people: [{ id: 'editor', name: 'Sam', visibleForMs: 1200 }], manager: true } });
+    activity: { lifetimeMs: 5_000, people: [{ id: 'editor', name: 'Sam', visibleForMs: 1200 }], manager: true } });
   const { host, root, view, unmount } = mount({ teamDiscussionPage: page, setTeamDiscussionTyping: signal });
   try {
     await act(async () => { root.render(view()); });

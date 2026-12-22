@@ -76,7 +76,7 @@ import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromo
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
 import { DiscussionActivityStore } from './team-typing';
-import { validPulse } from '../shared/team-typing';
+import { validPulse, visibleActivity } from '../shared/team-typing';
 import { answerManagerQuestion, listManagerQuestions } from './team-manager-questions';
 import { questionChanged, questionDenied } from '../shared/team-project-discussion';
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
@@ -851,7 +851,7 @@ export class TeamCoordinatorHttp {
         const catalog = requestUrl.searchParams.get('topics');
         return reply(response, 200, { supportsManagerQuestions: true, messages: listTeamProjectMessages(this.store, scope),
           ...(topicCardId !== undefined && catalog && {
-            activity: this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId, this.now()),
+            activity: visibleActivity(this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId, this.now())),
           }),
           ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)) });
       }
