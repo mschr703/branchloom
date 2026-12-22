@@ -166,10 +166,14 @@ export class AgentSpawnError extends Error {
   }
 }
 
+/** Codex joins keys that arrive within 120 ms. The rest is reserve for a busy computer. */
+const SUBMIT_PAUSE = 250;
+
 /** A single explicit user-triggered agent run. No shell string or implicit restart. */
 export class SessionRunner {
   private readonly processes = new Map<string, AgentProcess>();
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly submissions = new Map<string, string[]>();
   private readonly finalMessageFiles = new Map<string, { directory: string; path: string }>();
   private readonly stopAwaitingExit = new Set<string>();
   private readonly pendingGitCaptures = new Map<string, number>();
@@ -427,7 +431,7 @@ export class SessionRunner {
       this.pendingFirstTurn.set(row.id, setTimeout(() => {
         try {
           if (this.processes.has(row.id)) {
-            child.write(`${prompt}\r`);
+            this.submit(row.id, child, prompt);
             recordSessionPromptWrite(this.store, row.id);
             if (taskRevision) {
               try { recordTaskRevisionInLaunch(this.store, { revisionId: taskRevision.id, cardId: card.id, sessionId: row.id }); }
@@ -655,8 +659,28 @@ export class SessionRunner {
     const child = this.processes.get(input.sessionId);
     if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Session is not running');
     if (!input.text.trim() || input.text.length > 10_000 || /\0/.test(input.text)) throw new Error('Message must be 1-10000 characters');
-    child.write(`${input.text}\r`);
+    this.submit(input.sessionId, child, input.text);
     this.recordCapability(input.sessionId, 'input');
+  }
+
+  /** An agent in full-screen mode takes text and Enter that arrive together for one paste and leaves it unsent. */
+  private submit(sessionId: string, child: AgentProcess, text: string): void {
+    const earlier = this.submissions.get(sessionId);
+    if (earlier) { earlier.push(text); return; }
+    const queue = [text];
+    this.submissions.set(sessionId, queue);
+    const alive = () => this.processes.get(sessionId) === child;
+    const next = () => {
+      if (!queue.length || !alive()) { this.submissions.delete(sessionId); return; }
+      child.write(queue.shift()!);
+      setTimeout(() => {
+        if (alive()) child.write('\r');
+        setTimeout(next, SUBMIT_PAUSE);
+      }, SUBMIT_PAUSE);
+    };
+    // A run without a terminal refuses the text. The next message must hear that as well.
+    try { next(); }
+    catch (error) { this.submissions.delete(sessionId); throw error; }
   }
 
   resize(input: { sessionId: string; cols: number; rows: number }): void {
