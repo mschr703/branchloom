@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { whileReplying } from './team-typing';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -363,7 +364,8 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
     if (actor.role !== 'owner') reserveMemberAttempt(store, { workspaceId: actor.workspaceId,
       memberId: actor.id, projectId: input.projectId, sourceMessageId: source.id,
       question: input.question, mutationId: input.mutationId });
-    await execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt });
+    await whileReplying(store, input.projectId, source.topic_card_id, () =>
+      execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt }));
     const raw = readFileSync(outputPath, 'utf8');
     if (!raw || raw.length > 12_000) throw new Error('Team manager returned no bounded reply.');
     let value: unknown;

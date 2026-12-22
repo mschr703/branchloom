@@ -417,6 +417,7 @@ export interface StudioAPI {
     decision: 'approve' | 'reject'; reason: string; mutationId: string }): Promise<import('./team-whiteboard').TeamPlanBundleResult>;
   listTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId?: string | null }):
     Promise<import('./team-project-discussion').TeamProjectMessage[]>;
+  setTeamDiscussionTyping(input: import('./team-typing').TypingRequest): Promise<void>;
   teamDiscussionPage(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null; catalogVersion?: string }):
     Promise<import('./team-project-discussion').TeamDiscussionPage>;
   listTeamManagerQuestions(input: import('./team-project-discussion').ManagerQuestionQuery):

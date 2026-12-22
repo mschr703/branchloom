@@ -110,6 +110,39 @@ function mount(api: Record<string, unknown>, canPost = true,
   return { host, root, view, unmount: async () => { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+it('reports actual input without its contents and clears composing on blur, inactivity and channel changes', async () => {
+  vi.useFakeTimers();
+  const signal = vi.fn().mockResolvedValue(undefined);
+  const page = vi.fn().mockResolvedValue({ messages: [], supportsManagerQuestions: false,
+    activity: { people: [{ id: 'editor', name: 'Sam', visibleForMs: 1200 }], manager: true } });
+  const { host, root, view, unmount } = mount({ teamDiscussionPage: page, setTeamDiscussionTyping: signal });
+  try {
+    await act(async () => { root.render(view()); });
+    const field = host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+    expect(signal).not.toHaveBeenCalled();
+    expect(host.querySelector('.team-typing')?.textContent).toContain('Sam');
+    expect(host.querySelector('.team-typing')?.textContent).toContain('Manager');
+    await act(async () => { field.focus(); });
+    await typeInto(field, 'Text that stays here');
+    await typeInto(field, 'Text that stays here!');
+    expect(signal).toHaveBeenCalledTimes(1);
+    const sent = signal.mock.calls[0]![0];
+    expect(sent).toEqual({ workspaceId, projectId, expectedMemberId: memberId, topicCardId: null,
+      clientId: expect.any(String), typing: true });
+    await act(async () => { field.blur(); });
+    expect(signal).toHaveBeenLastCalledWith({ ...sent, typing: false });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1300); });
+    expect(host.querySelector('.team-typing')?.textContent).not.toContain('Sam');
+    await typeInto(field, 'Kept locally');
+    await act(async () => { await vi.advanceTimersByTimeAsync(4300); });
+    expect(signal).toHaveBeenLastCalledWith({ ...sent, typing: false });
+    await typeInto(field, 'Kept locally again');
+    await act(async () => { root.render(view(false)); });
+    expect(signal).toHaveBeenLastCalledWith({ ...sent, typing: false });
+    expect(host.querySelector('.team-typing')).toBeNull();
+  } finally { await unmount(); vi.useRealTimers(); }
+});
+
 it('lists two active conversations and searches 300 cards even though the board has only 200 loaded', async () => {
   const cards = Array.from({ length: 300 }, (_, i) => ({ id: 'key-' + i, title: 'Card ' + i }));
   const topicCards = cards.slice(0, 200);

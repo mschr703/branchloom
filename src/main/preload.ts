@@ -226,6 +226,7 @@ const studio: StudioAPI = {
   acceptTeamPlanBundle: (input) => invoke('acceptTeamPlanBundle', input),
   decideTeamPlanBundle: (input) => invoke('decideTeamPlanBundle', input),
   listTeamProjectMessages: (input) => invoke('listTeamProjectMessages', input),
+  setTeamDiscussionTyping: (input) => invoke('setTeamDiscussionTyping', input),
   teamDiscussionPage: (input) => invoke('teamDiscussionPage', input),
   listTeamManagerQuestions: (input) => invoke('listTeamManagerQuestions', input),
   answerTeamManagerQuestion: (input) => invoke('answerTeamManagerQuestion', input),

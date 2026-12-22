@@ -1,0 +1,21 @@
+.team-typing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
+.team-typing > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.team-typing > i { display: flex; flex: none; gap: 3px; align-items: center; }
+.team-typing > i > i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) .team-typing > i > i { animation: team-typing-dot 1.3s ease-in-out infinite; }
+  .team-typing > i > i:nth-child(2) { animation-delay: 120ms !important; }
+  .team-typing > i > i:nth-child(3) { animation-delay: 240ms !important; }
+}
+@keyframes team-typing-dot {
+  0%, 60%, 100% { opacity: .48; }
+  28% { opacity: 1; transform: translateY(-2px); }
+}

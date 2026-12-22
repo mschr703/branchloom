@@ -1,4 +1,6 @@
 import { useUiLanguage } from '../ui-language';
+import { TeamTyping, useTypingSignals } from './TeamTyping';
+import type { DiscussionActivity } from '../../shared/team-typing';
 import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
@@ -166,6 +168,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     typeof window.studio.listTeamManagerQuestions === 'function' && typeof window.studio.answerTeamManagerQuestion === 'function');
   const mayAnswer = keepQuestion && manager?.repliesSupported === false;
   const answering = keepQuestion && !!questionFocus;
+  const [activity, setActivity] = useState<{ activity: DiscussionActivity; received: number; topic: string | null }>();
+  const showActivity = active && !loading && !readError && activity && activity.topic === topicCardId ? activity : undefined;
+  const typing = useTypingSignals({ workspaceId, projectId, memberId, topicCardId },
+    !!showActivity && canPost && !answering && !busy && !pending && !managerDraft);
   useLayoutEffect(() => { setQuestionFocus(undefined); }, [keepQuestion, deviceDeputy?.id, deviceDeputyRevision]);
   function checkQuestionAccess(reason: unknown, affected?: QuestionFocus) {
     if (accountDenied(reason)) setQuestionFocus(current => !affected || current === affected ? undefined : current);
@@ -309,11 +315,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     const sequence = ++fetchSequence.current;
     try {
       const readScope = { workspaceId, projectId, expectedMemberId: memberId, topicCardId };
+      const received = Date.now();
       const [page, mutes, replies] = await Promise.all([
         typeof window.studio.teamDiscussionPage === 'function' ? window.studio.teamDiscussionPage({
           ...readScope, ...(catalogVersion.current && { catalogVersion: catalogVersion.current }) }) :
           window.studio.listTeamProjectMessages(readScope).then(messages => ({
-            messages, supportsManagerQuestions: false, topicCardIds: undefined, topicCatalog: undefined })),
+            messages, activity: undefined, supportsManagerQuestions: false, topicCardIds: undefined, topicCatalog: undefined })),
         window.studio.listTeamTopicMutes({ workspaceId, projectId, expectedMemberId: memberId }),
         window.studio.listTeamManagerReplies({ workspaceId, projectId, expectedMemberId: memberId, topicCardId }).catch((reason: unknown) => {
           // A member may update before the coordinator host. Its older route
@@ -355,6 +362,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       }
       setLastRead(scope);
       setSupportsQuestions(page.supportsManagerQuestions === true);
+      setActivity(page.activity ? { activity: page.activity, topic: topicCardId, received } : undefined);
       if (!page.topicCatalog || page.topicCatalog.cards) {
         catalogVersion.current = page.topicCatalog?.version;
         setCatalog(page.topicCatalog);
@@ -394,6 +402,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     } catch (reason) {
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
       // A revoked project must not keep showing cached conversation text.
+      setActivity(undefined);
       setTopicIds([]); setCardSearch(null);
       setCatalog(undefined); catalogVersion.current = undefined;
       setMessages([]); setManagerReplies([]); setManagerSelected(null); setMutedTopics([]);
@@ -408,6 +417,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     generation.current += 1;
     setBusy(false); setManagerBusy(false); setMuteBusy(false);
     // Drop the transcript even while hidden. A member can lose access before returning.
+    setActivity(undefined);
     setMessages([]); setManagerReplies([]); setManagerSelected(null); setPlanningSource(null); setReadError('');
     setLoading(true);
     setCardSearch(null);
@@ -448,6 +458,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (!text || text.length > MAX_BODY || (askAfter && text.length > 600)) return;
     const attempt = current ?? { mutationId: crypto.randomUUID(), body: text, topicCardId };
     if (attempt.topicCardId !== topicCardId) return;
+    typing.current(false);
     if (!current && (topicCardId || mentionsBoard(text))) onBoardDiscussion?.();
     const scope = generation.current;
     pendingRef.current = attempt; setPending(attempt); setBusy(true); setError(''); setNotice('');
@@ -838,6 +849,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     </div> : null}
     {messages.length >= 100 ? <p className="team-discussion-limit">{t.limit}</p> : null}
     {!answering && <form className="team-discussion-compose" onSubmit={(event) => void send(event)}>
+      {showActivity && <TeamTyping snapshot={showActivity} language={language} memberId={memberId} />}
       {canPost ? <>
       <label className="team-compose-label" htmlFor="team-discussion-body">
         <UsersRound size={15} aria-hidden="true" /><span>{t.everyone}{title}</span>
@@ -851,7 +863,11 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       </div>}
       <textarea id="team-discussion-body" value={body} rows={2} maxLength={MAX_BODY}
         placeholder={t.compose} disabled={busy || loading || Boolean(readError) || Boolean(pending)}
-        onChange={(event) => { setBody(event.currentTarget.value); setError(''); setNotice(''); }}
+        onBlur={() => typing.current(false)}
+        onChange={event => {
+          typing.current(!!event.currentTarget.value.trim());
+          setBody(event.currentTarget.value); setError(''); setNotice('');
+        }}
         onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
       <div className="team-discussion-compose-actions">
         <span>{body.length > 500 ? `${body.length} / ${MAX_BODY}` : t.shortcut}</span>

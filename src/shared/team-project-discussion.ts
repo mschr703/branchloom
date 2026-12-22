@@ -29,6 +29,7 @@ export interface TeamDiscussionCatalog {
   cards?: Array<{ id: string; title: string }>;
 }
 export interface TeamDiscussionPage {
+  activity?: import('./team-typing').DiscussionActivity;
   messages: TeamProjectMessage[];
   supportsManagerQuestions: boolean;
   topicCardIds?: string[];

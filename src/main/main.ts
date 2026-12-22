@@ -933,6 +933,7 @@ function installIpc(): void {
   bind('decideTeamPlanBundle', (input: Parameters<StudioAPI['decideTeamPlanBundle']>[0]) =>
     teamRemoteClient.decideTeamPlanBundle(input));
   bind('listTeamProjectMessages', (input: Parameters<StudioAPI['listTeamProjectMessages']>[0]) => teamRemoteClient.listProjectMessages(input));
+  bind('setTeamDiscussionTyping', (input: Parameters<StudioAPI['setTeamDiscussionTyping']>[0]) => teamRemoteClient.setDiscussionTyping(input));
   bind('teamDiscussionPage', (input: Parameters<StudioAPI['teamDiscussionPage']>[0]) => teamRemoteClient.discussionPage(input));
   bind('listTeamManagerQuestions', (input: Parameters<StudioAPI['listTeamManagerQuestions']>[0]) =>
     teamRemoteClient.listManagerQuestions(input, deviceManager));

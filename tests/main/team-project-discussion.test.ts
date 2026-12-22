@@ -99,6 +99,64 @@ it('accepts a legacy discussion response but rejects malformed topic metadata', 
   }
 });
 
+it('shows only authenticated typing in the exact discussion and drops expired or revoked clients', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-discussion-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const project = store.createProject({ name: 'Synthetic project', path: root });
+  const secondPath = join(root, 'second'); mkdirSync(secondPath);
+  const second = store.createProject({ name: 'Second project', path: secondPath });
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+  addTeamProject(store.db, owner.credential, second.id);
+  const editor = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+  const viewer = acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret, 'Viewer');
+  let clock = Date.now();
+  const host = new TeamCoordinatorHttp(store, undefined, () => clock);
+  let base = '';
+  const client = (credential: string, memberId: string) => {
+    const path = join(root, memberId); mkdirSync(path);
+    return new TeamRemoteClient({
+      get: async () => ({ coordinatorUrl: base, credential, memberId }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, fetch,
+    undefined, undefined, undefined, new TeamProjectMessageOutboxStore(path, secure));
+  };
+  const author = client(editor.credential, editor.member.id);
+  const admin = client(owner.credential, owner.owner.id);
+  const observer = client(viewer.credential, viewer.member.id);
+  try {
+    base = await host.start();
+    const scope = { projectId: project.id, workspaceId: owner.workspaceId, expectedMemberId: owner.owner.id, topicCardId: null };
+    const pulse = { ...scope, expectedMemberId: editor.member.id, clientId: randomUUID(), typing: true };
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Card' });
+    const read = async (topicCardId: string | null = null) => (await admin.discussionPage({ ...scope, topicCardId })).activity;
+    await expect(observer.setDiscussionTyping({ ...pulse, expectedMemberId: viewer.member.id })).rejects.toThrow();
+    await expect(author.setDiscussionTyping({ ...pulse, expectedMemberId: owner.owner.id })).rejects.toThrow();
+    await expect(author.setDiscussionTyping({ ...pulse, typing: true, manager: true } as typeof pulse)).rejects.toThrow();
+    await author.setDiscussionTyping(pulse);
+    expect(await read()).toMatchObject({ manager: false, people: [{ id: editor.member.id, name: 'Editor' }] });
+    expect((await author.discussionPage({ ...scope, expectedMemberId: editor.member.id })).activity?.people).toEqual([]);
+    expect((await admin.discussionPage({ ...scope, projectId: second.id })).activity?.people).toEqual([]);
+    expect((await read(card.id))?.people).toEqual([]);
+    await author.setDiscussionTyping({ ...pulse, topicCardId: card.id });
+    expect((await read())?.people).toEqual([]);
+    expect((await read(card.id))?.people).toHaveLength(1);
+    await author.setDiscussionTyping({ ...pulse, typing: false, clientId: randomUUID() });
+    expect((await read(card.id))?.people).toHaveLength(1);
+    clock += 7001;
+    expect((await read(card.id))?.people).toEqual([]);
+    await author.setDiscussionTyping(pulse);
+    await author.setDiscussionTyping({ ...pulse, typing: false });
+    expect((await read())?.people).toEqual([]);
+    await author.setDiscussionTyping(pulse);
+    revokeTeamMember(store.db, owner.credential, editor.member.id);
+    expect((await read())?.people).toEqual([]);
+    await expect(author.setDiscussionTyping(pulse)).rejects.toThrow();
+    expect((await admin.discussionPage(scope)).messages).toEqual([]);
+    expect((await admin.discussionPage(scope)).topicCardIds).toEqual([]);
+  } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
 it('shares one persistent project discussion with idempotent posts and current project rights', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-discussion-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));

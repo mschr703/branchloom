@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
+import { DiscussionActivityStore } from '../../src/main/team-typing';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
@@ -53,6 +54,28 @@ function fixture() {
   const dispose = () => { store.close(); rmSync(root, { recursive: true, force: true }); };
   return { root, store, project, owner, member, agent, first, second, dispose };
 }
+
+it('shows manager activity only while the matching team reply is executing and clears it on failure', async () => {
+  const f = fixture();
+  const active = new DiscussionActivityStore();
+  const read = (topic: string | null) => active.read(f.store, f.member.credential, f.project.id, topic, Date.now());
+  try {
+    const card = f.store.createCard({ projectId: f.project.id, columnId: f.store.snapshot(f.project.id).columns[0]!.id,
+      title: 'Review navigation' });
+    const source = postTeamProjectMessage(f.store, { credential: f.member.credential, projectId: f.project.id,
+      topicCardId: card.id, mutationId: randomUUID(), body: 'Review the menu.' }).message;
+    expect(read(card.id).manager).toBe(false);
+    const during: boolean[] = [];
+    await expect(requestTeamManagerReply(f.store, { credential: f.owner.credential,
+      projectId: f.project.id, sourceMessageId: source.id, mutationId: randomUUID(), question: 'What did we discuss?' },
+      async () => {
+        during.push(read(card.id).manager, read(null).manager);
+        throw Error('Synthetic stop');
+      })).rejects.toThrow();
+    expect(during).toEqual([true, false]);
+    expect(read(card.id).manager).toBe(false);
+  } finally { f.dispose(); }
+});
 
 it('persists a cited read-only reply, allows another reader, and idempotently retries without another model call', async () => {
   const f = fixture();

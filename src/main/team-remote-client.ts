@@ -99,6 +99,7 @@ import { isManagerQuestion, managerQuestionPageSize, markedForOwner, questionsUn
   discussionCatalogVersion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES, type TeamDiscussionPage,
   type TeamProjectMessage, type TeamProjectMessageResult, type ManagerQuestionScope,
   type ManagerQuestionPage, type ManagerQuestionQuery, type ManagerQuestionPost } from '../shared/team-project-discussion';
+import { readActivity, validPulse, type TypingRequest } from '../shared/team-typing';
 import { checkQuestionGrant, checkQuestionSelect, checkQuestionPost, managerSourceDigest } from './team-manager-questions';
 import type { DeviceManagerService } from './device-manager';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
@@ -1392,6 +1393,14 @@ export class TeamRemoteClient {
     return result;
   }
 
+  async setDiscussionTyping(input: TypingRequest) {
+    const { workspaceId, projectId, expectedMemberId, ...pulse } = input;
+    if (!UUID.test(projectId) || !validPulse(pulse)) throw new Error('Invalid discussion activity.');
+    const result = record(await this.discussionRequest({ workspaceId, expectedMemberId },
+      `/v1/projects/${projectId}/discussion/typing`, pulse, 4_000));
+    if (result?.ok !== true) throw new Error('Discussion activity unavailable.');
+  }
+
   async listProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     topicCardId?: string | null }): Promise<TeamProjectMessage[]> {
     return (await this.discussionPage(input, false)).messages;
@@ -1438,7 +1447,9 @@ export class TeamRemoteClient {
         });
       }
     }
+    const activity = index && readActivity(value.activity);
     return { messages, supportsManagerQuestions: value.supportsManagerQuestions === true,
+      ...(activity && { activity }),
       ...(topics !== undefined && { topicCardIds: topics as string[] }), ...(topicCatalog && { topicCatalog }) };
   }
 

@@ -1,0 +1,58 @@
+import type { StudioStore } from './store';
+import { listTeamProjectMembers, requireTeamProjectCapability } from './team-workspace';
+import { TYPING_LIFETIME_MS, type TypingPulse, type DiscussionActivity } from '../shared/team-typing';
+
+// Only an executing manager request can add this indicator. Private device runs never set it.
+const replying = new WeakMap<StudioStore, Map<string, { topic: string | null }>>();
+export async function whileReplying<T>(store: StudioStore, projectId: string, topic: string | null, execute: () => Promise<T>) {
+  const active = replying.get(store) ?? new Map<string, { topic: string | null }>();
+  replying.set(store, active);
+  const marker = { topic };
+  active.set(projectId, marker);
+  try { return await execute(); }
+  finally { if (active.get(projectId) === marker) active.delete(projectId); }
+}
+
+type Pulse = { projectId: string; memberId: string; topic: string | null; listener: string; until: number };
+export class DiscussionActivityStore {
+  private readonly pulses = new Map<string, Pulse>();
+
+  disconnect(listener: string) {
+    for (const [key, pulse] of this.pulses) if (pulse.listener === listener) this.pulses.delete(key);
+  }
+
+  private expire(now: number) {
+    for (const [key, pulse] of this.pulses)
+      if (pulse.until <= now || pulse.until - now > TYPING_LIFETIME_MS) this.pulses.delete(key);
+  }
+
+  publish(store: StudioStore, credential: string, projectId: string, listener: string, value: TypingPulse, now: number) {
+    const actor = requireTeamProjectCapability(store.db, credential, projectId, 'edit_draft');
+    const key = JSON.stringify([listener, projectId, actor.id, value.clientId]);
+    this.expire(now);
+    if (!value.typing) { this.pulses.delete(key); return; }
+    if (value.topicCardId && !store.db.prepare('SELECT 1 FROM cards WHERE project_id=? AND id=? AND archived_at IS NULL')
+      .get(projectId, value.topicCardId)) throw Error('Invalid team project message topic.');
+    if (!this.pulses.has(key) && this.pulses.size >= 100) return;
+    this.pulses.set(key, { projectId, memberId: actor.id, topic: value.topicCardId, listener, until: now + TYPING_LIFETIME_MS });
+  }
+
+  read(store: StudioStore, credential: string, projectId: string, topic: string | null, now: number): DiscussionActivity {
+    const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
+    this.expire(now);
+    const latest = new Map<string, number>();
+    for (const item of this.pulses.values()) {
+      if (item.projectId !== projectId || item.topic !== topic || item.memberId === actor.id) continue;
+      latest.set(item.memberId, Math.max(item.until, latest.get(item.memberId) ?? 0));
+    }
+    const result: DiscussionActivity = { people: [], manager: replying.get(store)?.get(projectId)?.topic === topic };
+    if (!latest.size) return result;
+    for (const member of listTeamProjectMembers(store.db, credential, projectId)) {
+      const expires = latest.get(member.id);
+      if (expires && member.canEditDraft) result.people.push({
+        id: member.id, name: member.displayName, visibleForMs: expires - now,
+      });
+    }
+    return result;
+  }
+}

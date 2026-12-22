@@ -64,6 +64,8 @@ import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromo
   previewTeamPlanBundle, previewTeamPlanRequest, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
 import { listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
+import { DiscussionActivityStore } from './team-typing';
+import { validPulse } from '../shared/team-typing';
 import { answerManagerQuestion, listManagerQuestions } from './team-manager-questions';
 import { questionChanged, questionDenied } from '../shared/team-project-discussion';
 import { listTeamTopicMutes, setTeamTopicMute } from './team-topic-mutes';
@@ -124,6 +126,7 @@ export class TeamCoordinatorLiveState {
   readonly previews = new TeamLivePreviews();
   readonly subscribers = new Set<DraftSubscriber>();
   readonly presence = new Map<string, PresenceRecord>();
+  readonly typing = new DiscussionActivityStore();
   readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
   readonly whiteboardSelections = new Map<string, WhiteboardSelectionRecord>();
   readonly whiteboardLastRevision = new Map<string, number>();
@@ -306,6 +309,7 @@ export class TeamCoordinatorHttp {
     for (const [key, item] of this.liveState.whiteboardSelections) {
       if (item.listenerId === this.instance) this.liveState.whiteboardSelections.delete(key);
     }
+    this.liveState.typing.disconnect(this.instance);
     for (const [key, item] of this.liveState.presence) {
       if (item.listenerId === this.instance) this.liveState.presence.delete(key);
     }
@@ -788,12 +792,23 @@ export class TeamCoordinatorHttp {
           { credential: actorCredential, projectId, now: this.now() },
           { source: params.get('source') ?? undefined, before: params.get('before') ?? undefined }));
       }
+      const typing = /^\/v1\/projects\/([0-9a-f-]{36})\/discussion\/typing$/.exec(path);
+      if (typing && request.method === 'POST') {
+        const value = await body(request, 512);
+        if (!validPulse(value) || request.url !== path || request.headers['content-encoding'])
+          return reply(response, 400, { error: 'Invalid discussion activity' });
+        this.liveState.typing.publish(this.store, actorCredential, typing[1]!, this.instance, value, this.now());
+        return reply(response, 200, { ok: true });
+      }
       if (projectMessages && request.method === 'GET') {
         const topic = requestUrl.searchParams.get('topic');
         const topicCardId = topic === null ? undefined : topic === 'general' ? null : topic.startsWith('card:') ? topic.slice(5) : topic;
         const scope = { credential: actorCredential, projectId: projectMessages[1]!, topicCardId };
         const catalog = requestUrl.searchParams.get('topics');
         return reply(response, 200, { supportsManagerQuestions: true, messages: listTeamProjectMessages(this.store, scope),
+          ...(topicCardId !== undefined && catalog && {
+            activity: this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId, this.now()),
+          }),
           ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)) });
       }
       if (projectMessages && request.method === 'POST') {
