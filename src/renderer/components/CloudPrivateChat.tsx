@@ -1,56 +1,69 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LockKeyhole, Send, Square } from 'lucide-react';
-import type { PrivateChatRequest, PrivateChatView } from '../../shared/cloud-private-chat';
+import type { PrivateChatFinding, PrivateChatRequest, PrivateChatView } from '../../shared/cloud-private-chat';
 import { deviceManagerErrors as codes, type DeviceManagerScope } from '../../shared/device-manager';
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
 import { managerEntry } from './ManagerNavigation';
+import { managerReplyLabel } from './manager-reply-language';
+import { ModelAnswerText } from './ModelAnswerText';
+import { ProjectPlanningButton } from './ProjectPlanning';
 import { projectChatText } from './project-chat-language';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import './cloud-private-chat.css';
 
 const copy = {
   de: ['Nur für dich', 'Agent auswählen', 'Ohne Karte', 'Was möchtest du wissen?',
-    'Codex erhält deine Frage, bei Bedarf Titel und Spalte der gewählten Karte sowie bis zu zwei vorherige Fragen und Antworten zum selben Thema.',
+    'Codex erhält deine Frage und bis zu sechs vorherige Fragen und Antworten. Bei Fragen zum Projekt kommen Titel, Spalte, Priorität, Bereich und Termin von bis zu 300 offenen Karten dazu. Beschreibungen sind nicht dabei.',
     'Das Gespräch bleibt außerhalb des Teamchats und endet, wenn du das Projekt verlässt.', 'Privater Chat derzeit nicht verfügbar. Prüfe Verbindung, Projektzugriff und Projektpause.', 'Anfragen in 24 Std.',
     'Verbindung unterbrochen. Das Gespräch erscheint wieder, sobald dein Zugriff geprüft ist.',
     'Keine bestätigte Antwort erhalten. Deine Frage steht noch im Eingabefeld.'],
   en: ['Only you', 'Choose agent', 'No card', 'What would you like to know?',
-    'Codex receives your question, the title and column of any selected card and up to two previous exchanges on the same topic.',
+    'Codex receives your question and up to six previous exchanges. For questions about the project it also receives the title, column, priority, area and date of up to 300 open cards. Descriptions are not included.',
     'This chat stays outside the team chat and ends when you leave the project.', 'Private chat is unavailable. Check your connection, project access and pauses.', 'requests in 24 h',
     'Connection lost. The conversation returns once your access is checked.',
     'No confirmed answer arrived. Your question is still in the input field.'],
   fr: ['Vous seul', 'Choisir un agent', 'Sans carte', 'Quelle est votre question ?',
-    'Codex reçoit votre question, le titre et la colonne de la carte choisie et jusqu’à deux échanges précédents sur le même sujet.',
+    'Codex reçoit votre question et jusqu’à six échanges précédents. Pour les questions sur le projet s’ajoutent le titre, la colonne, la priorité, le domaine et la date de 300 cartes ouvertes au maximum. Les descriptions ne sont pas transmises.',
     'La discussion reste privée et se termine quand vous quittez le projet.', 'Discussion privée indisponible. Vérifiez la connexion, les droits et la pause du projet.', 'demandes en 24 h',
     'Connexion interrompue. La discussion revient dès que votre accès est vérifié.',
     'Aucune réponse confirmée. Votre question est toujours dans le champ de saisie.'],
   'zh-CN': ['仅自己可见', '选择智能体', '不附带卡片', '想了解什么？',
-    'Codex 将收到你的问题、所选卡片的标题和列，以及同一话题最近两轮问答。',
+    'Codex 将收到你的问题和最近六轮问答。涉及项目的问题还会附带最多 300 张未归档卡片的标题、列、优先级、范围和日期，不包括描述。',
     '对话不会发布到团队，离开项目后结束。', '私聊暂不可用。请检查连接、项目权限和暂停状态。', '次请求（24 小时内）',
     '连接已中断。确认访问权限后，对话会重新显示。',
     '未收到已确认的回答。你的问题仍在输入框中。'],
   ru: ['Только для вас', 'Выбрать агента', 'Без карточки', 'Что вы хотите узнать?',
-    'Codex получит ваш вопрос, название и столбец выбранной карточки и до двух последних вопросов и ответов по той же теме.',
+    'Codex получит ваш вопрос и до шести предыдущих вопросов и ответов. К вопросам о проекте добавляются название, столбец, приоритет, область и срок не более 300 открытых карточек. Описания не передаются.',
     'Беседа не попадает в командный чат и завершается, когда вы покидаете проект.', 'Личный чат недоступен. Проверьте подключение, доступ и паузу проекта.', 'запросов за 24 часа',
     'Соединение прервано. Беседа вернётся, как только доступ будет проверен.',
     'Подтверждённый ответ не получен. Ваш вопрос остался в поле ввода.'],
 } as const;
 
+/** Only when an answer could not cover every open card. */
+const coverage = {
+  de: ['Berücksichtigt: {cards} von {total} offenen Karten', 'Berücksichtigt: nur {cards} Karten. Das Projekt hat mehr.'],
+  en: ['Considered: {cards} of {total} open cards', 'Considered: only {cards} cards. The project has more.'],
+  fr: ['Prises en compte : {cards} cartes ouvertes sur {total}', 'Prises en compte : seulement {cards} cartes. Le projet en contient davantage.'],
+  'zh-CN': ['已参考 {total} 张未归档卡片中的 {cards} 张', '仅参考了 {cards} 张卡片，项目中还有更多。'],
+  ru: ['Учтено открытых карточек: {cards} из {total}', 'Учтено только {cards} карточек. В проекте есть ещё.'],
+} as const;
+
 const maxQuestion = 1200;
 type Props = DeviceManagerScope & { initialQuestion?: string; onPrivateWork: (busy: boolean) => void;
+  onOpenCard?: (cardId: string) => void; onPlanApplied?: () => void;
   /** The conversation waits behind the other tabs or a closed chat. Its text needs a fresh check on return. */ active?: boolean };
-type Pair = { question: string; answer: string; agent: string; card?: string };
+type Pair = { question: string; answer: string; agent: string; card?: string; finding?: PrivateChatFinding };
 
 export function CloudPrivateChat(props: Props) {
   return <Conversation key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
 }
 
-function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPrivateWork, active = true }: Props) {
+function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPrivateWork, onOpenCard, onPlanApplied, active = true }: Props) {
   const language = useUiLanguage();
   const [privateLabel, choose, none, placeholder, context, privacy, unavailable, attempts, offline, unanswered] = copy[language];
-  const t = teamManagerText[language], chat = projectChatText[language];
+  const t = teamManagerText[language], chat = projectChatText[language], replyText = managerReplyLabel(language);
   const scope = useMemo(() => ({ workspaceId, projectId, memberId }), [workspaceId, projectId, memberId]);
   const [view, setView] = useState<PrivateChatView>();
   const [question, setQuestion] = useState(initialQuestion ?? '');
@@ -122,7 +135,7 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
       const answer = next.answer;
       if (!answer || !agent) throw Error(codes.changed);
       if (stopping.current) { setError(t.cancelled); return; }
-      setHistory(previous => [...previous, { question: command.question, answer, agent: agent.name, card: card?.title }]);
+      setHistory(previous => [...previous, { question: command.question, answer, agent: agent.name, card: card?.title, finding: next.finding }]);
       // A question from the feed may have been added below the one just answered.
       setQuestion(current => current.trimStart().startsWith(command.question)
         ? current.trimStart().slice(command.question.length).trimStart() : current);
@@ -170,7 +183,23 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
   function ask() {
     if (!maySend || !view || !agent) return;
     void send({ ...scope, action: 'ask', ticket: view.ticket, agentId: agent.id, question: question.trim(),
-      ...(card && { cardId: card.id }), confirmed: true });
+      ...(card && { cardId: card.id }), confirmed: true, language });
+  }
+  function evidence({ basis, unproven, cards, evaluated, organize }: PrivateChatFinding, newest: boolean) {
+    const [counted, partly] = coverage[language];
+    return <>
+      {!!cards.length && <ul aria-label={replyText('cards')}>{cards.map(entry => {
+        const number = '#' + entry.id.slice(0, 8);
+        return <li key={entry.id}>{onOpenCard ? <button type="button" onClick={() => onOpenCard(entry.id)}
+          aria-label={`${teamPeopleText[language].openCard.replace('{card}', () => entry.title)}, ${entry.column}, ${number}`}>{entry.title}</button>
+          : <strong>{entry.title}</strong>}<small>{entry.column} · {number}</small></li>;
+      })}</ul>}
+      {basis === 'general' ? <small>{chat.generalBasis}</small> : unproven && basis !== 'missing' && !cards.length && <small>{chat.unprovenBasis}</small>}
+      {evaluated && <small>{(evaluated.total === undefined ? partly : counted).replace('{cards}', String(evaluated.cards)).replace('{total}', String(evaluated.total))}</small>}
+      {organize && newest && (view?.mayOrder ? <ProjectPlanningButton organize className="secondary-button small" chatGoal={organize} disabled={!!busy}
+        scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} onApplied={onPlanApplied} onOpenCard={onOpenCard} />
+        : <small>{replyText('organizeAdmin')}</small>)}
+    </>;
   }
   return <section className="cloud-private-chat" aria-label={privateLabel}>
     <header><div><strong><LockKeyhole size={15} aria-hidden />{privateLabel}</strong>
@@ -180,7 +209,8 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
       {paused && <p role="status">{paused === 'offline' ? offline : t.checkingAccess}</p>}
       {!paused && history.map((pair, i) => <div key={i}>
         <strong>{chat.you}{pair.card && <> · <bdi>{pair.card}</bdi></>}</strong><p dir="auto">{pair.question}</p>
-        <strong><bdi>{pair.agent}</bdi></strong><p dir="auto">{pair.answer}</p>
+        <strong><bdi>{pair.agent}</bdi></strong><p dir="auto"><ModelAnswerText text={pair.answer} /></p>
+        {pair.finding && evidence(pair.finding, i === history.length - 1)}
       </div>)}
       {busy && <p role="status">{busy === 'open' ? t.checkingAccess : busy === 'ask' ? t.answering : t.loading}</p>}
       {error && <p role="alert">{error}{!view && <> <button type="button" className="text-button" disabled={!!busy}

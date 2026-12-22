@@ -1,5 +1,5 @@
 import { useUiLanguage } from '../ui-language';
-import { teamAccessText } from './team-access-language';
+import { githubCondition, teamAccessText, teamRoleName } from './team-access-language';
 import { languageLocale } from '../language';
 import { AccountActions } from './AccountEntry';
 import { accountText } from './account-language';
@@ -10,20 +10,21 @@ import { activityAccessDenied } from '../team-activity-timeline';
 import { ArrowRight, KeyRound, UsersRound } from 'lucide-react';
 import type { HostedTeamWorkspace, OwnedTeamWorkspace, TeamTailnetStatus } from '../../main/team-local-service';
 import type { TeamProjectMember } from '../../main/team-remote-client';
-import type { ActiveTeamInvitation } from '../../main/team-workspace';
+import type { ActiveTeamInvitation, AssignableTeamRole } from '../../main/team-workspace';
 import { cloudInvitePattern, cloudShortCodePattern, makeTeamInviteCode, normalizeCloudInviteCode } from '../../shared/team-invite-code';
 import { CloudPasswordReset } from './CloudPasswordReset';
 import { TeamCloudAccountFields, cloudAccountError, readCloudCredentials, useCloudOrigin } from './TeamCloudAccount';
 import { InvitationCodeField, InvitationSummary, CheckInvitationButton, useCodeVisibility, useInvitationCheck } from './TeamInvitationCheck';
-import { CopyInvite, InvitationCapacity, InviteRoleHint, useInvitationCapacity } from './TeamInvitation';
+import { CopyInvite, InvitationCapacity, InviteGithub, InviteRoleHint, useInvitationCapacity } from './TeamInvitation';
 import { TeamAccountButton } from './TeamAccountDialog';
 import { useRepositoryAccess } from './RepositoryAccess';
 import { TeamProjectRights, type GrantReview, type ProjectGrant } from './TeamProjectRights';
 import { useTrashShareIssue } from './useTrashShareIssue';
+import { teamOffers } from '../team-offers';
 import './team-workspace-settings.css';
 
-type InviteRole = 'admin' | 'editor' | 'developer' | 'viewer';
-type FreshInvitation = { id: string; code: string; coordinatorUrl: string; expiresAt: string };
+type FreshInvitation = { id: string; code: string; coordinatorUrl: string; expiresAt: string;
+  role: AssignableTeamRole; githubRequired?: boolean };
 function IssuedCode({ value }: { value: string }) {
   const t = teamAccessText[useUiLanguage()];
   const { visible, toggle } = useCodeVisibility();
@@ -80,7 +81,11 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
   const [pendingJoin, setPendingJoin] = useState<{ coordinatorUrl: string; displayName: string } | null>(null);
   const [workspaceName, setWorkspaceName] = useState('');
   const [ownerName, setOwnerName] = useState('');
-  const [role, setRole] = useState<InviteRole>('editor');
+  const [role, setRole] = useState<AssignableTeamRole>('editor');
+  const [offers, setOffers] = useState(() => teamOffers({}));
+  const [githubRequired, setGithubRequired] = useState(true);
+  // Every change of role sets the condition again, so that it is only ever lifted on purpose.
+  function chooseRole(next: AssignableTeamRole) { setRole(next); setGithubRequired(true); }
   const [invitation, setInvitation] = useState<FreshInvitation | null>(null);
   const inviteScope = useRef(0);
   useLayoutEffect(() => () => {
@@ -186,7 +191,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         if (expectedMemberId !== undefined) throw new Error(t.wrongTeam);
         const local = projectId ? await window.studio.hostedTeamProject(projectId) : null;
         if (!local || local.projectId !== projectId || local.workspaceId !== workspaceId) throw new Error(t.wrongTeam);
-        if (active) setHosted(local);
+        if (active) { setHosted(local); setOffers(teamOffers({ planningRole: true })); }
         if (mode === 'invite') {
           const state = await window.studio.teamTailnetStatus(local.projectId);
           if (active) setTailnet(state);
@@ -204,7 +209,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
           const members = await window.studio.teamProjectMembers({ workspaceId, projectId, expectedMemberId: actor });
           if (active) setRemoteMembers(members);
         }
-        if (active) setRemoteMemberId(actor);
+        if (active) { setRemoteMemberId(actor); setOffers(teamOffers(workspace)); }
       }
     };
     void load().catch((reason: unknown) => { if (active) setError(!start && activityAccessDenied(reason) ? accessChanged : messageOf(reason)); })
@@ -339,8 +344,17 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         if (!currentOwnerProject(state, workspaceId, projectId, remoteMemberId)) {
           clearAccess(); return;
         }
+        // Only create what was shown next to the role. A restarted service may offer something else.
+        const now = teamOffers(state);
+        if (now.planning !== offers.planning || now.github !== offers.github) {
+          setOffers(now);
+          chooseRole(role === 'planner' && !now.planning ? 'viewer' : role);
+          setError(t.inviteChanged);
+          return;
+        }
       }
-      const created = remoteMemberId ? await window.studio.inviteHostedMember({ workspaceId, projectId, role, expectedMemberId: remoteMemberId })
+      const created: Awaited<ReturnType<typeof window.studio.inviteHostedMember>> = remoteMemberId ? await window.studio.inviteHostedMember({ workspaceId, projectId, role, expectedMemberId: remoteMemberId,
+          ...(offers.github && { githubRequired }) })
         : await window.studio.inviteTeamMember({ projectId: hosted!.projectId, role, transport: inviteTransport,
           ...(inviteTransport === 'lan' ? { lanOrigin: lanOrigin.trim() } : {}) });
       if (scope !== inviteScope.current) return;
@@ -369,7 +383,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         }
         code = created.shortCode;
       } else code = makeTeamInviteCode(created.coordinatorUrl, created.inviteSecret);
-      setInvitation({ id: created.inviteId, code,
+      setInvitation({ id: created.inviteId, code, role, githubRequired: created.githubRequired,
         coordinatorUrl: created.coordinatorUrl, expiresAt: created.expiresAt });
       setNotice(t.inviteCreated);
     } catch (reason) {
@@ -594,12 +608,11 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
     finally { setBusy(false); }
   }
 
-  const roleLabel: Record<InviteRole, string> = { admin: t.admin, editor: t.member,
-    developer: t.developer, viewer: t.viewer };
   function invitationList(rows: ActiveTeamInvitation[], workspaceId: string) {
     if (!rows.length) return null;
     return <div className="team-workspace-active-invites"><strong>{t.invites}</strong>
-      <ul>{rows.map((row) => <li key={row.id}><span>{row.projectId ? '' : t.legacyHint + ' '}{roleLabel[row.role]} {t.until} {validUntil(row.expiresAt)}</span>
+      <ul>{rows.map((row) => <li key={row.id}><span>{row.projectId ? '' : t.legacyHint + ' '}{teamRoleName(language, row)} {t.until} {validUntil(row.expiresAt)}
+          {row.githubRequired !== undefined && <small>{githubCondition(language, row.githubRequired)}</small>}</span>
         {revokeInviteCandidate === row.id ? <span className="team-workspace-confirm">
           <button type="button" disabled={busy} onClick={() => void revokeInvitation(workspaceId, row.id)}>{t.confirmRevoke}</button>
           <button type="button" disabled={busy} onClick={() => setRevokeInviteCandidate(null)}>{t.cancel}</button>
@@ -747,14 +760,14 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
       <div className="team-workspace-title"><strong>{t.projectAccess}</strong>
         <button type="button" className="text-button" disabled={busy} onClick={() => void refreshMembers()}>{t.refreshMembers}</button></div>
       <ul className="team-workspace-members">{hosted.members.filter((member) => !member.revokedAt).map((member) => <li key={member.id}>
-        <div className="team-workspace-member-line"><span><strong>{member.displayName}</strong><small>{member.role === 'owner' ? t.owner : roleLabel[member.role]}</small></span>
+        <div className="team-workspace-member-line"><span><strong>{member.displayName}</strong><small>{teamRoleName(language, member)}</small></span>
         {member.role !== 'owner' ? revokeCandidate === member.id ? <span className="team-workspace-confirm">
           <button type="button" disabled={busy} onClick={() => void revoke(member.id)}>{t.confirmRemoval}</button>
           <button type="button" disabled={busy} onClick={() => setRevokeCandidate(null)}>{t.cancel}</button>
         </span> : <button type="button" className="text-button" disabled={busy}
           onClick={() => { git.clearRemoval(); setRevokeCandidate(member.id); }}>{t.removeMember}</button> : null}</div>
         {member.role !== 'owner' && (revokeCandidate === member.id ? git.revokePrompt({ memberId: member.id })
-          : git.editor(member.id, member.displayName))}
+          : git.editor(member))}
         {member.role !== 'owner' && <TeamProjectRights member={member} defaultAccess={hosted.defaultMemberAccess}
           review={grantCandidate} onReview={setGrantCandidate} busy={busy}
           onAccess={access => void setProjectAccess(member.id, access)}
@@ -764,14 +777,14 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
     {mode === 'rights' && remote ? <section className="team-workspace-remote-owner">
         {projectId ? <><p className="team-workspace-muted">{t.removalHint}</p>
           <ul className="team-workspace-members">{remoteMembers.map((member) => <li key={member.id}>
-            <div className="team-workspace-member-line"><span><strong>{member.displayName}</strong><small>{member.role === 'owner' ? t.owner : roleLabel[member.role]}</small></span>
+            <div className="team-workspace-member-line"><span><strong>{member.displayName}</strong><small>{teamRoleName(language, member)}</small></span>
               {member.role !== 'owner' ? remoteRevokeCandidate === member.id ? <span className="team-workspace-confirm">
                 <button type="button" disabled={busy} onClick={() => void revokeRemote(member.id)}>{t.confirmRemoval}</button>
                 <button type="button" disabled={busy} onClick={() => setRemoteRevokeCandidate(null)}>{t.cancel}</button>
               </span> : <button type="button" className="text-button" disabled={busy}
                 onClick={() => { git.clearRemoval(); setRemoteRevokeCandidate(member.id); }}>{t.removeMember}</button> : null}</div>
             {member.role !== 'owner' && (remoteRevokeCandidate === member.id ? git.revokePrompt({ memberId: member.id })
-              : git.editor(member.id, member.displayName))}
+              : git.editor({ ...member, needsGithub: offers.github }))}
           </li>)}</ul></> : null}
     </section> : null}
     {mode === 'invite' && workspaceId && ((remote && !deviceOnly) || (hosted?.workspaceId === workspaceId && hosted.projectId === projectId)) ? <div className="team-workspace-hosted">
@@ -779,11 +792,15 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
       {deviceOnly && tailnetControls}
       <InvitationCapacity state={seats} />
       <div className="team-workspace-invite"><label>{t.role}<select aria-describedby="team-invite-role-hint" value={role} disabled={busy} onChange={(event) => {
-        setRole(event.currentTarget.value as InviteRole); setInvitation(null); setNotice('');
+        chooseRole(event.currentTarget.value as AssignableTeamRole); setInvitation(null); setNotice('');
       }}>
         <option value="editor">{t.editorOption}</option><option value="developer">{t.developerOption}</option>
+        {offers.planning && <option value="planner">{t.plannerOption}</option>}
         <option value="viewer">{t.viewerOption}</option><option value="admin">{t.adminOption}</option>
-      </select></label><InviteRoleHint role={role} />{!remote && !deviceOnly ? <label>{t.connection}<select value={inviteTransport} disabled={busy} onChange={(event) => {
+      </select></label><InviteRoleHint role={role} />
+      {offers.github && <InviteGithub role={role} required={githubRequired} disabled={busy}
+        onChange={value => { setGithubRequired(value); setInvitation(null); setNotice(''); }} />}
+      {!remote && !deviceOnly ? <label>{t.connection}<select value={inviteTransport} disabled={busy} onChange={(event) => {
         setInviteTransport(event.currentTarget.value as 'local' | 'tailnet' | 'lan'); setInvitation(null);
       }}><option value="local">{t.computer}</option><option value="tailnet" disabled={!listening}>{t.otherDevice}</option>
         <option value="lan">{t.lan}</option>
@@ -802,6 +819,8 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         disabled={busy || loading || deviceBlocked || seats.full || seats.failed || seats.checking}
         onClick={() => void invite()}>{t.createInvite}</button>}</div>
       {invitation ? <div className="team-workspace-invitation" role="status">
+        <p><strong>{teamRoleName(language, invitation)}</strong>
+          {invitation.githubRequired !== undefined && ' · ' + githubCondition(language, invitation.githubRequired)}</p>
         <p>{t.expires} {validUntil(invitation.expiresAt)}.</p>
         {publicJoin && <div className="team-public-invite">
           <div><strong>{t.byMessage}</strong><small>{t.webHelp}</small></div>

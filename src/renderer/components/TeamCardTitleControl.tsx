@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useUiLanguage } from '../ui-language';
+import { failureText } from '../failure-text';
+import { cardFieldLabels, lostConnection } from './team-card-fields-language';
 
 type CardTitle = { id: string; title: string; revision: number };
 type Edit = { cardId: string; title: string; baseTitle: string; baseRevision: number };
@@ -8,6 +11,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
   workspaceId: string; projectId: string; expectedMemberId?: string; card: CardTitle; offline?: boolean;
   onReload: () => Promise<void>; onSaved?: () => void; onEditing?: (dirty: boolean) => void;
 }) {
+  const t = cardFieldLabels(useUiLanguage());
   const [edit, setEdit] = useState<Edit>({ cardId: card.id, title: card.title,
     baseTitle: card.title, baseRevision: card.revision });
   const [operation, setOperation] = useState<'saving' | 'loading' | null>(null);
@@ -56,14 +60,13 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
       setOperation('loading');
       onSaved?.();
       try { await onReload(); }
-      catch { setError('Titel gespeichert. Der aktuelle Teamstand konnte noch nicht geladen werden.'); }
+      catch { setError(t('titleSavedNotLoaded')); }
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
-      const transportUnknown = message.includes('Coordinator is unavailable');
+      const message = failureText(reason);
+      const transportUnknown = lostConnection(message);
       if (!transportUnknown) pending.current = null;
       setUncertain(transportUnknown);
-      setError(message.includes('Card changed') ? 'Die Karte wurde inzwischen geändert. Prüfe den aktuellen Stand vor einer neuen Übernahme.' :
-        transportUnknown ? 'Verbindung unterbrochen. Der Titel kann bereits gespeichert sein. Erneutes Senden prüft dieselbe Änderungs-ID.' : message);
+      setError(message.includes('Card changed') ? t('titleChanged') : transportUnknown ? t('titleUncertain') : message);
     } finally { setOperation(null); }
   }
 
@@ -79,15 +82,15 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
       setUncertain(false);
       setConfirmReplace(false);
       setError('');
-    } catch { setError('Aktueller Stand nicht erreichbar. Deine Eingabe bleibt erhalten; du kannst dieselbe Änderung erneut prüfen.'); }
+    } catch { setError(t('titleKept')); }
     finally { setOperation(null); }
   }
 
-  return <form className="team-card-title-control" aria-label="Verbindlichen Kartentitel bearbeiten"
+  return <form className="team-card-title-control" aria-label={t('titleForm')}
     onSubmit={(event) => void save(event)}>
-    <div className="team-card-title-heading"><strong>Kartentitel</strong><span>Verbindlich für das Team</span></div>
-    {protectedTitle ? <p>Dieser Titel enthält vertraulichen Text. Bearbeite ihn auf dem Host.</p> : <>
-      <div className="team-card-title-row"><input id={`team-card-title-${card.id}`} aria-label="Kartentitel"
+    <div className="team-card-title-heading"><strong>{t('title')}</strong><span>{t('binding')}</span></div>
+    {protectedTitle ? <p>{t('titleProtected')}</p> : <>
+      <div className="team-card-title-row"><input id={`team-card-title-${card.id}`} aria-label={t('title')}
         value={edit.title} maxLength={160} disabled={locked} onChange={(event) => {
           if (locked) return;
           const title = event.currentTarget.value;
@@ -96,11 +99,11 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
           setConfirmReplace(false);
         }} />
         <button type="submit" className="secondary-button small" disabled={locked || !changed || !valid || (stale && !uncertain)}>
-          {uncertain ? 'Dieselbe Änderung prüfen' : 'Titel übernehmen'}</button></div>
-      {stale && changed && !uncertain ? <p className="team-card-title-stale" role="status">Die Karte hat sich geändert. Deine Eingabe bleibt hier stehen. Prüfe den aktuellen Stand vor dem Übernehmen.</p> : null}
+          {t(uncertain ? 'verify' : 'titleApply')}</button></div>
+      {stale && changed && !uncertain ? <p className="team-card-title-stale" role="status">{t('titleStale')}</p> : null}
       {(stale || error) ? <><button type="button" className="text-button" disabled={locked}
-        onClick={() => void refresh()}>{confirmReplace ? 'Eingabe verwerfen und Stand laden' : 'Aktuellen Stand laden'}</button>
-        {confirmReplace ? <p className="team-card-title-stale" role="status">Deine ungespeicherte Eingabe wird beim Laden ersetzt. Kopiere sie vorher, falls du sie behalten möchtest.</p> : null}</> : null}
+        onClick={() => void refresh()}>{t(confirmReplace ? 'titleDiscard' : 'reload')}</button>
+        {confirmReplace ? <p className="team-card-title-stale" role="status">{t('titleDiscardHint')}</p> : null}</> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </>}
   </form>;

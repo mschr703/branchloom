@@ -99,9 +99,9 @@ export async function observePaths(worktreePath: string, targetHead: string, dea
   return { paths, sourceHead, common };
 }
 
-/** All observed working and committed changes since the worktree split from the target branch. */
-export async function changedPaths(worktreePath: string, targetPath: string, deadline = Date.now() + CHECK_BUDGET_MS): Promise<Set<string>> {
-  return (await observePaths(worktreePath, await head(targetPath, deadline), deadline)).paths;
+/** All observed working and committed changes since the worktree split from its base, by default the target checkout. */
+export async function changedPaths(worktreePath: string, targetPath: string, deadline = Date.now() + CHECK_BUDGET_MS, base?: string): Promise<Set<string>> {
+  return (await observePaths(worktreePath, base ?? await head(targetPath, deadline), deadline)).paths;
 }
 
 export async function samePath(left: string, right: string): Promise<boolean> {

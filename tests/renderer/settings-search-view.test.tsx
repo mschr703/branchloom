@@ -30,6 +30,9 @@ beforeEach(() => {
   vi.stubGlobal('studio', {
     projectCodexWorkflowAccess: vi.fn().mockResolvedValue({ mode: 'workspace' }),
     directReviewRoute: vi.fn().mockResolvedValue({ enabled: false, targetColumnId: null, revision: 0 }),
+    gitDefaults: vi.fn().mockResolvedValue({ projectId: 'p', repositoryId: 'r', repositoryPath: 'C:\\Samples\\project', checkedOut: 'main', baseMissing: false,
+      defaults: { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false }, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false }],
+      fetch: { remote: null, lastSuccessAt: null, lastAttemptAt: null, problem: null, nextAt: null } }),
     snapshot: vi.fn().mockResolvedValue({ columns: [], agents: [], workflows: [] }),
     agentBrowserPolicy: vi.fn().mockResolvedValue({ projectId: 'p', enabled: false, origin: '' }),
     agentBrowserAvailable: vi.fn().mockResolvedValue(true),
@@ -61,6 +64,14 @@ it('opens a hit by mouse and focuses its first usable control', async () => {
   await act(async () => options()[0]!.click());
   expect(panel().id).toBe('settings-panel-team');
   expect(document.activeElement).toBe(host.querySelector('#team-board-guest-p'));
+});
+
+it('finds the Git defaults and focuses the base branch', async () => {
+  await render({ project, initialSection: 'project' });
+  await search('Basisbranch');
+  await act(async () => options()[0]!.click());
+  expect(panel().id).toBe('settings-panel-project');
+  expect(document.activeElement).toBe(host.querySelector('#git-base-p'));
 });
 
 it('still lands on the section when its controls cannot be used yet', async () => {

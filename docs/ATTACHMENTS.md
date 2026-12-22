@@ -1,6 +1,6 @@
 # Lokale Kartenanhänge
 
-In einer Karte unter **Dateien → Datei verknüpfen** wählst du eine oder mehrere vorhandene Dateien. Studio speichert bis zu 20 Dateiverweise mit Name und Größe in seiner lokalen Datenbank. Es kopiert keine Inhalte und legt keine Datei im Projekt-Repository ab. Entfernen löscht nur die Verknüpfung; die Originaldatei bleibt erhalten.
+In einer Karte unter **Dateien → Datei verknüpfen** wählst du eine oder mehrere vorhandene Dateien. Studio speichert bis zu 20 Dateiverweise mit Name und Größe in seiner lokalen Datenbank. Es kopiert keine Inhalte und legt keine Datei im Projekt-Repository ab. Entfernen löscht nur die Verknüpfung; die Originaldatei bleibt erhalten. Beim Anlegen einer Karte geht das auch direkt im Fenster [Neue Aufgabe](NEW_TASK.md), dort auch durch Ablegen oder als eingefügtes Bild. Nur ein eingefügtes Bild wird im Datenordner der App gespeichert und mit seiner letzten Verknüpfung wieder gelöscht.
 
 **Öffnen** startet die Datei bewusst im Standardprogramm des Betriebssystems. Dieser Knopf ist nur für übliche Dokument-, Bild- und Textformate verfügbar. Ausführbare und unbekannte Formate können verknüpft werden, werden aber nicht über Studio geöffnet. Fehlt eine Datei oder führt ihr gespeicherter Pfad inzwischen woanders hin, wird der Anhang als nicht verfügbar angezeigt und Öffnen gesperrt. Nach einem Umzug verknüpfe die Datei erneut.
 

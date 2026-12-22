@@ -341,7 +341,6 @@ const labels = {
   newColumn: { de: 'Neue Spalte', en: 'New column', fr: 'Nouvelle colonne', 'zh-CN': '新建列', ru: 'Новый столбец' },
   create: { de: 'Erstellen', en: 'Create', fr: 'Créer', 'zh-CN': '创建', ru: 'Создать' },
   createTask: { de: 'Aufgabe erstellen', en: 'Create task', fr: 'Créer une tâche', 'zh-CN': '创建任务', ru: 'Создать задачу' },
-  newTaskIn: { de: 'Neue Aufgabe in {0}', en: 'New task in {0}', fr: 'Nouvelle tâche dans {0}', 'zh-CN': '在“{0}”中新建任务', ru: 'Новая задача в «{0}»' },
   confirmArchive: { de: 'Archivierung bestätigen', en: 'Confirm archive', fr: 'Confirmer l’archivage', 'zh-CN': '确认归档', ru: 'Подтвердить архивацию' },
   archiveQuestion: { de: '{0} archivieren?', en: 'Archive {0}?', fr: 'Archiver {0} ?', 'zh-CN': '归档 {0} 吗？', ru: 'Архивировать выбранные карточки ({0})?' },
   restore: {
@@ -785,11 +784,11 @@ const labels = {
     ru: 'Отменить несохранённые изменения этой карточки?',
   },
   denied: {
-    de: 'Kein Zugriff auf dieses Projekt.',
-    en: 'You do not have access to this project.',
-    fr: 'Vous n’avez pas accès à ce projet.',
-    'zh-CN': '你无权访问此项目。',
-    ru: 'Нет доступа к этому проекту.',
+    de: 'Du hast gerade keinen Zugriff auf dieses Projekt. Frag den Team-Owner oder einen Projekt-Admin.',
+    en: 'You do not have access to this project right now. Ask the team owner or a project admin.',
+    fr: 'Vous n’avez pas accès à ce projet pour le moment. Demandez au propriétaire de l’équipe ou à un admin du projet.',
+    'zh-CN': '你目前无权访问此项目。请联系团队所有者或项目管理员。',
+    ru: 'Сейчас у вас нет доступа к этому проекту. Обратитесь к владельцу команды или администратору проекта.',
   },
   gone: {
     de: 'Die angeforderte Karte ist nicht mehr verfügbar.',
@@ -1097,7 +1096,6 @@ const labels = {
     'zh-CN': '列“{0}”的新名称',
     ru: 'Новое название столбца «{0}»',
   },
-  saveName: { de: 'Namen speichern', en: 'Save name', fr: 'Enregistrer le nom', 'zh-CN': '保存名称', ru: 'Сохранить название' },
   cannotRename: {
     de: 'To Do kann erst nach Ausschalten der Warteschlange umbenannt werden.',
     en: 'Turn off the queue before renaming To Do.',
@@ -1109,25 +1107,6 @@ const labels = {
   color: { de: 'Spaltenfarbe', en: 'Column color', fr: 'Couleur de la colonne', 'zh-CN': '列颜色', ru: 'Цвет столбца' },
   tint: { de: '{0} für Spalte {1}', en: '{0} for column {1}', fr: '{0} pour la colonne {1}', 'zh-CN': '将“{1}”列设为{0}', ru: '{0} для столбца «{1}»' },
   order: { de: 'Reihenfolge', en: 'Order', fr: 'Ordre', 'zh-CN': '顺序', ru: 'Порядок' },
-  moveColumnLeft: {
-    de: 'Spalte {0} nach links verschieben',
-    en: 'Move column {0} left',
-    fr: 'Déplacer la colonne {0} à gauche',
-    'zh-CN': '将“{0}”列左移',
-    ru: 'Переместить столбец «{0}» влево',
-  },
-  moveColumnRight: {
-    de: 'Spalte {0} nach rechts verschieben',
-    en: 'Move column {0} right',
-    fr: 'Déplacer la colonne {0} à droite',
-    'zh-CN': '将“{0}”列右移',
-    ru: 'Переместить столбец «{0}» вправо',
-  },
-  firstColumn: { de: 'Erste Spalte', en: 'First column', fr: 'Première colonne', 'zh-CN': '第一列', ru: 'Первый столбец' },
-  leftButton: { de: 'Links', en: 'Left', fr: 'Gauche', 'zh-CN': '左移', ru: 'Влево' },
-  rightButton: { de: 'Rechts', en: 'Right', fr: 'Droite', 'zh-CN': '右移', ru: 'Вправо' },
-  beforeColumn: { de: 'Vor {0}', en: 'Before {0}', fr: 'Avant {0}', 'zh-CN': '在“{0}”之前', ru: 'Перед «{0}»' },
-  afterColumn: { de: 'Hinter {0}', en: 'After {0}', fr: 'Après {0}', 'zh-CN': '在“{0}”之后', ru: 'После «{0}»' },
   automatic: { de: 'Automatisch', en: 'Automatic', fr: 'Automatique', 'zh-CN': '自动', ru: 'Автоматически' },
   manualMode: { de: 'Manuell', en: 'Manual', fr: 'Manuel', 'zh-CN': '手动', ru: 'Вручную' },
   noAgentYet: {

@@ -3,6 +3,7 @@ import { changedPlan, plannedDateDraft, PlannerEditButton, PlannerForm, PlannerP
 export { plannedDateDraft } from './PlannerRowControls';
 import { ReviewMarks, useReviewTargets } from './BoardReviews';
 import { BoardCardLabels } from './BoardCardLabels';
+import { cardExcerpt } from './CardText';
 import { ReferenceMark } from './CardReference';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import { boardLabels, boardCount } from '../board-language';
@@ -150,7 +151,7 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
                 <TeamQuestionHint cardId={card.id} link={coordinationByCard?.[card.id]} language={language} />
                 {commands?.snapshot.references?.includes(card.id) && <ReferenceMark language={language} />}
                 {report && <span className="planner-table-report" id={`team-run-${card.id}`}>{report}</span>}
-                <span className="planner-table-description">{card.description || (t('noDescription'))}</span></button><ReviewMarks id={card.id} table />
+                <span className="planner-table-description">{cardExcerpt(card.description) || t('noDescription')}</span></button><ReviewMarks id={card.id} table />
                 {commands && !review.check && <LocalCardMenu card={card} commands={commands}
                   disabled={!!editing || saving || !!savingPriority} />}</td>
               <td data-label={t('responsibility')}><span className="planner-table-owner">{person.initials ? <span className="planner-table-avatar" aria-hidden="true">{person.initials}</span> : null}<span>{person.name}</span></span></td>

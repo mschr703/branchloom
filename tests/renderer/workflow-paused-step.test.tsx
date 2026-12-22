@@ -42,6 +42,15 @@ describe('paused multi-step workflow view', () => {
     expect(done).not.toContain('aria-current="step"');
   });
 
+  it('names the wait for a free slot instead of showing a run', () => {
+    const waiting = { ...workflow, state: 'running' as const, pauseReason: undefined, slotWait: 'project' as const };
+    const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [waiting] }, mutate }));
+    expect(html).toContain('Wartet auf Platz');
+    expect(html).toContain('Alle Plätze dieses Projekts sind belegt');
+    expect(html).not.toContain('>Läuft<');
+    expect(html).toContain('Pausieren');
+  });
+
   it.each(['manual', 'review', 'user'] as const)('guides a %s pause to the unresolved conversation without blaming Git', (pauseReason) => {
     const paused = { ...workflow, pauseReason, startError: { message: 'In der Team-Absprache sind noch Fragen offen.', at } };
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [paused] }, mutate }));

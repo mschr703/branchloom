@@ -12,7 +12,7 @@ import { ChangelogReversals } from './ChangelogReversals';
 import { ChangelogInspector } from './ChangelogInspector';
 import type { ChangelogCommit, ChangelogPeriod, ChangelogScope, ChangelogSource, ProjectChangelog } from '../../shared/changelog';
 import type { IntegrationItem } from '../../shared/integration-queue';
-import { changelogDigest, type ChangelogEventFilter, type DigestEntry, type HistoryMilestone } from '../changelog-digest';
+import { changelogDigest, confirmedState, type ChangelogEventFilter, type DigestEntry, type HistoryMilestone } from '../changelog-digest';
 import { changelogCardStories } from '../changelog-card-stories';
 import { ProjectStaticPreviewPanel } from './ProjectStaticPreviewPanel';
 import { IntegrationResultFolder } from './IntegrationResultFolder';
@@ -87,10 +87,10 @@ function runStatus(run: ProjectChangelog['agentRuns'][number]): string {
   return 'Ergebnis ungeklärt';
 }
 
-function cardEventStatus(event: NonNullable<ProjectChangelog['cardEvents']>[number]): string {
+function cardEventStatus(event: NonNullable<ProjectChangelog['cardEvents']>[number], passage = event.passage): string {
   return event.kind === 'completed' ? 'als abgeschlossen markiert'
     : event.kind === 'reopened' ? 'wieder geöffnet'
-      : `von „${event.fromColumnName ?? 'unbekannt'}“ nach „${event.toColumnName ?? 'unbekannt'}“ verschoben`;
+      : `von „${event.fromColumnName ?? 'unbekannt'}“ nach „${event.toColumnName ?? 'unbekannt'}“ verschoben${confirmedState(passage)}`;
 }
 
 function resultHasLimitedCardSources(result: ProjectChangelog): boolean {
@@ -124,7 +124,7 @@ export function changelogMarkdown(changelog: ProjectChangelog): string {
     ...(stories.length ? stories.map((story) => {
       const evidence = [
         story.integration ? `Übernahme: ${integrationStatus(story.integration)}` : null,
-        story.cardEvent ? `Karte ${cardEventStatus(story.cardEvent)} am ${story.cardEvent.occurredAt}` : null,
+        story.cardEvent ? `Karte ${cardEventStatus(story.cardEvent, story.cardEvent.passage && markdownText(story.cardEvent.passage))} am ${story.cardEvent.occurredAt}` : null,
         story.run ? `Agent ${markdownText(story.run.agentName)}: ${runStatus(story.run)} (Sitzung ${markdownText(story.run.id)})` : null,
         story.qa ? `Browser-QA: ${qaStatus[story.qa.status]} (Bericht ${markdownText(story.qa.id)}, nicht an Commit gebunden)` : null,
         story.review ? `${story.review.count} Diff-Kommentar${story.review.count === 1 ? '' : 'e'}, keine Freigabe` : null,

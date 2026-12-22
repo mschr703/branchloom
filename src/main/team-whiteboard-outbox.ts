@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TeamWhiteboardOperation } from '../shared/team-whiteboard';
+import { MAX_WHITEBOARD_CHANGES_BYTES } from '../shared/whiteboard-changes';
 import { MAX_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 
 interface Encryptor {
@@ -22,7 +23,7 @@ export interface PendingTeamWhiteboardMutation {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Administrative project settings require a live confirmation and must never be replayed as drafts.
 const KINDS = new Set<TeamWhiteboardOperation['kind']>(['sync-board-cards', 'create-node', 'update-node', 'delete-node',
-  'create-edge', 'update-edge', 'delete-edge', 'create-column', 'update-column', 'delete-column', 'place-node']);
+  'create-edge', 'update-edge', 'delete-edge', 'create-column', 'update-column', 'delete-column', 'place-node', 'change-set']);
 const MAX_ITEMS = 100;
 const MAX_FILE = 1_500_000;
 const MAX_OPERATION = 16_000;
@@ -37,7 +38,8 @@ function checked(value: unknown): PendingTeamWhiteboardMutation {
     typeof item.mutationId !== 'string' || !UUID.test(item.mutationId) ||
     !['pending', 'uncertain', 'conflict'].includes(String(item.state)) ||
     !item.operation || typeof item.operation !== 'object' || Array.isArray(item.operation) ||
-    !KINDS.has(item.operation.kind) || Buffer.byteLength(JSON.stringify(item.operation), 'utf8') > MAX_OPERATION)
+    !KINDS.has(item.operation.kind) || Buffer.byteLength(JSON.stringify(item.operation), 'utf8') >
+      (item.operation.kind === 'change-set' ? MAX_WHITEBOARD_CHANGES_BYTES : MAX_OPERATION))
     throw new Error('Saved team Whiteboard mutation is invalid.');
   if (item.operation.kind === 'sync-board-cards') {
     const { cardIds } = item.operation;

@@ -53,7 +53,7 @@ describe('card diff review', () => {
       expect.objectContaining({ kind: 'removed', oldLine: 2, text: 'second' }),
       expect.objectContaining({ kind: 'added', newLine: 2, text: 'changed' }),
     ]));
-    expect(preview.warnings.join(' ')).toContain('Unversionierte');
+    expect(preview.untracked).toEqual({ count: 1, paths: ['untracked.txt'] });
     expect(preview.files[0]?.lines.some((line) => line.text.includes('not in preview'))).toBe(false);
     const saved = createReviewComment(store, { cardId: card.id, fingerprint: preview.fingerprint,
       filePath: 'tracked.txt', side: 'new', line: 2, body: '  Check this wording.  ' });

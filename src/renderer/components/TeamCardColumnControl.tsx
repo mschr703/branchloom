@@ -1,4 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useUiLanguage } from '../ui-language';
+import { failureText } from '../failure-text';
+import { cardFieldLabels, lostConnection } from './team-card-fields-language';
 import { useTeamReferences } from './TeamCardReferences';
 
 /** A move into an auto-start column may launch its configured agent on the host. */
@@ -10,6 +13,7 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
   onReload: () => Promise<void>;
   onSaved?: (agentState: 'pending' | 'dispatching' | 'started' | 'failed' | null) => void;
 }) {
+  const t = cardFieldLabels(useUiLanguage());
   const [choice, setChoice] = useState<{ columnId: string; expectedAutoStart: boolean; mutationId: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -39,17 +43,16 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
       setChoice(null);
       onSaved?.(moved.agentLaunch?.state ?? null);
       try { await onReload(); }
-      catch { setError('Verschoben. Der neue Stand konnte noch nicht geladen werden.'); }
+      catch { setError(t('moveNotLoaded')); }
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
-      setError(message.includes('changed') ? 'Die Karte wurde inzwischen geändert. Lade den aktuellen Stand vor dem Verschieben.'
-        : message.includes('Pause the project queue') ? 'Die Projekt-Warteschlange oder ein Kartenlauf ist aktiv. Pausiere ihn vor dem Verschieben.'
-          : message.includes('Coordinator is unavailable') ? 'Verbindung unterbrochen. Die Aktion kann bereits erfolgt sein. Erneutes Verschieben prüft dieselbe Änderungs-ID.' : message);
+      const message = failureText(reason);
+      setError(message.includes('changed') ? t('moveChanged') : message.includes('Pause the project queue') ? t('moveQueue')
+        : lostConnection(message) ? t('moveUncertain') : message);
     } finally { sending.current = false; setBusy(false); }
   };
 
   return <div className="team-card-priority">
-    <label>Spalte <select aria-label="Teamkarten-Spalte" value={target ? target.id : card.columnId} disabled={locked}
+    <label>{t('column')} <select aria-label={t('columnField')} value={target ? target.id : card.columnId} disabled={locked}
       onChange={(event) => {
         if (locked) return;
         const next = options.find(column => column.id === event.currentTarget.value && column.id !== card.columnId);
@@ -59,10 +62,10 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
       {options.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
     </select></label>
     {target && target.startsAgent && !reference ?
-      <p className="team-card-start-warning" role="status">Diese Spalte startet ihren Agenten auf dem Host in einem eigenen Git-Worktree. Dafür brauchst du Aufgabensteuerung und Agentenstartrecht.</p> : null}
+      <p className="team-card-start-warning" role="status">{t('startsAgent')}</p> : null}
     <button type="button" className="secondary-button" disabled={locked || !target}
-      onClick={() => void apply()}>Verschieben</button>
+      onClick={() => void apply()}>{t('move')}</button>
     {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button"
-      onClick={() => void onReload().catch(() => setError('Der Teamstand ist noch nicht erreichbar.'))}>Aktuellen Stand laden</button></p> : null}
+      onClick={() => void onReload().catch(() => setError(t('reloadFailed')))}>{t('reload')}</button></p> : null}
   </div>;
 }

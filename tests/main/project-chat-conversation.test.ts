@@ -63,7 +63,7 @@ describe('natural private conversation', () => {
     expect(prompt).toContain(message);
   });
 
-  it.each(['Hey', 'Danke!', 'Wie funktioniert ein Inventar?', 'Erklär mir allgemein, was ein Projektplan ist.', 'What is an inventory?'])
+  it.each(['Hey', 'Danke!', 'Wie funktioniert ein Inventar?', 'Erklär mir allgemein, was ein Projektplan ist.', 'What is an inventory?', 'Was ist ein Kanban-Board?', 'What is a Kanban board?'])
   ('hands over nothing about the project for "%s"', async message => {
     const { ask } = fixture({ Limo: 'SENSOR' });
     const { answer, prompt } = await ask(message, { basis: 'general' });

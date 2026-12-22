@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import type { TeamMemberRun } from '../../main/team-workspace';
+import { teamFailure } from '../team-failure';
+import { useUiLanguage } from '../ui-language';
+import { cardFieldLabels } from './team-card-fields-language';
 
 type VisibleRun = Omit<TeamMemberRun, 'cardBrief'>;
-
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** Requests cooperative cancellation; the runner keeps its slot until it reports a terminal state. */
 export function TeamMemberStopControl({ run, canRequest, requestStop, onRequested }: {
@@ -12,6 +13,7 @@ export function TeamMemberStopControl({ run, canRequest, requestStop, onRequeste
   requestStop: (runId: string, mutationId: string) => Promise<{ run: VisibleRun; repeated: boolean }>;
   onRequested: (run: VisibleRun) => void;
 }) {
+  const language = useUiLanguage(), t = cardFieldLabels(language);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const mutation = useRef<{ runId: string; id: string } | null>(null);
@@ -19,7 +21,7 @@ export function TeamMemberStopControl({ run, canRequest, requestStop, onRequeste
 
   return <div className="team-member-stop-control">
     <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
-      if (!window.confirm('Stopp für den Agentenlauf auf dem Mitgliedergerät anfordern? Der lokale Prozess wird erst beim nächsten Kontakt benachrichtigt. Die Karte bleibt bis zu seinem Abschlussbericht belegt.')) return;
+      if (!window.confirm(t('stopQuestion'))) return;
       if (mutation.current?.runId !== run.id) mutation.current = { runId: run.id, id: crypto.randomUUID() };
       setBusy(true); setError('');
       try {
@@ -27,9 +29,9 @@ export function TeamMemberStopControl({ run, canRequest, requestStop, onRequeste
         onRequested(receipt.run);
         mutation.current = null;
       } catch (reason) {
-        setError(`Stoppanfrage nicht bestätigt: ${errorText(reason)}. Bitte Status aktualisieren; ein erneuter Versuch verwendet dieselbe Anfrage-ID.`);
+        setError(t('stopFailed', teamFailure(reason, language)));
       } finally { setBusy(false); }
-    }}>{busy ? 'Stopp wird angefordert…' : 'Stopp anfordern'}</button>
+    }}>{t(busy ? 'stopping' : 'stop')}</button>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
   </div>;
 }

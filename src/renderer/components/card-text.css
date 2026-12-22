@@ -1,0 +1,22 @@
+.card-text { display: grid; gap: 10px; min-width: 0; color: var(--text); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.card-text > * { margin: 0; }
+.card-text :is(h4, h5, h6) { font-weight: 650; line-height: 1.35; }
+.card-text h4 { font-size: 17px; }
+.card-text h5 { font-size: 15px; }
+.card-text h6 { font-size: 14px; }
+.card-text p, .card-text blockquote { color: inherit; font-size: inherit; line-height: inherit; white-space: pre-wrap; }
+.card-text ul { padding-left: 20px; }
+.card-text li + li { margin-top: 3px; }
+.card-text .is-task { display: flex; align-items: baseline; gap: 8px; margin-left: -20px; list-style: none; }
+.card-text .is-task input { flex: none; width: 14px; height: 14px; min-height: 0; margin: 0; translate: 0 2px; }
+.card-text blockquote { padding-left: 12px; border-left: 2px solid var(--border); color: var(--muted); }
+.card-text :is(code, pre) { border-radius: 4px; background: var(--surface-2); font-size: 12.5px; }
+.card-text code { padding: 1px 4px; }
+.card-text pre { padding: 10px 12px; overflow-x: auto; }
+.card-text pre code { padding: 0; }
+.team-card-brief .is-short {
+  max-height: 156px;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 116px, transparent 156px);
+}
+.team-card-brief button.text-button { font-size: 12px; margin-top: 6px; padding: 2px 0; }

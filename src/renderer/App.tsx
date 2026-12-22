@@ -4,7 +4,7 @@ import { LanguageSuggestion } from './components/LanguageSuggestion';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
 import { ReviewFollowupProvider } from './components/ReviewFollowups';
-import { Bot, ChevronDown, Cloud, Download, FolderCog, Globe2, MessageCircle, Moon, PanelsTopLeft, Pause, Play, Plus, Puzzle, RefreshCw, Search, Settings2, Sun, TerminalSquare, Upload } from 'lucide-react';
+import { Bot, ChevronDown, Cloud, Download, FolderCog, Globe2, MessageCircle, MonitorPlay, Moon, PanelsTopLeft, Pause, Play, Plus, Puzzle, RefreshCw, Search, Settings2, Sun, TerminalSquare, Upload } from 'lucide-react';
 import type { Project, ProjectOrganization, ProjectPackagePreview, ProjectSnapshot, Session } from '../shared/types';
 import type { IdeaReply } from '../shared/ideas';
 import { BoardView } from './components/BoardView';
@@ -16,6 +16,9 @@ import { TeamPresenceReporter } from './components/TeamPresenceReporter';
 import { RemoteTeamBoardView } from './components/RemoteTeamBoardView';
 import { ConversationPlanProvider } from './components/ConversationPlan';
 import { ExtensionCatalog, type LibraryPanel } from './components/ExtensionCatalog';
+import { DeviceRunsDialog, type DeviceRunTarget } from './components/DeviceRunsDialog';
+import { DeviceRunsLink } from './components/DeviceRunsLink';
+import { deviceRunCopy } from './components/device-runs-language';
 import { ProjectCalendarView, TeamProjectCalendarView } from './components/ProjectCalendarView';
 import { CommandTerminalView } from './components/CommandTerminalView';
 import { MilestonesView } from './components/MilestonesView';
@@ -137,6 +140,7 @@ export function App() {
     return guards.current[currentView.current]?.() ?? true;
   }, []);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
   const [libraryTarget, setLibraryTarget] = useState<{ panel: LibraryPanel }>();
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [resultChat, setResultChat] = useState(false);
@@ -254,7 +258,7 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
   const [openPlan, setOpenPlan] = useState<{ id: string; token: number } | null>(null);
-  const [pendingGlobalItem, setPendingGlobalItem] = useState<GlobalInboxItem | null>(null);
+  const [pendingGlobalItem, setPendingGlobalItem] = useState<GlobalInboxItem | DeviceRunTarget | null>(null);
   const decisionIndicator = useDecisionInboxIndicator(projectId);
   const [queueNavigationToken, setQueueNavigationToken] = useState(0);
   const [queueCommand, setQueueCommand] = useState<{ projectId: string; text: string; token: number } | null>(null);
@@ -632,14 +636,15 @@ export function App() {
     setQueueNavigationToken((value) => value + 1);
   }
 
-  function openGlobalItem(item: GlobalInboxItem) {
+  function openGlobalItem(item: GlobalInboxItem | DeviceRunTarget) {
     if (!projects.some((project) => project.id === item.projectId)) {
       setError(text.missingProject);
-      return;
+      return false;
     }
-    if (projectId !== item.projectId && !canLeaveProject()) return;
+    if (projectId !== item.projectId && !canLeaveProject()) return false;
     setPendingGlobalItem(item);
     if (projectId !== item.projectId) { setRemoteBoard(null); setProjectId(item.projectId); }
+    return true;
   }
 
   useEffect(() => {
@@ -647,6 +652,8 @@ export function App() {
     const item = pendingGlobalItem;
     setPendingGlobalItem(null);
     if (item.kind === 'queue') navigateToQueue();
+    else if (item.kind === 'question') openFeedQuestion(item.sourceId);
+    else if (item.kind === 'project') setView('board');
     else if (item.kind === 'workflow') navigateToEntity('workflow', item.sourceId);
     else if (item.kind === 'session') void openSessionFromMemory(item.sourceId);
     else if (item.kind === 'plan') { if (setView('workflows')) setOpenPlan((old) => ({ id: item.sourceId, token: (old?.token ?? 0) + 1 })); }
@@ -654,7 +661,7 @@ export function App() {
     else if (item.kind === 'guest') navigateToEntity('card', item.sourceId);
     else if (item.kind === 'disclosure') navigateToQaReport(item.sourceId, item.id.slice('disclosure:'.length), 'disclosure');
     else if (item.kind === 'design') navigateToQaReport(item.sourceId, item.id.slice('design:'.length), 'design');
-    else navigateToQaReport(item.sourceId, item.id.slice(3));
+    else if (item.kind === 'qa') navigateToQaReport(item.sourceId, item.id.slice(3));
   }, [pendingGlobalItem, projectId, snapshot?.project.id]);
 
   async function saveSessionAsNote(session: Session) {
@@ -1138,6 +1145,7 @@ export function App() {
       {projectId ? <WorkspaceNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(localSnapshot, projectId)} teammates={teammates} /> : remoteBoard && remoteBoard.projectId ?
         <SharedProjectNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} activeView={view} language={language} teammates={teammates} onView={setView} />
         : <button type="button" className="nav-item" onClick={() => setView('team')}>{ui('openTeam')}</button>}
+      {selectedProject && <DeviceRunsLink language={language} onOpen={() => setDeviceRunsOpen(true)} />}
     </aside>
 
     {extensionsOpen && <ExtensionCatalog language={language} onClose={() => setExtensionsOpen(false)}
@@ -1147,6 +1155,8 @@ export function App() {
           setExtensionsOpen(false);
         }
       } : undefined} />}
+    {deviceRunsOpen && <DeviceRunsDialog language={language} onClose={() => setDeviceRunsOpen(false)}
+      onOpen={target => { setDeviceRunsOpen(false); if (openGlobalItem(target)) setResultsFor(null); }} />}
     <main className="main-area">
       <header className={projectId || remoteBoard ? view === 'board' ? 'topbar topbar-board' : 'topbar topbar-context' : 'topbar'}>
         <div className="topbar-title">{welcoming && <div className="welcome-brand"><BranchloomMark />Branchloom
@@ -1207,6 +1217,7 @@ export function App() {
               <button type="button" disabled={accessLost} aria-current={view === 'browser' && !resultPage ? 'page' : undefined}
                 onClick={() => setView('browser')} aria-label={viewName('browser', language)}><Globe2 size={17} aria-hidden />{viewName('browser', language)}</button>
               <button type="button" className="mobile-extensions" onClick={() => setExtensionsOpen(true)}><Puzzle size={17} aria-hidden />{extensionsLabel[language]}</button>
+              <button type="button" className="mobile-extensions" onClick={() => setDeviceRunsOpen(true)}><MonitorPlay size={17} aria-hidden />{deviceRunCopy(language).title}</button>
             </>}
             <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} disabled={teamEntryBusy} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" />{selectedProject && ui('settings')}</button>
             <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={() => setTheme((previous) => themeColorScheme(previous) === 'dark' ? 'light' : 'dark')}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}{selectedProject && ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')}</button>
@@ -1303,7 +1314,8 @@ export function App() {
             <CloudPrivateChat workspaceId={remoteBoard.workspaceId} projectId={selectedProject} memberId={remoteMemberId}
               initialQuestion={cloudQuestion?.workspaceId === remoteBoard.workspaceId && cloudQuestion.projectId === selectedProject &&
                 cloudQuestion.memberId === remoteMemberId ? cloudQuestion.text : undefined}
-              active={privateShown && !selectionChat.active} onPrivateWork={setCloudPrivateWork} />
+              active={privateShown && !selectionChat.active} onPrivateWork={setCloudPrivateWork}
+              onOpenCard={id => { if (openProjectCard(id) && !chatWindow.onSideChange) setChatDockOpen(false); }} />
           </Suspense> : <p role="alert">{projectChatText[language].accessChanged}</p>}
         </div>}
         <div className="project-chat-team" hidden={chatScope !== 'team'}>

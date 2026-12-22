@@ -57,7 +57,7 @@ async function trial(live: boolean) {
     await delay(live?750:10);
     plan = await service.handle({...scope,action:'status',jobId:plan.jobId!});
   }
-  expect(plan).toMatchObject({status:'ready',completed:1,total:1,covered:8});
+  expect(plan).toMatchObject({status:'ready',completed:1,total:2,covered:8});
   expect(plan.suggestions).toHaveLength(8);
   const find = (n:number) => plan.suggestions.find(s=>s.id===inventory.cards.find(c=>c.title===notes[n]![0])!.id)!;
   expect(find(0).kind).toBe('task');

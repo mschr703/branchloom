@@ -1,5 +1,8 @@
 import type { AgentPreset } from './types';
 
+/** The byte limit of the request can still keep fewer. */
+export const MAX_DEVICE_MANAGER_CARDS = 300;
+
 /** Numbers identify only the rows of the preview that the owner confirmed. */
 export interface DeviceManagerCard {
   number: number;

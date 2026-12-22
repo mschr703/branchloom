@@ -4,7 +4,7 @@ In der Kartenansicht lässt sich vor **Agent starten** die Option „Isolierten 
 
 Bei der ersten Auswahl legt Branchloom außerhalb des Projekt-Repositories im lokalen App-Datenordner `worktrees/<Projekt-ID>/<Karten-ID>` einen Git-Worktree mit Branch `jarvis/card-<Karten-ID>` an. Weitere ausgewählte Sitzungen derselben Karte benutzen diesen Branch und Ordner wieder. Die App zeigt den Pfad in der Sitzung an und speichert die Zuordnung in ihrer lokalen SQLite-Datenbank. Vor Wiederverwendung prüft sie Repository, Pfad und Branch. Ein nicht initialisiertes Git-Projekt, fehlender Commit oder beschädigter/ausgetauschter Worktree führen zu einer Fehlermeldung; ein Agent wird dann nicht gestartet.
 
-Der Worktree startet beim aktuellen `HEAD` des registrierten Projekts. Nicht commitete Änderungen des Haupt-Checkouts werden nicht kopiert. Änderungen im Worktree bleiben nach Stop, Absturz und App-Neustart erhalten. Branchloom löscht oder setzt Worktrees und Branches nicht automatisch zurück. Der Git-Aufruf erfolgt mit Argumentliste ohne Shell, ohne `--force` und ohne Branch-Reset.
+Der Worktree startet beim aktuellen `HEAD` des registrierten Projekts. Ein anderer Startpunkt, das automatische Abrufen und der eigene Arbeitsordner als Vorgabe lassen sich je Repository in den [Git-Vorgaben](GIT_DEFAULTS.md) wählen. Nicht commitete Änderungen des Haupt-Checkouts werden nicht kopiert. Änderungen im Worktree bleiben nach Stop, Absturz und App-Neustart erhalten. Branchloom löscht oder setzt Worktrees und Branches nicht automatisch zurück. Der Git-Aufruf erfolgt mit Argumentliste ohne Shell, ohne `--force` und ohne Branch-Reset.
 
 ## Prüfen und übernehmen
 

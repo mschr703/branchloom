@@ -14,6 +14,8 @@ import { AccountDirectory, accountTeams, type AccountTeam } from './AccountDirec
 import { AccountBeta } from './AccountBeta';
 import { AccountTeamAdmin } from './AccountTeamAdmin';
 import { AccountSecurity } from './AccountSecurity';
+import { AccountGithub, useGithubAccount } from './AccountGithub';
+import { githubText } from './account-github-language';
 import { teamAccountText } from './team-account-language';
 import { PersonalEditor, PersonalInvite, PersonalLogin, ProfileFace } from './AccountProfile';
 import { DevicePairing } from './DevicePairing';
@@ -62,6 +64,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const owners = teams.filter(team => team.role === 'owner' && team.source !== 'remote' &&
     (!connectingDevice || team.source === 'local'));
   const person = personal?.account;
+  const github = useGithubAccount(person?.id);
   const previousPerson = useRef(person?.id);
   const project = projects.find(p => p.id === projectId);
   const trashIssue = useTrashShareIssue(page === 'confirmLocal' ? project?.id : undefined, language);
@@ -101,7 +104,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     const previous = previousPerson.current;
     previousPerson.current = person?.id;
     if (previous && previous !== person?.id &&
-        (selected?.source === 'personal' || page === 'security' || page === 'logout' || page === 'redeemBeta')) go('teams');
+        (selected?.source === 'personal' || page === 'security' || page === 'github' || page === 'logout' || page === 'redeemBeta')) go('teams');
   }, [person?.id, selected, page, go]);
   useLayoutEffect(() => {
     if (page !== 'manage' || !selected || selected.source === 'local') return;
@@ -121,6 +124,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     }
     if (String(reason).includes('CLOUD_NAME')) return t('exists');
     if (page === 'join' && code && String(reason).includes('CLOUD_CONFLICT')) return t('inviteConflict');
+    if (String(reason).includes('CLOUD_INVITE_GITHUB')) return githubText(language)('inviteLost');
     if (/CLOUD_CONFLICT|CLOUD_EXPIRED/.test(String(reason))) return t('changed');
     return cloudAccountError(reason, page === 'login', false, language);
   };
@@ -144,13 +148,15 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       setAccountOffline(account.status === 'rejected');
       if (account.status === 'fulfilled') {
         if (account.value && (target.page === 'login' || target.page === 'register')) go('teams');
-        if (!account.value && target.code) go('login');
+        if (!account.value && (target.code || target.page === 'github')) go('login');
       }
       if (account.status === 'rejected' || localResult.status === 'rejected') setError(a.offline);
       setLoading(false);
     });
     return () => { live = false; };
   }, [attempt, reload, a, go, target.code, target.page]);
+  // A new account is read on its own. This only follows a requested refresh.
+  useEffect(() => { if (attempt) github.reload(); }, [attempt]);
 
   useEffect(() => {
     if (loading || (page !== 'login' && page !== 'register') || loginMode !== 'unknown') return;
@@ -190,6 +196,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       if ((action.action === 'login' || action.action === 'register') && betaLogin) go('redeemBeta');
       else if ((action.action === 'login' || action.action === 'register') && code) go('join');
       else if ((action.action === 'login' || action.action === 'register') && projectId) go('share');
+      else if ((action.action === 'login' || action.action === 'register') && target.page === 'github') go('github');
       else {
         go('teams');
         if (action.action === 'share') setNotice(t('published'));
@@ -294,7 +301,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
 
   const title = page === 'teams' ? t('profileTeams') : page === 'publish' ? t('publish') :
     page === 'host' ? t('devices') : page === 'confirmLocal' || page === 'transfer' ? t('share') :
-    page === 'security' ? teamAccountText[language].security : t(page);
+    page === 'security' ? teamAccountText[language].security : page === 'github' ? githubText(language)('title') : t(page);
 
   function content() {
     if (loading) return <p role="status">{t('checking')}</p>;
@@ -332,6 +339,9 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     if (page === 'security') return person
       ? <AccountSecurity accountId={person.id} busy={setBusy} />
       : <p role="alert">{teamAccountText[language].sessionExpired}</p>;
+    if (page === 'github') return person
+      ? <AccountGithub key={person.id} accountId={person.id} github={github} busy={setBusy} />
+      : <p role="alert">{teamAccountText[language].sessionExpired}</p>;
     if (page === 'edit' && person) return <PersonalEditor key={person.id + '/' + person.revision} profile={person} submit={submit} busy={busy} />;
     if (page === 'logout' && person) return <div className="account-form"><p>{t('confirmLogout')}</p>
       <button type="button" className="primary-button" onClick={() => void submit({ action: 'logout', accountId: person.id })}>{t('logout')}</button></div>;
@@ -343,7 +353,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         workspaceId: selected.workspaceId, expectedRevision: person.revision })}>{t('publish')}</button>
     </div>;
     if (page === 'join') return person && code ?
-      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} busy={busy} submit={submit}
+      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} github={github} busy={busy} onBusy={setBusy} submit={submit}
         showTeams={() => { go('teams'); setAttempt(v => v + 1); }}
         clearError={clearError} back={() => { setCode(''); setError(''); }} /> :
       <TeamWorkspaceSettings mode="start" joinOnly onAccountCode={onCode} onBusyChange={setBusy}
@@ -390,7 +400,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         <button type="button" className="secondary-button" onClick={() => go('login')}><Cloud size={16} />{t('login')}</button>}
       {!waiting && <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>}
     </div>;
-    return <AccountDirectory personal={personal} teams={teams} go={go} open={open} accountOffline={accountOffline}
+    return <AccountDirectory personal={personal} github={github.status} teams={teams} go={go} open={open} accountOffline={accountOffline}
       canRedeem={!!origin && !accountOffline && !error}
       showCloudBeta={!!origin && !error && !accountOffline && !personal?.inactiveOwnedTeams?.length && !owners.some(team => team.source !== 'local') &&
         !connections.some(row => !row.personal && row.role === 'owner' && row.coordinatorUrl === origin + '/cloud')}

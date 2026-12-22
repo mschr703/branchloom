@@ -89,6 +89,9 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
     case 'sync-board-cards':
       if (value.added == null || !bounded(value.added, 0, operation.cardIds.length)) throw new Error(invalid);
       return { ...receipt, added: value.added };
+    case 'change-set':
+      if (value.changed !== operation.changes.length) throw new Error(invalid);
+      return { ...receipt, changed: value.changed };
     case 'create-column':
     case 'update-column':
       if (section?.layout !== 'column' || (operation.kind === 'update-column' && section.id !== operation.id))
@@ -121,10 +124,11 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
 
 /** Optional v1 additions must be bounded and belong to this exact project before reaching React Flow. */
 export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): TeamWhiteboardSnapshot {
-  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, boardAutoFill } = value;
+  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, changeSetsEnabled, boardAutoFill } = value;
   const sectionIds = new Set<string>(), lineIds = new Set<string>();
   valid(columnsEnabled === undefined || columnsEnabled === true);
   valid(boardMapEnabled === undefined || boardMapEnabled === true);
+  valid(changeSetsEnabled === undefined || changeSetsEnabled === true);
   if (boardAutoFill !== undefined) {
     valid(boardMapEnabled && boardAutoFill && typeof boardAutoFill === 'object' && !Array.isArray(boardAutoFill));
     const { enabled, version, blocked } = boardAutoFill;
@@ -152,6 +156,7 @@ export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): 
   const nodes = value.nodes.map(node => checkedTeamNode(node, projectId, sections && sectionIds));
   return { projectId, revision, nodes, edges: value.edges,
     ...(boardMapEnabled && { boardMapEnabled }),
+    ...(changeSetsEnabled && { changeSetsEnabled }),
     ...(boardAutoFill && { boardAutoFill: { enabled: boardAutoFill.enabled, version: boardAutoFill.version,
       ...(boardAutoFill.blocked && { blocked: boardAutoFill.blocked }) } }),
     ...(columnsEnabled && checkedSections && { columnsEnabled }),

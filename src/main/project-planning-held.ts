@@ -1,5 +1,6 @@
-import { planningKinds, validPlanningArea, type HeldIdeas, type PlanningChoice, type PlanningEdit, type PlanningInventory,
+import { planningKinds, validPlanningArea, type HeldIdeas, type PlanningCard, type PlanningChoice, type PlanningEdit, type PlanningInventory,
   type PlanningKind, type PlanningScope, type PlanningSuggestion } from '../shared/project-planning';
+import { effectiveKind } from '../shared/planning-triage';
 import { ideaSplitRoles } from './idea-split';
 import type { StudioStore } from './store';
 
@@ -47,6 +48,21 @@ export function heldIdeas(store: StudioStore, scope: PlanningScope, data: Planni
   const known = new Set(rows.map(row => row.id));
   const rules = dividedRules(store, scope).filter(row => open.has(row.id) && !known.has(row.id));
   if (rows.length || rules.length) return {changed:rows.length > 0 && saved.digest !== data.digest, rows:[...rows, ...rules]};
+}
+
+/** For showing only. The planning dialog compares the inventory first and asks again where it has changed. */
+export function knownChoices(store: StudioStore, scope: PlanningScope): PlanningChoice[] {
+  const raw = store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(key(scope));
+  const presets = dividedRules(store, scope);
+  // The later explicit choice replaces the preset of the same note. An unreadable record never closes the collection.
+  try { return typeof raw === 'string' ? [...presets, ...choices(JSON.parse(raw).rows)] : presets; } catch { return presets; }
+}
+
+/** One line for a list: what the person has decided, or that the title itself still asks for a decision. */
+export function knownReview(title: string, choice?: PlanningChoice): { kind?: PlanningKind; area?: string; priority?: PlanningChoice['priority'] } | undefined {
+  const kind = effectiveKind({ title } as PlanningCard, undefined, choice);
+  const review = { ...(kind && { kind }), ...(choice?.area && { area: choice.area }), ...(choice && choice.priority !== 'none' && { priority: choice.priority }) };
+  return Object.keys(review).length ? review : undefined;
 }
 
 /** Whoever divided a mixed note has already said that this part is a rule. A later explicit choice still wins. */

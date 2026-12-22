@@ -77,6 +77,26 @@ it('keeps team context optional and sends only the selected draft through an aut
   } finally { await service.close(); store.close(); }
 });
 
+it('knows the titles of all 300 cards of a team project from the real team server', async () => {
+  const { store, project, request } = fixture();
+  const columnId = store.snapshot(project.id).columns[0]!.id;
+  store.db.transaction(() => { for (let index = 1; index <= 300; index++) store.createCard({ projectId: project.id, columnId, title: `Shared card ${index}` }); })();
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic', projectId: project.id, ownerName: 'Owner' });
+  const service = new TeamCoordinatorHttp(store);
+  try {
+    const team = { workspaceId: owner.workspaceId, expectedMemberId: owner.owner.id };
+    const coordinatorUrl = await service.start();
+    const remote = new TeamRemoteClient({ get: async () => ({ ...team, memberId: owner.owner.id, coordinatorUrl,
+      credential: owner.credential }) } as never, {} as never);
+    await brainstormIdeas(store, { ...request, team, includeProject: true }, remote, async call => {
+      const { board } = JSON.parse(call.stdin!.split('\n').at(-1)!) as { board: { titles: string[]; partial: boolean } };
+      expect(new Set(board.titles).size).toBe(300);
+      expect(board.partial).toBe(false);
+      writeFileSync(call.outputPath, JSON.stringify(result));
+    });
+  } finally { await service.close(); store.close(); }
+});
+
 it('brainstorms without any notes, keeps context optional and has no write or agent-start side effect', async () => {
   const { root, store, project, request } = fixture();
   try {

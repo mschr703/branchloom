@@ -30,6 +30,8 @@ export interface ProjectChatFinding {
   /** The person asked to order existing cards. Goal for a proposal that they still start and approve. */
   organize?: string;
 }
+/** Named only when an answer could not cover every open card. `total` is absent if the team server does not say it. */
+export interface EvaluatedCards { cards: number; total?: number }
 export const ORGANIZE_GOAL_LIMIT = 600;
 /** Links under one answer. An answer about many cards may name more than a few. */
 export const MAX_CHAT_SOURCES = 20;

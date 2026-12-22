@@ -20,7 +20,7 @@ const make = (n: number): PlanningSuggestion => ({
   role: 'test', reviewer: null, duplicateOf: null,
 });
 const initial: ProjectPlanningState = {
-  status: 'idle', digest: 'first', cards, completed: 0, covered: 0, batches: 2, total: 3, excluded: { archived: 3, completed: 2, locked: 1 },
+  status: 'idle', digest: 'first', cards, completed: 0, covered: 0, batches: 2, total: 4, excluded: { archived: 3, completed: 2, locked: 1 },
   canApply: true, canPlan: true, agents: [{ id: 'A', name: 'Planner', model: 'example-model' },
     { id: 'B', name: 'Second', model: null }], preferredAgentId: 'A', suggestions: [], unclassified: [],
 };
@@ -185,8 +185,8 @@ it('protects an earlier plan and never silently truncates a long chat goal', asy
 it('previews the complete source, profile, exclusions and call limit before authorizing a team request', async () => {
   await open(team);
   expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, action: 'read' });
-  expect(get('.pp-dialog').textContent).toContain('Maximale Aufrufe · 3');
-  expect(get('.pp-budget').textContent).toContain('Kartenabschnitte · 2 / Abgleiche · 1');
+  expect(get('.pp-dialog').textContent).toContain('Maximale Aufrufe · 4');
+  expect(get('.pp-budget').textContent).toContain('Kartenabschnitte · 2 / Abgleiche · 1 / Wiederholung, falls ein Aufruf misslingt · 1');
   expect(get('.pp-inspector').textContent).toContain('Archiviert · 3');
   expect(get('.pp-scroll').textContent).toContain('Bestehende Vorgänger · #2');
   expect(get('.pp-scroll').textContent).not.toContain('card1');
@@ -387,7 +387,9 @@ it('takes a chosen concept to the board as a reference and opens the first real 
   state = { ...ready, cardReferences: true, placement: true, suggestions, ideaColumns, unclassified: [] };
   await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" onApplied={applied} onOpenCard={opened} />));
   await click('.pp-open');
-  // The usual first step still offers tasks only.
+  // The usual first step still offers tasks only, and nothing is chosen in advance.
+  expect(get('.pp-tools select').textContent).toContain('Zu prüfen (3)');
+  expect(chosen()).toEqual([]);
   await click('.pp-actions input');
   expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(1);
   await input('.pp-tools select', 'mixed');
@@ -410,6 +412,277 @@ it('takes a chosen concept to the board as a reference and opens the first real 
     { id: 'card1', priority: 'none', after: [], reference: true }, { id: 'card0', priority: 'none', after: [] }] }));
   await click('.pp-receipt button');
   expect(opened).toHaveBeenCalledExactlyOnceWith('work');
+});
+
+const boardPlan = (): ProjectPlanningState => {
+  const extra = ['Coin rules', 'Checked rules', 'Old note', 'Harbour note'].map((title, i): PlanningCard => ({
+    id: 'more' + i, title, column: 'To do', columnId: 'todo', priority: 'low', after: [] }));
+  const row = (id: string, kind: PlanningSuggestion['kind'], more: Partial<PlanningSuggestion> = {}): PlanningSuggestion =>
+    ({ ...make(0), id, kind, timing: 'later', ...more });
+  return { ...ready, cardReferences: true, unclassified: [], cards: [...cards, ...extra], suggestions: [
+    row('card1', 'task', { priority: 'high' }), row('more0', 'concept', { priority: 'high' }), row('card0', 'task', { timing: 'now' }),
+    row('card2', 'mixed'), row('card3', 'task', { duplicateOf: 'card0' }), row('more1', 'concept', { protected: 'reviewed' }),
+    row('more2', 'reference', { incomplete: true }), row('more3', 'concept', { waiting: [{ id: 'card2', title: 'Colour options' }] }),
+  ] };
+};
+const chosen = () => [...document.querySelectorAll<HTMLInputElement>('.pp-select input:checked')].map(box => box.getAttribute('aria-label')!.split(' · ')[1]);
+
+it('covers all clear tasks and explanations of an existing board with one confirmation', async () => {
+  state = boardPlan();
+  await open();
+  // Duplicates, mixed, shortened or protected cards and explanations that block a task need a look first.
+  expect(chosen()).toEqual(['Check tab order', 'Coin rules', 'Keyboard']);
+  expect(get('.pp-actions').textContent).toContain('Alle eindeutigen (3)');
+  expect(get('.pp-tools select').textContent).toContain('Zu prüfen (5)');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-summary').textContent).toContain('Referenz · 1');
+  expect(get('.pp-summary').textContent).toContain('Aufgaben bleiben startbar');
+  const diffs = [...document.querySelectorAll('.pp-confirm .pp-row')].map(row => row.textContent);
+  expect(diffs[1]).toBe('Coin rulesTo doAls Referenz');
+  api.mockResolvedValueOnce({ ...initial, status: 'applied', applied: 3 });
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'apply', confirmed: true, reorder: true, edits: [
+    { id: 'card1', priority: 'high', after: [] }, { id: 'more0', priority: 'low', after: [], reference: true }, { id: 'card0', priority: 'none', after: [] }] }));
+  expect(api.mock.calls.at(-1)![0]).toMatchObject({ choices: expect.arrayContaining([expect.objectContaining({ id: 'more0', kind: 'concept' })]) });
+  expect(get('.pp-center').textContent).toContain('Referenz · 1');
+  expect(get('.pp-center').textContent).toContain('wieder zu Aufgaben machen');
+});
+
+it('names the reason for a protected card and the tasks that an explanation would block', async () => {
+  state = boardPlan();
+  await open();
+  await input('.pp-tools select', 'concept');
+  // Choosing every match never includes a protected card.
+  expect(get('.pp-actions').textContent).toContain('Alle Treffer (2)');
+  await click('.pp-scroll > :nth-child(2) .pp-card');
+  expect(get('.pp-row[data-current]').textContent).toContain('Bleibt Aufgabe');
+  expect(get<HTMLInputElement>('.pp-row[data-current] input').disabled).toBe(true);
+  expect(get('.pp-inspector').textContent).toContain('Bereits geprüft oder freigegeben');
+  await click('.pp-scroll > :nth-child(3) .pp-card');
+  expect(get('.pp-inspector').textContent).toContain('Darauf warten: Colour options');
+  await click('.pp-row[data-current] .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-confirm').textContent).toContain('Darauf warten: Colour options');
+});
+
+it('corrects a single card from task to information and back, and keeps its place', async () => {
+  state = boardPlan();
+  await open();
+  await input('.pp-tools input', 'Colour');
+  expect(get('.pp-inspector').textContent).toContain('Lege zuerst den Typ fest');
+  await input('.pp-kind', 'reference');
+  // The person has just decided this card, so it belongs to the confirmation.
+  expect(chosen()).toEqual(['Colour options']);
+  expect(get('.pp-inspector').textContent).toContain('Karte und Text bleiben gleich');
+  expect(document.querySelector('.pp-order')).toBeNull();
+  await input('.pp-kind', 'mixed');
+  expect(chosen()).toEqual([]);
+  await input('.pp-kind', 'task');
+  expect(chosen()).toEqual(['Colour options']);
+  expect(document.querySelector('.pp-order')).toBeTruthy();
+});
+
+it('warns only about waiting cards that stay tasks, and swaps tasks past an explanation', async () => {
+  const plan = boardPlan();
+  state = { ...plan, suggestions: plan.suggestions.map(item => item.id === 'more3' ? { ...item, waiting: [{ id: 'more0', title: 'Coin rules' }] } : item) };
+  await open();
+  expect(chosen()).toEqual(['Check tab order', 'Coin rules', 'Keyboard', 'Harbour note']);
+  expect(document.querySelector('.pp-scroll .pp-skipped')).toBeNull();
+  expect(get('.pp-order').textContent).toContain('2 → 1');
+  await click('.pp-order button:last-child');
+  expect(get('.pp-inspector h3').textContent).toBe('Check tab order');
+  expect(get('.pp-order b').textContent).toBe('Reihenfolge · 2');
+});
+
+it('keeps explanations out of the selection when the team server cannot store them', async () => {
+  state = { ...boardPlan(), cardReferences: undefined };
+  await open(team);
+  expect(chosen()).toEqual(['Check tab order', 'Keyboard']);
+  await input('.pp-tools select', 'concept');
+  expect(get('.pp-inspector').textContent).toContain('Nur Aufgaben lassen sich übernehmen');
+  expect(get<HTMLInputElement>('.pp-actions input').disabled).toBe(true);
+});
+
+it('moves only tasks between the chosen places of a column', () => {
+  const draft = [{ ...make(2), priority: 'high' as const }, { ...make(1), reference: true as const, after: ['card0'] }, { ...make(0), after: ['card1'] }];
+  const view = planningPreview(cards, draft, new Set(['card0', 'card1', 'card2']), true);
+  expect(view.rows.map(row => [row.card.id, row.from, row.to])).toEqual([['card2', 3, 1], ['card1', 2, 2], ['card0', 1, 3]]);
+  expect(view).toMatchObject({ moved: 2, priorities: 1, links: 0, skipped: 1, references: 1 });
+  expect(view.edits).toEqual([{ id: 'card2', priority: 'high', after: [] }, { id: 'card1', priority: 'none', after: [], reference: true },
+    { id: 'card0', priority: 'none', after: [] }]);
+});
+
+const boardColumns = [{ id: 'todo', name: 'To do' }, { id: 'bugs', name: 'Bugs' }, { id: 'review', name: 'Review' }];
+/** Two moves, one new area, one area that the card already has, and a card in a column that stays closed. */
+const sortedPlan = (): ProjectPlanningState => ({ ...ready, cardReferences: true, areas: true, boardColumns, unclassified: [],
+  cards: [...cards.map((card, i) => i === 1 ? { ...card, area: 'Input' } : card), { ...cards[0]!, id: 'auto', title: 'Automatic', column: 'Agent', columnId: 'agent' }],
+  suggestions: [{ ...make(0), kind: 'task', timing: 'now', columnId: 'bugs', area: 'Input' }, { ...make(1), kind: 'task', timing: 'later', area: 'Input' },
+    { ...make(2), kind: 'concept', timing: 'later', columnId: 'bugs', area: 'Look' }, { ...make(3), kind: 'task', timing: 'later' },
+    { ...make(0), id: 'auto', kind: 'task', timing: 'later' }] });
+
+it('shows a proposed column and area before confirming, and sends only what changes', async () => {
+  state = sortedPlan();
+  await open();
+  // The order of work stays the heading. The area is a property of the card.
+  expect([...document.querySelectorAll('.pp-scroll h3')].map(row => row.textContent)).toEqual(['Accessibility', 'Ohne KI-Zuordnung', 'Accessibility']);
+  expect(get('.pp-scroll .pp-title small').textContent).toContain('To do → Bugs');
+  expect(get<HTMLSelectElement>('.pp-column').value).toBe('bugs');
+  expect([...get('.pp-column').children].map(option => option.textContent)).toEqual(['To do · Bisher', 'Bugs', 'Review']);
+  expect(get('.pp-inspector').textContent).toContain('Verschobene Karten kommen ans Ende der neuen Spalte');
+  expect(document.querySelector('.pp-order')).toBeNull();
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('Input');
+  await click('.pp-dialog > footer .primary-button');
+  const summary = get('.pp-summary').textContent;
+  expect(summary).toContain('Spaltenwechsel · 2');
+  expect(summary).toContain('Planungsbereich · 2');
+  expect(summary).toContain('Spalte und Planungsbereich werden auf der Karte gespeichert');
+  const diffs = [...document.querySelectorAll('.pp-confirm .pp-diff')].map(row => row.textContent);
+  expect(diffs.slice(0, 3)).toEqual(['Spalte · To do → BugsPlanungsbereich · Input', 'Bleibt unverändert', 'Als ReferenzSpalte · To do → BugsPlanungsbereich · Look']);
+  await click('.pp-dialog > footer .primary-button');
+  const request = api.mock.calls.at(-1)![0];
+  expect(request).toMatchObject({ action: 'apply', edits: [{ id: 'card0', priority: 'none', after: [], area: 'Input', columnId: 'bugs' },
+    { id: 'card2', priority: 'none', after: [], area: 'Look', columnId: 'bugs', reference: true }] });
+  expect(JSON.stringify((request as { choices: unknown }).choices)).not.toContain('area');
+});
+
+it('lets people correct the column and area of one card or leave out all of them', async () => {
+  state = sortedPlan();
+  await open();
+  await input('.pp-column', 'todo');
+  expect(get('.pp-scroll .pp-title small').textContent).not.toContain('→');
+  expect(get('.pp-order')).toBeTruthy();
+  await input('.pp-column', 'review');
+  await click('.pp-scroll > :nth-child(2) .pp-card');
+  await input('.pp-area', 'Keys');
+  await act(async () => get('.pp-area').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-confirm').textContent).toContain('Spalte · To do → Review');
+  expect(get('.pp-confirm').textContent).toContain('Planungsbereich · Input → Keys');
+  await click('.pp-dialog > footer .secondary-button');
+  // One click keeps every card in its column or every area as it is.
+  expect(get('.pp-actions').textContent).toContain('Spaltenwechsel (2)');
+  expect(get('.pp-actions').textContent).toContain('Planungsbereich (3)');
+  await click('.pp-take-columns');
+  await click('.pp-take-areas');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-summary').textContent).not.toMatch(/Spaltenwechsel|Planungsbereich ·/);
+  await click('.pp-dialog > footer .primary-button');
+  expect(JSON.stringify((api.mock.calls.at(-1)![0] as { edits: unknown }).edits)).not.toMatch(/columnId|area/);
+});
+
+it('brings all proposed areas back, finds cards by area and never empties a saved one', async () => {
+  state = sortedPlan();
+  await open();
+  await click('.pp-take-areas');
+  expect(get('.pp-actions').textContent).toContain('Planungsbereich (0)');
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('');
+  await click('.pp-take-areas');
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('Input');
+  await input('.pp-search input', 'look');
+  expect([...document.querySelectorAll('.pp-scroll .pp-card')].map(row => row.textContent)).toEqual([expect.stringContaining('Colour options')]);
+  await input('.pp-search input', 'tab order');
+  await input('.pp-area', ' ');
+  await act(async () => get('.pp-area').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('Input');
+  expect(get('.pp-actions').textContent).toContain('Planungsbereich (2)');
+});
+
+it('keeps a card in a column that starts agents, and offers neither columns nor areas on an older team server', async () => {
+  state = sortedPlan();
+  await open();
+  await click('.pp-scroll > :nth-child(5) .pp-card');
+  expect(document.querySelector('.pp-column')).toBeNull();
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  const plan = sortedPlan();
+  state = { ...plan, areas: undefined, boardColumns: undefined, suggestions: plan.suggestions.map(({ columnId: _c, area: _a, ...rest }) => rest) };
+  await open(team);
+  expect(document.querySelector('.pp-column, .pp-area, .pp-take-columns, .pp-take-areas')).toBeNull();
+});
+
+/** A normal board without topic columns. Only what the text of a card states leads to another column. */
+const statedPlan = (): ProjectPlanningState => ({ ...sortedPlan(), boardColumns: [{ id: 'todo', name: 'To do' }, { id: 'test', name: 'Testing' }, { id: 'done', name: 'Done' }],
+  cards: cards.map(card => ({ ...card, column: 'To do', columnId: 'todo' })),
+  suggestions: [{ ...make(0), kind: 'task', timing: 'later', columnId: 'test', passage: 'Wird gerade geprüft.' }, { ...make(1), kind: 'task', timing: 'later', columnId: 'done', passage: 'Ist fertig.' },
+    { ...make(2), kind: 'unclear', timing: 'later', priority: 'high', columnId: 'test', passage: 'Der Test läuft noch.' }, { ...make(3), kind: 'unclear', timing: 'later' }] });
+
+it('shows the passage behind a proposed state in the list, the card and the confirmation', async () => {
+  state = statedPlan();
+  await open();
+  expect([...document.querySelectorAll('.pp-scroll .pp-evidence')].map(row => row.textContent)).toEqual(['Wird gerade geprüft.', 'Ist fertig.', 'Der Test läuft noch.']);
+  expect(get('.pp-inspector .pp-evidence').textContent).toBe('Wird gerade geprüft.');
+  expect(get('.pp-inspector').textContent).toContain('Kein Agentenlauf und keine Prüfung');
+  // Another column is the decision of the person. The passage says nothing about it.
+  await input('.pp-column', 'done');
+  expect(document.querySelector('.pp-inspector .pp-evidence')).toBeNull();
+  await input('.pp-column', 'test');
+  expect(get('.pp-inspector .pp-evidence').textContent).toBe('Wird gerade geprüft.');
+  await click('.pp-take-columns');
+  expect(document.querySelector('.pp-evidence')).toBeNull();
+  await click('.pp-take-columns');
+  await click('.pp-dialog > footer .primary-button');
+  expect([...document.querySelectorAll('.pp-confirm .pp-diff')].map(row => row.textContent)).toEqual(['Spalte · To do → TestingWird gerade geprüft.']);
+  expect(get('.pp-summary').textContent).toContain('Kein Agentenlauf und keine Prüfung');
+  await click('.pp-dialog > footer .primary-button');
+  expect(api.mock.calls.at(-1)![0]).toMatchObject({ edits: [{ id: 'card0', columnId: 'test', passage: 'Wird gerade geprüft.' }] });
+});
+
+it('never preselects finished work, and says that a person has to check it', async () => {
+  state = statedPlan();
+  await open();
+  const chosen = () => [...document.querySelectorAll<HTMLInputElement>('.pp-scroll .pp-select input')].map(box => box.checked);
+  expect(chosen()).toEqual([true, false, false, false]);
+  await click('.pp-actions input');
+  await click('.pp-actions input');
+  expect(chosen()).toEqual([true, false, false, false]);
+  await click('.pp-scroll > :nth-child(2) .pp-card');
+  expect(get('.pp-inspector').textContent).toContain('„Done“ wird nie vorausgewählt');
+  // Setting the type again is no decision about finished work either.
+  await input('.pp-kind', 'unclear');
+  await input('.pp-kind', 'task');
+  expect(chosen()).toEqual([true, false, false, false]);
+  await input('.pp-tools select', 'toReview');
+  expect([...document.querySelectorAll('.pp-scroll .pp-title')].map(row => row.textContent)).toEqual([expect.stringContaining('Done'), expect.stringContaining('Testing'), expect.anything()]);
+  await input('.pp-tools select', 'columnMoves');
+  expect(document.querySelectorAll('.pp-scroll .pp-row')).toHaveLength(3);
+  await click('.pp-scroll > :nth-child(2) .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+  expect(api.mock.calls.at(-1)![0]).toMatchObject({ edits: [{ id: 'card0' }, { id: 'card1', columnId: 'done', passage: 'Ist fertig.' }] });
+});
+
+it('moves an unclear card without deciding its type, and changes nothing else on it', async () => {
+  state = statedPlan();
+  await open();
+  await click('.pp-scroll > :nth-child(3) .pp-card');
+  expect(get('.pp-inspector').textContent).toContain('Nur Spalte und Bereich werden übernommen');
+  expect(document.querySelector('.pp-inspector .pp-order')).toBeNull();
+  await input('.pp-tools select', 'unclear');
+  await click('.pp-actions input');
+  await input('.pp-tools select', '');
+  // Nothing is proposed for the last card. A person can still choose its column.
+  const last = () => get<HTMLInputElement>('.pp-scroll > :nth-child(4) .pp-select input');
+  expect([last().disabled, last().checked]).toEqual([true, false]);
+  await click('.pp-scroll > :nth-child(4) .pp-card');
+  await input('.pp-column', 'test');
+  expect([last().disabled, last().checked]).toEqual([false, false]);
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+  const request = api.mock.calls.at(-1)![0] as unknown as { edits: unknown[]; choices: { id: string; kind: string }[] };
+  expect(request.edits[1]).toEqual({ id: 'card2', priority: cards[2]!.priority, after: [], columnId: 'test', passage: 'Der Test läuft noch.' });
+  expect(request.edits).toHaveLength(2);
+  expect(request.choices[2]).toMatchObject({ id: 'card2', kind: 'unclear' });
+});
+
+it('counts places without the cards that leave a column', () => {
+  const draft = [{ ...make(0), columnId: 'review' }, { ...make(2), priority: 'high' as const }, make(1)];
+  const view = planningPreview(cards, draft, new Set(['card0', 'card1', 'card2']), true);
+  expect(view.rows.map(row => [row.card.id, row.from, row.to, row.target])).toEqual([['card0', 1, 1, 'review'], ['card2', 2, 1, undefined], ['card1', 1, 2, undefined]]);
+  expect(view).toMatchObject({ moved: 2, columns: 1, areas: 0 });
+  // A card without a clear type keeps its place, its priority and its links while the others swap around it.
+  const open = planningPreview(cards, [{ ...make(2), area: 'Look' }, { ...make(1), area: 'Look', priority: 'high', after: ['card0'], still: true }, make(0)], new Set(['card0', 'card1', 'card2']), true);
+  expect(open.rows.map(row => [row.card.id, row.from, row.to])).toEqual([['card2', 3, 1], ['card1', 2, 2], ['card0', 1, 3]]);
+  expect(open.edits[1]).toEqual({ id: 'card1', priority: 'none', after: [], area: 'Look' });
 });
 
 it('lets people decide without a model which ideas become references', async () => {
@@ -722,16 +995,16 @@ it('budgets and sends only deliberately selected idea sources including entire i
   await input('.pp-tools select', 'Inbox');
   await click('.pp-actions input');
   expect(get('.pp-dialog > footer .primary-button').textContent).toBe('Mit Manager planen');
-  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 81 / Maximale Aufrufe · 3');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 81 / Maximale Aufrufe · 4');
   await click('.pp-row input');
-  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 80 / Maximale Aufrufe · 1');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 80 / Maximale Aufrufe · 2');
   await input('.pp-tools select', 'Other');
   expect(get('.pp-pages').textContent).toContain('Quellen · 2');
   await click('.pp-actions button');
   expect(get('.pp-pages').textContent).toContain('Quellen · 80');
   expect(get('.pp-row .pp-title').textContent).toBe('Source 1');
   expect(api).toHaveBeenCalledTimes(1);
-  api.mockResolvedValueOnce({ ...running, cards: sources.slice(1, 81), ideaColumns, total: 1, batches: 1 });
+  api.mockResolvedValueOnce({ ...running, cards: sources.slice(1, 81), ideaColumns, total: 2, batches: 1 });
   await click('.pp-dialog footer .primary-button');
   expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'start', agentId: 'A', goal: '', digest: 'first',
     confirmed: true, includeDescriptions: true, ideaIds: sources.slice(1, 81).map(row => row.id) });

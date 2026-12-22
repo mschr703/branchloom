@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ListTree, Square, X } from 'lucide-react';
-import { planningBatches, planningCallCount, type PlanningScope, type ProjectPlanningRequest, type ProjectPlanningState } from '../../shared/project-planning';
+import { planningBatches, planningBatchSize, planningCallLimit, type PlanningScope, type ProjectPlanningRequest, type ProjectPlanningState } from '../../shared/project-planning';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { boardLabels, boardCount } from '../board-language';
@@ -88,6 +88,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const transferButton = useRef<HTMLButtonElement>(null);
   const [receipt, setReceipt] = useState<{ count: number; column?: string; first?: string; recovered: boolean; heldFailed: boolean }>();
   const receiptButton = useRef<HTMLButtonElement>(null);
+  const [references, setReferences] = useState(0);
   const busy = !!pending && pending !== 'status';
   const saving = pending === 'apply' || pending === 'transfer';
   const running = state?.status === 'running';
@@ -130,6 +131,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
         setReceipt({ count: reply.created ?? reply.applied ?? 0, column: reply.ideaColumns?.find(column => column.id === columnId)?.name,
           first: reply.cardIds?.[first], recovered: reply.interrupted === 'saved', heldFailed: !!reply.heldUnavailable });
       }
+      setReferences(action.action === 'apply' ? action.edits.filter(edit => edit.reference).length : 0);
       setState(result);
       if (action.action === 'read' && chatGoal && result.jobGoal !== chatGoal) setEarlierJob(result.jobId);
       if (result.status === 'idle') {
@@ -211,7 +213,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const reset = () => void request(jobId ? { action: 'discard', jobId } : { action: 'read' });
   const choosing = ideas && state?.status === 'idle';
   const onlyTransfer = choosing && (manualOnly || !state.canPlan);
-  const total = choosing ? planningCallCount(sources.size) : state?.total ?? 0;
+  const total = choosing ? planningCallLimit(sources.size) : state?.total ?? 0;
   const start = () => {
     if (!manual && !manualOnly && agent && state && state.canPlan && state.status === 'idle' && state.cards.length && total > 0 && !tooLong) {
       void request({ action: 'start', agentId: agent.id, goal: goal.trim(), digest: state.digest, confirmed: true, includeDescriptions,
@@ -223,7 +225,8 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
     state?.status === 'stale' || state?.error === 'changed' ? t('stale') : t(state?.error ?? 'unavailable');
 
   const batches = choosing ? planningBatches(sources.size) : state?.batches ?? 0;
-  const synthesis = batches > 0 ? total - batches : 0;
+  // The maximum includes one repeated call.
+  const synthesis = Math.max(0, total - batches - 1);
   const earlier = !!jobId && jobId === earlierJob && (running || state?.status === 'ready');
   return <dialog ref={dialog} className="pp-dialog" aria-labelledby="pp-title"
     data-compact={!!(limitation || finished || (error && !state) || (earlier && !running)) || undefined}
@@ -292,7 +295,8 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
       <div className="pp-center" role="status">
         {state.status === 'applied' && <Check size={26} aria-hidden />}
         <h3>{message}</h3>
-        {state.status === 'applied' && state.applied !== undefined && <p>{boardCount(language, 'cards', state.applied)}</p>}
+        {state.status === 'applied' && state.applied !== undefined && <p>{boardCount(language, 'cards', state.applied)}{references > 0 && ' · ' + t('reference') + ' · ' + references}</p>}
+        {state.status === 'applied' && references > 0 && <p>{t('referenceUndo')}</p>}
         {state.status !== 'applied' && <span>{t('calls')} · {state.completed} / {state.total}</span>}
       </div>
       <footer>
@@ -318,8 +322,8 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
               <progress max={state.total} value={state.completed} /></label>
             <div aria-live="polite" className="pp-counts">
               <span>{t('covered')} · {state.covered} / {state.cards.length}</span>
-              {batches > 1 && <span>{t('batches')} · {Math.min(state.completed, batches)} / {batches}</span>}
-              {synthesis > 0 && <span>{t('synthesis')} · {Math.max(0, state.completed - batches)} / {synthesis}</span>}
+              {batches > 1 && <span>{t('batches')} · {Math.min(Math.ceil(state.covered / planningBatchSize), batches)} / {batches}</span>}
+              {synthesis > 0 && <span>{t('synthesis')} · {Math.min(synthesis, Math.max(0, state.completed - batches))} / {synthesis}</span>}
             </div>
             <p>{t('runningHint')}</p>
           </> : onlyTransfer ? <>
@@ -376,7 +380,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
       {!manual && <footer>
         <div className="pp-budget" aria-live="polite">
           <b>{choosing && t('selected') + ' · ' + sources.size}{!onlyTransfer && <>{choosing && ' / '}{t('max')} · {total}</>}</b>
-          {!onlyTransfer && !running && batches > 1 && <small>{t('batches')} · {batches}{synthesis > 0 && ' / ' + t('synthesis') + ' · ' + synthesis}</small>}
+          {!onlyTransfer && !running && total > 0 && <small>{batches > 1 && t('batches') + ' · ' + batches + ' / '}{synthesis > 0 && t('synthesis') + ' · ' + synthesis + ' / '}{t('repeat')} · 1</small>}
         </div>
         {choosing && sources.size > 0 && state.canApply && <button className="secondary-button pp-transfer-open" ref={transferButton} type="button"
           disabled={busy || uncertain || !!error || !state.ideaColumns?.length} onClick={() => setManual(true)}>

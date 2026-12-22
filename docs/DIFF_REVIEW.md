@@ -1,11 +1,37 @@
 # Diff und Review-Kommentare
 
-In einer Karte mit Git-Worktree öffnet **Diff und Kommentare** eine lokale, lesende Vorschau. Sie vergleicht den gemeinsamen Git-Ausgangspunkt von Ziel und Karten-Branch mit dem aktuellen Zustand des Karten-Worktrees. Damit sind committete und verfolgte, auch noch nicht committete Änderungen sichtbar. Unversionierte Dateien sind nicht enthalten und müssen in Git separat geprüft werden. Der Aufruf führt keine Shell, keinen externen Diff-Treiber und keine Textkonvertierung aus.
+In einer Karte mit Git-Worktree öffnet **Diff und Kommentare** eine lokale, lesende Vorschau. Der Aufruf führt keine Shell, keinen externen Diff-Treiber und keine Textkonvertierung aus. Eigene Git-Einstellungen für Pfadvorsätze, Leerzeilen oder Zusammenfassung von Abschnitten ändern die Vorschau nicht.
 
-Die erste Vorschau ist bewusst begrenzt: höchstens 256 KiB Diff-Text, 60 Dateien und 1.200 angezeigte Zeilen. Bei Überschreitung stoppt sie mit einer Fehlermeldung, statt einen unvollständigen Diff als vollständiges Review auszugeben. Binärdateien erscheinen nur mit Git-Hinweis; es werden keine Textzeilen erfunden. Ungewöhnliche Pfade, die sich nicht eindeutig zuordnen lassen, erfordern ein manuelles Git-Review.
+## Womit verglichen wird
 
-Eine Zeile anklicken, einen Kommentar eingeben und **Kommentar speichern** wählen. Der Kommentar liegt in Branchlooms SQLite-Datenbank außerhalb des Projekt-Repositories; er wird nicht automatisch an einen Agenten, GitHub oder einen anderen Dienst gesendet. Vor dem Speichern berechnet der Hauptprozess den Diff erneut und weist eine veraltete Vorschau zurück. Kommentare tragen den Fingerabdruck des Diff-Textes und der Git-Commits sowie Datei, Seite und Zeile. Wird der Git-Stand später geändert, erscheinen frühere Kommentare getrennt als ältere Diff-Stände. Das ist noch keine stabile semantische Zuordnung über Rebase oder Umbenennung hinweg.
+| Auswahl | Vergleich |
+| --- | --- |
+| **Alles seit dem Basisbranch** | Vom gemeinsamen Git-Ausgangspunkt bis zum jetzigen Stand der Karte, mit und ohne Commit. Nur dieser Vergleich zählt für die Übernahme. Er ist bei jedem Öffnen der Karte voreingestellt. |
+| **Noch nicht committet** | Vom letzten Commit bis zum jetzigen Stand im Arbeitsordner. |
+| **Letzter Commit** | Nur der letzte Commit des Karten-Branches. |
 
-**Aktualisieren** liest Diff und Kommentare erneut. Eine geänderte Vorschau wird sichtbar markiert. Bis zu 200 Kommentare pro Karte sind möglich; der Text ist auf 2.000 Zeichen begrenzt. Diese erste Stufe bietet keine Kommentarantworten, Review-Freigabe, automatischen Agenten-Rückkanal, Inline-Editierung oder GitHub-PR-Synchronisation. Der bestehende Fast-Forward-Merge ist davon unabhängig und behält seine eigenen Prüfungen und Bestätigung.
+Unter der Auswahl steht immer, von welchem Stand der Vergleich ausgeht. Die beiden kleineren Vergleiche sagen dazu, dass sie nur einen Teil der Arbeit zeigen. Neue Dateien, die Git noch nicht kennt, fehlen im Vergleich. Branchloom nennt ihre Anzahl und bis zu 50 Namen, aber nicht ihren Inhalt.
 
-Gezielte synthetische Prüfung: `npx vitest run tests/main/diff-review.test.ts`. Zusätzlich wurde eine synthetische Karte in einem isolierten Electron-Profil sichtbar geöffnet: Diff anzeigen, eine geänderte Zeile kommentieren, App neu starten und den gespeicherten Kommentar erneut anzeigen. Echte Projektdaten wurden dabei nicht verwendet.
+## Darstellung
+
+- **Groß öffnen** zeigt den Vergleich im ganzen Fenster. Dort stehen alte und neue Fassung **Nebeneinander** oder gemeinsam **Im Text**. In der Karte und in schmalen Fenstern bleibt es bei einer Spalte.
+- **Leerraum ausblenden** lässt Änderungen weg, die nur Leerzeichen, Tabs oder Einrückung betreffen. Branchloom nennt, wie viele geänderte Zeilen dadurch fehlen, und kann sie wieder zeigen. Unveränderte Zeilen stehen dann auf beiden Seiten in der neuen Fassung.
+- **Unverändertes falten** fasst gleiche Stellen zusammen. Jede gefaltete Stelle nennt die Zahl der Zeilen, sobald sie bekannt ist, und lässt sich einzeln öffnen.
+- **Zeilen umbrechen** zeigt lange Zeilen vollständig. Ohne Umbruch bewegt eine Leiste am Ende der Datei beide Spalten zusammen.
+- Die Dateiliste steht flach oder nach Ordnern. Sie sortiert nach Name, Status, Größe der Änderung (meiste geänderte Zeilen zuerst) oder Dateiendung.
+
+Diese Einstellungen gelten für dieses Gerät und bleiben nach einem Neustart erhalten. Sie ändern nichts an Git, am Projekt oder für andere Teammitglieder.
+
+## Grenzen
+
+Die Vorschau umfasst höchstens 256 KiB Diff-Text, 60 Dateien und 1.200 Zeilen. Bei Überschreitung stoppt sie mit einer Meldung, statt einen unvollständigen Diff als vollständiges Review auszugeben. Unveränderte Stellen lassen sich bis zu 5.000 Zeilen je Datei und 12.000 Zeilen insgesamt öffnen. Binärdateien erscheinen nur mit Hinweis. Ungewöhnliche Pfade, die sich nicht eindeutig zuordnen lassen, erfordern ein manuelles Git-Review.
+
+## Kommentare
+
+Eine Zeile oder ihre Zeilennummer anklicken, einen Kommentar eingeben und **Kommentar speichern** wählen. Der Kommentar liegt in Branchlooms SQLite-Datenbank außerhalb des Projekt-Repositories; er wird nicht automatisch an einen Agenten, GitHub oder einen anderen Dienst gesendet. Vor dem Speichern berechnet der Hauptprozess den Diff erneut und weist eine veraltete Vorschau zurück. Kommentare tragen den Fingerabdruck des Diff-Textes und der Git-Commits sowie Datei, Seite und Zeile. Kommentare aus einem anderen Vergleich oder einem älteren Git-Stand stehen getrennt darunter. Das ist noch keine stabile semantische Zuordnung über Rebase oder Umbenennung hinweg.
+
+**Aktualisieren** liest Diff und Kommentare erneut. Eine geänderte Vorschau wird sichtbar markiert. Bis zu 200 Kommentare pro Karte sind möglich; der Text ist auf 2.000 Zeichen begrenzt. Es gibt keine Kommentarantworten, automatischen Agenten-Rückkanal, Inline-Editierung oder GitHub-PR-Synchronisation. Der bestehende Fast-Forward-Merge ist davon unabhängig und behält seine eigenen Prüfungen und Bestätigung.
+
+## Prüfung
+
+`npx vitest run tests/main/diff-review.test.ts tests/main/card-diff-views.test.ts tests/renderer/diff-view-model.test.ts tests/renderer/review-diff-panel.test.tsx` prüft Vergleich, Darstellung und Fehlerfälle mit künstlichen Git-Repositories. Zusätzlich wurde eine künstliche Karte in der Desktop-App mit eigenem Profil geöffnet: große und schmale Ansicht, hell und dunkel, Kommentar, Neustart, fremde Änderung am Arbeitsordner und fehlender Arbeitsordner. Echte Projektdaten wurden dabei nicht verwendet.

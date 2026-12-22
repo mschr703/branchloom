@@ -10,6 +10,7 @@ import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-lang
 import { trashBoardCard, type TrashChange } from '../card-trash-source';
 import { TrashChangeDialog } from './CardTrash';
 import { CardReferenceNotice } from './CardReference';
+import { CardStateSource } from './CardStateSource';
 import { cardTrashText } from './card-trash-language';
 import { SessionTerminal } from './LazySessionTerminal';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -69,6 +70,7 @@ import { parallelStartWarning } from '../parallel-run-gate';
 import { addCardLabel, labelSuggestions } from '../card-labels';
 import { observedSessionActivity } from '../activity-transcript';
 import { useSessionInputMode, type SessionInputMode } from '../session-input-mode';
+import { useOwnFolder } from '../use-own-folder';
 import '../card-label-editor.css';
 import './card-panel.css';
 
@@ -170,7 +172,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [memoryNotice, setMemoryNotice] = useState<'' | 'memoryChanged' | 'memoryStale' | 'memoryUnknown'>('');
   const [starting, setStarting] = useState(false);
   const [codexStartMode, setCodexStartMode] = useState<'one-shot' | 'interactive'>('one-shot');
-  const [useWorktree, setUseWorktree] = useState(false);
+  const [useWorktree, setUseWorktree] = useOwnFolder(card.id);
   const [runGate, setRunGate] = useState<CardRunGate | null>(null);
   const [message, setMessage] = useState('');
   const [sessionChoice, setSessionChoice] = useState<string | null>(focusSessionId ?? null);
@@ -219,7 +221,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     if (previous.labels.join('\n') !== card.labels.join('\n'))
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setUseWorktree(false); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
     if (!checkFocus) return;
@@ -519,6 +521,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
       <div className="drawer-content">
         <CardReferenceNotice key={'reference-' + card.id} card={card} snapshot={snapshot} language={language} mutate={mutate}
           ownerMemberId={ownerMemberId} onTeamChange={() => { void onTeamCardChanged?.().catch(() => undefined); }} />
+        <CardStateSource cardId={card.id} sources={snapshot.stateSources} language={language} />
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}

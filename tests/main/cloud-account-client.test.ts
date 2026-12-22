@@ -5,6 +5,7 @@ import { it, expect, vi } from 'vitest';
 import { cloudAccountOrigin, CloudAccountClient } from '../../src/main/cloud-account-client';
 import { checkedCoordinatorUrl, teamCoordinatorTransport, type TeamConnectionSecret, type TeamConnectionStore } from '../../src/main/team-connection-store';
 import { makeTeamInviteCode, readTeamInviteCode } from '../../src/shared/team-invite-code';
+import { memberGithubDiffers, memberGithubMissing } from '../../src/shared/account-github';
 
 const origin = 'https://cloud.example.org';
 const secret = () => randomBytes(32).toString('base64url');
@@ -70,6 +71,19 @@ it('checks and redeems compact codes only at the configured service', async () =
 });
 
 const compactCode = ['WXYZ', '0123', '4567', '89AB'].join('-');
+
+it('says before joining that an invitation is for planning only, and refuses an implausible one', async () => {
+  const { client, request, issued } = fixture();
+  const preview = { workspaceName: 'Team', projectName: 'One', role: 'developer', expiresAt: issued.expiresAt };
+  for (const change of [{ planningOnly: true }, { planningOnly: true, githubRequired: false }, { githubRequired: true }]) {
+    request.mockResolvedValueOnce(Response.json({ ...preview, ...change, inviteId: 'internal' }));
+    expect(await client.previewInvitation(compactCode)).toEqual({ ...preview, ...change });
+  }
+  for (const change of [{ planningOnly: false }, { role: 'admin', planningOnly: true }, { githubRequired: 'yes' }]) {
+    request.mockResolvedValueOnce(Response.json({ ...preview, ...change }));
+    await expect(client.previewInvitation(compactCode)).rejects.toThrow(/^CLOUD_UNAVAILABLE$/);
+  }
+});
 
 it.each(['workspaceName', 'projectName'])('refuses compact code echoes in %s without exposing them', async field => {
   const { client, request, store, issued } = fixture();
@@ -447,6 +461,15 @@ it('sends only project mutation fields to the configured site and verifies the e
   await expect(client.changeManagedProjectAccess(change)).rejects.toThrow(/^CLOUD_CONFLICT$/);
   request.mockResolvedValueOnce(Response.json({}, { status: 409 }));
   await expect(client.createManagedTeamProject(input)).rejects.toThrow(/^CLOUD_CONFLICT$/);
+});
+
+it('says that access to a project waits for a confirmed GitHub account', async () => {
+  const { client, request, change } = await projectOwner();
+  for (const [githubIssue, message] of [['memberUnconfirmed', memberGithubMissing], ['memberOtherAccount', memberGithubDiffers],
+    ['somethingElse', 'CLOUD_CONFLICT']]) {
+    request.mockResolvedValueOnce(Response.json({ error: 'Access denied', githubIssue }, { status: 409 }));
+    await expect(client.changeManagedProjectAccess(change)).rejects.toThrow(message);
+  }
 });
 
 it('checks project inputs and the saved owner before sending requests', async () => {

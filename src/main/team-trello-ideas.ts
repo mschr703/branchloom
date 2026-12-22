@@ -23,6 +23,11 @@ export function installTeamTrelloIdeas(db: Database.Database) {
     card_id TEXT REFERENCES cards(id) ON DELETE SET NULL, promoted_at TEXT, promoted_by TEXT REFERENCES team_members(id),
     UNIQUE(project_id, source_id), UNIQUE(card_id)
   )`);
+  // Only the last confirmed set of a project can be taken back. Identifiers only, never a title or text.
+  db.exec(`CREATE TABLE IF NOT EXISTS team_idea_transfers (
+    project_id TEXT PRIMARY KEY REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL REFERENCES team_members(id), transferred_at TEXT NOT NULL, rows_json TEXT NOT NULL
+  )`);
 }
 
 function source(value: unknown) {

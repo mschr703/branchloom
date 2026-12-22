@@ -1,4 +1,6 @@
+import { useUiLanguage } from '../ui-language';
 import { AgentIdentity } from './AgentIdentity';
+import { ApprovedText } from './TeamCardBrief';
 import type { AgentPreset, Card, Column, Session } from '../../shared/types';
 import type { ReactNode } from 'react';
 
@@ -14,6 +16,7 @@ interface Props {
 }
 
 export function CardOverview({ card, column, columnAgent, latestSession, assigneeContent, reviewerContent, whiteboardContent, sourceContent }: Props) {
+  const language = useUiLanguage();
   const stage = column?.name ?? 'Spalte unbekannt';
   const runState = latestSession?.state === 'running' ? 'Agent läuft'
     : latestSession?.state === 'failed' ? 'Letzter Lauf fehlgeschlagen'
@@ -29,7 +32,8 @@ export function CardOverview({ card, column, columnAgent, latestSession, assigne
                 : 'Nächsten Arbeitsschritt planen; für einen Agentenlauf einen Agenten einrichten.';
 
   return <section className="card-overview" aria-label="Kartenüberblick">
-    <p className="card-overview-purpose">{card.description.trim() || 'Noch kein Ziel beschrieben.'}</p>
+    {card.description.trim() ? <div className="card-overview-purpose"><ApprovedText key={card.id} text={card.description} language={language} /></div>
+      : <p className="card-overview-purpose">Noch kein Ziel beschrieben.</p>}
     <dl className="card-overview-facts">
       <div><dt>Stand</dt><dd>{card.archivedAt ? `${stage} · Archiviert` : runState ? `${stage} · ${runState}` : stage}</dd></div>
       <div><dt>Zuständigkeit</dt><dd>{assigneeContent}{columnAgent ? <small>Spaltenagent für einen Start: <AgentIdentity agent={columnAgent} /></small> : null}</dd></div>

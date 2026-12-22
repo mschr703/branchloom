@@ -17,11 +17,13 @@ import { isReminderCheck, type ReminderDesktop } from './background-reminder-des
 import { checkRemindersWithoutWindow, claimReminderProfile, createReminderDesktop, reminderTest, reminderTestProfile } from './background-reminder-app';
 import { readTeamInviteCode } from '../shared/team-invite-code';
 import { communityPageUrl } from '../shared/community-page';
+import { githubVerification } from '../shared/account-github';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { LocalKnowledge } from './local-knowledge';
 import { createDiagnosticCard } from './error-catcher';
 import { localCardTrash, localTrashCount, localTrashEffects } from './card-trash';
+import { CardFiles } from './card-files';
 import { localCardReferences } from './card-reference';
 import { isCardReference } from './card-reference-lock';
 import { cardProofReview } from './card-proof-review';
@@ -111,6 +113,9 @@ import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
+import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
+import { folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-extras';
+import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
@@ -141,7 +146,7 @@ import { scanProjectComponents } from './component-catalog';
 import { componentRecommendations } from './component-recommendations';
 import { addCardComponentChoice, addCardComponentVariant, cardComponentChoiceState, cardComponentVariantScreenshot, projectComponentLibrary, removeCardComponentChoice, removeCardComponentVariant } from './card-component-choice';
 import { checkoutMilestone, compareMilestone, createMilestone, createMilestoneWithPreview, listMilestones, milestonePreviewImage } from './milestones';
-import { createReviewComment, listReviewComments, previewCardDiff } from './diff-review';
+import { createReviewComment, expandCardDiff, listReviewComments, previewCardDiff } from './diff-review';
 import { acknowledgeGuestInboxComment, acknowledgeQaInboxReport, acknowledgeReviewInboxComment, reviewInboxItems } from './review-inbox';
 import { agentQuestionDecisionCount, agentQuestions, answerAgentQuestions } from './agent-questions';
 import { globalInboxItems } from './global-inbox';
@@ -161,6 +166,7 @@ import { syncWhiteboardCards } from './whiteboard-board-map';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
 import { WhiteboardHistory } from './whiteboard-history';
+import { applyWhiteboardChanges } from './whiteboard-changes';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
@@ -178,6 +184,8 @@ import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
 import { reviewedWorkflows } from './workflow-card-review';
 import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
+import { holdMemberRun, setDeviceRunLimit } from './device-runs';
+import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
 import { checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
@@ -214,6 +222,9 @@ import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
 import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from './ideas';
 import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-matches';
+import { orderIdea } from './idea-order';
+import { ideaTransfer } from './idea-transfer';
+import { sharedIdeas, sharedTransfer } from './team-idea-choices';
 import { splitIdea, undoIdeaSplit } from './idea-split';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
 import { transcribeAudio } from './voice/transcribe';
@@ -379,6 +390,7 @@ function installIpc(): void {
     const cancelReview = () => {
       if (candidate === window) {
         clearGitSessions();
+        cardFiles.clear();
         previewControls.revoke();
         suggestions.stop();
         specialists.cancel(); visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); teamTerminal.cancel();
@@ -393,6 +405,8 @@ function installIpc(): void {
     candidate.once('closed', () => { if (candidate === window) teamTerminal.cancel(); });
   });
   const userDataDirectory = app.getPath('userData');
+  const cardFiles = new CardFiles(db, join(userDataDirectory, 'card-images'));
+  cardFiles.sweep();
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
   const memberWorkerControllers = new Map<string, AbortController>();
@@ -475,7 +489,7 @@ function installIpc(): void {
   }, (session, finalMessage) => {
     workflowEngine.onSessionFinished(session, finalMessage);
     queueEngine.onSessionFinished(session);
-  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector);
+  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => queueEngine.resumeWaiting());
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
@@ -597,6 +611,8 @@ function installIpc(): void {
   bind('personalDeviceSessions', (accountId: string) => identity.sessions(accountId));
   bind('revokePersonalSession', (input: Parameters<StudioAPI['revokePersonalSession']>[0]) => identity.revoke(input));
   bind('personalMfa', (input: Parameters<StudioAPI['personalMfa']>[0]) => identity.mfa(input));
+  bind('personalGithub', (input: Parameters<StudioAPI['personalGithub']>[0]) => identity.github(input));
+  bind('openGithubVerification', () => shell.openExternal(githubVerification));
   bind('changePersonalPassword', (input: Parameters<StudioAPI['changePersonalPassword']>[0]) => identity.password(input));
   bind('personalAccount', (input: Parameters<StudioAPI['personalAccount']>[0]) => {
     if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); clearGitSessions(); }
@@ -876,6 +892,7 @@ function installIpc(): void {
       || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(input.model))) throw new Error('Bitte prüfe die Modellkennung für Codex.');
     const agent = preset && input.model ? { ...preset, model: input.model } : preset;
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
+    const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId });
     memberWorkerControllers.set(key, controller);
     try {
       const { checkoutPath: legacyPath, actor } = await agentSetup.localCheckout(input);
@@ -909,7 +926,7 @@ function installIpc(): void {
       });
       await assertCurrent();
       return result;
-    } finally { memberWorkerControllers.delete(key); }
+    } finally { memberWorkerControllers.delete(key); release(); queueEngine.resumeWaiting(); }
   }
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
   bind('stopTeamMemberAgent', (input: Parameters<StudioAPI['stopTeamMemberAgent']>[0]) => {
@@ -941,6 +958,7 @@ function installIpc(): void {
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
   bind('changeTeamColumn', (input: Parameters<StudioAPI['changeTeamColumn']>[0]) => teamRemoteClient.changeBoardColumn(input));
   bind('reorderTeamColumn', (input: Parameters<StudioAPI['reorderTeamColumn']>[0]) => teamRemoteClient.reorderBoardColumn(input));
+  bind('applyTeamColumnPlan', (input: Parameters<StudioAPI['applyTeamColumnPlan']>[0]) => teamRemoteClient.applyColumnPlan(input));
   bind('teamCardArchive', (input: Parameters<StudioAPI['teamCardArchive']>[0]) => teamRemoteClient.cardArchive(input));
   bind('changeTeamCardArchive', (input: Parameters<StudioAPI['changeTeamCardArchive']>[0]) => teamRemoteClient.changeCardArchive(input));
   bind('reviewTeamCardArchive', (input: Parameters<StudioAPI['reviewTeamCardArchive']>[0]) => teamRemoteClient.reviewCardArchive(input));
@@ -1179,7 +1197,7 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, workflows: reviewedWorkflows(db, projectId, snapshot.workflows),
+    return { ...snapshot, workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
       directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
@@ -1215,6 +1233,8 @@ function installIpc(): void {
   bind('linkIdeaMatch', (input: Parameters<StudioAPI['linkIdeaMatch']>[0]) => linkIdeaMatch(db, input));
   bind('unlinkIdeaMatch', (input: Parameters<StudioAPI['unlinkIdeaMatch']>[0]) => unlinkIdeaMatch(db, input));
   bind('splitIdea', (input: Parameters<StudioAPI['splitIdea']>[0]) => splitIdea(db, input));
+  bind('ideaTransfer', (input: Parameters<StudioAPI['ideaTransfer']>[0]) => ideaTransfer(db, input));
+  bind('orderIdea', (input: Parameters<StudioAPI['orderIdea']>[0]) => orderIdea(db, input));
   bind('undoIdeaSplit', (input: Parameters<StudioAPI['undoIdeaSplit']>[0]) => undoIdeaSplit(db, input));
   bind('saveIdea', (input: Parameters<StudioAPI['saveIdea']>[0]) => saveIdea(db, input));
   bind('brainstormIdeas', (input: Parameters<StudioAPI['brainstormIdeas']>[0]) => brainstormIdeas(db, input, teamRemoteClient));
@@ -1244,8 +1264,9 @@ function installIpc(): void {
   bind('saveIdeaSynthesis', (input: Parameters<StudioAPI['saveIdeaSynthesis']>[0]) => saveIdeaSynthesis(db, input));
   bind('previewIdeaCardConversion', (input: Parameters<StudioAPI['previewIdeaCardConversion']>[0]) => previewIdeaCardConversion(db, input));
   bind('convertIdeaToCard', (input: Parameters<StudioAPI['convertIdeaToCard']>[0]) => convertIdeaToCard(db, input));
-  bind('teamIdeas', (input: Parameters<StudioAPI['teamIdeas']>[0]) => teamRemoteClient.teamIdeas(input));
+  bind('teamIdeas', (input: Parameters<StudioAPI['teamIdeas']>[0]) => sharedIdeas(db, teamRemoteClient, input));
   bind('teamIdeaText', (input: Parameters<StudioAPI['teamIdeaText']>[0]) => teamRemoteClient.teamIdeaText(input));
+  bind('teamTransfer', (input: Parameters<StudioAPI['teamTransfer']>[0]) => sharedTransfer(db, teamRemoteClient, input));
   bind('previewTeamTrelloIdeas', (input: Parameters<StudioAPI['previewTeamTrelloIdeas']>[0]) => previewTeamTrelloIdeas(teamRemoteClient, input, trello));
   bind('acceptTeamTrelloIdeas', (input: Parameters<StudioAPI['acceptTeamTrelloIdeas']>[0]) => acceptTeamTrelloIdeas(teamRemoteClient, input, trello));
   bind('previewTrelloIdeas', (input: Parameters<StudioAPI['previewTrelloIdeas']>[0]) => previewTrelloIdeas(db, input));
@@ -1255,6 +1276,8 @@ function installIpc(): void {
   const steps = new WhiteboardHistory(db);
   bind('whiteboard', (projectId: string) => ({ ...whiteboardSnapshot(db, projectId), history: steps.state(projectId) }));
   bind('stepWhiteboard', (input: Parameters<StudioAPI['stepWhiteboard']>[0]) => steps.step(input));
+  bind('applyWhiteboardChanges', (input: Parameters<StudioAPI['applyWhiteboardChanges']>[0]) =>
+    steps.record(input.projectId, () => applyWhiteboardChanges(db, input)));
   bind('whiteboardCardNodeLinks', (cardId: string) => whiteboardCardNodeLinks(db, cardId));
   bind('whiteboardFreeLines', (projectId: string) => whiteboardFreeLines(db, projectId));
   bind('createWhiteboardFreeLine', (input: Parameters<StudioAPI['createWhiteboardFreeLine']>[0]) => steps.record(input.projectId, () => createWhiteboardFreeLine(db, input)));
@@ -1333,12 +1356,16 @@ function installIpc(): void {
   bind('createColumn', (input: Parameters<StudioAPI['createColumn']>[0]) => db.createColumn(input));
   bind('updateColumn', (input: Parameters<StudioAPI['updateColumn']>[0]) => db.updateColumn(input));
   bind('reorderColumn', (input: Parameters<StudioAPI['reorderColumn']>[0]) => db.reorderColumn(input));
+  bind('applyColumnPlan', (input: Parameters<StudioAPI['applyColumnPlan']>[0]) => db.applyColumnPlan(input));
   bind('deleteColumn', (id: string) => db.deleteColumn(id));
   bind('createCard', (input: Parameters<StudioAPI['createCard']>[0]) => {
-    const card = db.createCard(input);
+    const card = cardFiles.createCard(input);
     queueEngine.onBoardChanged(card.projectId);
     return card;
   });
+  bind('stageCardFile', (input: { path: string } | { image: Uint8Array }) =>
+    'path' in input ? cardFiles.stage(input.path) : cardFiles.stageImage(input.image));
+  bind('releaseCardFiles', (ids: string[]) => cardFiles.release(ids));
   bind('designTaskCandidate', (input: Parameters<StudioAPI['designTaskCandidate']>[0]) => designTaskCandidate(db, input));
   bind('createCardFromDesignRequest', (input: Parameters<StudioAPI['createCardFromDesignRequest']>[0]) => createCardFromDesignRequest(db, input));
   bind('updateCard', (input: Parameters<StudioAPI['updateCard']>[0]) => db.updateCard(input));
@@ -1446,6 +1473,7 @@ function installIpc(): void {
   bind('localCardTrash', (input: Parameters<StudioAPI['localCardTrash']>[0]) => {
     const result = localCardTrash(db, input);
     if (input.action !== 'list') queueEngine.onBoardChanged(result.projectId);
+    if (input.action === 'purge') cardFiles.sweep(0);
     return result;
   });
   bind('teamCardReferences', ({ request, ...scope }: Parameters<StudioAPI['teamCardReferences']>[0]) =>
@@ -1473,7 +1501,7 @@ function installIpc(): void {
     const error = await shell.openPath(path);
     if (error) throw new Error(`Datei konnte nicht geöffnet werden: ${error}`);
   });
-  bind('removeCardAttachment', (input: { cardId: string; attachmentId: string }) => db.removeCardAttachment(input));
+  bind('removeCardAttachment', (input: { cardId: string; attachmentId: string }) => cardFiles.removeAttachment(input));
   bind('cardContextReferences', (cardId: string) => cardContextReferences(db, cardId));
   bind('cardContextCandidateFromAttachment', (input: Parameters<StudioAPI['cardContextCandidateFromAttachment']>[0]) => cardContextCandidateFromAttachment(db, input));
   bind('cardContextCandidateFromWhiteboardNode', (input: Parameters<StudioAPI['cardContextCandidateFromWhiteboardNode']>[0]) => cardContextCandidateFromWhiteboardNode(db, input));
@@ -1535,7 +1563,17 @@ function installIpc(): void {
   bind('setDirectReviewRoute', (input: Parameters<StudioAPI['setDirectReviewRoute']>[0]) => setDirectReviewRoute(db, input));
   bind('markDirectSessionForReview', (input: Parameters<StudioAPI['markDirectSessionForReview']>[0]) => markDirectSessionForReview(db, input));
   bind('cardRunGate', (cardId: string) => cardRunGate(db, cardId));
-  bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => setProjectRunCapacity(db, input));
+  bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => {
+    const capacity = setProjectRunCapacity(db, input);
+    queueEngine.resumeWaiting();
+    return capacity;
+  });
+  bind('deviceRuns', () => deviceRunOverview(db));
+  bind('setDeviceRunLimit', (input: Parameters<StudioAPI['setDeviceRunLimit']>[0]) => {
+    setDeviceRunLimit(db.db, input?.limit);
+    queueEngine.resumeWaiting();
+    return deviceRunOverview(db);
+  });
   bind('linkWorkflowCards', (input: Parameters<StudioAPI['linkWorkflowCards']>[0]) => linkWorkflowCards(db, input));
   bind('setCardRunDependencies', (input: Parameters<StudioAPI['setCardRunDependencies']>[0]) => {
     const gate = setCardRunDependencies(db, input);
@@ -1729,8 +1767,19 @@ function installIpc(): void {
     if (error) throw new Error(`Git-Worktree konnte nicht geöffnet werden: ${error}`);
   });
   bind('previewCardWorktreeCleanup', (cardId: string) => previewCardWorktreeCleanup(db, cardId));
+  const gitFetches = new GitFetchSchedule(db);
+  gitFetches.start();
+  app.once('before-quit', () => gitFetches.stop());
+  bind('gitDefaults', (projectId: string) => gitDefaults(db, projectId));
+  bind('saveGitDefaults', (input: Parameters<StudioAPI['saveGitDefaults']>[0]) => saveGitDefaults(db, input));
+  bind('cardStartsInOwnFolder', (cardId: string) => startsInOwnFolder(db, cardId));
+  bind('folderExtras', (projectId: string) => folderExtras(db, projectId));
+  bind('previewFolderExtra', (input: Parameters<StudioAPI['previewFolderExtra']>[0]) => previewFolderExtra(db, input));
+  bind('saveFolderExtras', (input: Parameters<StudioAPI['saveFolderExtras']>[0]) => saveFolderExtras(db, input));
+  bind('fetchGitRemote', async (projectId: string) => { await fetchRemote(db, projectId); return gitDefaults(db, projectId); });
   bind('previewPrDraft', (cardId: string) => previewPrDraft(db, cardId));
-  bind('previewCardDiff', (cardId: string) => previewCardDiff(db, cardId));
+  bind('previewCardDiff', (cardId: string, view: Parameters<StudioAPI['previewCardDiff']>[1]) => previewCardDiff(db, cardId, view));
+  bind('expandCardDiff', (input: Parameters<StudioAPI['expandCardDiff']>[0]) => expandCardDiff(db, input));
   bind('listReviewComments', (cardId: string) => listReviewComments(db, cardId));
   bind('createReviewComment', (input: Parameters<StudioAPI['createReviewComment']>[0]) => createReviewComment(db, input));
   bind('reviewInboxItems', (input: Parameters<StudioAPI['reviewInboxItems']>[0]) => reviewInboxItems(db, input));

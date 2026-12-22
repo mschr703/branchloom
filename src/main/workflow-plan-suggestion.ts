@@ -146,7 +146,7 @@ export class WorkflowPlanSuggestions {
     const project = workspace.projects.find(item => item.id === projectId);
     if (workspace.member.id !== expectedMemberId || workspace.member.revokedAt || project?.archived || !['owner', 'admin'].includes(workspace.member.role)
       || !project?.canAcceptPlan || !project.canManageTask) throw Error();
-    const board = await this.remote.board({ workspaceId, projectId, expectedMemberId });
+    const board = await this.remote.board({ workspaceId, projectId, expectedMemberId, cards: 'all' });
     await this.remote.checkoutSession(workspaceId, session);
     if (!board.supportsWorkflowPlans || board.projectPauseState !== 'active') throw Error();
     return { session, columns: board.columns.filter(c => c.startsAgent === false).map(({ id, name }) => ({ id, name })),

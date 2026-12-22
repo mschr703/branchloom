@@ -11,7 +11,8 @@ import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { createTeamWorkspace, revokeTeamMemberInvite, revokeTeamMember } from '../../src/main/team-workspace';
 import { ProjectRepositories } from '../../src/main/project-repositories';
-import { checkedPolicy } from '../../src/main/project-repository-data';
+import { checkedPolicy, loginName } from '../../src/main/project-repository-data';
+import { memberGithubDiffers, memberGithubMissing } from '../../src/shared/account-github';
 import type { GitHubGrant } from '../../src/main/project-github';
 import type { RepoInfo } from '../../src/shared/project-repositories';
 
@@ -153,6 +154,27 @@ it('rejects unauthorized and stale changes before contacting GitHub and isolates
   await expect(service.execute(cmd)).rejects.toThrow();
   revokeTeamMember(serverStore.db,credential,memberId);
   expect((await service.execute({...cmd,choices:choices.slice(0,1)})).problems).toHaveLength(1);
+  expect(host.github.invite).not.toHaveBeenCalled();
+});
+
+it('knows the names of personal and company-managed GitHub accounts', () => {
+  for (const name of ['demo-guest','a','bea_example','x'.repeat(39)]) expect(loginName(name)).toBe(true);
+  for (const name of ['','-bea','bea-','_bea','bea_','bea example','bea/x','x'.repeat(40),null]) expect(loginName(name)).toBe(false);
+});
+
+it('asks GitHub for nothing when the service still waits for the confirmed account of the member', async () => {
+  const {host,scope,invite,joinGuest,service} = await fixture();
+  const target = {memberId:(await joinGuest(await invite())).scope.expectedMemberId};
+  const reserve = vi.spyOn(host.remote,'repositoryData');
+  const real = reserve.getMockImplementation() ?? TeamRemoteClient.prototype.repositoryData.bind(host.remote);
+  for (const reason of [memberGithubMissing,memberGithubDiffers]) {
+    reserve.mockImplementation(async (s,change,expected) => {
+      if (change?.action === 'reserve') throw Error(reason);
+      return real(s,change,expected);
+    });
+    const sent = await service.execute({...scope,action:'invite',user,target,choices:choices.slice(0,1),confirmed:true});
+    expect(sent.problems).toEqual([{repositoryId:pub.id,reason}]);
+  }
   expect(host.github.invite).not.toHaveBeenCalled();
 });
 

@@ -34,8 +34,8 @@ it('shows members the canonical plan read-only and lets an authorized admin save
   try {
     await act(async () => { root.render(<TeamCardPlanningControl workspaceId="workspace" projectId="project"
       card={card} canApply={false} onReload={onReload} />); });
-    expect(host.querySelector<HTMLInputElement>('input')?.readOnly).toBe(true);
-    expect(host.querySelector('button[type="submit"]')).toBeNull();
+    expect(host.querySelector('dd')?.textContent).toBe('Access');
+    expect(host.querySelector('input, button')).toBeNull();
     await act(async () => { root.render(<TeamCardPlanningControl key="admin" workspaceId="workspace" projectId="project"
       card={card} canApply onReload={onReload} onEditing={onEditing} />); });
     const step = host.querySelectorAll<HTMLInputElement>('input')[1]!;
@@ -84,11 +84,8 @@ it('keeps unsent fields locked during an outage and discards them if approval ri
     expect(fields().every((field) => !field.disabled)).toBe(true);
     await render(false);
     expect(onEditing).toHaveBeenLastCalledWith(false);
-    expect(fields().map((field) => field.value)).toEqual(['Access', '']);
-    expect(fields().every((field) => field.readOnly)).toBe(true);
-    expect(host.textContent).toContain('Bestätigter Stand');
-    expect(host.textContent).not.toContain('Unconfirmed edit');
-    await submit();
+    expect(fields()).toEqual([]);
+    expect(host.textContent).toBe('PlanungsbereichAccess');
     expect(setTeamCardPlanning).toHaveBeenCalledOnce();
     await render(true);
     expect(fields().map((field) => field.value)).toEqual(['Access', '']);

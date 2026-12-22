@@ -4,15 +4,19 @@ import { languageLocale, russianCountForm, type LanguagePreference } from '../la
 import { requireProjectMember } from '../project-member';
 import { AccountActions } from './AccountEntry';
 import { accountText } from './account-language';
+import { githubText } from './account-github-language';
+import { teamAccessText, teamRoleName } from './team-access-language';
+import { teamFailure } from '../team-failure';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
-import type { TeamRole } from '../../main/team-workspace';
+import type { AssignableTeamRole } from '../../main/team-workspace';
 import { TEAM_MEMBER_COLORS, memberColor, type TeamMemberColor } from '../../shared/team-member-color';
 import type { TeamPresenceMember } from '../../shared/team-presence';
 import { ArrowDown, ArrowUpDown, MessagesSquare, Palette, KeyRound, RefreshCw, Search, Settings2, UserCog, UserPlus, Users, Workflow } from 'lucide-react';
 import { TeamPeopleActivity, useTeamPeopleActivity, type PeopleSnapshot } from './TeamPeopleActivity';
 import { TeamAccessDialog, TeamEntry } from './TeamAccess';
+import { teamOffers, type TeamOffers } from '../team-offers';
 export { TeamAccessDialog } from './TeamAccess';
 import { TeamAccountButton } from './TeamAccountDialog';
 import { ManagedTeamProjects } from './ManagedTeamProjects';
@@ -99,7 +103,8 @@ function projectMemberAccess(member: TeamProjectMember, language: LanguagePrefer
   return t.read;
 }
 
-const assignableRoles: Array<Exclude<TeamRole, 'owner'>> = ['admin', 'editor', 'developer', 'viewer'];
+const assignableRoles: AssignableTeamRole[] = ['admin', 'editor', 'developer', 'planner', 'viewer'];
+const codeRank = { viewer: 0, developer: 1, editor: 2, admin: 3 };
 export function TeamMemberColorControl({ member, workspaceId, projectId, onSaved }: {
   member: { id: string; displayName: string; colorKey?: TeamMemberColor; colorRevision?: number };
   workspaceId: string; projectId: string; onSaved: () => void;
@@ -137,31 +142,37 @@ export function TeamMemberColorControl({ member, workspaceId, projectId, onSaved
   </details>;
 }
 
-export function TeamMemberRoleControl({ member, workspaceId, projectScope, onSaved }: {
-  member: Pick<HostedMember, 'id' | 'displayName' | 'role' | 'roleRevision'>;
+export function TeamMemberRoleControl({ member, workspaceId, projectScope, offers, onSaved }: {
+  member: Pick<HostedMember, 'id' | 'displayName' | 'role' | 'roleRevision' | 'planningOnly'> & Pick<TeamProjectMember, 'github'>;
   workspaceId: string;
+  offers?: TeamOffers;
   projectScope?: { projectId: string; expectedMemberId: string };
   onSaved: () => void;
 }) {
   const language = useUiLanguage();
   const t = teamProjectText[language];
-  const roleNames: Record<string, string> = { owner: t.owner, admin: t.admin, editor: t.member, developer: t.developer, viewer: t.viewer };
+  const g = githubText(language);
   const roleEffects = {
     viewer: t.viewerEffect,
+    planner: teamAccessText[language].plannerRole,
     developer: t.developerEffect,
     editor: t.editorEffect,
     admin: t.adminEffect,
   };
-  const [nextRole, setNextRole] = useState<Exclude<TeamRole, 'owner'>>(member.role === 'owner' ? 'viewer' : member.role);
+  const currentRole = member.role === 'owner' ? 'viewer' : member.planningOnly ? 'planner' : member.role;
+  const [nextRole, setNextRole] = useState<AssignableTeamRole>(currentRole);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const mutationId = useRef<string | null>(null);
   useLayoutEffect(() => {
-    setNextRole(member.role === 'owner' ? 'viewer' : member.role);
+    setNextRole(currentRole);
     setConfirm(false); setError(''); mutationId.current = null;
-  }, [workspaceId, projectScope?.projectId, projectScope?.expectedMemberId, member.id, member.role, member.roleRevision]);
-  const changed = nextRole !== member.role;
+  }, [workspaceId, projectScope?.projectId, projectScope?.expectedMemberId, member.id, currentRole, member.roleRevision]);
+  const changed = nextRole !== currentRole;
+  // The service has the last word. This only spares people a refusal that is certain.
+  const waiting = Boolean(offers?.github && !member.github && changed && nextRole !== 'planner' &&
+    (currentRole === 'planner' || codeRank[nextRole] > codeRank[currentRole]));
   const control = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
     if (!confirm) return;
@@ -172,7 +183,7 @@ export function TeamMemberRoleControl({ member, workspaceId, projectScope, onSav
   }, [confirm]);
   if (member.role === 'owner' || member.id === projectScope?.expectedMemberId) return null;
   async function apply() {
-    if (!changed || busy) return;
+    if (!changed || waiting || busy) return;
     if (!confirm) { setConfirm(true); return; }
     setBusy(true); setError('');
     try {
@@ -182,7 +193,7 @@ export function TeamMemberRoleControl({ member, workspaceId, projectScope, onSav
       mutationId.current = null; setConfirm(false);
       if (control.current) control.current.open = false;
       onSaved();
-    } catch (reason) { setError(messageOf(reason)); setConfirm(false); }
+    } catch (reason) { setError(teamFailure(reason, language)); setConfirm(false); }
     finally { setBusy(false); }
   }
   return <details ref={control} name="member-options" className="team-member-role-control"
@@ -192,17 +203,21 @@ export function TeamMemberRoleControl({ member, workspaceId, projectScope, onSav
     }}>
     <summary aria-label={`${t.roleFor} ${member.displayName}${language === 'de' ? ' ändern' : ''}`} title={`${t.roleFor} ${member.displayName}${language === 'de' ? ' ändern' : ''}`}><UserCog size={16} aria-hidden="true" /><span>{t.changeRole}</span></summary>
     <label>{t.newRole} {member.displayName}<select aria-label={`${member.displayName}: ${t.chooseRole}`} value={nextRole}
-      disabled={busy} onChange={(event) => { setNextRole(event.currentTarget.value as Exclude<TeamRole, 'owner'>); setConfirm(false); setError(''); mutationId.current = null; }}>
-      {assignableRoles.map((role) => <option key={role} value={role}>{roleNames[role]}</option>)}
+      disabled={busy} onChange={(event) => { setNextRole(event.currentTarget.value as AssignableTeamRole); setConfirm(false); setError(''); mutationId.current = null; }}>
+      {assignableRoles.filter(role => role !== 'planner' || offers?.planning || currentRole === 'planner')
+        .map((role) => <option key={role} value={role}>{teamRoleName(language, { role })}</option>)}
     </select></label>
     <p>{t.roleWarning}</p>
     {confirm && <div role="status" className="team-role-preview">
-      <strong>{roleNames[member.role]} → {roleNames[nextRole]}</strong>
+      <strong>{teamRoleName(language, member)} → {teamRoleName(language, { role: nextRole })}</strong>
       <p>{roleEffects[nextRole]} {nextRole !== 'viewer' && t.editOnly}</p>
       {projectScope && member.role === 'viewer' && nextRole !== 'viewer' &&
         <p>{t.viewerWarning}</p>}
+      {nextRole === 'planner' ? <p>{g('keepsAccess')}</p>
+        : currentRole === 'planner' && nextRole !== 'viewer' && <p>{g('grantLater')}</p>}
     </div>}
-    <button type="button" className="secondary-button" disabled={!changed || busy} onClick={() => void apply()}>
+    {waiting && <p role="status">{g('missing').replaceAll('{name}', member.displayName)}</p>}
+    <button type="button" className="secondary-button" disabled={!changed || waiting || busy} onClick={() => void apply()}>
       {busy ? t.savingColor : confirm ? t.confirmRole : t.reviewChange}
     </button>
     {error ? <p className="inline-error" role="alert">{error} {t.reviewError}</p> : null}
@@ -210,7 +225,7 @@ export function TeamMemberRoleControl({ member, workspaceId, projectScope, onSav
 }
 
 export function TeamMemberOverview({ hosted, projectMembers, rosterError, currentMemberId, fallbackMember, onRefresh,
-  workspaceId, projectId, onRoleChanged, agentAccess, canAssignColors = false, onOpenCard, ...snapshot }: PeopleSnapshot & {
+  workspaceId, projectId, onRoleChanged, agentAccess, canAssignColors = false, onOpenCard, offers, ...snapshot }: PeopleSnapshot & {
   hosted: HostedTeamWorkspace | null;
   projectMembers?: TeamProjectMember[] | null;
   rosterError?: string;
@@ -220,13 +235,16 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   workspaceId?: string;
   projectId?: string;
   onRoleChanged?: () => void;
-  agentAccess?: 'owner' | 'start' | 'ask';
+  /** Why this person can or cannot start agents here. */
+  agentAccess?: 'owner' | 'start' | 'ask' | 'planning' | 'paused';
+  offers?: TeamOffers;
   canAssignColors?: boolean;
   onOpenCard?: (cardId: string) => void;
 }) {
   const language = useUiLanguage();
   const t = teamProjectText[language];
-  const roleNames: Record<string, string> = { owner: t.owner, admin: t.admin, editor: t.member, developer: t.developer, viewer: t.viewer };
+  const g = githubText(language);
+  const identity = useContext(AccountActions);
   const collator = memberCollator(language);
   const [sort, setSort] = useState<MemberSort | 'online'>('role');
   const [canManageAgents, setCanManageAgents] = useState(false);
@@ -235,7 +253,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   const setupId = useId();
   const activity = useTeamPeopleActivity(snapshot);
   const byId = new Map(projectMembers?.map((row) => [row.id, row]));
-  const projectSetup = !hosted && workspaceId && projectId && agentAccess && agentAccess !== 'ask';
+  const projectSetup = !hosted && workspaceId && projectId && (agentAccess === 'owner' || agentAccess === 'start');
   const actor = currentMemberId ? byId.get(currentMemberId) : undefined;
   const remoteOwner = !hosted && !rosterError && !snapshot.boardUnavailable && agentAccess === 'owner' &&
     actor?.role === 'owner' && actor.projectAccess === 'edit' && projectId
@@ -265,7 +283,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   function projectAccess(member: TeamProjectMember) {
     if (!workspaceId || !projectId || !onRoleChanged || agentAccess !== 'owner' || !canManageAgents ||
       member.id === currentMemberId || member.projectAccess !== 'edit' || !member.canEditDraft ||
-      (member.role !== 'developer' && member.role !== 'editor')) {
+      member.planningOnly || member.codePaused || (member.role !== 'developer' && member.role !== 'editor')) {
       if (remoteOwner && member.projectAccess === 'read' && member.role !== 'viewer' && member.role !== 'owner')
         return t.separate;
       return projectMemberAccess(member, language);
@@ -326,12 +344,14 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
             <div className="team-member-identity"><strong title={member.displayName}>{member.displayName}</strong>{self && <small>{t.you}</small>}
               {self && scope && onRoleChanged && <ProfileButton compact scope={scope} onSaved={onRoleChanged} />}
             </div>
-            <span className="team-member-role">{roleNames[member.role] ?? member.role}</span>
+            <span className="team-member-role">{teamRoleName(language, member)}</span>
+            {project?.github && <small className="team-member-github">GitHub: <bdi>{project.github.login}</bdi></small>}
           </div>
           {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard} />
             : <span className="team-member-evidence" />}
           <div className="team-member-access">
             {!hasAccess ? t.noProject : localAccess ? t[localAccess] : project && projectAccess(project)}
+            {hasAccess && project?.codePaused && !self && <small>{g('paused')}</small>}
           </div>
           <div className="team-member-actions" onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
@@ -339,10 +359,10 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
             if (details) { details.open = false; details.querySelector('summary')?.focus(); }
           }}>
             {local && localOwner && workspaceId && onRoleChanged && !self && local.role !== 'owner' &&
-              <TeamMemberRoleControl member={local} workspaceId={workspaceId} onSaved={onRoleChanged} />}
+              <TeamMemberRoleControl member={local} workspaceId={workspaceId} offers={offers} onSaved={onRoleChanged} />}
             {remoteOwner && workspaceId && onRoleChanged && project && !self && project.role !== 'owner' &&
               <TeamMemberRoleControl key={`${workspaceId}:${remoteOwner.projectId}:${remoteOwner.expectedMemberId}:${project.id}:${project.roleRevision}`}
-                member={project} workspaceId={workspaceId} projectScope={remoteOwner} onSaved={onRoleChanged} />}
+                member={project} workspaceId={workspaceId} projectScope={remoteOwner} offers={offers} onSaved={onRoleChanged} />}
             {workspaceId && projectId && onRoleChanged && canColor &&
               <TeamMemberColorControl key={`${workspaceId}:${projectId}:${member.id}`} member={profile}
                 workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} />}
@@ -350,8 +370,12 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
         </li>;
       })}</ul> : rosterError ? <p className="inline-error" role="alert">{t.membersError} {rosterError}</p>
         : <p className="team-workspace-muted" role="status">{fallbackMember ? t.membersLoading : t.rosterLoading}</p>}
-      {!hosted && agentAccess === 'ask' &&
-        <p className="team-agent-request">{t.approval}</p>}
+      {!hosted && (agentAccess === 'ask' || agentAccess === 'planning') &&
+        <p className="team-agent-request">{agentAccess === 'ask' ? t.approval : teamAccessText[language].plannerHint}</p>}
+      {!hosted && agentAccess === 'paused' && <div className="team-agent-request">
+        <p>{g('youArePaused')}</p>
+        {identity && <button type="button" className="secondary-button" onClick={() => identity.open({ page: 'github' })}>{g('connect')}</button>}
+      </div>}
     </div>
     {projectSetup && <div ref={setup} id={setupId} tabIndex={-1} className="team-people-setup">
       <TeamAgentSetupPanel key={`${currentMemberId}:${agentAccess}`} workspaceId={workspaceId} projectId={projectId} memberId={currentMemberId || undefined}
@@ -485,6 +509,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const agentAccess = localOwner || error || !currentMember || !selectedProject || archived ? undefined
     : owner && currentMember.role === 'owner' ? 'owner'
     : selectedProject.canStartAgent && currentMember.canStartAgent && currentMember.projectAccess === 'edit' ? 'start'
+    : currentMember.planningOnly ? 'planning' : currentMember.codePaused ? 'paused'
     : currentMember.role === 'developer' || currentMember.role === 'editor' ? 'ask' : undefined;
   const isHere = (target: {workspaceId: string; projectId: string} | null | undefined) =>
     target?.workspaceId === workspaceId && target.projectId === projectId;
@@ -699,7 +724,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         {workArea === 'members' && <TeamMemberOverview {...scoped} hosted={hosted} projectMembers={members}
           rosterError={rosterError} currentMemberId={memberId} fallbackMember={workspace.member}
           onRoleChanged={archived ? undefined : refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}
-          canAssignColors={owner && !archived} agentAccess={agentAccess} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
+          canAssignColors={owner && !archived} agentAccess={agentAccess} offers={teamOffers(workspace)} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
           observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} />}
         {/* Unmount the covered manager too. A modal on the same window doesn't trigger blur or visibilitychange. */}
         {workArea === 'manager' && projectId !== chatOverlayProjectId && <>

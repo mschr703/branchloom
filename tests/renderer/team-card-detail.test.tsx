@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import type { SharedDraftState } from '../../src/renderer/components/TeamCardDraftEditor';
 
 let write: (state: SharedDraftState) => void;
@@ -22,7 +23,7 @@ const board = { projectName: 'Shop', observedAt, queueState: 'off', projectPause
 const member = (id: string, displayName: string, role: string) => ({ id, displayName, role, roleRevision: 0, projectAccess: 'edit',
   canEditDraft: true, canManageTask: role === 'owner', canStartAgent: role === 'owner' });
 
-async function open({ role = 'owner', layout = 'kanban', cards = board.cards as object[], presence = [] as object[], props = {} } = {}) {
+async function open({ role = 'owner', layout = 'kanban', cards = board.cards as object[], presence = [] as object[], props = {}, studio = {} } = {}) {
   const owner = role === 'owner';
   const none = vi.fn().mockResolvedValue(null);
   const moveTeamCard = vi.fn(async () => ({}));
@@ -46,7 +47,7 @@ async function open({ role = 'owner', layout = 'kanban', cards = board.cards as 
     pendingCardPlanningDecisions: async () => ({ items: [], truncated: false }), teamCardPlanningRequests: async () => [],
     teamWhiteboard: async () => ({ projectId, revision: 0, nodes: [], edges: [] }), localTeamMemberActivity: async () => ({}),
     teamMemberRunForCard: none, pendingTeamMemberReportForCard: none, teamMemberRunCollisions: none, pendingTeamCardCreate: none,
-    pendingTeamMemberResultShare: none, teamConnections: async () => [], onTeamMemberWorkerEvent: () => () => undefined });
+    pendingTeamMemberResultShare: none, teamConnections: async () => [], onTeamMemberWorkerEvent: () => () => undefined, ...studio });
   const show = HTMLDialogElement.prototype.showModal, close = HTMLDialogElement.prototype.close;
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
@@ -91,6 +92,69 @@ it('names column and person in the head and sorts everything else into one bar',
   await f.click(f.tabs()[2]);
   await f.click(f.panel().querySelector('.remote-card-proofs'));
   expect(f.onOpenDesignProofs).toHaveBeenCalledExactlyOnceWith(price, memberId);
+});
+
+const shared = (runId: string, cardId: string) => ({ runId, cardId });
+const local = (sessionId: string, cardId: string, image: string | null = 'data:image/png;base64,AA') => ({ sessionId, cardId, image });
+it.each([
+  ['counts a capture once when it is on this device and in the team', [shared('a', price), shared('b', shop)], [local('a', price), local('c', price)], 'Designaufnahmen (2)'],
+  ['offers nothing without a capture for this card', [shared('b', shop)], [local('c', price, null)], undefined],
+  ['keeps the way open without a number when one source does not answer', Error('x'), [local('c', price)], 'Designaufnahmen'],
+])('%s', async (_, team, device, label) => {
+  const answer = (value: unknown) => vi.fn(async () => { if (value instanceof Error) throw value; return value; });
+  const sharedProofs = answer(team instanceof Error ? team : { items: team }), teamDesignProofs = answer(device);
+  const f = await open({ studio: { sharedProofs, teamDesignProofs } });
+  await f.openCard(price);
+  // Reading a card must not load pictures. Only its review part needs them.
+  expect(teamDesignProofs).not.toHaveBeenCalled();
+  await f.click(f.tabs()[2]);
+  expect(sharedProofs).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: memberId });
+  const link = f.panel().querySelector('.remote-card-proofs');
+  expect(link?.textContent?.trim()).toBe(label);
+  if (!label) return;
+  await f.click(link);
+  expect(f.onOpenDesignProofs).toHaveBeenCalledExactlyOnceWith(price, memberId);
+});
+
+it('shows readers the priority as a fact instead of a field', async () => {
+  const f = await open({ role: 'viewer', cards: [{ ...card(price, 'Price'), priority: 'high' }, card(shop, 'Shop')] });
+  await f.openCard(price);
+  const facts = () => [...f.panel().querySelectorAll('.team-card-fact')].map(item => item.textContent);
+  expect(facts()).toEqual(['PrioritätHoch']);
+  expect(f.panel().querySelector('.team-card-priority')).toBeNull();
+  await f.click(f.sheet().querySelector('header .icon-button:last-child'));
+  await f.openCard(shop);
+  expect(facts()).toEqual([]);
+});
+
+it('names the chosen agent beside the next step and leads to the start', async () => {
+  const f = await open();
+  const choice = () => f.panel().querySelector<HTMLButtonElement>('.team-card-agent button');
+  await f.openCard(price);
+  // Nothing was chosen on this device. The first profile in the list is not a choice.
+  expect(choice()?.textContent).toBe('Agent wählen…');
+  await act(async () => {
+    const select = f.panel().querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
+    select.value = uuid(12); select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(choice()?.textContent).toBe('Local Codex · CLI-Standard');
+  await f.click(choice());
+  expect(document.activeElement).toBe(f.panel().querySelector('.remote-card-execution h4'));
+});
+
+it('starts with the agent saved for this project and shows none without the right to start', async () => {
+  localStorage.setItem(memberAgentPreferenceKey(workspaceId, projectId, memberId), uuid(12));
+  const owner = await open();
+  await owner.openCard(price);
+  expect(owner.panel().querySelector('.team-card-agent')?.textContent).toBe('Agent für diesen LaufLocal Codex · CLI-Standard');
+  const other = await open({ role: 'developer' });
+  await other.openCard(price);
+  expect(other.panel().querySelector('.team-card-agent')).toBeNull();
+});
+
+it('marks only the planning area as such on a board card', async () => {
+  const f = await open({ cards: [{ ...card(price, 'Price'), nextStep: 'Compare' }, { ...card(shop, 'Shop'), planningArea: 'Sales', nextStep: 'Open' }] });
+  expect([...f.host.querySelectorAll('.remote-card-plan .card-plan-area')].map(item => item.textContent)).toEqual(['Sales']);
 });
 
 it('says next to the start that open draft changes are not part of the task', async () => {

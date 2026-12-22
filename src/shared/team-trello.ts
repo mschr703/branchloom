@@ -12,6 +12,8 @@ export type TeamIdeaRow = {
   excerpt?:string; more?:true;
   /** The text looks like access data and stays on the team server. */
   hidden?:true;
+  /** What this person decided while planning. It comes from this device and never travels to the team server. */
+  review?:{ kind?:import('./project-planning').PlanningKind; area?:string; priority?:import('./types').CardPriority };
 };
 /** texts tells whether this reader may open descriptions at all. */
 export type TeamIdeaList = { projectId:string; texts:boolean; ideas:TeamIdeaRow[] };
@@ -22,3 +24,4 @@ export type TeamTrelloInput = TeamTrelloScope & (
   | { json:string; boardId?:never }
 );
 export type TeamTrelloAccept = TeamTrelloInput & { confirmed:true; fingerprint:string; sourceIds:string[] };
+export type TeamTransferRequest = TeamTrelloScope & ({ action:'read' } | { action:'undo'; stamp:string; confirmed:true });

@@ -1,0 +1,18 @@
+.idea-transfer { margin-bottom: 14px; padding: 8px 0; border-top: 1px solid var(--border); }
+.idea-transfer p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.idea-transfer [role=alert], .idea-transfer-lost { color: var(--danger); }
+.idea-transfer-lost { margin: 0 0 14px; font-size: 13px; }
+.idea-transfer-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; }
+.idea-transfer-line button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 0; font-size: 13px; }
+.idea-transfer [tabindex='-1']:focus { outline: none; }
+.idea-transfer.open { display: grid; gap: 12px; padding: 14px 0 18px; border-bottom: 1px solid var(--border); }
+.idea-transfer h3 { margin: 0; font-size: 16px; }
+.idea-transfer h4 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+.idea-transfer-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 28px; }
+.idea-transfer-lists > div { min-width: 0; }
+.idea-transfer ul { max-height: min(260px, 40vh); margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.idea-transfer li { display: grid; gap: 1px; padding: 5px 0; color: var(--text); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.idea-transfer li button { justify-self: start; min-height: 0; padding: 0; font-size: 14px; text-align: left; }
+.idea-transfer li small { color: var(--muted); font-size: 12px; }
+.idea-transfer-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+@media (max-width: 700px) { .idea-transfer-line button { min-height: 44px; } .idea-transfer li button { min-height: 36px; } .idea-transfer li:has(button) { gap: 0; } .idea-transfer-foot button { flex: 1 1 140px; min-height: 44px; } }

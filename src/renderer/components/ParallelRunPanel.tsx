@@ -79,6 +79,7 @@ export function ParallelRunPanel({ card, cards, mutate, onGate }: { card: Card; 
         </select>
       </label>
       <p className="run-meta" role="status">{gate.runningCount} von {gate.capacity} Plätzen belegt.</p>
+      {gate.device?.limit ? <p className="field-help">Auf diesem Gerät laufen höchstens {gate.device.limit} gleichzeitig, über alle Projekte. Es gilt der kleinere Wert.</p> : null}
       {gate.running.length ? <ul>{gate.running.map((run) => <li key={run.sessionId}>{run.title} · {run.worktreePath ? 'eigener Worktree' : 'Projektordner'}</li>)}</ul> : null}
       <details>
         <summary>Vorgänger festlegen · {gate.dependencies.length}</summary>

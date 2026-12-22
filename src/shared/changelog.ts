@@ -105,6 +105,8 @@ export interface ChangelogCardEvent {
   occurredAt: string;
   fromColumnName?: string | null;
   toColumnName?: string | null;
+  /** A person confirmed the new column with this passage of the card. No run and no check. */
+  passage?: string;
 }
 
 /** Recorded CLI session outcome. This does not imply the card was delivered or its output reviewed. */

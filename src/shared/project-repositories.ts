@@ -1,4 +1,5 @@
 import type { TeamAgentScope } from './team-agent-setup';
+import type { MemberGithubRefusal } from './account-github';
 
 export type GitIdentity = { id: string; login: string };
 export type RepoAccess = 'read' | 'write';
@@ -38,7 +39,7 @@ export type RepoView = {
   owner: boolean; repositories: ProjectRepository[]; grants: RepoGrant[];
   local: Record<string, { path: string; commit: string }>;
   identity?: GitIdentity; user?: GitIdentity; inspected?: RepoInfo; preview?: RepoCheck;
-  problems?: Array<{ repositoryId: string; reason: 'failed' | 'manual' | 'unavailable' | 'long-path' }>;
+  problems?: Array<{ repositoryId: string; reason: 'failed' | 'manual' | 'unavailable' | 'long-path' | MemberGithubRefusal }>;
   activeId?: string;
   cancelled?: boolean; connectRequired?: boolean;
 };

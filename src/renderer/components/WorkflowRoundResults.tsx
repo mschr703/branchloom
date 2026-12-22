@@ -4,6 +4,7 @@ import type { ProjectSnapshot, Workflow, WorktreeReview } from '../../shared/typ
 import type { RoundTaskResult, WorkflowRoundResults as Report } from '../../shared/workflow-round-results';
 import { languageLocale, type LanguagePreference } from '../language';
 import { hasManualIssue } from './WorkflowManualReview';
+import { deviceRunCopy } from './device-runs-language';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
 import { workflowRoundLabels } from './workflow-round-language';
@@ -76,6 +77,7 @@ function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSe
     const now = row.currentIssue ? t(row.currentIssue)
       : card?.archivedAt ? t('archived')
       : manual ? t('confirm')
+      : flow.slotWait ? deviceRunCopy(language).reasons[flow.slotWait]
       : flow.state === 'cancelled' || flow.state === 'done' || flow.state === 'running' ? w(flow.state)
       : waiting.length ? [p('after'), ...waiting].join(' · ')
       : flow.startError ? r('blocked')

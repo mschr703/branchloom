@@ -746,13 +746,12 @@ try {
   await waitFor(() => member.page.evaluate('Boolean(document.querySelector(".remote-team-card-detail .team-card-draft textarea:not(:disabled)"))'),
     'shared card editor on member main board');
   const memberPlanning = await member.page.evaluate(`(() => {
-    const area = document.querySelector('.remote-team-card-detail input[aria-label="Gemeinsamer Planungsbereich"]');
-    const step = document.querySelector('.remote-team-card-detail input[aria-label="Gemeinsamer nächster Schritt"]');
-    return { area: area?.value, step: step?.value, readOnly: area?.readOnly && step?.readOnly,
-      save: Boolean(document.querySelector('.remote-team-card-detail .team-card-planning button[type="submit"]')) };
+    const planning = document.querySelector('.remote-team-card-detail .team-card-planning');
+    return { area: planning?.querySelector('.team-card-fact dd')?.textContent,
+      step: document.querySelector('.remote-team-card-detail .remote-card-next')?.textContent,
+      controls: planning?.querySelectorAll('input, textarea, button').length };
   })()`);
-  if (memberPlanning.area !== sharedPlanningArea || memberPlanning.step !== sharedNextStep ||
-    !memberPlanning.readOnly || memberPlanning.save)
+  if (memberPlanning.area !== sharedPlanningArea || !memberPlanning.step?.includes(sharedNextStep) || memberPlanning.controls !== 0)
     throw new Error(`Member planning drawer is not a read-only canonical view: ${JSON.stringify(memberPlanning)}`);
   const proposedStep = 'Confirm the shared plan with the team';
   await member.page.evaluate(`(() => {
@@ -792,8 +791,8 @@ try {
   await waitFor(() => owner.page.evaluate(`[...document.querySelectorAll('.card-drawer .card-team-draft .team-planning-requests .inline-note[role="status"]')]
     .some((item) => item.checkVisibility() && item.textContent.includes('Vorschlag übernommen'))`), 'owner approved proposal through the visible UI', 20_000);
   await member.page.command('Page.bringToFront');
-  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-card-detail input[aria-label="Gemeinsamer nächster Schritt"]')
-    ?.value === ${JSON.stringify(proposedStep)}`), 'accepted member planning visible on the canonical card', 20_000);
+  await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-card-detail .remote-card-next')
+    ?.textContent.includes(${JSON.stringify(proposedStep)})`), 'accepted member planning visible on the canonical card', 20_000);
   const memberProposalHistory = await member.page.evaluate(`window.studio.teamCardPlanningRequests({
     workspaceId: ${JSON.stringify(hosted.workspaceId)}, projectId: ${JSON.stringify(project.id)},
     cardId: ${JSON.stringify(card.id)} })`);

@@ -22,21 +22,21 @@ const own = new Set(['local_card_trash', 'card_acceptance_criteria', 'card_attac
 /** Rows of a counted parent. They cannot exist without it and would only repeat it as other work. */
 const nested = new Set(['team_card_draft_mutations', 'team_member_run_events', 'team_member_run_checkpoints', 'team_run_system_messages']);
 /** Card IDs inside JSON or text, outside every foreign key. */
-const embedded = [['workflows', 'card_ids_json'], ['notes', 'links_json'], ['project_chat_threads', 'turns_json'],
+export const embeddedCards = [['workflows', 'card_ids_json'], ['notes', 'links_json'], ['project_chat_threads', 'turns_json'],
   ['team_manager_replies', 'cited_cards_json'], ['team_project_messages', 'body'], ['team_workflow_plans', 'cards_json'],
   ['integration_batches', 'cards']] as const;
 
 const quoted = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 /** Scans the live schema, so a table added later protects its cards until it is listed here on purpose. */
-function linkedTables(db: Database.Database) {
+export function linkedTables(db: Database.Database) {
   const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").pluck().all() as string[];
   return names.flatMap(name => {
     const keys = db.pragma(`foreign_key_list(${quoted(name)})`) as { table: string; from: string }[];
     const columns = db.pragma(`table_info(${quoted(name)})`) as { name: string }[];
     const links = new Set([...keys.filter(key => key.table === 'cards').map(key => key.from),
       ...columns.map(column => column.name).filter(column => /(?:^|_)card_id$|^source_card$/.test(column))]);
-    return links.size ? [{ name, where: [...links].map(link => quoted(link) + '=@cardId').join(' OR ') }] : [];
+    return links.size ? [{ name, columns: [...links].map(quoted), where: [...links].map(link => quoted(link) + '=@cardId').join(' OR ') }] : [];
   });
 }
 
@@ -50,7 +50,7 @@ export function cardLinks(db: Database.Database, projectId: string, cardId: stri
     else links.other ||= !!db.prepare(`SELECT 1 FROM ${quoted(name)} WHERE ${where} LIMIT 1`).get({ cardId });
   }
   links.other ||= !!db.prepare("SELECT 1 FROM idea_match_links WHERE project_id=? AND source_kind='card' AND source_id=?").get(projectId, cardId) ||
-    embedded.some(([table, column]) => db.prepare(`SELECT 1 FROM ${table} WHERE project_id=? AND instr(${column},?) LIMIT 1`).get(projectId, cardId));
+    embeddedCards.some(([table, column]) => db.prepare(`SELECT 1 FROM ${table} WHERE project_id=? AND instr(${column},?) LIMIT 1`).get(projectId, cardId));
   // A shared Trello idea remembers its source even without a card. A direct import only knows the card.
   const trello = db.prepare('SELECT 1 FROM team_trello_ideas WHERE card_id=?').get(cardId) ? 'away' :
     db.prepare('SELECT 1 FROM trello_imports WHERE card_id=?').get(cardId) ? 'again' : 'none';

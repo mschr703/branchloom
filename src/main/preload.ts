@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { StudioAPI, SessionEvent, CommandTerminalEvent, BrowserState, TeamDraftWindowEvent } from '../shared/types';
 import type { ReleaseUpdateState } from '../shared/release-update';
 import type { TeamReminderTarget } from '../shared/background-reminders';
@@ -74,6 +74,8 @@ const studio: StudioAPI = {
   personalDeviceSessions: accountId => invoke('personalDeviceSessions', accountId),
   revokePersonalSession: input => invoke('revokePersonalSession', input),
   personalMfa: input => invoke('personalMfa', input),
+  personalGithub: input => invoke('personalGithub', input),
+  openGithubVerification: () => invoke('openGithubVerification'),
   changePersonalPassword: input => invoke('changePersonalPassword', input),
   personalAccount: input => invoke('personalAccount', input),
   inspectAccountInvitation: (accountId, code) => invoke('inspectAccountInvitation', accountId, code),
@@ -227,6 +229,7 @@ const studio: StudioAPI = {
   changeTeamBoard: (input) => invoke('changeTeamBoard', input),
   changeTeamColumn: (input) => invoke('changeTeamColumn', input),
   reorderTeamColumn: (input) => invoke('reorderTeamColumn', input),
+  applyTeamColumnPlan: (input) => invoke('applyTeamColumnPlan', input),
   teamCardArchive: (input) => invoke('teamCardArchive', input),
   changeTeamCardArchive: (input) => invoke('changeTeamCardArchive', input),
   reviewTeamCardArchive: (input) => invoke('reviewTeamCardArchive', input),
@@ -356,6 +359,8 @@ const studio: StudioAPI = {
   unlinkIdeaMatch: (input) => invoke('unlinkIdeaMatch', input),
   splitIdea: (input) => invoke('splitIdea', input),
   undoIdeaSplit: (input) => invoke('undoIdeaSplit', input),
+  orderIdea: (input) => invoke('orderIdea', input),
+  ideaTransfer: (input) => invoke('ideaTransfer', input),
   saveIdea: (input) => invoke('saveIdea', input),
   discussIdea: (input) => invoke('discussIdea', input),
   previewIdeaSelection: (input) => invoke('previewIdeaSelection', input),
@@ -366,6 +371,7 @@ const studio: StudioAPI = {
   convertIdeaToCard: (input) => invoke('convertIdeaToCard', input),
   teamIdeas: input => invoke('teamIdeas', input),
   teamIdeaText: input => invoke('teamIdeaText', input),
+  teamTransfer: input => invoke('teamTransfer', input),
   previewTeamTrelloIdeas: input => invoke('previewTeamTrelloIdeas', input),
   acceptTeamTrelloIdeas: input => invoke('acceptTeamTrelloIdeas', input),
   previewTrelloIdeas: (input) => invoke('previewTrelloIdeas', input),
@@ -378,6 +384,7 @@ const studio: StudioAPI = {
   applyTrelloBoardIdeaSource: (input) => invoke('applyTrelloBoardIdeaSource', input),
   whiteboard: (projectId) => invoke('whiteboard', projectId),
   stepWhiteboard: (input) => invoke('stepWhiteboard', input),
+  applyWhiteboardChanges: (input) => invoke('applyWhiteboardChanges', input),
   whiteboardCardNodeLinks: (cardId) => invoke('whiteboardCardNodeLinks', cardId),
   whiteboardFreeLines: (projectId) => invoke('whiteboardFreeLines', projectId),
   createWhiteboardFreeLine: (input) => invoke('createWhiteboardFreeLine', input),
@@ -415,8 +422,16 @@ const studio: StudioAPI = {
   createColumn: (input) => invoke('createColumn', input),
   updateColumn: (input) => invoke('updateColumn', input),
   reorderColumn: (input) => invoke('reorderColumn', input),
+  applyColumnPlan: (input) => invoke('applyColumnPlan', input),
   deleteColumn: (id) => invoke('deleteColumn', id),
   createCard: (input) => invoke('createCard', input),
+  // The path is read here from the real file. The window never sees it and cannot name one itself.
+  stageCardFile: async (file) => {
+    const path = webUtils.getPathForFile(file);
+    if (!path && file.size > 10 * 1024 * 1024) throw new Error('Pasted image is too large.');
+    return invoke('stageCardFile', path ? { path } : { image: new Uint8Array(await file.arrayBuffer()) });
+  },
+  releaseCardFiles: (ids) => invoke('releaseCardFiles', ids),
   designTaskCandidate: (input) => invoke('designTaskCandidate', input),
   createCardFromDesignRequest: (input) => invoke('createCardFromDesignRequest', input),
   updateCard: (input) => invoke('updateCard', input),
@@ -510,6 +525,8 @@ const studio: StudioAPI = {
   markDirectSessionForReview: (input) => invoke('markDirectSessionForReview', input),
   cardRunGate: (cardId) => invoke('cardRunGate', cardId),
   setProjectRunCapacity: (input) => invoke('setProjectRunCapacity', input),
+  deviceRuns: () => invoke('deviceRuns'),
+  setDeviceRunLimit: (input) => invoke('setDeviceRunLimit', input),
   linkWorkflowCards: (input) => invoke('linkWorkflowCards', input),
   setCardRunDependencies: (input) => invoke('setCardRunDependencies', input),
   approveCardDependency: (input) => invoke('approveCardDependency', input),
@@ -631,8 +648,16 @@ const studio: StudioAPI = {
   advanceCardBasis: (input) => invoke('advanceCardBasis', input),
   openCardWorktree: (input) => invoke('openCardWorktree', input),
   previewCardWorktreeCleanup: (cardId) => invoke('previewCardWorktreeCleanup', cardId),
+  gitDefaults: (projectId) => invoke('gitDefaults', projectId),
+  saveGitDefaults: (input) => invoke('saveGitDefaults', input),
+  cardStartsInOwnFolder: (cardId) => invoke('cardStartsInOwnFolder', cardId),
+  folderExtras: (projectId) => invoke('folderExtras', projectId),
+  previewFolderExtra: (input) => invoke('previewFolderExtra', input),
+  saveFolderExtras: (input) => invoke('saveFolderExtras', input),
+  fetchGitRemote: (projectId) => invoke('fetchGitRemote', projectId),
   previewPrDraft: (cardId) => invoke('previewPrDraft', cardId),
-  previewCardDiff: (cardId) => invoke('previewCardDiff', cardId),
+  previewCardDiff: (cardId, view) => invoke('previewCardDiff', cardId, view),
+  expandCardDiff: (input) => invoke('expandCardDiff', input),
   listReviewComments: (cardId) => invoke('listReviewComments', cardId),
   createReviewComment: (input) => invoke('createReviewComment', input),
   reviewInboxItems: (projectId) => invoke('reviewInboxItems', projectId),

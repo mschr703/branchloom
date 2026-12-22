@@ -1,4 +1,5 @@
 import type { Card, Column } from '../shared/types';
+import type { EvaluatedCards } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import { MAX_PLANNING_CONTEXT_CARDS, relevantTitles } from './project-card-context';
 import { visibleText } from './project-memory-index';
@@ -16,7 +17,11 @@ export interface BoardRow {
   /** The person marked this card as information. It is never work. */
   info?: true; priority?: string; area?: string; due?: string;
 }
-export interface BoardContext { rows: BoardRow[]; hits: Map<string, ProjectMemoryHit>; total: number }
+export interface BoardContext { rows: BoardRow[]; hits: Map<string, ProjectMemoryHit>; total: number;
+  /** The team server has more cards than it handed over and does not say how many. */ uncounted?: true }
+/** What an answer rests on when it could not cover every card. `total` is absent if nobody knows it. */
+export const evaluatedCards = (board: BoardContext): EvaluatedCards | undefined => board.uncounted ? { cards: board.rows.length }
+  : board.total > board.rows.length ? { cards: board.rows.length, total: board.total } : undefined;
 
 /** A user path is common in notes and only loses the name. Everything else that looks like a secret keeps the text here. */
 export function modelText(value: string): string | null {
@@ -30,7 +35,8 @@ const cut = (text: string, limit: number) => text.length <= limit ? text
 
 /** Every card in one bounded list with short numbers, in board order. Archived cards only join when asked for the whole history. */
 export function boardContext(cards: readonly Card[], columns: readonly Column[], question: string,
-  { references = [], archived = false, keep = [], describe = card => modelText(card.description) }: { references?: readonly string[]; archived?: boolean;
+  { references = [], archived = false, keep = [], missing = 0, describe = card => modelText(card.description) }: { references?: readonly string[]; archived?: boolean;
+    /** Cards of the board that the caller could not load. */ missing?: number | 'unknown';
     /** Cards that the caller describes in detail. */ keep?: readonly string[];
     /** Null keeps a text back and says so. A conversation without descriptions returns nothing. */ describe?: (card: Card) => string | null } = {}): BoardContext {
   const place = new Map(columns.map((column, index) => [column.id, index]));
@@ -65,5 +71,5 @@ export function boardContext(cards: readonly Card[], columns: readonly Column[],
       ...(info.has(card.id) && { info: true as const }), ...(card.priority !== 'none' && { priority: card.priority }),
       ...(area && { area: cut(area, MAX_NAME) }), ...(card.plannedDueDate && { due: card.plannedDueDate }) };
   });
-  return { rows, hits, total: listed.length };
+  return { rows, hits, total: listed.length + (missing === 'unknown' ? 0 : missing), ...(missing === 'unknown' && { uncounted: true as const }) };
 }

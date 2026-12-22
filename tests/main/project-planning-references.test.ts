@@ -103,10 +103,10 @@ it('never lets a task wait for a reference', () => {
   ]) expect(() => projectPlanningData(store, projectId, { ...base, edits: edits as never })).toThrow(TEAM_ORDER_INVALID);
   expect(cards()).toEqual([]);
   projectPlanningData(store, projectId, { ...base, edits: [edit(a), edit(b, { after: [a] })] });
-  // Cards already on the board keep their own confirmed way of becoming a reference.
-  const board = projectPlanningData(store, projectId, { action: 'read' });
+  // Existing cards follow the same rule. project-planning-board-references.test.ts covers their marker.
+  const board = projectPlanningData(store, projectId, { action: 'read' }), [first, second] = board.cards.map(card => card.id) as [string, string];
   expect(() => projectPlanningData(store, projectId, { action: 'apply', digest: board.digest, reorder: false, confirmed: true,
-    edits: [edit(board.cards[0]!.id, { reference: true })] })).toThrow(TEAM_ORDER_INVALID);
+    edits: [edit(first, { reference: true }), edit(second, { after: [first] })] })).toThrow(TEAM_ORDER_INVALID);
 });
 
 it('accepts a proposed concept as a reference, but never a mixed entry, and remembers the rest', async () => {

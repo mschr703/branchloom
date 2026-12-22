@@ -1,5 +1,6 @@
 import { teamRepositories } from './project-repository-store';
 import { requireTeamTrelloAccess, TEAM_TRELLO_BYTES, teamIdeaList, teamIdeaText, teamTrelloIdeas } from './team-trello-ideas';
+import { readTeamTransfer, TEAM_TRANSFER_BYTES, undoTeamTransfer } from './team-idea-transfer';
 import { repositoryChanged, type RunRepository } from './project-repository-run';
 import type { Change as RepositoryChange } from './project-repository-data';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -25,6 +26,8 @@ import { codeAccess } from './team-code-access';
 import { applyTeamBoardChange } from './team-board-change';
 import { changeTeamColumn, columnOrderRevision, reorderTeamColumn, teamBoardColumns } from './team-board-column';
 import { TEAM_COLUMN_BYTES, TEAM_COLUMN_CONFLICT } from '../shared/team-board-column';
+import { TEAM_COLUMN_PLAN_BYTES } from '../shared/column-plan';
+import { applyTeamColumnPlan } from './column-plan';
 import { teamCardReferences } from './team-card-references';
 import { REFERENCE_LOCKED } from './card-reference-lock';
 import { checkedReferenceRequest, REFERENCE_INVALID } from '../shared/card-reference';
@@ -67,6 +70,7 @@ import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { checkedBriefRequest, readTeamCardBrief } from './team-card-brief';
 import { handleTeamCardDescription } from './team-card-description';
+import { TEAM_CARD_CREATE_BYTES } from '../shared/new-card';
 import { checkedDescriptionRequest, DESCRIPTION_VERSION } from '../shared/team-card-description';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import type { TeamBoardMaintenance } from './team-whiteboard-auto-fill';
@@ -399,6 +403,24 @@ export class TeamCoordinatorHttp {
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
         return reply(response, 200, teamTrelloIdeas(this.store, id, command, actorCredential));
       }
+      const ideaTransfer = /^\/v1\/projects\/([0-9a-f-]{36})\/idea-transfer$/.exec(path);
+      if (ideaTransfer && (request.method === 'GET' || request.method === 'POST')) {
+        const id = ideaTransfer[1]!;
+        if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (request.method === 'GET') {
+          if (request.headers['transfer-encoding'] || Number(request.headers['content-length'] ?? 0) !== 0) throw Error('Invalid request body');
+          return reply(response, 200, readTeamTransfer(this.store, id, actorCredential));
+        }
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        requireTeamTrelloAccess(this.store, id, actorCredential);
+        const command = await body(request, TEAM_TRANSFER_BYTES);
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        const result = undoTeamTransfer(this.store, id, command, actorCredential);
+        reply(response, 200, result);
+        // Whoever still has one of these cards open learns that it is gone.
+        for (const { cardId } of result.returned) this.broadcastCard(id, cardId, 0);
+        return;
+      }
       if (projectPlanning && (request.method === 'GET' || request.method === 'POST')) {
         const id = projectPlanning[1]!;
         if (!UUID.test(id) || request.url !== path) throw Error('Invalid request body');
@@ -411,7 +433,7 @@ export class TeamCoordinatorHttp {
         const input = await body(request, 2 * 1024 * 1024);
         const ideas = input.source === 'ideas';
         const read: PlanningChange = ideas ? { action: 'read', source: 'ideas' } : { action: 'read' };
-        if (input.action === 'read' && (ideas || input.includeDescriptions === true)) {
+        if (input.action === 'read' && (ideas || input.includeDescriptions === true || input.sorting === true)) {
           const inventory = projectPlanningData(this.store, id, input as PlanningChange, actorCredential);
           return reply(response, 200, inventory);
         }
@@ -701,7 +723,7 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { member: { ...actor, ...(access === 'planning' ? { planningOnly: true } : {}),
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
-          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, ideaList: 1 },
+          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1 },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -891,8 +913,8 @@ export class TeamCoordinatorHttp {
           { credential: actorCredential, projectId: whiteboard[1]! }));
       }
       if (whiteboardMutations && request.method === 'POST') {
-        // A valid 2,000-character note may occupy 8 KiB in UTF-8 before JSON framing.
-        const value = await body(request, 16 * 1024);
+        // A set of edits is saved as a whole, so it also has to arrive as a whole.
+        const value = await body(request, 64 * 1024);
         const result = applyTeamWhiteboardMutation(this.store, { credential: actorCredential,
           projectId: whiteboardMutations[1]!, mutationId: value.mutationId as string,
           operation: value.operation });
@@ -1078,10 +1100,10 @@ export class TeamCoordinatorHttp {
       const board = /^\/v1\/projects\/([0-9a-f-]{36})\/board$/.exec(path);
       const createCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards$/.exec(path);
       if (request.method === 'POST' && createCard) {
-        const value = await body(request);
+        const value = await body(request, TEAM_CARD_CREATE_BYTES);
         const result = createTeamCard(this.store, { credential: actorCredential, projectId: createCard[1]!,
           columnId: value.columnId as string, title: value.title as string,
-          mutationId: value.mutationId as string });
+          mutationId: value.mutationId as string, details: value.details });
         return reply(response, 200, result);
       }
       if (request.method === 'GET' && board) {
@@ -1147,7 +1169,7 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
-            supportsColumnSettings: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
+            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
             columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
             supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
             supportsRunSupplements: true,
@@ -1497,15 +1519,16 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(assignment[1]!, assignment[2]!, result.revision);
         return;
       }
-      const boardColumns = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns$/.exec(path);
+      const boardColumns = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns(\/plan)?$/.exec(path);
       if (request.method === 'POST' && boardColumns) {
         const id = boardColumns[1]!;
         if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
         if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
-        const input = await body(request, TEAM_COLUMN_BYTES);
+        const plan = boardColumns[2] !== undefined;
+        const input = await body(request, plan ? TEAM_COLUMN_PLAN_BYTES : TEAM_COLUMN_BYTES);
         if (input.projectId !== id) throw Error('Invalid request body');
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
-        return reply(response, 200, Object.hasOwn(input, 'targetColumnId')
+        return reply(response, 200, plan ? applyTeamColumnPlan(this.store, actorCredential, input) : Object.hasOwn(input, 'targetColumnId')
           ? reorderTeamColumn(this.store, actorCredential, input) : changeTeamColumn(this.store, actorCredential, input));
       }
       const positions = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/positions$/.exec(path);

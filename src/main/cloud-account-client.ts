@@ -3,7 +3,7 @@ import type { CloudSession, CloudPasswordChange, CloudSessionRevoke, CloudCapaci
   ManagedProjectArchive, ManagedProjectArchiveChange, ManagedTeamProjectCreate,
   TeamProjectAccessLevel, TeamProjectDirectory } from '../shared/cloud-account';
 import type { ImportTeamPlan, TransferReceipt } from '../shared/team-plan-transfer';
-import { MAX_TEAM_DIRECTORY_PROJECTS } from '../shared/cloud-account';
+import { invitationTerms, MAX_TEAM_DIRECTORY_PROJECTS } from '../shared/cloud-account';
 import { libraryLimit } from '../shared/team-workflow-plan';
 import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore } from './team-connection-store';
@@ -11,6 +11,7 @@ import { cloudAccountOrigin } from './cloud-account-origin';
 import { CloudDesktopClient } from './cloud-desktop-client';
 import { cloudJson } from './cloud-json';
 import { cloudInvitePattern, cloudShortCodePattern } from '../shared/team-invite-code';
+import { memberGithubReason } from '../shared/account-github';
 
 export { cloudAccountOrigin };
 
@@ -114,6 +115,9 @@ export class CloudAccountClient {
       });
     } catch { throw new Error('CLOUD_UNAVAILABLE'); }
     if (!response.ok || response.redirected) {
+      const reason = response.status === 409 && route.endsWith('/access')
+        ? memberGithubReason((await cloudJson(response).catch(() => null))?.githubIssue) : null;
+      if (reason) throw new Error(reason);
       await response.body?.cancel().catch(() => undefined);
       if (response.status === 401 && bearer) throw new Error('CLOUD_EXPIRED');
       if (route === 'projects' || route.startsWith('projects/')) {
@@ -140,8 +144,10 @@ export class CloudAccountClient {
         !['owner', 'admin', 'developer', 'editor', 'viewer'].includes(data.role) ||
         (data.role === 'owner' && cloudShortCodePattern.test(inviteCode)) ||
         !isoTime(data.expiresAt)) throw new Error('CLOUD_UNAVAILABLE');
+    const terms = invitationTerms(data);
+    if (!terms) throw new Error('CLOUD_UNAVAILABLE');
     if (Date.parse(data.expiresAt) <= Date.now()) throw new Error('CLOUD_INVALID');
-    return { workspaceName: data.workspaceName, projectName: data.projectName, role: data.role, expiresAt: data.expiresAt };
+    return { workspaceName: data.workspaceName, projectName: data.projectName, role: data.role, ...terms, expiresAt: data.expiresAt };
   }
 
   async connect(input: CloudAccountInput): Promise<SavedTeamConnection> {

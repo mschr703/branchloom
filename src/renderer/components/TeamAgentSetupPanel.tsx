@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamAgentScope, TeamAgentSetup } from '../../shared/team-agent-setup';
 import { reviewBaseMessage } from '../review-base-message';
+import { teamFailure } from '../team-failure';
 import { ChangelogRevision } from './ChangelogInspector';
 import './team-agent-setup.css';
 
@@ -250,7 +251,8 @@ export function TeamAgentStartControl({ workspaceId, projectId, member, onSaved 
   member: TeamProjectMember;
   onSaved: () => void;
 }) {
-  const t = teamPeopleText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = teamPeopleText[language];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const granted = member.canStartAgent;
@@ -262,7 +264,7 @@ export function TeamAgentStartControl({ workspaceId, projectId, member, onSaved 
       await window.studio.setTeamAgentStart({ workspaceId, projectId, memberId: member.id,
         grant: !granted, expectedRoleRevision: member.roleRevision, expectedCanStartAgent: granted });
       onSaved();
-    } catch (reason) { setError(messageOf(reason, t)); }
+    } catch (reason) { setError(teamFailure(messageOf(reason, t), language)); }
     finally { setBusy(false); }
   }
   return <>

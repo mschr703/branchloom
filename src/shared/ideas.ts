@@ -1,5 +1,6 @@
 import type { DraftTurn } from './task-draft';
-import type { ProjectSnapshot } from './types';
+import type { PlanningKind } from './project-planning';
+import type { CardPriority, ProjectSnapshot } from './types';
 
 export type IdeaCategory = 'idea' | 'backlog' | 'roadmap';
 
@@ -62,9 +63,22 @@ export interface Idea {
   placementDraft?: IdeaPlacementDraft | null;
   /** List of the imported Trello card. It stays with the note, even when the text is rewritten. */
   trelloList?: string;
+  /** Labels of the imported Trello card, as one line. */
+  labels?: string;
+  /** What is already known from planning on this device. It is a note for the list and never a permission to start. */
+  review?: { kind?: PlanningKind; area?: string; priority?: CardPriority };
+  /** Place in the person's own order. Missing while the note was never arranged. */
+  position?: number;
   /** Set on a divided note and on both of its parts. */
   split?: import('./idea-split').IdeaSplitRole;
 }
+
+export type IdeaSort = 'recent' | 'own';
+export type IdeaOrderInput = { projectId: string; ideaId: string; targetId: string; after: boolean };
+
+/** A note without a place is new. It waits at the top, so it cannot get lost behind an arranged collection. */
+export const compareIdeas = (sort: IdeaSort) => (a: Pick<Idea, 'id' | 'updatedAt' | 'position'>, b: Pick<Idea, 'id' | 'updatedAt' | 'position'>) =>
+  (sort === 'own' ? (a.position ?? -1) - (b.position ?? -1) : 0) || (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? 1 : -1);
 
 /** The text without the source lines that an import adds below the description. */
 export function ideaText({ body, trelloList }: Pick<Idea, 'body' | 'trelloList'>): string {

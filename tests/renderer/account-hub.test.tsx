@@ -761,3 +761,73 @@ it('resets with explicit credentials and a recovery code without signing in auto
   expect(field('totp')).toBeNull();
   expect(field('password').value).toBe('');
 });
+
+const octo = { id: '4711', login: 'octo-tester', connectedAt: '2026-12-01T10:00:00.000Z' };
+
+it('names the confirmed GitHub account at the profile and opens its page without another request', async () => {
+  const { api, host, render, click, button } = setup();
+  const personalGithub = vi.fn(async () => ({ action: 'status', available: true, connection: octo }));
+  Object.assign(api, { personalGithub });
+  await render();
+  expect(host.querySelector('.account-directory .account-primary')?.textContent).toBe('Alex Doe@alex_1GitHub: octo-tester');
+  await click('GitHub-KontoVerbunden');
+  expect(host.querySelector('h2')?.textContent).toBe('GitHub-Konto');
+  expect(host.querySelector('.account-github')?.textContent).toContain('octo-tester');
+  expect(personalGithub).toHaveBeenCalledExactlyOnceWith({ action: 'status', accountId: 'alex-id' });
+  await click('Verbindung trennen');
+  await click(t('back'));
+  expect(button('GitHub-KontoVerbunden')).toBeTruthy();
+  expect(personalGithub.mock.calls.every(([input]: unknown[]) => (input as { action: string }).action === 'status')).toBe(true);
+});
+
+it('offers GitHub only where the service confirms accounts, and keeps a way in when its state is unknown', async () => {
+  const { api, host, render, button, click } = setup();
+  const personalGithub = vi.fn();
+  Object.assign(api, { personalGithub });
+  const row = () => [...host.querySelectorAll('.account-directory > div:nth-child(2) > button')].map(item => item.textContent);
+  personalGithub.mockResolvedValue({ action: 'status', available: false, connection: null });
+  await render();
+  expect(row()).toEqual(['Passwort und Sitzungen']);
+  personalGithub.mockResolvedValue({ action: 'status', available: true, connection: null });
+  await click(a.refresh);
+  expect(row()).toEqual(['Passwort und Sitzungen', 'GitHub-KontoNicht verbunden']);
+  personalGithub.mockRejectedValue(new Error('CLOUD_UNAVAILABLE'));
+  await render({ ...signedIn, account: { ...signedIn.account, id: 'second-id' } });
+  expect(row()).toEqual(['Passwort und Sitzungen', 'GitHub-Konto']);
+  await click('GitHub-Konto');
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Der GitHub-Status konnte nicht geladen werden.');
+  expect(button('Erneut versuchen')).toBeTruthy();
+});
+
+it('goes straight to the GitHub page when a team asks for it, after signing in if necessary', async () => {
+  const ready = async () => ({ action: 'status', available: true, connection: null });
+  const known = setup({ page: 'github' });
+  Object.assign(known.api, { personalGithub: vi.fn(ready) });
+  await known.render();
+  expect(known.host.querySelector('h2')?.textContent).toBe('GitHub-Konto');
+  expect(known.button('GitHub verbinden')).toBeTruthy();
+  const { api, host, field, render, click, button } = setup({ page: 'github' }, null);
+  Object.assign(api, { personalGithub: vi.fn(ready) });
+  await render();
+  field('username').value = 'alex_1';
+  field('password').value = password;
+  await click(a.login);
+  expect(host.querySelector('h2')?.textContent).toBe('GitHub-Konto');
+  expect(button('GitHub verbinden')).toBeTruthy();
+});
+
+it('leaves the GitHub page and its code when another person signs in', async () => {
+  const { api, host, render, click } = setup();
+  const personalGithub = vi.fn(async ({ action }: { action: string }) => action === 'start'
+    ? { action, attemptId: 'attempt', userCode: 'WDJB-MJHT', expiresAt: new Date(Date.now() + 900_000).toISOString(), interval: 5 }
+    : action === 'cancel' ? { action } : { action, available: true, connection: null });
+  Object.assign(api, { personalGithub });
+  await render();
+  await click('GitHub-KontoNicht verbunden');
+  await click('GitHub verbinden');
+  expect(host.textContent).toContain('WDJB-MJHT');
+  await render({ ...signedIn, account: { ...signedIn.account, id: 'second-id' } });
+  expect(host.textContent).not.toContain('WDJB-MJHT');
+  expect(host.querySelector('h2')?.textContent).toBe(t('profileTeams'));
+  expect(personalGithub).toHaveBeenCalledWith({ action: 'cancel', accountId: 'alex-id', attemptId: 'attempt' });
+});

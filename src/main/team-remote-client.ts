@@ -1,6 +1,8 @@
 import { pendingReview, teamReviewPayload } from './board-reviews';
 import { checkedTeamIdeaList, checkedTeamIdeaText, checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
 import type { TeamIdeaList, TeamIdeaText, TeamTrelloChange, TeamTrelloResult, TeamTrelloScope } from '../shared/team-trello';
+import { checkedReturnedIdeas, checkedTeamTransfer, TEAM_TRANSFER_ANSWER_BYTES } from './team-idea-transfer';
+import type { IdeaTransfer, ReturnedIdea } from '../shared/idea-transfer';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT } from './project-planning-store';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
@@ -73,7 +75,8 @@ import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource }
 import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
-import { checkedBriefRequest, checkedCardBrief } from './team-card-brief';
+import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
+import { CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE, checkedCardDetails, emptyCardDetails, type TeamCardDetails } from '../shared/new-card';
 import { checkedDescriptionReceipt, checkedDescriptionRequest, checkedDescriptionReview, checkedDescriptionVersion, DESCRIPTION_VERSION,
   type DescriptionAccept, type DescriptionReceipt, type DescriptionRequest, type DescriptionReview, type DescriptionTarget,
   type DescriptionVersionQuery, type DescriptionVersionText } from '../shared/team-card-description';
@@ -96,6 +99,8 @@ import { checkedColumnChange, checkedColumnReceipt, TEAM_COLUMN_BYTES, validColu
   type TeamBoardColumn, type TeamColumnChange, type TeamColumnReceipt } from '../shared/team-board-column';
 import { checkedColumnOrder, checkedColumnOrderReceipt, validColumnOrder,
   type TeamColumnOrder, type TeamColumnOrderReceipt } from '../shared/team-board-column';
+import { checkedColumnPlanReceipt, checkedTeamColumnPlan, columnLook, TEAM_COLUMN_PLAN_BYTES, validColumnPurpose,
+  type ColumnPlanReceipt, type TeamColumnPlan } from '../shared/column-plan';
 import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
   type ReviewTaskCommand } from '../shared/manager-review-task';
 import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
@@ -120,6 +125,7 @@ import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutation
 import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 import type { CardPriority } from '../shared/types';
 import { validCalendarDate } from '../shared/card-schedule';
+import { memberGithubReason, validGithubId, validGithubLogin, type MemberGithub } from '../shared/account-github';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -238,6 +244,8 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   columns: TeamBoardColumn[];
   supportsColumnSettings?: boolean;
   columnOrderRevision?: string;
+  supportsColumnPlan?: boolean;
+  supportsCardDetails?: boolean;
   supportsBoardChanges?: boolean;
   supportsTableEdits?: boolean;
   supportsCardArchive?: boolean;
@@ -275,6 +283,8 @@ export interface TeamProjectMember {
   canManageTask: boolean;
   canStartAgent: boolean;
   canShareResult?: boolean;
+  /** Only a service that confirms accounts sends it, and only to the owner and to this person. */
+  github?: MemberGithub;
   colorKey?: TeamMemberColor;
   colorRevision?: number;
   lastCardChangeAt?: string | null;
@@ -304,18 +314,20 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
   const ideas = command.source === 'ideas';
   const creating = ideas && command.action === 'apply';
   const placed = creating && !!command.place;
-  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) + Number(placed) || !planningDigest(data.digest) ||
+  const sorting = command.action === 'read' && !!command.sorting;
+  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) + Number(placed) + Number(sorting) || !planningDigest(data.digest) ||
       typeof data.canPlan !== 'boolean' || typeof data.canApply !== 'boolean' || (data.canPlan && !data.canApply) ||
       !excluded || Object.keys(excluded).length !== 3 ||
       ![excluded.archived, excluded.completed, excluded.locked].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) ||
       !Array.isArray(data.cards) || data.cards.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
-  if (ideas) {
-    if (!Array.isArray(data.ideaColumns) || data.ideaColumns.length > PLANNING_LIMIT ||
+  if (ideas || sorting) {
+    const columns = ideas ? data.ideaColumns : data.boardColumns;
+    if (!Array.isArray(columns) || columns.length > PLANNING_LIMIT ||
         (creating && data.created !== command.edits.length) ||
         (placed && (!Array.isArray(data.cardIds) || data.cardIds.length !== data.created || !data.cardIds.every(coordinationId) ||
           new Set(data.cardIds).size !== data.created))) throw Error(TEAM_ORDER_INVALID);
     const targets = new Set<string>();
-    for (const raw of data.ideaColumns) {
+    for (const raw of columns) {
       const col = record(raw);
       if (!col || Object.keys(col).length !== 2 || !coordinationId(col.id) || targets.has(col.id) ||
           !validPlanningText(col.name, 200, true)) throw Error(TEAM_ORDER_INVALID);
@@ -328,7 +340,9 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
     const details = command.action === 'read' && command.includeDescriptions;
     const excerpt = !!(details && card && 'description' in card);
     const limited = !!(details && card && 'descriptionTruncated' in card);
-    if (!card || Object.keys(card).length !== 6 + Number(excerpt) + Number(limited) ||
+    const area = !!(sorting && card && 'area' in card);
+    if (!card || Object.keys(card).length !== 6 + Number(excerpt) + Number(limited) + Number(area) ||
+        (area && !validPlanningText(card.area, 200, true)) ||
         (excerpt && (typeof card.description !== 'string' || card.description.length > 1600 ||
           /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(card.description))) ||
         (limited && card.descriptionTruncated !== true) || !coordinationId(card.id) || ids.has(card.id) ||
@@ -657,6 +671,8 @@ function sameMemberTransfer(left: MemberTransferManifest, right: MemberTransferM
     left.changedPaths.every((path, index) => path === right.changedPaths[index]);
 }
 
+const validCondition = (value: unknown): value is boolean | undefined => value === undefined || typeof value === 'boolean';
+
 /** Why a member has no code rights. Older coordinators send neither mark. */
 function codeMarks(item: Record<string, unknown>): Pick<TeamMember, 'planningOnly' | 'codePaused'> | null {
   const { planningOnly, codePaused } = item;
@@ -717,7 +733,9 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     if (item.supportsColumnSettings !== true) return basic;
     if (!validColumnRevision(column.revision) || !validColumnTint(column.tint))
       throw new Error('Coordinator returned an invalid team board.');
-    return { ...basic, revision: column.revision, tint: column.tint };
+    if ((column.purpose !== undefined && !validColumnPurpose(column.purpose)))
+      throw new Error('Coordinator returned an invalid team board.');
+    return { ...basic, revision: column.revision, tint: column.tint, ...columnLook(column) };
   });
   const columnIds = new Set(columns.map((column) => column.id));
   const archive = item.supportsCardArchive === true && item.cardArchiveVersion === ARCHIVE_VERSION;
@@ -807,6 +825,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
     ...(validColumnOrder(item.columnOrderRevision) ? { columnOrderRevision: item.columnOrderRevision } : {}),
+    ...(item.supportsColumnPlan === true && item.supportsColumnSettings === true && validColumnOrder(item.columnOrderRevision) ? { supportsColumnPlan: true } : {}),
+    ...(item.supportsCardDetails === true ? { supportsCardDetails: true } : {}),
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
     ...(archive && item.pendingArchiveRequests === true ? { pendingArchiveRequests: true } : {}),
@@ -1143,9 +1163,11 @@ export class TeamRemoteClient {
       displayName: member.displayName, role: member.role, coordinatorUrl, credential: input.credential });
   }
 
-  async inviteHostedMember(input: { workspaceId: string; projectId?: string; expectedMemberId?: string; role: AssignableTeamRole }):
-    Promise<{ inviteId: string; inviteSecret: string; shortCode?: string; coordinatorUrl: string; expiresAt: string }> {
+  async inviteHostedMember(input: Parameters<StudioAPI['inviteHostedMember']>[0]): ReturnType<StudioAPI['inviteHostedMember']> {
     if (!ASSIGNABLE_ROLES.includes(input.role)) throw new Error('Invalid invited team role.');
+    const { githubRequired } = input;
+    if (githubRequired !== undefined && githubRequired !== true && (githubRequired !== false || input.role !== 'planner'))
+      throw new Error('Only planning can do without a confirmed GitHub account.');
     const connection = await this.connections.get(input.workspaceId);
     if (!connection) throw new Error('This team workspace is not saved on this device.');
     if (input.expectedMemberId !== undefined && connection.memberId !== input.expectedMemberId)
@@ -1155,9 +1177,10 @@ export class TeamRemoteClient {
     const endpoint = input.projectId ? `/v1/projects/${input.projectId}/invitations` : '/v1/workspace/invitations';
     const session = { memberId: connection.memberId, fingerprint: sessionFingerprint(connection) };
     const value = record(await this.authenticated(input.workspaceId, endpoint,
-      { role: input.role }, MAX_RESPONSE, connection.memberId, 15_000, session));
+      { role: input.role, ...(githubRequired !== undefined && { githubRequired }) }, MAX_RESPONSE, connection.memberId, 15_000, session));
     await this.checkoutSession(input.workspaceId, session);
     if (!value || value.projectId !== input.projectId || typeof value.inviteId !== 'string' || !UUID.test(value.inviteId) ||
+      !validCondition(value.githubRequired) || (githubRequired !== undefined && value.githubRequired !== githubRequired) ||
       typeof value.secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.secret) ||
       typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt)))
       throw new Error('Coordinator returned an invalid invitation.');
@@ -1166,6 +1189,7 @@ export class TeamRemoteClient {
       typeof shortCode !== 'string' || !cloudShortCodePattern.test(shortCode)))
       throw new Error('Coordinator returned an invalid invitation.');
     return { inviteId: value.inviteId, inviteSecret: value.secret, ...(shortCode ? { shortCode } : {}),
+      ...(value.githubRequired !== undefined && { githubRequired: value.githubRequired }),
       coordinatorUrl: connection.coordinatorUrl, expiresAt: value.expiresAt };
   }
 
@@ -1181,11 +1205,13 @@ export class TeamRemoteClient {
         (row.projectId !== undefined && (typeof row.projectId !== 'string' || !UUID.test(row.projectId))) ||
         !['admin', 'editor', 'developer', 'viewer'].includes(String(row.role)) ||
         (row.planningOnly !== undefined && (row.planningOnly !== true || row.role !== 'developer')) ||
+        !validCondition(row.githubRequired) ||
         typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt)) ||
         typeof row.expiresAt !== 'string' || !Number.isFinite(Date.parse(row.expiresAt)))
         throw new Error('Coordinator returned an invalid invitation list.');
       return { id: row.id, role: row.role as ActiveTeamInvitation['role'],
         ...(row.planningOnly ? { planningOnly: true as const } : {}),
+        ...(row.githubRequired !== undefined && { githubRequired: row.githubRequired }),
         ...(typeof row.projectId === 'string' ? { projectId: row.projectId } : {}),
         createdAt: row.createdAt, expiresAt: row.expiresAt };
     });
@@ -1314,8 +1340,10 @@ export class TeamRemoteClient {
         canShareResult: project.canShareResult, canProposePlan: project.canProposePlan,
         canAcceptPlan: project.canAcceptPlan };
     });
+    const offers = record(value.protocolCapabilities);
     return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }),
-      ...(record(value.protocolCapabilities)?.planningRole === 1 ? { planningRole: true as const } : {}) };
+      ...(offers?.planningRole === 1 && { planningRole: true as const }),
+      ...(offers?.githubInvites === 1 && { githubInvites: true as const }) };
   }
 
   async cardBrief(input: TeamCardBriefRequest): Promise<TeamCardBrief | null> {
@@ -1840,23 +1868,26 @@ export class TeamRemoteClient {
   }
 
   async createCard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; columnId: string; title: string;
-    mutationId: string }): Promise<{ cardId: string; repeated: boolean }> {
+    mutationId: string; details?: TeamCardDetails }): Promise<{ cardId: string; repeated: boolean }> {
     if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
       typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
       /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
+    const entered = input.details && checkedCardDetails(input.details);
+    if (entered && withheldCardDescription(entered.description)) throw Error(CARD_DETAILS_PROTECTED);
+    const details = entered && !emptyCardDetails(entered) && { details: entered };
     const session = await this.cardCreationSession(input);
     const scope = { workspaceId: input.workspaceId, projectId: input.projectId,
       memberId: session.memberId, mutationId: input.mutationId };
     if (this.cardCreateOutbox) await this.cardCreateOutbox.enqueue({ ...scope,
-      columnId: input.columnId, title: input.title.trim(), cardId: null });
+      columnId: input.columnId, title: input.title.trim(), cardId: null, ...details });
     let response: unknown;
     try { response = await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards`, { columnId: input.columnId,
-        title: input.title.trim(), mutationId: input.mutationId }, MAX_RESPONSE, session.memberId, 15_000, session); }
+        title: input.title.trim(), mutationId: input.mutationId, ...details }, MAX_RESPONSE, session.memberId, 15_000, session); }
     catch (error) {
-      // HTTP 400 is a definitive validation rejection: the server transaction never created a card.
+      // HTTP 400 and 413 are definitive rejections: the server transaction never created a card.
       if (this.cardCreateOutbox && error instanceof Error &&
-        error.message === 'Coordinator request failed (HTTP 400).')
+        ['Coordinator request failed (HTTP 400).', CARD_DETAILS_TOO_LARGE].includes(error.message))
         await this.cardCreateOutbox.reject(scope);
       throw error;
     }
@@ -2317,16 +2348,19 @@ export class TeamRemoteClient {
     if (command.action === 'apply' && command.edits.some(edit => edit.area && suspiciousTeamPlanText(edit.area)))
       throw Error(TEAM_ORDER_INVALID);
     // An older coordinator rejects an unknown field. Ask before the first write and never drop a confirmed choice silently.
-    const capabilities = command.source === 'ideas' ?
-      record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities) : undefined;
-    const areas = capabilities?.ideaAreas === 1, placement = capabilities?.ideaPlacement === 1;
-    const cardReferences = capabilities?.cardReferences === 1;
+    const ideas = command.source === 'ideas';
+    const capabilities = record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities);
+    const sorting = !ideas && capabilities?.boardSorting === 1;
+    const areas = ideas ? capabilities?.ideaAreas === 1 : sorting, placement = ideas && capabilities?.ideaPlacement === 1;
+    const cardReferences = capabilities?.[ideas ? 'cardReferences' : 'boardReferences'] === 1;
     if (command.action === 'apply' && !cardReferences && command.edits.some(edit => edit.reference)) throw Error(PLANNING_CHANGED);
+    if (command.action === 'apply' && !sorting && command.edits.some(edit => edit.columnId)) throw Error(PLANNING_CHANGED);
     if (named && !areas || command.source === 'ideas' && command.action === 'apply' && command.place && !placement) throw Error(PLANNING_CHANGED);
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.
+    const request: PlanningChange = command.action === 'read' && sorting ? { ...command, sorting } : command;
     const data = await this.projectRead(input, projectPlanningPath(input),
-      command.action === 'read' && !command.source && !command.includeDescriptions ? undefined : command, 30_000, 32 * 1024 * 1024);
-    const inventory = checkedPlanningInventory(data, command);
+      request.action === 'read' && !request.source && !request.includeDescriptions && !request.sorting ? undefined : request, 30_000, 32 * 1024 * 1024);
+    const inventory = checkedPlanningInventory(data, request);
     return { ...inventory, ...(areas && { areas }), ...(placement && { placement }), ...(cardReferences && { cardReferences }) };
   }
 
@@ -2367,6 +2401,22 @@ export class TeamRemoteClient {
   async teamIdeaText(input: TeamTrelloScope & { ideaId: string }): Promise<TeamIdeaText> {
     if (![input.workspaceId, input.expectedMemberId, input.projectId, input.ideaId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
     return checkedTeamIdeaText(await this.projectRead(input, '/v1/projects/' + input.projectId + '/trello-ideas/' + input.ideaId), input.ideaId);
+  }
+
+  /** No answer means that this team server cannot take a transfer back yet. */
+  async teamTransfer(input: TeamTrelloScope): Promise<IdeaTransfer | null | undefined> {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+    if (record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.ideaTransfer !== 1) return undefined;
+    return checkedTeamTransfer(await this.projectRead(input, '/v1/projects/' + input.projectId + '/idea-transfer', undefined, 30_000,
+      TEAM_TRANSFER_ANSWER_BYTES), input.projectId);
+  }
+
+  async undoTeamTransfer(input: TeamTrelloScope, stamp: string): Promise<ReturnedIdea[]> {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+    if (record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.ideaTransfer !== 1)
+      throw Error('Dieser Teamserver kann eine Übernahme noch nicht zurücknehmen. Bitte den Teamserver aktualisieren.');
+    return checkedReturnedIdeas(await this.projectRead(input, '/v1/projects/' + input.projectId + '/idea-transfer',
+      { action: 'undo', stamp, confirmed: true }, 30_000, TEAM_TRANSFER_ANSWER_BYTES), input.projectId);
   }
 
   async boardReviews(input: { workspaceId: string; expectedMemberId: string; projectId: string },
@@ -2810,6 +2860,9 @@ export class TeamRemoteClient {
         (member.lastCardChangeAt !== undefined && member.lastCardChangeAt !== null &&
           (typeof member.lastCardChangeAt !== 'string' || !Number.isFinite(Date.parse(member.lastCardChangeAt)))))
         throw new Error('Coordinator returned an invalid project roster.');
+      const github = member.github === undefined ? undefined : record(member.github);
+      if (github !== undefined && (!github || !validGithubId(github.id) || !validGithubLogin(github.login)))
+        throw new Error('Coordinator returned an invalid project roster.');
       const lastCard = member.lastCardChangeCard === undefined || member.lastCardChangeCard === null
         ? member.lastCardChangeCard : record(member.lastCardChangeCard);
       if (member.lastCardChangeCard !== undefined && member.lastCardChangeCard !== null && !lastCard)
@@ -2826,6 +2879,7 @@ export class TeamRemoteClient {
         projectAccess: member.projectAccess, canEditDraft: member.canEditDraft,
         canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
         ...(typeof member.canShareResult === 'boolean' ? { canShareResult: member.canShareResult } : {}),
+        ...(github && { github: { id: github.id as string, login: github.login as string } }),
         colorKey: memberColor(member.id, member.colorKey as string | undefined),
         colorRevision: member.colorRevision === undefined ? undefined : member.colorRevision as number,
         lastCardChangeAt: member.lastCardChangeAt === undefined ? undefined : member.lastCardChangeAt as string | null,
@@ -3133,6 +3187,17 @@ export class TeamRemoteClient {
     return checkedColumnOrderReceipt(result, change);
   }
 
+  async applyColumnPlan(input: TeamColumnPlan): Promise<ColumnPlanReceipt> {
+    const plan = checkedTeamColumnPlan(input);
+    const { workspaceId, projectId, expectedMemberId } = plan;
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const result = await this.authenticated(workspaceId, `/v1/projects/${projectId}/board/columns/plan`,
+      { ...plan }, TEAM_COLUMN_PLAN_BYTES, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedColumnPlanReceipt(result);
+  }
+
   async changeBoardColumn(input: TeamColumnChange): Promise<TeamColumnReceipt> {
     const change = checkedColumnChange(input);
     if (change.name !== undefined && sharedTeamTitle(change.name) !== change.name) throw Error('Invalid request body');
@@ -3430,6 +3495,11 @@ export class TeamRemoteClient {
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
+    // A hosting service can ask for a confirmed GitHub account before someone gets more rights for code.
+    if (response.status === 409 && /\/(?:role|agent-start|result-sharing|repositories)$/.test(path)) {
+      const reason = memberGithubReason(record(await limitedJson(response.clone(), 2_048).catch(() => null))?.githubIssue);
+      if (reason) throw new Error(reason);
+    }
     if (!response.ok && path.includes('/discussion/manager-questions')) {
       if ([404, 405, 501].includes(response.status)) throw Error(questionsUnsupported);
       if (response.status === 409) throw Error(questionChanged);
@@ -3459,7 +3529,7 @@ export class TeamRemoteClient {
       if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');
       if (response.status === 413) throw Error(SNAPSHOT_TOO_LARGE);
     }
-    if (!response.ok && path.endsWith('/project-planning')) {
+    if (!response.ok && (path.endsWith('/project-planning') || path.endsWith('/idea-transfer'))) {
       if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
       if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
       if (response.status === 400) throw Error(TEAM_ORDER_INVALID);
@@ -3477,7 +3547,7 @@ export class TeamRemoteClient {
       if (path.endsWith('/manager/order') && response.status === 409) throw Error(TEAM_ORDER_CHANGED);
       if (path.endsWith('/manager/order') && response.status === 400) throw Error(TEAM_ORDER_INVALID);
     }
-    if (response.status === 409 && (path.endsWith('/joint-results') || path.endsWith('/column'))) {
+    if (response.status === 409 && (path.endsWith('/joint-results') || path.endsWith('/column') || path.endsWith('/columns/plan'))) {
       const detail = record(await limitedJson(response, 2_048).catch(() => null));
       if (detail?.error === 'Required review pending.') throw Error(pendingReview);
     }
@@ -3562,6 +3632,7 @@ export class TeamRemoteClient {
     if (response.status === 409 && /\/cards\/[^/]+\/trash$/.test(path) &&
       record(await limitedJson(response, 2_048))?.error === TRASH_PROTECTED) throw Error(TRASH_PROTECTED);
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
+    if (response.status === 413 && path.endsWith('/cards')) throw Error(CARD_DETAILS_TOO_LARGE);
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
     if (response.status === 423 && /\/(?:archive(?:-requests)?|trash)$/.test(path)) throw Error(ARCHIVE_LOCKED);
     if (response.status === 429 && /\/(?:archive-requests|trash)$/.test(path)) throw Error(ARCHIVE_LIMIT);

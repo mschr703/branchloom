@@ -104,7 +104,7 @@ export async function brainstormIdeas(store: StudioStore, input: BrainstormInput
   const context: { project?: string; readme?: string; board?: ReturnType<typeof compactBoardTitles> } = {};
   if (input.includeProject) {
     context.project = project.name;
-    const board = team && remote ? await remote.board({ projectId, ...team }) : undefined;
+    const board = team && remote ? await remote.board({ projectId, ...team, cards: 'all' }) : undefined;
     const cards = team ? board!.cards
       : store.db.prepare('SELECT title FROM cards WHERE project_id = ? AND archived_at IS NULL ORDER BY updated_at DESC, id')
         .all(projectId) as { title: string }[];

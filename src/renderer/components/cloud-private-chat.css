@@ -11,6 +11,16 @@
 .cloud-private-log { flex: 1; min-height: 64px; overflow: auto; overflow-wrap: anywhere; }
 .cloud-private-log strong { font-size: 13px; }
 .cloud-private-log p { white-space: pre-wrap; line-height: 1.55; margin: 4px 0 16px; }
+.cloud-private-log > div { margin-bottom: 20px; }
+.cloud-private-log > div > p:last-of-type { margin-bottom: 0; }
+.cloud-private-log ul { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+.cloud-private-log li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-width: 0; }
+.cloud-private-log li button {
+  min-width: 0; border: 0; padding: 4px 0; background: transparent; color: var(--text); font: inherit; font-size: 13px;
+  text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer;
+}
+.cloud-private-log > div > small { display: block; margin-top: 8px; }
+.cloud-private-log .pp-open { margin-top: 12px; }
 .cloud-private-compose { display: grid; gap: 8px; }
 .cloud-private-compose :is(select, textarea) {
   min-width: 0; padding: 8px; min-height: 40px; font: inherit; background: var(--surface);

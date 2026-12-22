@@ -9,7 +9,7 @@ import { accountText } from './account-language';
 import { SharedBoardIllustration } from './SharedBoardIllustration';
 import { Portrait, memberMonogram } from './TeamProfile';
 
-export type AccountPage = 'login' | 'register' | 'teams' | 'devices' | 'share' | 'join' | 'localTeam';
+export type AccountPage = 'login' | 'register' | 'teams' | 'devices' | 'share' | 'join' | 'localTeam' | 'github';
 export type AccountTarget = { page: AccountPage; code?: string; projectId?: string;
   resumeHosting?: boolean; preferredTeamId?: string };
 export const AccountActions = createContext<{

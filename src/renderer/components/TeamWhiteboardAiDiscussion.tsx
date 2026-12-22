@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useChatBesideCard } from './useChatPlacement';
 import { WhiteboardChatPanel, useSelectionChat, useSelectionLabels } from './WhiteboardChat';
+import { WhiteboardProposal, type ProposalReview } from './WhiteboardProposal';
+import { useProposalText } from './whiteboard-proposal-language';
 import type { TeamWhiteboardAiReply, TeamWhiteboardAiTurn, TeamWhiteboardManager } from '../../shared/team-whiteboard-ai';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
 import type { TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
@@ -13,9 +16,11 @@ function errorText(reason: unknown): string {
   return message.replace(/^Error invoking remote method '[^']+': Error: /u, '');
 }
 
-export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, snapshot, nodeIds, unavailable, canShare }: {
+export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, snapshot, nodeIds, unavailable, canShare, proposal }: {
   workspaceId: string; projectId: string; memberId: string; snapshot: TeamWhiteboardSnapshot;
   nodeIds: string[]; unavailable: boolean; canShare: boolean;
+  /** Edits this member can compare on the canvas. Missing where the host or the rights do not allow it. */
+  proposal?: { review: ProposalReview; busy: boolean; applied: boolean; onAsk(): void; onApply(): void; onShow(boxes: string[]): void };
 }) {
   const [question, setQuestion] = useState('');
   const chat = useSelectionChat();
@@ -76,6 +81,13 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
 
   useEffect(() => { setReviewRevision(null); }, [snapshot.revision, unavailable, protectedSource]);
 
+  const proposalText = useProposalText();
+  const comparing = !!proposal?.review.open;
+  // A floating chat would hide what is being compared. It stays beside the canvas for the rest of this conversation.
+  const [comparedInChat, setComparedInChat] = useState(false);
+  useEffect(() => { setComparedInChat(old => chat.active && (old || comparing)); }, [chat.active, comparing]);
+  const chatCovers = !useChatBesideCard(comparedInChat) && chat.active;
+  const applying = !!proposal?.busy, applied = !!proposal?.applied;
   const visible = chat.hosted ? chat.active : inlineOpen;
   useEffect(() => {
     if (!visible || unavailable) { setReviewRevision(null); setChecking(false); return; }
@@ -99,7 +111,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   // A host revision invalidates a visible model draft even if the box remains selected.
   useEffect(() => {
     const sourceReply = turns[0]?.reply;
-    if (!sourceReply) return;
+    if (!sourceReply || applying) return;
     const ids = new Set(sourceReply.sources.map((source) => source.id));
     const currentConnections = snapshot.edges.filter((edge) => ids.has(edge.sourceId) && ids.has(edge.targetId))
       .map((edge) => ({ id: edge.id, revision: edge.revision, sourceId: edge.sourceId,
@@ -111,14 +123,17 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     }) || JSON.stringify(currentConnections) !== JSON.stringify(sourceReply.connections)) {
       generation.current += 1;
       setReply(null); setTurns([]); setShareBody(''); setMutationId('');
-      setQuestion((current) => current || turns[turns.length - 1]?.question || '');
       setAsking(false); setSharing(false);
+      // The person changed these boxes by applying the proposal.
+      if (applied) return;
+      setQuestion((current) => current || turns[turns.length - 1]?.question || '');
       setError('Die ausgewählten Quellen wurden geändert. Bitte erneut fragen.');
     }
-  }, [snapshot, turns]);
+  }, [snapshot, turns, applying, applied]);
 
   function chooseProvider(next: typeof provider) {
     generation.current += 1;
+    proposal?.review.discard();
     setProvider(next); setReviewRevision(null);
     setReply(null); setTurns([]); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     if (next === 'ollama' && modelStatus === 'idle') void loadModels();
@@ -129,12 +144,14 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     const scope = generation.current;
     const asked = question.trim();
     const history = turns.slice(-4);
+    const current = proposal?.review.chosen ?? [];
+    proposal?.onAsk();
     setReviewRevision(null);
     setAsking(true); setReply(null); setShareBody(''); setMutationId(''); setError(''); setNotice('');
     try {
       const request = { workspaceId, projectId, nodeIds: [...nodeIds], question: asked, ...(history.length ? { history } : {}) };
       const result = await window.studio.discussTeamWhiteboardSelection(codex
-        ? { ...request, provider: 'codex', ...(selectedManager && { managerKey: selectedManager.key }), consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: snapshot.revision } }
+        ? { ...request, provider: 'codex', ...(selectedManager && { managerKey: selectedManager.key }), ...(current.length && { proposal: current }), consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: snapshot.revision } }
         : { ...request, model: model.trim(), thinkingMode });
       if (generation.current !== scope) return;
       if (result.workspaceId !== workspaceId || result.projectId !== projectId || result.memberId !== memberId ||
@@ -142,6 +159,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
         result.sources.map((source) => source.id).sort().join(':') !== idsKey)
         throw new Error('Die Antwort gehört zu einer anderen Team-Auswahl.');
       setReply(result);
+      proposal?.review.offer(result.proposal ?? []);
       setTurns([...history.slice(-3), { question: asked, reply: result }]);
       setQuestion('');
       if (result.citedNodeIds.length) setShareBody(`Zu ${result.sources.map((source) => source.title).join(' / ')}:\n${result.answer}\nQuellen: ${result.sources.filter((source) => result.citedNodeIds.includes(source.id)).map((source) => `${source.title} (Revision ${source.revision})`).join(', ')}`);
@@ -169,6 +187,10 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     } finally { if (generation.current === scope) setSharing(false); }
   }
 
+  const comparison = proposal && <>
+    <WhiteboardProposal team review={proposal.review} busy={applying} blocked={unavailable || asking}
+      onReveal={chatCovers ? chat.finish : undefined} onApply={proposal.onApply} onShow={proposal.onShow} />
+    {applied && !asking && !reply && <p className="team-wb-ai-notice" role="status">{proposalText.teamApplied}</p>}</>;
   const content = <>
     <label>{t[3]}<select data-team-wb-ai="provider" value={provider} disabled={checking || asking || sharing}
       onChange={event => chooseProvider(event.currentTarget.value as typeof provider)}>
@@ -217,14 +239,16 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
         <small>Erst dieser Klick sendet eine Nachricht. Die AI kann weder Nachrichten senden noch Pläne freigeben.</small>
       </details> : null}
     </div> : null}
+    {reply?.proposalRefused && <p className="team-wb-ai-error">{proposalText.refused}</p>}
+    {(!chat.hosted || chat.active) && comparison}
     {error ? <p className="team-wb-ai-error" role="alert">{error}</p> : null}
     {notice ? <p className="team-wb-ai-notice" role="status">{notice}</p> : null}
     <label>{turns.length ? 'Rückfrage an die AI' : 'Frage an die AI'}<textarea data-team-wb-ai="question" value={question} maxLength={2_000} rows={3} disabled={!provider || checking || asking || sharing}
-      onChange={(event) => { setQuestion(event.currentTarget.value); setReviewRevision(null); }} placeholder="Was sollten wir an diesem Plan klären?" /></label>
+      onChange={(event) => { setQuestion(event.currentTarget.value); setReviewRevision(null); }} placeholder={proposal && codex ? 'Was sollen wir klären oder umstellen?' : 'Was sollten wir an diesem Plan klären?'} /></label>
     {reviewing ? <div role="group" aria-label="Anfrage an Codex prüfen" className="team-wb-ai-share">
-      <p>Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {nodeIds.length} {nodeIds.length === 1 ? 'Box' : 'Boxen'}
+      <p>Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen{proposal ? ', Planstatus und Lage' : ' und Planstatus'} von {nodeIds.length} {nodeIds.length === 1 ? 'Box' : 'Boxen'}
         {nodeIds.length > 12 ? ' als kompakte Übersicht' : ''} und bis zu 24 Verbindungen an OpenAI.
-        {turns.length > 0 ? ' Die letzten Fragen und Antworten dieses Gesprächs werden mitgesendet (maximal vier).' : ''}</p>
+        {turns.length > 0 ? ' Die letzten Fragen und Antworten dieses Gesprächs werden mitgesendet (maximal vier).' : ''}{comparing ? ' Der offene Vorschlag wird mitgesendet.' : ''}</p>
       <button type="button" data-team-wb-ai="confirm" disabled={askDisabled} onClick={() => void ask()}>Einmal an Codex senden</button>{' '}
       <button type="button" onClick={() => setReviewRevision(null)}>Abbrechen</button>
     </div> : codex ? <button type="button" data-team-wb-ai="review" disabled={askDisabled}
@@ -234,9 +258,9 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
       {asking ? 'Prüft Quellen…' : turns.length ? 'Rückfrage aus Quellen' : 'Antwort aus Quellen'}
     </button>}
   </>;
-  return <WhiteboardChatPanel chat={chat} titles={nodeIds.map(id => snapshot.nodes.find(n => n.id === id)?.title ?? '…')}
+  return <><WhiteboardChatPanel chat={chat} titles={nodeIds.map(id => snapshot.nodes.find(n => n.id === id)?.title ?? '…')}
     inline={<details className="team-wb-ai-discussion" onToggle={event => setInlineOpen(event.currentTarget.open)}>
       <summary>Auswahl mit AI besprechen</summary>{content}</details>}>
     <div className="team-wb-ai-discussion">{content}</div>
-  </WhiteboardChatPanel>;
+  </WhiteboardChatPanel>{chat.hosted && !chat.active && comparison}</>;
 }

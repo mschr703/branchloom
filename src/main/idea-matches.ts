@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { IdeaMatchCandidate, IdeaMatchKind, IdeaMatchLink, IdeaMatchPreview } from '../shared/idea-matches';
+import type { IdeaMatchCandidate, IdeaMatchKind, IdeaMatchLink, IdeaMatchOrigin, IdeaMatchPreview } from '../shared/idea-matches';
 import { listIdeas } from './ideas';
 import type { StudioStore } from './store';
 
@@ -24,17 +24,17 @@ const normalize = (value: string): string => value.normalize('NFKD').replace(/[\
 const words = (value: string): Set<string> => new Set(normalize(value).split(/\s+/).filter((word) => word.length >= 3 && !STOP.has(word)));
 
 /** Deliberately conservative lexical title match. It never asks a model or sends project data away. */
-export function titleMatch(a: string, b: string): { score: number; reason: string } | null {
+export function titleMatch(a: string, b: string): { score: number; sharedWords: number | null } | null {
   const left = normalize(a);
   const right = normalize(b);
   if (!left || !right) return null;
-  if (left === right) return { score: 100, reason: 'Gleicher Titel' };
+  if (left === right) return { score: 100, sharedWords: null };
   const leftWords = words(a);
   const rightWords = words(b);
   const shared = [...leftWords].filter((word) => rightWords.has(word)).length;
   const union = new Set([...leftWords, ...rightWords]).size;
   if (shared < 2 || !union || shared / union < 0.45) return null;
-  return { score: Math.round(100 * shared / union), reason: `${shared} gemeinsame Titelbegriffe` };
+  return { score: Math.round(100 * shared / union), sharedWords: shared };
 }
 
 function signature(target: SourceRow, source: SourceRow, kind: IdeaMatchKind): string {
@@ -63,9 +63,8 @@ function sources(store: StudioStore, projectId: string): { ideas: SourceRow[]; c
   return { ideas: ideas.slice(0, 2000), cards: cards.slice(0, 2000), limited: ideas.length > 2000 || cards.length > 2000 };
 }
 
-function origin(kind: IdeaMatchKind, row: SourceRow): string {
-  if (kind === 'idea') return `${row.trello_id ? 'Trello → Ideenraum' : 'Ideenraum'}${row.card_id ? ' · Board-Karte vorhanden' : ''}`;
-  return row.trello_id ? 'Trello → Board' : 'Board';
+function origin(row: SourceRow | undefined): IdeaMatchOrigin {
+  return { fromTrello: Boolean(row?.trello_id), hasCard: Boolean(row?.card_id) };
 }
 
 export function previewIdeaMatches(store: StudioStore, input: { projectId: string; ideaId: string }): IdeaMatchPreview {
@@ -93,14 +92,14 @@ export function previewIdeaMatches(store: StudioStore, input: { projectId: strin
     if (kind === 'idea' && canonicalIds.has(row.id)) continue;
     const matched = titleMatch(target.title, row.title);
     if (!matched) continue;
-    candidates.push({ kind, id: row.id, title: row.title, body: row.body, origin: origin(kind, row), archived: Boolean(row.archived_at), reason: matched.reason,
-      signature: signature(target, row, kind), score: matched.score });
+    candidates.push({ kind, id: row.id, title: row.title, body: row.body, ...origin(row), archived: Boolean(row.archived_at),
+      sharedWords: matched.sharedWords, signature: signature(target, row, kind), score: matched.score });
   }
   candidates.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title, 'de') || a.id.localeCompare(b.id));
   const resolvedLinks: IdeaMatchLink[] = links.map((link) => {
     const row = (link.source_kind === 'idea' ? ideas : cards).find((item) => item.id === link.source_id);
-    return { kind: link.source_kind, id: link.source_id, title: row?.title ?? 'Quelle nicht mehr vorhanden',
-      origin: row ? origin(link.source_kind, row) : 'Quelle fehlt', linkedAt: link.linked_at, available: Boolean(row) };
+    return { kind: link.source_kind, id: link.source_id, title: row?.title ?? null,
+      ...origin(row), linkedAt: link.linked_at, available: Boolean(row) };
   });
   return { idea, candidates: candidates.slice(0, 12).map(({ score: _score, ...candidate }) => candidate), links: resolvedLinks, limited };
 }

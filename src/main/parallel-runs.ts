@@ -9,6 +9,7 @@ import { projectPauseRequested } from './project-pause';
 import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { teamCoordinationBlocker } from './team-coordination';
+import { deviceFullMessage, deviceRunCount, deviceRunLimit } from './device-runs';
 import { workflowPrerequisites } from './team-workflow-progress';
 
 const DEFAULT_CAPACITY = 2;
@@ -254,7 +255,11 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   if (occupied) blockers.push(occupied.state === 'stopped'
     ? 'Stopp angefordert. Warte, bis der Agent beendet ist.'
     : 'Auf dieser Karte läuft bereits ein Agent.');
-  if (running.length >= capacity) blockers.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Plätzen belegt.`);
+  const slots: string[] = [];
+  if (running.length >= capacity) slots.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Plätzen belegt.`);
+  const device = { limit: deviceRunLimit(store.db), running: deviceRunCount(store.db) };
+  if (device.limit !== null && device.running >= device.limit) slots.push(deviceFullMessage(device.running, device.limit));
+  blockers.push(...slots);
   if (proposedWorktreePath !== undefined && (running.some((row) => !row.worktree_path) || (running.length > 0 && !proposedWorktreePath))) blockers.push('Parallele Kartenläufe brauchen für jede laufende Karte einen eigenen Git-Worktree.');
   if (proposedWorktreePath && running.some((row) => row.worktree_path?.toLocaleLowerCase() === proposedWorktreePath.toLocaleLowerCase())) blockers.push('Ein anderer Agent benutzt denselben Worktree.');
   for (const item of depends) if (item.status === 'blocked') {
@@ -265,7 +270,8 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   }
   return { cardId, projectId: card.projectId, capacity, runningCount: running.length,
     running: running.map((row) => ({ cardId: row.card_id, title: row.title, sessionId: row.session_id, worktreePath: row.worktree_path })),
-    dependency: depends[0] ?? null, dependencies: depends, blockers, canStart: blockers.length === 0 };
+    dependency: depends[0] ?? null, dependencies: depends, blockers, canStart: blockers.length === 0,
+    device, waitsForSlot: slots.length > 0 && blockers.length === slots.length };
 }
 
 /** After graph validation, timestamp a new edge strictly after any old approval of the same pair.

@@ -9,7 +9,9 @@ import { IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoard
   type IdeaSelectionPreview, type IdeaSynthesisPreview } from '../shared/ideas';
 import { resolveAgentLauncher } from './agent-launcher';
 import { requireProjectRecipient } from './project-chat-recipient';
+import { installIdeaOrder } from './idea-order';
 import { ideaSplitRoles, installIdeaSplits } from './idea-split';
+import { knownChoices, knownReview } from './project-planning-held';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -168,6 +170,9 @@ export function installIdeas(db: Database.Database): void {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_synthesis_review_token ON ideas(synthesis_review_token) WHERE synthesis_review_token IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_create_token ON ideas(create_token) WHERE create_token IS NOT NULL');
   installIdeaSplits(db);
+  installIdeaOrder(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS idea_transfers (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, transferred_at TEXT NOT NULL, rows_json TEXT NOT NULL)`);
 }
 
 export function listIdeas(store: StudioStore, projectId: string): Idea[] {
@@ -180,21 +185,27 @@ export function listIdeas(store: StudioStore, projectId: string): Idea[] {
       AND n.plan_state = 'accepted' AND n.card_id IS NULL
     ORDER BY n.updated_at DESC, n.id DESC LIMIT 1
   ) AS accepted_plan_node_id FROM ideas i WHERE i.project_id = ? ORDER BY i.updated_at DESC, i.id DESC`)
-    .all(projectId) as Array<IdeaRow & { accepted_plan_node_id: string | null }>;
-  const lists = new Map((store.db.prepare('SELECT idea_id, source_body FROM trello_idea_imports WHERE project_id = ? AND source_body IS NOT NULL')
-    .all(projectId) as Array<{ idea_id: string; source_body: string }>).map((row) => [row.idea_id, importedList(row.source_body)]));
+    .all(projectId) as Array<IdeaRow & { accepted_plan_node_id: string | null; own_position: number | null }>;
+  const sources = new Map((store.db.prepare('SELECT idea_id, source_body FROM trello_idea_imports WHERE project_id = ? AND source_body IS NOT NULL')
+    .all(projectId) as Array<{ idea_id: string; source_body: string }>).map((row) => [row.idea_id, row.source_body]));
+  const choices = new Map(knownChoices(store, { projectId, source: 'ideas' }).map((row) => [row.id, row]));
   return rows.map((row) => {
     const split = splits.get(row.id);
-    const trelloList = lists.get(split && split.role !== 'source' ? split.sourceId : row.id);
+    const source = sources.get(split && split.role !== 'source' ? split.sourceId : row.id);
+    const trelloList = source && importedLine(source, 'Trello-Liste');
+    const labels = source && importedLine(source, 'Trello-Labels');
+    const review = knownReview(row.title, choices.get(row.id));
     return { ...idea(row), acceptedPlanNodeId: row.accepted_plan_node_id, mergedIntoIdeaId: linked.get(row.id) ?? null,
-      ...(trelloList && { trelloList }), ...(split && { split }) };
+      ...(trelloList && trelloList !== 'Unbekannt' && { trelloList }), ...(labels && { labels }), ...(review && { review }),
+      ...(row.own_position !== null && { position: row.own_position }), ...(split && { split }) };
   });
 }
 
 /** The import writes its source lines last, so a quote inside of the description never wins. */
-function importedList(source: string): string | undefined {
-  const name = [...source.matchAll(/^Trello-Liste: (.+)$/gm)].at(-1)?.[1]?.trim();
-  return name === 'Unbekannt' ? undefined : name;
+function importedLine(source: string, name: 'Trello-Liste' | 'Trello-Labels'): string | undefined {
+  const start = [...source.matchAll(/^Trello-Liste: /gm)].at(-1)?.index;
+  const lines = start === undefined ? [] : source.slice(start).split('\n');
+  return lines.find((line) => line.startsWith(name + ': '))?.slice(name.length + 2).trim();
 }
 
 /** Review exactly which saved, still-open notes a joint conversation will send. */

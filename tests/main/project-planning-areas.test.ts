@@ -89,7 +89,7 @@ it('keeps confirmed topics as the area of new cards and remembers them for ideas
   expect(now().store.snapshot(projectId).cards.find(card => card.title === titles[3])!.planningArea).toBe('Wirtschaft');
 }, 20_000);
 
-it('accepts an area only for new cards, as one short line', () => {
+it('accepts an area only as one short line, for new and existing cards', () => {
   const { projectId, now } = local();
   const { store } = now();
   const columnId = store.snapshot(projectId).columns[0]!.id;
@@ -100,10 +100,12 @@ it('accepts an area only for new cards, as one short line', () => {
   for (const area of ['', ' ', ' Welt', 'Welt\nWirtschaft', 'x'.repeat(81), 7, null, undefined]) expect(apply(area)).toThrow(TEAM_ORDER_INVALID);
   const existing = store.createCard({ projectId, columnId, title: 'Vorhanden' });
   const board = projectPlanningData(store, projectId, { action: 'read' });
-  expect(board.areas).toBeUndefined();
-  expect(() => projectPlanningData(store, projectId, { action: 'apply', digest: board.digest, reorder: false, confirmed: true,
-    edits: [{ id: existing.id, priority: 'high', after: [], area: 'Welt' }] })).toThrow(TEAM_ORDER_INVALID);
-  expect(store.snapshot(projectId).cards).toMatchObject([{ title: 'Vorhanden', planningArea: null }]);
+  const change = (area: unknown) => () => projectPlanningData(store, projectId, { action: 'apply', digest: board.digest, reorder: false, confirmed: true,
+    edits: [{ id: existing.id, priority: 'high', after: [], area: area as string }] });
+  for (const area of ['', ' Welt', 'Welt\nWirtschaft', 'x'.repeat(81), null, undefined]) expect(change(area)).toThrow(TEAM_ORDER_INVALID);
+  expect(store.snapshot(projectId).cards).toMatchObject([{ title: 'Vorhanden', planningArea: null, priority: 'none' }]);
+  change('Welt')();
+  expect(store.snapshot(projectId).cards).toMatchObject([{ title: 'Vorhanden', planningArea: 'Welt', priority: 'high' }]);
 });
 
 async function team(options: { old?: boolean; second?: string } = {}) {

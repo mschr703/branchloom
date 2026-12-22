@@ -14,7 +14,7 @@ export interface TeamProjects {
   projects: SharedProjectTarget[];
   connections: SavedTeamConnection[];
   // A null entry is an explicit denial. A missing entry can still be in flight or offline.
-  checked: Map<string, { memberId: string; workspaceName?: string; role: SavedTeamConnection['role'] } | null>;
+  checked: Map<string, { memberId: string; workspaceName?: string; role: SavedTeamConnection['role']; planningOnly?: true } | null>;
   loading: boolean;
   unavailable: number;
 }
@@ -73,7 +73,7 @@ export function useTeamProjects(epoch: number) {
               checked.set(workspaceId, null);
               unavailable++;
             } else {
-              checked.set(workspaceId, { memberId, workspaceName, role: member.role });
+              checked.set(workspaceId, { memberId, workspaceName, role: member.role, planningOnly: member.planningOnly });
               for (const project of projects) {
                 targets.set(`${workspaceId}/${project.id}`, { workspaceId, projectId: project.id,
                   projectName: project.name, expectedMemberId: memberId, ...(project.archived ? { archived: true } : {}),

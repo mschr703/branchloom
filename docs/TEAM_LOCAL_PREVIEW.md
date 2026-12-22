@@ -18,6 +18,30 @@ Open your profile and select **Password and sessions**. If the server offers **T
 
 After a correct password, sign-in requests a new code. A code can only be used once. If you have lost the authenticator, choose **Lost your authenticator?** and enter your account name, password and recovery code. This removes the factor and signs out all devices. Sign in again and set up a new factor. This procedure does not replace a forgotten password.
 
+## Confirm your GitHub account
+
+If the server offers it, your profile shows **GitHub account**. **Connect GitHub** requests a short code. Sign in to GitHub in your browser, enter the code at `github.com/login/device` and confirm it there. Branchloom opens only this fixed address and never asks for a GitHub password. Only enter a code that you requested yourself.
+
+The server learns the name and number of the account and shows the name next to your profile. This gives no access to repositories and does not change any permission on GitHub. One GitHub account belongs to one Branchloom profile. A team can require a confirmed account for code access. You need none for local projects or for planning only.
+
+Leaving the page or choosing **Cancel** ends the attempt, so a later confirmation connects nothing. A declined or expired code connects nothing either. **Disconnect** first names the effect: teams that require a confirmed account block your code actions until you connect one again, while planning and team access remain.
+
+### Invite with a role and a GitHub condition
+
+On such a server, **GitHub connection required** stands directly below the role of a new invitation. It is set and fixed for every role. Only **Planning only** lets you clear it, and choosing another role sets it again. The server decides when the code is created, when it is used and before any later role with code. The list of open invitations shows the saved condition.
+
+The invited person first sees the team, project, role and condition, and confirms the GitHub account only then. The name for the team follows after that. If the connection is removed in the meantime, the server refuses the code without using it up. The person can connect again and continue on the same page.
+
+**Planning only** lets someone edit drafts and suggest plans. Source code, code results and agent starts stay blocked, even with a connected GitHub account. People who joined earlier keep their access.
+
+### Change a role later
+
+Owners can move a member to **Planning only** in **Team → Members**, or back to another role. On a server that confirms accounts, the list shows the GitHub account below the role. Only the owner and that person can see it. There, moving from planning only to any other role, or to a role with more rights for code, waits until the member has confirmed an account. The same goes for granting agent starts, result sharing, project editing or a repository. Branchloom names the missing step instead of a general error.
+
+Planning only ends code rights in Branchloom at once. Access that already exists on GitHub is not touched. Revoke it separately if needed. After a return to another role, agent starts and repositories are granted again on purpose.
+
+If a member removes their GitHub connection, their code actions pause in teams that require it. The list says so, and the member finds **Connect GitHub** right there. Planning and team access remain. A repository invitation starts with the confirmed account, and another account is refused before GitHub sends anything.
+
 ## Keep a reading copy of a project
 
 While the project is accessible, open your profile, manage a team you own, then expand **Take your plan offline**. Choose a project and save it under a new JSON filename. You need a working connection to a compatible coordinator. A locally hosted team needs its listener running. A different signed-in account or a session change during the file dialog cancels the request.

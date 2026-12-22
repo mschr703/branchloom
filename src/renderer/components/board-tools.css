@@ -2,6 +2,7 @@
 :root[data-theme] .board-page .board-project-identity { flex: 1 1 150px; }
 :root[data-theme] .board-project-masthead .board-header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 :root[data-theme] .board-project-masthead .board-more-tools > summary { min-width: 34px; padding-inline: 8px; justify-content: center; }
+.board-more-tools > summary > svg { flex: none; }
 :root[data-theme] .board-project-masthead .board-more-tools-content { width: min(250px, calc(100vw - 32px)); }
 :root[data-theme] .board-project-masthead .board-more-tools-content > button,
 :root[data-theme] .board-project-masthead .board-view-tabs > button {

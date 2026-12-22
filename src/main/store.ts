@@ -23,16 +23,20 @@ import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installCardTrash, linkedInProjectChat, trashSummary } from './card-trash';
 import { installCardReferences, referenceIds } from './card-reference-lock';
+import { installCardStateSources, stateSources } from './card-state-source';
 import { installSessionRecovery } from './session-recovery';
 import { installLaunchObservations } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
 import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
+import { installDeviceRuns } from './device-runs';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
 import { installTaskRevisions } from './task-revisions';
 import { columnOrderRevision, installTeamColumnRevisions } from './team-board-column';
+import { applyColumnPlan, installColumnLook } from './column-plan';
+import { columnLook } from '../shared/column-plan';
 import { installCardConversation } from './card-conversation';
 import { installCardComponentChoices } from './card-component-choice';
 import { installIntegrationQueue } from './integration-queue';
@@ -135,7 +139,7 @@ function planningText(value: string | null, label: string, max: number): string 
 }
 
 interface ProjectRow { id: string; name: string; path: string; created_at: string }
-interface ColumnRow { id: string; project_id: string; name: string; position: number; auto_start: number; agent_id: string | null; model: string | null; effort: ColumnEffort | null; tint: ColumnTint }
+interface ColumnRow { id: string; project_id: string; name: string; position: number; auto_start: number; agent_id: string | null; model: string | null; effort: ColumnEffort | null; tint: ColumnTint; purpose: string; symbol: string }
 interface CardRow { id: string; project_id: string; column_id: string; title: string; description: string; priority: CardPriority; labels_json: string; wireframe_required: number; position: number; created_at: string; updated_at: string; archived_at: string | null; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null; planning_area: string | null; next_step: string | null }
 interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number; role: AgentRole | null }
 interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; last_output_at: string | null; worktree_path: string | null; codex_thread_id: string | null; codex_ephemeral: number }
@@ -149,7 +153,7 @@ interface NoteRow { id: string; project_id: string; title: string; body: string;
 interface AttachmentRow { id: string; card_id: string; path: string; name: string; size: number; added_at: string }
 
 const project = (row: ProjectRow): Project => ({ id: row.id, name: row.name, path: row.path, createdAt: row.created_at });
-const column = (row: ColumnRow): Column => ({ id: row.id, projectId: row.project_id, name: row.name, position: row.position, autoStart: asBool(row.auto_start), agentId: row.agent_id, model: row.model, effort: row.effort, tint: row.tint });
+const column = (row: ColumnRow): Column => ({ id: row.id, projectId: row.project_id, name: row.name, position: row.position, autoStart: asBool(row.auto_start), agentId: row.agent_id, model: row.model, effort: row.effort, tint: row.tint, ...columnLook(row) });
 const columnTint = (value: unknown): ColumnTint => {
   if (value === 'default' || value === 'lilac' || value === 'blue' || value === 'sand' || value === 'coral') return value;
   throw new Error('Invalid column color.');
@@ -305,6 +309,7 @@ export class StudioStore {
     if (!columnColumns.some((item) => item.name === 'effort')) this.db.exec('ALTER TABLE columns ADD COLUMN effort TEXT');
     if (!columnColumns.some((item) => item.name === 'tint')) this.db.exec("ALTER TABLE columns ADD COLUMN tint TEXT NOT NULL DEFAULT 'default'");
     installTeamColumnRevisions(this.db);
+    installColumnLook(this.db);
     installWhiteboard(this.db);
     installWhiteboardImages(this.db);
     installWhiteboardFreeLines(this.db);
@@ -365,6 +370,7 @@ export class StudioStore {
     installDevEnvironments(this);
     installDevAccounts(this.db);
     installParallelRuns(this.db);
+    installDeviceRuns(this.db);
     installWorkflowPlans(this.db);
     installWorkflowRounds(this.db);
     installTeamWorkflowPlans(this.db);
@@ -375,6 +381,7 @@ export class StudioStore {
     installTeamRepairs(this.db);
     installTeamFollowStarts(this.db);
     installCardReferences(this.db);
+    installCardStateSources(this.db);
     installVisualChecks(this.db);
     installDesignInvitations(this.db);
     installDesignGuide(this.db);
@@ -515,7 +522,7 @@ export class StudioStore {
     }
     return parseProjectPackage(JSON.stringify({
       format: 'jarvis-studio-project', version: 3, name: snapshot.project.name,
-      columns: snapshot.columns.map((item) => ({ id: item.id, name: item.name, position: item.position, tint: item.tint ?? 'default' })),
+      columns: snapshot.columns.map((item) => ({ id: item.id, name: item.name, position: item.position, tint: item.tint ?? 'default', ...columnLook(item) })),
       cards: snapshot.cards.map((item) => ({ id: item.id, columnId: item.columnId, title: item.title, description: item.description, priority: item.priority, labels: item.labels, position: item.position, archived: item.archivedAt !== null, criteria: criteriaByCard.get(item.id) ?? [] })),
       notes: snapshot.notes.map((item) => ({ title: item.title, body: item.body, tags: item.tags, links: item.links })),
       ...exportProjectWorkflows(this, snapshot),
@@ -530,11 +537,11 @@ export class StudioStore {
       const columnIds = new Map<string, string>();
       const cardIds = new Map<string, string>();
       const stamp = now();
-      const insertColumn = this.db.prepare('INSERT INTO columns (id, project_id, name, position, auto_start, agent_id, model, effort, tint) VALUES (?, ?, ?, ?, 0, NULL, NULL, NULL, ?)');
+      const insertColumn = this.db.prepare('INSERT INTO columns (id, project_id, name, position, auto_start, agent_id, model, effort, tint, purpose, symbol) VALUES (?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?)');
       for (const item of data.columns) {
         const id = randomUUID();
         columnIds.set(item.id, id);
-        insertColumn.run(id, created.id, item.name, item.position, item.tint ?? 'default');
+        insertColumn.run(id, created.id, item.name, item.position, item.tint ?? 'default', item.purpose ?? '', item.symbol ?? 'default');
       }
       const insertCard = this.db.prepare('INSERT INTO cards (id, project_id, column_id, title, description, position, created_at, updated_at, archived_at, priority, labels_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
       for (const item of data.cards) {
@@ -571,10 +578,12 @@ export class StudioStore {
       .get(projectId) as { workspaceId: string } | undefined;
     const trash = team ? undefined : trashSummary(this.db, projectId);
     const references = referenceIds(this.db, projectId);
+    const confirmed = stateSources(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
       ...(references.length ? { references } : {}),
+      ...(Object.keys(confirmed).length ? { stateSources: confirmed } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column),
       cards: rows.map(card),
@@ -907,6 +916,7 @@ export class StudioStore {
       return this.column(current.id);
     }).immediate();
   }
+  applyColumnPlan(input: import('../shared/column-plan').ColumnPlan) { return applyColumnPlan(this, input); }
   deleteColumn(id: string): void {
     this.db.transaction(() => {
       const target = this.column(id);

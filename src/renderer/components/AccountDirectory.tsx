@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowUpRight, ChevronRight, Cloud, Folder, KeyRound, Laptop, LogOut, Pencil, Plus, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Cloud, Folder, GitBranch, KeyRound, Laptop, LogOut, Pencil, Plus, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
 import { communityPageUrl } from '../../shared/community-page';
 import type { Membership, PersonalAccount } from '../../shared/personal-account';
@@ -8,9 +8,11 @@ import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
 import { choiceLabels } from '../project-choice';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
-import { teamAccessText } from './team-access-language';
+import { teamAccessText, teamRoleName } from './team-access-language';
 import { teamAccountText } from './team-account-language';
 import { accountText } from './account-language';
+import { githubText } from './account-github-language';
+import type { GithubAccount } from './AccountGithub';
 import { LocalPlanBackups } from './LocalPlanBackups';
 import { OpenPlanCopy } from './TeamPlanFile';
 import { ProfileFace } from './AccountProfile';
@@ -33,7 +35,8 @@ export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirec
     if (confirmed?.memberId !== team.memberId) return { ...team, source: 'personal', access: undefined };
     const projects = shared.filter(p => p.workspaceId === team.workspaceId && p.expectedMemberId === team.memberId && !p.archived)
       .map(p => ({ id: p.projectId, name: p.projectName }));
-    return { ...team, source: 'personal', projects, role: confirmed.role ?? team.role };
+    return { ...team, source: 'personal', projects,
+      ...(confirmed.role && { role: confirmed.role, planningOnly: confirmed.planningOnly }) };
   });
   const ids = new Set(owned.map(team => team.workspaceId));
   const other = connections.flatMap((c): AccountTeam[] => {
@@ -41,8 +44,9 @@ export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirec
     const matching = shared.filter(p => p.workspaceId === c.workspaceId && p.expectedMemberId === c.memberId && !p.archived);
     if (!matching.length) return [];
     const cloud = !!origin && c.coordinatorUrl === origin + '/cloud';
+    const confirmed = checked?.get(c.workspaceId);
     return [{ source: cloud ? 'cloud' : 'remote', memberId: c.memberId, displayName: c.displayName,
-      role: c.role, workspaceId: c.workspaceId, workspaceName: matching[0]!.workspaceName || matching[0]!.projectName,
+      role: c.role, ...(confirmed?.memberId === c.memberId && confirmed.planningOnly && { planningOnly: true }), workspaceId: c.workspaceId, workspaceName: matching[0]!.workspaceName || matching[0]!.projectName,
       projects: matching.map(p => ({ id: p.projectId, name: p.projectName })) }];
   });
   const all = [...linked, ...other, ...owned];
@@ -80,16 +84,16 @@ function CloudBeta({ redeem }: { redeem: () => void }) {
   </section>;
 }
 
-export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut, showCloudBeta, canRedeem, accountOffline }: {
-  personal: PersonalAccount | null; teams: AccountTeam[]; showCloudBeta?: boolean; canRedeem?: boolean; accountOffline?: boolean;
-  go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security' | 'redeemBeta') => void;
+export function AccountDirectory({ personal, github, teams, go, open, publish, add, signedOut, showCloudBeta, canRedeem, accountOffline }: {
+  personal: PersonalAccount | null; github?: GithubAccount['status']; teams: AccountTeam[]; showCloudBeta?: boolean; canRedeem?: boolean; accountOffline?: boolean;
+  go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security' | 'github' | 'redeemBeta') => void;
   open: (team: AccountTeam, id?: string) => void; publish: (team: AccountTeam) => void;
   add: (team: AccountTeam) => void; signedOut: () => void;
 }) {
   const language = useUiLanguage();
   const t = accountText(language);
   const a = teamAccessText[language];
-  const roles = { owner: t('owner'), admin: a.admin, editor: a.member, developer: a.developer, viewer: a.viewer };
+  const g = githubText(language);
   const person = personal?.account;
   const inactive = accountOffline ? [] : personal?.inactiveOwnedTeams ?? [];
   const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
@@ -98,15 +102,22 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
   return <div className="account-directory">
     {person ? <div className="account-line">
       <ProfileFace name={person.displayName} photo={person.picture} />
-      <div className="account-primary"><strong>{person.displayName}</strong><small>@{person.username}</small></div>
+      <div className="account-primary"><strong>{person.displayName}</strong><small>@{person.username}</small>
+        {github?.connection && <small>GitHub: <bdi>{github.connection.login}</bdi></small>}</div>
       <button className="text-button" type="button" onClick={() => go('edit')}><Pencil size={15} />{t('edit')}</button>
     </div> : <div className="account-line">
       <button type="button" className="primary-button" onClick={() => go('login')}>{t('login')}</button>
       <button type="button" className="text-button" onClick={() => go('register')}>{t('register')}</button>
     </div>}
-    {person && <button type="button" className="account-project" onClick={() => go('security')}>
-      <ShieldCheck size={16} aria-hidden />{teamAccountText[language].security}<ChevronRight size={16} aria-hidden />
-    </button>}
+    {person && <div>
+      <button type="button" className="account-project" onClick={() => go('security')}>
+        <ShieldCheck size={16} aria-hidden />{teamAccountText[language].security}<ChevronRight size={16} aria-hidden />
+      </button>
+      {(github === null || github?.available || github?.connection) && <button type="button" className="account-project" onClick={() => go('github')}>
+        <GitBranch size={16} aria-hidden />{g('title')}{github && <span className="account-github-state">{g(github.connection ? 'on' : 'off')}</span>}
+        <ChevronRight size={16} aria-hidden />
+      </button>}
+    </div>}
     <div className="account-actions">
       <button type="button" className="secondary-button" onClick={() => go('join')}><KeyRound size={16} />{t('join')}</button>
       <button type="button" className="text-button" onClick={() => go('devices')}><Laptop size={16} />{t('devices')}</button>
@@ -130,7 +141,7 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
               <Icon size={20} aria-hidden="true" />
               <div className="account-primary">
                 <strong>{team.label ?? team.workspaceName}{team.source === 'cloud' && ' · ' + team.displayName}</strong>
-                <small>{local ? t('onDevice') : team.source === 'remote' ? a.team : 'Cloud'} · {roles[team.role]}</small>
+                <small>{local ? t('onDevice') : team.source === 'remote' ? a.team : 'Cloud'} · {team.role === 'owner' ? t('owner') : teamRoleName(language, team)}</small>
                 {team.source === 'personal' && <small>
                   {access ? until(owner ? access.kind === 'beta' ? 'betaUntil' : 'accessUntil' : 'viaTeam', access.endsAt) : t('accessUnknown')}
                 </small>}

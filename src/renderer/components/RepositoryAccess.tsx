@@ -2,8 +2,15 @@ import { useLayoutEffect, useState } from 'react';
 import { GitBranch, X } from 'lucide-react';
 import type { GitIdentity, ProjectRepository, RepoAccess, RepoChoice, RepoGrant, RepoScope, RepoTarget, RepoView } from '../../shared/project-repositories';
 import { useRepositories, type RepositorySession } from './useRepositories';
+import { memberGithubDiffers, validGithubLogin, type MemberGithub } from '../../shared/account-github';
+import { githubText } from './account-github-language';
+import { teamFailure } from '../team-failure';
+import { useUiLanguage } from '../ui-language';
 
 type Member = { memberId: string; displayName: string };
+type Person = { id: string; displayName: string; planningOnly?: boolean;
+  /** The account this person confirmed in their profile. A service that needs it says so in advance. */
+  github?: MemberGithub; needsGithub?: boolean };
 type Reviewed = { user: GitIdentity; choices: RepoChoice[] };
 const sameTarget = (a: RepoTarget, b: RepoTarget) => JSON.stringify(a) === JSON.stringify(b);
 function grantsFor(view: RepoView | undefined, target: RepoTarget) {
@@ -11,13 +18,14 @@ function grantsFor(view: RepoView | undefined, target: RepoTarget) {
     ('memberId' in target ? g.memberId === target.memberId : g.inviteId === target.inviteId)) ?? [];
 }
 
-function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onReview, cancel, send, member }: {
-  session: RepositorySession; teamBusy: boolean; review?: Reviewed; confirmed: boolean; member: Member;
+function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onReview, cancel, send, member, github }: {
+  session: RepositorySession; teamBusy: boolean; review?: Reviewed; confirmed: boolean; member: Member; github?: MemberGithub;
   onConfirm: (checked: boolean) => void; onReview: (plan?: Reviewed) => void; cancel: () => void; send: () => void;
 }) {
   const { t, view, run, pending } = session;
-  const [login, setLogin] = useState('');
-  const [unverified, setUnverified] = useState(false);
+  const language = useUiLanguage();
+  const [login, setLogin] = useState(github?.login ?? '');
+  const [unverified, setUnverified] = useState('');
   const [access, setAccess] = useState<Record<string, RepoAccess | ''>>({});
   const busy = teamBusy || !!pending;
   const userName = login.trim().replace(/^@/, '');
@@ -29,10 +37,12 @@ function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onRe
   const selected = (repo: ProjectRepository) => review?.choices.find(choice => choice.repositoryId === repo.id);
   async function check() {
     const result = await run({ action: 'user', login: userName });
-    if (result?.user && result.user.login.toLowerCase() === userName.toLowerCase()) {
-      setUnverified(false);
+    if (!result?.user || result.user.login.toLowerCase() !== userName.toLowerCase()) setUnverified(t('userError'));
+    else if (github && result.user.id !== github.id) setUnverified(teamFailure(memberGithubDiffers, language));
+    else {
+      setUnverified('');
       onReview({ user: result.user, choices });
-    } else setUnverified(true);
+    }
   }
   return <div className="repo-stack">
     <div className="repo-line"><strong>{t('access')} · <bdi>{member.displayName}</bdi></strong>
@@ -40,8 +50,8 @@ function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onRe
     </div>
     {review ? <strong>@{review.user.login} <small>GitHub ID {review.user.id}</small></strong>
       : <label>{t('loginName')}<input autoComplete="off" autoFocus spellCheck={false} value={login} maxLength={40}
-        onChange={event => { setUnverified(false); setLogin(event.currentTarget.value); }} disabled={busy} placeholder="@username" /></label>}
-    {unverified && <small className="repo-alert" role="alert">{t('userError')}</small>}
+        onChange={event => { setUnverified(''); setLogin(event.currentTarget.value); }} disabled={busy} placeholder="@username" /></label>}
+    {unverified && <small className="repo-alert" role="alert">{unverified}</small>}
     {repos.map(repo => {
       const confirmedChoice = selected(repo);
       if (review && !confirmedChoice) return null;
@@ -65,7 +75,7 @@ function AccessSelection({ session, teamBusy, review, confirmed, onConfirm, onRe
       <label className="repo-check"><input type="checkbox" checked={confirmed} disabled={busy}
         onChange={event => onConfirm(event.currentTarget.checked)} />{t('confirmUser')}</label>
       <button type="button" className="secondary-button" disabled={!confirmed || busy || !unchanged(view, review)} onClick={send}>{t('send')}</button>
-    </> : <button type="button" className="secondary-button" disabled={busy || !choices.length || !/^[a-z0-9-]{1,39}$/i.test(userName)}
+    </> : <button type="button" className="secondary-button" disabled={busy || !choices.length || !validGithubLogin(userName)}
       onClick={() => void check()}>{t('review')}</button>}
   </div>;
 }
@@ -85,6 +95,7 @@ function unchanged(view: RepoView | undefined, plan: Reviewed) {
 
 export function useRepositoryAccess(scope: RepoScope | undefined, teamBusy: boolean) {
   const session = useRepositories(scope);
+  const g = githubText(useUiLanguage());
   const { t, key, pending, view, run, message } = session;
   const [draft, setDraft] = useState<Member>();
   const [review, setReview] = useState<Reviewed>();
@@ -110,17 +121,22 @@ export function useRepositoryAccess(scope: RepoScope | undefined, teamBusy: bool
     return active && grants.length ? <div className="repo-access"><GrantList grants={grants} session={session} /></div> : null;
   }
 
-  function editor(memberId: string, displayName: string) {
+  function editor({ id: memberId, displayName, planningOnly, github, needsGithub }: Person) {
     if (!active) return null;
     const target = { memberId, displayName };
     const editing = !!draft && sameTarget(draft, target);
     const grants = grantsFor(view, target);
+    if (planningOnly) return history(target);
+    if (needsGithub && !github) return <div className="repo-access">
+      <GrantList grants={grants} session={session} />
+      <small>{g('missing').replaceAll('{name}', displayName)}</small>
+    </div>;
     return <div className="repo-access">
       <GrantList grants={grants} session={session} />
       {editing ? <>
         <AccessSelection key={JSON.stringify(target)} session={session} teamBusy={teamBusy} confirmed={confirmed} review={review}
           onConfirm={setConfirmed} onReview={plan => { setReview(plan); setConfirmed(false); }}
-          member={target} cancel={() => reset()} send={() => void send(target)} />
+          member={target} github={github} cancel={() => reset()} send={() => void send(target)} />
         {review && !unchanged(view, review) && <small className="repo-alert" role="alert">{t('reviewError')}</small>}
       </> : <button type="button" className="text-button" disabled={busy || teamBusy}
         onClick={() => reset(target)}><GitBranch aria-hidden size={15} />{t('access')}</button>}

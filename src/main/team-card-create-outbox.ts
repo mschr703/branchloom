@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { checkedCardDetails, type TeamCardDetails } from '../shared/new-card';
 
 interface Encryptor {
   isAsyncEncryptionAvailable(): Promise<boolean>;
@@ -17,11 +18,13 @@ export interface PendingTeamCardCreate {
   title: string;
   cardId: string | null;
   before?: { childCardId: string; expectedChildRevision: number };
+  details?: TeamCardDetails;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_ITEMS = 100;
-const MAX_FILE = 50_000;
+/** Room for a few of the longest descriptions. A single open command per project is the rule. */
+const MAX_FILE = 400_000;
 
 function checked(value: unknown): PendingTeamCardCreate {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -39,6 +42,7 @@ function checked(value: unknown): PendingTeamCardCreate {
     throw new Error('Saved team card predecessor is invalid.');
   return { workspaceId: item.workspaceId!, projectId: item.projectId!, memberId: item.memberId!,
     ...(target && { before: { childCardId: target.childCardId, expectedChildRevision: target.expectedChildRevision } }),
+    ...(item.details !== undefined && { details: checkedCardDetails(item.details) }),
     mutationId: item.mutationId!, columnId: item.columnId!, title: item.title, cardId: item.cardId };
 }
 
@@ -67,7 +71,8 @@ export class TeamCardCreateOutboxStore {
       if (previous) {
         if (previous.mutationId !== item.mutationId || previous.columnId !== item.columnId ||
           previous.title !== item.title || previous.before?.childCardId !== item.before?.childCardId ||
-          previous.before?.expectedChildRevision !== item.before?.expectedChildRevision)
+          previous.before?.expectedChildRevision !== item.before?.expectedChildRevision ||
+          previous.details?.description !== item.details?.description || previous.details?.priority !== item.details?.priority)
           throw new Error('Resolve the pending team card before creating another.');
         return;
       }
@@ -140,6 +145,11 @@ export class TeamCardCreateOutboxStore {
       const value = JSON.parse(decrypted.result) as unknown;
       if (!Array.isArray(value) || value.length > MAX_ITEMS) throw new Error('Saved team card creations are invalid.');
       const items = value.map(row => {
+        if (row && typeof row === 'object' && Object.hasOwn(row, 'detailed')) {
+          const item = checked(row.detailed);
+          if (!item.details) throw Error('Missing details.');
+          return item;
+        }
         if (!row || typeof row !== 'object' || !Object.hasOwn(row, 'predecessor')) return checked(row);
         const item = checked(row.predecessor);
         if (!item.before) throw Error('Missing target.');
@@ -157,8 +167,8 @@ export class TeamCardCreateOutboxStore {
     if (!items.length) { await rm(this.file, { force: true }); return; }
     if (!await this.secure.isAsyncEncryptionAvailable())
       throw new Error('Protected team card creation storage is unavailable.');
-    // Older clients must fail closed instead of retrying an ordered request as a bare creation.
-    const serialized = JSON.stringify(items.map(item => item.before ? { predecessor: item } : item));
+    // Older clients must fail closed instead of retrying an ordered or detailed request as a bare creation.
+    const serialized = JSON.stringify(items.map(item => item.details ? { detailed: item } : item.before ? { predecessor: item } : item));
     if (Buffer.byteLength(serialized, 'utf8') > MAX_FILE) throw new Error('Team card creation outbox is full.');
     const sealed = await this.secure.encryptStringAsync(serialized);
     const temporary = `${this.file}.${randomUUID()}.tmp`;

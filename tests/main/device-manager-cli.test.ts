@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceManagerCard, DeviceManagerInput, DeviceManagerResult } from '../../src/shared/device-manager-cli';
-import { checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager } from '../../src/main/device-manager-cli';
+import { checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager, runIsolatedTextReview } from '../../src/main/device-manager-cli';
 import { resolveAgentLauncher } from '../../src/main/cli';
 import { runTeamSpecialist } from '../../src/main/team-manager-specialist-cli';
 
@@ -237,11 +237,11 @@ describe('device manager input boundary', () => {
     expect(fake.start).not.toHaveBeenCalled();
   });
 
-  it('permits an empty planning session or up to 200 consecutive unique numbers and bounds the complete UTF-8 payload before launch', () => {
-    const rows = Array.from({ length: 200 }, (_, i) => card(i + 1));
+  it('permits an empty planning session or up to 300 consecutive unique numbers and bounds the complete UTF-8 payload before launch', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => card(i + 1));
     expect(deviceManagerPromptSize(input.question, rows)).toBeGreaterThan(0);
     expect(deviceManagerPromptSize(input.question, [])).toBeGreaterThan(0);
-    for (const cards of [[card(1), card(1)], [card(0)], [card(1.5)], [card(2)], [...rows, card(201)],
+    for (const cards of [[card(1), card(1)], [card(0)], [card(1.5)], [card(2)], [...rows, card(301)],
       [{ ...card(1), activity: 'ä '.repeat(61) }], [{ ...card(1), title: 'ä '.repeat(81) }],
       [{ ...card(1), column: 'ä '.repeat(41) }], rows.map(row => ({ ...row, title: 'Grün '.repeat(31) + 'x', activity: 'Grün '.repeat(23) + 'x' }))]) {
       expect(() => deviceManagerPromptSize(input.question, cards)).toThrow(/^Ungültige oder vertrauliche/);
@@ -329,11 +329,17 @@ describe('device manager response boundary', () => {
     const expired = runDeviceManager(input);
     vi.advanceTimersByTime(90_000);
     await expect(expired).rejects.toThrow(/^DEVICE_MANAGER_TIMEOUT$/);
+    // A plan over many cards may take longer. The limit is still bounded.
+    const thorough = runIsolatedTextReview(input.agent, input.signal, {}, 'fixture', value => value, undefined, undefined, undefined, 300_000);
+    vi.advanceTimersByTime(299_999);
+    expect(fake.stop).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    await expect(thorough).rejects.toThrow(/^DEVICE_MANAGER_TIMEOUT$/);
     fake.stop.mockReturnValueOnce(false);
     const hung = runDeviceManager(input);
     vi.advanceTimersByTime(93_000);
     await expect(hung).rejects.toThrow(/^DEVICE_MANAGER_STOP$/);
-    expect(fake.stop).toHaveBeenCalledTimes(3);
+    expect(fake.stop).toHaveBeenCalledTimes(4);
     expect(vi.getTimerCount()).toBe(0);
   });
 

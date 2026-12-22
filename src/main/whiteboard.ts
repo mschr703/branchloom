@@ -337,7 +337,7 @@ function requiredSection(store: StudioStore, projectId: string, id: string): Whi
 }
 
 type ColumnMember = Pick<WhiteboardNode, 'id' | 'x' | 'y' | 'width' | 'height' | 'contentKind' | 'updatedAt'>;
-type ColumnWrite = { beforeMove: (id: string) => void; append?: boolean };
+export type ColumnWrite = { beforeMove: (id: string) => void; append?: boolean };
 
 /** Call inside the membership write transaction. The saved y coordinates are also the stack order. */
 function arrangeWhiteboardColumn(store: StudioStore, projectId: string, sectionId: string | null | undefined,
@@ -456,8 +456,15 @@ export function deleteWhiteboardSection(store: StudioStore, input: { projectId: 
   })();
 }
 
+/** Boxes are listed, reached by keyboard and stacked in the order they were made, also when one call makes several within a millisecond. */
+function nextNodeTime(store: StudioStore, projectId: string, stamp: string): string {
+  const { last } = store.db.prepare('SELECT MAX(created_at) AS last FROM whiteboard_nodes WHERE project_id = ?').get(projectId) as { last: string | null };
+  const time = last !== null && last >= stamp ? Date.parse(last) : NaN;
+  return Number.isNaN(time) ? stamp : new Date(time + 1).toISOString();
+}
+
 export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' },
-  write?: ColumnWrite): WhiteboardNode {
+  write?: ColumnWrite, id: string = randomUUID()): WhiteboardNode {
   store.project(input.projectId);
   const title = label(input.title, 'Titel', 120);
   const description = label(input.description ?? '', 'Beschreibung', 2000, true);
@@ -486,13 +493,12 @@ export function createWhiteboardNode(store: StudioStore, input: { projectId: str
     ? preserveDraftNoteOnCardLink(title, canonicalTitle, description) : description;
   const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_nodes WHERE project_id = ?').get(input.projectId) as { count: number };
   if (count.count >= MAX_WHITEBOARD_NODES) throw new Error(`Maximal ${MAX_WHITEBOARD_NODES} Whiteboard-Boxen pro Projekt.`);
-  const id = randomUUID();
   const stamp = new Date().toISOString();
   const shape = checkedShape(input.shape ?? 'card');
   return store.db.transaction(() => {
     const y = position(input.y);
     store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, idea_id, folder_path, material_url, content_kind, checklist_json, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, input.projectId, canonicalTitle, keptDescription, position(input.x), y, dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, stamp, stamp);
+      .run(id, input.projectId, canonicalTitle, keptDescription, position(input.x), y, dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, nextNodeTime(store, input.projectId, stamp), stamp);
     arrangeWhiteboardColumn(store, input.projectId, sectionId, { id, y: write?.append ? undefined : y }, write);
     return requiredNode(store, id);
   })();
@@ -676,7 +682,8 @@ export function deleteWhiteboardNode(store: StudioStore, input: { projectId: str
   })();
 }
 
-export function createWhiteboardEdge(store: StudioStore, input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string; planState?: 'draft' | 'accepted' }): WhiteboardEdge {
+export function createWhiteboardEdge(store: StudioStore, input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string; planState?: 'draft' | 'accepted' },
+  id: string = randomUUID()): WhiteboardEdge {
   store.project(input.projectId);
   if (input.sourceId === input.targetId) throw new Error('Eine Box kann nicht mit sich selbst verbunden werden.');
   const source = requiredNode(store, input.sourceId);
@@ -693,7 +700,6 @@ export function createWhiteboardEdge(store: StudioStore, input: { projectId: str
     throw new Error('Eine Box wurde seit dem Verbindungsentwurf geändert. Neu laden und erneut prüfen.');
   const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_edges WHERE project_id = ?').get(input.projectId) as { count: number };
   if (count.count >= MAX_WHITEBOARD_EDGES) throw new Error(`Maximal ${MAX_WHITEBOARD_EDGES} Whiteboard-Verbindungen pro Projekt.`);
-  const id = randomUUID();
   try {
     const stamp = new Date().toISOString();
     store.db.prepare('INSERT INTO whiteboard_edges (id, project_id, source_id, target_id, label, line_style, end_marker, plan_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')

@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { teamProjectText } from './team-project-language';
+import { teamAccessText } from './team-access-language';
 import type { HostedTeamMember, HostedTeamWorkspace } from '../../main/team-local-service';
 
 export type ProjectGrant = 'manage_task' | 'start_agent' | 'share_result';
@@ -27,7 +28,7 @@ export function TeamProjectRights({ member, defaultAccess, busy, onAccess, onGra
     { id: 'share_result', label: t.shareResults, remove: t.removeShare, confirm: t.confirmShare,
       description: t.shareHint },
   ] as const;
-  const { id, displayName, role, roleRevision, projectAccess } = member;
+  const { id, displayName, role, roleRevision, projectAccess, planningOnly } = member;
   const access = projectAccess ?? defaultAccess;
   const active = access === 'edit';
   const reviewing = review?.memberId === id && review.roleRevision === roleRevision ? review.right : null;
@@ -50,8 +51,9 @@ export function TeamProjectRights({ member, defaultAccess, busy, onAccess, onGra
     </label>
     <p className="team-access-rule">{t.immediate}
       {!active && ' ' + t.grantHelp}</p>
+    {planningOnly && <p>{teamAccessText[language].plannerRole}</p>}
     {grants.map(({ id: right, label, description, remove, confirm }) => {
-      if (right === 'share_result' && role === 'viewer') return null;
+      if ((right === 'share_result' && role === 'viewer') || (planningOnly && right !== 'manage_task')) return null;
       return <div key={right} className="team-workspace-extra-right">
         <strong>{label}</strong>
         <p>{description}</p>

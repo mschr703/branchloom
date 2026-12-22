@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
@@ -7,6 +8,7 @@ import { listIdeas } from './ideas';
 import { cardRunGate } from './parallel-runs';
 import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
+import { WHITEBOARD_CHANGES_CONFLICT } from '../shared/whiteboard-changes';
 
 function git(cwd: string, args: string[]): void {
   execFileSync('git', ['-C', cwd, ...args], { windowsHide: true });
@@ -995,6 +997,30 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       rail: Boolean(document.querySelector('.wb-shape-rail')),
       repo: Boolean(document.querySelector('.wb-proposal-node')) }));
   })()`);
+
+  // Several edits are saved as one step, taken back as one step, and refused as a whole once the board moved on.
+  const [coin, price, dispense] = ['Coin slot', 'Price', 'Dispense'].map((title, index) =>
+    createWhiteboardNode(store, { projectId: standaloneProject.id, title, x: 900 + index * 300, y: 900, planState: 'draft' }));
+  createWhiteboardEdge(store, { projectId: standaloneProject.id, sourceId: coin!.id, targetId: dispense!.id, planState: 'draft' });
+  const places = () => { const board = whiteboardSnapshot(store, standaloneProject.id);
+    return JSON.stringify([board.nodes.map((item) => [item.title, item.x, item.y]).sort(), board.edges.map((item) => [item.sourceId, item.targetId]).sort()]); };
+  const placed = places();
+  const lineToDispense = whiteboardSnapshot(store, standaloneProject.id).edges.find((item) => item.targetId === dispense!.id)!;
+  const added = randomUUID();
+  const editSet = [
+    { kind: 'update-node', id: price!.id, base: { x: price!.x, y: price!.y }, x: 900, y: 1100 },
+    { kind: 'create-node', id: added, title: 'Return change', x: 1200, y: 1100 },
+    { kind: 'create-edge', id: randomUUID(), sourceId: price!.id, targetId: added },
+    { kind: 'delete-edge', id: lineToDispense.id, expectedUpdatedAt: lineToDispense.updatedAt },
+    { kind: 'delete-node', id: dispense!.id, expectedUpdatedAt: dispense!.updatedAt },
+  ];
+  const applyEdits = () => runRenderer(`window.studio.applyWhiteboardChanges(${JSON.stringify({ projectId: standaloneProject.id, changes: editSet })}).then(() => 'saved', String)`);
+  if (await applyEdits() !== 'saved') throw new Error('The edit set was not saved.');
+  const edited = places();
+  if (!edited.includes('Return change') || edited.includes('Dispense')) throw new Error('The edit set was saved incompletely.');
+  if (!String(await applyEdits()).includes(WHITEBOARD_CHANGES_CONFLICT) || places() !== edited) throw new Error('An outdated edit set left something behind.');
+  await runRenderer(`window.studio.stepWhiteboard(${JSON.stringify({ projectId: standaloneProject.id, direction: 'undo' })})`);
+  if (places() !== placed) throw new Error('One undo did not take back the whole edit set.');
 
   // Exercise the new free-planning path against the real preload and IPC using
   // a separate synthetic repository. No existing project data is touched.

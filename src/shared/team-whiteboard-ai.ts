@@ -1,5 +1,6 @@
 import type { TeamProjectMessageResult } from './team-project-discussion';
 import type { DeviceManagerEffort } from './device-manager';
+import type { WhiteboardChange } from './whiteboard-changes';
 
 /** Display information and a local freshness check. Never a remote profile identifier. */
 export interface TeamWhiteboardManager {
@@ -18,10 +19,12 @@ export type TeamWhiteboardAiInput = {
   question: string;
   history?: TeamWhiteboardAiTurn[];
 } & ({
-  provider?: 'ollama'; model: string; thinkingMode?: 'fast' | 'standard'; consent?: never; managerKey?: never;
+  provider?: 'ollama'; model: string; thinkingMode?: 'fast' | 'standard'; consent?: never; managerKey?: never; proposal?: never;
 } | {
   provider: 'codex'; model?: never; thinkingMode?: never; managerKey?: string;
   consent: { confirmed: true; expectedMemberId: string; expectedBoardRevision: number };
+  /** The unsaved edits a follow-up question may correct. */
+  proposal?: WhiteboardChange[];
 });
 
 export interface TeamWhiteboardAiSource {
@@ -44,6 +47,10 @@ export interface TeamWhiteboardAiReply {
   provider?: 'ollama' | 'codex';
   managerKey?: string;
   model: string;
+  /** Edits to compare on the canvas. Missing where the host or the member's rights cannot save them as one step. */
+  proposal?: WhiteboardChange[];
+  /** The model suggested edits that are not possible here. None of them is offered. */
+  proposalRefused?: true;
 }
 
 /** Local context for a follow-up question. It is never a saved team message or a source. */

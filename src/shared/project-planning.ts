@@ -1,3 +1,4 @@
+import type { ReferenceProtection } from './card-reference';
 import type { RoleScope } from './custom-roles';
 import type { DeviceManagerEffort } from './device-manager';
 import type { CardPriority } from './types';
@@ -15,6 +16,9 @@ export function planningCallCount(count: number) {
   return calls;
 }
 
+/** One broken or late answer may be asked for again. The person confirms this maximum. */
+export const planningCallLimit = (count: number) => count ? planningCallCount(count) + 1 : 0;
+
 export type PlanningScope = RoleScope & { source?: 'ideas' };
 export type PlanningCard = {
   id: string;
@@ -26,6 +30,8 @@ export type PlanningCard = {
   priority: CardPriority;
   /** Existing prerequisites. Always retained. */
   after: string[];
+  /** Board only: the area that this card already has. */
+  area?: string;
 };
 export type PlanningInventory = {
   digest: string;
@@ -36,11 +42,13 @@ export type PlanningInventory = {
   canApply: boolean;
   /** Present only for drafts. The user must choose a safe destination before creating cards. */
   ideaColumns?: { id: string; name: string }[];
-  /** Ideas only: a confirmed area is stored with the new card. Missing with an older coordinator. */
+  /** A confirmed area is stored with the card. Missing with an older coordinator. */
   areas?: true;
+  /** Board only: columns that never start an agent. Cards may move between them. Missing with an older coordinator. */
+  boardColumns?: { id: string; name: string }[];
   /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
   placement?: true;
-  /** Ideas only: a new card can be kept as a reference that no agent can start. */
+  /** A new or existing card can be kept as a reference that no agent can start. Missing with an older coordinator. */
   cardReferences?: true;
   created?: number;
   /** New cards in confirmed order. Present only after a change that names a place. */
@@ -53,12 +61,17 @@ export type PlanningEdit = {
   priority: CardPriority;
   /** Only new links. Existing links cannot be removed here. */
   after: string[];
-  /** Topic of a new card. Existing cards keep their own area. */
+  /** Topic of the card. Without it, an existing card keeps its own area. */
   area?: string;
-  /** Keep the new card for context only. It never waits for a task, and no task waits for it. */
+  /** Board only: move the card to the end of this column. */
+  columnId?: string;
+  /** Only with `columnId`: the sentence of this card that states how far the work is. */
+  passage?: string;
+  /** Keep the card for context only. It gets no new link in either direction. An existing card keeps its priority and place. */
   reference?: true;
 };
-export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true } | ({
+export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true;
+  /** Board only: a team server adds areas and open columns. An older app does not expect them in the answer. */ sorting?:true } | ({
   action:'apply'; digest:string; confirmed:true;
   /** Proposed relative order. Only selected slots move, within their own column. */
   edits: PlanningEdit[]; reorder:boolean;
@@ -73,6 +86,10 @@ export type PlanningSuggestion = PlanningEdit & {
   kind?: PlanningKind;
   timing?: PlanningChoice['timing'];
   incomplete?: boolean;
+  /** Why an existing card has to stay a task. */
+  protected?: ReferenceProtection;
+  /** Open cards that would stay blocked if this card became a reference. */
+  waiting?: { id: string; title: string }[];
   phase: string;
   reason: string;
   role: PlanningRole;

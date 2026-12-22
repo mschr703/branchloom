@@ -33,6 +33,10 @@ export interface CardRunGate {
   dependencies: RunDependency[];
   blockers: string[];
   canStart: boolean;
+  /** Runs on this computer across all projects. A null limit means that none was set. */
+  device?: { limit: number | null; running: number };
+  /** Nothing but a free slot is missing. */
+  waitsForSlot?: boolean;
 }
 
 export interface ReserveCardSessionInput {

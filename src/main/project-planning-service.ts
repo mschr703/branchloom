@@ -9,6 +9,8 @@ import type { AgentPreset, CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
 import { TeamRemoteAccessDeniedError, type TeamRemoteClient } from './team-remote-client';
 import type { DeviceManagerService } from './device-manager';
+import { localCardReferences } from './card-reference';
+import { REFERENCE_LIMIT } from '../shared/card-reference';
 import { boardReviewProfiles } from './board-review-service';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { projectPlanningData } from './project-planning-store';
@@ -17,9 +19,9 @@ import { runIsolatedTextReview } from './device-manager-cli';
 import { projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
-import { designProjectPlan, planningBatches, planningCallCount, planningRows, type PlannerRunner } from './project-planning-model';
+import { designProjectPlan, planningBatches, planningCallLimit, planningRows, type PlannerRunner } from './project-planning-model';
 
-type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession'>>;
+type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'cardReferences'>>;
 type Manager = Pick<DeviceManagerService,'settings'>;
 type Job = {
   id:string; scope:PlanningScope; data:PlanningInventory; digest:string; created:number; agent:AgentPreset; goal:string;
@@ -45,8 +47,8 @@ function sameScope(a:PlanningScope,b:PlanningScope) {
     a.team?.expectedMemberId===b.team?.expectedMemberId;
 }
 
-/** Never forward a model answer, device profile, private goal or card title to the coordinator. The confirmed area of a
- * new card is the only name that leaves the proposal. */
+/** Never forward a model answer, device profile, private goal or card title to the coordinator. A confirmed area is
+ * the only name that leaves the proposal. */
 function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
   const available=new Map(job.suggestions.map(row=>[row.id,row]));
   const known:CardPriority[]=['none','low','medium','high','urgent'];
@@ -56,11 +58,24 @@ function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
     if (!row || !known.includes(edit.priority) || !Array.isArray(edit.after) || edit.after.length>8 ||
         new Set(edit.after).size!==edit.after.length || [...edit.after].some(id=>!row.after.includes(id)) ||
         edit.area!==undefined && (!job.data.areas || !validPlanningArea(edit.area)) ||
+        edit.columnId!==undefined && !movable(job.data,row.id,edit.columnId) ||
+        edit.passage!==undefined && (edit.passage!==row.passage || edit.columnId!==row.columnId) ||
         edit.reference!==undefined && (!job.data.cardReferences || edit.reference!==true)) throw Error(invalid);
     available.delete(row.id);
-    return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area}),
-      ...(edit.reference && {reference:edit.reference})};
+    return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area}),...(edit.columnId && {columnId:edit.columnId}),
+      ...(edit.passage && {passage:edit.passage}),      ...(edit.reference && {reference:edit.reference})};
   });
+}
+
+/** Only another column or area. This says nothing about the type of the card, so an unclear one needs no decision first. */
+function sortsOnly(data:PlanningInventory,{id,priority,after,reference,columnId,area}:PlanningEdit) {
+  return !reference && !after.length && !!(columnId || area) && priority===data.cards.find(card=>card.id===id)?.priority;
+}
+
+/** The board checks both ends again when it saves. */
+function movable(data:PlanningInventory,id:string,columnId:string) {
+  const from=data.cards.find(card=>card.id===id)?.columnId;
+  return [from,columnId].every(end=>data.boardColumns?.some(column=>column.id===end));
 }
 
 /** Refuse a place that this inventory cannot store, instead of quietly appending the cards. */
@@ -105,10 +120,10 @@ export class ProjectPlanningService {
     const profile=job?.profile ?? preferred?.profile;
     // Keep excerpts in the planning process. Renderer polling returns only the summary counts.
     const cards = data.cards.map(({description,descriptionTruncated,...card})=>card);
-    return {...data,cards,descriptions:job?.descriptions,agents,profile,profileUnavailable:preferred?.profileUnavailable,
+    return {...data,cards,cardReferences:(job?.data ?? data).cardReferences,descriptions:job?.descriptions,agents,profile,profileUnavailable:preferred?.profileUnavailable,
       preferredAgentId:profile?.agentId ?? job?.agent.id,
       status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,
-      batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallCount(data.cards.length),covered:job?.covered??0,
+      batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallLimit(data.cards.length),covered:job?.covered??0,
       suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error};
   }
 
@@ -134,6 +149,23 @@ export class ProjectPlanningService {
     job.controller.signal.throwIfAborted();
   }
 
+  /** The same check decides again when the person confirms. Without its answer, this proposal offers no references. */
+  private async protections(job:Job) {
+    const {projectId,team,source}=job.scope;
+    const found=new Map<string,Pick<PlanningSuggestion,'protected' | 'waiting'>>();
+    if (source || !job.data.cardReferences) return found;
+    const ids=job.data.cards.map(card=>card.id);
+    try {
+      for (let start=0;start<ids.length;start+=REFERENCE_LIMIT) {
+        const request={projectId,action:'preview' as const,cardIds:ids.slice(start,start+REFERENCE_LIMIT)};
+        const result=team ? await this.remote.cardReferences?.({projectId,...team},request) : localCardReferences(this.store,request);
+        for (const {id,protection,waiting} of result!.preview!)
+          found.set(id,{...(protection && {protected:protection}),...(waiting.length && {waiting})});
+      }
+    } catch { job.data={...job.data,cardReferences:undefined}; }
+    return found;
+  }
+
   private async execute(job:Job,data:PlanningInventory,rows:ReturnType<typeof planningRows>) {
     let checking=false;
     const watch=setInterval(async()=>{
@@ -146,19 +178,25 @@ export class ProjectPlanningService {
     const deadline=setTimeout(()=>this.stop(job,'stopped'),45*60_000);
     try {
       const answer=await designProjectPlan({cards:data.cards,rows,goal:job.goal,
-        agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,
+        agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,columns:data.boardColumns,
         signal:job.controller.signal,run:this.run,before:()=>this.current(job),
         progress:covered=>{ job.completed++; job.covered=covered; }});
+      const protections=await this.protections(job);
       await this.current(job);
       job.controller.signal.throwIfAborted();
+      const cards=new Map(data.cards.map(card=>[card.id,card]));
       const agents=this.store.agents().filter(agent=>agent.enabled);
       const mappings=boardReviewProfiles(this.store,job.scope);
       const names={code:'coding',planning:'planning',test:'testing',design:'design',general:null};
       job.suggestions=answer.suggestions.map(row=>{
         const matches=agents.filter(a=>a.role && a.role===names[row.role]);
         const reviewer=mappings.find(m=>m.role===row.reviewer);
-        const area=data.areas && row.phase && !(job.scope.team && suspiciousTeamPlanText(row.phase)) && row.phase;
-        return {...row, ...(area && {area}), agentName:matches.length===1 ? matches[0]!.name : undefined,
+        const {columnId,passage,area:topic,...rest}=row, found=protections.get(row.id);
+        // An existing area stays. Reviewed or planned work keeps its place and version.
+        const kept=data.boardColumns && cards.get(row.id)!.area;
+        const name=job.scope.source ? row.phase : found?.protected ? undefined : topic;
+        const area=kept || data.areas && name && !(job.scope.team && suspiciousTeamPlanText(name)) && name;
+        return {...rest, ...found, ...(area && {area}), ...(columnId && !found?.protected && {columnId, ...(passage && {passage})}), agentName:matches.length===1 ? matches[0]!.name : undefined,
           reviewerName:reviewer ? agents.find(a=>a.id===reviewer.agent_id && isVisualReviewer(a))?.name : undefined };
       });
       job.unclassified=answer.unclassified;
@@ -272,7 +310,7 @@ export class ProjectPlanningService {
           request.confirmed!==true || typeof request.reorder!=='boolean' || request.digest!==job.digest ||
           Date.now()-job.created>60*60_000 || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
       const edits=selectedEdits(job,request.edits);
-      const choices=scope.source || request.choices ? checkedChoices(job.suggestions,edits,request.choices) : [];
+      const choices=scope.source || request.choices || edits.some(edit=>edit.reference) ? checkedChoices(job.suggestions,edits.filter(edit=>scope.source || !sortsOnly(job.data,edit)),request.choices) : [];
       const base = {action:'apply' as const,digest:job.digest,edits,reorder:request.reorder,confirmed:true as const};
       if (scope.source && (!request.reorder || !job.data.ideaColumns?.some(col=>col.id===request.columnId))) throw Error(invalid);
       if (!scope.source && request.columnId !== undefined) throw Error(invalid);

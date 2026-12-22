@@ -9,10 +9,12 @@ import type { ThemePreference } from '../theme';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { AccountActions } from './AccountEntry';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
+import { DeviceRunLimitSettings } from './DeviceRunLimit';
 import { DictationLanguageSettings } from './DictationLanguageSettings';
 import { LocalWorkflowSettings } from './LocalWorkflowSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
+import { ProjectGitDefaults } from './ProjectGitDefaults';
 import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
 import { ReleaseBuildInfo } from './ReleaseBuildInfo';
 import { revealSetting, SettingsScope, SettingsSearch } from './SettingsSearch';
@@ -100,6 +102,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
             </fieldset>
           </div>
           <DictationLanguageSettings language={language} />
+          <DeviceRunLimitSettings language={language} />
         </section>
         {sharedProject ? sharedSettingsSections.map(section =>
           <section key={section} id={`settings-panel-${section}`} className="app-settings-panel" role="tabpanel"
@@ -113,6 +116,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
               <SettingsScope scope="project" language={language} path={project.path} /></div>
             <ProjectAgentRights key={`rights-${project.id}`} projectId={project.id} language={language} />
             <ProjectDirectReviewRoute key={`direct-review-${project.id}`} projectId={project.id} language={language} />
+            {active === 'project' && <ProjectGitDefaults key={`git-${project.id}`} projectId={project.id} language={language} />}
           </section>
           <section id="settings-panel-agents" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-agents" hidden={active !== 'agents'}>
             <div className="app-settings-panel-heading"><h3>{t.agents}</h3><p>{t.agentSettingsHint}</p>

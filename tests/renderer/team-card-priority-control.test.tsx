@@ -58,7 +58,7 @@ it('retries an uncertain priority command with the same mutation ID and revision
     });
     const button = host.querySelector<HTMLButtonElement>('.secondary-button')!;
     await act(async () => { button.click(); });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('kann bereits übernommen sein');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('kann bereits gespeichert sein');
     expect(button.textContent).toBe('Dieselbe Änderung erneut senden');
     expect(reload).not.toHaveBeenCalled();
     await act(async () => { button.click(); });

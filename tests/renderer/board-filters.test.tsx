@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import { filterBoardCards } from '../../src/renderer/board-filters';
 import { BoardView, boardEmptyMessage, isMoveShortcut, moveDestinations } from '../../src/renderer/components/BoardView';
@@ -15,12 +15,17 @@ const cards: Card[] = [
   { id: 'archived', projectId: 'p', columnId: 'done', title: 'Alte Aufgabe', description: 'Historie behalten', priority: 'low', labels: ['Archiv'], position: 0, createdAt: stamp, updatedAt: stamp, archivedAt: stamp },
 ];
 
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
+
 describe('board filters and archive visibility', () => {
   async function filteredBoard(layout: string, openForm = true) {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const projectId = 'column-filter-test';
-    const createCard = vi.fn().mockResolvedValue({ id: 'created' });
+    const createCard = vi.fn(async (input: { columnId: string }) => ({ id: 'created', columnId: input.columnId }));
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('studio', { createCard });
     onTestFinished(async () => {
@@ -107,40 +112,55 @@ describe('board filters and archive visibility', () => {
     expect(shown()).toEqual(['door', 'light', 'loose']);
   });
 
-  it.each(['Kanban', 'Table'])('creates a task in the filtered column from the %s toolbar', async (layout) => {
-    const { host, filter, projectId, createCard } = await filteredBoard(layout);
-    const form = host.querySelector<HTMLFormElement>('.new-card-form, .board-table-create')!;
-    expect(form).not.toBeNull();
-    if (layout === 'Table') expect(form.textContent).toContain('New task in Review');
-    else expect(form.closest('.board-column')?.getAttribute('data-column-id')).toBe('review');
-    const input = form.querySelector('input')!;
-    expect(document.activeElement).toBe(input);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Verify sign-in');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(createCard).toHaveBeenCalledExactlyOnceWith({ projectId, columnId: 'review', title: 'Verify sign-in' });
-    expect(filter.value).toBe('review');
+  const enterTitle = (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  const send = (form: HTMLFormElement) => act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
 
-  it('keeps the original table draft destination if the column filter changes', async () => {
-    const { host, filter } = await filteredBoard('Table');
-    await act(async () => { filter.value = 'todo'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(host.querySelector('.board-table-create')?.textContent).toContain('New task in Review');
+  it.each(['Kanban', 'Table'])('creates a task in the filtered column from the %s toolbar', async (layout) => {
+    const { filter, projectId, createCard } = await filteredBoard(layout);
+    const form = document.querySelector<HTMLFormElement>('.task-composer form')!;
+    const input = form.querySelector('input')!;
+    expect(form.querySelector('select')!.value).toBe('review');
+    expect(document.activeElement).toBe(input);
+    await enterTitle(input, 'Verify sign-in');
+    await send(form);
+    expect(createCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId, columnId: 'review', title: 'Verify sign-in' }));
+    expect(filter.value).toBe('review');
+    expect(document.querySelector('.task-composer')).toBeNull();
   });
 
   it.each(['Kanban', 'Table'])('recovers the %s view when the filtered column disappears without redirecting a draft', async (layout) => {
     const { host, filter, createCard, removeReview } = await filteredBoard(layout);
     expect(host.querySelector('[data-card-id="active"]')).toBeNull();
+    const form = document.querySelector<HTMLFormElement>('.task-composer form')!;
+    await enterTitle(form.querySelector('input')!, 'Verify sign-in');
     await removeReview();
     expect(filter.value).toBe('');
     expect(host.querySelector('[data-card-id="active"]')).not.toBeNull();
-    expect(host.querySelector('.new-card-form, .board-table-create')).toBeNull();
+    expect(form.querySelector('input')!.value).toBe('Verify sign-in');
+    expect(form.querySelector('select')!.value).toBe('');
+    expect(form.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(true);
+    await send(form);
     expect(createCard).not.toHaveBeenCalled();
-    await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
-    if (layout === 'Table') expect(host.querySelector('.board-table-create')?.textContent).toContain('New task in To Do');
-    else expect(host.querySelector('[data-column-id="todo"] .new-card-form')).not.toBeNull();
+    await act(async () => { form.querySelector('select')!.value = 'todo'; form.querySelector('select')!.dispatchEvent(new Event('change', { bubbles: true })); });
+    await send(form);
+    expect(createCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ columnId: 'todo', title: 'Verify sign-in' }));
+  });
+
+  it('takes a quickly typed title and its column along into the full form', async () => {
+    const { host, projectId, createCard } = await filteredBoard('Kanban', false);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-column-id="review"] .column-add-task')!.click(); });
+    await enterTitle(host.querySelector<HTMLInputElement>('.new-card-form input')!, 'Verify sign-in');
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.new-card-form button')].find(button => button.textContent === 'Add details')!.click(); });
+    const form = document.querySelector<HTMLFormElement>('.task-composer form')!;
+    expect(form.querySelector('input')!.value).toBe('Verify sign-in');
+    expect(form.querySelector('select')!.value).toBe('review');
+    await act(async () => { document.querySelector<HTMLButtonElement>('.task-composer-head button')!.click(); });
+    expect(host.querySelector<HTMLInputElement>('.new-card-form input')!.value).toBe('Verify sign-in');
+    await send(host.querySelector<HTMLFormElement>('.new-card-form')!);
+    expect(createCard).toHaveBeenCalledExactlyOnceWith({ projectId, columnId: 'review', title: 'Verify sign-in' });
   });
 
   it('saves the table date through the canonical local card API', async () => {
@@ -197,19 +217,13 @@ describe('board filters and archive visibility', () => {
       await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
       expect(host.querySelector('.planner-table-view')).not.toBeNull();
       expect(host.querySelector('.board-column')).toBeNull();
-      const form = host.querySelector<HTMLFormElement>('.board-table-create')!;
-      expect(form.getAttribute('aria-label')).toBe('Create task');
-      const input = form.querySelector('input')!;
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      await act(async () => { setter.call(input, 'Review sign-in'); input.dispatchEvent(new Event('input', { bubbles: true })); });
-      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-      expect(createCard).toHaveBeenCalledWith({ projectId: 'planner-create-test', columnId: 'todo', title: 'Review sign-in' });
+      const form = document.querySelector<HTMLFormElement>('.task-composer form')!;
+      await enterTitle(form.querySelector('input')!, 'Review sign-in');
+      await send(form);
+      expect(createCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId: 'planner-create-test', columnId: 'todo', title: 'Review sign-in' }));
       expect(startCardAgent).not.toHaveBeenCalled();
       expect(host.querySelector('.planner-table-view')).not.toBeNull();
-      expect(host.querySelector('.board-table-create')).toBeNull();
-      await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
-      await act(async () => { host.querySelector<HTMLInputElement>('.board-table-create input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
-      expect(host.querySelector('.board-table-create')).toBeNull();
+      expect(document.querySelector('.task-composer')).toBeNull();
     } finally {
       await act(async () => { root.unmount(); });
       if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);

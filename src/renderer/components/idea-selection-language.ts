@@ -1,0 +1,52 @@
+import { languageLocale, type LanguagePreference } from '../language';
+
+function line(de: string, en: string, fr: string, zh: string, ru: string) {
+  return { de, en, fr, 'zh-CN': zh, ru };
+}
+
+const labels = {
+  explicit: line('Erst ein gesonderter Klick startet Codex.', 'Codex starts only after a separate click.', 'Codex ne démarre qu’après un clic distinct.', '只有再次点击后才会启动 Codex。', 'Codex запускается только отдельным нажатием.'),
+  review: line('Auswahl prüfen', 'Review selection', 'Vérifier la sélection', '检查所选内容', 'Проверить выбор'),
+  saveFirst: line('Speichere die Änderungen an der ausgewählten Notiz zuerst.', 'Save the changes to the selected note first.', 'Enregistrez d’abord les modifications de la note choisie.', '请先保存所选笔记的更改。', 'Сначала сохраните изменения выбранной заметки.'),
+  preview: line('Gesprächsvorschau', 'Discussion preview', 'Aperçu de la discussion', '讨论预览', 'Предпросмотр обсуждения'),
+  goesOut: line('Diese gespeicherten Quellen gehen an Codex', 'These saved sources go to Codex', 'Ces sources enregistrées sont envoyées à Codex', '以下已保存的来源会发送给 Codex', 'Эти сохранённые источники отправляются Codex'),
+  noNotes: line('Keine weiteren Notizen.', 'No further notes.', 'Aucune autre note.', '没有其他笔记。', 'Других заметок нет.'),
+  alsoSent: line('Zusätzlich gehen deine Nachricht, der Gesprächsverlauf, Projektname und Projekt-README (maximal 12 KB) an die lesende Codex CLI. Nichts wird automatisch gespeichert, verbunden oder zur Aufgabe.',
+    'Your message, the conversation, the project name and the project README (up to 12 KB) also go to the read-only Codex CLI. Nothing is saved, linked or turned into a task automatically.',
+    'Votre message, la conversation, le nom du projet et son README (12 Ko maximum) sont aussi envoyés à la CLI Codex en lecture seule. Rien n’est enregistré, lié ni transformé en tâche automatiquement.',
+    '你的消息、对话记录、项目名称和项目 README（最多 12 KB）也会发送给只读的 Codex CLI。不会自动保存、关联或转为任务。',
+    'Ваше сообщение, ход беседы, имя проекта и README проекта (до 12 КБ) тоже отправляются в Codex CLI с доступом только для чтения. Ничего не сохраняется, не связывается и не становится задачей автоматически.'),
+  conversation: line('Gemeinsames Gespräch', 'Joint discussion', 'Discussion commune', '联合讨论', 'Общее обсуждение'),
+  suggestion: line('Unverbindlicher Vorschlag', 'Non-binding suggestion', 'Suggestion sans engagement', '仅供参考的建议', 'Предложение без обязательств'),
+  notSaved: line('Vorschlag · nicht gespeichert', 'Suggestion · not saved', 'Suggestion · non enregistrée', '建议 · 未保存', 'Предложение · не сохранено'),
+  notes: line('Notizen', 'Notes', 'Notes', '笔记', 'Заметки'),
+  checkDraft: line('Entwurf prüfen', 'Review draft', 'Vérifier le brouillon', '检查草稿', 'Проверить черновик'),
+  draft: line('Entwurfsvorschau', 'Draft preview', 'Aperçu du brouillon', '草稿预览', 'Предпросмотр черновика'),
+  newNote: line('Neue offene Notiz', 'New open note', 'Nouvelle note ouverte', '新的待处理笔记', 'Новая открытая заметка'),
+  sources: line('aus {n} gespeicherten Quellen: {titles}', 'from {n} saved sources: {titles}', 'à partir de {n} sources enregistrées : {titles}', '来自 {n} 个已保存的来源：{titles}', 'сохранённые источники ({n}): {titles}'),
+  originals: line('Die Ursprünge bleiben offen. Es entsteht keine Karte, Planfreigabe oder Agentensitzung.',
+    'The originals stay open. No card, plan approval or agent session is created.',
+    'Les notes d’origine restent ouvertes. Aucune carte, validation de plan ni session d’agent n’est créée.',
+    '原始笔记保持待处理状态。不会创建卡片、计划批准或智能体会话。',
+    'Исходные заметки остаются открытыми. Карточка, согласование плана или сеанс агента не создаются.'),
+  save: line('Als neue Notiz speichern', 'Save as new note', 'Enregistrer comme nouvelle note', '保存为新笔记', 'Сохранить как новую заметку'),
+  followUp: line('Nachfrage', 'Follow-up question', 'Question complémentaire', '追问', 'Уточняющий вопрос'),
+  question: line('Frage zu dieser Auswahl', 'Question about this selection', 'Question sur cette sélection', '关于所选内容的问题', 'Вопрос о выбранном'),
+  placeholder: line('Was sollen wir gemeinsam klären?', 'What should we work out together?', 'Que devons-nous clarifier ensemble ?', '我们要一起弄清什么？', 'Что нужно прояснить вместе?'),
+  discuss: line('Gemeinsam besprechen', 'Discuss together', 'Discuter ensemble', '一起讨论', 'Обсудить вместе'),
+  discard: line('Ungesendete Nachricht verwerfen und neue Notiz speichern?', 'Discard the unsent message and save the new note?', 'Abandonner le message non envoyé et enregistrer la nouvelle note ?', '放弃未发送的消息并保存新笔记？', 'Удалить неотправленное сообщение и сохранить новую заметку?'),
+};
+
+/** Two to six notes can be discussed together, so one is never counted here. */
+const chosen: Record<LanguagePreference, readonly [few: string, many?: string]> = {
+  de: ['{n} gespeicherte Ideen ausgewählt.'], en: ['{n} saved ideas selected.'], fr: ['{n} idées enregistrées sélectionnées.'],
+  'zh-CN': ['已选择 {n} 个已保存的想法。'], ru: ['Выбраны {n} сохранённые идеи.', 'Выбрано {n} сохранённых идей.'],
+};
+
+export const ideaSelectionText = (language: LanguagePreference) => (key: keyof typeof labels, values: Record<string, string | number> = {}): string =>
+  labels[key][language].replace(/\{(\w+)\}/g, (whole, name: string) => String(values[name] ?? whole));
+
+export function ideaSelectionCount(language: LanguagePreference, n: number): string {
+  const [few, many = few] = chosen[language];
+  return (new Intl.PluralRules(languageLocale(language)).select(n) === 'few' ? few : many).replace('{n}', String(n));
+}

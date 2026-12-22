@@ -9,6 +9,7 @@ import { TeamManagerNextStep } from './TeamManagerNextStep';
 import { teamCardNumbers } from '../team-card-numbers';
 import { projectActivityText } from '../team-project-language';
 import { useUiLanguage } from '../ui-language';
+import { teamFailure } from '../team-failure';
 import { TeamJointProject, useJointProject } from './TeamJointProject';
 import { JointCheckSummaryView, type SetChecks } from './JointCheckSummaryView';
 import type { JointCheckStatus, SetJointCheckStatus } from '../../shared/team-joint-check-status';
@@ -60,17 +61,22 @@ const message = (reason: unknown) => {
 export function TeamShareSwitch({ member, onSaved, ...scope }: JointProject & {
   member: TeamProjectMember; onSaved: () => void;
 }) {
+  const language = useUiLanguage();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState('');
   if (typeof member.canShareResult !== 'boolean' || typeof window.studio.setTeamResultSharing !== 'function') return null;
   const grant = !member.canShareResult;
   async function toggle() {
     if (busy) return;
-    setBusy(true); setFailed(false);
+    setBusy(true); setFailed('');
     try {
       await window.studio.setTeamResultSharing({ ...scope, grant, targetId: member.id, expectedRoleRevision: member.roleRevision });
       onSaved();
-    } catch { setFailed(true); onSaved(); }
+    } catch (reason) {
+      setFailed(String(reason).includes('TEAM_MEMBER_GITHUB_') ? teamFailure(reason, language)
+        : 'Freigabe nicht bestätigt. Bitte Projektzugang prüfen.');
+      onSaved();
+    }
     finally { setBusy(false); }
   }
   return <>
@@ -79,7 +85,7 @@ export function TeamShareSwitch({ member, onSaved, ...scope }: JointProject & {
       title="Erlaubt, selbst geprüfte Dateien und Git-Pakete mit dem Team-Host zu teilen. Überträgt noch keine Dateien."
       aria-description="Erlaubt die Weitergabe von Dateien und Git-Paketen nach persönlicher Freigabe. Der Schalter allein überträgt keine Dateien."
       onClick={() => void toggle()}><span aria-hidden="true" />{busy ? 'Speichert …' : 'Ergebnisse teilen'}</button>
-    {failed && <span className="inline-error" role="alert">Freigabe nicht bestätigt. Bitte Projektzugang prüfen.</span>}
+    {failed && <span className="inline-error" role="alert">{failed}</span>}
   </>;
 }
 

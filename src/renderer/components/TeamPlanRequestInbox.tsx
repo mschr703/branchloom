@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../ui-language';
+import { teamFailure } from '../team-failure';
 import { decisionCopy } from './decision-language';
 import { focusTeamRequest, TeamRequestGroup } from './TeamRequestGroup';
 import { languageLocale } from '../language';
@@ -8,7 +9,6 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamPlanRequest, TeamWhiteboardPromotionPreview } from '../../shared/team-whiteboard';
 import './team-plan-request-inbox.css';
 
-const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide, focusRequestId, onOpenNode }: {
   workspaceId: string; projectId: string; board: CollaborativeTeamBoard | null; canDecide: boolean;
@@ -45,7 +45,7 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
         ? current : null);
     } catch (failure) {
       if (generation.current !== scope || fetchSequence.current !== sequence) return;
-      setRequests([]); setLinkReview(null); setLoading(false); setError(`${t.requestsError}: ${messageOf(failure)}`);
+      setRequests([]); setLinkReview(null); setLoading(false); setError(`${t.requestsError}: ${teamFailure(failure, language)}`);
     }
   }
 
@@ -83,7 +83,7 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
     } catch (failure) {
       if (scope === generation.current && sequence === reviewSequence.current)
         setLinkReview({ requestId: request.id, preview: null, busy: false,
-          error: `${t.noPreview}: ${messageOf(failure)}` });
+          error: `${t.noPreview}: ${teamFailure(failure, language)}` });
     }
   }
 
@@ -114,9 +114,9 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
     } catch (failure) {
       if (decision === 'approve' && request.existingCardId) {
         setLinkReview({ requestId: request.id, preview: null, busy: false,
-          error: `${t.recheck}: ${messageOf(failure)}` });
+          error: `${t.recheck}: ${teamFailure(failure, language)}` });
       }
-      setError(`${messageOf(failure)} ${t.unconfirmed}`);
+      setError(`${teamFailure(failure, language)} ${t.unconfirmed}`);
     } finally { setBusy(''); }
   }
 

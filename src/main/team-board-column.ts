@@ -4,6 +4,7 @@ import type { TeamBoardSnapshot } from '../shared/team-board';
 import { checkedColumnChange, checkedColumnOrder, TEAM_COLUMN_CONFLICT, validColumnTint, validColumnRevision,
   type TeamBoardColumn, type TeamColumnReceipt } from '../shared/team-board-column';
 import { sharedTeamTitle } from './sensitive-content';
+import { sharedColumnLook } from './column-plan';
 import type { StudioStore } from './store';
 import { requireTeamProjectCapability } from './team-workspace';
 
@@ -42,13 +43,13 @@ export function reorderTeamColumn(store: StudioStore, credential: string, input:
 
 /** Extend only the authenticated board. Keep the existing sanitized names and omit local agent settings. */
 export function teamBoardColumns(db: Database.Database, projectId: string, columns: TeamBoardSnapshot['columns']): TeamBoardColumn[] {
-  const rows = db.prepare('SELECT id, tint, team_revision FROM columns WHERE project_id = ?')
-    .all(projectId) as { id: string; tint: unknown; team_revision: unknown }[];
+  const rows = db.prepare('SELECT id, tint, purpose, symbol, team_revision FROM columns WHERE project_id = ?')
+    .all(projectId) as { id: string; tint: unknown; purpose: unknown; symbol: unknown; team_revision: unknown }[];
   const byId = new Map(rows.map(row => [row.id, row]));
   return columns.map(column => {
     const row = byId.get(column.id);
     if (!row || !validColumnTint(row.tint) || !validColumnRevision(row.team_revision)) throw Error(TEAM_COLUMN_CONFLICT);
-    return { ...column, tint: row.tint, revision: row.team_revision };
+    return { ...column, tint: row.tint, revision: row.team_revision, ...sharedColumnLook(row) };
   });
 }
 

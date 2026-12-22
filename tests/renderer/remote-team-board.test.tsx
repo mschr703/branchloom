@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, onTestFinished } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import type { AgentPreset } from '../../src/shared/types';
 import type { TeamPresenceMember } from '../../src/shared/team-presence';
@@ -23,6 +23,10 @@ const board = { projectName: 'Synthetic app', observedAt: '2026-11-29T10:30:30.0
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
 const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 afterEach(() => {
   if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
@@ -253,6 +257,37 @@ it.each(['viewer', 'editor', 'read-only admin', 'old server', 'old client', 'arc
   },
 );
 
+it.each(['admin', 'viewer'])('shows all columns to %s and lets only owner and admin change them together', async role => {
+  const dialogs = HTMLDialogElement.prototype;
+  Object.assign(dialogs, { showModal() { (this as unknown as HTMLDialogElement).open = true; }, close() { (this as unknown as HTMLDialogElement).open = false; } });
+  const view = setup(true, false, false, role, { canAcceptPlan: role === 'admin' });
+  const initial = { ...board, supportsColumnSettings: true, supportsColumnPlan: true, columnOrderRevision: 'a'.repeat(64),
+    columns: [{ ...board.columns[0]!, revision: 6, tint: 'default', purpose: 'Next tasks', symbol: 'inbox' }] };
+  view.teamBoard.mockResolvedValue(initial);
+  const applyTeamColumnPlan = vi.fn(async () => ({ columnOrderRevision: 'b'.repeat(64) }));
+  Object.assign(window.studio, { applyTeamColumnPlan, changeTeamColumn: vi.fn() });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} language="en" />));
+    expect(!!view.host.querySelector('.column-settings-trigger')).toBe(role === 'admin');
+    await act(async () => [...view.host.querySelectorAll('button')].find(item => item.textContent === 'All columns')!.click());
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.column-manager')!;
+    expect(dialog.textContent).toContain('Next tasks');
+    if (role === 'viewer') {
+      expect(dialog.querySelector('input, .primary-button')).toBeNull();
+      return;
+    }
+    await act(async () => dialog.querySelector<HTMLButtonElement>('button[data-tint="blue"]')!.click());
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.primary-button')!.click());
+    expect(applyTeamColumnPlan).not.toHaveBeenCalled();
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.primary-button')!.click());
+    expect(applyTeamColumnPlan).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
+      expectedOrder: 'a'.repeat(64), columns: [{ id: columnId, name: 'To Do', purpose: 'Next tasks', symbol: 'inbox', tint: 'blue' }] });
+    expect(document.querySelector('dialog.column-manager')).toBeNull();
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); for (const name of ['showModal', 'close']) Reflect.deleteProperty(dialogs, name); }
+});
+
 it('keeps the draft on conflict and does not apply the stale choice over another column revision', async () => {
   const view = setup(true, false, false, 'admin');
   const column = { ...board.columns[0]!, revision: 3, tint: 'default', startsAgent: true };
@@ -424,12 +459,12 @@ it.each(['owner', 'admin'])('opens a newly created %s card outside the first pag
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Synthetic app" onTeam={() => undefined} />));
     await act(async () => view.host.querySelector<HTMLButtonElement>('.board-project-masthead .team-card-create-trigger')!.click());
-    const input = view.host.querySelector<HTMLInputElement>('.team-card-create-form input')!;
+    const input = document.querySelector<HTMLInputElement>('.task-composer input')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, createdCard.title);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-form button[type="submit"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.task-composer button[type="submit"]')!.click());
     expect(view.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
       columnId, title: createdCard.title, mutationId: expect.any(String) });
     expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId, expectedMemberId: uuid('000000000097') });
@@ -1886,9 +1921,9 @@ it('drops a cached board when the coordinator rejects a later access check', asy
     expect(view.host.querySelector('[aria-label="Team-Agentenläufe"]')).toBeNull();
     expect(view.host.querySelector('[role="dialog"]')).toBeNull();
     expect(view.host.textContent).toContain('Access revoked.');
-    expect(view.host.querySelector('select[aria-label="Teamkarten nach Verantwortung filtern"]')?.textContent).not.toContain('Kai');
+    expect(view.host.querySelector('select[aria-label="Teamkarten nach Verantwortung filtern"]')).toBeNull();
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(view.host.querySelector('select[aria-label="Teamkarten nach Verantwortung filtern"]')?.textContent).not.toContain('Kai');
+    expect(view.host.querySelector('select[aria-label="Teamkarten nach Verantwortung filtern"]')).toBeNull();
   } finally { await view.cleanup(); }
 });
 
@@ -1908,7 +1943,7 @@ it.each(['teamBoard', 'teamWorkspace'] as const)('honors a delayed %s rejection 
     expect(view.host.textContent).toContain('Editable shared draft');
 
     await act(async () => { rejectAccess(new Error('Team access was revoked or is unavailable.')); });
-    expect(view.host.textContent).toContain('Team access was revoked');
+    expect(view.host.textContent).toContain('Dein Teamzugang ist nicht mehr gültig.');
     expect(view.host.textContent).not.toContain('Build sign-in');
     expect(view.host.querySelector('[role="dialog"]')).toBeNull();
     expect(boardCardLocation(projectId)).toBeNull();
@@ -1926,9 +1961,9 @@ it('clears a removed project while the board read is pending and ignores its lat
     view.teamWorkspace.mockResolvedValueOnce({ projects: [] });
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(view.host.querySelector('[role="dialog"]')).toBeNull();
-    expect(view.host.textContent).toContain('Kein Zugriff auf dieses Projekt.');
+    expect(view.host.textContent).toContain('Du hast gerade keinen Zugriff auf dieses Projekt.');
     await act(async () => { rejectBoard(new Error('Coordinator is unavailable.')); });
-    expect(view.host.textContent).toContain('Kein Zugriff auf dieses Projekt.');
+    expect(view.host.textContent).toContain('Du hast gerade keinen Zugriff auf dieses Projekt.');
     expect(view.host.textContent).not.toContain('Build sign-in');
   } finally { await view.cleanup(); }
 });
@@ -1960,9 +1995,9 @@ it('reverts to the confirmed plan immediately when an admin loses permission bef
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(view.host.querySelector('.team-card-title-control')).toBeNull();
     expect(view.host.querySelector('.team-card-planning button')).toBeNull();
-    expect(plan()).toEqual(['Access', 'Check roles']);
+    expect(plan()).toEqual([]);
     await act(async () => { finish(current); });
-    expect(plan()).toEqual(['Access', 'Check roles']);
+    expect(plan()).toEqual([]);
   } finally { await view.cleanup(); }
 });
 
@@ -2215,8 +2250,8 @@ it('opens one form with the exact selected shared column from both plus buttons'
     const { lane } = cardGesture(view);
     expect(lane(auto.id).querySelector('.column-header-add, .column-add-task')).toBeNull();
     await act(async () => lane(secondLane.id).querySelector<HTMLButtonElement>('.column-header-add')!.click());
-    const select = view.host.querySelector<HTMLSelectElement>('.team-card-create-form select')!;
-    const title = view.host.querySelector<HTMLInputElement>('.team-card-create-form input')!;
+    const select = document.querySelector<HTMLSelectElement>('.task-composer select')!;
+    const title = document.querySelector<HTMLInputElement>('.task-composer input')!;
     expect(select.value).toBe(secondLane.id);
     expect(document.activeElement).toBe(title);
     await act(async () => {
@@ -2224,7 +2259,7 @@ it('opens one form with the exact selected shared column from both plus buttons'
       title.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => lane(columnId).querySelector<HTMLButtonElement>('.column-add-task')!.click());
-    expect(view.host.querySelectorAll('.team-card-create-form')).toHaveLength(1);
+    expect(document.querySelectorAll('.task-composer')).toHaveLength(1);
     expect(title.value).toBe('Another bridge');
     expect(select.value).toBe(columnId);
     expect(view.createTeamCard).not.toHaveBeenCalled();
@@ -2551,7 +2586,7 @@ it('archives only on explicit review and restores the same card from the authori
   window.studio.changeTeamCardArchive = write;
   window.studio.teamCardArchive = read;
   dialogs();
-  const click = async (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+  const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
   try {
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
@@ -2572,7 +2607,7 @@ it('archives only on explicit review and restores the same card from the authori
     await click('.team-card-archive li .team-card-archive-action .secondary-button');
     expect(write).toHaveBeenLastCalledWith({ ...scope, action: 'restore', cardId, expectedRevision: 1,
       expectedArchiveStamp: archived.archiveStamp, expectedArchivedAt: archived.archivedAt, confirmed: true, mutationId: expect.any(String) });
-    expect(view.host.querySelector('.team-card-archive li')).toBeNull();
+    expect(document.querySelector('.team-card-archive li')).toBeNull();
     expect(view.host.querySelector('.task-card')).toBeTruthy();
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
@@ -2829,21 +2864,21 @@ it.each(['accept', 'reject', 'revoked'])('confirms the precise archive request a
   const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
   proto.showModal = function () { this.open = true; };
   proto.close = function () { this.open = false; };
-  const click = async (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+  const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
   try {
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Board" onTeam={() => undefined} />));
-    expect(view.host.textContent).not.toContain(request.reason);
+    expect(document.body.textContent).not.toContain(request.reason);
     await click('.team-archive-open');
-    expect(view.host.textContent).toContain(request.reason);
+    expect(document.body.textContent).toContain(request.reason);
     await click('.team-archive-requests .team-card-archive-action button:' + (mode === 'reject' ? 'last-child' : 'first-child'));
     expect(review).not.toHaveBeenCalled();
     await click('.team-archive-requests .secondary-button');
     expect(review).toHaveBeenCalledExactlyOnceWith({ ...scope, cardId, requestId: request.id, expectedRevision: 0,
       expectedArchiveStamp: request.archiveStamp,
       action: mode === 'reject' ? 'reject' : 'accept', confirmed: true, mutationId: expect.any(String) });
-    expect(view.host.textContent).not.toContain(request.reason);
-    expect(view.host.querySelector('.team-card-archive [role=alert]') !== null).toBe(mode === 'revoked');
+    expect(document.body.textContent).not.toContain(request.reason);
+    expect(document.querySelector('.team-card-archive [role=alert]') !== null).toBe(mode === 'revoked');
     expect(window.studio.changeTeamCardArchive).not.toHaveBeenCalled();
   } finally { await view.cleanup(); proto.showModal = show; proto.close = close; }
 });
@@ -2924,8 +2959,8 @@ it('locks and preserves new card, title and planning drafts during a transport o
   const live = { ...sharedLanes, cards: [{ ...board.cards[0]!, planningArea: 'Access', nextStep: 'Check roles' }] };
   view.teamBoard.mockResolvedValue(live);
   const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  const create = '.team-card-create-form input', title = '.team-card-title-control input', area = '.team-card-planning input';
-  const field = (selector: string) => view.host.querySelector<HTMLInputElement>(selector)!;
+  const create = '.task-composer input', title = '.team-card-title-control input', area = '.team-card-planning input';
+  const field = (selector: string) => document.querySelector<HTMLInputElement>(selector)!;
   const inputs = [[create, 'Next card'], [title, 'New title'], [area, 'Roles']] as const;
   try {
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
@@ -2942,7 +2977,7 @@ it('locks and preserves new card, title and planning drafts during a transport o
     view.teamBoard.mockRejectedValue(new Error('Coordinator is unavailable.'));
     await poll();
     for (const [selector, value] of inputs) expect(field(selector)).toMatchObject({ value, disabled: true });
-    expect(field('.team-card-create-form select').value).toBe(secondLane.id);
+    expect(field('.task-composer select').value).toBe(secondLane.id);
     view.teamBoard.mockResolvedValue(live);
     await poll();
     for (const [selector, value] of inputs) expect(field(selector)).toMatchObject({ value, disabled: false });
@@ -2989,6 +3024,8 @@ it('navigates from the card result to the exact blocked peer and guards drafts o
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Unsent title');
       title.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    const review = () => click('.remote-team-card-detail [role="tab"][id$="review"]');
+    await review();
     await click('.remote-card-proofs');
     expect(captures).not.toHaveBeenCalled();
     await click('.remote-team-card-detail .joint-trigger');
@@ -3005,6 +3042,7 @@ it('navigates from the card result to the exact blocked peer and guards drafts o
     expect(confirm).toHaveBeenCalledTimes(3);
     expect(document.activeElement).toBe(view.host.querySelector('.remote-team-card-detail h3'));
     expect(view.teamMemberRunForCard).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId: peer });
+    await review();
     await click('.remote-card-proofs');
     expect(captures).toHaveBeenCalledExactlyOnceWith(peer, uuid('000000000097'));
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();

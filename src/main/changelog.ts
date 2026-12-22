@@ -27,7 +27,7 @@ type AgentRunRow = { id: string; card_id: string; card_title: string; agent_id: 
   origin: ChangelogAgentRun['origin'] | null; state: ChangelogAgentRun['state']; exit_code: number | null;
   started_at: string; ended_at: string | null; last_output_at: string | null };
 type CardCompletionRow = { id: string; card_id: string; card_title: string; after_value: string | null; recorded_at: string };
-type CardMoveRow = { id: string; card_id: string; card_title: string; from_column_name: string; to_column_name: string; recorded_at: string };
+type CardMoveRow = { id: string; card_id: string; card_title: string; from_column_name: string; to_column_name: string; recorded_at: string; passage?: string | null };
 type CodexEventRow = { id: number; session_id: string; card_id: string; card_title: string; agent_name: string;
   kind: ChangelogCodexEvent['kind']; result: ChangelogCodexEvent['result'] | null; exit_code: number | null;
   file_count: number | null; observed_at: string };
@@ -70,14 +70,15 @@ function cardEvents(store: StudioStore, projectId: string, since: string, until:
   const hasMoves = Boolean(store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'card_column_events'").get());
   let moveTotal = 0;
   if (hasMoves) {
+    const hasPassages = (store.db.pragma('table_info(card_column_events)') as { name: string }[]).some((field) => field.name === 'passage');
     const moveFrom = `FROM card_column_events e JOIN cards c ON c.id = e.card_id
       WHERE c.project_id = ? AND e.recorded_at >= ? AND e.recorded_at <= ?`;
     moveTotal = (store.db.prepare(`SELECT COUNT(*) AS count ${moveFrom}`).get(...args) as { count: number }).count;
-    const moves = store.db.prepare(`SELECT e.id, e.card_id, c.title AS card_title, e.from_column_name, e.to_column_name, e.recorded_at ${moveFrom}
+    const moves = store.db.prepare(`SELECT e.id, e.card_id, c.title AS card_title, e.from_column_name, e.to_column_name, e.recorded_at${hasPassages ? ', e.passage' : ''} ${moveFrom}
       ORDER BY e.recorded_at DESC, e.rowid DESC LIMIT ${MAX_CARD_EVENTS}`).all(...args) as CardMoveRow[];
     events.push(...moves.map((row) => ({ id: row.id, cardId: row.card_id, cardTitle: oneLine(row.card_title),
       kind: 'moved' as const, occurredAt: row.recorded_at,
-      fromColumnName: oneLine(row.from_column_name), toColumnName: oneLine(row.to_column_name) })));
+      fromColumnName: oneLine(row.from_column_name), toColumnName: oneLine(row.to_column_name), ...(row.passage && { passage: oneLine(row.passage) }) })));
   }
   events.sort((left, right) => right.occurredAt.localeCompare(left.occurredAt) || left.id.localeCompare(right.id));
   return { events: events.slice(0, MAX_CARD_EVENTS), total: completionTotal + moveTotal };

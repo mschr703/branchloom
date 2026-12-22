@@ -401,11 +401,14 @@ it('prefills the chosen day, identifies the signed-in account and saves only exp
   const account = { displayName: 'Demo Team', role: 'editor' as const, roleRevision: 1, projectAccess: 'edit' as const,
     canEditDraft: true, canManageTask: false, canStartAgent: false };
   await act(async () => { root!.render(<TeamCalendarView workspaceId={workspaceId} projectId={projectId}
-    currentMemberId="local" canManage members={[{ ...account, id: 'local' }, { ...account, displayName: 'Demo Team Tablet', id: 'other' }]}
+    currentMemberId="local" canManage members={[{ ...account, id: 'local' }, { ...account, displayName: 'Demo Team Tablet', id: 'other' },
+      { ...account, displayName: 'Demo Planner', id: 'plan', role: 'developer', planningOnly: true }]}
     cards={[]} onOpenCard={() => undefined} />); });
   const people = mount!.querySelectorAll('.team-calendar-participants label');
   expect(people[0]!.textContent).toContain('Du auf diesem Gerät');
   expect(people[1]!.textContent).not.toContain('Du auf diesem Gerät');
+  expect(people[2]!.textContent).toContain('Nur Planung');
+  expect(people[2]!.textContent).not.toContain('Entwicklung');
   const day = mount!.querySelector<HTMLButtonElement>('.team-calendar-grid button:not(.outside)')!;
   const date = day.getAttribute('aria-label')!.split(',')[0]!;
   await act(async () => day.click());
