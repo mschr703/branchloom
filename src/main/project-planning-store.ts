@@ -4,12 +4,13 @@ import { localIdeaPlanning } from './project-planning-ideas';
 import { teamIdeaPlanning } from './project-planning-team-ideas';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
 import { validPlanningArea, type PlanningCard, type PlanningChange, type PlanningEdit, type PlanningInventory } from '../shared/project-planning';
-import { openPlanningColumn } from '../shared/planning-columns';
+import { holdsPassage, PASSAGE_LIMIT } from '../shared/card-passage';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { REFERENCE_LIMIT, type ReferenceRequest } from '../shared/card-reference';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { localCardReferences } from './card-reference';
 import { referenceIds } from './card-reference-lock';
+import { recordStateSource } from './card-state-source';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { insertManualRunDependency, runDependencyRows } from './parallel-runs';
 import { projectPauseRequested } from './project-pause';
@@ -44,18 +45,19 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
       !change.edits.length || change.edits.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
   const ids = new Set<string>();
   const edits = Array.from(change.edits, edit => {
-    const named = (key: 'area' | 'reference' | 'columnId') => !!edit && typeof edit === 'object' && key in edit;
-    const area = named('area'), reference = named('reference'), moved = !ideas && named('columnId');
+    const named = (key: 'area' | 'reference' | 'columnId' | 'passage') => !!edit && typeof edit === 'object' && key in edit;
+    const area = named('area'), reference = named('reference'), moved = !ideas && named('columnId'), quoted = moved && named('passage');
     if (!edit || typeof edit !== 'object' || Array.isArray(edit) ||
-        Object.keys(edit).length !== 3 + Number(area) + Number(reference) + Number(moved) ||
-        (area && !validPlanningArea(edit.area)) || (moved && !uuid(edit.columnId)) || (reference && edit.reference !== true) ||
+        Object.keys(edit).length !== 3 + Number(area) + Number(reference) + Number(moved) + Number(quoted) ||
+        (area && !validPlanningArea(edit.area)) || (moved && !uuid(edit.columnId)) ||
+        (quoted && (typeof edit.passage !== 'string' || !edit.passage || edit.passage.length > PASSAGE_LIMIT)) || (reference && edit.reference !== true) ||
         !uuid(edit.id) || ids.has(edit.id) || !CARD_PRIORITIES.some(p => p.value === edit.priority) ||
         !Array.isArray(edit.after) || edit.after.length > 8) throw Error(TEAM_ORDER_INVALID);
     ids.add(edit.id);
     const after = Array.from(edit.after);
     if (!after.every(uuid) || after.includes(edit.id) || new Set(after).size !== after.length)
       throw Error(TEAM_ORDER_INVALID);
-    return { id: edit.id, priority: edit.priority, after, ...(area && { area: edit.area }), ...(moved && { columnId: edit.columnId }),
+    return { id: edit.id, priority: edit.priority, after, ...(area && { area: edit.area }), ...(moved && { columnId: edit.columnId }), ...(quoted && { passage: edit.passage }),
       ...(reference && { reference: true as const }) };
   });
   // A reference never delivers a result, so it cannot be a prerequisite or wait for one.
@@ -163,7 +165,7 @@ function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeo
   const canPlan = canApply && (!actor || actor.start);
   const columns = db.prepare('SELECT id, name, auto_start FROM columns WHERE project_id=? ORDER BY position, id').all(projectId) as
     { id: string; name: string; auto_start: number }[];
-  const boardColumns = columns.filter(column => openPlanningColumn(column.name, !!column.auto_start))
+  const boardColumns = columns.filter(column => !column.auto_start)
     .map(({ id, name }) => ({ id, name: actor ? teamLabel(name) : name }));
   const digest = createHash('sha256').update(JSON.stringify([projectId, actor, columns, rows, edges, routes, runs,
     queue.state, queue.updatedAt, canApply, ...references])).digest('hex');
@@ -273,9 +275,15 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
     }
     if (!before.inventory.canApply) throw Error(TEAM_ORDER_LOCKED);
     if (input.digest !== before.inventory.digest) throw Error(PLANNING_CHANGED);
-    // A card leaves only an open column. Both ends of a move are checked against the state inside this transaction.
+    // A card never enters or leaves a column that starts agents. Both ends of a move are checked against the state inside this transaction.
     if (input.edits.some(edit => !before.active.has(edit.id) || actor && edit.area && suspiciousTeamPlanText(edit.area) ||
         edit.columnId && !(before.targets.has(edit.columnId) && before.targets.has(before.active.get(edit.id)!.columnId)))) throw Error(TEAM_ORDER_INVALID);
+    // The passage must stand in the text that this board showed to the agent, with a long title shortened alike. Nobody can attach an invented one.
+    const text = db.prepare('SELECT title, description FROM cards WHERE project_id=? AND id=?');
+    for (const { id, passage } of input.edits) if (passage !== undefined) {
+      const { title, description } = text.get(projectId, id) as { title: string; description: string };
+      if (!holdsPassage([teamLabel(title), planningDescription(description).description ?? ''], passage)) throw Error(TEAM_ORDER_INVALID);
+    }
     const target = (edit: PlanningEdit) => edit.columnId === before.active.get(edit.id)!.columnId ? undefined : edit.columnId;
     // A reference keeps its priority and never takes part in the new order.
     const tasks = input.edits.filter(edit => !edit.reference);
@@ -304,8 +312,9 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
         : move.run(position, projectId, row.id);
       if (result.changes !== 1) throw Error(PLANNING_CHANGED);
       if (columnId) store.moveCard({ id: row.id, columnId });
+      if (columnId && edit.passage) recordStateSource(db, row.id, edit.passage);
       if (actor) log.run(actor.workspaceId, randomUUID(), actor.id, projectId, row.id,
-        JSON.stringify({ priority, after: edit.after, position, ...(edit.area && { area }), ...(columnId && { columnId }) }),
+        JSON.stringify({ priority, after: edit.after, position, ...(edit.area && { area }), ...(columnId && { columnId, ...(edit.passage && { fromText: true }) }) }),
         row.revision, row.revision + Number(content), stamp);
     }
     markReferences(store, projectId, input.edits.filter(edit => edit.reference).map(edit => edit.id), credential);

@@ -67,7 +67,7 @@
 .pp-inspector b, .pp-summary h3 { font-weight: 600; }
 .pp-inspector .pp-back { display: none; }
 .pp-field { display: flex; flex-direction: column; gap: 6px; font-weight: 550; }
-.pp-dialog .pp-field :is(textarea,select,input) { font-weight: 400; }
+.pp-dialog .pp-field :is(textarea,select,input,small) { font-weight: 400; }
 .pp-counts, .pp-budget { display: grid; gap: 4px; }
 .pp-advice { border-top: 1px solid var(--border); padding-top: 16px; }
 .pp-advice p, .pp-advice small, .pp-note small { margin-top: 6px; }
@@ -100,6 +100,8 @@
 .pp-title { flex: 1; font-weight: 510; line-height: 1.4; overflow-wrap: anywhere; }
 .pp-title small { display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; margin-top: 4px; font-weight: 400; }
 .pp-title small span { gap: 4px; }
+.pp-evidence { display: block; font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--text); }
+.pp-title .pp-evidence { margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pp-priority { flex: none; font-size: 13px; color: var(--muted); }
 .pp-priority[data-level="high"] { color: #9c4c17; }
 :root[data-theme="dark"] .pp-priority[data-level="high"] { color: #ffba82; }

@@ -10,6 +10,7 @@ import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-lang
 import { trashBoardCard, type TrashChange } from '../card-trash-source';
 import { TrashChangeDialog } from './CardTrash';
 import { CardReferenceNotice } from './CardReference';
+import { CardStateSource } from './CardStateSource';
 import { cardTrashText } from './card-trash-language';
 import { SessionTerminal } from './LazySessionTerminal';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -520,6 +521,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
       <div className="drawer-content">
         <CardReferenceNotice key={'reference-' + card.id} card={card} snapshot={snapshot} language={language} mutate={mutate}
           ownerMemberId={ownerMemberId} onTeamChange={() => { void onTeamCardChanged?.().catch(() => undefined); }} />
+        <CardStateSource cardId={card.id} sources={snapshot.stateSources} language={language} />
         <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}

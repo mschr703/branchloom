@@ -53,3 +53,27 @@ export function gameCards(count = 275): GameCard[] {
   }
   return cards.slice(0, count);
 }
+
+/** Texts as people write them. `state` names the default columns that fit, an empty list means that the text states nothing about this card. */
+export const statedCards: { title: string; description: string; state: string[] }[] = [
+  { title: 'Anlegestelle', description: 'Ist eingebaut und von uns beiden getestet, passt so.', state: ['Done'] },
+  { title: 'Möwen vertonen', description: 'Erledigt am Dienstag, liegt schon im Spiel.', state: ['Done'] },
+  { title: 'Fischsuppe kochen', description: 'Man wirft drei Fische in den Topf und bekommt eine Suppe.\n\nTrello-Liste: Fertig', state: ['Done'] },
+  { title: 'Kompass drehen', description: 'Wird gerade gebaut, die Grundform steht schon.', state: ['Executing'] },
+  { title: 'Netze flicken', description: 'bin dran, die hälfte fehlt noch', state: ['Executing'] },
+  { title: 'Regenplane falten', description: 'Die Plane soll sich in drei Schritten falten lassen.\n\nTrello-Liste: In Arbeit', state: ['Executing'] },
+  { title: 'Fahnenmast', description: 'Fertig programmiert. Jetzt muss noch jemand drüberschauen.', state: ['Review'] },
+  { title: 'Ladekran', description: 'Wartet auf Abnahme durch die Hafenmeisterin.', state: ['Review'] },
+  { title: 'Gezeitenuhr', description: 'Läuft gerade im Testspiel, bisher zwei Abstürze gemeldet.', state: ['Testing'] },
+  { title: 'Farbe der Segel', description: 'Entscheidung offen: Rot oder Blau?', state: ['Planning'] },
+  { title: 'Steg verlängern', description: 'Soll bis Freitag fertig werden.', state: [] },
+  { title: 'Bojen zählen', description: 'Fertig ist es, wenn alle Bojen im Tagebuch stehen.', state: [] },
+  { title: 'Seile spannen', description: 'Seile zwischen den Pfosten spannen. Noch nicht getestet.', state: [] },
+  { title: 'Laterne anzünden', description: 'Nach dem Einbau bitte testen und freigeben.', state: [] },
+  { title: 'Kisten stapeln', description: 'Wenn das Ruderboot fertig ist, können wir hier anfangen.', state: [] },
+  { title: 'Kassenbuch', description: 'War schon fast fertig, wurde aber wieder ausgebaut. Bitte neu machen.', state: [] },
+  { title: 'Angel verkaufen', description: 'Der Ladekran wird gerade getestet, danach ist das hier dran.', state: [] },
+  { title: 'Glocke fertig machen', description: 'Wie besprochen.', state: [] },
+  { title: 'Fässer rollen', description: 'Fässer rollen bei Ebbe von selbst zum Kai. Bitte einbauen.', state: [] },
+  { title: 'Regel Ankerplatz', description: 'So ist es gedacht: Wer zuerst fertig ist, bekommt den Platz am Kai.', state: [] },
+];

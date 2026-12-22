@@ -31,6 +31,10 @@ function inProjectHead(commit: ChangelogCommit, scope: ProjectChangelog['scope']
   return scope === 'head' || commit.sources?.some((source) => source.kind === 'project-head') === true;
 }
 
+/** A person confirmed the column with a passage of the card. That must never read like a run or a check. */
+export const confirmedState = (passage?: string) => passage
+  ? ` · von einer Person nach dem Kartentext bestätigt: „${passage}“ · kein Agentenlauf, keine Prüfung` : '';
+
 /** A chronology of recorded sources, not an inferred story of completed work. */
 export function changelogDigest(result: ProjectChangelog, limit = 18,
   filter: { kind?: ChangelogEventFilter; gitAuthor?: string; agentName?: string; cardId?: string;
@@ -79,7 +83,7 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
     id: `card:${card.id}`, kind: 'card', at: card.occurredAt, title: card.cardTitle,
     detail: card.kind === 'completed' ? 'Karte als abgeschlossen markiert'
       : card.kind === 'reopened' ? 'Karte wieder geöffnet'
-        : `Von „${card.fromColumnName ?? 'unbekannt'}“ nach „${card.toColumnName ?? 'unbekannt'}“ verschoben`,
+        : `Von „${card.fromColumnName ?? 'unbekannt'}“ nach „${card.toColumnName ?? 'unbekannt'}“ verschoben${confirmedState(card.passage)}`,
     source: 'Gespeicherte Kartenänderung', cardId: card.cardId,
   });
   for (const codex of result.codexEvents ?? []) {

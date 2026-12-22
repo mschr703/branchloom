@@ -59,11 +59,17 @@ function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
         new Set(edit.after).size!==edit.after.length || [...edit.after].some(id=>!row.after.includes(id)) ||
         edit.area!==undefined && (!job.data.areas || !validPlanningArea(edit.area)) ||
         edit.columnId!==undefined && !movable(job.data,row.id,edit.columnId) ||
+        edit.passage!==undefined && (edit.passage!==row.passage || edit.columnId!==row.columnId) ||
         edit.reference!==undefined && (!job.data.cardReferences || edit.reference!==true)) throw Error(invalid);
     available.delete(row.id);
     return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area}),...(edit.columnId && {columnId:edit.columnId}),
-      ...(edit.reference && {reference:edit.reference})};
+      ...(edit.passage && {passage:edit.passage}),      ...(edit.reference && {reference:edit.reference})};
   });
+}
+
+/** Only another column or area. This says nothing about the type of the card, so an unclear one needs no decision first. */
+function sortsOnly(data:PlanningInventory,{id,priority,after,reference,columnId,area}:PlanningEdit) {
+  return !reference && !after.length && !!(columnId || area) && priority===data.cards.find(card=>card.id===id)?.priority;
 }
 
 /** The board checks both ends again when it saves. */
@@ -185,12 +191,12 @@ export class ProjectPlanningService {
       job.suggestions=answer.suggestions.map(row=>{
         const matches=agents.filter(a=>a.role && a.role===names[row.role]);
         const reviewer=mappings.find(m=>m.role===row.reviewer);
-        const {columnId,area:topic,...rest}=row, found=protections.get(row.id);
+        const {columnId,passage,area:topic,...rest}=row, found=protections.get(row.id);
         // An existing area stays. Reviewed or planned work keeps its place and version.
         const kept=data.boardColumns && cards.get(row.id)!.area;
         const name=job.scope.source ? row.phase : found?.protected ? undefined : topic;
         const area=kept || data.areas && name && !(job.scope.team && suspiciousTeamPlanText(name)) && name;
-        return {...rest, ...found, ...(area && {area}), ...(columnId && !found?.protected && {columnId}), agentName:matches.length===1 ? matches[0]!.name : undefined,
+        return {...rest, ...found, ...(area && {area}), ...(columnId && !found?.protected && {columnId, ...(passage && {passage})}), agentName:matches.length===1 ? matches[0]!.name : undefined,
           reviewerName:reviewer ? agents.find(a=>a.id===reviewer.agent_id && isVisualReviewer(a))?.name : undefined };
       });
       job.unclassified=answer.unclassified;
@@ -304,7 +310,7 @@ export class ProjectPlanningService {
           request.confirmed!==true || typeof request.reorder!=='boolean' || request.digest!==job.digest ||
           Date.now()-job.created>60*60_000 || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
       const edits=selectedEdits(job,request.edits);
-      const choices=scope.source || request.choices || edits.some(edit=>edit.reference) ? checkedChoices(job.suggestions,edits,request.choices) : [];
+      const choices=scope.source || request.choices || edits.some(edit=>edit.reference) ? checkedChoices(job.suggestions,edits.filter(edit=>scope.source || !sortsOnly(job.data,edit)),request.choices) : [];
       const base = {action:'apply' as const,digest:job.digest,edits,reorder:request.reorder,confirmed:true as const};
       if (scope.source && (!request.reorder || !job.data.ideaColumns?.some(col=>col.id===request.columnId))) throw Error(invalid);
       if (!scope.source && request.columnId !== undefined) throw Error(invalid);

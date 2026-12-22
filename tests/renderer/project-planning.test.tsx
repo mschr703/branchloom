@@ -600,11 +600,89 @@ it('keeps a card in a column that starts agents, and offers neither columns nor 
   expect(document.querySelector('.pp-column, .pp-area, .pp-take-columns, .pp-take-areas')).toBeNull();
 });
 
+/** A normal board without topic columns. Only what the text of a card states leads to another column. */
+const statedPlan = (): ProjectPlanningState => ({ ...sortedPlan(), boardColumns: [{ id: 'todo', name: 'To do' }, { id: 'test', name: 'Testing' }, { id: 'done', name: 'Done' }],
+  cards: cards.map(card => ({ ...card, column: 'To do', columnId: 'todo' })),
+  suggestions: [{ ...make(0), kind: 'task', timing: 'later', columnId: 'test', passage: 'Wird gerade geprüft.' }, { ...make(1), kind: 'task', timing: 'later', columnId: 'done', passage: 'Ist fertig.' },
+    { ...make(2), kind: 'unclear', timing: 'later', priority: 'high', columnId: 'test', passage: 'Der Test läuft noch.' }, { ...make(3), kind: 'unclear', timing: 'later' }] });
+
+it('shows the passage behind a proposed state in the list, the card and the confirmation', async () => {
+  state = statedPlan();
+  await open();
+  expect([...document.querySelectorAll('.pp-scroll .pp-evidence')].map(row => row.textContent)).toEqual(['Wird gerade geprüft.', 'Ist fertig.', 'Der Test läuft noch.']);
+  expect(get('.pp-inspector .pp-evidence').textContent).toBe('Wird gerade geprüft.');
+  expect(get('.pp-inspector').textContent).toContain('Kein Agentenlauf und keine Prüfung');
+  // Another column is the decision of the person. The passage says nothing about it.
+  await input('.pp-column', 'done');
+  expect(document.querySelector('.pp-inspector .pp-evidence')).toBeNull();
+  await input('.pp-column', 'test');
+  expect(get('.pp-inspector .pp-evidence').textContent).toBe('Wird gerade geprüft.');
+  await click('.pp-take-columns');
+  expect(document.querySelector('.pp-evidence')).toBeNull();
+  await click('.pp-take-columns');
+  await click('.pp-dialog > footer .primary-button');
+  expect([...document.querySelectorAll('.pp-confirm .pp-diff')].map(row => row.textContent)).toEqual(['Spalte · To do → TestingWird gerade geprüft.']);
+  expect(get('.pp-summary').textContent).toContain('Kein Agentenlauf und keine Prüfung');
+  await click('.pp-dialog > footer .primary-button');
+  expect(api.mock.calls.at(-1)![0]).toMatchObject({ edits: [{ id: 'card0', columnId: 'test', passage: 'Wird gerade geprüft.' }] });
+});
+
+it('never preselects finished work, and says that a person has to check it', async () => {
+  state = statedPlan();
+  await open();
+  const chosen = () => [...document.querySelectorAll<HTMLInputElement>('.pp-scroll .pp-select input')].map(box => box.checked);
+  expect(chosen()).toEqual([true, false, false, false]);
+  await click('.pp-actions input');
+  await click('.pp-actions input');
+  expect(chosen()).toEqual([true, false, false, false]);
+  await click('.pp-scroll > :nth-child(2) .pp-card');
+  expect(get('.pp-inspector').textContent).toContain('„Done“ wird nie vorausgewählt');
+  // Setting the type again is no decision about finished work either.
+  await input('.pp-kind', 'unclear');
+  await input('.pp-kind', 'task');
+  expect(chosen()).toEqual([true, false, false, false]);
+  await input('.pp-tools select', 'toReview');
+  expect([...document.querySelectorAll('.pp-scroll .pp-title')].map(row => row.textContent)).toEqual([expect.stringContaining('Done'), expect.stringContaining('Testing'), expect.anything()]);
+  await input('.pp-tools select', 'columnMoves');
+  expect(document.querySelectorAll('.pp-scroll .pp-row')).toHaveLength(3);
+  await click('.pp-scroll > :nth-child(2) .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+  expect(api.mock.calls.at(-1)![0]).toMatchObject({ edits: [{ id: 'card0' }, { id: 'card1', columnId: 'done', passage: 'Ist fertig.' }] });
+});
+
+it('moves an unclear card without deciding its type, and changes nothing else on it', async () => {
+  state = statedPlan();
+  await open();
+  await click('.pp-scroll > :nth-child(3) .pp-card');
+  expect(get('.pp-inspector').textContent).toContain('Nur Spalte und Bereich werden übernommen');
+  expect(document.querySelector('.pp-inspector .pp-order')).toBeNull();
+  await input('.pp-tools select', 'unclear');
+  await click('.pp-actions input');
+  await input('.pp-tools select', '');
+  // Nothing is proposed for the last card. A person can still choose its column.
+  const last = () => get<HTMLInputElement>('.pp-scroll > :nth-child(4) .pp-select input');
+  expect([last().disabled, last().checked]).toEqual([true, false]);
+  await click('.pp-scroll > :nth-child(4) .pp-card');
+  await input('.pp-column', 'test');
+  expect([last().disabled, last().checked]).toEqual([false, false]);
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+  const request = api.mock.calls.at(-1)![0] as unknown as { edits: unknown[]; choices: { id: string; kind: string }[] };
+  expect(request.edits[1]).toEqual({ id: 'card2', priority: cards[2]!.priority, after: [], columnId: 'test', passage: 'Der Test läuft noch.' });
+  expect(request.edits).toHaveLength(2);
+  expect(request.choices[2]).toMatchObject({ id: 'card2', kind: 'unclear' });
+});
+
 it('counts places without the cards that leave a column', () => {
   const draft = [{ ...make(0), columnId: 'review' }, { ...make(2), priority: 'high' as const }, make(1)];
   const view = planningPreview(cards, draft, new Set(['card0', 'card1', 'card2']), true);
   expect(view.rows.map(row => [row.card.id, row.from, row.to, row.target])).toEqual([['card0', 1, 1, 'review'], ['card2', 2, 1, undefined], ['card1', 1, 2, undefined]]);
   expect(view).toMatchObject({ moved: 2, columns: 1, areas: 0 });
+  // A card without a clear type keeps its place, its priority and its links while the others swap around it.
+  const open = planningPreview(cards, [{ ...make(2), area: 'Look' }, { ...make(1), area: 'Look', priority: 'high', after: ['card0'], still: true }, make(0)], new Set(['card0', 'card1', 'card2']), true);
+  expect(open.rows.map(row => [row.card.id, row.from, row.to])).toEqual([['card2', 3, 1], ['card1', 2, 2], ['card0', 1, 3]]);
+  expect(open.edits[1]).toEqual({ id: 'card1', priority: 'none', after: [], area: 'Look' });
 });
 
 it('lets people decide without a model which ideas become references', async () => {

@@ -44,7 +44,7 @@ export type PlanningInventory = {
   ideaColumns?: { id: string; name: string }[];
   /** A confirmed area is stored with the card. Missing with an older coordinator. */
   areas?: true;
-  /** Board only: open columns that never start an agent. Cards may move between them. Missing with an older coordinator. */
+  /** Board only: columns that never start an agent. Cards may move between them. Missing with an older coordinator. */
   boardColumns?: { id: string; name: string }[];
   /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
   placement?: true;
@@ -65,6 +65,8 @@ export type PlanningEdit = {
   area?: string;
   /** Board only: move the card to the end of this column. */
   columnId?: string;
+  /** Only with `columnId`: the sentence of this card that states how far the work is. */
+  passage?: string;
   /** Keep the card for context only. It gets no new link in either direction. An existing card keeps its priority and place. */
   reference?: true;
 };

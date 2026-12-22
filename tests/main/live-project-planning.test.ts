@@ -7,7 +7,7 @@ import type { PlannerRunner } from '../../src/main/project-planning-model';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { StudioStore } from '../../src/main/store';
 import type { PlanningKind } from '../../src/shared/project-planning';
-import { gameCards, type GameCard } from './synthetic-game-board';
+import { gameCards, statedCards, type GameCard } from './synthetic-game-board';
 
 const goal = 'Sortier mal die Karten. Einige erklären nur das Spiel und sind keine Aufgaben. Fehler zuerst, dann eine erste spielbare Fassung.';
 const bugColumn = 'Fehler';
@@ -16,8 +16,8 @@ const fits: Record<GameCard['kind'], (kind?: PlanningKind) => boolean> = {
   info: isInfo, task: kind => kind === 'task', bug: kind => kind === 'task', mixed: kind => kind === 'mixed', unclear: kind => kind === 'unclear',
 };
 
-/** Order the invented game the way a person does it in the app: read, start, wait. Nothing is confirmed. */
-async function order(count: number, run?: PlannerRunner) {
+/** Plan a board the way a person does it in the app: read, start, wait. Nothing is confirmed. */
+async function propose<T extends { title: string; description: string; column: number }>(cards: T[], topics: string[], run?: PlannerRunner) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-order-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
   const service = new ProjectPlanningService(store, {} as never, undefined, run);
@@ -26,13 +26,9 @@ async function order(count: number, run?: PlannerRunner) {
   const executable = run ? 'codex' : resolveExecutable('codex');
   if (!executable) throw new Error('Codex CLI unavailable');
   const agentId = store.saveAgent({ name: 'Codex', kind: 'codex', command: executable, args: [], model: null, enabled: true }).id;
-  // Two columns that name a topic. The planner may propose them, all others report the state of work.
-  for (const name of [bugColumn, 'Regeln und Konzepte']) store.createColumn({ projectId, name });
+  for (const name of topics) store.createColumn({ projectId, name });
   const columns = store.snapshot(projectId).columns, columnName = new Map(columns.map(column => [column.id, column.name]));
-  // Spread the choice over all kinds and areas, also for a small board.
-  const all = gameCards(), step = Math.max(1, Math.floor(all.length / count));
-  const source = new Map(Array.from({ length: count }, (_, i) => all[count === all.length ? i : i * step + i % step]!).map(card => [store.createCard({ projectId, title: card.title,
-    description: card.description, columnId: columns[['Ideen', 'To Do', 'In Arbeit'].indexOf(card.column)]!.id }).id, card]));
+  const source = new Map(cards.map(card => [store.createCard({ projectId, title: card.title, description: card.description, columnId: columns[card.column]!.id }).id, card]));
   const before = await service.handle({ projectId, action: 'read' });
   const began = Date.now();
   let state = await service.handle({ projectId, action: 'start', confirmed: true, digest: before.digest, agentId, goal, includeDescriptions: true });
@@ -42,6 +38,20 @@ async function order(count: number, run?: PlannerRunner) {
   }
   const seconds = Math.round((Date.now() - began) / 1000);
   const rows = state.suggestions.map(suggestion => ({ ...suggestion, card: source.get(suggestion.id)!, target: columnName.get(suggestion.columnId ?? '') }));
+  expect(state.status).toBe('ready');
+  // A proposal alone changes nothing.
+  expect((await service.handle({ projectId, action: 'read' })).digest).toBe(before.digest);
+  return { state, rows, seconds };
+}
+
+/** Order the invented game. */
+async function order(count: number, run?: PlannerRunner) {
+  // Spread the choice over all kinds and areas, also for a small board.
+  const all = gameCards(), step = Math.max(1, Math.floor(all.length / count));
+  const chosen = Array.from({ length: count }, (_, i) => all[count === all.length ? i : i * step + i % step]!)
+    .map(card => ({ ...card, home: card.column, column: ['Ideen', 'To Do', 'In Arbeit'].indexOf(card.column) }));
+  // Two columns that name a topic. The planner may propose them, all others report the state of work.
+  const { state, rows, seconds } = await propose(chosen, [bugColumn, 'Regeln und Konzepte'], run);
   // How often each proposed area stands for each invented area.
   const areas: Record<string, Record<string, number>> = {};
   for (const { card, area } of rows) if (area) (areas[area] ??= {})[card.area] = (areas[area]![card.area] ?? 0) + 1;
@@ -64,11 +74,8 @@ async function order(count: number, run?: PlannerRunner) {
     'First tasks: ' + rows.filter(row => row.timing === 'now').map(row => `${row.card.title} [${row.priority}]`).join(' | '),
     'New links: ' + rows.reduce((sum, row) => sum + row.after.length, 0) + ', possible duplicates: ' + rows.filter(row => row.duplicateOf).length,
     ...wrong.slice(0, 40).map(({ card, kind, reason }) => `  ${card.title}: expected ${card.kind}, proposed ${kind}. ${reason}`)].join('\n'));
-  expect(state.status).toBe('ready');
   expect(new Set(rows.map(row => row.id)).size).toBe(count);
   expect(state.completed).toBeLessThanOrEqual(state.total);
-  // A proposal alone changes nothing.
-  expect((await service.handle({ projectId, action: 'read' })).digest).toBe(before.digest);
   return { state, rows, wrong, share, areas: { count: Object.keys(areas).length, placed, matching } };
 }
 
@@ -92,7 +99,7 @@ it('covers 275 cards with long descriptions in one proposal with a simulated age
   expect(state).toMatchObject({ covered: 275, completed: 5, unclassified: [] });
   // Only cards from a column without a work state move, and every area keeps one spelling across all portions.
   const bugs = rows.filter(row => row.card.kind === 'bug');
-  expect(bugs.filter(row => row.target)).toEqual(bugs.filter(row => row.card.column === 'Ideen'));
+  expect(bugs.filter(row => row.target)).toEqual(bugs.filter(row => row.card.home === 'Ideen'));
   expect(rows.filter(row => row.target && row.card.kind !== 'bug')).toEqual([]);
   expect(areas).toMatchObject({ count: 11, matching: 1 });
   expect(state.descriptions!.shortened).toBeGreaterThan(20);
@@ -114,4 +121,33 @@ it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1').each([25, 275])('orders %
   expect(areas.count).toBeLessThanOrEqual(30);
   expect(rows.filter(row => row.target === bugColumn && row.card.kind !== 'bug').length).toBeLessThanOrEqual(count * 0.04);
   if (count > 100) expect(rows.some(row => row.target === bugColumn)).toBe(true);
+}, 1_800_000);
+
+const stated = statedCards.map(card => ({ ...card, column: 0 }));
+
+it('takes a state only from the text of a card on a normal board with a simulated agent', async () => {
+  // This agent believes every word that looks like a state. The app drops nothing here, so the instructions and a person have to.
+  const { rows } = await propose(stated, [], async (_agent, _signal, _schema, prompt, parse) => {
+    const { items, states } = JSON.parse(prompt.split('\n').at(-1)!) as { items: { n: number; title: string }[]; states: { s: number; name: string }[] };
+    const all = items.map(item => item.n);
+    expect(prompt).toContain('Wünsche, Ziele, Bedingungen und Verneinungen');
+    return parse({ areas: [], groups: [{ name: 'Teil', reason: 'Synthetic', priority: 'high', role: 'code', reviewer: 'none', items: all }], links: [], duplicates: [],
+      triage: { task: all, concept: [], reference: [], mixed: [], unclear: [], now: [] },
+      states: items.flatMap(item => { const card = stated.find(row => row.title === item.title)!;
+        return card.state.map(name => ({ item: item.n, state: states.find(row => row.name === name)!.s, quote: card.description.split('\n').at(-1)! })); }) });
+  });
+  expect(rows.map(row => [row.card.title, row.target])).toEqual(rows.map(row => [row.card.title, row.card.state[0]]));
+  expect(rows.filter(row => row.target).every(row => row.card.description.includes(row.passage!))).toBe(true);
+});
+
+it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('finds the stated progress of cards on a normal board with a real agent', async () => {
+  const { rows, seconds } = await propose(stated, []);
+  const wrong = rows.filter(row => row.target && !row.card.state.includes(row.target)), known = rows.filter(row => row.card.state.length);
+  const found = known.filter(row => row.target && row.card.state.includes(row.target));
+  console.info([`${rows.length} cards, ${seconds} s, ${found.length} of ${known.length} states found, ${wrong.length} wrong`,
+    ...rows.map(row => `  ${row.card.title}: expected ${row.card.state.join('/') || '-'}, proposed ${row.target ?? '-'} [${row.kind}] ${row.passage ?? ''}`)].join('\n'));
+  // A missing state costs one click. A wrong one tells people something that is not true.
+  expect(wrong.length).toBeLessThanOrEqual(1);
+  expect(wrong.filter(row => row.target === 'Done')).toEqual([]);
+  expect(found.length).toBeGreaterThanOrEqual(known.length * 0.6);
 }, 1_800_000);

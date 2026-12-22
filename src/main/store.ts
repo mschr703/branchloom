@@ -23,6 +23,7 @@ import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installCardTrash, linkedInProjectChat, trashSummary } from './card-trash';
 import { installCardReferences, referenceIds } from './card-reference-lock';
+import { installCardStateSources, stateSources } from './card-state-source';
 import { installSessionRecovery } from './session-recovery';
 import { installLaunchObservations } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
@@ -380,6 +381,7 @@ export class StudioStore {
     installTeamRepairs(this.db);
     installTeamFollowStarts(this.db);
     installCardReferences(this.db);
+    installCardStateSources(this.db);
     installVisualChecks(this.db);
     installDesignInvitations(this.db);
     installDesignGuide(this.db);
@@ -576,10 +578,12 @@ export class StudioStore {
       .get(projectId) as { workspaceId: string } | undefined;
     const trash = team ? undefined : trashSummary(this.db, projectId);
     const references = referenceIds(this.db, projectId);
+    const confirmed = stateSources(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
       ...(references.length ? { references } : {}),
+      ...(Object.keys(confirmed).length ? { stateSources: confirmed } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column),
       cards: rows.map(card),
