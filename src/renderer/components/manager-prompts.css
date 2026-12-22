@@ -11,6 +11,14 @@
   padding-inline: 4px;
 }
 .manager-prompts-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+/* The floating chat can be shorter than its expanded composer. */
+.project-chat-compose:has(.manager-prompts-toggle[aria-expanded=true]) {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-inline: 4px;
+}
 .manager-prompts small, .manager-prompts p { font-size: 13px; color: var(--muted); line-height: 1.4; }
 .manager-prompts > div[id]:not([hidden]) {
   display: grid;
@@ -19,6 +27,34 @@
   column-gap: 8px;
 }
 .manager-prompts > div[id] > p { grid-column: 1 / -1; margin: 4px 0; }
+.manager-prompts-search {
+  position: relative;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-block: 6px 4px;
+}
+.manager-prompts-search > svg {
+  position: absolute;
+  inset-inline-start: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.manager-prompts-search input {
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 38px 5px 34px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.manager-prompts-search .icon-button { position: absolute; inset-inline-end: 2px; }
+.manager-prompts-search :is(input, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .manager-prompts .manager-prompts-list {
   grid-column: 1 / -1;
   scrollbar-width: thin;
@@ -26,20 +62,27 @@
   max-height: min(36dvh, 320px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-block: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 .manager-prompts-list .text-button {
+  position: relative;
   display: grid;
   width: 100%;
   min-height: 44px;
   justify-content: start;
   gap: 2px;
-  padding: 7px 4px;
+  padding: 7px 30px 7px 8px;
   text-align: left;
   white-space: normal;
+  font-size: 14px;
 }
-.manager-prompts-list .text-button small { font-size: 12px; font-weight: 400; }
-.manager-prompts-list .text-button:enabled:hover { background: var(--surface-2); }
+.manager-prompts-list .text-button span { font-weight: 550; }
+.manager-prompts-list .text-button small { font-weight: 400; }
+.manager-prompts-list .text-button:disabled { opacity: 1; color: var(--muted); }
+.manager-prompts-list .text-button:enabled:hover { background: var(--surface-2); text-decoration: none; }
+.manager-prompts-list .text-button:enabled:hover span { text-decoration: underline; }
+.manager-prompts-list .text-button[aria-selected=true] { background: var(--surface-2); }
+.manager-prompts-list .text-button > svg { position: absolute; inset-inline-end: 8px; align-self: center; color: var(--muted); }
 @container manager-prompts (min-width: 580px) {
   .manager-prompts-list .text-button {
     grid-template-columns: minmax(156px, 26%) minmax(0, 1fr);
@@ -47,6 +90,9 @@
     align-items: baseline;
     min-height: 36px;
   }
+}
+@container manager-prompts (max-width: 579px) {
+  .manager-prompts .manager-prompts-list { max-height: min(28dvh, 220px); }
 }
 @container manager-prompts (max-width: 360px) {
   .manager-prompts > div[id]:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
@@ -56,5 +102,11 @@
 .manager-prompts-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-block: 0 8px; }
 .manager-prompts-note small { flex: 1 1 180px; }
 @media (max-width: 700px), (pointer: coarse) {
-  .manager-prompts .manager-prompts-toggle { min-height: 44px; }
+  .manager-prompts .manager-prompts-toggle, .manager-prompts-search input,
+  .manager-prompts-list .text-button { min-height: 44px; }
+  .manager-prompts-search input { padding-inline-end: 48px; }
+  .manager-prompts-search .icon-button { width: 44px; height: 44px; inset-inline-end: 0; }
+}
+@media (forced-colors: active) {
+  .manager-prompts-list .text-button[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; }
 }

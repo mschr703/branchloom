@@ -10,6 +10,10 @@ export type ManagerPrompt = typeof managerPrompts[number];
 const words = {
   library: line('Meine Prompts','My prompts','Mes modèles','我的提问模板','Мои запросы'),
   open: line('Prompts', 'Prompts', 'Suggestions', '提问模板', 'Запросы'),
+  search: line('Befehl suchen', 'Search commands', 'Rechercher une commande', '搜索命令', 'Поиск команд'),
+  clear: line('Suche leeren', 'Clear search', 'Effacer la recherche', '清空搜索', 'Очистить поиск'),
+  noMatches: line('Kein passender Befehl.', 'No matching commands.', 'Aucune commande correspondante.',
+    '没有匹配的命令。', 'Подходящих команд нет.'),
   scope: line('Privater Entwurf', 'Private draft', 'Brouillon privé', '私人草稿', 'Личный черновик'),
   occupied: line('Im Eingabefeld steht schon ein Entwurf. Leere es, um eine Vorlage zu wählen.',
     'Clear the current draft before choosing a prompt.', 'Effacez le brouillon actuel pour choisir une suggestion.',

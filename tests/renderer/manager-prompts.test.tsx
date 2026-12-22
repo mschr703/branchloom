@@ -7,10 +7,38 @@ import type { ProjectChatInput } from '../../src/shared/project-chat';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { LanguagePreference } from '../../src/renderer/language';
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
+import { ManagerPrompts } from '../../src/renderer/components/ManagerPrompts';
 import { managerPrompts, managerPromptText } from '../../src/renderer/components/manager-prompt-language';
 
-async function setup(count = 1, language:LanguagePreference = 'de') {
+function mount() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove(); vi.unstubAllGlobals();
+  });
+  const button = (selector:string) => host.querySelector<HTMLButtonElement>(selector)!;
+  const click = (selector:string) => act(async () => button(selector).click());
+  const search = () => host.querySelector<HTMLInputElement>('.manager-prompts [role=combobox]')!;
+  return {root,host,button,click,search};
+}
+
+function input(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  return act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value')!.set!.call(field,value);
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+}
+
+async function press(field: HTMLElement, key: string, options?: KeyboardEventInit) {
+  const event = new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options});
+  await act(async () => { field.dispatchEvent(event); });
+  return event;
+}
+
+async function setup(count = 1, language:LanguagePreference = 'de') {
+  const {root,host,button,click,search} = mount();
   const projectId = 'local';
   const snapshot = {project:{id:projectId,name:'Radverleih'},columns:[],sessions:[],workflows:[],notes:[],
     cards:Array.from({length:count}, (_,i) => ({id:'c'+i,projectId,title:'Private title '+i,archivedAt:null})),
@@ -26,26 +54,95 @@ async function setup(count = 1, language:LanguagePreference = 'de') {
     onBoardDiscussion:vi.fn(),
   };
   vi.stubGlobal('studio',api);
-  const host = document.body.appendChild(document.createElement('div'));
-  const root = createRoot(host);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    host.remove(); vi.unstubAllGlobals();
-  });
   const render = (run?:string) => act(async () => root.render(<UiLanguageContext.Provider value={language}>
     <ProjectChat snapshot={snapshot} onBoardDiscussion={api.onBoardDiscussion}
       followUp={run ? 'Run question' : undefined} followRun={run ? {cardId:'c0',sessionId:run} : undefined} />
   </UiLanguageContext.Provider>));
   await render();
   const field = host.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
-  const button = (selector:string) => host.querySelector<HTMLButtonElement>(selector)!;
-  const click = (selector:string) => act(async () => button(selector).click());
-  const type = (value:string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(field,value);
-    field.dispatchEvent(new Event('input',{bubbles:true}));
-  });
-  return {api,host,field,button,click,type,render};
+  const type = (value:string) => input(field,value);
+  return {api,host,field,button,click,type,render,search};
 }
+
+it('navigates enabled results in the search field and inserts only a private draft on Enter', async () => {
+  const {api,field,button,click,search} = await setup(0);
+  const submit = vi.fn();
+  field.form!.addEventListener('submit',submit);
+  await click('.manager-prompts-toggle');
+  const box = search();
+  expect(document.activeElement).toBe(box);
+  expect(box.closest('form')).toBe(field.form);
+  expect(box.form).toBeNull();
+  expect(box.getAttribute('aria-activedescendant')).toBe(button('[data-question=models]').id);
+  await press(box,'ArrowUp');
+  expect(button('[aria-selected=true]').dataset.question).toBe('repeats');
+  await press(box,'ArrowDown');
+  expect(button('[aria-selected=true]').dataset.question).toBe('models');
+  await press(box,'ArrowDown');
+  expect(box.getAttribute('aria-activedescendant')).toBe(button('[data-question=ideas]').id);
+  expect(document.activeElement).toBe(box);
+  await press(box,'Enter',{isComposing:true});
+  await press(box,'Escape',{isComposing:true});
+  expect((await press(box,'Enter',{ctrlKey:true})).defaultPrevented).toBe(true);
+  expect(field.value).toBe('');
+  expect((await press(box,'Enter')).defaultPrevented).toBe(true);
+  expect(field.value).toBe(managerPromptText('de')('ideasQuestion'));
+  expect(document.activeElement).toBe(field);
+  expect(submit).not.toHaveBeenCalled();
+  expect(api.projectPlanning).not.toHaveBeenCalled();
+  expect(api.discussProject).not.toHaveBeenCalled();
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
+it('blocks implicit submit with an occupied chat, empty results or a disabled board', async () => {
+  const {api,field,click,button,search,type} = await setup(0);
+  const submit = vi.fn();
+  field.form!.addEventListener('submit',submit);
+  await type('Eigener Text');
+  expect(button('.chat-send').disabled).toBe(false);
+  await click('.manager-prompts-toggle');
+  const box = search();
+  await input(box,'  DENKSTUFEN  ');
+  expect(button('[data-question=models]').disabled).toBe(true);
+  expect(box.hasAttribute('aria-activedescendant')).toBe(false);
+  expect((await press(box,'Enter')).defaultPrevented).toBe(true);
+  expect(field.value).toBe('Eigener Text');
+  await input(box,'xyz');
+  expect((await press(box,'Enter')).defaultPrevented).toBe(true);
+  expect(field.value).toBe('Eigener Text');
+  await click('.manager-prompts-search button');
+  expect(box.value).toBe('');
+  expect(document.activeElement).toBe(box);
+  await type('');
+  await input(box,'Board');
+  expect(button('[data-question=board]').disabled).toBe(true);
+  await press(box,'ArrowDown');
+  expect((await press(box,'Enter')).defaultPrevented).toBe(true);
+  expect(field.value).toBe('');
+  expect(submit).not.toHaveBeenCalled();
+  expect(api.discussProject).not.toHaveBeenCalled();
+});
+
+it('searches the visible team hint and rechecks access before replacing a pristine default', async () => {
+  const {root,click,button,search} = mount();
+  const draft = vi.fn();
+  const scope = {projectId:'demo',team:{workspaceId:'team',expectedMemberId:'member'}};
+  const render = (disabled:boolean) => act(async () => root.render(<ManagerPrompts
+    scope={scope} project="Fahrräder" hasCards disabled={disabled} text="Vorgabe" pristine onDraft={draft} />));
+  await render(false);
+  await click('.manager-prompts-toggle');
+  await input(search(),'Vorschau');
+  expect(button('[aria-selected=true]').dataset.question).toBe('board');
+  await render(true);
+  expect(search().disabled).toBe(true);
+  expect(button('[data-question=board]').disabled).toBe(true);
+  await press(search(),'Enter');
+  await click('[data-question=board]');
+  expect(draft).not.toHaveBeenCalled();
+  await render(false);
+  await press(search(),'Enter');
+  expect(draft).toHaveBeenCalledExactlyOnceWith(managerPromptText('de')('boardQuestion'));
+});
 
 it('shows coverage for incomplete boards and sends only the edited draft on explicit submission', async () => {
   const {api,field,click,type,host} = await setup(301);
@@ -97,11 +194,26 @@ it('protects typed drafts, marks absent cards and requests and offers the separa
   expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
-it.each(['de','en','fr','zh-CN','ru'] as const)('uses editable localized prompts and preserves focus on Escape in %s', async language => {
-  const {api,field,button,click,type} = await setup(1,language);
+it.each(['de','en','fr','zh-CN','ru'] as const)('searches localized titles and hints and restores focus on Escape in %s', async language => {
+  const {api,host,field,button,click,type,search} = await setup(1,language);
   const t = managerPromptText(language);
   await click('.manager-prompts-toggle');
-  await act(async () => button('[data-question=models]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+  const box = search();
+  expect(box.getAttribute('aria-label')).toBe(t('search'));
+  await input(box,t('models').toLocaleUpperCase(language));
+  expect(host.querySelectorAll('[data-question]')).toHaveLength(1);
+  expect(button('[data-question=models]').getAttribute('aria-selected')).toBe('true');
+  await input(box,t('ideasHint'));
+  expect(host.querySelectorAll('[data-question]')).toHaveLength(1);
+  expect(button('[data-question=ideas]').getAttribute('aria-selected')).toBe('true');
+  await input(box,'xyz');
+  expect(host.querySelectorAll('[data-question]')).toHaveLength(0);
+  expect(host.querySelector('.manager-prompts [role=status]')?.textContent).toBe(t('noMatches'));
+  expect((await press(box,'Escape')).defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(button('.manager-prompts-toggle'));
+  await click('.manager-prompts-toggle');
+  expect(search().value).toBe('');
+  await press(button('[data-question=models]'),'Escape');
   expect(document.activeElement).toBe(button('.manager-prompts-toggle'));
   for (const key of managerPrompts) {
     await click('.manager-prompts-toggle');

@@ -1,10 +1,13 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, LockKeyhole } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { validProfileName } from '../../shared/team-profile';
 import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
 import { settingsCopy } from './settings-language';
 import { SettingsScope } from './SettingsSearch';
+import { PersonalPrompts } from './PersonalPrompts';
+import { personalPromptText } from './personal-prompt-language';
 import { TeamProjectProfile } from './TeamProjectProfile';
 import './shared-project-settings.css';
 
@@ -32,7 +35,7 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
       canShareResult: project.canShareResult && me.canShareResult !== false,
     };
     return { section, count: members.length, name: me.displayName, role: me.role, edit: me.projectAccess === 'edit',
-      scope, archived: project.archived, grants, ownerName } as const;
+      scope, projectName: project.name, archived: project.archived, grants, ownerName } as const;
   }
   if (section === 'agents') {
     const manager = await window.studio.teamManagerSettings(scope.workspaceId, scope.expectedMemberId);
@@ -44,6 +47,25 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
   const waiting = board.cards.filter(card => !card.completedAt && card.runGate?.dependencies.length && !card.runGate.canStart);
   return { section, pause: board.projectPauseState, truncated: board.truncated, waiting: waiting.length,
     automatic: board.columns.every(column => typeof column.startsAgent === 'boolean') ? automatic : null } as const;
+}
+
+function TeamPersonalPrompts({ scope, name, language }: {
+  scope: Required<TeamReadScope>; name: string; language: LanguagePreference;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const t = personalPromptText(language);
+  const { projectId, workspaceId, expectedMemberId } = scope;
+  return <>
+    <p>
+      <button ref={trigger} type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <LockKeyhole size={15} aria-hidden="true" /> {t('library')}
+      </button>{' '}
+      <small>{t('scope')}</small>
+    </p>
+    {open && <PersonalPrompts scope={{ projectId, team: { workspaceId, expectedMemberId } }}
+      project={name} blocked={false} close={() => { setOpen(false); trigger.current?.focus(); }} />}
+  </>;
 }
 
 export function SharedProjectSettings({ project, section, language, onOpen }: {
@@ -77,6 +99,8 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
       : data.section === 'team' ? <>
         {!data.archived && <TeamProjectProfile scope={data.scope} name={project.projectName}
           editable={data.role === 'owner' && data.edit} showContact ownerName={data.ownerName} />}
+        {!data.archived && typeof window.studio.personalPrompts === 'function' &&
+          <TeamPersonalPrompts key={data.scope.expectedMemberId} scope={data.scope} name={data.projectName} language={language} />}
         <p>{data.count === 1 ? t.oneMember : t.memberCount.replace('{count}', String(data.count))}</p>
         <h4>{t.yourPermissions} · <bdi>{data.name}</bdi> · {t[data.role]}</h4>
         <dl>{rights.map(right => {

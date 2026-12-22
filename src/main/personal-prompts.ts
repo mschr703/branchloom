@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { RoleScope } from '../shared/custom-roles';
 import { personalPromptLimit, promptIcons, promptNameLimit, promptPreview, promptTextLimit, validPromptText,
   type PersonalPrompt, type PersonalPromptLibrary, type PersonalPromptRequest, type PersonalPromptResult } from '../shared/personal-prompts';
 import { scanModelContext } from './sensitive-content';
@@ -32,25 +31,38 @@ function checkedPrompt(value:PersonalPrompt):PersonalPrompt | undefined {
 export class PersonalPrompts {
   constructor(private store:StudioStore, private remote:Remote, private protection:Protection) {}
 
-  private async context({projectId,team}:RoleScope) {
+  private async context({projectId,team,action}:PersonalPromptRequest) {
     if (!uuid(projectId)) return;
     if (team===undefined) {
       if (this.store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)) return;
-      return {project:this.store.project(projectId).name, verify:async () => this.store.project(projectId).name};
+      const project = this.store.project(projectId).name;
+      return {project,verify:async () => this.store.project(projectId).name===project};
     }
     if (!team || !uuid(team.workspaceId) || !uuid(team.expectedMemberId)) return;
     const {workspaceId,expectedMemberId} = team;
     const session = await this.remote.checkoutSession(workspaceId);
     if (session.memberId!==expectedMemberId) return;
+    const write = action==='save' || action==='delete';
     // Send only the team identity. Neither prompt definitions nor substitution values reach the coordinator.
-    const workspace = await this.remote.workspace(workspaceId,session);
-    const project = workspace.projects.find(p=>p.id===projectId);
-    if (workspace.member.workspaceId!==workspaceId || workspace.member.id!==expectedMemberId ||
-        workspace.member.revokedAt!==null || !project || project.archived || !project.canStartAgent ||
-        !project.canManageTask || !project.canAcceptPlan) return;
-    return {project:project.name,verify:async () => {
+    const activeProjectName = async () => {
+      const workspace = await this.remote.workspace(workspaceId,session);
+      const matches = workspace.projects.filter(p=>p.id===projectId);
+      const project = matches[0];
+      if (workspace.member.workspaceId!==workspaceId || workspace.member.id!==expectedMemberId ||
+          workspace.member.revokedAt!==null || matches.length!==1 || !project || project.archived) return;
+      // Managing private templates only requires project access. Preparing a draft still requires all three rights.
+      if (!write && action!=='read' && (project.canStartAgent!==true || project.canManageTask!==true ||
+          project.canAcceptPlan!==true)) return;
+      return project.name;
+    };
+    const project = await activeProjectName();
+    if (project===undefined) return;
+    return {project,verify:async (stage:'decrypted'|'encrypted') => {
+      // Recheck the coordinator just before returning data or committing a write, and the session at both stages.
+      const finalCheck = stage==='encrypted' || !write;
+      if (finalCheck && await activeProjectName()!==project) return false;
       const current = await this.remote.checkoutSession(workspaceId,session);
-      return current.memberId===expectedMemberId && current.fingerprint===session.fingerprint ? project.name : undefined;
+      return current.memberId===expectedMemberId && current.fingerprint===session.fingerprint;
     }};
   }
 
@@ -80,7 +92,7 @@ export class PersonalPrompts {
       const get = () => this.store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(key) as string|undefined;
       const raw = get();
       const library = await this.read(key,raw);
-      if (!library || await target.verify()!==target.project) return unavailable;
+      if (!library || !await target.verify('decrypted')) return unavailable;
       if (raw!==get()) return changed;
       if (request.action==='read') return {library};
       if (request.revision!==library.revision) return changed;
@@ -115,7 +127,7 @@ export class PersonalPrompts {
       } else return invalid;
       const next = {revision:randomUUID(),prompts};
       const sealed = await this.protection.encryptStringAsync(JSON.stringify({key,...next}));
-      if (await target.verify()!==target.project) return unavailable;
+      if (!await target.verify('encrypted')) return unavailable;
       const encoded = JSON.stringify(sealed.toString('base64'));
       // Recheck the exact encrypted record after asynchronous storage operations.
       const saved = raw===undefined

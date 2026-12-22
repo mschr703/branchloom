@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { ChevronDown, CornerDownLeft, Search, X } from 'lucide-react';
 import type { PlanningScope } from '../../shared/project-planning';
 import { useUiLanguage } from '../ui-language';
 import { managerPrompts, managerPromptText, type ManagerPrompt } from './manager-prompt-language';
@@ -25,9 +25,12 @@ export function ManagerPrompts({scope, project, hasCards, partial, disabled, tex
   const t = managerPromptText(language);
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [library, setLibrary] = useState(false);
   const [chosen, setChosen] = useState<ManagerPrompt>();
+  const [query, setQuery] = useState('');
+  const [selection, setSelection] = useState<ManagerPrompt>();
   const occupied = !!text && !pristine;
   useEffect(() => { if (!text) setChosen(undefined); }, [text]);
   function hint(key: ManagerPrompt) {
@@ -35,19 +38,53 @@ export function ManagerPrompts({scope, project, hasCards, partial, disabled, tex
     if (!hasCards) return t('empty');
     return (partial ? t('partial') + ' ' : '') + t(scope.team ? 'preview' : 'boardHint');
   }
-  function pick(key: ManagerPrompt) {
-    if (disabled || occupied || (key === 'board' && !hasCards)) return;
+  function canPick(key: ManagerPrompt) {
+    return !disabled && !occupied && (key !== 'board' || hasCards);
+  }
+  const term = query.trim().toLocaleLowerCase(language);
+  const matches = open ? managerPrompts.filter(key =>
+    !term || (t(key) + ' ' + hint(key)).toLocaleLowerCase(language).includes(term)) : [];
+  const enabled = matches.filter(canPick);
+  const active = selection && enabled.includes(selection) ? selection : enabled[0];
+  const activeId = active ? id + '-' + active : undefined;
+  useEffect(() => {
+    if (activeId && document.activeElement === search.current)
+      document.getElementById(activeId)?.scrollIntoView?.({block:'nearest'});
+  }, [activeId, query]);
+  function filter(value: string) {
+    setQuery(value);
+    setSelection(undefined);
+  }
+  function close() {
     setOpen(false);
+    filter('');
+  }
+  function pick(key: ManagerPrompt) {
+    if (!canPick(key)) return;
+    close();
     setChosen(key);
     onDraft(t(`${key}Question`));
   }
+  function searchKeys(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' && event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!active) return;
+    if (event.key === 'Enter') {
+      if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) pick(active);
+      return;
+    }
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    setSelection(enabled[(enabled.indexOf(active) + step + enabled.length) % enabled.length]);
+  }
   return <div className="manager-prompts" onKeyDown={event => {
-    if (open && event.key === 'Escape') {
-      event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus();
+    if (open && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      event.preventDefault(); event.stopPropagation(); close(); trigger.current?.focus();
     }
   }}>
     <button type="button" className="text-button manager-prompts-toggle" ref={trigger}
-      aria-expanded={open} aria-controls={id} disabled={disabled} onClick={() => setOpen(!open)}>
+      aria-expanded={open} aria-controls={id} disabled={disabled} onClick={() => open ? close() : setOpen(true)}>
       {t('open')} <ChevronDown size={14} aria-hidden />
     </button>
     <div id={id} hidden={!open}>
@@ -56,12 +93,26 @@ export function ManagerPrompts({scope, project, hasCards, partial, disabled, tex
         {typeof window.studio?.personalPrompts === 'function' &&
           <button type="button" className="text-button personal-prompt-open" aria-haspopup="dialog"
             disabled={disabled} onClick={()=>setLibrary(true)}>{t('library')}</button>}
-        {occupied && <p role="status">{t('occupied')}</p>}
-        <div className="manager-prompts-list">
-          {managerPrompts.map(key => <button key={key} type="button" className="text-button" data-question={key}
-            aria-label={t(key)} aria-describedby={id + key} disabled={disabled || occupied || (key === 'board' && !hasCards)}
-            onClick={() => pick(key)}>
+        {occupied && <p role="status" id={id + '-occupied'}>{t('occupied')}</p>}
+        <div className="manager-prompts-search">
+          <Search size={16} aria-hidden />
+          {/* Keep implicit submission out of the surrounding chat form, including during IME input. */}
+          <input ref={search} autoFocus form="" role="combobox" autoComplete="off" spellCheck={false} maxLength={160}
+            aria-label={t('search')} placeholder={t('search')} aria-autocomplete="list" aria-expanded={!!matches.length}
+            aria-keyshortcuts="ArrowDown ArrowUp Enter Escape"
+            aria-controls={id + '-list'} aria-activedescendant={activeId} aria-describedby={occupied ? id + '-occupied' : undefined}
+            disabled={disabled} value={query} onChange={event => filter(event.currentTarget.value)} onKeyDown={searchKeys} />
+          {query && <button type="button" className="icon-button" disabled={disabled} aria-label={t('clear')} title={t('clear')}
+            onClick={() => { filter(''); search.current?.focus(); }}><X size={15} aria-hidden /></button>}
+        </div>
+        {!matches.length && <p role="status">{t('noMatches')}</p>}
+        <div className="manager-prompts-list" id={id + '-list'} role="listbox" aria-label={t('open')} hidden={!matches.length}>
+          {matches.map(key => <button key={key} type="button" className="text-button" data-question={key}
+            id={id + '-' + key} role="option" tabIndex={-1} aria-selected={key === active}
+            aria-label={t(key)} aria-describedby={id + key} disabled={!canPick(key)}
+            onMouseDown={event => event.preventDefault()} onClick={() => pick(key)}>
             <span>{t(key)}</span><small id={id + key}>{hint(key)}</small>
+            {key === active && <CornerDownLeft size={15} aria-hidden />}
           </button>)}
         </div>
       </>}
@@ -70,7 +121,7 @@ export function ManagerPrompts({scope, project, hasCards, partial, disabled, tex
       scope={scope} project={project} blocked={disabled || occupied} close={()=>setLibrary(false)}
       insert={message=>{
         if (disabled || occupied) return;
-        setLibrary(false); setOpen(false); setChosen(undefined); onDraft(message);
+        setLibrary(false); close(); setChosen(undefined); onDraft(message);
       }} />}
     {!open && chosen && text && <div className="manager-prompts-note">
       <small role="status">{hint(chosen)}</small>

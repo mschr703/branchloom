@@ -14,23 +14,35 @@ type Props = {
   project: string;
   blocked: boolean;
   close: () => void;
-  insert: (text:string) => void;
+  insert?: (text:string) => void;
 };
 type Draft = Omit<PersonalPrompt,'id'> & {id?:string};
 type Problem = Extract<PersonalPromptResult,{error:string}>['error'];
 const icons = { note:StickyNote, idea:Lightbulb, check:ListChecks, question:CircleHelp, code:CodeXml };
 const empty:Draft = {name:'',icon:'note',message:'',favorite:false};
 
-/** Separate portal keeps all editing and placeholder fields outside the chat's submit form. */
 export function PersonalPrompts(props:Props) {
-  const {scope, project, blocked, close} = props;
-  const t = personalPromptText(useUiLanguage());
+  const {scope, project, insert} = props;
+  // Discard local inputs and invalidate pending responses when the library or its destination changes.
+  const key = JSON.stringify([scope.projectId,scope.team?.workspaceId,scope.team?.expectedMemberId,project,!!insert]);
+  return <PromptDialog key={key} {...props} />;
+}
+
+/** Separate portal keeps all editing and placeholder fields outside the chat's submit form. */
+function PromptDialog(props:Props) {
+  const {scope, project, blocked, close, insert} = props;
+  const language = useUiLanguage();
+  const t = personalPromptText(language);
   const title = useId();
+  const missing = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const firstField = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const current = useRef(props);
   current.current = props;
   const [library,setLibrary] = useState<PersonalPromptLibrary>();
+  const [query,setQuery] = useState('');
+  const [favoritesFirst,setFavoritesFirst] = useState(true);
   const [selected,select] = useState<string>();
   const [editor,edit] = useState<Draft>();
   const [values,setValues] = useState<PromptValues>({});
@@ -38,7 +50,11 @@ export function PersonalPrompts(props:Props) {
   const [problem,setProblem] = useState<Problem>();
   const [deleting,setDeleting] = useState(false);
   const active = library?.prompts.find(p=>p.id===selected);
-  const items = [...(library?.prompts ?? [])].sort((a,b)=>Number(b.favorite)-Number(a.favorite) || a.name.localeCompare(b.name));
+  const prompts = library?.prompts ?? [];
+  const full = prompts.length>=personalPromptLimit;
+  const search = query.trim().toLocaleLowerCase(language);
+  const items = prompts.filter(item=>!search || [item.name,item.message].some(text=>text.toLocaleLowerCase(language).includes(search)))
+    .sort((a,b)=>(favoritesFirst && Number(b.favorite)-Number(a.favorite)) || a.name.localeCompare(b.name,language));
   const preview = active && promptPreview(active.message,project,values);
   const fields = (['card','selection'] as const).filter(key=>active?.message.includes('{'+key+'}'));
   const stale = problem==='changed' || problem==='unavailable';
@@ -50,7 +66,7 @@ export function PersonalPrompts(props:Props) {
     select(id); edit(undefined); setValues({}); setDeleting(false); setProblem(undefined);
   }
   async function run(request:PersonalPromptRequest) {
-    if (locked.current) return;
+    if (locked.current || (request.action==='prepare' && (!insert || blocked))) return;
     locked.current = true;
     const token = ++generation.current;
     setBusy(true); setProblem(undefined);
@@ -59,9 +75,8 @@ export function PersonalPrompts(props:Props) {
       if (token!==generation.current) return;
       if ('error' in response) { setProblem(response.error); return; }
       if ('text' in response) {
-        if (request.action!=='prepare' || response.text!==preview?.text || current.current.project!==project)
-          return setProblem('changed');
-        if (!current.current.blocked) {
+        if (request.action!=='prepare' || response.text!==preview?.text) return setProblem('changed');
+        if (current.current.insert && !current.current.blocked) {
           dialog.current?.close?.();
           current.current.insert(response.text);
         }
@@ -86,7 +101,7 @@ export function PersonalPrompts(props:Props) {
         <small><LockKeyhole size={13} aria-hidden /> {t('scope')} · <bdi>{project}</bdi></small></div>
       <button type="button" className="icon-button" disabled={busy} onClick={leave} aria-label={t('close')}><X size={18} aria-hidden /></button>
     </header>
-    {problem && <p role="alert">{t(problem)} {stale && <button type="button" className="text-button" disabled={busy}
+    {problem && <p role="alert">{t(problem)} {stale && <button type="button" className="text-button" autoFocus disabled={busy}
       onClick={()=>{ if (!editor || window.confirm(t('discard'))) void run({...scope,action:'read'}); }}>{t('reload')}</button>}</p>}
     {busy && !library && <progress aria-label={t('library')} />}
     {library && !stale && <fieldset className="personal-prompts-content" disabled={busy}>
@@ -119,38 +134,58 @@ export function PersonalPrompts(props:Props) {
             onClick={()=>void run({...scope,action:'save',revision:library.revision,prompt:editor})}>{t('save')}</button>
         </div>
       </> : active && preview && library.revision ? <>
-        <button type="button" className="text-button" onClick={()=>show()}><ArrowLeft size={14} aria-hidden />{t('list')}</button>
+        <button type="button" className="text-button" autoFocus={!fields.length} onClick={()=>show()}><ArrowLeft size={14} aria-hidden />{t('list')}</button>
         <h3><bdi>{active.name}</bdi></h3>
         {deleting ? <>
           <p role="alert">{t('sure')}</p>
           <div className="personal-prompt-actions">
-            <button type="button" className="secondary-button" onClick={()=>setDeleting(false)}>{t('cancel')}</button>
+            <button type="button" className="secondary-button" autoFocus onClick={()=>setDeleting(false)}>{t('cancel')}</button>
             <button type="button" className="text-button personal-prompt-delete" onClick={()=>void run({...scope,
               action:'delete',revision:library.revision!,id:active.id,confirmed:true})}>{t('delete')}</button>
           </div>
         </> : <>
-          {!!fields.length && <small>{t('values')}</small>}
-          {fields.map(field=><label key={field}>{t(field)}
-            <input value={values[field] ?? ''} autoComplete="off" maxLength={promptTextLimit}
+          {!!fields.length && <small>{t('values')} {t('privacy')}</small>}
+          {fields.map((field,index)=><label key={field}>{t(field)}
+            <input ref={index===0 ? firstField : undefined} autoFocus={index===0} required
+              aria-describedby={preview.missing.includes(field) ? missing : undefined}
+              value={values[field] ?? ''} autoComplete="off" maxLength={promptTextLimit}
               onChange={event=>setValues({...values,[field]:event.target.value})} /></label>)}
-          <div className="personal-prompt-preview"><strong>{t('preview')}</strong><p dir="auto">{preview.text}</p></div>
-          {!!preview.missing.length && <small role="status">{t('missing')} · {preview.missing.map(t).join(', ')}</small>}
+          <div className="personal-prompt-preview">
+            <div className="personal-prompt-actions">
+              <strong>{t('preview')}</strong>
+              {!!fields.length && <button type="button" className="text-button" disabled={!fields.some(field=>values[field])}
+                onClick={()=>{show(active.id);firstField.current?.focus();}}>{t('reset')}</button>}
+            </div>
+            <p dir="auto">{preview.text}</p>
+          </div>
+          {!!preview.missing.length && <small id={missing} role="status">{t('missing')} · {preview.missing.map(t).join(', ')}</small>}
           {preview.text.length>promptTextLimit && <small role="alert">{t('length')}</small>}
-          <small>{blocked ? t('occupied') : t('privacy')}</small>
-          <button type="button" className="primary-button" disabled={blocked || !preview.valid}
-            onClick={()=>void run({...scope,action:'prepare',revision:library.revision!,id:active.id,values})}>{t('apply')}</button>
+          {insert && <>
+            <small>{blocked ? t('occupied') : t('review')}</small>
+            <button type="button" className="primary-button" disabled={blocked || !preview.valid}
+              onClick={()=>void run({...scope,action:'prepare',revision:library.revision!,id:active.id,values})}>{t('apply')}</button>
+          </>}
           <div className="personal-prompt-actions">
             <button type="button" className="text-button" onClick={()=>edit(active)}>{t('edit')}</button>
-            <button type="button" className="text-button" disabled={items.length>=personalPromptLimit}
+            <button type="button" className="text-button" disabled={full}
               onClick={()=>edit({...active,id:undefined,favorite:false,name:active.name.slice(0,promptNameLimit-4)+' (2)'})}>{t('copy')}</button>
             <button type="button" className="text-button personal-prompt-delete" onClick={()=>setDeleting(true)}>{t('delete')}</button>
           </div>
         </>}
       </> : <>
-        {!items.length && <p>{t('intro')}</p>}
-        <button type="button" className="secondary-button" disabled={items.length>=personalPromptLimit}
+        {prompts.length ? <div className="personal-prompt-filters">
+          <input type="search" autoFocus autoComplete="off" aria-label={t('search')} placeholder={t('search')}
+            value={query} onChange={event=>setQuery(event.target.value)} />
+          <select aria-label={t('sort')} value={favoritesFirst ? 'favorites' : 'name'}
+            onChange={event=>setFavoritesFirst(event.target.value==='favorites')}>
+            <option value="favorites">{t('favorites')}</option>
+            <option value="name">{t('byName')}</option>
+          </select>
+        </div> : <p>{t('intro')}</p>}
+        <button type="button" className="secondary-button" autoFocus={!prompts.length} disabled={full}
           onClick={()=>edit(empty)}><Plus size={16} aria-hidden />{t('new')}</button>
-        {items.length>=personalPromptLimit && <small>{t('full')}</small>}
+        {full && <small>{t('full')}</small>}
+        {!!prompts.length && !items.length && <p role="status">{t('noMatches')}</p>}
         <div className="personal-prompt-list">
           {items.map(item=>{
             const Icon = icons[item.icon];

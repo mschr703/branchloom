@@ -109,6 +109,67 @@ it('shows readers the description and only names a confirmed project owner from 
   expect(teamProjectProfile).toHaveBeenCalledTimes(1);
 });
 
+const libraryButton = () => [...panel().querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')]
+  .find(item => item.textContent?.trim() === 'Meine Prompts');
+const libraryDialog = () => document.querySelector<HTMLDialogElement>('dialog.personal-prompts');
+
+it('opens a private library on demand for a reader without a chat target, even after a project rename', async () => {
+  const { api, props, render } = setup();
+  const reader = { ...roster, role: 'viewer', projectAccess: 'read', canStartAgent: false };
+  api.teamWorkspace.mockResolvedValue({ member: reader, projects: [{ ...project, canStartAgent: false }] });
+  api.teamProjectMembers.mockResolvedValue([reader]);
+  const personalPrompts = vi.fn().mockResolvedValue({ library: { revision: 'v1', prompts: [
+    { id: 'template', name: 'Private review', message: 'Review {project}', favorite: false, icon: 'check' },
+  ] } });
+  vi.stubGlobal('studio', { ...api, personalPrompts });
+  await render({ sharedProject: { ...props.sharedProject, projectName: 'Old name' } });
+  expect(panel().textContent).toContain('Persönlich auf diesem Gerät');
+  expect(personalPrompts).not.toHaveBeenCalled();
+  await act(async () => libraryButton()!.click());
+  expect(personalPrompts).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId: scope.projectId,
+    team: { workspaceId: scope.workspaceId, expectedMemberId: member.id } });
+  await act(async () => libraryDialog()!.querySelector<HTMLButtonElement>('.personal-prompt-list button')!.click());
+  expect(libraryDialog()?.textContent).toContain('Review Shared project');
+  expect(libraryDialog()?.textContent).not.toContain('In den Entwurf einsetzen');
+  expect(personalPrompts).toHaveBeenCalledTimes(1);
+  await act(async () => libraryDialog()!.querySelector<HTMLButtonElement>('button[aria-label="Schließen"]')!.click());
+  expect(libraryDialog()).toBeNull();
+  expect(document.activeElement).toBe(libraryButton());
+  expect(props.onOpenTeam).not.toHaveBeenCalled();
+});
+
+it('removes private prompts on account change, revocation or archival and discards late results', async () => {
+  const { api, props, render } = setup();
+  let resolve!: (value: object) => void;
+  const personalPrompts = vi.fn().mockImplementationOnce(() => new Promise(done => { resolve = done; }))
+    .mockResolvedValue({ library: { revision: null, prompts: [] } });
+  vi.stubGlobal('studio', { ...api, personalPrompts });
+  await render();
+  await act(async () => libraryButton()!.click());
+  expect(libraryDialog()).not.toBeNull();
+  await render({ sharedProject: { ...props.sharedProject, expectedMemberId: 'other' } });
+  await act(async () => resolve({ library: { revision: 'v1', prompts: [
+    { id: 'old', name: 'Previous draft', message: 'Hello', favorite: false, icon: 'note' },
+  ] } }));
+  expect(libraryDialog()).toBeNull();
+  expect(document.body.textContent).not.toContain('Previous draft');
+  expect(libraryButton()).toBeUndefined();
+  await render();
+  await act(async () => libraryButton()!.click());
+  api.teamWorkspace.mockResolvedValue({ ...workspace, projects: [{ ...project, archived: true }] });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(libraryDialog()).toBeNull();
+  expect(libraryButton()).toBeUndefined();
+  api.teamWorkspace.mockResolvedValue(workspace);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await act(async () => libraryButton()!.click());
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...member, revokedAt: '2026-01-01' } });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(libraryDialog()).toBeNull();
+  expect(libraryButton()).toBeUndefined();
+  expect(personalPrompts).toHaveBeenCalledTimes(3);
+});
+
 it('points to existing agent and workflow views and only reports scoped shared settings', async () => {
   const { api, props, render } = setup();
   await render();

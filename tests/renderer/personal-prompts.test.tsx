@@ -3,12 +3,13 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { ManagerPrompts } from '../../src/renderer/components/ManagerPrompts';
-import { promptPreview, type PersonalPrompt, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
+import { PersonalPrompts } from '../../src/renderer/components/PersonalPrompts';
+import { personalPromptLimit, promptPreview, type PersonalPrompt, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
 
 const existing:PersonalPrompt = {id:'one',name:'Ziel prüfen',icon:'check',message:'Prüfe {card} in {project}.',favorite:true};
 const scope = {projectId:'project',team:{workspaceId:'workspace',expectedMemberId:'owner'}};
 
-async function setup(initial:PersonalPrompt[] = [existing]) {
+async function setup(initial:PersonalPrompt[] = [existing], mode:'chat'|'manage' = 'chat') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   let items = initial;
   const personalPrompts = vi.fn(async (request:PersonalPromptRequest):Promise<PersonalPromptResult>=>{
@@ -32,9 +33,12 @@ async function setup(initial:PersonalPrompt[] = [existing]) {
     await act(async()=>root.unmount());
     host.remove(); vi.unstubAllGlobals();
   });
-  const render = (text='') => act(async()=>root.render(<form onSubmit={event=>{event.preventDefault();submit();}}>
-    <ManagerPrompts scope={scope} project="Pilot" text={text} hasCards disabled={false} onDraft={draft} />
+  const render = (text='',project='Pilot') => act(async()=>root.render(<form onSubmit={event=>{event.preventDefault();submit();}}>
+    <ManagerPrompts scope={scope} project={project} text={text} hasCards disabled={false} onDraft={draft} />
   </form>));
+  const manage = (target=scope) => act(async()=>root.render(
+    <PersonalPrompts scope={target} project="Pilot" blocked={false} close={()=>root.render(null)} />
+  ));
   const click=(selector:string)=>act(async()=>document.querySelector<HTMLButtonElement>(selector)!.click());
   const button=(label:string)=>{
     const node=[...document.querySelectorAll<HTMLButtonElement>('dialog button')].find(item=>
@@ -44,17 +48,88 @@ async function setup(initial:PersonalPrompt[] = [existing]) {
   };
   const choose=(label:string)=>act(async()=>button(label).click());
   const input=(selector:string,value:string)=>act(async()=>{
-    const node=document.querySelector<HTMLInputElement|HTMLTextAreaElement>('.personal-prompts '+selector)!;
+    const node=document.querySelector<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('.personal-prompts '+selector)!;
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node),'value')!.set!.call(node,value);
-    node.dispatchEvent(new Event('input',{bubbles:true}));
+    node.dispatchEvent(new Event(node.tagName==='SELECT' ? 'change' : 'input',{bubbles:true}));
   });
-  await render();
-  await click('.manager-prompts-toggle');
-  expect(personalPrompts).not.toHaveBeenCalled();
-  await click('.personal-prompt-open');
+  if (mode==='manage') await manage();
+  else {
+    await render();
+    await click('.manager-prompts-toggle');
+    expect(personalPrompts).not.toHaveBeenCalled();
+    await click('.personal-prompt-open');
+  }
   expect(personalPrompts).toHaveBeenCalledExactlyOnceWith({...scope,action:'read'});
-  return {personalPrompts,submit,draft,render,click,button,choose,input};
+  return {personalPrompts,submit,draft,render,manage,click,button,choose,input};
 }
+
+it.each(['chat','manage'] as const)('searches names and messages and sorts locally in %s',async mode=>{
+  const other:PersonalPrompt = {...existing,id:'two',name:'Andere',message:'Erkläre die Datei.',favorite:false};
+  const {input,choose,personalPrompts}=await setup([other,existing],mode);
+  const names=()=>[...document.querySelectorAll('.personal-prompt-list bdi')].map(node=>node.textContent);
+  expect(document.activeElement).toBe(document.querySelector('dialog input[type=search]'));
+  expect(names()).toEqual([existing.name,other.name]);
+  await input('select','name');
+  expect(names()).toEqual([other.name,existing.name]);
+  await input('input[type=search]','  ZIEL  ');
+  expect(names()).toEqual([existing.name]);
+  await input('input[type=search]','ERKLÄRE');
+  expect(names()).toEqual([other.name]);
+  await choose(other.name);
+  await choose('Zur Liste');
+  expect(names()).toEqual([other.name]);
+  await input('input[type=search]','unbekannt');
+  expect(document.querySelector('dialog [role=status]')?.textContent).toBe('Keine passenden Prompts.');
+  await input('input[type=search]','');
+  expect(names()).toEqual([other.name,existing.name]);
+  await input('select','favorites');
+  expect(names()).toEqual([existing.name,other.name]);
+  expect(personalPrompts).toHaveBeenCalledTimes(1);
+});
+
+it('respects the library limit even when only one prompt matches the search',async()=>{
+  const prompts=Array.from({length:personalPromptLimit},(_,index)=>({...existing,id:String(index),name:'Eintrag '+index}));
+  const {input,choose,button}=await setup(prompts,'manage');
+  await input('input[type=search]','Eintrag 0');
+  expect(button('Neuer Prompt').disabled).toBe(true);
+  await choose('Eintrag 0');
+  expect(button('Kopie erstellen').disabled).toBe(true);
+});
+
+it('previews, resets and manages templates without a chat destination or a prepare request',async()=>{
+  const message='Prüfe {card} und {selection} in {project}.';
+  const {personalPrompts,choose,button,input}=await setup([{...existing,message}],'manage');
+  await choose(existing.name);
+  const fields=document.querySelectorAll<HTMLInputElement>('dialog input[required]');
+  const status=()=>document.querySelector('dialog [role=status]');
+  expect(fields).toHaveLength(2);
+  expect(document.activeElement).toBe(fields[0]);
+  expect(status()?.textContent).toContain('Noch ausfüllen · Karte, Auswahl');
+  expect(fields[0]!.getAttribute('aria-describedby')).toBe(status()?.id);
+  await input('input','Katalog');
+  expect(status()?.textContent).toContain('Noch ausfüllen · Auswahl');
+  await input('label:last-of-type input','Anhang');
+  expect(status()).toBeNull();
+  expect(document.querySelector('.personal-prompt-preview p')?.textContent).toBe('Prüfe Katalog und Anhang in Pilot.');
+  expect(document.querySelector('dialog')!.textContent).not.toMatch(/In den Entwurf einsetzen|aktuelle Entwurf|Senden/);
+  await choose('Entwurf zurücksetzen');
+  expect([...fields].map(field=>field.value)).toEqual(['','']);
+  expect(button('Entwurf zurücksetzen').disabled).toBe(true);
+  expect(document.activeElement).toBe(fields[0]);
+  expect(status()?.textContent).toContain('Karte, Auswahl');
+  expect(personalPrompts).toHaveBeenCalledTimes(1);
+  await choose('Bearbeiten');
+  await input('input','Prüfliste');
+  await choose('Speichern');
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'save',revision:'current',
+    prompt:{...existing,name:'Prüfliste',message}});
+  await choose('Kopie erstellen');
+  await choose('Speichern');
+  await choose('Löschen');
+  await choose('Löschen');
+  expect(personalPrompts.mock.calls.map(([request])=>request.action)).toEqual(['read','save','save','delete']);
+  expect(document.querySelector('.personal-prompt-list')?.textContent).toBe('Prüfliste');
+});
 
 it('saves only the authored template and requires an explicit placeholder value and a second action to insert',async()=>{
   const {choose,input,button,click,draft,submit,personalPrompts} = await setup([]);
@@ -75,6 +150,10 @@ it('saves only the authored template and requires an explicit placeholder value 
   expect(document.querySelector('dialog')!.textContent).toContain('Noch ausfüllen · Auswahl');
   await input('input','Station');
   expect(document.querySelector('.personal-prompt-preview p')!.textContent).toBe('Prüfe Station Pilot');
+  await choose('Entwurf zurücksetzen');
+  expect(button('In den Entwurf einsetzen').disabled).toBe(true);
+  expect(document.querySelector('.personal-prompt-preview p')!.textContent).toBe('Prüfe {selection} Pilot');
+  await input('input','Station');
   expect(personalPrompts).toHaveBeenCalledTimes(2);
   expect(draft).not.toHaveBeenCalled();
   await choose('In den Entwurf einsetzen');
@@ -126,4 +205,39 @@ it('rechecks the active draft after an asynchronous preview and rejects a differ
   expect(document.querySelector('dialog [role=alert]')!.textContent).toContain('geändert');
   expect(draft).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
+});
+
+it('ignores a pending insertion after the project changes, even when its previous name returns',async()=>{
+  const {choose,input,render,personalPrompts,draft,submit}=await setup();
+  await choose(existing.name);
+  await input('input','Rad');
+  let finish!:(value:PersonalPromptResult)=>void;
+  personalPrompts.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  await choose('In den Entwurf einsetzen');
+  await render('','Nachfolger');
+  await render('','Pilot');
+  await act(async()=>finish({text:'Prüfe Rad in Pilot.'}));
+  expect(document.querySelector('.personal-prompt-list')?.textContent).toBe(existing.name);
+  expect(document.querySelector('dialog [role=alert]')).toBeNull();
+  expect(draft).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('drops private inputs and ignores a late save response when the member changes',async()=>{
+  const {choose,input,manage,personalPrompts}=await setup([existing],'manage');
+  await input('input[type=search]','Ziel');
+  await choose(existing.name);
+  await choose('Bearbeiten');
+  await input('input','Voriger Entwurf');
+  let finish!:(value:PersonalPromptResult)=>void;
+  personalPrompts.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  await choose('Speichern');
+  const next={...scope,team:{...scope.team,expectedMemberId:'guest'}};
+  personalPrompts.mockResolvedValueOnce({library:{revision:null,prompts:[]}});
+  await manage(next);
+  expect(personalPrompts).toHaveBeenLastCalledWith({...next,action:'read'});
+  await act(async()=>finish({library:{revision:'late',prompts:[{...existing,name:'Voriger Entwurf'}]}}));
+  expect(document.querySelector('dialog')?.textContent).not.toContain('Voriger Entwurf');
+  expect(document.querySelector('dialog input')).toBeNull();
+  expect(document.querySelector('dialog')?.textContent).toContain('Neuer Prompt');
 });

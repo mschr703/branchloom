@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { PersonalPrompts } from '../../src/main/personal-prompts';
-import type { TeamRemoteClient } from '../../src/main/team-remote-client';
+import type { TeamMember } from '../../src/main/team-workspace';
 import { promptPreview, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
 
 const draft = {name:'Station prüfen',icon:'check',message:'Prüfe {card} in {project} für {selection}.',favorite:true} as const;
@@ -14,7 +14,7 @@ function library(result:PersonalPromptResult) {
   return result.library;
 }
 
-function fixture() {
+function fixture(role:'owner'|'viewer'='owner') {
   const root = mkdtempSync(join(tmpdir(),'personal-prompts-'));
   const file = join(root,'db.sqlite');
   let store = new StudioStore(file);
@@ -22,10 +22,12 @@ function fixture() {
   const projectId = store.createProject({name:'Radverleih',path:root}).id;
   const team = { workspaceId:randomUUID(), expectedMemberId:randomUUID() };
   const session = { memberId:team.expectedMemberId, fingerprint:randomUUID() };
-  const project = { id:projectId,name:'Shared project',canStartAgent:true,canManageTask:true,canAcceptPlan:true,archived:false };
-  const remote = { checkoutSession:vi.fn(async () => ({...session})), workspace:vi.fn(async () => ({
-    member:{workspaceId:team.workspaceId,id:session.memberId,revokedAt:null},projects:[project],
-  })) };
+  const member:TeamMember = { workspaceId:team.workspaceId,id:session.memberId,displayName:'Test',role,revokedAt:null };
+  const owner = role==='owner';
+  const project = { id:projectId,name:'Shared project',archived:false,canReadCode:true,canEditDraft:owner,
+    canStartAgent:owner,canManageTask:owner,canAcceptPlan:owner,canProposePlan:owner,canShareResult:owner };
+  const remote = { checkoutSession:vi.fn(async () => ({...session})),
+    workspace:vi.fn(async () => ({member:{...member},projects:[{...project}]})) };
   // An opaque synthetic token stands in for OS protection. Never touch the real device key.
   const vault = new Map<string,string>();
   const protection = {
@@ -36,11 +38,11 @@ function fixture() {
     decryptStringAsync:vi.fn(async (value:Buffer) => ({result:vault.get(value.toString())!,shouldReEncrypt:false})),
   };
   const handle = (input:PersonalPromptRequest) =>
-    new PersonalPrompts(store,remote as unknown as TeamRemoteClient,protection).handle(input);
+    new PersonalPrompts(store,remote,protection).handle(input);
   const restart = () => { store.close(); store = new StudioStore(file); };
   const saved = () => store.db.prepare("SELECT value_json FROM settings WHERE key LIKE 'personal-prompts/%'").pluck().all();
   const save = {projectId,action:'save',revision:null,prompt:draft} as const;
-  return {projectId,team,session,project,remote,handle,save,restart,saved,protection,vault};
+  return {projectId,team,session,member,project,remote,handle,save,restart,saved,protection,vault};
 }
 
 it('persists protected definitions only and expands explicit literal values only for a checked draft',async () => {
@@ -89,6 +91,127 @@ it('prevents stale overwrite and requires a distinct confirmation for deletion',
   expect(await f.handle(remove)).toEqual({error:'changed'});
 });
 
+it('lets viewers manage encrypted private templates without preparing or transmitting them',async () => {
+  const f = fixture('viewer');
+  const scope = { projectId:f.projectId,team:f.team };
+  const saved = library(await f.handle({...f.save,...scope}));
+  const prompt = saved.prompts[0]!;
+  expect(prompt).toMatchObject(draft);
+  expect(JSON.stringify(f.saved())).not.toContain(draft.name);
+  f.restart();
+  expect(library(await f.handle({...scope,action:'read'}))).toEqual(saved);
+  const edited = library(await f.handle({...scope,action:'save',revision:saved.revision,prompt:{...prompt,favorite:false}}));
+  expect(edited.prompts).toEqual([{...prompt,favorite:false}]);
+  expect(await f.handle({...scope,action:'prepare',id:prompt.id,revision:edited.revision!,
+    values:{card:'Kasse',selection:'Nur lokal'}})).toEqual({error:'unavailable'});
+  const removed = library(await f.handle({...scope,action:'delete',id:prompt.id,revision:edited.revision!,confirmed:true}));
+  expect(removed.prompts).toEqual([]);
+  expect(library(await f.handle({...scope,action:'read'}))).toEqual(removed);
+  const calls = JSON.stringify([f.remote.workspace.mock.calls,f.remote.checkoutSession.mock.calls]);
+  for (const text of ['Nur lokal','Kasse',draft.message,draft.name,prompt.id]) expect(calls).not.toContain(text);
+});
+
+it('denies access before decryption when membership or the active project is no longer confirmed',async () => {
+  const f = fixture('viewer');
+  const saved = library(await f.handle({...f.save,team:f.team}));
+  const before = f.saved();
+  const read = {projectId:f.projectId,team:f.team,action:'read'} as const;
+  const {member,project} = f;
+  for (const workspace of [
+    {member:{...member,revokedAt:'2026-01-01T00:00:00Z'},projects:[project]},
+    {member:{...member,id:randomUUID()},projects:[project]},
+    {member:{...member,workspaceId:randomUUID()},projects:[project]},
+    {member,projects:[{...project,id:randomUUID()}]},
+    {member,projects:[{...project,archived:true}]},
+    {member,projects:[project,{...project,archived:true}]},
+  ]) {
+    f.remote.workspace.mockResolvedValueOnce(workspace);
+    expect(await f.handle(read)).toEqual({error:'unavailable'});
+  }
+  f.member.revokedAt = '2026-01-01T00:00:00Z';
+  expect(await f.handle({...f.save,team:f.team,revision:saved.revision})).toEqual({error:'unavailable'});
+  expect(await f.handle({...read,action:'delete',id:saved.prompts[0]!.id,revision:saved.revision!,confirmed:true}))
+    .toEqual({error:'unavailable'});
+  expect(f.protection.decryptStringAsync).not.toHaveBeenCalled();
+  expect(f.saved()).toEqual(before);
+});
+
+it('withholds a library when the coordinator revokes access during decryption',async () => {
+  const f = fixture('viewer');
+  expect(library(await f.handle({...f.save,team:f.team})).prompts).toMatchObject([draft]);
+  const decrypt = f.protection.decryptStringAsync.getMockImplementation()!;
+  f.protection.decryptStringAsync.mockImplementationOnce(async value => {
+    const opened = await decrypt(value);
+    f.member.revokedAt = '2026-01-01T00:00:00Z';
+    return opened;
+  });
+  f.remote.workspace.mockClear();
+  expect(await f.handle({projectId:f.projectId,team:f.team,action:'read'})).toEqual({error:'unavailable'});
+  expect(f.remote.workspace).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the encrypted record when access is revoked or the project archived during a write',async () => {
+  const f = fixture('viewer');
+  const request = {...f.save,team:f.team};
+  const saved = library(await f.handle(request));
+  const before = f.saved();
+  const encrypt = f.protection.encryptStringAsync.getMockImplementation()!;
+  const prompt = saved.prompts[0]!;
+  const edit = {...request,revision:saved.revision,prompt:{...prompt,favorite:false}};
+  const remove = {projectId:f.projectId,team:f.team,action:'delete',id:prompt.id,revision:saved.revision!,confirmed:true} as const;
+  for (const change of [edit,remove]) {
+    f.member.revokedAt = null;
+    f.project.archived = false;
+    f.remote.workspace.mockClear();
+    f.protection.encryptStringAsync.mockImplementationOnce(async value => {
+      const sealed = await encrypt(value);
+      if (change.action==='save') f.member.revokedAt = '2026-01-01T00:00:00Z';
+      else f.project.archived = true;
+      return sealed;
+    });
+    expect(await f.handle(change)).toEqual({error:'unavailable'});
+    expect(f.remote.workspace).toHaveBeenCalledTimes(2);
+    expect(f.saved()).toEqual(before);
+  }
+});
+
+it('rejects preparation if a required permission or the project name changes during decryption',async () => {
+  const f = fixture();
+  const saved = library(await f.handle({...f.save,team:f.team}));
+  const prepare = {projectId:f.projectId,team:f.team,action:'prepare',id:saved.prompts[0]!.id,
+    revision:saved.revision!,values:{card:'Kasse',selection:'Nur lokal'}} as const;
+  const original = {...f.project};
+  const decrypt = f.protection.decryptStringAsync.getMockImplementation()!;
+  for (const change of [{canStartAgent:false},{canManageTask:false},{canAcceptPlan:false},{name:'Umbenannt'}]) {
+    Object.assign(f.project,original);
+    f.remote.workspace.mockClear();
+    f.protection.decryptStringAsync.mockImplementationOnce(async value => {
+      const opened = await decrypt(value);
+      Object.assign(f.project,change);
+      return opened;
+    });
+    expect(await f.handle(prepare)).toEqual({error:'unavailable'});
+    expect(f.remote.workspace).toHaveBeenCalledTimes(2);
+  }
+});
+
+it('discards a viewer edit if the signed-in member changes while encrypting it',async () => {
+  const f = fixture('viewer');
+  const request = {...f.save,team:f.team};
+  const saved = library(await f.handle(request));
+  const before = f.saved();
+  const encrypt = f.protection.encryptStringAsync.getMockImplementation()!;
+  f.protection.encryptStringAsync.mockImplementationOnce(async value => {
+    const sealed = await encrypt(value);
+    f.session.memberId = randomUUID();
+    return sealed;
+  });
+  expect(await f.handle({...request,revision:saved.revision,prompt:{...saved.prompts[0]!,favorite:false}}))
+    .toEqual({error:'unavailable'});
+  expect(f.saved()).toEqual(before);
+  expect(await f.handle({projectId:f.projectId,team:f.team,action:'read'})).toEqual({error:'unavailable'});
+});
+
 it('isolates membership, blocks a changed session and never sends content to the team',async () => {
   const f = fixture();
   const request = {...f.save,team:f.team};
@@ -98,13 +221,16 @@ it('isolates membership, blocks a changed session and never sends content to the
   const prepare = { ...local, team:f.team,action:'prepare',id:saved.prompts[0]!.id,revision:saved.revision!,
     values:{card:'Kasse',selection:'Nicht teilen'}} as const;
   expect(await f.handle(prepare)).toEqual({text:'Prüfe Kasse in Shared project für Nicht teilen.'});
-  f.project.canStartAgent = false;
-  expect(await f.handle(prepare)).toEqual({error:'unavailable'});
-  f.project.canStartAgent = true;
-  f.remote.checkoutSession.mockResolvedValueOnce({...f.session,fingerprint:'old'});
+  for (const right of ['canStartAgent','canManageTask','canAcceptPlan'] as const) {
+    f.project[right] = false;
+    expect(await f.handle(prepare)).toEqual({error:'unavailable'});
+    f.project[right] = true;
+  }
+  f.remote.checkoutSession.mockResolvedValueOnce({...f.session,fingerprint:randomUUID()});
   expect(await f.handle(prepare)).toEqual({error:'unavailable'});
   f.session.memberId = randomUUID();
   expect(await f.handle(prepare)).toEqual({error:'unavailable'});
+  f.member.id = f.session.memberId;
   expect(library(await f.handle({...local,team:{...f.team,expectedMemberId:f.session.memberId}})).prompts).toEqual([]);
   const calls = JSON.stringify([f.remote.workspace.mock.calls,f.remote.checkoutSession.mock.calls]);
   for (const text of ['Nicht teilen','Kasse',draft.message,draft.name]) expect(calls).not.toContain(text);
