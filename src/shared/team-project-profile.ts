@@ -1,10 +1,17 @@
 import { validManagerId } from './team-manager-check-validation';
 import { validProfileName, validProfilePicture, validProfileRevision } from './team-profile';
 
+export const projectProfileColors = ['none', 'teal', 'blue', 'plum', 'ochre'] as const;
+export type ProjectProfileColor = typeof projectProfileColors[number];
+export type ProjectProfileDetails = { color: ProjectProfileColor; goal: string; standards: string };
 export type ProjectProfileScope = { workspaceId: string; projectId: string; expectedMemberId: string };
-export type ProjectProfileEdit = { expectedRevision: number; name: string; picture: string | null; description?: string };
+export type ProjectProfileEdit = {
+  expectedRevision: number; name: string; picture: string | null; description?: string; details?: ProjectProfileDetails;
+};
 export type ProjectProfileInput = ProjectProfileScope & { change?: ProjectProfileEdit };
-export type ProjectProfile = { projectId: string; name: string; picture: string | null; revision: number; description?: string };
+export type ProjectProfile = {
+  projectId: string; name: string; picture: string | null; revision: number; description?: string; details?: ProjectProfileDetails;
+};
 export const projectDescriptionLimit = 160;
 export const projectProfileConflict = 'Team data changed. Reload before retrying.';
 export const projectProfileTaken = 'This project name is already in use.';
@@ -32,31 +39,63 @@ export function validProjectDescription(value: unknown): value is string {
     !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) && !privateDescriptionPatterns.some(pattern => pattern.test(value));
 }
 
+function exact(value: unknown, fields: string[]): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
+}
+
+export function validProjectProfileDetails(value: unknown): value is ProjectProfileDetails {
+  return exact(value, ['color', 'goal', 'standards']) && projectProfileColors.some(color => color === value.color) &&
+    validProjectDescription(value.goal) && validProjectDescription(value.standards);
+}
+
+function checkedOptionalFields(value: unknown, required: string[], error: string) {
+  const { description, details } = (value ?? {}) as ProjectProfile;
+  const fields: Pick<ProjectProfile, 'description' | 'details'> = {};
+  if (description !== undefined) {
+    if (!validProjectDescription(description)) throw Error(error);
+    fields.description = description;
+  }
+  if (details !== undefined) {
+    if (!validProjectProfileDetails(details)) throw Error(error);
+    fields.details = { color: details.color, goal: details.goal, standards: details.standards };
+  }
+  if (!exact(value, [...required, ...Object.keys(fields)])) throw Error(error);
+  return fields;
+}
+
 export function checkedProjectProfileInput(value: unknown, writing = false): ProjectProfileInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid request body');
   const { workspaceId, projectId, expectedMemberId, change } = value as ProjectProfileInput;
-  if (!validManagerId(workspaceId) || !validManagerId(projectId) || !validManagerId(expectedMemberId) ||
-      Object.keys(value).sort().join() !== (change === undefined
-        ? 'expectedMemberId,projectId,workspaceId' : 'change,expectedMemberId,projectId,workspaceId'))
-    throw Error('Invalid request body');
   const scope = { workspaceId, projectId, expectedMemberId };
+  if (!validManagerId(workspaceId) || !validManagerId(projectId) || !validManagerId(expectedMemberId) ||
+      !exact(value, change === undefined ? Object.keys(scope) : [...Object.keys(scope), 'change']))
+    throw Error('Invalid request body');
   if (!writing && change === undefined) return scope;
-  if (!change || typeof change !== 'object' || Array.isArray(change)) throw Error('Invalid request body');
-  const { expectedRevision, name, picture, description } = change;
-  if (Object.keys(change).sort().join() !== (description === undefined
-        ? 'expectedRevision,name,picture' : 'description,expectedRevision,name,picture') ||
-      !validProfileRevision(expectedRevision) || expectedRevision === Number.MAX_SAFE_INTEGER ||
-      !validProjectLabel(name) || !validProfilePicture(picture) ||
-      (description !== undefined && !validProjectDescription(description))) throw Error('Invalid request body');
-  return { ...scope, change: { expectedRevision, name, picture, ...(description === undefined ? {} : { description }) } };
+  if (!change) throw Error('Invalid request body');
+  const { expectedRevision, name, picture } = change;
+  const fields = checkedOptionalFields(change, ['expectedRevision', 'name', 'picture'], 'Invalid request body');
+  if (!validProfileRevision(expectedRevision) || expectedRevision === Number.MAX_SAFE_INTEGER ||
+      !validProjectLabel(name) || !validProfilePicture(picture)) throw Error('Invalid request body');
+  return { ...scope, change: { expectedRevision, name, picture, ...fields } };
+}
+
+// Compare only fields the client supplied, both for no-op detection and for the write receipt.
+export function matchesProjectProfileEdit(profile: ProjectProfile, edit: ProjectProfileEdit): boolean {
+  const { details } = profile;
+  return profile.name === edit.name && profile.picture === edit.picture &&
+    (edit.description === undefined || profile.description === edit.description) &&
+    (edit.details === undefined || (details !== undefined && details.color === edit.details.color &&
+      details.goal === edit.details.goal && details.standards === edit.details.standards));
 }
 
 export function checkedProjectProfile(value: unknown, input: ProjectProfileInput): ProjectProfile {
-  const { projectId, name, picture, revision, description } = (value ?? {}) as ProjectProfile;
+  const { projectId, name, picture, revision } = (value ?? {}) as ProjectProfile;
+  const fields = checkedOptionalFields(value, ['projectId', 'name', 'picture', 'revision'], 'Invalid project profile.');
+  const profile = { projectId, name, picture, revision, ...fields };
+  const { change } = input;
   if (projectId !== input.projectId || (name !== '' && !validProjectLabel(name)) || !validProfilePicture(picture) ||
-      (description !== undefined && !validProjectDescription(description)) ||
-      !validProfileRevision(revision) || (input.change && (revision !== input.change.expectedRevision + 1 ||
-        name !== input.change.name || picture !== input.change.picture ||
-        (input.change.description !== undefined && description !== input.change.description)))) throw Error('Invalid project profile.');
-  return { projectId, name, picture, revision, ...(description === undefined ? {} : { description }) };
+      !validProfileRevision(revision) || (change && (revision !== change.expectedRevision + 1 || !matchesProjectProfileEdit(profile, change))))
+    throw Error('Invalid project profile.');
+  return profile;
 }

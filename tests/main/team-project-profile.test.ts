@@ -11,7 +11,7 @@ import { installTeamProjectProfiles } from '../../src/main/team-project-profile'
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
   setTeamProjectAccess } from '../../src/main/team-workspace';
-import { checkedProjectProfile, projectProfileConflict, projectProfileTaken } from '../../src/shared/team-project-profile';
+import { checkedProjectProfile, checkedProjectProfileInput, projectProfileConflict, projectProfileTaken } from '../../src/shared/team-project-profile';
 
 const secure = {
   isAsyncEncryptionAvailable: async () => true,
@@ -179,6 +179,81 @@ it('blocks credential assignments in both shared text fields while allowing a do
   }
   const description = 'Document how to configure ' + field;
   expect(await remote.projectProfile({ ...scope, change: { ...change, description } })).toMatchObject({ description, revision: 1 });
+});
+
+const details = { color: 'teal', goal: 'Try the first level', standards: 'One review per change' } as const;
+
+it('keeps the active profile with its project, including after a write from an older client', async () => {
+  const { store, scope, project, remote, call, joinTeam, launch } = await fixture();
+  const viewer = joinTeam('viewer');
+  const columns = store.snapshot(project.id).columns;
+  const change = { expectedRevision: 0, name: project.name, picture: null, details };
+  const profile = await remote.projectProfile({ ...scope, change });
+  expect(profile).toEqual({ projectId: project.id, name: project.name, picture: null, details, revision: 1 });
+  expect(await (await call(undefined, viewer.credential)).json()).toEqual(profile);
+  expect(store.project(project.id)).toEqual(project);
+  expect(store.snapshot(project.id).columns).toEqual(columns);
+  expect(launch).not.toHaveBeenCalled();
+  expect((await remote.workspace(scope.workspaceId)).projects[0]).not.toHaveProperty('details');
+  const next = { ...change, expectedRevision: 1 };
+  await expect(remote.projectProfile({ ...scope, change: next })).rejects.toThrow(projectProfileConflict);
+  const legacy = { name: 'New name', picture: null, expectedRevision: 1, description: 'Public notes' };
+  const renamed = await remote.projectProfile({ ...scope, change: legacy });
+  expect(renamed).toEqual({ ...profile, name: legacy.name, description: legacy.description, revision: 2 });
+  const clear = { ...next, name: legacy.name, details: { color: 'none', goal: '', standards: '' } as const };
+  await expect(remote.projectProfile({ ...scope, change: clear })).rejects.toThrow(projectProfileConflict);
+  expect(await remote.projectProfile(scope)).toEqual(renamed);
+  const cleared = await remote.projectProfile({ ...scope, change: { ...clear, expectedRevision: 2 } });
+  expect(cleared).toEqual({ ...renamed, details: clear.details, revision: 3 });
+  expect(await remote.projectProfile(scope)).toEqual(cleared);
+});
+
+it('upgrades a populated profile and fits all multilingual fields with a full-size picture', async () => {
+  const { store, scope, edit, remote } = await fixture();
+  const previous = await remote.projectProfile({ ...scope, change: { ...edit.change, description: 'Previous' } });
+  for (const column of ['color', 'goal', 'standards']) store.db.exec('ALTER TABLE team_project_profiles DROP COLUMN ' + column);
+  installTeamProjectProfiles(store.db);
+  installTeamProjectProfiles(store.db);
+  expect(await remote.projectProfile(scope)).toEqual(previous);
+  const full = { ...details, goal: '目'.repeat(160), standards: '規'.repeat(160) };
+  const change = { ...edit.change, expectedRevision: 1, name: '名'.repeat(80), description: '案'.repeat(160), details: full };
+  const saved = await remote.projectProfile({ ...scope, change });
+  expect(saved).toEqual({ ...previous, name: change.name, description: change.description, details: full, revision: 2 });
+  expect(await remote.projectProfile(scope)).toEqual(saved);
+});
+
+it('limits project details to the owner and validates the whole receipt', async () => {
+  const { scope, call, project, remote, joinTeam } = await fixture();
+  const change = { name: project.name, expectedRevision: 0, picture: null, details };
+  for (const role of ['viewer', 'editor', 'admin'] as const) {
+    const user = joinTeam(role);
+    expect((await call({ ...scope, expectedMemberId: user.member.id, change }, user.credential)).status).toBe(403);
+  }
+  const input = { ...scope, change };
+  const saved = await remote.projectProfile(input);
+  expect(saved).toMatchObject({ revision: 1, details });
+  for (const replaced of [undefined, { ...details, goal: '' }, { ...details, standards: '' }, { ...details, color: 'plum' }]) {
+    expect(() => checkedProjectProfile({ ...saved, details: replaced }, input)).toThrow();
+  }
+});
+
+it('rejects invalid details in either direction and never passes through unsafe stored fields', async () => {
+  const { store, call, scope, remote, project } = await fixture();
+  const base = { name: project.name, picture: null };
+  const invalid = [null, [], 42, { ...details, color: 'url(example)' }, { ...details, extra: true }, { goal: '' },
+    { ...details, goal: 'two\nlines' }, { ...details, standards: 'X'.repeat(161) }, { ...details, goal: 'file:///local/notes' },
+    { ...details, standards: 'See ../sample/notes' }, { ...details, goal: 'api_key=' + 'x'.repeat(22) }];
+  for (const fields of invalid) {
+    const change = { ...base, expectedRevision: 0, details: fields };
+    expect((await call({ ...scope, change })).status).toBe(400);
+    expect(() => checkedProjectProfileInput({ ...scope, change }, true)).toThrow();
+    expect(() => checkedProjectProfile({ ...base, projectId: project.id, revision: 0, details: fields }, scope)).toThrow();
+  }
+  const saved = await remote.projectProfile({ ...scope, change: { ...base, expectedRevision: 0, details } });
+  store.db.prepare('UPDATE team_project_profiles SET goal = ? WHERE project_id = ?').run('file:///local/notes', project.id);
+  const reply = await (await call()).json();
+  expect(reply).toEqual({ ...base, revision: saved.revision, projectId: project.id });
+  expect(await remote.projectProfile(scope)).toEqual(reply);
 });
 
 it('requires a new name before saving a picture over an unsupported legacy label', async () => {

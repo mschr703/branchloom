@@ -6,14 +6,19 @@ import { TeamProjectProfile } from '../../src/renderer/components/TeamProjectPro
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { projectProfileUpdates } from '../../src/renderer/project-profile-events';
 import { profileUnavailable } from '../../src/shared/team-profile';
-import { projectProfileConflict, type ProjectProfile, type ProjectProfileInput } from '../../src/shared/team-project-profile';
+import { projectProfileConflict, type ProjectProfile, type ProjectProfileDetails,
+  type ProjectProfileInput } from '../../src/shared/team-project-profile';
 
 const scope = { projectId: 'p', workspaceId: 'w', expectedMemberId: 'm' };
 const initial = { projectId: scope.projectId, name: 'Board', picture: null, revision: 3 };
+const details: ProjectProfileDetails = { color: 'teal', goal: 'Ship the first release', standards: 'Review every change' };
+const emptyDetails: ProjectProfileDetails = { color: 'none', goal: '', standards: '' };
 let cleanup: () => Promise<void>;
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-async function setup(editable = true, unsupported = false) {
+async function setup({ editable = true, unsupported = false, profile = initial }: {
+  editable?: boolean; unsupported?: boolean; profile?: ProjectProfile;
+} = {}) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -31,7 +36,7 @@ async function setup(editable = true, unsupported = false) {
     HTMLDialogElement.prototype.showModal = show;
     HTMLDialogElement.prototype.close = close;
   };
-  let current: ProjectProfile = initial;
+  let current: ProjectProfile = profile;
   const call = vi.fn(async (input: ProjectProfileInput) => {
     if (unsupported) throw Error(profileUnavailable);
     if (input.change) {
@@ -43,22 +48,46 @@ async function setup(editable = true, unsupported = false) {
   });
   vi.stubGlobal('studio', { teamProjectProfile: call });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const render = async (target = scope) => act(async () => root.render(<UiLanguageContext.Provider value="en">
-    <TeamProjectProfile scope={target} name="Previous" editable={editable} showContact onSaved={saved} />
+  const render = async (target = scope, canEdit = editable) => act(async () => root.render(<UiLanguageContext.Provider value="en">
+    <TeamProjectProfile scope={target} name="Previous" editable={canEdit} showContact onSaved={saved} />
   </UiLanguageContext.Provider>));
   await render();
   const open = async () => act(async () => host.querySelector('button')!.click());
   const dialog = () => document.querySelector<HTMLDialogElement>('.team-project-editor');
   const save = () => dialog()!.querySelector<HTMLButtonElement>('[type=submit]')!;
   const input = () => dialog()!.querySelector<HTMLInputElement>('label input')!;
-  const description = () => dialog()!.querySelector('textarea')!;
+  const description = () => dialog()!.querySelector<HTMLTextAreaElement>('textarea[name=description]')!;
+  const color = () => dialog()!.querySelector<HTMLSelectElement>('select[name=color]')!;
+  const goal = () => dialog()!.querySelector<HTMLTextAreaElement>('textarea[name=goal]')!;
+  const standards = () => dialog()!.querySelector<HTMLTextAreaElement>('textarea[name=standards]')!;
+  const draft = () => ({ color: color().value, goal: goal().value, standards: standards().value });
+  const expand = async (title: string) => {
+    const summary = [...dialog()!.querySelectorAll('summary')].find(item => item.textContent?.trim() === title)!;
+    const section = summary.closest('details')!;
+    if (!section.open) await act(async () => summary.click());
+    expect(section.open).toBe(true);
+    return section;
+  };
   const type = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const change = (value: string) => type(input(), value);
   const describeProject = (value: string) => type(description(), value);
-  return { call, saved, refresh, render, host, open, dialog, input, change, description, describeProject, save };
+  const chooseColor = (value: ProjectProfileDetails['color']) => act(async () => {
+    color().value = value;
+    color().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const editDetails = async (value: ProjectProfileDetails) => {
+    await expand('General');
+    await chooseColor(value.color);
+    await type(goal(), value.goal);
+    await expand('Repositories and rules');
+    await type(standards(), value.standards);
+  };
+  const writes = () => call.mock.calls.map(([request]) => request.change).filter(Boolean);
+  return { call, saved, refresh, render, host, open, dialog, input, change, description, describeProject, save,
+    color, chooseColor, goal, standards, draft, expand, type, editDetails, writes };
 }
 
 it('updates the displayed title and invalidates lists only after an exact server receipt', async () => {
@@ -114,8 +143,124 @@ it('publishes a description alone only after an exact receipt and explicitly cle
   expect(saved).toHaveBeenCalledTimes(2);
 });
 
+it('groups labeled fields separately from read-only access information for owners', async () => {
+  const { open, dialog, expand, color, chooseColor, goal, standards, save } = await setup();
+  await open();
+  expect([...dialog()!.querySelectorAll('details')].map(section => section.open)).toEqual([false, false, false]);
+  const general = await expand('General');
+  expect(general.contains(color())).toBe(true);
+  expect(color().labels?.[0]?.textContent).toContain('Project color');
+  expect([...color().options].map(option => option.value)).toEqual(['none', 'teal', 'blue', 'plum', 'ochre']);
+  await chooseColor('ochre');
+  expect(save().disabled).toBe(false);
+  await chooseColor('none');
+  expect(save().disabled).toBe(true);
+  expect(general.contains(goal())).toBe(true);
+  expect(goal().labels?.[0]?.textContent).toContain('Project goal');
+  const rules = await expand('Repositories and rules');
+  expect(rules.contains(standards())).toBe(true);
+  expect(standards().labels?.[0]?.textContent).toContain('Team standards');
+  expect(rules.textContent).toContain('for reference only');
+  expect(rules.textContent).toMatch(/Git.*unchanged/);
+  const access = await expand('Access');
+  expect(access.textContent).toContain('You are the team owner');
+  expect(access.textContent).toContain('Everyone with project access can read');
+  expect(access.textContent).toContain('Only the team owner can edit');
+  expect(access.querySelector('input, select, textarea, button')).toBeNull();
+  expect(save().disabled).toBe(true);
+});
+
+it('keeps a rejected draft on older servers and publishes details only after an exact receipt', async () => {
+  const { open, call, save, editDetails, draft, host, dialog, saved, refresh } = await setup();
+  await open();
+  expect(draft()).toEqual(emptyDetails);
+  await editDetails(details);
+  const change = { expectedRevision: 3, name: 'Board', picture: null, details };
+  call.mockRejectedValueOnce(Error('Invalid request body'));
+  await act(async () => save().click());
+  expect(dialog()!.querySelector('[role=alert]')?.textContent).toContain('team server');
+  expect(draft()).toEqual(details);
+  expect(call).toHaveBeenCalledTimes(2);
+  for (const receipt of [{ ...initial, revision: 4 }, { ...initial, revision: 4, details: { ...details, goal: 'Other' } }]) {
+    call.mockResolvedValueOnce(receipt);
+    await act(async () => save().click());
+    expect(call).toHaveBeenLastCalledWith({ ...scope, change });
+    expect(draft()).toEqual(details);
+    expect(host.textContent).not.toContain(details.goal);
+    expect(saved).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  }
+  await act(async () => save().click());
+  expect(dialog()).toBeNull();
+  expect(saved).toHaveBeenCalledOnce();
+  expect(refresh).toHaveBeenCalledOnce();
+  await open();
+  expect(draft()).toEqual(details);
+  expect(save().disabled).toBe(true);
+});
+
+it('preserves omitted fields on legacy writes and sends all three details on edits and explicit reset', async () => {
+  const profile = { ...initial, description: 'Release notes', details };
+  const { open, call, change, save, describeProject, editDetails, draft, writes, host, saved } = await setup({ profile });
+  const renamed = { name: 'New board', picture: null };
+  await open();
+  await change(renamed.name);
+  call.mockResolvedValueOnce({ ...initial, ...renamed, description: profile.description, revision: 4 });
+  await act(async () => save().click());
+  expect(saved).not.toHaveBeenCalled();
+  expect(draft()).toEqual(details);
+  await act(async () => save().click());
+  await open();
+  await describeProject('New notes');
+  await act(async () => save().click());
+  await open();
+  expect(draft()).toEqual(details);
+  await editDetails({ ...details, goal: '  Ship the second release  ' });
+  await act(async () => save().click());
+  await open();
+  const updated = { ...details, goal: 'Ship the second release' };
+  expect(draft()).toEqual(updated);
+  await editDetails(emptyDetails);
+  await act(async () => save().click());
+  expect(writes()).toStrictEqual([
+    { ...renamed, expectedRevision: 3 }, { ...renamed, expectedRevision: 3 },
+    { ...renamed, expectedRevision: 4, description: 'New notes' },
+    { ...renamed, expectedRevision: 5, details: updated },
+    { ...renamed, expectedRevision: 6, details: emptyDetails },
+  ]);
+  expect(host.textContent).toContain('New notes');
+  expect(host.textContent).not.toContain(updated.goal);
+  expect(host.querySelector('details')).toBeNull();
+  await open();
+  expect(draft()).toEqual(emptyDetails);
+  expect(save().disabled).toBe(true);
+});
+
+it('validates goals and standards independently before sending any changes', async () => {
+  const { open, expand, goal, standards, type, save, writes } = await setup();
+  await open();
+  await expand('General');
+  await expand('Repositories and rules');
+  for (const field of [goal(), standards()]) {
+    expect(field.maxLength).toBe(160);
+    expect(field.required).toBe(false);
+    for (const value of ['First\nSecond', 'Trailing break\n', 'See /opt/sample/draft', 'A'.repeat(161)]) {
+      await type(field, value);
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+      expect(save().disabled).toBe(true);
+      await act(async () => save().click());
+      expect(field.value).toBe(value);
+    }
+    await type(field, 'A'.repeat(160));
+    expect(save().disabled).toBe(false);
+    await type(field, '');
+    expect(save().disabled).toBe(true);
+  }
+  expect(writes()).toEqual([]);
+});
+
 it('keeps invalid descriptions off the wire and discards a cancelled draft', async () => {
-  const { open, call, save, description, describeProject, dialog, saved, refresh } = await setup();
+  const { open, call, save, description, describeProject, editDetails, draft, dialog, saved, refresh } = await setup();
   await open();
   for (const value of ['First\nSecond', 'See /opt/sample/draft']) {
     await describeProject(value);
@@ -124,31 +269,47 @@ it('keeps invalid descriptions off the wire and discards a cancelled draft', asy
     expect(description().value).toBe(value);
   }
   await describeProject('Unsaved draft');
+  await editDetails(details);
   await act(async () => dialog()!.querySelector<HTMLButtonElement>('footer [type=button]')!.click());
   expect(dialog()).toBeNull();
   await open();
   expect(description().value).toBe('');
+  expect(draft()).toEqual(emptyDetails);
   expect(call.mock.calls.every(([request]) => !request.change)).toBe(true);
   expect(saved).not.toHaveBeenCalled();
   expect(refresh).not.toHaveBeenCalled();
 });
 
 it('keeps unsaved text on a conflict until the owner explicitly reloads, and closes on membership change', async () => {
-  const { open, call, save, change, input, description, describeProject, dialog, saved, render } = await setup();
+  const { open, call, save, change, input, description, describeProject, editDetails, draft,
+    color, goal, standards, dialog, saved, render } = await setup();
   await open();
   await change('Draft');
   await describeProject('Local draft');
+  await editDetails(details);
   call.mockRejectedValueOnce(Error(projectProfileConflict));
   await act(async () => save().click());
   expect(input().value).toBe('Draft');
   expect(description().value).toBe('Local draft');
+  expect(draft()).toEqual(details);
+  expect(color().disabled).toBe(true);
+  expect(goal().readOnly).toBe(true);
+  expect(standards().readOnly).toBe(true);
+  expect(call).toHaveBeenLastCalledWith({ ...scope, change: {
+    expectedRevision: 3, name: 'Draft', picture: null, description: 'Local draft', details,
+  } });
   expect(call).toHaveBeenCalledTimes(2);
   expect(save().disabled).toBe(true);
   expect(dialog()!.textContent).toContain('The project changed');
-  call.mockResolvedValueOnce({ ...initial, name: 'Other device', description: 'Latest notes', revision: 4 });
+  const latest: ProjectProfileDetails = { color: 'plum', goal: 'Publish an update', standards: 'Keep notes' };
+  call.mockResolvedValueOnce({ ...initial, name: 'Other device', description: 'Latest notes', revision: 4, details: latest });
   await act(async () => dialog()!.querySelector<HTMLButtonElement>('form > .secondary-button')!.click());
   expect(input().value).toBe('Other device');
   expect(description().value).toBe('Latest notes');
+  expect(draft()).toEqual(latest);
+  expect(color().disabled).toBe(false);
+  expect(goal().readOnly).toBe(false);
+  expect(standards().readOnly).toBe(false);
   expect(save().disabled).toBe(true);
   await render({ ...scope, expectedMemberId: 'different' });
   expect(dialog()).toBeNull();
@@ -168,8 +329,28 @@ it('confirms the second project and the original title against their own IDs aft
   expect(title('p2')).toBeUndefined();
 });
 
+it('closes the owner draft on loss of edit access and shows readers only saved details with a color name', async () => {
+  const { host, open, render, editDetails, dialog, writes } = await setup({ profile: { ...initial, details } });
+  await open();
+  await editDetails({ color: 'blue', goal: 'Draft goal', standards: 'Draft rules' });
+  await render(scope, false);
+  expect(dialog()).toBeNull();
+  const summary = host.querySelector<HTMLElement>('details > summary')!;
+  await act(async () => summary.click());
+  const reader = summary.closest('details')!;
+  expect(reader.open).toBe(true);
+  expect(reader.textContent).toContain('Teal');
+  expect(reader.textContent).toContain(details.goal);
+  expect(reader.textContent).toContain(details.standards);
+  expect(reader.textContent).toContain('for reference only');
+  expect(host.textContent).toContain('Ask the team owner');
+  expect(host.textContent).not.toMatch(/Draft goal|Draft rules|Blue|You are the team owner/);
+  expect(host.querySelector('button, input, textarea, select')).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
 it('keeps readers informed and offers no mutation on an older server', async () => {
-  const { host, call } = await setup(false);
+  const { host, call } = await setup({ editable: false });
   expect(host.textContent).toContain('Board');
   expect(host.textContent).toContain('Ask the team owner');
   expect(host.querySelector('button')).toBeNull();
@@ -177,7 +358,7 @@ it('keeps readers informed and offers no mutation on an older server', async () 
 });
 
 it('keeps the existing directory title on an unsupported server', async () => {
-  const { host } = await setup(true, true);
+  const { host } = await setup({ unsupported: true });
   expect(host.textContent).toContain('Previous');
   expect(host.querySelector('[data-project-id]')).toBeNull();
   expect(host.textContent).toContain('does not yet support');

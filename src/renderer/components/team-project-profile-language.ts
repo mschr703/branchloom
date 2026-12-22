@@ -9,16 +9,48 @@ const labels = {
     de: 'Kurzbeschreibung (optional)', en: 'Short description (optional)', fr: 'Brève description (facultative)',
     'zh-CN': '项目简介（可选）', ru: 'Краткое описание (необязательно)',
   },
+  details: {
+    de: 'Projektdetails', en: 'Project details', fr: 'Détails du projet', 'zh-CN': '项目详情', ru: 'Сведения о проекте',
+  },
+  general: { de: 'Allgemein', en: 'General', fr: 'Général', 'zh-CN': '常规', ru: 'Общие' },
+  color: {
+    de: 'Projektfarbe', en: 'Project color', fr: 'Couleur du projet', 'zh-CN': '项目颜色', ru: 'Цвет проекта',
+  },
+  none: { de: 'Keine Farbe', en: 'No color', fr: 'Aucune couleur', 'zh-CN': '无颜色', ru: 'Без цвета' },
+  teal: { de: 'Petrol', en: 'Teal', fr: 'Bleu canard', 'zh-CN': '蓝绿色', ru: 'Бирюзовый' },
+  blue: { de: 'Blau', en: 'Blue', fr: 'Bleu', 'zh-CN': '蓝色', ru: 'Синий' },
+  plum: { de: 'Pflaume', en: 'Plum', fr: 'Prune', 'zh-CN': '梅紫色', ru: 'Сливовый' },
+  ochre: { de: 'Ocker', en: 'Ochre', fr: 'Ocre', 'zh-CN': '赭黄色', ru: 'Охристый' },
+  goal: { de: 'Projektziel', en: 'Project goal', fr: 'Objectif du projet', 'zh-CN': '项目目标', ru: 'Цель проекта' },
+  repositories: {
+    de: 'Repositories und Regeln', en: 'Repositories and rules', fr: 'Dépôts et règles',
+    'zh-CN': '代码仓库与规则', ru: 'Репозитории и правила',
+  },
+  standards: {
+    de: 'Teamstandards', en: 'Team standards', fr: 'Normes de l’équipe', 'zh-CN': '团队规范', ru: 'Стандарты команды',
+  },
+  standardsHint: {
+    de: 'Teamstandards dienen nur als Hinweis. Projektordner, Git und Berechtigungen bleiben unverändert.',
+    en: 'Team standards are for reference only. The project folder, Git and permissions stay unchanged.',
+    fr: 'Les normes de l’équipe sont indicatives. Le dossier du projet, Git et les autorisations restent inchangés.',
+    'zh-CN': '团队规范仅供参考。项目文件夹、Git 和权限都不会改变。',
+    ru: 'Стандарты команды носят справочный характер. Папка проекта, Git и права доступа не изменятся.',
+  },
+  access: { de: 'Zugriff', en: 'Access', fr: 'Accès', 'zh-CN': '访问权限', ru: 'Доступ' },
+  ownerRole: {
+    de: 'Du bist Teaminhaber.', en: 'You are the team owner.', fr: 'Vous êtes propriétaire de l’équipe.',
+    'zh-CN': '你是团队所有者。', ru: 'Вы владелец команды.',
+  },
+  accessHint: {
+    de: 'Alle mit Projektzugriff können dieses Profil lesen. Nur der Teaminhaber darf es bearbeiten.',
+    en: 'Everyone with project access can read this profile. Only the team owner can edit it.',
+    fr: 'Toute personne ayant accès au projet peut consulter ce profil. Seul le propriétaire de l’équipe peut le modifier.',
+    'zh-CN': '所有有项目访问权限的成员都能查看此资料。只有团队所有者可以编辑。',
+    ru: 'Профиль виден всем, у кого есть доступ к проекту. Изменять его может только владелец команды.',
+  },
   singleLine: {
     de: 'Ohne Zeilenumbrüche', en: 'No line breaks', fr: 'Sans saut de ligne',
     'zh-CN': '请勿换行', ru: 'Без переносов строк',
-  },
-  hint: {
-    de: 'Alle mit Projektzugriff sehen Name, Bild und Beschreibung. Ordner und Git bleiben unverändert.',
-    en: 'Everyone with project access sees the name, picture and description. The folder and Git stay unchanged.',
-    fr: 'Toute personne ayant accès au projet voit son nom, son image et sa description. Le dossier et Git restent inchangés.',
-    'zh-CN': '所有有项目访问权限的成员都能看到名称、图片和简介。文件夹和 Git 保持不变。',
-    ru: 'Название, изображение и описание видны всем, у кого есть доступ к проекту. Папка и Git не изменятся.',
   },
   owner: {
     de: 'Für Änderungen am Projektprofil wende dich an den Teaminhaber{name}.',
@@ -35,11 +67,11 @@ const labels = {
     ru: 'Уберите переносы строк, невидимые символы, пути и данные для входа.',
   },
   rejected: {
-    de: 'Prüfe Name und Beschreibung auf Zugangsdaten. Für Kurzbeschreibungen ist ein aktueller Teamserver nötig.',
-    en: 'Check the name and description for credentials. Short descriptions require an up-to-date team server.',
-    fr: 'Vérifiez que le nom et la description ne contiennent pas d’identifiants. Les descriptions nécessitent un serveur à jour.',
-    'zh-CN': '请检查名称和简介中是否含有登录凭据。使用简介需要新版团队服务器。',
-    ru: 'Проверьте, нет ли в названии и описании данных для входа. Для описаний нужна новая версия сервера команды.',
+    de: 'Prüfe die Angaben auf Zugangsdaten. Diese Felder brauchen einen aktuellen Teamserver. Dein Entwurf bleibt erhalten.',
+    en: 'Check for credentials. Saving these fields requires an up-to-date team server. Your draft is still here.',
+    fr: 'Vérifiez que les champs ne contiennent pas d’identifiants. Ils nécessitent un serveur à jour. Votre brouillon est conservé.',
+    'zh-CN': '请检查内容中是否含有登录凭据。保存这些字段需要新版团队服务器。草稿仍在此处。',
+    ru: 'Проверьте, нет ли данных для входа. Для сохранения этих полей нужна новая версия сервера команды. Черновик остался в форме.',
   },
   invalid: {
     de: 'Wähle einen Namen mit bis zu 80 Zeichen ohne Pfade oder Zugangsdaten.',
