@@ -12,6 +12,35 @@ export type TeamColumnChange = {
 };
 export type TeamColumnReceipt = { columnId: string; revision: number; name: string; tint: ColumnTint };
 
+export type TeamColumnOrder = Pick<TeamColumnChange, 'workspaceId' | 'projectId' | 'expectedMemberId' | 'columnId'> & {
+  targetColumnId: string; expectedOrder: string;
+};
+export type TeamColumnOrderReceipt = Pick<TeamColumnOrder, 'columnId' | 'targetColumnId'> & { columnOrderRevision: string };
+export type LocalColumnMove = { id: string; direction: 'left' | 'right' } |
+  { id: string; projectId: string; workspaceId: string | null; targetColumnId: string; expectedOrder: string };
+
+export const validColumnOrder = (tag: unknown): tag is string => typeof tag === 'string' && /^[a-f0-9]{64}$/.test(tag);
+
+export function checkedColumnOrder(input: unknown): TeamColumnOrder {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid request body');
+  const { workspaceId, projectId, expectedMemberId, columnId, targetColumnId, expectedOrder } = input as Record<string, unknown>;
+  const fields = ['workspaceId', 'projectId', 'expectedMemberId', 'columnId', 'targetColumnId', 'expectedOrder'];
+  if (Object.keys(input).length !== fields.length || !fields.every(key => Object.hasOwn(input, key)) ||
+    !validManagerId(workspaceId) || !validManagerId(projectId) || !validManagerId(expectedMemberId) ||
+    !validManagerId(columnId) || !validManagerId(targetColumnId) || targetColumnId === columnId ||
+    !validColumnOrder(expectedOrder)) throw Error('Invalid request body');
+  return { workspaceId, projectId, expectedMemberId, columnId, targetColumnId, expectedOrder };
+}
+
+export function checkedColumnOrderReceipt(input: unknown, change: TeamColumnOrder): TeamColumnOrderReceipt {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid column order receipt.');
+  const { columnId, targetColumnId, columnOrderRevision } = input as Record<string, unknown>;
+  if (Object.keys(input).length !== 3 || !['columnId', 'targetColumnId', 'columnOrderRevision'].every(key => Object.hasOwn(input, key)) ||
+    columnId !== change.columnId || targetColumnId !== change.targetColumnId ||
+    !validColumnOrder(columnOrderRevision) || columnOrderRevision === change.expectedOrder) throw Error('Invalid column order receipt.');
+  return { columnId, targetColumnId, columnOrderRevision };
+}
+
 export function validColumnRevision(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER;
 }

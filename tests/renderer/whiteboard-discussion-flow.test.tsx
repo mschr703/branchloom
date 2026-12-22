@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
+import { WhiteboardChat, useWhiteboardChatHost } from '../../src/renderer/components/WhiteboardChat';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshot, WhiteboardNode } from '../../src/shared/types';
@@ -32,6 +33,80 @@ const node = (id: string, x: number): WhiteboardNode => ({ id, projectId: 'p', t
   width: 220, height: null, shape: 'card', reference: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
 
 describe('Whiteboard selected-area discussion', () => {
+  it.each(['deselect','preview'])('keeps the conversation private until the user chooses %s', async action => {
+    const closeChat = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const ask = vi.fn().mockResolvedValue({
+      answer:'Hafen vor Wald', sources:['Harbour','Forest'].map((id,i)=>({
+        ...node(id,i*240), cardStatus:null, ideaSource:null, planState:'draft',
+      })), connections:[], citedNodeIds:['Harbour'], citedProjectSourceIds:[], projectSources:[],
+      suggestedTitle:'Route', suggestedDescription:'Vom Hafen zum Wald', suggestedNodeId:'',
+    });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', {
+      whiteboard: async () => ({ nodes: [node('Harbour', 0), node('Forest', 240)].map(n => ({...n, planState:'draft'})), edges: [] }),
+      whiteboardFreeLines: async () => [],
+      discussWhiteboardSelection: ask,
+    });
+    function Panel() {
+      const [visible, setVisible] = useState(false);
+      const chat = useWhiteboardChatHost('p', visible, () => { setVisible(true); return true; }, closeChat);
+      return <WhiteboardChat.Provider value={chat.bridge}>
+        <WhiteboardView snapshot={{ project: { id: 'p', name:'Demo' }, cards: [] } as ProjectSnapshot}
+          mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />
+        <div className="private" hidden={!chat.active} ref={chat.setSlot} />
+      </WhiteboardChat.Provider>;
+    }
+    const click = async (q: string) => act(async () => host.querySelector<HTMLButtonElement>(q)!.click());
+    try {
+      await act(async () => root.render(<Panel />));
+      await click('.wb-select-all');
+      expect(host.querySelector('.private')?.childElementCount).toBe(0);
+      await click('.wb-chat-open');
+      expect(host.querySelector('.private')?.textContent).toContain('Forest');
+      expect(host.querySelector('.private')?.textContent).toContain('Harbour');
+      expect(ask).not.toHaveBeenCalled();
+      const field = host.querySelector<HTMLTextAreaElement>('.private textarea')!;
+      expect(field.value).toBe('');
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, 'Sortier das bitte');
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      await click('.private .wb-discussion > button');
+      expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        projectId:'p',nodeIds:['Harbour','Forest'],question:'Sortier das bitte',
+      }));
+      expect(field.value).toBe('');
+      const evidence = () => host.querySelector('.private .wb-cited-sources button');
+      expect(evidence()?.textContent).toContain('Harbour');
+      expect(host.querySelector('.private .wb-discussion-answer')?.textContent).toContain('Vorschlag als Notiz');
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, 'Und dann?');
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      expect(evidence()?.textContent).toContain('Harbour');
+      await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); });
+      expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({question:'Und dann?',history:[
+        {role:'user',text:'Sortier das bitte'}, {role:'assistant',text:'Hafen vor Wald'},
+      ]}));
+      if (action === 'preview') {
+        const preview = '.private .wb-discussion-answer > button.secondary-button';
+        expect(host.querySelector<HTMLButtonElement>(preview)?.disabled).toBe(false);
+        await click(preview);
+        expect(closeChat).toHaveBeenCalledOnce();
+        expect(host.querySelector('.wb-inspector')?.textContent).toContain('Vorschlag als Entwurf speichern');
+        expect(host.querySelector('.wb-inspector')?.textContent).not.toContain('automatisch als Entwurf gespeichert');
+      } else {
+        await click('.wb-select-all');
+        expect(closeChat).not.toHaveBeenCalled();
+      }
+      expect(host.querySelector('.private')?.childElementCount).toBe(0);
+      expect(host.querySelector<HTMLElement>('.private')?.hidden).toBe(true);
+    } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+  });
+
   it('selects all saved boxes for review, leaves editors alone and requires a separate click for discussion', async () => {
     const host = document.createElement('div');
     document.body.append(host);

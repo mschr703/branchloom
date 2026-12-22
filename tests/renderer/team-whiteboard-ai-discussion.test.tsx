@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState, type ReactNode } from 'react';
+import { WhiteboardChat, useWhiteboardChatHost } from '../../src/renderer/components/WhiteboardChat';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { TeamWhiteboardAiDiscussion } from '../../src/renderer/components/TeamWhiteboardAiDiscussion';
 import type { TeamWhiteboardAiReply } from '../../src/shared/team-whiteboard-ai';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
@@ -18,6 +19,8 @@ const reply: TeamWhiteboardAiReply = { workspaceId, projectId, memberId,
   sourceFingerprint: 'a'.repeat(64), sources: [source], connections: [],
   answer: 'Build the page, then review it.', citedNodeIds: [nodeId], model: 'qwen3:4b-instruct' };
 const previousStudio = window.studio;
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true); });
+afterEach(() => { vi.unstubAllGlobals(); });
 afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
 
 async function typeInto(textarea: HTMLTextAreaElement, value: string) {
@@ -53,14 +56,14 @@ it('requires a separate Codex confirmation for every question and never transfer
   const { provider, button, choose, click } = codexControls(mounted.host);
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    expect(provider().value).toBe('ollama');
+    expect(provider().value).toBe('');
     await choose('codex');
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     expect(button('confirm')).toBeNull();
     await click('review');
     expect(mounted.host.textContent).toContain('an OpenAI');
     expect(discussTeamWhiteboardSelection).not.toHaveBeenCalled();
-    await typeInto(mounted.host.querySelector('textarea')!, 'Review this?');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'Review this?');
     expect(button('confirm')).toBeNull();
     await click('review');
     await click('confirm');
@@ -70,7 +73,7 @@ it('requires a separate Codex confirmation for every question and never transfer
     });
     expect(mounted.host.textContent).toContain(reply.answer);
     expect(button('confirm')).toBeNull();
-    await typeInto(mounted.host.querySelector('textarea')!, 'And now?');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'And now?');
     await click('review');
     expect(mounted.host.textContent).toContain('Fragen und Antworten');
     expect(discussTeamWhiteboardSelection).toHaveBeenCalledOnce();
@@ -93,7 +96,7 @@ it('invalidates Codex confirmation when a snapshot changes, protects local attac
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
     await choose('codex');
-    await typeInto(mounted.host.querySelector('textarea')!, 'Question');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'Question');
     await click('review');
     const changed = { ...snapshot, revision: 2 };
     await act(async () => { mounted.root.render(mounted.view(changed)); });
@@ -108,7 +111,7 @@ it('invalidates Codex confirmation when a snapshot changes, protects local attac
     expect(mounted.host.textContent).toContain('Codex offline');
     expect(discussTeamWhiteboardSelection).toHaveBeenCalledOnce();
     expect(button('confirm')).toBeNull();
-    expect(mounted.host.querySelector('textarea')!.value).toBe('Question');
+    expect(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!.value).toBe('Question');
     await act(async () => { mounted.root.render(mounted.view({ ...changed,
       nodes: [{ ...snapshot.nodes[0]!, localAttachment: true }] })); });
     expect(button('review')!.disabled).toBe(true);
@@ -123,7 +126,8 @@ it('asks a local model without sending a team message until a separate click', a
   const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await codexControls(mounted.host).choose('ollama');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
     expect(discussTeamWhiteboardSelection).toHaveBeenCalledWith({ workspaceId, projectId, nodeIds: [nodeId], question: 'What next?', model: 'qwen3:4b-instruct', thinkingMode: 'fast' });
     expect(mounted.host.textContent).toContain('Build the page, then review it.');
@@ -141,11 +145,12 @@ it('keeps a local source-bound transcript and passes it to a follow-up without s
   const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await codexControls(mounted.host).choose('ollama');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')]
       .find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
     expect(mounted.host.textContent).toContain('Rückfrage an die AI');
-    await typeInto(mounted.host.querySelector('textarea')!, 'How should we check it?');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'How should we check it?');
     await act(async () => { [...mounted.host.querySelectorAll('button')]
       .find((button) => button.textContent === 'Rückfrage aus Quellen')!.click(); });
     expect(discussTeamWhiteboardSelection).toHaveBeenCalledTimes(2);
@@ -170,16 +175,17 @@ it('drops a pending follow-up and transcript when its saved source changes', asy
   const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft: vi.fn() });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await codexControls(mounted.host).choose('ollama');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')]
       .find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What changed?');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What changed?');
     await act(async () => { [...mounted.host.querySelectorAll('button')]
       .find((button) => button.textContent === 'Rückfrage aus Quellen')!.click(); });
     const changed = { ...snapshot, nodes: [{ ...source, revision: 2 }] } as TeamWhiteboardSnapshot;
     await act(async () => { mounted.root.render(mounted.view(changed)); });
     expect(mounted.host.querySelector('.team-wb-ai-history')).toBeNull();
-    expect(mounted.host.querySelector('textarea')?.value).toBe('What changed?');
+    expect(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')?.value).toBe('What changed?');
     await act(async () => { finish(second); });
     expect(mounted.host.textContent).not.toContain(second.answer);
     expect(discussTeamWhiteboardSelection).toHaveBeenCalledTimes(2);
@@ -192,10 +198,11 @@ it('offers the model standard mode and drops an old answer when the mode changes
   const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
+    await codexControls(mounted.host).choose('ollama');
     const mode = mounted.host.querySelector<HTMLSelectElement>('.team-wb-ai-mode select')!;
     expect(mode.value).toBe('fast');
     await act(async () => { mode.value = 'standard'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')]
       .find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
     expect(discussTeamWhiteboardSelection).toHaveBeenCalledWith(expect.objectContaining({ thinkingMode: 'standard' }));
@@ -212,6 +219,7 @@ it('suggests installed local models and keeps manual entry available when Ollama
   const mounted = mount({ localOllamaModels });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
+    await codexControls(mounted.host).choose('ollama');
     await act(async () => {
       const details = mounted.host.querySelector('details')!;
       details.open = true;
@@ -227,6 +235,7 @@ it('suggests installed local models and keeps manual entry available when Ollama
   const offline = mount({ localOllamaModels: vi.fn().mockRejectedValue(new Error('offline')) });
   try {
     await act(async () => { offline.root.render(offline.view()); });
+    await codexControls(offline.host).choose('ollama');
     await act(async () => {
       const details = offline.host.querySelector('details')!;
       details.open = true;
@@ -244,12 +253,13 @@ it('waits for installed model discovery before sending a question', async () => 
     discussTeamWhiteboardSelection: vi.fn() });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
+    await codexControls(mounted.host).choose('ollama');
     await act(async () => {
       const details = mounted.host.querySelector('details')!;
       details.open = true;
       details.dispatchEvent(new Event('toggle'));
     });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     const ask = [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!;
     expect(ask.disabled).toBe(true);
     await act(async () => { finish(['gemma4']); });
@@ -264,7 +274,8 @@ it('shows a readable missing-model error without Electron IPC wording', async ()
     shareTeamWhiteboardAiDraft: vi.fn() });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await codexControls(mounted.host).choose('ollama');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')]
       .find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
     expect(mounted.host.querySelector('[role="alert"]')?.textContent)
@@ -282,7 +293,8 @@ it('shares only under the current human member after clicking the explicit actio
   const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await codexControls(mounted.host).choose('ollama');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
     expect(shareTeamWhiteboardAiDraft).not.toHaveBeenCalled();
     await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Als meinen Entwurf teilen')!.click(); });
@@ -298,7 +310,8 @@ it('clears the model answer when the saved source changes or the member switches
     shareTeamWhiteboardAiDraft: vi.fn() });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await codexControls(mounted.host).choose('ollama');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
     expect(mounted.host.textContent).toContain('Build the page, then review it.');
     const changed = { ...snapshot, nodes: [{ ...source, revision: 2 }] } as TeamWhiteboardSnapshot;
@@ -317,7 +330,8 @@ it('allows a new question after selection changes during a pending model answer'
   const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft: vi.fn() });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'First question');
+    await codexControls(mounted.host).choose('ollama');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'First question');
     await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
     expect(mounted.host.textContent).toContain('Prüft Quellen');
     await act(async () => { mounted.root.render(mounted.view(snapshot, memberId, ['another-node'])); });
@@ -334,7 +348,8 @@ it('unlocks the composer after a source revision changes during a pending share'
     shareTeamWhiteboardAiDraft: vi.fn().mockReturnValue(pending) });
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
-    await typeInto(mounted.host.querySelector('textarea')!, 'What next?');
+    await codexControls(mounted.host).choose('ollama');
+    await typeInto(mounted.host.querySelector<HTMLTextAreaElement>('[data-team-wb-ai="question"]')!, 'What next?');
     await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')!.click(); });
     await act(async () => { [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Als meinen Entwurf teilen')!.click(); });
     const changed = { ...snapshot, nodes: [{ ...source, revision: 2 }] } as TeamWhiteboardSnapshot;
@@ -343,5 +358,59 @@ it('unlocks the composer after a source revision changes during a pending share'
     expect([...mounted.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort aus Quellen')?.disabled).toBe(false);
     await act(async () => { finish({ message: { projectId, authorId: memberId, mutationId: 'late', body: 'late' } }); });
     expect(mounted.host.textContent).not.toContain('Im Teamgespräch als dein AI-Entwurf geteilt');
+  } finally { await mounted.unmount(); }
+});
+
+function PrivateHost({ children }: { children: ReactNode }) {
+  const [visible, setVisible] = useState(false);
+  const host = useWhiteboardChatHost(projectId, visible, () => { setVisible(true); return true; });
+  return <WhiteboardChat.Provider value={host.bridge}>
+    <aside>{children}</aside>
+    <div data-private-slot ref={host.setSlot} hidden={!host.active} />
+    {!host.active && <span>Other private conversation</span>}
+  </WhiteboardChat.Provider>;
+}
+
+it('opens the current manager in private and detaches the selection without leaking it to a new conversation', async () => {
+  const manager = { name:'Ria', key:'profile1', model:'example-model', effort:'high' };
+  const whiteboardManager = vi.fn().mockResolvedValue(manager);
+  const localOllamaModels = vi.fn();
+  const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue({ ...reply, model:'Codex · example-model',
+    provider:'codex', managerKey:manager.key });
+  const mounted = mount({ whiteboardManager, localOllamaModels, discussTeamWhiteboardSelection });
+  const { host } = mounted;
+  const { provider, click, choose } = codexControls(host);
+  const launch = async () => act(async () => host.querySelector<HTMLButtonElement>('aside button')!.click());
+  try {
+    await act(async () => { mounted.root.render(<PrivateHost>{mounted.view()}</PrivateHost>); });
+    expect(whiteboardManager).not.toHaveBeenCalled();
+    await launch();
+    expect(whiteboardManager).toHaveBeenCalledExactlyOnceWith({workspaceId,projectId,memberId});
+    expect(host.querySelector('aside textarea')).toBeNull();
+    expect(host.querySelector('[data-private-slot]')?.textContent).toContain('Saved plan');
+    expect(provider().value).toBe('manager');
+    expect(provider().selectedOptions[0]!.textContent).toContain('Ria · Codex · example-model · high');
+    expect(localOllamaModels).not.toHaveBeenCalled();
+    expect(discussTeamWhiteboardSelection).not.toHaveBeenCalled();
+    await typeInto(host.querySelector('textarea')!, 'Sort the selected notes');
+    await click('review');
+    expect(discussTeamWhiteboardSelection).not.toHaveBeenCalled();
+    await click('confirm');
+    expect(discussTeamWhiteboardSelection.mock.calls[0]?.[0]).toMatchObject({
+      workspaceId,projectId,managerKey:manager.key,provider:'codex',nodeIds:[nodeId],
+      consent:{ confirmed:true, expectedMemberId:memberId, expectedBoardRevision:1 },
+    });
+    expect(host.querySelector('[data-private-slot]')?.textContent).toContain(reply.answer);
+    await act(async () => host.querySelector<HTMLButtonElement>('.wb-chat-context button')!.click());
+    expect(host.textContent).toContain('Other private conversation');
+    expect(host.textContent).not.toContain('Saved plan');
+    whiteboardManager.mockResolvedValue(null);
+    await launch();
+    expect(provider().value).toBe('');
+    expect(host.querySelector('textarea')!.disabled).toBe(true);
+    expect(host.textContent).not.toContain(reply.answer);
+    expect(localOllamaModels).not.toHaveBeenCalled();
+    await choose('codex');
+    expect(host.querySelector('textarea')!.disabled).toBe(false);
   } finally { await mounted.unmount(); }
 });

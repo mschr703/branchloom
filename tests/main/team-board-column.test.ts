@@ -12,6 +12,7 @@ import { teamBoardSnapshot } from '../../src/main/team-board';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace,
   setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { checkedColumnChange, checkedColumnReceipt, TEAM_COLUMN_CONFLICT, type TeamColumnChange } from '../../src/shared/team-board-column';
+import { checkedColumnOrderReceipt } from '../../src/shared/team-board-column';
 
 const secure = {
   isAsyncEncryptionAvailable: async () => true,
@@ -138,6 +139,61 @@ it('rejects unmatched IDs, query strings, encodings, oversized bodies and privat
     expect((await post({ ...change, ...extra })).status).toBe(400);
   }
   expect(store.column(change.columnId)).toEqual(before);
+});
+
+it('reorders only columns with a fresh owner request and no card move or launch', async () => {
+  const { columns, store, remote, scope, launch, post } = await fixture();
+  const columnId = columns[0]!.id, targetColumnId = columns[2]!.id;
+  const card = store.createCard({ projectId: scope.projectId, columnId, title: 'Untouched' });
+  const view = await remote.board(scope);
+  const request = { ...scope, columnId, targetColumnId, expectedOrder: view.columnOrderRevision! };
+  expect(request.expectedOrder).toMatch(/^[a-f0-9]{64}$/);
+  expect(checkedBoard({ ...view, columnOrderRevision: 'unsupported' }).columnOrderRevision).toBeUndefined();
+  const receipt = await remote.reorderBoardColumn(request);
+  const after = await remote.board(scope);
+  expect(receipt).toEqual({ columnId, targetColumnId, columnOrderRevision: after.columnOrderRevision });
+  expect(after.columns.map(c => c.id)).toEqual([columns[1]!.id, targetColumnId, columnId, ...columns.slice(3).map(c => c.id)]);
+  expect((await post(request)).status).toBe(409);
+  expect(store.card(card.id)).toEqual(card);
+  expect(launch).not.toHaveBeenCalled();
+  for (const patch of [{ columnId: targetColumnId }, { targetColumnId: columnId }, { columnOrderRevision: request.expectedOrder },
+    { columnOrderRevision: 'invalid' }, { ok: true }]) expect(() => checkedColumnOrderReceipt({ ...receipt, ...patch }, request)).toThrow();
+});
+
+it('checks shared order rights, exact body, queue state and stale previews independently of name edits', async () => {
+  const { store, scope, remote, columns, post, owner, joinTeam } = await fixture();
+  const request = { ...scope, columnId: columns[1]!.id, targetColumnId: columns[0]!.id,
+    expectedOrder: (await remote.board(scope)).columnOrderRevision! };
+  for (const extra of [{ name: 'Other' }, { targetColumnId: request.columnId }, { expectedOrder: 'bad' }, { autoStart: true }])
+    expect((await post({ ...request, ...extra })).status).toBe(400);
+  const editor = joinTeam('editor');
+  setTeamCapabilityGrant(store.db, owner.credential, scope.projectId, editor.member.id, 'manage_task', true);
+  expect((await post({ ...request, expectedMemberId: editor.member.id }, editor.credential)).status).toBe(403);
+  const admin = joinTeam('admin');
+  const adminRequest = { ...request, expectedMemberId: admin.member.id };
+  expect((await post(request, admin.credential)).status).toBe(403);
+  setTeamProjectAccess(store.db, owner.credential, scope.projectId, admin.member.id, 'read');
+  expect((await post(adminRequest, admin.credential)).status).toBe(403);
+  setTeamProjectAccess(store.db, owner.credential, scope.projectId, admin.member.id, 'edit');
+  store.db.prepare("INSERT INTO project_queues (project_id,state,updated_at) VALUES (?,'running',?) ON CONFLICT(project_id) DO UPDATE SET state='running'")
+    .run(scope.projectId, new Date().toISOString());
+  expect((await post(adminRequest, admin.credential)).status).toBe(409);
+  store.db.prepare("UPDATE project_queues SET state='off' WHERE project_id=?").run(scope.projectId);
+  store.updateColumn({ id: request.columnId, name: 'Other' });
+  expect((await post(adminRequest, admin.credential)).status).toBe(409);
+  expect((await post({ ...adminRequest, expectedOrder: (await remote.board(scope)).columnOrderRevision }, admin.credential)).status).toBe(200);
+});
+
+it('enforces the hosted revision before and after the order body', async () => {
+  const guard = vi.fn((_id: string, _revision?: string) => true);
+  const { scope, remote, columns, post, owner, store } = await fixture(guard);
+  const input = { ...scope, columnId: columns[0]!.id, targetColumnId: columns[1]!.id,
+    expectedOrder: (await remote.board(scope)).columnOrderRevision! };
+  expect((await post(input)).status).toBe(403);
+  guard.mockClear().mockReturnValueOnce(true).mockReturnValueOnce(false);
+  expect((await post(input, owner.credential, '', { 'x-branchloom-project-revision': 'v1' })).status).toBe(403);
+  expect(guard.mock.calls).toEqual([[scope.projectId, 'v1'], [scope.projectId, 'v1']]);
+  expect(store.snapshot(scope.projectId).columns).toEqual(columns);
 });
 
 it('requires a current hosted project revision both before and after the body', async () => {

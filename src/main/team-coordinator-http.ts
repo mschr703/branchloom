@@ -6,6 +6,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes } from 'node:crypto';
 import { profileBodyLimit, profileChanged, profileTaken } from '../shared/team-profile';
 import { teamProfile, saveTeamProfile } from './team-profile';
+import { teamProjectProfile } from './team-project-profile';
+import { projectProfileTaken, projectProfileConflict } from '../shared/team-project-profile';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
 import type { StudioStore } from './store';
@@ -20,7 +22,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
 import { applyTeamBoardChange } from './team-board-change';
-import { changeTeamColumn, teamBoardColumns } from './team-board-column';
+import { changeTeamColumn, columnOrderRevision, reorderTeamColumn, teamBoardColumns } from './team-board-column';
 import { TEAM_COLUMN_BYTES, TEAM_COLUMN_CONFLICT } from '../shared/team-board-column';
 import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
 import { hasArchiveRequests } from './team-archive-requests';
@@ -692,6 +694,15 @@ export class TeamCoordinatorHttp {
           return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult, canProposePlan, canAcceptPlan };
         }) });
       }
+      const projectProfile = /^\/v1\/projects\/([0-9a-f-]{36})\/project-profile$/.exec(path);
+      if (projectProfile && (request.method === 'GET' || request.method === 'POST')) {
+        const id = projectProfile[1]!;
+        if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (request.method === 'POST' && this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        const input = request.method === 'POST' ? await body(request, profileBodyLimit) : undefined;
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, teamProjectProfile(this.store.db, actorCredential, id, input));
+      }
       const memberProfile = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/profile$/.exec(path);
       if (memberProfile && (request.method === 'GET' || request.method === 'POST')) {
         const projectId = memberProfile[1]!, memberId = memberProfile[2]!;
@@ -1091,6 +1102,7 @@ export class TeamCoordinatorHttp {
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
+            columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
             supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
             supportsRunSupplements: true,
             cardArchiveVersion: ARCHIVE_VERSION,
@@ -1432,7 +1444,8 @@ export class TeamCoordinatorHttp {
         const input = await body(request, TEAM_COLUMN_BYTES);
         if (input.projectId !== id) throw Error('Invalid request body');
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
-        return reply(response, 200, changeTeamColumn(this.store, actorCredential, input));
+        return reply(response, 200, Object.hasOwn(input, 'targetColumnId')
+          ? reorderTeamColumn(this.store, actorCredential, input) : changeTeamColumn(this.store, actorCredential, input));
       }
       const positions = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/positions$/.exec(path);
       if (request.method === 'POST' && positions) {
@@ -1473,8 +1486,9 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: 'Project write is not permitted.' });
       } else if (message === LIVE_LIMIT || message === LIVE_DENIED || message === LIVE_CHANGED) {
         reply(response, message === LIVE_LIMIT ? 429 : message === LIVE_DENIED ? 403 : 409, { error: message });
-      } else if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE) {
-        reply(response, message === profileTaken ? 422 : 409, { error: message });
+      } else if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE ||
+          message === projectProfileConflict || message === projectProfileTaken) {
+        reply(response, message === profileTaken || message === projectProfileTaken ? 422 : 409, { error: message });
       } else if (message === 'Unsupported joint result paths.') {
         reply(response, 422, { error: message });
       } else if (message === 'Overlapping joint result paths.') {

@@ -7,6 +7,7 @@ import { assertSafeModelContext } from './sensitive-content';
 import { localWhiteboardAttachment } from './team-whiteboard-projection';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { isVisualReviewer } from './visual-review-cli';
+import { requireWhiteboardManager, type WhiteboardManagerSource } from './team-whiteboard-manager';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 
@@ -19,7 +20,8 @@ const schema = { type: 'object', additionalProperties: false, required: ['answer
   properties: { answer: { type: 'string' }, citedNodeIds: { type: 'array', items: { type: 'string' } } } };
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'whiteboard' | 'postProjectMessage'>;
-type Dependencies = { fetchImpl?: typeof fetch; store?: Pick<StudioStore, 'workflowAgentSettings' | 'agent'> };
+type Dependencies = { fetchImpl?: typeof fetch; store?: Pick<StudioStore, 'workflowAgentSettings' | 'agent'>;
+  whiteboardProfiles?: WhiteboardManagerSource };
 
 function codexProfile(store: Dependencies['store']) {
   const settings = store?.workflowAgentSettings();
@@ -30,7 +32,7 @@ function codexProfile(store: Dependencies['store']) {
   return { agent, effort: settings.effort, model: 'Codex · ' + (agent.model ?? 'Standard') };
 }
 
-async function askCodex(profile: ReturnType<typeof codexProfile>, prompt: string) {
+async function askCodex(profile: ReturnType<typeof codexProfile> | Awaited<ReturnType<typeof requireWhiteboardManager>>, prompt: string) {
   try {
     // The isolated launcher reads stdin in a temporary directory with only the fixed schema.
     // It rejects tool events, extra answers, timeouts and unclean exits.
@@ -122,7 +124,8 @@ async function current(remote: Remote, input: { workspaceId: string; projectId: 
   if (!project || workspace.member.revokedAt || workspace.member.workspaceId !== input.workspaceId ||
     (needsWrite && !project.canEditDraft))
     throw new Error('Current team project access does not permit this action.');
-  const snapshot = await remote.whiteboard({ workspaceId: input.workspaceId, projectId: input.projectId });
+  const snapshot = await remote.whiteboard({ workspaceId: input.workspaceId, projectId: input.projectId,
+    expectedMemberId: workspace.member.id });
   if (snapshot.projectId !== input.projectId) throw new Error('Invalid team project.');
   const selection = selected(snapshot, input.nodeIds);
   const ids = new Set(input.nodeIds);
@@ -141,10 +144,11 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
     throw new Error('The plan question must contain 1–2000 characters.');
   if (input.provider === 'codex') {
     if (input.consent?.confirmed !== true || !UUID.test(input.consent.expectedMemberId) ||
+      (input.managerKey !== undefined && (typeof input.managerKey !== 'string' || !SHA256.test(input.managerKey))) ||
       !Number.isSafeInteger(input.consent.expectedBoardRevision) || input.model !== undefined || input.thinkingMode !== undefined)
       throw new Error('Bestätige die aktuelle Auswahl vor jeder Anfrage an Codex.');
   } else {
-    if ((input.provider !== undefined && input.provider !== 'ollama') || input.consent !== undefined)
+    if ((input.provider !== undefined && input.provider !== 'ollama') || input.consent !== undefined || input.managerKey !== undefined)
       throw new Error('Invalid plan provider.');
     if (typeof input.model !== 'string' || !MODEL.test(input.model) || input.model.includes('://'))
       throw new Error('Choose an installed local Ollama model.');
@@ -156,13 +160,18 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
     if (before.memberId !== input.consent.expectedMemberId || before.boardRevision !== input.consent.expectedBoardRevision ||
       before.archived) throw new Error('Teamkonto oder Whiteboard geändert. Prüfe die Auswahl erneut.');
     if (before.protectedSource) throw new Error('Entferne lokale Anhänge aus der Auswahl für Codex.');
-    // An account switch during the separate Whiteboard read must not send data to the provider.
+  }
+  if (input.provider === 'codex' && !input.managerKey) {
+    // Manager resolution performs this check against the exact authenticated session.
     const active = await remote.workspace(input.workspaceId);
     if (active.member.id !== before.memberId || active.member.revokedAt || active.member.workspaceId !== input.workspaceId ||
       !active.projects.some(project => project.id === input.projectId && !project.archived))
       throw new Error('Das Teamkonto oder der Projektzugriff hat sich geändert.');
   }
-  const codex = input.provider === 'codex' ? codexProfile(deps.store) : null;
+  const managerScope = { workspaceId: input.workspaceId, projectId: input.projectId, memberId: before.memberId };
+  const codex = input.provider !== 'codex' ? null : input.managerKey
+    ? await requireWhiteboardManager(deps.whiteboardProfiles, managerScope, input.managerKey)
+    : codexProfile(deps.store);
   const model = codex?.model ?? input.model!;
   if (input.history !== undefined && (!Array.isArray(input.history) || input.history.length > 4))
     throw new Error('Local plan history must contain at most four turns.');
@@ -174,6 +183,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
       prior.workspaceId !== input.workspaceId || prior.projectId !== input.projectId ||
       prior.memberId !== before.memberId || prior.sourceFingerprint !== before.sourceFingerprint ||
       (prior.provider ?? 'ollama') !== (input.provider ?? 'ollama') ||
+      prior.managerKey !== input.managerKey ||
       prior.model !== model || typeof prior.answer !== 'string' || !prior.answer.trim() ||
       prior.answer.length > 1_500 || !Array.isArray(prior.citedNodeIds) || prior.citedNodeIds.length > 12 ||
       prior.citedNodeIds.some((id) => typeof id !== 'string' || !sourceIds.has(id)))
@@ -226,13 +236,15 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
     throw new Error('The plan model returned an invalid or unsupported answer.');
   const after = await current(remote, input, false);
   if (after.memberId !== before.memberId || after.sourceFingerprint !== before.sourceFingerprint ||
+    (input.managerKey && after.boardRevision !== before.boardRevision) ||
     (codex && (after.protectedSource || after.archived)))
     throw new Error('Team identity or selected plan sources changed while answering. Select the boxes again.');
+  if (input.managerKey) await requireWhiteboardManager(deps.whiteboardProfiles, managerScope, input.managerKey);
   const citedNodeIds = [...new Set(reply.citedNodeIds as string[])];
   return { workspaceId: input.workspaceId, projectId: input.projectId, memberId: before.memberId,
     sourceFingerprint: before.sourceFingerprint, sources: before.selection.sources,
     connections: before.selection.connections,
-    model, ...(codex ? { provider: 'codex' as const } : {}),
+    model, ...(codex ? { provider: 'codex' as const } : {}), ...(input.managerKey && {managerKey:input.managerKey}),
     answer: citedNodeIds.length ? reply.answer.trim() : 'The selected boxes do not support a reliable answer. Ask a narrower question.',
     citedNodeIds };
 }

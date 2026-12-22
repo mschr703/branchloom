@@ -439,7 +439,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       'private project default');
     await wait(() => !document.querySelector('.team-entry'), 'completed attachment');
     ${selectTeamArea('members')}
-    await wait(() => document.querySelector('.team-workspace-switches span')?.textContent ===
+    await wait(() => document.querySelector('.team-workspace-switches [data-project-id="${secondProject.id}"]')?.textContent ===
       ${JSON.stringify(secondProject.name)}, 'attached second project in header');
     return true;
   })()`);
@@ -522,7 +522,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     await wait(() => document.querySelector('.sidebar-projects .project-switcher-name')?.textContent?.trim() ===
       ${JSON.stringify(projectName)}, 'selected original local project');
     ${selectTeamArea('members')}
-    await wait(() => document.querySelector('.team-workspace-switches span')?.textContent ===
+    await wait(() => document.querySelector('.team-workspace-switches [data-project-id="${project.id}"]')?.textContent ===
       ${JSON.stringify(projectName)}, 'original project in Team header');
     const original = await ${openTeamRights};
     const originalRights = await wait(() => [...original.querySelectorAll('.team-workspace-members li')]
@@ -1107,12 +1107,21 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         .find((item) => item.textContent?.includes('Shared product direction'));
       if (!(node instanceof HTMLElement)) throw new Error('Saved AI source box is not visible.');
       node.click();
-      const panel = await wait(() => document.querySelector('.team-wb-ai-discussion'), 'AI discussion panel');
-      if (!(panel instanceof HTMLDetailsElement)) throw new Error('AI discussion is not a disclosure.');
-      panel.querySelector('summary')?.click();
-      if (!panel.open || !panel.textContent?.includes('gespeicherte Box'))
+      const open = await wait(() => document.querySelector('.team-wb-sidebar .wb-chat-open, .wb-chat-open'), 'private discussion');
+      if (!(open instanceof HTMLButtonElement) || !open.checkVisibility()) throw new Error('Private chat trigger is missing.');
+      open.click();
+      const panel = await wait(() => document.querySelector('.project-chat-host .wb-chat-private .team-wb-ai-discussion'), 'AI discussion panel');
+      if (!panel.checkVisibility() || !document.querySelector('.wb-chat-context')?.textContent?.includes('Shared product direction'))
+        throw new Error('The saved selection is missing from private chat.');
+      const provider = await wait(() => panel.querySelector('select[data-team-wb-ai="provider"]:enabled'), 'agent choice');
+      if (provider.value === 'ollama') throw new Error('Local inference was unexpectedly preselected.');
+      provider.value = 'ollama';
+      provider.dispatchEvent(new Event('change', { bubbles: true }));
+      const model = await wait(() => panel.querySelector('input:enabled') &&
+        panel.querySelector('[role="status"]')?.textContent && !panel.querySelector('[role="status"]').textContent.includes('geladen…')
+        && panel.querySelector('input'), 'explicitly selected local model');
+      if (!panel.textContent?.includes('gespeicherte Box'))
         throw new Error('AI source scope was not explained in the visible panel.');
-      const model = panel.querySelector('input');
       const question = panel.querySelector('textarea');
       const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       const textareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
@@ -1165,7 +1174,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         const question = panel?.querySelector('textarea');
         const modelSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         const questionSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-        if (!(panel instanceof HTMLDetailsElement) || !panel.open ||
+        if (!(panel instanceof HTMLElement) || !panel.checkVisibility() ||
           !(model instanceof HTMLInputElement) || !(question instanceof HTMLTextAreaElement) ||
           !modelSetter || !questionSetter) throw new Error('Saved Whiteboard AI selection is unavailable.');
         modelSetter.call(model, ${JSON.stringify(aiSuccessModel)});
@@ -1204,6 +1213,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
           !followUpAnswer.textContent?.includes('Shared product direction') ||
           !followUpAnswer.textContent?.includes('Revision'))
           throw new Error('Local follow-up lost its saved source or previous local turn.');
+        followUpAnswer.querySelector('.team-wb-ai-share summary')?.click();
         const share = [...followUpAnswer.querySelectorAll('button')]
           .find((button) => button.textContent?.includes('Als meinen Entwurf teilen'));
         if (!(share instanceof HTMLButtonElement) || share.disabled)
@@ -1221,6 +1231,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
           .find((button) => button.textContent?.includes('Als meinen Entwurf teilen'));
         if (!(share instanceof HTMLButtonElement) || share.disabled)
           throw new Error('Explicit AI draft Share is unavailable.');
+        if (!share.checkVisibility()) throw new Error('Share did not open for review.');
         share.click();
         for (let attempt = 0; attempt < 160; attempt += 1) {
           const error = panel?.querySelector('[role="alert"]')?.textContent;
@@ -1256,6 +1267,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         throw new Error(String(visible.smokeError));
     }
     await window.webContents.executeJavaScript(`(async () => {
+      document.querySelector('.project-chat-host .project-chat-close')?.click();
       let node;
       for (let attempt = 0; attempt < 160; attempt += 1) {
         node = [...document.querySelectorAll('.team-wb-node')]

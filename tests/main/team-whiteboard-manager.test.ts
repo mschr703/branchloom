@@ -1,0 +1,146 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import type { DeviceManagerSettings } from '../../src/shared/device-manager';
+import type { TeamWhiteboardAiInput } from '../../src/shared/team-whiteboard-ai';
+import { StudioStore } from '../../src/main/store';
+import { setProjectRunPause } from '../../src/main/project-pause';
+import { rememberPlanningProfile } from '../../src/main/project-planning-profile';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
+import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
+import { whiteboardManager } from '../../src/main/team-whiteboard-manager';
+import { discussTeamWhiteboardSelection } from '../../src/main/team-whiteboard-ai';
+import type { TeamRemoteClient } from '../../src/main/team-remote-client';
+
+const launch = vi.hoisted(() => vi.fn());
+vi.mock('../../src/main/device-manager-cli', () => ({ runIsolatedTextReview: launch }));
+
+function fixture(hosted = false) {
+  const root = mkdtempSync(join(tmpdir(),'whiteboard-manager-'));
+  const store = new StudioStore(join(root,'test.sqlite'));
+  onTestFinished(() => { store.close(); rmSync(root,{recursive:true,force:true,maxRetries:5}); });
+  const projectId = store.createProject({name:'Test',path:root}).id;
+  const host = hosted ? createTeamWorkspace(store.db,{workspaceName:'Team',projectId,ownerName:'Owner'}) : null;
+  const memberId = host?.owner.id ?? randomUUID(), workspaceId = host?.workspaceId ?? randomUUID();
+  const scope = { projectId, workspaceId, memberId };
+  const agent = store.saveAgent({kind:'codex',name:'Local manager',model:'test-model',
+    enabled:true,command:'codex',args:[]});
+  const other = store.saveAgent({kind:'codex',name:'Other agent',model:agent.model,
+    enabled:true,command:'codex',args:[]});
+  if (host) saveTeamManagerSettings(store,{credential:host.credential,agentId:agent.id,model:'host-model',
+    effort:'medium',initiative:'balanced',expectedRevision:0});
+  const config: DeviceManagerSettings = { ...scope,agentId:agent.id,effort:'xhigh',revision:1,attempts:0,limit:4,
+    profiles:[agent,other].map(({id,name,model})=>({id,name,model,efforts:['high','xhigh']})) };
+  const manager = { settings:vi.fn(async () => config) };
+  const nodeId = randomUUID();
+  const project = { id:projectId,name:'Synthetic',canManageTask:true,canStartAgent:true,canAcceptPlan:true,archived:false };
+  const session = { memberId,fingerprint:randomUUID() };
+  const workspace = vi.fn(async () => ({ member:{id:memberId,workspaceId,role:'owner',revokedAt:null},projects:[project] }));
+  const checkoutSession = vi.fn(async () => ({...session}));
+  const postProjectMessage = vi.fn();
+  const remote = { workspace, checkoutSession, postProjectMessage, whiteboard:vi.fn(async () => ({projectId,revision:1,
+    nodes:[{id:nodeId,projectId,title:'Station',description:'Test signal',planState:'draft',revision:1}],edges:[]})) } as unknown as TeamRemoteClient;
+  const profiles = { store,remote,manager };
+  const display = () => whiteboardManager(profiles,scope);
+  const fetchImpl = vi.fn();
+  const workflow = vi.spyOn(store,'workflowAgentSettings').mockReturnValue({agentId:other.id,model:other.model,effort:'low'});
+  const ask = (managerKey: string | undefined, history?: TeamWhiteboardAiInput['history']) =>
+    discussTeamWhiteboardSelection(remote,{projectId,workspaceId,nodeIds:[nodeId],question:'Private test question',
+      provider:'codex',managerKey,history,consent:{confirmed:true,expectedBoardRevision:1,expectedMemberId:memberId}},
+      {store,whiteboardProfiles:profiles,fetchImpl});
+  const result = () => ({answer:'Private reply',citedNodeIds:['B1']});
+  launch.mockReset().mockImplementation(async () => result());
+  return { store,scope,remote,checkoutSession,agent,other,config,session,project,manager,ask,display,workflow,
+    workspace,fetchImpl,result,postProjectMessage };
+}
+
+it('resolves only the loopback host profile and uses its explicit model and effort', async () => {
+  const f = fixture(true);
+  const shown = await f.display();
+  expect(shown).toEqual({name:f.agent.name,model:'host-model',effort:'medium',key:expect.stringMatching(/^[a-f0-9]{64}$/)});
+  expect(f.checkoutSession).toHaveBeenCalledWith(f.scope.workspaceId,undefined,true);
+  expect(f.manager.settings).not.toHaveBeenCalled();
+  const reply = await f.ask(shown!.key);
+  expect(reply).toMatchObject({provider:'codex',model:'Codex · host-model',managerKey:shown!.key});
+  expect(launch.mock.calls[0]![0]).toMatchObject({id:f.agent.id,model:'host-model'});
+  expect(launch.mock.calls[0]![7]).toBe('medium');
+  expect(f.workflow).not.toHaveBeenCalled();
+});
+
+it('keeps device selection, follow-up turns and manager keys private even with two agents using the same model', async () => {
+  const f = fixture();
+  const shown = await f.display();
+  expect(shown).toEqual({name:f.agent.name,model:f.agent.model,effort:'xhigh',key:expect.any(String)});
+  expect(f.manager.settings).toHaveBeenCalledWith(f.scope);
+  const reply = await f.ask(shown!.key);
+  const history = [{question:'Prior private question',reply}];
+  await f.ask(shown!.key,history);
+  expect(launch.mock.calls[0]![7]).toBe('xhigh');
+  const prompt = launch.mock.calls[1]![3];
+  expect(prompt).toContain('Prior private question');
+  expect(prompt).toContain('Private reply');
+  const calls = JSON.stringify([f.workspace.mock.calls,f.checkoutSession.mock.calls,vi.mocked(f.remote.whiteboard).mock.calls]);
+  for (const secret of [shown!.key,f.agent.id,f.agent.name]) {
+    expect(prompt).not.toContain(secret);
+    expect(calls).not.toContain(secret);
+  }
+  for (const secret of ['Private test question','Private reply','Prior private question']) expect(calls).not.toContain(secret);
+  f.config.agentId = f.other.id;
+  const changed = await f.display();
+  expect(changed!.key).not.toBe(shown!.key);
+  await expect(f.ask(shown!.key)).rejects.toThrow('Managerprofil');
+  await expect(f.ask(changed!.key,history)).rejects.toThrow('history');
+  expect(f.workflow).not.toHaveBeenCalled();
+  await expect(f.ask(undefined,history)).rejects.toThrow('history');
+  expect(launch).toHaveBeenCalledTimes(2);
+  expect(f.fetchImpl).not.toHaveBeenCalled();
+  expect(f.postProjectMessage).not.toHaveBeenCalled();
+});
+
+it('refuses missing, foreign, invalid or saved planning choices instead of falling back to another profile', async () => {
+  const f = fixture();
+  const shown = await f.display();
+  rememberPlanningProfile(f.store,{projectId:f.scope.projectId,team:{workspaceId:f.scope.workspaceId,
+    expectedMemberId:f.scope.memberId}},f.other.id);
+  f.config.agentId = null;
+  expect(await f.display()).toBeNull();
+  await expect(f.ask(shown!.key)).rejects.toThrow('Managerprofil');
+  f.config.agentId = randomUUID();
+  expect(await f.display()).toBeNull();
+  f.config.agentId = f.agent.id;
+  f.config.profiles[0]!.efforts = ['high'];
+  expect(await f.display()).toBeNull();
+  f.config.profiles[0]!.efforts = ['xhigh'];
+  f.config.memberId = randomUUID();
+  expect(await f.display()).toBeNull();
+  f.config.memberId = f.scope.memberId;
+  f.project.archived = true;
+  expect(await f.display()).toBeNull();
+  f.project.archived = false;
+  f.session.fingerprint = randomUUID();
+  await expect(f.ask(shown!.key)).rejects.toThrow('Managerprofil');
+  await expect(f.ask('')).rejects.toThrow('Bestätige');
+  setProjectRunPause(f.store,{projectId:f.scope.projectId,paused:true});
+  expect(await f.display()).toBeNull();
+  expect(launch).not.toHaveBeenCalled();
+  expect(f.workflow).not.toHaveBeenCalled();
+  expect(f.fetchImpl).not.toHaveBeenCalled();
+});
+
+it.each(['effort','rights','session','revision'])('suppresses an answer after a change of %s during execution',async reason=>{
+  const f = fixture();
+  const shown = await f.display();
+  launch.mockImplementationOnce(async () => {
+    if (reason==='rights') f.project.canStartAgent = false;
+    if (reason==='effort') f.config.effort = 'high';
+    if (reason==='revision') f.config.revision++;
+    if (reason==='session') f.session.fingerprint = randomUUID();
+    return f.result();
+  });
+  await expect(f.ask(shown!.key)).rejects.toThrow('Managerprofil');
+  expect(launch).toHaveBeenCalledOnce();
+  expect(f.workflow).not.toHaveBeenCalled();
+  expect(f.postProjectMessage).not.toHaveBeenCalled();
+});

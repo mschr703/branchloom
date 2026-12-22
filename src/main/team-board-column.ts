@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { TeamBoardSnapshot } from '../shared/team-board';
-import { checkedColumnChange, TEAM_COLUMN_CONFLICT, validColumnTint, validColumnRevision,
+import { checkedColumnChange, checkedColumnOrder, TEAM_COLUMN_CONFLICT, validColumnTint, validColumnRevision,
   type TeamBoardColumn, type TeamColumnReceipt } from '../shared/team-board-column';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -15,6 +16,28 @@ export function installTeamColumnRevisions(db: Database.Database): void {
     AFTER UPDATE OF name, tint, auto_start ON columns
     WHEN OLD.name IS NOT NEW.name OR OLD.tint IS NOT NEW.tint OR OLD.auto_start IS NOT NEW.auto_start
     BEGIN UPDATE columns SET team_revision = OLD.team_revision + 1 WHERE id = NEW.id; END;`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS team_column_position_revision
+    AFTER UPDATE OF position ON columns WHEN OLD.position IS NOT NEW.position
+    BEGIN UPDATE columns SET team_revision = team_revision + 1 WHERE id = NEW.id; END;`);
+}
+
+/** Covers insertions, removals, renames and an order that was changed and then changed back. */
+export function columnOrderRevision(db: Database.Database, projectId: string): string {
+  const sequence = db.prepare('SELECT id, team_revision FROM columns WHERE project_id=? ORDER BY position, id').raw().all(projectId);
+  return createHash('sha256').update(JSON.stringify(sequence)).digest('hex');
+}
+
+export function reorderTeamColumn(store: StudioStore, credential: string, input: unknown) {
+  const { workspaceId, projectId, expectedMemberId, columnId, targetColumnId, expectedOrder } = checkedColumnOrder(input);
+  const db = store.db;
+  return db.transaction(() => {
+    const member = requireTeamProjectCapability(db, credential, projectId, 'manage_task');
+    if (member.workspaceId !== workspaceId || member.id !== expectedMemberId ||
+      (member.role !== 'owner' && member.role !== 'admin')) throw Error('Team action is not permitted.');
+    try { store.reorderColumn({ id: columnId, projectId, workspaceId, expectedOrder, targetColumnId }); }
+    catch { throw Error(TEAM_COLUMN_CONFLICT); }
+    return { columnId, targetColumnId, columnOrderRevision: columnOrderRevision(db, projectId) };
+  }).immediate();
 }
 
 /** Extend only the authenticated board. Keep the existing sanitized names and omit local agent settings. */

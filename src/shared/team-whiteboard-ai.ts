@@ -1,4 +1,13 @@
 import type { TeamProjectMessageResult } from './team-project-discussion';
+import type { DeviceManagerEffort } from './device-manager';
+
+/** Display information and a local freshness check. Never a remote profile identifier. */
+export interface TeamWhiteboardManager {
+  name: string;
+  model: string | null;
+  effort: DeviceManagerEffort | null;
+  key: string;
+}
 
 export const TEAM_WHITEBOARD_AI_MESSAGE_PREFIX = 'AI-Entwurf · Team-Whiteboard\n';
 
@@ -9,9 +18,9 @@ export type TeamWhiteboardAiInput = {
   question: string;
   history?: TeamWhiteboardAiTurn[];
 } & ({
-  provider?: 'ollama'; model: string; thinkingMode?: 'fast' | 'standard'; consent?: never;
+  provider?: 'ollama'; model: string; thinkingMode?: 'fast' | 'standard'; consent?: never; managerKey?: never;
 } | {
-  provider: 'codex'; model?: never; thinkingMode?: never;
+  provider: 'codex'; model?: never; thinkingMode?: never; managerKey?: string;
   consent: { confirmed: true; expectedMemberId: string; expectedBoardRevision: number };
 });
 
@@ -33,6 +42,7 @@ export interface TeamWhiteboardAiReply {
   answer: string;
   citedNodeIds: string[];
   provider?: 'ollama' | 'codex';
+  managerKey?: string;
   model: string;
 }
 

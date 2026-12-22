@@ -1,0 +1,39 @@
+.wb-chat-open { gap: 7px; margin-block: 10px 4px; max-width: 100%; }
+.wb-chat-private { display: flex; flex-direction: column; min-height: 0; height: 100%; color: var(--text); }
+.wb-chat-context { display: flex; align-items: flex-start; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--border); }
+.wb-chat-context > svg { margin-block-start: 7px; flex: none; color: var(--muted); }
+.wb-chat-context details { flex: 1; min-width: 0; }
+.wb-chat-context summary { cursor: pointer; font-size: 13px; font-weight: 600; line-height: 29px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-chat-context summary span { color: var(--muted); margin-inline-start: 8px; font-weight: 400; }
+.wb-chat-context ul { font-size: 13px; line-height: 1.65; overflow: auto; overflow-wrap: anywhere; max-height: min(120px, 16vh); margin: 4px 0; padding-inline-start: 18px; }
+.wb-chat-context button { flex: none; height: 29px; width: 29px; }
+.wb-chat-thread { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 14px 18px 22px; overscroll-behavior: contain; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.wb-chat-thread .wb-discussion, .wb-chat-thread .team-wb-ai-discussion { display: flex; flex-direction: column; gap: 9px; margin: 0; border: 0; padding: 0; }
+.wb-chat-thread :is(label, small) { font-size: 12px; }
+.wb-chat-thread :is(input, select, textarea) { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.wb-chat-thread textarea { display: block; width: 100%; padding: 11px 12px; margin-block-start: 4px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; font: inherit; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; }
+.wb-chat-thread .wb-conversation { display: flex; flex-direction: column; gap: 9px; max-height: none; overflow: visible; }
+.wb-chat-thread :is(.wb-conversation p, .team-wb-ai-history p, .wb-discussion-answer > p, .team-wb-ai-answer > p) { white-space: pre-wrap; line-height: 1.55; font-size: 14px; margin: 0 0 10px; }
+.wb-chat-thread :is(.wb-conversation .is-user, .team-wb-ai-history p:first-child) { width: fit-content; max-width: 88%; margin-inline-start: auto; padding: 8px 12px; border-radius: 14px 14px 3px 14px; background: color-mix(in srgb, currentColor 7%, transparent); }
+.wb-chat-thread .wb-conversation p span { display: block; font-size: 11px; color: var(--muted); }
+.wb-chat-thread :is(.wb-discussion-answer, .team-wb-ai-answer) { margin: 0; padding: 0; border: 0; }
+.wb-chat-thread .team-wb-ai-discussion > :is(p,label), .wb-chat-thread .team-wb-ai-history { margin: 0; }
+.wb-chat-thread .team-wb-ai-history li { border: 0; }
+.wb-chat-thread button { white-space: normal; }
+.wb-chat-thread .wb-source-scope { color: var(--muted); font-size: 12px; }
+.wb-chat-thread .wb-source-scope summary { cursor: pointer; }
+.wb-chat-thread .wb-revision-parts { min-width: 0; }
+.wb-chat-thread .wb-revision-parts label { display: block; }
+.wb-chat-thread .wb-revision-parts small { display: block; padding-block-end: 6px; }
+.wb-chat-thread .wb-discussion { min-height: 100%; }
+.wb-chat-thread .wb-chat-question { display: grid; gap: 5px; margin-block-start: auto; padding-top: 16px; }
+.wb-chat-thread .wb-chat-submit { align-self: flex-end; min-height: 34px; padding: 6px 12px; }
+.wb-chat-thread .wb-chat-submit:not(:disabled) { background: var(--text); color: var(--surface); }
+.wb-chat-thread .wb-cited-sources { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-block: 10px 14px; }
+.wb-chat-thread .wb-cited-sources button { border: 1px solid var(--border); background: transparent; padding: 5px 9px; border-radius: 6px; color: var(--text); font: inherit; }
+.wb-chat-thread .wb-cited-sources button:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+.wb-chat-thread .wb-source-scope { order: 2; }
+.wb-chat-thread .team-wb-ai-discussion { min-height: 100%; }
+.wb-chat-thread .team-wb-ai-discussion > label:has([data-team-wb-ai="question"]) { margin-block-start: auto; padding-top: 16px; }
+.wb-chat-thread .team-wb-ai-discussion > button { align-self: flex-end; }
+.wb-chat-thread .team-wb-ai-share summary { font-weight: 500; }

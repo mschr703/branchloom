@@ -110,7 +110,7 @@ export interface ProjectPackagePreview {
   version?: 1 | 2 | 3; templates?: number; links?: number;
 }
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
-export interface ProjectSnapshot { trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
+export interface ProjectSnapshot { columnOrderRevision?: string; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
 export interface BrowserTabState { id: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: string | null }
@@ -283,6 +283,7 @@ export interface StudioAPI {
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
   teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; projects: Array<{ id: string; name: string; archived?: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
+  teamProjectProfile(input: import('./team-project-profile').ProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
   teamMemberProfile(input: import('./team-profile').ProfileScope): Promise<import('./team-profile').MemberProfile>;
   saveTeamMemberProfile(input: import('./team-profile').ProfileScope & { change: import('./team-profile').ProfileChange }): Promise<import('./team-profile').MemberProfile>;
   teamProjectMembers(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
@@ -392,6 +393,7 @@ export interface StudioAPI {
     revision: number; repeated: boolean }>;
   changeTeamBoard(input: import('./team-board-change').TeamBoardChange): Promise<import('./team-board-change').TeamBoardReceipt>;
   changeTeamColumn(input: import('./team-board-column').TeamColumnChange): Promise<import('./team-board-column').TeamColumnReceipt>;
+  reorderTeamColumn(input: import('./team-board-column').TeamColumnOrder): Promise<import('./team-board-column').TeamColumnOrderReceipt>;
   teamCardArchive(input: import('./team-card-archive').ArchiveQuery): Promise<import('./team-card-archive').TeamArchivePage>;
   changeTeamCardArchive(input: import('./team-card-archive').TeamArchiveChange): Promise<import('./team-card-archive').TeamArchiveReceipt>;
   reviewTeamCardArchive(input: import('./team-card-archive').TeamArchiveReview): Promise<import('./team-card-archive').TeamArchiveReceipt>;
@@ -401,6 +403,7 @@ export interface StudioAPI {
   teamCardBrief(input: import('./team-card-brief').TeamCardBriefRequest): Promise<import('./team-card-brief').TeamCardBrief | null>;
   teamCardDraft(input: DraftReadTarget): Promise<import('../main/team-card-draft').TeamCardDraft>;
   teamWhiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
+  whiteboardManager(input: import('./device-manager').DeviceManagerScope): Promise<import('./team-whiteboard-ai').TeamWhiteboardManager | null>;
   localOllamaModels(): Promise<string[]>;
   discussTeamWhiteboardSelection(input: import('./team-whiteboard-ai').TeamWhiteboardAiInput):
     Promise<import('./team-whiteboard-ai').TeamWhiteboardAiReply>;
@@ -615,7 +618,7 @@ export interface StudioAPI {
   deleteWhiteboardEdge(input: { projectId: string; id: string; expectedUpdatedAt?: string; confirmDependencyRemoval?: boolean }): Promise<void>;
   createColumn(input: { projectId: string; name: string; autoStart?: boolean; agentId?: string | null; model?: string | null; effort?: ColumnEffort | null }): Promise<Column>;
   updateColumn(input: { id: string; name?: string; autoStart?: boolean; agentId?: string | null; model?: string | null; effort?: ColumnEffort | null; tint?: ColumnTint }): Promise<Column>;
-  reorderColumn(input: { id: string; direction: 'left' | 'right' }): Promise<Column>;
+  reorderColumn(input: import('./team-board-column').LocalColumnMove): Promise<Column>;
   deleteColumn(id: string): Promise<void>;
   createCard(input: { projectId: string; columnId: string; title: string; description?: string; priority?: CardPriority; labels?: string[] }): Promise<Card>;
   designTaskCandidate(input: { projectId: string; selectionId: string }): Promise<CardDesignContextCandidate>;

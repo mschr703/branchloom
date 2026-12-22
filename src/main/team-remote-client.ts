@@ -9,6 +9,7 @@ import { checkedRunRepository, repositoryChanged, requireRunRepository, type Run
 import type { RepoScope } from '../shared/project-repositories';
 import { checkedProfileChange, profileBodyLimit, profileChanged, profileInvalid, profileTaken, profileUnavailable,
   validProfileName, validProfilePicture, validProfileRevision, type MemberProfile, type ProfileChange, type ProfileScope } from '../shared/team-profile';
+import { checkedProjectProfile, checkedProjectProfileInput, projectProfileTaken, type ProjectProfileInput } from '../shared/team-project-profile';
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
 import { checkedPlanRequest, checkedPlanLibrary, type TeamPlanLibrary, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
 import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
@@ -88,6 +89,8 @@ import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { checkedBoardChange, checkedBoardReceipt, type TeamBoardChange, type TeamBoardReceipt } from '../shared/team-board-change';
 import { checkedColumnChange, checkedColumnReceipt, TEAM_COLUMN_BYTES, validColumnRevision, validColumnTint,
   type TeamBoardColumn, type TeamColumnChange, type TeamColumnReceipt } from '../shared/team-board-column';
+import { checkedColumnOrder, checkedColumnOrderReceipt, validColumnOrder,
+  type TeamColumnOrder, type TeamColumnOrderReceipt } from '../shared/team-board-column';
 import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
   type ReviewTaskCommand } from '../shared/manager-review-task';
 import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
@@ -223,6 +226,7 @@ export class TeamRemoteAccessDeniedError extends Error {
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' | 'columns'> {
   columns: TeamBoardColumn[];
   supportsColumnSettings?: boolean;
+  columnOrderRevision?: string;
   supportsBoardChanges?: boolean;
   supportsTableEdits?: boolean;
   supportsCardArchive?: boolean;
@@ -768,6 +772,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     ...(item.supportsReviewTasks === true ? { supportsReviewTasks: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
+    ...(validColumnOrder(item.columnOrderRevision) ? { columnOrderRevision: item.columnOrderRevision } : {}),
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
     ...(archive && item.pendingArchiveRequests === true ? { pendingArchiveRequests: true } : {}),
@@ -2657,6 +2662,16 @@ export class TeamRemoteClient {
     return { memberId, canStartAgent: grant };
   }
 
+  async projectProfile(input: ProjectProfileInput) {
+    const request = checkedProjectProfileInput(input);
+    if (request.change && sharedTeamTitle(request.change.name) !== request.change.name) throw Error('Invalid request body');
+    const value = await this.projectRead(request, '/v1/projects/' + request.projectId + '/project-profile',
+      request.change && { ...request }, 15_000, profileBodyLimit);
+    const profile = checkedProjectProfile(value, request);
+    if (sharedTeamTitle(profile.name) !== profile.name) throw Error('Invalid project profile.');
+    return profile;
+  }
+
   async memberProfile(input: ProfileScope, change?: ProfileChange): Promise<MemberProfile> {
     if (![input.workspaceId, input.projectId, input.memberId, input.expectedMemberId].every(v => typeof v === 'string' && UUID.test(v)) ||
       (change && input.expectedMemberId !== input.memberId)) throw Error(profileInvalid);
@@ -2982,6 +2997,17 @@ export class TeamRemoteClient {
     return checkedArchiveReceipt(reply, change);
   }
 
+  async reorderBoardColumn(input: TeamColumnOrder): Promise<TeamColumnOrderReceipt> {
+    const change = checkedColumnOrder(input);
+    const { workspaceId, projectId, expectedMemberId } = change;
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const result = await this.authenticated(workspaceId, `/v1/projects/${projectId}/board/columns`,
+      { ...change }, TEAM_COLUMN_BYTES, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedColumnOrderReceipt(result, change);
+  }
+
   async changeBoardColumn(input: TeamColumnChange): Promise<TeamColumnReceipt> {
     const change = checkedColumnChange(input);
     if (change.name !== undefined && sharedTeamTitle(change.name) !== change.name) throw Error('Invalid request body');
@@ -3282,6 +3308,11 @@ export class TeamRemoteClient {
     if (!response.ok && path.includes('/discussion/manager-questions')) {
       if ([404, 405, 501].includes(response.status)) throw Error(questionsUnsupported);
       if (response.status === 409) throw Error(questionChanged);
+    }
+    if (!response.ok && path.endsWith('/project-profile')) {
+      if (response.status === 404) throw Error(profileUnavailable);
+      if (response.status === 422) throw Error(projectProfileTaken);
+      if (response.status === 400) throw Error('Invalid request body');
     }
     if (!response.ok && path.endsWith('/profile')) {
       if (response.status === 404) throw Error(profileUnavailable);

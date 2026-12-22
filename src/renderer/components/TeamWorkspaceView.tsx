@@ -17,6 +17,7 @@ export { TeamAccessDialog } from './TeamAccess';
 import { TeamAccountButton } from './TeamAccountDialog';
 import { ManagedTeamProjects } from './ManagedTeamProjects';
 import { ProjectRepositories } from './ProjectRepositories';
+import { TeamProjectProfile } from './TeamProjectProfile';
 import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
@@ -652,7 +653,12 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     <div key={memberId} className="team-workspace-content">
       <header className="team-workspace-header">
         <div className="team-heading"><h2>{teamName}</h2>
-          {selectedProject && <div className="team-workspace-switches"><span>{selectedProject.name}{archived && ' ' + t.archivedTag}</span></div>}
+          {selectedProject && <div className="team-workspace-switches">
+            {memberId && !managerOffline && !archived
+              ? <TeamProjectProfile scope={{ ...scoped, expectedMemberId: memberId }} name={selectedProject.name}
+                  editable={owner} onSaved={refreshMembers} />
+              : <span>{selectedProject.name}{archived && ' ' + t.archivedTag}</span>}
+          </div>}
         </div>
         <div className="team-workspace-header-actions">
           {selectedProject && memberId && !localOwner && !error && !archived && (workArea !== 'manager' || !deviceManager) &&

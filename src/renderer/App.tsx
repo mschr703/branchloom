@@ -53,12 +53,14 @@ import { feedCopy } from './components/agent-feed-copy';
 import { resultPreviewCopy } from './components/result-preview-copy';
 import './components/agent-feed.css';
 import { ProjectChatHost } from './components/ProjectChatHost';
+import { useWhiteboardChatHost, WhiteboardChat } from './components/WhiteboardChat';
 import { projectChatText } from './components/project-chat-language';
 import { managerEntry, type ManagerNavigate } from './components/ManagerNavigation';
 import { questionLabel } from './components/manager-question-language';
 import { SharedProjectNavigation, projectNavigationStatus, WorkspaceNavigation } from './components/WorkspaceNavigation';
 import { sharedViewName, viewName, type View, type ProjectViews } from './project-views';
 import { useTeamProjects, type SharedProjectTarget } from './use-team-projects';
+import { projectProfileUpdates } from './project-profile-events';
 import './project-collaboration.css';
 import { savePreparedChatCanvasNode } from './project-chat-canvas';
 import './theme.css';
@@ -501,6 +503,23 @@ export function App() {
   }, [projectId]);
 
   useEffect(() => {
+    const reload = () => {
+      if (activeRemoteBoard.current) teamProjects.refresh();
+      else void Promise.all([loadProjects(), refresh()]).catch(reason => setError(messageOf(reason)));
+    };
+    projectProfileUpdates.addEventListener('saved', reload);
+    return () => projectProfileUpdates.removeEventListener('saved', reload);
+  }, [teamProjects.refresh, loadProjects, refresh]);
+
+  useEffect(() => {
+    if (!activeTeamProject) return;
+    setRemoteBoard(current => current && current.workspaceId === activeTeamProject.workspaceId &&
+      current.projectId === activeTeamProject.projectId && (!current.expectedMemberId ||
+        current.expectedMemberId === activeTeamProject.expectedMemberId) && current.projectName !== activeTeamProject.projectName
+      ? { ...current, projectName: activeTeamProject.projectName } : current);
+  }, [activeTeamProject]);
+
+  useEffect(() => {
     let active = true;
     setLoading(true);
     loadProjects().catch((reason: unknown) => {
@@ -822,6 +841,23 @@ export function App() {
   const resultPage = Boolean(pageKey && pageKey === resultsFor && !accessLost && (localSnapshot || shared));
   const besideResults = resultPage && resultChat && !!chatWindow.onSideChange;
   const chatVisible = chatDockOpen || besideResults;
+  const selectionChat = useWhiteboardChatHost(
+    !accessLost && !resultPage && view === 'whiteboard' ? pageKey : null,
+    chatVisible && chatScope === 'private', () => {
+      if (guards.current.chat && !guards.current.chat()) return false;
+      setChatScope('private');
+      setChatDockOpen(true);
+      return true;
+    }, () => setChatDockOpen(false));
+  const wasDiscussingSelection = useRef(false);
+  useLayoutEffect(() => {
+    if (wasDiscussingSelection.current && !selectionChat.active && remoteBoard && !cloudChat && chatScope === 'private') {
+      // A host without a private cloud channel must not silently switch to a public composer.
+      setChatDockOpen(false);
+      setChatScope('team');
+    }
+    wasDiscussingSelection.current = selectionChat.active;
+  }, [selectionChat.active, chatScope, cloudChat, remoteBoard]);
   useLayoutEffect(() => {
     if (!cloudChat || chatScope !== 'private' || (!chatVisible && view !== 'chat')) setCloudQuestion(undefined);
   }, [cloudChat, chatScope, chatVisible, view]);
@@ -1056,6 +1092,7 @@ export function App() {
   const pauseLabel = snapshot?.runPause.state === 'paused' ? ui('resumeProject') : snapshot?.runPause.state === 'requested' ? ui('pauseRequested') : ui('pauseProject');
   const welcoming = !loading && !selectedProject && !teamProjects.projects.length && view === 'board';
   return <UiLanguageContext.Provider value={language}>
+  <WhiteboardChat.Provider value={selectionChat.bridge}>
   <ReviewFollowupProvider>
   <AgentIdentityProvider agents={localSnapshot?.agents ?? []} sessions={localSnapshot?.sessions}>
   <AccountActions.Provider value={{ open: target => {
@@ -1216,12 +1253,13 @@ export function App() {
           if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
           setWorkTarget(undefined); setChatScope('agents');
         } : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread}
-        privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard && (privateManager || (!cloudChat && chatScope !== 'private')) ? undefined : scope => {
+        privateManager={selectionChat.active || Boolean(remoteBoard && privateManager)} onScope={remoteBoard && (privateManager || (!cloudChat && (chatScope !== 'private' || selectionChat.active))) ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
-        {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} onPlanApplied={refresh} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
+        <div ref={selectionChat.setSlot} hidden={!selectionChat.active} />
+        {localSnapshot && snapshot && <div hidden={selectionChat.active || chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} onPlanApplied={refresh} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
           if (showWhiteboard(nodeId)) setChatDockOpen(false);
-        }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={chatScope === 'private' && (chatDockOpen || view === 'chat')}
+        }} focusCard={chatCard?.cardId ? { cardId: chatCard.cardId, token: chatCard.token } : null} snapshot={snapshot} active={!selectionChat.active && chatScope === 'private' && (chatDockOpen || view === 'chat')}
         onOpenAgents={() => { if (setView('agents')) setChatDockOpen(false); }}
         onOpenCard={id => {
           if (navigateToEntity('card', id) && !chatWindow.onSideChange) setChatDockOpen(false);
@@ -1251,7 +1289,7 @@ export function App() {
           if (activeProjectId.current !== sourceProjectId) return;
           if (showWhiteboard(node.id)) setChatDockOpen(false);
         }} /></Suspense></div>}
-        {remoteBoard && chatScope === 'private' && (chatVisible || view === 'chat') && <div>
+        {remoteBoard && chatScope === 'private' && (chatVisible || view === 'chat') && <div hidden={selectionChat.active}>
           {cloudChat && remoteMemberId ? <Suspense fallback={<p role="status">{text.loadingChat}</p>}>
             <CloudPrivateChat workspaceId={remoteBoard.workspaceId} projectId={selectedProject} memberId={remoteMemberId}
               initialQuestion={cloudQuestion?.workspaceId === remoteBoard.workspaceId && cloudQuestion.projectId === selectedProject &&
@@ -1355,6 +1393,7 @@ export function App() {
   </AccountActions.Provider>
   </AgentIdentityProvider>
   </ReviewFollowupProvider>
+  </WhiteboardChat.Provider>
   </UiLanguageContext.Provider>;
 }
 

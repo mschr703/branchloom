@@ -3,6 +3,7 @@ import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
 import { settingsCopy } from './settings-language';
+import { TeamProjectProfile } from './TeamProjectProfile';
 import './shared-project-settings.css';
 
 export const sharedSettingsSections = ['team', 'agents', 'workflows'] as const;
@@ -24,7 +25,8 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
       canStartAgent: project.canStartAgent && me.canStartAgent,
       canShareResult: project.canShareResult && me.canShareResult !== false,
     };
-    return { section, count: members.length, name: me.displayName, role: me.role, edit: me.projectAccess === 'edit', grants } as const;
+    return { section, count: members.length, name: me.displayName, role: me.role, edit: me.projectAccess === 'edit',
+      scope, archived: project.archived, grants } as const;
   }
   if (section === 'agents') {
     const manager = await window.studio.teamManagerSettings(scope.workspaceId, scope.expectedMemberId);
@@ -66,6 +68,8 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
       <button type="button" className="text-button" onClick={refresh}>{t.retry}</button>
     </div> : !data ? <p role="status">{t.checkingAccess}</p>
       : data.section === 'team' ? <>
+        {!data.archived && <TeamProjectProfile scope={data.scope} name={project.projectName}
+          editable={data.role === 'owner' && data.edit} showContact />}
         <p>{data.count === 1 ? t.oneMember : t.memberCount.replace('{count}', String(data.count))}</p>
         <h4>{t.yourPermissions} · <bdi>{data.name}</bdi> · {t[data.role]}</h4>
         <dl>{rights.map(right => {

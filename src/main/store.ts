@@ -31,7 +31,7 @@ import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
 import { installTaskRevisions } from './task-revisions';
-import { installTeamColumnRevisions } from './team-board-column';
+import { columnOrderRevision, installTeamColumnRevisions } from './team-board-column';
 import { installCardConversation } from './card-conversation';
 import { installCardComponentChoices } from './card-component-choice';
 import { installIntegrationQueue } from './integration-queue';
@@ -96,6 +96,7 @@ import { installTeamArchiveRequests } from './team-archive-requests';
 import { installTeamWorkAreas } from './team-work-area-store';
 import { installBoardReviews, requireBoardReviews, requireReviewableLaunch, requireReviewedColumn } from './board-reviews';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
+import { installTeamProjectProfiles } from './team-project-profile';
 import { installHostedAccounts } from './team-hosted-accounts';
 import { installBugReplay, installDesignInspection } from './browser-schema';
 import { installQaCoverage } from './qa-coverage';
@@ -316,6 +317,7 @@ export class StudioStore {
     installTeamReview(this.db);
     installTeamBoard(this.db);
     installTeamWorkspaces(this.db);
+    installTeamProjectProfiles(this.db);
     installTeamCoordination(this.db);
     installTeamReviewBase(this.db);
     installHostedAccounts(this.db);
@@ -569,7 +571,8 @@ export class StudioStore {
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
-      columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position').all(projectId) as ColumnRow[]).map(column),
+      columnOrderRevision: columnOrderRevision(this.db, projectId),
+      columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column),
       cards: rows.map(card),
       ...(team ? { team: { workspaceId: team.workspaceId,
         revisions: Object.fromEntries(rows.map((row) => [row.id, row.content_revision])) } } : {}),
@@ -874,19 +877,30 @@ export class StudioStore {
       return value;
     }).immediate();
   }
-  reorderColumn(input: { id: string; direction: 'left' | 'right' }): Column {
-    if (input.direction !== 'left' && input.direction !== 'right') throw new Error('Ungültige Spaltenrichtung.');
+  reorderColumn(input: import('../shared/team-board-column').LocalColumnMove): Column {
+    if ('direction' in input && (input.direction !== 'left' && input.direction !== 'right' || 'targetColumnId' in input))
+      throw new Error('Ungültige Spaltenrichtung.');
     return this.db.transaction(() => {
       const current = this.column(input.id);
       const columns = (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(current.projectId) as ColumnRow[]).map(column);
       const index = columns.findIndex((item) => item.id === current.id);
-      const neighbor = columns[index + (input.direction === 'left' ? -1 : 1)];
-      if (!neighbor) throw new Error('Spalte ist bereits am Rand des Boards.');
+      const target = 'direction' in input ? index + (input.direction === 'left' ? -1 : 1)
+        : columns.findIndex(item => item.id === input.targetColumnId);
+      if (!('direction' in input)) {
+        const workspaceId = this.db.prepare('SELECT workspace_id FROM team_projects WHERE project_id=?').pluck().get(current.projectId) ?? null;
+        if (input.projectId !== current.projectId || input.workspaceId !== workspaceId || index === target ||
+          input.expectedOrder !== columnOrderRevision(this.db, current.projectId) || this.projectQueue(current.projectId).state === 'running')
+          throw new Error('Die Spalten haben sich geändert oder die Warteschlange läuft.');
+      }
+      if (!columns[target]) throw new Error('Spalte ist bereits am Rand des Boards.');
+      const reordered = columns.slice();
+      reordered.splice(index, 1);
+      reordered.splice(target, 0, current);
       const update = this.db.prepare('UPDATE columns SET position = ? WHERE id = ?');
-      update.run(neighbor.position, current.id);
-      update.run(current.position, neighbor.id);
+      for (let i = Math.min(index, target); i <= Math.max(index, target); i++)
+        update.run(columns[i]!.position, reordered[i]!.id);
       return this.column(current.id);
-    })();
+    }).immediate();
   }
   deleteColumn(id: string): void {
     this.db.transaction(() => {

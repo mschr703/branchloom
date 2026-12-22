@@ -2,6 +2,7 @@ import { useWorkspaceText, type WorkspacePhrase } from '../workspace-language';
 import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './SketchTextEditor';
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
 import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
+import { useSelectionChat, WhiteboardChatPanel } from './WhiteboardChat';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { WhiteboardLocalBatch } from './WhiteboardLocalBatch';
@@ -234,6 +235,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [selectArea, setSelectArea] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [areaIds, setAreaIds] = useState<string[]>([]);
+  const selectionChat = useSelectionChat(selectArea && areaIds.length > 0);
   const [areaFilter, setAreaFilter] = useState('');
   const [nodeQuery, setNodeQuery] = useState('');
   const [nodeFocusId, setNodeFocusId] = useState<string | null>(null);
@@ -322,7 +324,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   }, [board.nodes, nodeQuery, cardTitles]);
 
   useEffect(() => { areaRequest.current++; setAreaReply(null); setAreaFocusId(null); setAreaError(''); },
-    [areaQuestion, newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
+    [newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
   useEffect(() => { setAreaHistory([]); }, [newNodeDraft?.title, newNodeDraft?.description, newEdgeDraft?.label]);
   useEffect(() => {
     if (!areaReply?.sources.some((source) => source.ideaSource)) { setIdeaSourceCheckBusy(false); return; }
@@ -1182,6 +1184,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
       if (latestProjectId.current === projectId && request === areaRequest.current) {
         setAreaReply(reply);
         setRevisionParts({ title: true, description: true });
+        if (selectionChat.active) setAreaQuestion('');
         setAreaHistory((current) => [...current, { role: 'user' as const, text: areaQuestion.slice(0, 1500) }, { role: 'assistant' as const, text: reply.answer.slice(0, 1500) }].slice(-6));
       }
     } catch (reason) { if (latestProjectId.current === projectId && request === areaRequest.current) setAreaError(message(reason)); }
@@ -1244,6 +1247,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     if (newNodeDraft || newEdgeDraft || !reply.suggestedTitle.trim() || !areaIds.length) return;
     const position = discussionNotePosition(board.nodes, areaIds);
     if (!position) return;
+    selectionChat.finish();
     setNewNodeDraft({ ...emptyDraft(), projectId, clientId: crypto.randomUUID(), requiresReview: true, shape: 'note', title: reply.suggestedTitle, description: reply.suggestedDescription,
       ...position, widthText: '', heightText: '' });
     setSelectArea(false);
@@ -1253,6 +1257,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   function stageDiscussionRevision(reply: WhiteboardDiscussionReply, parts: WhiteboardRevisionParts) {
     const revision = stageWhiteboardRevision(reply, board.nodes, areaIds, parts);
     if (!revision) return;
+    selectionChat.finish();
     setPendingRevision(revision);
     setSelectArea(false);
     setSelected(revision.id);
@@ -1474,30 +1479,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     const revisionSource = revision ? board.nodes.find((item) => item.id === revision.id) : null;
     const titleChanged = Boolean(revision && revisionSource && revision.title !== revisionSource.title);
     const descriptionChanged = Boolean(revision && revisionSource && revision.description !== revisionSource.description);
-    return <section className="wb-discussion" aria-label="Ausgewählten Bereich besprechen">
-      <h4>Ausgewählte Quellen · {areaIds.length}</h4>
-      {areaIds.length ? <ol className="wb-selected-evidence">{areaIds.map(id => {
-        const node = board.nodes.find(item => item.id === id);
-        const title = node ? visibleNodeTitle(node, cardTitles) : 'Nicht mehr vorhanden';
-        const label = node?.reference?.kind === 'card' ? tx('Verknüpfte Aufgabe') : node?.planState === 'draft' ? tx('Entwurf') : tx('Plan');
-        return <li key={id}>{selectArea && !pending && node ?
-          <button type="button" disabled={areaBusy || busy} onClick={() => reviewSelectedBox(id)} title={tx('Box prüfen')}>
-            <strong>{title}</strong><small>{label}</small><ArrowRight size={14} />
-          </button> : <><strong>{title}</strong><small>{label}</small></>}</li>;
-      })}</ol>
-        : <p>„Bereich wählen“ einschalten und auf der Arbeitsfläche ein Rechteck um gespeicherte Boxen ziehen.</p>}
-      {selectedConnections.length ? <details className="wb-discussion-connections"><summary>Verbindungen im Bereich · {Math.min(selectedConnections.length, 24)}{selectedConnections.length > 24 ? ` von ${selectedConnections.length}` : ''}</summary>
-        <ol>{selectedConnections.slice(0, 24).map((item) => <li key={item.id}><strong>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</strong><small>{item.label ? `${item.label} · ` : ''}{item.planState === 'draft' ? tx('Entwurf') : item.runDependency ? 'Plan · bestätigte Startbedingung' : 'Plan · nur erklärend'}</small></li>)}</ol>
-        {selectedConnections.length > 24 ? <small>Nur die ersten 24 Verbindungen werden an den Agenten gegeben.</small> : null}</details> : null}
-      {areaIds.length > 12 ? <small>{tx('Große Auswahl. Der Agent erhält eine kompakte Übersicht aller ausgewählten Boxen.')}</small> : null}
-      {selectArea && !pending ? <details className="wb-area-list"><summary>Boxen per Tastatur wählen</summary><label>Box suchen<input value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)} placeholder="Titel filtern" /></label><div role="group" aria-label="Gespeicherte Boxen">{board.nodes.filter((node) => visibleNodeTitle(node, cardTitles).toLocaleLowerCase().includes(areaFilter.trim().toLocaleLowerCase())).slice(0, 40).map((node) => <label key={node.id}><input type="checkbox" checked={areaIds.includes(node.id)} onChange={(event) => toggleAreaNode(node.id, event.target.checked)} />{visibleNodeTitle(node, cardTitles)}</label>)}</div><small>Bis zu 40 Treffer sichtbar; die Suche filtert alle gespeicherten Boxen.</small></details> : null}
-      {areaHistory.length ? <div className="wb-conversation" aria-label="Gesprächsverlauf">{areaHistory.slice(0, areaReply ? -2 : undefined).map((turn, index) => <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'is-user' : 'is-agent'}><span>{turn.role === 'user' ? 'Du' : 'Projektagent'}</span>{turn.text}</p>)}</div> : null}
-      <label>{areaHistory.length ? 'Nachfrage an den Projektagenten' : 'Frage an den Projektagenten'}<textarea rows={3} maxLength={2000} value={areaQuestion} onChange={(event) => setAreaQuestion(event.target.value)} /></label>
-      <button className="secondary-button" type="button" disabled={areaBusy || !areaIds.length || !areaQuestion.trim()}
-        onClick={() => void explainArea(pending)}>{areaBusy ? 'Antwortet…' : areaHistory.length ? 'Nachfrage stellen' : pending ? 'Entwurf besprechen' : 'Diesen Bereich erklären'}</button>
-      <details className="wb-source-scope"><summary>{tx('Was erhält der Agent?')}</summary>
-        <small>Ausgewählte Boxen, bis zu 24 Verbindungen und bis zu vier Treffer aus dem Projektindex. Bei höchstens zwölf Boxen zusätzlich kurze Auszüge aus verknüpften Ideen. Vorschläge bleiben Entwürfe.</small>
-      </details>
+    const conversation = <>
+      {areaHistory.length ? <div className="wb-conversation" aria-label="Gesprächsverlauf">{(areaReply ? areaHistory.slice(0, selectionChat.active ? -1 : -2) : areaHistory).map((turn, index) => <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'is-user' : 'is-agent'}><span>{turn.role === 'user' ? 'Du' : 'Projektagent'}</span>{turn.text}</p>)}</div> : null}
       {areaError ? <p className="wb-impact-error" role="alert">{areaError}</p> : null}
       {areaReply ? <div className="wb-discussion-answer" role="status"><p>{areaReply.answer}</p><div className="wb-cited-sources"><small>Whiteboard-Belege</small>{areaReply.citedNodeIds.length ? areaReply.citedNodeIds.map((id) => {
         const state = citedSourceState(id);
@@ -1515,6 +1498,47 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         </fieldset> : null}
         {!pending && areaReply.suggestedTitle ? <button className="secondary-button" type="button" disabled={proposalSourceBlocked} onClick={() => void stageWithCurrentSources(areaReply, () => stageDiscussionNote(areaReply))}>Vorschlag als Notiz entwerfen</button> : null}
       </div> : null}
+      <label className="wb-chat-question">{areaHistory.length ? 'Nachfrage an den Projektagenten' : 'Frage an den Projektagenten'}
+        <textarea disabled={areaBusy} rows={selectionChat.active ? 2 : 3} maxLength={2000} value={areaQuestion}
+          placeholder={areaHistory.length ? 'Wie soll es weitergehen?' : 'Wie hängen diese Boxen zusammen?'}
+          onChange={event => {
+            setAreaQuestion(event.target.value);
+            setAreaError('');
+            if (!selectionChat.active) { setAreaReply(null); setAreaFocusId(null); }
+          }}
+          onKeyDown={event => {
+            if (!selectionChat.active || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (!areaBusy && areaQuestion.trim()) void explainArea(pending);
+          }} /></label>
+      <button className="secondary-button wb-chat-submit" type="button" disabled={areaBusy || !areaIds.length || !areaQuestion.trim()}
+        onClick={() => void explainArea(pending)}>{areaBusy ? 'Antwortet…' : areaHistory.length ? 'Nachfrage stellen' : pending ? 'Entwurf besprechen' : 'Diesen Bereich erklären'}</button>
+      <details className="wb-source-scope"><summary>{tx('Was erhält der Agent?')}</summary>
+        <small>Ausgewählte Boxen, bis zu 24 Verbindungen und bis zu vier Treffer aus dem Projektindex. Bei höchstens zwölf Boxen zusätzlich kurze Auszüge aus verknüpften Ideen. Vorschläge bleiben Entwürfe.</small>
+      </details>
+    </>;
+    return <section className="wb-discussion" aria-label="Ausgewählten Bereich besprechen">
+      {!pending && areaIds.length > 0 && selectionChat.hosted && <WhiteboardChatPanel chat={selectionChat}
+        titles={areaIds.map(id => nodeTitleById(id))} onOpen={() => {
+          if (!areaHistory.length && areaQuestion === 'Wie hängen diese Boxen zusammen, und was ist noch offen?') setAreaQuestion('');
+        }}><div className="wb-discussion">{conversation}</div></WhiteboardChatPanel>}
+      <h4>Ausgewählte Quellen · {areaIds.length}</h4>
+      {areaIds.length ? <ol className="wb-selected-evidence">{areaIds.map(id => {
+        const node = board.nodes.find(item => item.id === id);
+        const title = node ? visibleNodeTitle(node, cardTitles) : 'Nicht mehr vorhanden';
+        const label = node?.reference?.kind === 'card' ? tx('Verknüpfte Aufgabe') : node?.planState === 'draft' ? tx('Entwurf') : tx('Plan');
+        return <li key={id}>{selectArea && !pending && node ?
+          <button type="button" disabled={areaBusy || busy} onClick={() => reviewSelectedBox(id)} title={tx('Box prüfen')}>
+            <strong>{title}</strong><small>{label}</small><ArrowRight size={14} />
+          </button> : <><strong>{title}</strong><small>{label}</small></>}</li>;
+      })}</ol>
+        : <p>„Bereich wählen“ einschalten und auf der Arbeitsfläche ein Rechteck um gespeicherte Boxen ziehen.</p>}
+      {selectedConnections.length ? <details className="wb-discussion-connections"><summary>Verbindungen im Bereich · {Math.min(selectedConnections.length, 24)}{selectedConnections.length > 24 ? ` von ${selectedConnections.length}` : ''}</summary>
+        <ol>{selectedConnections.slice(0, 24).map((item) => <li key={item.id}><strong>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</strong><small>{item.label ? `${item.label} · ` : ''}{item.planState === 'draft' ? tx('Entwurf') : item.runDependency ? 'Plan · bestätigte Startbedingung' : 'Plan · nur erklärend'}</small></li>)}</ol>
+        {selectedConnections.length > 24 ? <small>Nur die ersten 24 Verbindungen werden an den Agenten gegeben.</small> : null}</details> : null}
+      {areaIds.length > 12 ? <small>{tx('Große Auswahl. Der Agent erhält eine kompakte Übersicht aller ausgewählten Boxen.')}</small> : null}
+      {selectArea && !pending ? <details className="wb-area-list"><summary>Boxen per Tastatur wählen</summary><label>Box suchen<input value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)} placeholder="Titel filtern" /></label><div role="group" aria-label="Gespeicherte Boxen">{board.nodes.filter((node) => visibleNodeTitle(node, cardTitles).toLocaleLowerCase().includes(areaFilter.trim().toLocaleLowerCase())).slice(0, 40).map((node) => <label key={node.id}><input type="checkbox" checked={areaIds.includes(node.id)} onChange={(event) => toggleAreaNode(node.id, event.target.checked)} />{visibleNodeTitle(node, cardTitles)}</label>)}</div><small>Bis zu 40 Treffer sichtbar; die Suche filtert alle gespeicherten Boxen.</small></details> : null}
+      {pending || !selectionChat.hosted ? conversation : null}
     </section>;
   }
 
@@ -1733,8 +1757,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           <label>Bezeichnung, optional<input data-wb-field="title" maxLength={120} value={freeLineEdit.label} onChange={(event) => setFreeLineEdit({ ...freeLineEdit, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={freeLineEdit} onChange={(patch) => setFreeLineEdit((current) => current ? { ...current, ...patch } : null)} disabled={busy} />
           <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !validFreeLine(freeLineEdit)} onClick={() => void updateFreeLine()}>{tx('Änderung speichern')}</button><button className="secondary-button wb-danger" type="button" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={14} /> Linie entfernen</button></div></>
-        : newNodeDraft ? <><h3>{newNodeDraft.contentKind === 'checklist' ? tx('Aufgabenliste') : newNodeDraft.shape === 'note' ? tx('Notiz') : tx('Neues Element')} · Entwurf</h3><p>Schreibe direkt auf der Fläche. Dein Inhalt wird automatisch als Entwurf gespeichert. Die Übernahme in den Plan bleibt eine eigene Entscheidung.</p>
+        : newNodeDraft ? <><h3>{newNodeDraft.contentKind === 'checklist' ? tx('Aufgabenliste') : newNodeDraft.shape === 'note' ? tx('Notiz') : tx('Neues Element')} · Entwurf</h3><p>{newNodeDraft.requiresReview ? 'Prüfe den Vorschlag. Erst beim Speichern entsteht eine Notiz auf dem Whiteboard.' : 'Schreibe direkt auf der Fläche. Dein Inhalt wird automatisch als Entwurf gespeichert. Die Übernahme in den Plan bleibt eine eigene Entscheidung.'}</p>
           {newNodeDraft.contentKind === 'checklist' ? null : newNodeDraft.shape === 'note' ? <label>{tx('Gedanke')}<textarea data-wb-field="title" rows={6} maxLength={2121} value={noteText(newNodeDraft)} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, ...noteFields(event.target.value) })} placeholder="Ein Gedanke genügt. Weitere Zeilen bleiben in derselben Notiz." /></label> : <><label>{tx('Titel')}<input data-wb-field="title" maxLength={120} value={newNodeDraft.title} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, title: event.target.value })} /></label><label>{tx('Beschreibung')}<textarea maxLength={2000} rows={4} value={newNodeDraft.description} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, description: event.target.value })} /></label></>}
+          {newNodeDraft.requiresReview && (
+            <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !newNodeDraft.title.trim()} onClick={() => void saveNewNode()}>Vorschlag als Entwurf speichern</button><button className="text-button" type="button" disabled={busy || autoSaving} onClick={() => { setNewNodeDraft(null); setError(''); }}>Verwerfen</button></div>
+          )}
           {newNodeDraft.contentKind !== 'checklist' ? <ShapeSelect value={newNodeDraft.shape} onChange={(shape) => setNewNodeDraft({ ...newNodeDraft, shape })} /> : <p className="wb-checklist-guidance">Titel und Aufgaben direkt auf der Arbeitsfläche bearbeiten.</p>}
           <div className="wb-size-fields" role="group" aria-label="Größe des Entwurfs"><label>{tx('Breite')}<input data-wb-field="size" type="number" min={WHITEBOARD_MIN_WIDTH} max={WHITEBOARD_MAX_WIDTH} step="1" value={newNodeDraft.widthText} placeholder="Automatisch" onChange={(event) => setNewNodeDraft({ ...newNodeDraft, widthText: event.target.value })} /></label><label>{tx('Höhe')}<input type="number" min={WHITEBOARD_MIN_HEIGHT} max={WHITEBOARD_MAX_HEIGHT} step="1" value={newNodeDraft.heightText} placeholder="Automatisch" onChange={(event) => setNewNodeDraft({ ...newNodeDraft, heightText: event.target.value })} /></label></div>
           <small className="wb-size-hint">Leer = automatisch · Ziehe an den Ecken.</small>
@@ -1746,8 +1773,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
           {newNodeDraft.referenceKind === 'card' && newNodeDraft.shape === 'note' ? <small>Die Box zeigt danach den Kartentitel. Dein Notiztext bleibt als Planbeschreibung erhalten.</small> : null}
           {newNodeDraft.referenceKind === 'folder' || newNodeDraft.referenceKind === 'file' ? <label>{tx('Relativer Projektpfad')}<input value={newNodeDraft.folderPath} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, folderPath: event.target.value })} /></label> : null}
           {discussionPanel({ kind: 'node', title: newNodeDraft.title, description: newNodeDraft.description })}
-          <p className="wb-draft-status" role="status">{newNodeDraft.requiresReview ? 'AI-Vorschlag prüfen und bewusst als Entwurf speichern.' : autoSaving ? tx('Speichert…') : newNodeDraft.title.trim() ? 'Speichert automatisch…' : extraDraft ? wbLabels.needTitle : 'Noch leer · verschwindet beim Wegklicken'}</p>
-          <div className="wb-actions">{newNodeDraft.requiresReview ? <button className="primary-button" type="button" disabled={busy || !newNodeDraft.title.trim()} onClick={() => void saveNewNode()}>Vorschlag als Entwurf speichern</button> : null}<button className="text-button" type="button" disabled={busy || autoSaving} onClick={() => { setNewNodeDraft(null); setError(''); }}>Verwerfen</button></div></>
+          {!newNodeDraft.requiresReview && <>
+            <p className="wb-draft-status" role="status">{autoSaving ? tx('Speichert…') : newNodeDraft.title.trim() ? 'Speichert automatisch…' : extraDraft ? wbLabels.needTitle : 'Noch leer · verschwindet beim Wegklicken'}</p>
+            <div className="wb-actions"><button className="text-button" type="button" disabled={busy || autoSaving} onClick={() => { setNewNodeDraft(null); setError(''); }}>Verwerfen</button></div>
+          </>}</>
         : newEdgeDraft ? <><h3>Verbindung · Entwurf</h3><p>{nodeTitleById(newEdgeDraft.sourceId)} → {nodeTitleById(newEdgeDraft.targetId)}. Die Linie ist noch nicht gespeichert.</p>
           <label>Bezeichnung, optional<input data-wb-field="title" disabled={busy} maxLength={120} value={newEdgeDraft.label} onChange={(event) => setNewEdgeDraft({ ...newEdgeDraft, label: event.target.value })} /></label>
           <EdgeAppearancePicker value={newEdgeDraft} onChange={(patch) => setNewEdgeDraft((current) => current ? { ...current, ...patch } : current)} disabled={busy} />

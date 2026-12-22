@@ -23,6 +23,27 @@ function fixture() {
 }
 
 describe('column order', () => {
+  it('moves to an exact previewed position in one transaction and rejects a stale or cross-project drag', () => {
+    const { store, columns, project } = fixture();
+    const ids = columns.map(c => c.id);
+    const snapshot = () => store.snapshot(project.id);
+    const request = { id: ids[0]!, targetColumnId: ids[3]!, workspaceId: null, projectId: project.id,
+      expectedOrder: snapshot().columnOrderRevision! };
+    for (const extra of [{ projectId: 'other' }, { workspaceId: 'host' }, { targetColumnId: request.id },
+      { targetColumnId: 'missing' }, { expectedOrder: '' }]) expect(() => store.reorderColumn({ ...request, ...extra })).toThrow();
+    store.db.exec(`CREATE TRIGGER reject_late BEFORE UPDATE OF position ON columns WHEN NEW.id = '${request.id}'
+      BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;`);
+    expect(() => store.reorderColumn(request)).toThrow('synthetic failure');
+    expect(snapshot().columnOrderRevision).toBe(request.expectedOrder);
+    expect(snapshot().columns.map(c => c.id)).toEqual(ids);
+    store.db.exec('DROP TRIGGER reject_late');
+    expect(store.reorderColumn(request).position).toBe(3);
+    expect(snapshot().columns.map(c => c.id)).toEqual([...ids.slice(1, 4), ids[0], ...ids.slice(4)]);
+    store.reorderColumn({ ...request, targetColumnId: ids[1]!, expectedOrder: snapshot().columnOrderRevision! });
+    expect(snapshot().columns.map(c => c.id)).toEqual(ids);
+    expect(() => store.reorderColumn(request)).toThrow();
+  });
+
   it('swaps adjacent columns, persists the order, and keeps card and workflow references', () => {
     const { store, dbPath, project, columns } = fixture();
     const card = store.createCard({ projectId: project.id, columnId: columns[1]!.id, title: 'Task' });

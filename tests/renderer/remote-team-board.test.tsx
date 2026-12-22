@@ -159,6 +159,41 @@ it('summarizes repeated manager suggestions once and retains every affected card
   } finally { await view.cleanup(); proto.showModal = show; proto.close = close; }
 });
 
+it.each(['owner', 'admin'])('moves a team column only after the %s confirms the keyboard preview', async role => {
+  const canCreate = role === 'owner';
+  const view = setup(true, false, false, role, { canAcceptPlan: canCreate });
+  const targetColumnId = uuid('000000000022');
+  const initial = { ...board, supportsColumnSettings: true, columnOrderRevision: 'a'.repeat(64),
+    columns: [{ ...board.columns[0]!, revision: 1, tint: 'default' },
+      { id: targetColumnId, name: 'Review', revision: 2, startsAgent: false, tint: 'default' }] };
+  view.teamBoard.mockResolvedValue(initial);
+  const reorderTeamColumn = vi.fn(async () => {
+    const columnOrderRevision = 'b'.repeat(64);
+    view.teamBoard.mockResolvedValue({ ...initial, columns: initial.columns.slice().reverse(), columnOrderRevision });
+    return { columnId, targetColumnId, columnOrderRevision };
+  });
+  Object.assign(window.studio, { reorderTeamColumn, changeTeamColumn: vi.fn() });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} language="en" />));
+    const grip = view.host.querySelector<HTMLButtonElement>('.column-grip')!;
+    expect(grip.getAttribute('aria-label')).toBe('Move column · To Do');
+    expect(grip.nextElementSibling?.className).toBe('column-indicator');
+    expect(view.host.querySelector('.column-settings-trigger')).toBeTruthy();
+    expect(!!view.host.querySelector('.column-header-add')).toBe(canCreate);
+    const press = (key: string) => act(async () => { grip.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+    await press('ArrowRight');
+    expect(document.querySelector('.column-grip-preview')?.textContent).toContain('To Do after Review');
+    expect(reorderTeamColumn).not.toHaveBeenCalled();
+    await press('Enter');
+    expect(reorderTeamColumn).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, columnId, targetColumnId,
+      expectedOrder: initial.columnOrderRevision, expectedMemberId: uuid('000000000097') });
+    expect(view.host.querySelector('.column-title h3')?.textContent).toBe('Review');
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+    expect(view.createTeamCard).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it.each(['owner', 'admin'])('places the %s column editor before Add and saves the name and color together', async role => {
   const view = setup(true, false, false, role, { canAcceptPlan: true });
   const initial = { ...board, supportsColumnSettings: true, columns: [{ ...board.columns[0]!, revision: 6, tint: 'default' }] };
@@ -202,14 +237,17 @@ it.each(['viewer', 'editor', 'read-only admin', 'old server', 'old client', 'arc
     if (mode === 'archived') view.teamWorkspace.mockResolvedValue({
       member: { id: uuid('000000000097'), role: 'admin' }, projects: [{ id: projectId, canManageTask: true, archived: true }],
     });
-    if (mode !== 'old client') Object.assign(window.studio, { changeTeamColumn: vi.fn() });
-    if (mode !== 'old server') view.teamBoard.mockResolvedValue({ ...board, supportsColumnSettings: true,
-      columns: [{ ...board.columns[0]!, revision: 0, tint: 'coral' }] });
+    if (mode !== 'old client') Object.assign(window.studio, { changeTeamColumn: vi.fn(), reorderTeamColumn: vi.fn() });
+    const more = { id: uuid('000000000022'), name: 'Review', startsAgent: false };
+    view.teamBoard.mockResolvedValue(mode === 'old server' ? { ...board, columns: [...board.columns, more] } :
+      { ...board, supportsColumnSettings: true, columnOrderRevision: 'a'.repeat(64),
+        columns: [...board.columns, more].map(item => ({ ...item, revision: 0, tint: 'coral' })) });
     try {
       await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
         projectName="Synthetic app" onTeam={() => undefined} />));
       expect(view.host.querySelector('.board-column')).toBeTruthy();
       expect(view.host.querySelector('.column-settings-trigger')).toBeNull();
+      expect(view.host.querySelector('.column-grip')).toBeNull();
       if (mode === 'old server') expect(view.host.querySelector('.column-header-add')).toBeTruthy();
     } finally { await view.cleanup(); }
   },

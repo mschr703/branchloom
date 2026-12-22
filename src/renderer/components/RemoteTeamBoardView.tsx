@@ -34,6 +34,7 @@ import { useTeamBoardSelection } from './TeamBoardSelection';
 import { useTeamBoardPositions, TeamCardActions } from './TeamBoardPositions';
 import { useTeamBoardMoves } from './TeamBoardMoves';
 import { BoardScroll } from './BoardScroll';
+import { ColumnGrip, ColumnOrder } from './ColumnGrip';
 import { BoardAgentExchange } from './BoardAgentExchange';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { detailCopy, TeamCardBrief } from './TeamCardBrief';
@@ -780,7 +781,18 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       reviewCoverage={pendingPlanningCoverage}
       onOpenProposal={(cardId) => { selectCard(cardId); setProposalFocusCardId(cardId); }}
       onReviewRequest={(cardId, requestId) => { selectCard(cardId); setReviewFocus({ cardId, requestId }); }}
-      onOpenCard={selectCard} /> : <BoardScroll scrollRef={drag.boardScroll} columnsLabel={t('sharedColumns')}>{board.columns.map((column) => {
+      onOpenCard={selectCard} /> : <ColumnOrder columns={board.columns} language={language} revision={board.columnOrderRevision}
+        scope={JSON.stringify([workspaceId, projectId, ownMemberId])}
+        enabled={canManage && canApplyPlanning && !!ownMemberId && !offline && !moving && !selection.selecting &&
+          !positions.busy && !drag.draggingCardId && !hasDraft && !tableSaving && typeof window.studio.reorderTeamColumn === 'function'}
+        move={async ({ id, targetColumnId, expectedOrder }) => {
+          if (!ownMemberId) return false;
+          const receipt = await window.studio.reorderTeamColumn({ workspaceId, projectId, expectedMemberId: ownMemberId,
+            columnId: id, targetColumnId, expectedOrder });
+          await reload();
+          return receipt.columnId === id && receipt.targetColumnId === targetColumnId && receipt.columnOrderRevision !== expectedOrder;
+        }}>
+      <BoardScroll scrollRef={drag.boardScroll} columnsLabel={t('sharedColumns')}>{board.columns.map((column) => {
       const cards = matching.filter((card) => card.columnId === column.id);
       const full = board.cards.filter(card => card.columnId === column.id);
       const showCreate = editable && rights?.canCreateCard && !column.startsAgent;
@@ -795,7 +807,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
         }} onDrop={event => void drag.onDrop(event, column.id)}>
-        <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div>
+        <header className="column-header"><div className="column-heading"><div className="column-title"><ColumnGrip column={column} /><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div>
           {(showSettings || showCreate) && <div className="column-header-actions">
             {showSettings && ownMemberId && <TeamColumnSettings language={language} column={column} offline={!editable}
               queueOff={board.queueState === 'off'} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} reload={reload} />}
@@ -844,7 +856,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             disabled={!createReady} onClick={addHere}><Plus size={17} aria-hidden /> {t('addTaskFooter')}</button>
         </footer>}
       </section>;
-    })}</BoardScroll>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
+    })}</BoardScroll></ColumnOrder>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">{t('limitCards')}</p> : null}</> : null}

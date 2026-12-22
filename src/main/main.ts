@@ -155,6 +155,7 @@ import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteb
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
+import { whiteboardManager } from './team-whiteboard-manager';
 import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './whiteboard-impact';
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from './project-package';
@@ -648,6 +649,7 @@ function installIpc(): void {
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
   bind('cancelTeamJoin', () => teamRemoteClient.cancelPendingJoin());
   bind('teamWorkspace', (workspaceId: string) => teamRemoteClient.workspace(workspaceId));
+  bind('teamProjectProfile', (input: Parameters<StudioAPI['teamProjectProfile']>[0]) => teamRemoteClient.projectProfile(input));
   bind('teamMemberProfile', (input: Parameters<StudioAPI['teamMemberProfile']>[0]) => teamRemoteClient.memberProfile(input));
   bind('saveTeamMemberProfile', (input: Parameters<StudioAPI['saveTeamMemberProfile']>[0]) =>
     teamRemoteClient.memberProfile(input, input.change));
@@ -910,6 +912,7 @@ function installIpc(): void {
   bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
   bind('changeTeamColumn', (input: Parameters<StudioAPI['changeTeamColumn']>[0]) => teamRemoteClient.changeBoardColumn(input));
+  bind('reorderTeamColumn', (input: Parameters<StudioAPI['reorderTeamColumn']>[0]) => teamRemoteClient.reorderBoardColumn(input));
   bind('teamCardArchive', (input: Parameters<StudioAPI['teamCardArchive']>[0]) => teamRemoteClient.cardArchive(input));
   bind('changeTeamCardArchive', (input: Parameters<StudioAPI['changeTeamCardArchive']>[0]) => teamRemoteClient.changeCardArchive(input));
   bind('reviewTeamCardArchive', (input: Parameters<StudioAPI['reviewTeamCardArchive']>[0]) => teamRemoteClient.reviewCardArchive(input));
@@ -917,9 +920,11 @@ function installIpc(): void {
   bind('teamCardBrief', (input: Parameters<StudioAPI['teamCardBrief']>[0]) => teamRemoteClient.cardBrief(input));
   bind('teamCardDraft', (input: Parameters<StudioAPI['teamCardDraft']>[0]) => teamRemoteClient.cardDraft(input));
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
+  const whiteboardProfiles = { store: db, remote: teamRemoteClient, manager: deviceManager };
+  bind('whiteboardManager', (input: Parameters<StudioAPI['whiteboardManager']>[0]) => whiteboardManager(whiteboardProfiles, input));
   bind('localOllamaModels', () => localOllamaModels());
   bind('discussTeamWhiteboardSelection', (input: Parameters<StudioAPI['discussTeamWhiteboardSelection']>[0]) =>
-    discussTeamWhiteboardSelection(teamRemoteClient, input, { store: db }));
+    discussTeamWhiteboardSelection(teamRemoteClient, input, { store: db, whiteboardProfiles }));
   bind('shareTeamWhiteboardAiDraft', (input: Parameters<StudioAPI['shareTeamWhiteboardAiDraft']>[0]) =>
     shareTeamWhiteboardAiDraft(teamRemoteClient, input));
   bind('listTeamPlanRequests', (input: Parameters<StudioAPI['listTeamPlanRequests']>[0]) => teamRemoteClient.listPlanRequests(input));
