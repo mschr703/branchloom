@@ -726,6 +726,8 @@ export interface StudioAPI {
   refreshProjectMemoryIndex(projectId: string, force?: boolean): Promise<ProjectMemoryIndexStatus>;
   searchProjectMemoryIndex(input: ProjectMemorySearchInput): Promise<ProjectMemorySearch>;
   localKnowledgeModels(): Promise<import('./local-knowledge').KnowledgeModel[]>;
+  localKnowledgeSearchModels(): Promise<import('./local-knowledge').SearchModel[]>;
+  searchLocalKnowledge(input: import('./local-knowledge').SemanticSearchRequest): Promise<import('./local-knowledge').SemanticSearchResult>;
   askLocalKnowledge(input: import('./local-knowledge').KnowledgeRequest): Promise<import('./local-knowledge').KnowledgeAnswer>;
   stopLocalKnowledge(input: import('./local-knowledge').KnowledgeTarget): Promise<void>;
   projectMemoryMapSources(projectId: string): Promise<import('./project-memory-index').ProjectMemoryMapSources>;

@@ -1579,6 +1579,8 @@ function installIpc(): void {
   bind('searchProjectMemoryIndex', (input: Parameters<StudioAPI['searchProjectMemoryIndex']>[0]) => searchProjectMemoryIndex(db, input));
   const localKnowledge = new LocalKnowledge(db);
   bind('localKnowledgeModels', () => localKnowledge.models());
+  bind('localKnowledgeSearchModels', () => localKnowledge.searchModels());
+  bind('searchLocalKnowledge', (input: Parameters<StudioAPI['searchLocalKnowledge']>[0]) => localKnowledge.search(input));
   bind('askLocalKnowledge', (input: Parameters<StudioAPI['askLocalKnowledge']>[0]) => localKnowledge.ask(input));
   bind('stopLocalKnowledge', (input: Parameters<StudioAPI['stopLocalKnowledge']>[0]) => localKnowledge.stop(input));
   bind('projectMemoryMapSources', (projectId: string) => projectMemoryMapSources(db, projectId));
