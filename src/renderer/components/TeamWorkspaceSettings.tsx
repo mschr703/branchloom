@@ -20,13 +20,11 @@ import { TeamAccountButton } from './TeamAccountDialog';
 import { useRepositoryAccess } from './RepositoryAccess';
 import { TeamProjectRights, type GrantReview, type ProjectGrant } from './TeamProjectRights';
 import { useTrashShareIssue } from './useTrashShareIssue';
+import { teamOffers } from '../team-offers';
 import './team-workspace-settings.css';
 
 type FreshInvitation = { id: string; code: string; coordinatorUrl: string; expiresAt: string;
   role: AssignableTeamRole; githubRequired?: boolean };
-/** What the host can enforce. An older one knows neither planning only nor the GitHub condition. */
-const offersOf = ({ planningRole, githubInvites }: { planningRole?: true; githubInvites?: true }) =>
-  ({ planning: planningRole === true, github: githubInvites === true });
 function IssuedCode({ value }: { value: string }) {
   const t = teamAccessText[useUiLanguage()];
   const { visible, toggle } = useCodeVisibility();
@@ -84,7 +82,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
   const [workspaceName, setWorkspaceName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [role, setRole] = useState<AssignableTeamRole>('editor');
-  const [offers, setOffers] = useState(() => offersOf({}));
+  const [offers, setOffers] = useState(() => teamOffers({}));
   const [githubRequired, setGithubRequired] = useState(true);
   // Every change of role sets the condition again, so that it is only ever lifted on purpose.
   function chooseRole(next: AssignableTeamRole) { setRole(next); setGithubRequired(true); }
@@ -193,7 +191,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         if (expectedMemberId !== undefined) throw new Error(t.wrongTeam);
         const local = projectId ? await window.studio.hostedTeamProject(projectId) : null;
         if (!local || local.projectId !== projectId || local.workspaceId !== workspaceId) throw new Error(t.wrongTeam);
-        if (active) { setHosted(local); setOffers(offersOf({ planningRole: true })); }
+        if (active) { setHosted(local); setOffers(teamOffers({ planningRole: true })); }
         if (mode === 'invite') {
           const state = await window.studio.teamTailnetStatus(local.projectId);
           if (active) setTailnet(state);
@@ -211,7 +209,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
           const members = await window.studio.teamProjectMembers({ workspaceId, projectId, expectedMemberId: actor });
           if (active) setRemoteMembers(members);
         }
-        if (active) { setRemoteMemberId(actor); setOffers(offersOf(workspace)); }
+        if (active) { setRemoteMemberId(actor); setOffers(teamOffers(workspace)); }
       }
     };
     void load().catch((reason: unknown) => { if (active) setError(!start && activityAccessDenied(reason) ? accessChanged : messageOf(reason)); })
@@ -347,7 +345,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
           clearAccess(); return;
         }
         // Only create what was shown next to the role. A restarted service may offer something else.
-        const now = offersOf(state);
+        const now = teamOffers(state);
         if (now.planning !== offers.planning || now.github !== offers.github) {
           setOffers(now);
           chooseRole(role === 'planner' && !now.planning ? 'viewer' : role);
@@ -769,7 +767,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         </span> : <button type="button" className="text-button" disabled={busy}
           onClick={() => { git.clearRemoval(); setRevokeCandidate(member.id); }}>{t.removeMember}</button> : null}</div>
         {member.role !== 'owner' && (revokeCandidate === member.id ? git.revokePrompt({ memberId: member.id })
-          : git.editor(member.id, member.displayName))}
+          : git.editor(member))}
         {member.role !== 'owner' && <TeamProjectRights member={member} defaultAccess={hosted.defaultMemberAccess}
           review={grantCandidate} onReview={setGrantCandidate} busy={busy}
           onAccess={access => void setProjectAccess(member.id, access)}
@@ -786,7 +784,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
               </span> : <button type="button" className="text-button" disabled={busy}
                 onClick={() => { git.clearRemoval(); setRemoteRevokeCandidate(member.id); }}>{t.removeMember}</button> : null}</div>
             {member.role !== 'owner' && (remoteRevokeCandidate === member.id ? git.revokePrompt({ memberId: member.id })
-              : git.editor(member.id, member.displayName))}
+              : git.editor({ ...member, needsGithub: offers.github }))}
           </li>)}</ul></> : null}
     </section> : null}
     {mode === 'invite' && workspaceId && ((remote && !deviceOnly) || (hosted?.workspaceId === workspaceId && hosted.projectId === projectId)) ? <div className="team-workspace-hosted">

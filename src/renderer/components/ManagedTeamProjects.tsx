@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { teamProjectText } from './team-project-language';
+import { teamFailure } from '../team-failure';
 import { choiceLabels } from '../project-choice';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
@@ -117,7 +118,8 @@ export function ManagedTeamProjects(props: Props) {
 
 function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, offline, onChanged, expanded, onWorking,
   onSelect, onDirectory, activeProjects }: Props) {
-  const t = teamProjectText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = teamProjectText[language];
   const scope = { workspaceId, expectedMemberId };
   const [open, setOpen] = useState(!!expanded);
   const [directory, setDirectory] = useState<TeamProjectDirectory | null>(null);
@@ -219,7 +221,8 @@ function ProjectDirectory({ workspaceId, expectedMemberId, projectId, visible, o
             : t.archiveUnknown;
         setFeedback({ error: true, text });
         onChanged();
-      } else setFeedback({ error: true, text: conflict
+      } else setFeedback({ error: true, text: String(reason).includes('TEAM_MEMBER_GITHUB_')
+        ? teamFailure(reason, language) : conflict
         ? t.changed
         : change ? t.accessUnknown
           : t.createUnknown });

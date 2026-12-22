@@ -2,12 +2,14 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { RepoCommand, RepoScope, RepoView } from '../../shared/project-repositories';
 import { useUiLanguage } from '../ui-language';
 import { repositoryText } from './repository-language';
+import { teamFailure } from '../team-failure';
 import './project-repositories.css';
 
 export type RepositorySession = ReturnType<typeof useRepositories>;
 
 export function useRepositories(scope?: RepoScope) {
-  const t = repositoryText(useUiLanguage());
+  const language = useUiLanguage();
+  const t = repositoryText(language);
   const key = scope && typeof window !== 'undefined' && typeof window.studio?.projectRepositories === 'function'
     ? JSON.stringify([scope.workspaceId, scope.projectId, scope.expectedMemberId]) : '';
   const [snapshot, setSnapshot] = useState<{ key: string; view: RepoView }>();
@@ -52,8 +54,9 @@ export function useRepositories(scope?: RepoScope) {
   }, [key]);
 
   const view = key && snapshot?.key === key ? snapshot.view : undefined;
+  const refused = view?.problems?.find(row => row.reason.startsWith('TEAM_MEMBER_GITHUB_'));
   const message = failure === 'list' ? t('loadError') : failure === 'user' ? t('userError')
     : failure === 'identity' || failure === 'login' ? t('authError')
-      : failure ? t('error') : view?.problems?.length ? t('partial') : undefined;
+      : failure ? t('error') : refused ? teamFailure(refused.reason, language) : view?.problems?.length ? t('partial') : undefined;
   return { t, key, pending, failure, view, run, message };
 }

@@ -36,6 +36,18 @@ const reasons: [RegExp, string[]][] = [
   [/^Team card is unavailable\.$/, [
     'Diese Karte ist im Team nicht mehr verfügbar.', 'This card is no longer available in the team.',
     'Cette carte n’est plus disponible dans l’équipe.', '团队中已无法使用此卡片。', 'Эта карточка больше недоступна в команде.']],
+  [/^TEAM_MEMBER_GITHUB_MISSING$/, [
+    'Dafür ist ein bestätigtes GitHub-Konto nötig. Die Person verbindet es im eigenen Profil unter „GitHub-Konto“.',
+    'This needs a confirmed GitHub account. The person connects it in their own profile under “GitHub account”.',
+    'Il faut pour cela un compte GitHub confirmé. La personne le connecte dans son profil, sous « Compte GitHub ».',
+    '此操作需要已确认的 GitHub 账号。对方可在自己的个人资料中的“GitHub 账号”处关联。',
+    'Для этого нужен подтверждённый аккаунт GitHub. Участник подключает его в своём профиле в разделе «Аккаунт GitHub».']],
+  [/^TEAM_MEMBER_GITHUB_DIFFERS$/, [
+    'Dieses GitHub-Konto ist nicht das, das die Person im Profil bestätigt hat. Nimm das bestätigte Konto.',
+    'This is not the GitHub account the person confirmed in their profile. Use the confirmed account.',
+    'Ce compte GitHub n’est pas celui que la personne a confirmé dans son profil. Utilisez le compte confirmé.',
+    '这不是对方在个人资料中确认的 GitHub 账号。请使用已确认的账号。',
+    'Это не тот аккаунт GitHub, который участник подтвердил в профиле. Используйте подтверждённый аккаунт.']],
   [/^Coordinator returned an invalid/, [
     'Der Teamserver hat unerwartet geantwortet. Prüfe, ob Branchloom hier und beim Team-Owner aktuell ist.',
     'The team server gave an unexpected answer. Check that Branchloom is up to date here and at the team owner.',

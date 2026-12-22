@@ -23,7 +23,7 @@ import { SharePlan } from './SharePlan';
 import { useTrashShareIssue } from './useTrashShareIssue';
 import './account-hub.css';
 
-type Page = AccountPage | 'manage' | 'edit' | 'publish' | 'logout' | 'confirmLocal' | 'host' | 'transfer' | 'security' | 'github' | 'redeemBeta';
+type Page = AccountPage | 'manage' | 'edit' | 'publish' | 'logout' | 'confirmLocal' | 'host' | 'transfer' | 'security' | 'redeemBeta';
 type Props = {
   target: AccountTarget; personal: PersonalAccount | null; replace: (value: PersonalAccount | null) => void;
   reload: () => Promise<PersonalAccount | null>; projects: Project[]; activeId: string | null;
@@ -148,7 +148,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       setAccountOffline(account.status === 'rejected');
       if (account.status === 'fulfilled') {
         if (account.value && (target.page === 'login' || target.page === 'register')) go('teams');
-        if (!account.value && target.code) go('login');
+        if (!account.value && (target.code || target.page === 'github')) go('login');
       }
       if (account.status === 'rejected' || localResult.status === 'rejected') setError(a.offline);
       setLoading(false);
@@ -196,6 +196,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       if ((action.action === 'login' || action.action === 'register') && betaLogin) go('redeemBeta');
       else if ((action.action === 'login' || action.action === 'register') && code) go('join');
       else if ((action.action === 'login' || action.action === 'register') && projectId) go('share');
+      else if ((action.action === 'login' || action.action === 'register') && target.page === 'github') go('github');
       else {
         go('teams');
         if (action.action === 'share') setNotice(t('published'));

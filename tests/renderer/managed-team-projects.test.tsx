@@ -315,6 +315,20 @@ it('discards the pending grant and reloads the directory after a rights conflict
   expect(api.changeManagedProjectAccess).toHaveBeenCalledTimes(1);
 });
 
+it('says that more project access waits for the GitHub account of the person', async () => {
+  const { api, panel, toggle, choose, click } = await setup();
+  await toggle();
+  await choose(0, 'extra');
+  await choose(1, 'editor');
+  await choose(2, 'edit');
+  api.changeManagedProjectAccess.mockRejectedValueOnce(
+    new Error("Error invoking remote method 'studio:changeManagedProjectAccess': Error: TEAM_MEMBER_GITHUB_MISSING"));
+  await click('Bearbeitung erlauben');
+  const alert = panel().querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain('bestätigtes GitHub-Konto nötig');
+  expect(alert?.textContent).not.toMatch(/TEAM_|remote method/);
+});
+
 it('rejects mismatched and late replies after switching teams or losing ownership', async () => {
   const { api, panel, toggle, render, poll } = await setup();
   let resolve!: (value: TeamProjectDirectory) => void;

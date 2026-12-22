@@ -799,6 +799,23 @@ it('offers GitHub only where the service confirms accounts, and keeps a way in w
   expect(button('Erneut versuchen')).toBeTruthy();
 });
 
+it('goes straight to the GitHub page when a team asks for it, after signing in if necessary', async () => {
+  const ready = async () => ({ action: 'status', available: true, connection: null });
+  const known = setup({ page: 'github' });
+  Object.assign(known.api, { personalGithub: vi.fn(ready) });
+  await known.render();
+  expect(known.host.querySelector('h2')?.textContent).toBe('GitHub-Konto');
+  expect(known.button('GitHub verbinden')).toBeTruthy();
+  const { api, host, field, render, click, button } = setup({ page: 'github' }, null);
+  Object.assign(api, { personalGithub: vi.fn(ready) });
+  await render();
+  field('username').value = 'alex_1';
+  field('password').value = password;
+  await click(a.login);
+  expect(host.querySelector('h2')?.textContent).toBe('GitHub-Konto');
+  expect(button('GitHub verbinden')).toBeTruthy();
+});
+
 it('leaves the GitHub page and its code when another person signs in', async () => {
   const { api, host, render, click } = setup();
   const personalGithub = vi.fn(async ({ action }: { action: string }) => action === 'start'

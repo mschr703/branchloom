@@ -31,6 +31,7 @@
 .team-people-setup .team-agent-summary p + p { margin-top: 6px; }
 .team-people-setup .team-agent-summary [role="status"] { color: var(--text); }
 .team-people .team-agent-request { margin-top: 16px; padding: 0; border: 0; max-width: 65ch; }
+.team-people .team-agent-request > p { margin: 0 0 12px; }
 .team-people .team-people-setup-jump {
   gap: 4px;
   padding: 4px;
@@ -74,6 +75,13 @@
 .team-people .team-member-identity { gap: 8px; line-height: 1.35; }
 .team-people .team-member-identity strong { font-weight: 580; }
 .team-people .team-member-role { color: var(--muted); line-height: 1.35; }
+.team-people :is(.team-member-github, .team-member-access > small) {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.team-people .team-member-access > small { display: block; margin-top: 4px; }
 .team-people .team-member-access {
   grid-area: access;
   max-width: none;
@@ -191,7 +199,8 @@
     max-width: none;
     color: var(--muted);
   }
-  .team-people .team-member-access .inline-error { flex-basis: 100%; }
+  .team-people .team-member-access :is(.inline-error, small) { flex-basis: 100%; }
+  .team-people .team-member-access > small { margin-top: 0; }
   .team-people .team-members-controls { margin-left: 0; }
   .team-people .team-members-controls:has(.team-member-search) { flex: 1 1 100%; }
   .team-people .team-member-search { flex: 1 1 120px; }

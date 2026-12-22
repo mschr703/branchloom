@@ -120,6 +120,7 @@ import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarMutation
 import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 import type { CardPriority } from '../shared/types';
 import { validCalendarDate } from '../shared/card-schedule';
+import { memberGithubReason, validGithubId, validGithubLogin, type MemberGithub } from '../shared/account-github';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -275,6 +276,8 @@ export interface TeamProjectMember {
   canManageTask: boolean;
   canStartAgent: boolean;
   canShareResult?: boolean;
+  /** Only a service that confirms accounts sends it, and only to the owner and to this person. */
+  github?: MemberGithub;
   colorKey?: TeamMemberColor;
   colorRevision?: number;
   lastCardChangeAt?: string | null;
@@ -2820,6 +2823,9 @@ export class TeamRemoteClient {
         (member.lastCardChangeAt !== undefined && member.lastCardChangeAt !== null &&
           (typeof member.lastCardChangeAt !== 'string' || !Number.isFinite(Date.parse(member.lastCardChangeAt)))))
         throw new Error('Coordinator returned an invalid project roster.');
+      const github = member.github === undefined ? undefined : record(member.github);
+      if (github !== undefined && (!github || !validGithubId(github.id) || !validGithubLogin(github.login)))
+        throw new Error('Coordinator returned an invalid project roster.');
       const lastCard = member.lastCardChangeCard === undefined || member.lastCardChangeCard === null
         ? member.lastCardChangeCard : record(member.lastCardChangeCard);
       if (member.lastCardChangeCard !== undefined && member.lastCardChangeCard !== null && !lastCard)
@@ -2836,6 +2842,7 @@ export class TeamRemoteClient {
         projectAccess: member.projectAccess, canEditDraft: member.canEditDraft,
         canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
         ...(typeof member.canShareResult === 'boolean' ? { canShareResult: member.canShareResult } : {}),
+        ...(github && { github: { id: github.id as string, login: github.login as string } }),
         colorKey: memberColor(member.id, member.colorKey as string | undefined),
         colorRevision: member.colorRevision === undefined ? undefined : member.colorRevision as number,
         lastCardChangeAt: member.lastCardChangeAt === undefined ? undefined : member.lastCardChangeAt as string | null,
@@ -3440,6 +3447,11 @@ export class TeamRemoteClient {
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new Error('Coordinator is unavailable.'); }
+    // A hosting service can ask for a confirmed GitHub account before someone gets more rights for code.
+    if (response.status === 409 && /\/(?:role|agent-start|result-sharing|repositories)$/.test(path)) {
+      const reason = memberGithubReason(record(await limitedJson(response.clone(), 2_048).catch(() => null))?.githubIssue);
+      if (reason) throw new Error(reason);
+    }
     if (!response.ok && path.includes('/discussion/manager-questions')) {
       if ([404, 405, 501].includes(response.status)) throw Error(questionsUnsupported);
       if (response.status === 409) throw Error(questionChanged);

@@ -200,6 +200,28 @@ it('immediately clears people and controls if the authenticated viewer changes b
   expect(host.querySelector('.team-online-count')?.textContent).toBe('0 online');
 });
 
+it('passes what the service can enforce to the role change and tells planners and paused members apart', async () => {
+  const { host, api, refresh } = await setup();
+  const roles = () => [...host.querySelectorAll<HTMLOptionElement>('.team-member-role-control option')].map(item => item.value);
+  expect(roles()).not.toContain('planner');
+  api.teamWorkspace.mockResolvedValue({ ...workspace, planningRole: true, githubInvites: true });
+  await refresh();
+  expect(roles()).toContain('planner');
+  const select = host.querySelector<HTMLSelectElement>('.team-member-role-control select')!;
+  await act(async () => { select.value = 'editor'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(host.querySelector('.team-member-role-control')?.textContent).toContain('Bea hat noch kein GitHub-Konto bestätigt');
+  const own = { ...teammate, canStartAgent: false };
+  const closed = { ...project, canStartAgent: false, canManageTask: false };
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...own, workspaceId: scope.workspaceId }, projects: [closed] });
+  for (const [state, text] of [[{ planningOnly: true }, 'Du kannst mitplanen'], [{ codePaused: true }, 'Deine Codeaktionen pausieren'],
+    [{}, 'Frag den Team-Owner nach der Freigabe']] as const) {
+    api.teamProjectMembers.mockResolvedValue([owner, { ...own, ...state }]);
+    await refresh();
+    expect(host.querySelector('.team-agent-request')?.textContent).toContain(text);
+    expect(host.querySelector('.team-people-setup')).toBeNull();
+  }
+});
+
 it('lets a failed roster refresh recover without retaining removed members or inventing offline status', async () => {
   const { host, api, refresh } = await setup();
   api.teamProjectMembers.mockRejectedValueOnce(new Error('Coordinator is unavailable.')).mockResolvedValue([owner]);

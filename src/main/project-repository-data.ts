@@ -1,5 +1,6 @@
 import { assertSafeModelContext } from './sensitive-content';
 import type { GitIdentity, ProjectRepository, RepoGrant, RepoInfo, RepoTarget } from '../shared/project-repositories';
+import { validGithubId, validGithubLogin } from '../shared/account-github';
 
 export type StoredGrant = RepoGrant & { userId: string; invitationId: string | null; key: string };
 export type RepoData = { projectId: string; memberId: string; workspaceId: string; owner: boolean;
@@ -17,10 +18,9 @@ export function ensure(value: unknown): asserts value {
 }
 export const uuid = (value: unknown): value is string => typeof value === 'string' &&
   /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
-export const numericId = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
-export function loginName(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(value);
-}
+// The same accounts that people confirm in their profile, including the names that companies manage.
+export const numericId = validGithubId;
+export const loginName = validGithubLogin;
 export function checkIdentity(value: GitIdentity) {
   ensure(value && loginName(value.login) && numericId(value.id));
   return { login: value.login, id: value.id };

@@ -259,7 +259,8 @@ describe('team member overview', () => {
       await act(async () => { select.value = 'developer'; select.dispatchEvent(new Event('change', { bubbles: true })); });
       await act(async () => { action.click(); });
       await act(async () => { action.click(); });
-      expect(host.textContent).toContain('Coordinator is unavailable.');
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('Der Teamserver ist gerade nicht erreichbar.');
+      expect(host.textContent).not.toContain('Coordinator is unavailable.');
       await act(async () => { action.click(); });
       await act(async () => { action.click(); });
       expect(changeTeamMemberRole).toHaveBeenCalledTimes(2);

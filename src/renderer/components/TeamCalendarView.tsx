@@ -8,6 +8,7 @@ import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
 import { useUiLanguage } from '../ui-language';
 import { calendarCopy, calendarFormat } from './calendar-language';
+import { teamRoleName } from './team-access-language';
 import './team-member-color.css';
 import './team-calendar-view.css';
 
@@ -90,12 +91,13 @@ function CalendarTime({ label, value, instants, instant, onChange, onOccurrence 
 }
 
 function MemberName({ member, current }: { member: TeamProjectMember; current: boolean }) {
-  const t = calendarCopy[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = calendarCopy[language];
   const initials = member.displayName.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join('');
   return <>
     <span className="team-member-avatar" aria-hidden="true" data-color={memberColor(member.id, member.colorKey)}>{initials.toLocaleUpperCase()}</span>
     <span className="calendar-member-name"><bdi>{member.displayName}</bdi>
-      <small>{current ? t.current : ''}{t[member.role]}</small></span>
+      <small>{current ? t.current : ''}{teamRoleName(language, member)}</small></span>
   </>;
 }
 

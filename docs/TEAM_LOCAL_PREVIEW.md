@@ -34,6 +34,14 @@ The invited person first sees the team, project, role and condition, and confirm
 
 **Planning only** lets someone edit drafts and suggest plans. Source code, code results and agent starts stay blocked, even with a connected GitHub account. People who joined earlier keep their access.
 
+### Change a role later
+
+Owners can move a member to **Planning only** in **Team → Members**, or back to another role. On a server that confirms accounts, the list shows the GitHub account below the role. Only the owner and that person can see it. There, moving from planning only to any other role, or to a role with more rights for code, waits until the member has confirmed an account. The same goes for granting agent starts, result sharing, project editing or a repository. Branchloom names the missing step instead of a general error.
+
+Planning only ends code rights in Branchloom at once. Access that already exists on GitHub is not touched. Revoke it separately if needed. After a return to another role, agent starts and repositories are granted again on purpose.
+
+If a member removes their GitHub connection, their code actions pause in teams that require it. The list says so, and the member finds **Connect GitHub** right there. Planning and team access remain. A repository invitation starts with the confirmed account, and another account is refused before GitHub sends anything.
+
 ## Keep a reading copy of a project
 
 While the project is accessible, open your profile, manage a team you own, then expand **Take your plan offline**. Choose a project and save it under a new JSON filename. You need a working connection to a compatible coordinator. A locally hosted team needs its listener running. A different signed-in account or a session change during the file dialog cancels the request.

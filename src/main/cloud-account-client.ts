@@ -11,6 +11,7 @@ import { cloudAccountOrigin } from './cloud-account-origin';
 import { CloudDesktopClient } from './cloud-desktop-client';
 import { cloudJson } from './cloud-json';
 import { cloudInvitePattern, cloudShortCodePattern } from '../shared/team-invite-code';
+import { memberGithubReason } from '../shared/account-github';
 
 export { cloudAccountOrigin };
 
@@ -114,6 +115,9 @@ export class CloudAccountClient {
       });
     } catch { throw new Error('CLOUD_UNAVAILABLE'); }
     if (!response.ok || response.redirected) {
+      const reason = response.status === 409 && route.endsWith('/access')
+        ? memberGithubReason((await cloudJson(response).catch(() => null))?.githubIssue) : null;
+      if (reason) throw new Error(reason);
       await response.body?.cancel().catch(() => undefined);
       if (response.status === 401 && bearer) throw new Error('CLOUD_EXPIRED');
       if (route === 'projects' || route.startsWith('projects/')) {

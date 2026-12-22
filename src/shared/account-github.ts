@@ -4,6 +4,15 @@ export interface PersonalGithub { id: string; login: string; connectedAt: string
 /** The only page this step opens. The service can neither choose nor change it. */
 export const githubVerification = 'https://github.com/login/device';
 
+/** What a team shows of it, and only to the owner and to this person. */
+export type MemberGithub = Pick<PersonalGithub, 'id' | 'login'>;
+/** Why a service keeps rights for code back. The views explain both in the language of the reader. */
+export const memberGithubMissing = 'TEAM_MEMBER_GITHUB_MISSING' as const;
+export const memberGithubDiffers = 'TEAM_MEMBER_GITHUB_DIFFERS' as const;
+export type MemberGithubRefusal = typeof memberGithubMissing | typeof memberGithubDiffers;
+export const memberGithubReason = (issue: unknown): MemberGithubRefusal | null => issue === 'memberUnconfirmed' ? memberGithubMissing
+  : issue === 'memberOtherAccount' ? memberGithubDiffers : null;
+
 export type PersonalGithubAction =
   | { action: 'status' | 'start'; accountId: string }
   | { action: 'check' | 'cancel'; accountId: string; attemptId: string }

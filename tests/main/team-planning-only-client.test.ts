@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
+import { memberGithubDiffers, memberGithubMissing } from '../../src/shared/account-github';
 import { setTeamMemberCodeAccess } from '../../src/main/team-code-access';
 import { StudioStore } from '../../src/main/store';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -192,3 +193,40 @@ it('invites and shows a planning-only member on the own team host', async () => 
   expect(await seen(developer)).toMatchObject({ role: 'developer', codePaused: true });
   await expect(host.setCapabilityGrant(project.id, planner, 'start_agent', true)).rejects.toThrow('unavailable');
 });
+
+it('takes the confirmed GitHub account of a member only as the service sends it', async () => {
+  const f = await fixture();
+  const person = f.member('developer', 'Person');
+  const roster = async (github: unknown) => {
+    const client = await f.device(randomUUID(), f.owner, async (target, init) => {
+      const value = await (await fetch(target, init)).json() as { members: Array<{ id: string }> };
+      return Response.json({ members: value.members.map(item => item.id === person.id ? { ...item, github } : item) });
+    });
+    return client.projectMembers({ workspaceId: f.workspaceId, projectId: f.projectId });
+  };
+  const seen = await roster({ id: '101', login: 'synthetic-person', token: 'never passed on' });
+  expect(seen.find(item => item.id === person.id)!.github).toEqual({ id: '101', login: 'synthetic-person' });
+  expect(seen.find(item => item.id === f.owner.id)).not.toHaveProperty('github');
+  for (const broken of [null, 'synthetic-person', { id: 101, login: 'synthetic-person' }, { id: '101', login: 'two words' }, { id: '101' }])
+    await expect(roster(broken)).rejects.toThrow('invalid project roster');
+});
+
+it.each([['memberUnconfirmed', memberGithubMissing], ['memberOtherAccount', memberGithubDiffers]])(
+  'says that rights for code wait for GitHub (%s)', async (githubIssue, message) => {
+    const f = await fixture();
+    const person = f.member('planner', 'Person');
+    const { workspaceId, projectId } = f;
+    let issue: unknown = githubIssue;
+    const client = await f.device('Owner', f.owner, async (target, init) => init.method === 'POST'
+      ? Response.json({ error: 'Access denied', githubIssue: issue }, { status: 409 }) : fetch(target, init));
+    const role = () => client.changeMemberRole({ workspaceId, projectScope: { projectId, expectedMemberId: f.owner.id },
+      memberId: person.id, role: 'developer', expectedRevision: 0, mutationId: randomUUID() });
+    await expect(role()).rejects.toThrow(message);
+    await expect(client.setTeamAgentStart({ workspaceId, projectId, memberId: person.id, grant: true, expectedRoleRevision: 0,
+      expectedCanStartAgent: false })).rejects.toThrow(message);
+    await expect(client.setTeamResultSharing({ workspaceId, projectId, memberId: f.owner.id, targetId: person.id, grant: true,
+      expectedRoleRevision: 0 })).rejects.toThrow(message);
+    // Any other conflict keeps its own explanation.
+    issue = 'somethingElse';
+    await expect(role()).rejects.toThrow('Team data changed');
+  });

@@ -6,6 +6,7 @@ import { checkedPolicy, checkedRepo, checkIdentity, ensure, loginName, numericId
 import { ProjectGitHub, type GitHubGrant } from './project-github';
 import { inspectProjectRepository, provisionProjectRepository, previewPublicPush, isProjectGitPathTooLong, type ProjectCheckout } from './project-git-local';
 import type { TeamRemoteClient } from './team-remote-client';
+import { memberGithubDiffers, memberGithubMissing } from '../shared/account-github';
 
 type GitHub = Pick<ProjectGitHub, 'repository' | 'branchHead' | 'user' | 'currentUser' | 'invite' | 'login' | 'accept' | 'revoke' | 'verifyCheckoutIdentity'>;
 type Remote = Pick<TeamRemoteClient, 'repositoryData' | 'checkoutSession'>;
@@ -13,6 +14,9 @@ type Exchange = (change?: Change) => Promise<RepoData>;
 type Problem = NonNullable<RepoView['problems']>[number];
 const same = (a: RepoInfo, b: RepoInfo) => JSON.stringify(checkedRepo(a)) === JSON.stringify(checkedRepo(b));
 const matches = (grant: StoredGrant, user?: GitIdentity) => grant.userId === user?.id && grant.login === user.login;
+/** The service waits for the confirmed account of the member. Everything else stays a general failure. */
+const refusal = (error: unknown): Problem['reason'] =>
+  [memberGithubMissing, memberGithubDiffers].find(reason => error instanceof Error && error.message === reason) ?? 'failed';
 const keyOf = (s: RepoScope) => JSON.stringify([s.workspaceId, s.projectId, s.expectedMemberId]);
 function repoOf(data: RepoData, id: string) {
   const repo = data.repositories.find(r => r.id === id);
@@ -81,7 +85,7 @@ export class ProjectRepositories {
           .run(keyOf(scope),key,JSON.stringify(grant));
         await exchange({ action: 'finish', key, repositoryId, status: grant.status, invitationId: grant.invitationId });
         if (grant.status === 'untracked') problems.push({ repositoryId, reason: 'manual' });
-      } catch { problems.push({ repositoryId, reason: 'failed' }); }
+      } catch (error) { problems.push({ repositoryId, reason: refusal(error) }); }
     }
   }
 
