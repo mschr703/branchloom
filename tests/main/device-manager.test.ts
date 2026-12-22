@@ -603,7 +603,7 @@ it('narrows a topic to the current card and its recorded dependencies, with no a
   expect(response.specialists![0]).toMatchObject({ cardId: second!.id, cardRevision: focus.revision,
     prerequisiteId: first!.id, requestId: expect.any(String), finishedAt: expect.any(String) });
   expect(response.references).toEqual([first!.id, second!.id]);
-  expect(f.remote.board).toHaveBeenLastCalledWith({ workspaceId: f.scope.workspaceId, projectId: f.scope.projectId,
+  expect(f.remote.board).toHaveBeenLastCalledWith({ cards: 'all', workspaceId: f.scope.workspaceId, projectId: f.scope.projectId,
     expectedMemberId: f.scope.memberId, focusCardId: focus.cardId });
 });
 
@@ -716,10 +716,30 @@ it('sends only the confirmed preview, maps references and returns fixed revision
   expect(run).toHaveBeenCalledTimes(1);
   expect(run.mock.calls[0]![0]).toEqual({ question, cards: offer.cards, agent: store.agent(offer.agentId!), signal: expect.any(AbortSignal) });
   for (const read of Object.values(remote)) expect(read).toHaveBeenCalledTimes(4);
-  expect(remote.board).toHaveBeenLastCalledWith({ workspaceId: scope.workspaceId, projectId: scope.projectId });
+  expect(remote.board).toHaveBeenLastCalledWith({ cards: 'all', workspaceId: scope.workspaceId, projectId: scope.projectId });
   expect(store.db.prepare('SELECT count(*) FROM cards').pluck().get()).toBe(0);
   expect(store.db.prepare('SELECT count(*) FROM team_coordination_groups').pluck().get()).toBe(0);
   await expect(service.start(input)).rejects.toThrow(errors.changed);
+});
+
+it('answers beside a card with a withheld title but never proposes a coordination for it', async () => {
+  const { scope, board, run, enable, approval } = fixture();
+  await enable();
+  board.cards[0]!.title = 'Profil account@example.invalid';
+  // The default answer of this fixture relates cards 1 and 2.
+  const response = await service.start(await approval());
+  expect(run.mock.calls[0]![0].cards.map(card => card.title)).toEqual(['[Titel zurückgehalten]', 'Sitzungsdauer']);
+  expect(response).toMatchObject({ ...scope, answer, proposals: [] });
+});
+
+it('leaves private questions out of the allowance for the project manager', async () => {
+  const f = fixture();
+  await f.enable();
+  const response = await service.start(await f.approval());
+  const workspace = store.db.prepare('SELECT workspace FROM device_manager_attempts').pluck().get();
+  for (let i = 0; i < 9; i++) store.db.prepare('INSERT INTO device_manager_attempts VALUES (?, ?, ?)').run('chat:' + randomUUID(), workspace, Date.now());
+  expect(await service.settings(f.scope)).toMatchObject({ attempts: response.attempts, limit: 5 });
+  await expect(service.start(await f.approval())).resolves.toMatchObject({ attempts: 2 });
 });
 
 it('retains the selection per cloud member and the rolling workspace budget across restarts without persisting prompts or approvals', async () => {
@@ -789,7 +809,7 @@ it('requires a configured Windows cloud instance and the current connection befo
 });
 
 it('blocks content that is private, ambiguous or incomplete before the model sees any data', async () => {
-  const { enable, preview, board, run } = fixture();
+  const { enable, preview, scope, board, run } = fixture();
   await enable();
   for (const text of ['', 'Wort '.repeat(121).trim(), 'Welche Karte von Alice Example?', 'Plan für Example Workspace?',
     'Bezug zu Example Project?', 'Link https://synthetic.example', 'Mail an member@example.invalid', 'Zugang ' + randomUUID()]) {
@@ -799,7 +819,12 @@ it('blocks content that is private, ambiguous or incomplete before the model see
     'Sitzung ' + randomUUID(), 'Key ' + 'x'.repeat(43), 'Zeilen\numbruch', 'A'.repeat(5) + '\u202e',
     'Ä'.repeat(150) + ' ' + randomUUID()]) {
     board.cards[0]!.title = title;
-    await expect(preview()).rejects.toThrow(errors.input);
+    // One such title stays here. The other cards still get an answer, and the selection says that it is incomplete.
+    const kept = await preview();
+    expect(kept.cards.map(card => card.title)).toEqual(['[Titel zurückgehalten]', 'Sitzungsdauer']);
+    expect(kept.truncated).toBe(true);
+    expect(JSON.stringify(kept)).not.toContain(title);
+    await expect(service.preview({ ...scope, question, focus: { cardId: board.cards[0]!.id, revision: board.cards[0]!.revision } })).rejects.toThrow(errors.input);
   }
   board.cards[0]!.title = 'Anmeldung';
   board.cards[0]!.id = board.cards[1]!.id;
@@ -827,6 +852,24 @@ it('allows a private planning question without inventing cards and invalidates i
   board.cards = original;
   await expect(service.start({ ...scope, question, confirmed: true, approval: again.approval })).rejects.toThrow(errors.changed);
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+it('reads a board of 275 cards completely and says so when it has more than it can hand over', async () => {
+  const f = fixture();
+  await f.enable();
+  const base = f.board.cards[0]!;
+  f.board.cards = Array.from({ length: 275 }, (_, index) => ({ ...base, title: `Bahnhof ausbauen, Abschnitt ${index + 1}`, id: randomUUID() }));
+  const all = await f.preview();
+  expect(f.remote.board).toHaveBeenLastCalledWith(expect.objectContaining({ cards: 'all' }));
+  expect(all.cards).toHaveLength(275);
+  expect(all.truncated).toBe(false);
+  await service.start({ ...f.scope, question, confirmed: true, approval: all.approval }).catch(() => undefined);
+  expect(f.run.mock.calls[0]![0]).not.toHaveProperty('partial');
+  f.board.cards.push(...Array.from({ length: 60 }, (_, index) => ({ ...base, title: `Lager ${index + 1}`, id: randomUUID() })));
+  const bounded = await f.preview('Was ist mit Lager 60?');
+  expect(bounded.cards).toHaveLength(300);
+  expect(bounded.truncated).toBe(true);
+  expect(bounded.cards[0]!.title).toBe('Lager 60');
 });
 
 it('bounds preview data by number, length and UTF-8 bytes and propagates remote truncation', async () => {
@@ -1144,7 +1187,7 @@ it('uses only authenticated GETs with the actual team clients and accepts only p
   const responses = new Map<string, unknown>([
     [base + '/workspace', f.workspace],
     [base + '/workspace/manager', f.manager],
-    [project + '/board', f.board],
+    [project + '/board?cards=all', f.board],
     [project + '/members', { members: f.roster }],
     [project + '/manager/coordination', f.overview],
   ]);

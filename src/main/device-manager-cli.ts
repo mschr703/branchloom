@@ -6,7 +6,7 @@ import { codexManagerEfforts } from './codex-manager-efforts';
 import { managerFactLines } from '../shared/manager-memory';
 import { teamSpecialistAssignments, teamSpecialistSteps, type TeamSpecialistNote } from '../shared/team-manager-specialists';
 import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
-import type { DeviceManagerCard, DeviceManagerInput, DeviceManagerResult } from '../shared/device-manager-cli';
+import { MAX_DEVICE_MANAGER_CARDS, type DeviceManagerCard, type DeviceManagerInput, type DeviceManagerResult } from '../shared/device-manager-cli';
 import type { CodexPipeProcess } from './codex-pipe-process';
 import { checkedCoordinationText } from './team-coordination';
 import { isVisualReviewer, launchIsolatedCodexReview } from './visual-review-cli';
@@ -50,7 +50,7 @@ export { field as checkedDeviceManagerField };
 
 /** Rebuild the preview from an allowlist. Extra store fields and toJSON methods never enter the prompt. */
 function catalog(cards: DeviceManagerCard[]): DeviceManagerCard[] {
-  if (!Array.isArray(cards) || cards.length > 200) throw new Error(invalidInput);
+  if (!Array.isArray(cards) || cards.length > MAX_DEVICE_MANAGER_CARDS) throw new Error(invalidInput);
   const seen = new Set<number>();
   return Array.from(cards, ({ number, title, column, activity, linked }) => {
     if (!Number.isSafeInteger(number) || number < 1 || number > cards.length || seen.has(number) ||

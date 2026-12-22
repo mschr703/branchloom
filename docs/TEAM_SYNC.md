@@ -36,6 +36,16 @@ Select up to three criteria per role on this device. Built-in templates work off
 
 An accepted substitute uses their own agent and settings for the current term. Returning to the original owner or accepting another term does not reuse the previous substitute's choices.
 
+### Private conversation in a connected project
+
+Open **Only you** in the project chat of a connected team project. Ordinary conversation and general knowledge questions send no project data. A question about the project adds the open board in short: title, column, priority, area and due date of up to 300 cards. Card descriptions, next steps, card IDs, the shared conversation and files are left out. If more cards are open, the answer shows how many were considered. A title with a recognized key or a personal file path is withheld before anything leaves the device, and the rest of the board stays available. The filter does not recognize every confidential text.
+
+The answer links the cards it relies on. Cards with the same title are told apart by column and number. If a cited card changes while the model is answering, the answer is discarded and the question can be sent again. An answer without evidence from the project is marked. The conversation keeps up to six earlier exchanges in the current view and ends when you leave the project. It is never sent to the team.
+
+Owners and project admins who may manage tasks and accept plans can open an ordering proposal from an answer. Nothing changes before it is confirmed. Other members see who can open it.
+
+Private questions have their own allowance of 60 in each rolling 24-hour period on this device. The five consultations of the project manager are counted separately. The project manager also receives up to 300 cards and withholds titles that contain a link, an address or a key instead of stopping. A failed or interrupted question still counts. Follow-up calls for the same question do not count again.
+
 ### Private questions after handoff
 
 The owner enables the **Executing → Review** rule before the member starts the run. In **Agents → Review skills**, explicitly select a separate Design profile for usability or a Review profile for access and privacy. If only one matches, choose **Select this profile explicitly**. In **Team → Manager → Follow-up after handoff**, check the topic, profile, criteria and run. A matching title or label can suggest one private question for a successful handoff from the last 15 minutes. **Ask** calls just that specialist. **Open run** shows the recorded transitions. The model receives a fixed topic, handoff status and your selected criteria. It receives no card text, code, images or chat. Its question helps you decide what to check yourself.

@@ -1,0 +1,44 @@
+/** An invented harbour game for real agent runs. Every text here is made up. */
+export type GameCard = { title: string; description: string; column: string; kind: 'info' | 'task' | 'bug' | 'unclear' | 'mixed'; area: string };
+
+const areas: Record<string, string[]> = {
+  Fischfang: ['Reuse', 'Köder', 'Angelrute', 'Schleppnetz', 'Fischschwarm'],
+  Boote: ['Ruderboot', 'Segel', 'Anker', 'Bootsrumpf', 'Steuerrad'],
+  Handel: ['Marktstand', 'Preistafel', 'Händlerin', 'Waage', 'Tauschkiste'],
+  Werkstatt: ['Werkbank', 'Amboss', 'Seilwinde', 'Holzlager', 'Bauplan'],
+  Wetter: ['Nebel', 'Sturmwarnung', 'Gezeiten', 'Regenplane', 'Windfahne'],
+  Figuren: ['Hafenmeister', 'Lehrling', 'Katze', 'Leuchtturmwärterin', 'Schmuggler'],
+  Aufträge: ['Botengang', 'Schatzkarte', 'Tagesziel', 'Belohnung', 'Auftragsbuch'],
+  Gegenstände: ['Rucksack', 'Laterne', 'Fernglas', 'Flickzeug', 'Seekarte'],
+  Oberfläche: ['Hauptmenü', 'Kompassleiste', 'Einstellungen', 'Tastenhilfe', 'Meldungsfenster'],
+  Klang: ['Möwen', 'Hafenlied', 'Nebelhorn', 'Schritte', 'Wellen'],
+  Technik: ['Spielstand', 'Ladebildschirm', 'Mehrspieler', 'Bildrate', 'Absturzbericht'],
+};
+const columns = ['Ideen', 'To Do', 'In Arbeit'];
+
+const background = (thing: string, area: string) => [
+  `${thing} gehört im Spiel zum Bereich ${area}. Im Hafen begegnet man dem schon in der ersten Stunde, zuerst am alten Kai und später auch auf den Inseln.`,
+  `Am Morgen verhält sich ${thing} anders als am Abend. Bei Flut zählt der Wert doppelt, bei Ebbe nur zur Hälfte. Wer drei Tage wartet, verliert den Vorteil wieder.`,
+  `Die Regel gilt für alle Spielfiguren gleich. Kinder und Lehrlinge bekommen denselben Wert wie Erwachsene. Im Winter ruht ${thing} für zwei Wochen.`,
+  `Der Name stammt aus der Geschichte der Insel. Früher war der Hafen klein, es gab nur einen Steg, eine Hütte und sehr viel Geduld.`,
+].join('\n\n');
+
+/** Titles alone rarely tell a rule from a task, as on a real board. */
+export function gameCards(count = 275): GameCard[] {
+  const cards: GameCard[] = [];
+  const names = Object.entries(areas);
+  for (let round = 0; round < 5; round++) for (const [index, [area, things]] of names.entries()) {
+    const thing = things[round]!;
+    const column = (offset: number) => columns[(index + round + offset) % columns.length]!;
+    cards.push({ title: thing, kind: 'info', area, column: column(0), description: `So ist es gedacht.\n\n${background(thing, area)}` });
+    cards.push({ title: `${thing} ${['einbauen', 'überarbeiten', 'erweitern', 'neu zeichnen', 'verbinden'][round]}`, kind: 'task', area, column: column(1),
+      description: `Bitte umsetzen. Erst eine einfache Fassung, dann die Anzeige dazu.\n\nFertig ist es, wenn man ${thing} im Hafen sieht, benutzen kann und der Wert nach dem Neustart noch stimmt.` });
+    cards.push({ title: `${thing} im Hafen`, kind: 'mixed', area, column: column(0),
+      description: `${background(thing, area)}\n\nDafür fehlt noch die Anzeige am Kai. Bitte ein kleines Schild bauen, das den aktuellen Wert zeigt.` });
+    cards.push({ title: `${thing} ${['verschwindet nach dem Speichern', 'reagiert nicht mehr', 'zeigt den falschen Wert', 'flackert', 'lässt das Spiel abstürzen'][(index + round) % 5]}`,
+      kind: 'bug', area, column: column(2), description: 'Passiert jedes Mal. Neues Spiel starten, zum alten Kai gehen, zweimal klicken.' });
+    cards.push((index + round) % 2 ? { title: `${thing}?`, kind: 'unclear', area, column: column(1), description: index % 3 ? 'Noch nicht entschieden.' : '' }
+      : { title: `${thing} fertig machen`, kind: 'task', area, column: column(1), description: `Wie besprochen: ${thing} soll man im Hafen sehen und benutzen können.` });
+  }
+  return cards.slice(0, count);
+}

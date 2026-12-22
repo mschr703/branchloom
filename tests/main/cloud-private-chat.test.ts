@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { privateChatAnswer, type runPrivateChat } from '../../src/main/cloud-private-chat';
+import type { PrivateAnswer, runPrivateChat } from '../../src/main/cloud-private-chat';
 import { DeviceManagerService } from '../../src/main/device-manager';
 import { StudioStore } from '../../src/main/store';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 import type { TeamConnectionSecret } from '../../src/main/team-connection-store';
 import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
+
+const talk = (answer: string): PrivateAnswer => ({ answer, basis: 'general', citedCards: [], organizeGoal: '' });
 
 function fixture(live = false) {
   const store = new StudioStore(':memory:');
@@ -24,7 +26,7 @@ function fixture(live = false) {
     cards: [card, { ...card, id: randomUUID(), title: 'Unrelated card' }] };
   const remote = { workspace: vi.fn(async () => structuredClone(workspace)), board: vi.fn(async () => structuredClone(board)),
     postProjectMessage: vi.fn(), listProjectMessages: vi.fn(), teamManagerSettings: vi.fn(), projectMembers: vi.fn() };
-  const run = vi.fn<typeof runPrivateChat>().mockResolvedValue('Synthetic advice');
+  const run = vi.fn<typeof runPrivateChat>().mockResolvedValue(talk('Synthetic advice'));
   const service = new DeviceManagerService(store, { get: async () => ({ ...secret }) }, remote as unknown as TeamRemoteClient,
     origin, undefined, 'win32', undefined, live ? undefined : run);
   onTestFinished(() => { service.dispose(); store.close(); });
@@ -47,6 +49,7 @@ it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('answers privately using 
   expect(next.answer).toContain('Waterwheel');
   expect(next.answer).toContain('Planning');
   expect(next.answer).not.toMatch(/Unrelated card|Confidential draft/);
+  expect(next.finding?.cards.map(card => card.id)).toEqual([f.card.id]);
   expect(f.board).toEqual(before);
   expect(f.remote.postProjectMessage).not.toHaveBeenCalled();
   expect(f.run).not.toHaveBeenCalled();
@@ -65,9 +68,11 @@ it('allows a viewer to ask their own device privately with no manager rights or 
   const second = (await f.ask(first.ticket, 'And why?'))!;
   expect(f.run.mock.calls[1]![2]).toContain('Synthetic advice');
   expect(f.run.mock.calls[1]![2]).not.toMatch(/Waterwheel|Unrelated card|Synthetic work|Confidential draft/);
+  expect(f.run.mock.calls[0]![2]).toContain('Waterwheel');
+  expect(f.run.mock.calls[0]![2]).not.toMatch(/Synthetic work|Other workspace|Synthetic reader|Confidential draft/);
   const third = (await f.ask(second.ticket, 'Which column?', f.card.id))!;
-  expect(f.run.mock.calls[2]![2]).toContain('Waterwheel');
-  expect(f.run.mock.calls[2]![2]).not.toMatch(/Unrelated card|Confidential draft|Synthetic advice|Synthetic reader/);
+  expect(f.run.mock.calls[2]![2]).toContain('Selected card: C1.');
+  expect(f.run.mock.calls[2]![2]).not.toMatch(/Confidential draft|Synthetic advice|Synthetic reader/);
   expect(third.attempts).toBe(3);
   expect(JSON.stringify([...f.remote.workspace.mock.calls, ...f.remote.board.mock.calls]))
     .not.toMatch(/Synthetic question|Synthetic advice|And why|Which column/);
@@ -88,7 +93,7 @@ it.each(['revoked', 'archived', 'paused', 'identity', 'card'] as const)('discard
     if (change === 'paused') f.board.projectPauseState = 'requested';
     if (change === 'identity') f.secret.memberId = randomUUID();
     if (change === 'card') f.card.revision++;
-    return 'Unverified response';
+    return talk('Unverified response');
   });
   await expect(f.ask(view.ticket, 'Synthetic question', f.card.id)).rejects.toThrow(/DEVICE_MANAGER_(DENIED|CHANGED)/);
   expect(f.run).toHaveBeenCalledOnce();
@@ -104,12 +109,12 @@ it.each(['outage before', 'outage after', 'timeout', 'unsafe input', 'moved card
   let question = 'Next question';
   const stop = () => f.service.cloudPrivateChat({ ...f.scope, action: 'stop', ticket: first.ticket });
   if (trouble === 'outage before') offline();
-  if (trouble === 'outage after') f.run.mockImplementationOnce(async () => { offline(); return 'Unverified response'; });
+  if (trouble === 'outage after') f.run.mockImplementationOnce(async () => { offline(); return talk('Unverified response'); });
   if (trouble === 'timeout') { expected = errors.timeout; f.run.mockRejectedValueOnce(Error(errors.timeout)); }
   if (trouble === 'unsafe input') { expected = errors.input; question = '-----BEGIN ' + 'PRIVATE KEY-----'; }
   if (trouble === 'moved card') {
     expected = errors.changed;
-    f.run.mockImplementationOnce(async () => { f.card.revision++; return 'Unverified response'; });
+    f.run.mockImplementationOnce(async () => { f.card.revision++; return talk('Unverified response'); });
   }
   if (trouble === 'stop') {
     expected = errors.cancelled;
@@ -170,7 +175,7 @@ it.each([['one missed check', 'x', ''], ['two separate missed checks', 'x-x', ''
   onTestFinished(() => { vi.useRealTimers(); });
   const f = fixture();
   const view = await f.select();
-  const done = Promise.withResolvers<string>();
+  const done = Promise.withResolvers<PrivateAnswer>();
   const started = Promise.withResolvers<void>();
   f.run.mockImplementationOnce((_agent, signal) => {
     signal.addEventListener('abort', () => done.reject(Error(String(signal.reason))), { once: true });
@@ -185,7 +190,7 @@ it.each([['one missed check', 'x', ''], ['two separate missed checks', 'x-x', ''
   }
   if (!checks) f.workspace.projects.length = 0;
   await vi.advanceTimersByTimeAsync(18_500);
-  done.resolve('Synthetic advice');
+  done.resolve(talk('Synthetic advice'));
   expect(await result).toBe(expected || 'Synthetic advice');
 });
 
@@ -220,6 +225,4 @@ it('requires deliberate confirmation, the selected profile, safe input and the d
   for (let i = 0; i < page.limit; ++i) page = (await f.ask(page.ticket))!;
   await expect(f.ask(page.ticket)).rejects.toThrow(errors.limit);
   expect(f.run).toHaveBeenCalledTimes(page.limit);
-  expect(() => privateChatAnswer({ answer: 'Not grounded', basis: 'card' }, false)).toThrow(errors.invalidAnswer);
-  expect(() => privateChatAnswer({ answer: 'Text', basis: 'general', post: true }, false)).toThrow(errors.invalidAnswer);
 });

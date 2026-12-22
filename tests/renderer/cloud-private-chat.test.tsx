@@ -6,7 +6,7 @@ import { CloudPrivateChat } from '../../src/renderer/components/CloudPrivateChat
 import type { PrivateChatRequest, PrivateChatView } from '../../src/shared/cloud-private-chat';
 import { deviceManagerErrors as codes } from '../../src/shared/device-manager';
 
-async function fixture(initialQuestion = '', selected = false) {
+async function fixture(initialQuestion = '', selected = false, onOpenCard?: (id: string) => void) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const scope = { projectId: 'project', workspaceId: 'workspace', memberId: 'member' };
   const profile: PrivateChatView = { ...scope, ticket: 'ticket', agentId: selected ? 'agent' : null,
@@ -20,12 +20,12 @@ async function fixture(initialQuestion = '', selected = false) {
     return profile;
   });
   const postTeamProjectMessage = vi.fn(), listTeamProjectMessages = vi.fn(), onPrivateWork = vi.fn();
-  vi.stubGlobal('studio', { cloudPrivateChat: api, postTeamProjectMessage, listTeamProjectMessages });
+  vi.stubGlobal('studio', { cloudPrivateChat: api, postTeamProjectMessage, listTeamProjectMessages, projectPlanning: vi.fn(async () => ({})) });
   const host = document.createElement('main');
   document.body.append(host);
   const root = createRoot(host);
   const show = (memberId = scope.memberId, question = initialQuestion, active = true) => act(async () => root.render(
-    <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={question} active={active} onPrivateWork={onPrivateWork} />));
+    <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={question} active={active} onPrivateWork={onPrivateWork} onOpenCard={onOpenCard} />));
   onTestFinished(async () => {
     await act(async () => root.unmount());
     host.remove(); vi.unstubAllGlobals();
@@ -58,13 +58,13 @@ it('opens an empty private composer, selects a local profile and sends only deli
   expect(f.api).toHaveBeenCalledTimes(2);
   await f.enter();
   expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'ask', ticket: 'selected',
-    agentId: 'agent', question: 'First question', confirmed: true });
+    agentId: 'agent', question: 'First question', confirmed: true, language: 'de' });
   expect(f.field().value).toBe('');
   expect(f.host.textContent).toContain('Only this reader');
   await f.type('card', f.host.querySelectorAll('select')[1]!);
   await f.type('Second question'); await f.enter();
   expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'ask', ticket: 'answered',
-    agentId: 'agent', question: 'Second question', cardId: 'card', confirmed: true });
+    agentId: 'agent', question: 'Second question', cardId: 'card', confirmed: true, language: 'de' });
   expect(f.host.textContent).toContain('Waterwheel');
   expect(f.onPrivateWork).toHaveBeenLastCalledWith(true);
 });
@@ -217,4 +217,54 @@ it('starts empty for another member and ends the previous conversation', async (
   expect(f.api).toHaveBeenCalledWith({ ...f.scope, action: 'close', ticket: 'answered' });
   expect(f.host.textContent).not.toMatch(/First question|Only this reader/);
   expect(f.field().value).toBe('');
+});
+
+const button = (host: HTMLElement, text: string) => [...host.querySelectorAll('button')].find(row => row.textContent === text);
+
+it('links the cards behind an answer with column and number, because titles repeat', async () => {
+  const onOpenCard = vi.fn();
+  const f = await fixture('Wie funktioniert unser Inventar?', true, onOpenCard);
+  f.api.mockResolvedValueOnce({ ...f.profile, ticket: 'answered', answer: 'Es gibt **zwei** Karten.', finding: { basis: 'project',
+    cards: [{ id: 'aaaaaaaa-1', title: 'Inventar', column: 'Fertig' }, { id: 'bbbbbbbb-2', title: 'Inventar', column: 'To Do' }] } });
+  await f.enter();
+  const rows = [...f.host.querySelectorAll('.cloud-private-log li')];
+  expect(rows.map(row => row.textContent)).toEqual(['InventarFertig · #aaaaaaaa', 'InventarTo Do · #bbbbbbbb']);
+  expect(f.host.querySelector('.cloud-private-log')!.textContent).not.toContain('**');
+  await act(async () => rows[1]!.querySelector('button')!.click());
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('bbbbbbbb-2');
+});
+
+it.each([[{ cards: 300, total: 320 }, '300 von 320'], [{ cards: 200 }, 'nur 200']] as const)('says under the answer that it did not cover every card (%j)', async (evaluated, text) => {
+  const f = await fixture('Welche Karten haben wir?', true);
+  f.api.mockResolvedValueOnce({ ...f.profile, ticket: 'answered', answer: 'Ein Teil.', finding: { basis: 'project', cards: [], evaluated } });
+  await f.enter();
+  expect(f.host.querySelector('.cloud-private-log')!.textContent).toContain(text);
+});
+
+it('names general knowledge and says nothing under small talk', async () => {
+  const f = await fixture('Was ist ein Inventar?', true);
+  f.api.mockResolvedValueOnce({ ...f.profile, ticket: 'answered', answer: 'Eine Liste.', finding: { basis: 'general', cards: [] } });
+  await f.enter();
+  expect(f.host.querySelector('.cloud-private-log small')?.textContent).toContain('llgemein');
+  f.api.mockResolvedValueOnce({ ...f.profile, ticket: 'next', answer: 'Gern!', finding: { basis: 'talk', cards: [] } });
+  await f.type('Danke'); await f.enter();
+  expect(f.host.querySelectorAll('.cloud-private-log small')).toHaveLength(1);
+});
+
+it.each([true, false])('opens the ordering proposal only for an admin and only below the newest answer (%s)', async mayOrder => {
+  const f = await fixture('Sortier mal die Karten', true);
+  const wish = { ...f.profile, mayOrder, answer: 'Zwei Karten erklären nur das Spiel.', finding: { basis: 'project' as const, cards: [], organize: 'Erklärungen trennen.' } };
+  f.api.mockResolvedValueOnce({ ...wish, ticket: 'first' });
+  await f.enter();
+  const open = () => button(f.host, 'Vorschlag zum Ordnen öffnen');
+  expect(!!open()).toBe(mayOrder);
+  expect(f.host.textContent!.includes('Projekt-Admin')).toBe(!mayOrder);
+  f.api.mockResolvedValueOnce({ ...wish, ticket: 'second', answer: 'Gern!', finding: { basis: 'talk', cards: [] } });
+  await f.type('Danke'); await f.enter();
+  expect(open()).toBeUndefined();
+});
+
+it('tells before sending what leaves the device', async () => {
+  const f = await fixture();
+  expect(f.host.querySelector('.cloud-private-compose')!.textContent).toMatch(/bis zu 300 offenen Karten.*Beschreibungen/u);
 });

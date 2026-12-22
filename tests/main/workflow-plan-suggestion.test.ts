@@ -172,3 +172,18 @@ it('discards late results after cancellation, changes of access, session rotatio
   });
   expect(await f.service.suggest(f.input)).toEqual({ status: 'cancelled' });
 });
+
+it('knows the titles of all 300 team cards and says when the team server gave only a part', async () => {
+  const f = setup();
+  const cards = Array.from({ length: 300 }, (_, index) => ({ id: randomUUID(), title: 'Shared card ' + (index + 1) }));
+  Object.assign(f.board, { cards, truncated: false });
+  f.review.mockImplementation(async (_agent, _signal, _schema, _prompt, validate) =>
+    validate({ ...f.answer, tasks: f.answer.tasks.map(task => ({ ...task, existing: 0 })) }));
+  const input = { ...f.input, team: f.team, includeTitles: true as const };
+  expect(await f.service.suggest(input)).toMatchObject({ status: 'ready', board: { count: 300, partial: false } });
+  expect(f.remote.board).toHaveBeenLastCalledWith(expect.objectContaining({ cards: 'all' }));
+  for (const card of cards) expect(f.review.mock.calls[0]![3]).toContain(`"${card.title}"`);
+  Object.assign(f.board, { cards: cards.slice(0, 200), truncated: true });
+  expect(await f.service.suggest(input)).toMatchObject({ status: 'ready', board: { count: 200, partial: true } });
+  expect(f.review.mock.lastCall![3]).toContain('"partial":true');
+});

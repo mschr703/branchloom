@@ -1303,7 +1303,8 @@ export function App() {
             <CloudPrivateChat workspaceId={remoteBoard.workspaceId} projectId={selectedProject} memberId={remoteMemberId}
               initialQuestion={cloudQuestion?.workspaceId === remoteBoard.workspaceId && cloudQuestion.projectId === selectedProject &&
                 cloudQuestion.memberId === remoteMemberId ? cloudQuestion.text : undefined}
-              active={privateShown && !selectionChat.active} onPrivateWork={setCloudPrivateWork} />
+              active={privateShown && !selectionChat.active} onPrivateWork={setCloudPrivateWork}
+              onOpenCard={id => { if (openProjectCard(id) && !chatWindow.onSideChange) setChatDockOpen(false); }} />
           </Suspense> : <p role="alert">{projectChatText[language].accessChanged}</p>}
         </div>}
         <div className="project-chat-team" hidden={chatScope !== 'team'}>

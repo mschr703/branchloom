@@ -37,7 +37,7 @@ export function compactBoardTitles(cards: readonly { title: string }[], question
 
 /** "A project" or "an idea for a card" is not this project. "Allgemein" would otherwise count as the overview word "all". */
 export const withoutAnyProject = (text: string) => text.replace(
-  /(?<!\p{L})(?:allgemein\p{L}*|(?:ein(?:e[mnrs]?)?|an?|une?) (?:\p{L}+ )?(?:projekt\p{L}*|project|projet|karte|card|carte|aufgabe|task|board|plan|roadmap))(?!\p{L})/giu, ' ');
+  /(?<!\p{L})(?:allgemein\p{L}*|(?:ein(?:e[mnrs]?)?|an?|une?) (?:\p{L}+[ -])?(?:projekt\p{L}*|project|projet|karte|card|carte|aufgabe|task|board|plan|roadmap))(?!\p{L})/giu, ' ');
 
 /** An overview request needs the whole card inventory, including cards that an index search would miss. */
 export function asksForProjectPlan(message: string): boolean {

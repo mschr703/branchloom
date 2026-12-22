@@ -7,7 +7,7 @@ import type {
   DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerRequest, DeviceManagerScope, DeviceManagerSettings,
   SaveDeviceManager, StartDeviceManager, ManagerFocus,
 } from '../shared/device-manager';
-import type { DeviceManagerCard, DeviceManagerResult, DeviceManagerInput } from '../shared/device-manager-cli';
+import { MAX_DEVICE_MANAGER_CARDS, type DeviceManagerCard, type DeviceManagerResult, type DeviceManagerInput } from '../shared/device-manager-cli';
 import { validAgentAdvice, questionEvidence, type AgentQuestionAdvice } from '../shared/manager-agent-question';
 import type { CodexTokenUsage } from '../shared/usage';
 import { memberRunFreshness } from '../shared/member-run-freshness';
@@ -51,6 +51,7 @@ type Active = Pick<Pending, 'scope' | 'agentId' | 'offers' | 'deputy'> & {
   personal?: { ticket: string; check: () => Promise<boolean> };
 };
 const limit = 5;
+const chatLimit = 60;
 const day = 86_400_000;
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function fail(code: Code): never { throw new Error(code); }
@@ -152,6 +153,8 @@ function privacyMask(names: string[]) {
   return (text: string) => patterns.reduce((s, pattern) => s.replace(pattern, '[…]'), text);
 }
 
+const WITHHELD_TITLE = '[Titel zurückgehalten]';
+
 /** The model gets only numbered public board facts. IDs, assignments, names, drafts and receipts stay in Main. */
 function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordinationOverview, question: string, names: string[], focused: boolean,
   runActivity?: string) {
@@ -171,6 +174,13 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
     truncated = true;
     return text.slice(0, max - 1).replace(/[\ud800-\udbff]$/, '') + '…';
   };
+  const shared = (title: string, required: boolean) => {
+    try { return field(title, 160); } catch (reason) {
+      if (required) throw reason;
+      truncated = true;
+      return null;
+    }
+  };
   if (columns.size !== board.columns.length || new Set(board.cards.map(c => c.id.toLowerCase())).size !== board.cards.length)
     fail(errors.changed);
   try {
@@ -185,14 +195,16 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
       const progress = runActivity ?? (selected && recentFailure(board, card) ? 'Zuletzt Fehler gemeldet' : activity(card, board.observedAt, stale));
       const extra = focused ? topicState[specialistStep(card, group)] : '';
       const due = selected && card.plannedDueDate && validCalendarDate(card.plannedDueDate) ? 'Termin ' + card.plannedDueDate : '';
-      const fact = { number: cards.length + 1, title: field(card.title, 160), column: field(column, 80),
+      // A title with a link, an address or a key stays here. That one card must not keep the manager from the others.
+      const title = shared(card.title, focused || !!runActivity);
+      const fact = { number: cards.length + 1, title: title ?? WITHHELD_TITLE, column: field(column, 80),
         activity: [progress, !progress.startsWith(extra) && extra, due].filter(Boolean).join(' · '),
         linked: Boolean(card.coordination) || linked.has(card.id.toLowerCase()) };
       size += Buffer.byteLength(JSON.stringify(fact)) + Number(cards.length > 0);
       // Reserve 6 KiB for two specialist opinions and 2 KiB for numbered project facts.
-      if (cards.length >= 200 || size > 56 * 1024) { truncated = true; break; }
+      if (cards.length >= MAX_DEVICE_MANAGER_CARDS || size > 56 * 1024) { truncated = true; break; }
       cards.push(fact);
-      targets.push({ id: card.id, revision: card.revision, available: !fact.linked && !card.memberRun && !card.runningSince
+      targets.push({ id: card.id, revision: card.revision, available: title !== null && !fact.linked && !card.memberRun && !card.runningSince
         && !card.completedAt && !obviousTerminalColumnName(column) });
     }
     const { memory, bindings } = runActivity ? { memory: undefined, bindings: [] } : deviceManagerMemory(board, overview, cards.length);
@@ -260,18 +272,21 @@ export class DeviceManagerService {
     this.permissions = new ManagerDelegations(store, origin);
     this.personalChat = new CloudPrivateChat(store, remote, origin, {
       connection: async scope => (await this.connection(scope, true)).token,
-      budget: scope => this.budget(scope),
+      budget: scope => this.chatBudget(scope),
       cancel: ticket => {
         if (this.active?.personal?.ticket === ticket) this.active.controller.abort(errors.cancelled);
       },
-      run: async (scope, ticket, connection, check, agent, prompt, withCard) => {
+      run: async (scope, ticket, connection, check, agent, work) => {
         if (this.busy) fail(errors.busy);
         const controller = new AbortController();
         const active: Active = { scope, agentId: agent.id, controller, offers: [], personal: { ticket, check } };
         this.active = active;
         try {
-          this.charge(scope);
-          const answer = await this.invoke(active, connection, () => ask(agent, controller.signal, prompt, withCard));
+          this.chargeChat(scope);
+          const answer = await this.invoke(active, connection, () => work(prompt => {
+            if (controller.signal.aborted) fail(controller.signal.reason);
+            return ask(agent, controller.signal, prompt);
+          }));
           if (controller.signal.aborted) fail(controller.signal.reason);
           return answer;
         } finally { this.active = undefined; }
@@ -299,9 +314,23 @@ export class DeviceManagerService {
   }
   private budget(scope: DeviceManagerScope) {
     const workspace = hash([this.origin, scope.workspaceId]);
-    const attempts = this.store.db.prepare('SELECT count(*) FROM device_manager_attempts WHERE workspace = ? AND started_at > ?')
+    const attempts = this.store.db.prepare("SELECT count(*) FROM device_manager_attempts WHERE workspace = ? AND started_at > ? AND id NOT LIKE 'chat:%'")
       .pluck().get(workspace, Date.now() - day) as number;
     return { attempts, limit };
+  }
+  /** A conversation needs more turns than a project review. Each one is a message that the person sent. */
+  private chatBudget(scope: DeviceManagerScope) {
+    const attempts = this.store.db.prepare("SELECT count(*) FROM device_manager_attempts WHERE workspace = ? AND started_at > ? AND id LIKE 'chat:%'")
+      .pluck().get(hash([this.origin, scope.workspaceId]), Date.now() - day) as number;
+    return { attempts, limit: chatLimit };
+  }
+  private chargeChat(scope: DeviceManagerScope) {
+    this.store.db.transaction(() => {
+      if (this.chatBudget(scope).attempts >= chatLimit) fail(errors.limit);
+      const now = Date.now();
+      this.store.db.prepare('DELETE FROM device_manager_attempts WHERE started_at <= ?').run(now - day);
+      this.store.db.prepare('INSERT INTO device_manager_attempts VALUES (?, ?, ?)').run('chat:' + randomUUID(), hash([this.origin, scope.workspaceId]), now);
+    }).immediate();
   }
   private local(scope: DeviceManagerScope, deputy?: TeamManagerDeputy): DeviceManagerSettings {
     const selected = this.store.db.prepare('SELECT agent_id agentId, revision, effort FROM device_manager_profiles WHERE scope = ?')
@@ -380,7 +409,7 @@ export class DeviceManagerService {
     const target = { workspaceId, projectId };
     const [workspace, roster, board, manager, overview, deputy] = await Promise.all([
       this.remote.workspace(workspaceId), this.remote.projectMembers(target),
-      this.remote.board(focus ? { ...target, focusCardId: focus.cardId, expectedMemberId: memberId } : target),
+      this.remote.board({ ...target, cards: 'all', ...(focus && { focusCardId: focus.cardId, expectedMemberId: memberId }) }),
       this.remote.teamManagerSettings(workspaceId), this.remote.teamManagerCoordination(target),
       owner ? undefined : this.activeDeputy(scope),
     ]);

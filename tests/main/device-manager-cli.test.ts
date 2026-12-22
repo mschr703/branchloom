@@ -237,11 +237,11 @@ describe('device manager input boundary', () => {
     expect(fake.start).not.toHaveBeenCalled();
   });
 
-  it('permits an empty planning session or up to 200 consecutive unique numbers and bounds the complete UTF-8 payload before launch', () => {
-    const rows = Array.from({ length: 200 }, (_, i) => card(i + 1));
+  it('permits an empty planning session or up to 300 consecutive unique numbers and bounds the complete UTF-8 payload before launch', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => card(i + 1));
     expect(deviceManagerPromptSize(input.question, rows)).toBeGreaterThan(0);
     expect(deviceManagerPromptSize(input.question, [])).toBeGreaterThan(0);
-    for (const cards of [[card(1), card(1)], [card(0)], [card(1.5)], [card(2)], [...rows, card(201)],
+    for (const cards of [[card(1), card(1)], [card(0)], [card(1.5)], [card(2)], [...rows, card(301)],
       [{ ...card(1), activity: 'ä '.repeat(61) }], [{ ...card(1), title: 'ä '.repeat(81) }],
       [{ ...card(1), column: 'ä '.repeat(41) }], rows.map(row => ({ ...row, title: 'Grün '.repeat(31) + 'x', activity: 'Grün '.repeat(23) + 'x' }))]) {
       expect(() => deviceManagerPromptSize(input.question, cards)).toThrow(/^Ungültige oder vertrauliche/);
