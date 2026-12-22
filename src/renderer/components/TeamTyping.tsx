@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { TYPING_LIFETIME_MS, type DiscussionActivity } from '../../shared/team-typing';
-import type { LanguagePreference } from '../language';
+import { TYPING_VISIBILITY_MS, type DiscussionActivity } from '../../shared/team-typing';
+import { russianCountForm, type LanguagePreference } from '../language';
 import './team-typing.css';
 
 type Scope = { workspaceId: string; projectId: string; memberId: string; topicCardId: string | null };
-type Snapshot = { topic: string | null; received: number; activity: DiscussionActivity };
+export type TypingSnapshot = { topic: string | null; received: number; started: number; activity: DiscussionActivity };
+
+// Include the request itself. A clock adjustment or a suspended window must not extend a signal.
+function age({ received, started }: TypingSnapshot) {
+  return Math.max(Date.now() - received, performance.now() - started);
+}
 
 export function useTypingSignals({ workspaceId, projectId, memberId, topicCardId }: Scope, enabled: boolean) {
   const pulse = useRef((_: boolean) => {});
@@ -54,34 +59,65 @@ export function useTypingSignals({ workspaceId, projectId, memberId, topicCardId
 }
 
 const copy = {
-  de: ['schreibt', 'schreiben', 'Team-Manager antwortet'],
-  en: ['is typing', 'are typing', 'Team manager is replying'],
-  fr: ['écrit', 'écrivent', 'Le responsable IA répond'],
-  'zh-CN': ['正在输入', '正在输入', '团队助手正在回复'],
-  ru: ['печатает', 'печатают', 'Менеджер команды отвечает'],
-} as const;
+  de: {
+    and: ' und ', one: ' schreibt …', many: ' schreiben …', replying: 'Team-Manager antwortet …',
+    others: (n: number) => (['zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf'][n - 2] ?? n) + ' weitere',
+  },
+  en: {
+    and: ' and ', one: ' is typing…', many: ' are typing…', replying: 'Team manager is replying…',
+    others: (n: number) => (['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n - 2] ?? n) + ' others',
+  },
+  fr: {
+    and: ' et ', one: ' écrit…', many: ' écrivent…', replying: 'Le responsable IA répond…',
+    others: (n: number) => (['deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf'][n - 2] ?? n) + ' autres',
+  },
+  'zh-CN': {
+    and: '和', one: '正在输入…', many: '正在输入…', replying: '团队助手正在回复…',
+    others: (n: number) => '另外' + (['两', '三', '四', '五', '六', '七', '八', '九'][n - 2] ?? n) + '人',
+  },
+  ru: {
+    and: ' и ', one: ' печатает…', many: ' печатают…', replying: 'Менеджер команды отвечает…',
+    others: (n: number) => n === 2 ? 'ещё двое' : `ещё ${n} ${russianCountForm(n, 'человек', 'человека', 'человек')}`,
+  },
+};
 
 export function TeamTyping({ snapshot, language, memberId }: {
-  snapshot: Snapshot; language: LanguagePreference; memberId: string;
+  snapshot: TypingSnapshot; language: LanguagePreference; memberId: string;
 }) {
   const [, tick] = useState(0);
-  const elapsed = Math.max(0, Date.now() - snapshot.received);
-  const active = snapshot.activity.people.filter(person => person.id !== memberId && person.visibleForMs > elapsed);
-  const manager = snapshot.activity.manager && elapsed < TYPING_LIFETIME_MS;
-  const remaining = Math.min(...active.map(person => person.visibleForMs),
-    manager ? TYPING_LIFETIME_MS : Infinity) - elapsed;
+  const { activity } = snapshot;
+  const elapsed = age(snapshot);
+  const current = elapsed >= 0 && elapsed < TYPING_VISIBILITY_MS;
+  const active = current ? activity.people.filter(person => person.id !== memberId && person.visibleForMs > elapsed) : [];
+  const manager = current && activity.manager === true;
+  const next = manager || active.length ? Math.min(TYPING_VISIBILITY_MS, ...active.map(person => person.visibleForMs)) : Infinity;
   useEffect(() => {
-    if (!Number.isFinite(remaining)) return;
-    const timer = setTimeout(() => tick(t => t + 1), remaining + 1);
-    return () => clearTimeout(timer);
-  }, [remaining, snapshot]);
-  if (!active.length && !manager) return null;
-  const [one, many, replying] = copy[language];
+    if (!Number.isFinite(next)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function check() {
+      clearTimeout(timer);
+      const remaining = next - age(snapshot);
+      if (remaining > 0) timer = setTimeout(check, Math.ceil(remaining));
+      else tick(t => t + 1);
+    }
+    check();
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [snapshot, next]);
+  const [first, second] = active;
+  if (!first && !manager) return null;
+  const t = copy[language];
   return <div role="status" className="team-typing">
     <i aria-hidden="true"><i /><i /><i /></i>
-    <span>{active.length > 0 && <>
-      {active.slice(0, 2).map((person, i) => <bdi key={person.id}>{i > 0 && ', '}{person.name}</bdi>)}
-      {active.length > 2 && ' +' + (active.length - 2)} {active.length === 1 ? one : many}
-    </>}{manager && <>{!!active.length && ' · '}{replying}</>}</span>
+    <span>{first && <>
+      <bdi>{first.name}</bdi>
+      {second && <>{t.and}{active.length === 2 ? <bdi>{second.name}</bdi> : t.others(active.length - 1)}</>}
+      {second ? t.many : t.one}
+    </>}{manager && <>{first && ' · '}{t.replying}</>}</span>
   </div>;
 }

@@ -1,6 +1,6 @@
 import { useUiLanguage } from '../ui-language';
-import { TeamTyping, useTypingSignals } from './TeamTyping';
-import type { DiscussionActivity } from '../../shared/team-typing';
+import { TeamTyping, useTypingSignals, type TypingSnapshot } from './TeamTyping';
+import { visibleActivity } from '../../shared/team-typing';
 import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
@@ -173,7 +173,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     typeof window.studio.listTeamManagerQuestions === 'function' && typeof window.studio.answerTeamManagerQuestion === 'function');
   const mayAnswer = keepQuestion && manager?.repliesSupported === false;
   const answering = keepQuestion && !!questionFocus;
-  const [activity, setActivity] = useState<{ activity: DiscussionActivity; received: number; topic: string | null }>();
+  const [activity, setActivity] = useState<TypingSnapshot>();
   const showActivity = active && !loading && !readError && activity && activity.topic === topicCardId ? activity : undefined;
   const typing = useTypingSignals({ workspaceId, projectId, memberId, topicCardId },
     !!showActivity && canPost && !answering && !busy && !pending && !managerDraft);
@@ -326,6 +326,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     try {
       const readScope = { workspaceId, projectId, expectedMemberId: memberId, topicCardId };
       const received = Date.now();
+      const started = performance.now();
       const [page, mutes, replies] = await Promise.all([
         typeof window.studio.teamDiscussionPage === 'function' ? window.studio.teamDiscussionPage({
           ...readScope, ...(catalogVersion.current && { catalogVersion: catalogVersion.current }) }) :
@@ -372,7 +373,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       }
       setLastRead(scope);
       setSupportsQuestions(page.supportsManagerQuestions === true);
-      setActivity(page.activity ? { activity: page.activity, topic: topicCardId, received } : undefined);
+      setActivity(page.activity ? { activity: visibleActivity(page.activity), topic: topicCardId, received, started } : undefined);
       if (!page.topicCatalog || page.topicCatalog.cards) {
         catalogVersion.current = page.topicCatalog?.version;
         setCatalog(page.topicCatalog);
@@ -433,13 +434,20 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     setCardSearch(null);
     if (!active) { setTopicIds([]); setCatalog(undefined); catalogVersion.current = undefined; return; }
     void load();
+    return () => { generation.current += 1; };
+  }, [active, load]);
+
+  // While a signal is visible, leave room for both the sender's 2.4 s throttle and a refresh within 5 s.
+  const refreshMs = showActivity?.activity.people.length || showActivity?.activity.manager ? 2_000 : 4_000;
+  useEffect(() => {
+    if (!active) return;
     const timer = setInterval(() => {
       if (document.hidden || polling.current) return;
       polling.current = true;
       void load().finally(() => { polling.current = false; });
-    }, 4_000);
-    return () => { generation.current += 1; clearInterval(timer); };
-  }, [active, load]);
+    }, refreshMs);
+    return () => clearInterval(timer);
+  }, [active, load, refreshMs]);
 
   useLayoutEffect(() => {
     nearBottom.current = true;

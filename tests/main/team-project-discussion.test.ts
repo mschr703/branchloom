@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { readActivity, visibleActivity } from '../../src/shared/team-typing';
 import { TeamProjectMessageOutboxStore } from '../../src/main/team-project-message-outbox';
 import { installTeamProjectDiscussion, listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -99,6 +100,16 @@ it('accepts a legacy discussion response but rejects malformed topic metadata', 
   }
 });
 
+it('shortens legacy typing leases exactly once and rejects inconsistent server durations', () => {
+  const person = { id: randomUUID(), name: 'Editor', visibleForMs: 7_000 };
+  const legacy = { people: [person], manager: true };
+  const current = visibleActivity(readActivity(legacy)!);
+  expect(current).toEqual({ lifetimeMs: 5_000, people: [{ ...person, visibleForMs: 5_000 }], manager: true });
+  expect(visibleActivity(readActivity(current)!)).toEqual(current);
+  expect(readActivity({ ...legacy, lifetimeMs: 5_000 })).toBeUndefined();
+  expect(readActivity({ ...current, lifetimeMs: 6_000 })).toBeUndefined();
+});
+
 it('shows only authenticated typing in the exact discussion and drops expired or revoked clients', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-discussion-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
@@ -134,7 +145,8 @@ it('shows only authenticated typing in the exact discussion and drops expired or
     await expect(author.setDiscussionTyping({ ...pulse, expectedMemberId: owner.owner.id })).rejects.toThrow();
     await expect(author.setDiscussionTyping({ ...pulse, typing: true, manager: true } as typeof pulse)).rejects.toThrow();
     await author.setDiscussionTyping(pulse);
-    expect(await read()).toMatchObject({ manager: false, people: [{ id: editor.member.id, name: 'Editor' }] });
+    expect(await read()).toMatchObject({ lifetimeMs: 5_000, manager: false,
+      people: [{ id: editor.member.id, name: 'Editor', visibleForMs: 5_000 }] });
     expect((await author.discussionPage({ ...scope, expectedMemberId: editor.member.id })).activity?.people).toEqual([]);
     expect((await admin.discussionPage({ ...scope, projectId: second.id })).activity?.people).toEqual([]);
     expect((await read(card.id))?.people).toEqual([]);
@@ -143,7 +155,9 @@ it('shows only authenticated typing in the exact discussion and drops expired or
     expect((await read(card.id))?.people).toHaveLength(1);
     await author.setDiscussionTyping({ ...pulse, typing: false, clientId: randomUUID() });
     expect((await read(card.id))?.people).toHaveLength(1);
-    clock += 7001;
+    clock += 4_999;
+    expect((await read(card.id))?.people).toEqual([{ id: editor.member.id, name: 'Editor', visibleForMs: 1 }]);
+    clock += 1;
     expect((await read(card.id))?.people).toEqual([]);
     await author.setDiscussionTyping(pulse);
     await author.setDiscussionTyping({ ...pulse, typing: false });
