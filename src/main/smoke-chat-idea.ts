@@ -58,6 +58,7 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
   try {
     for (const [theme, file] of [['light', 'setup-short-light.png'], ['dark', 'setup-short-dark.png']] as const) {
       window.setSize(430, 600);
+      const width = window.getContentSize()[0]!;
       const layout = await window.webContents.executeJavaScript(`(async () => {
         const wanted = ${JSON.stringify(theme)};
         const toggle = document.querySelector('.theme-toggle');
@@ -66,7 +67,17 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
         for (let attempt = 0; attempt < 60 && document.documentElement.dataset.theme !== wanted; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 50));
         if (document.documentElement.dataset.theme !== wanted) throw new Error('Theme did not change.');
-        const scope = document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope');
+        // The chat takes its new frame on the resize event and then slides in. Judge the place where it stops.
+        const chat = document.querySelector('.project-chat-host:not([hidden])');
+        const frame = () => { const { left, right, top, bottom } = chat.getBoundingClientRect(); return [left, right, top, bottom].join(); };
+        await document.fonts.ready;
+        for (let attempt = 0, before = ''; attempt < 60; attempt++) {
+          const now = frame();
+          if (Math.abs(innerWidth - ${width}) <= 1 && chat.getBoundingClientRect().right <= innerWidth && now === before) break;
+          before = now;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        const scope = chat.querySelector('.project-chat-scope');
         const buttons = [...scope.querySelectorAll('button')];
         const actions = document.querySelector('.project-chat-window-actions').getBoundingClientRect();
         if (buttons.length !== 3 || !buttons[0].matches('[aria-current]') ||
