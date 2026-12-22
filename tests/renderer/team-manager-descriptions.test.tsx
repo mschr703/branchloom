@@ -172,7 +172,7 @@ it('claims neither a missing passage nor a smaller audience for an answer withou
   expect(reply.querySelector('.team-manager-card-sources button')).toBeNull();
 });
 
-const restricted = saved({ body: 'Diese Antwort enthält Inhalte aus Kartenbeschreibungen. Sichtbar ist sie nur für Mitglieder, die Beschreibungen öffnen dürfen.',
+const restricted = saved({ body: 'Diese Antwort wurde mit Kartenbeschreibungen erstellt. Sichtbar ist sie nur für Mitglieder, die Beschreibungen öffnen dürfen.',
   restricted: true });
 
 it('gives a reader without the right a plain explanation and nothing to plan from', async () => {

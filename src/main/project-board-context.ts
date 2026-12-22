@@ -19,7 +19,7 @@ export interface BoardRow {
 export interface BoardContext { rows: BoardRow[]; hits: Map<string, ProjectMemoryHit>; total: number }
 
 /** A user path is common in notes and only loses the name. Everything else that looks like a secret keeps the text here. */
-function modelText(value: string): string | null {
+export function modelText(value: string): string | null {
   const findings = scanModelContext([{ field: 'card', text: value }]);
   if (!findings.length) return visibleText(value);
   return findings.every(finding => finding.category === 'privater Benutzerpfad') ? visibleText(redactSensitiveText(value).text) : null;
@@ -30,9 +30,12 @@ const cut = (text: string, limit: number) => text.length <= limit ? text
 
 /** Every card in one bounded list with short numbers, in board order. Archived cards only join when asked for the whole history. */
 export function boardContext(cards: readonly Card[], columns: readonly Column[], question: string,
-  { references = [], archived = false, keep = [] }: { references?: readonly string[]; archived?: boolean;
-    /** Cards that the caller describes in detail. */ keep?: readonly string[] } = {}): BoardContext {
-  const listed = cards.filter(card => archived || !card.archivedAt);
+  { references = [], archived = false, keep = [], describe = card => modelText(card.description) }: { references?: readonly string[]; archived?: boolean;
+    /** Cards that the caller describes in detail. */ keep?: readonly string[];
+    /** Null keeps a text back and says so. A conversation without descriptions returns nothing. */ describe?: (card: Card) => string | null } = {}): BoardContext {
+  const place = new Map(columns.map((column, index) => [column.id, index]));
+  const listed = cards.filter(card => archived || !card.archivedAt)
+    .sort((a, b) => (place.get(a.columnId) ?? columns.length) - (place.get(b.columnId) ?? columns.length));
   const first = new Set(keep);
   const kept = new Set((listed.length <= MAX_PLANNING_CONTEXT_CARDS ? listed
     : relevantTitles([...listed].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt)), question)
@@ -40,7 +43,7 @@ export function boardContext(cards: readonly Card[], columns: readonly Column[],
       .slice(0, MAX_PLANNING_CONTEXT_CARDS)).map(card => card.id));
   const names = new Map(columns.map(column => [column.id, cut(sharedTeamTitle(column.name), MAX_NAME)]));
   const info = new Set(references);
-  const chosen = listed.filter(card => kept.has(card.id)).map(card => ({ card, text: card.archivedAt ? '' : modelText(card.description) }));
+  const chosen = listed.filter(card => kept.has(card.id)).map(card => ({ card, text: card.archivedAt ? '' : describe(card) }));
   // Short texts stay whole. The rest of the budget goes to the long ones.
   const openings = new Map<string, string>();
   let budget = BOARD_TEXT;

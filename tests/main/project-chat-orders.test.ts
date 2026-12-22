@@ -47,6 +47,9 @@ it.each([
   'Wie funktioniert unser Inventar?', 'Bei der Cola-Maschine soll der Preis sichtbar sein.', 'Was soll ich als Nächstes machen?',
   'Kannst du mir helfen?', 'Was fällt dir auf?', 'Was meinst du damit?', 'Was ist zu tun?', 'Wie geht es weiter?', 'Ich möchte aufräumen',
   'Was ist jetzt ein sinnvoller Schritt?', 'Can you tidy this up?', 'Range les cartes, s’il te plaît',
+  'wie macht man eigentlich ein gutes tutorial für so ein spiel', 'Wie macht man ein Tutorial für mein Spiel?', 'Was ist ein guter Name für solche Automaten?',
+  'How do I make a tutorial for a game like this?', 'What is a good price for my machines?', 'Comment fonctionne un tutoriel pour mon jeu ?',
+  'Как работает обучение в такой игре?', '一般这样的游戏怎么做教程？',
 ])('hands the whole board to the manager for "%s" and keeps its own words', async message => {
   const { ask } = fixture(shop);
   const reply = await ask(message, { answer: 'Eigene Antwort des Managers.', basis: 'talk' });
@@ -55,6 +58,11 @@ it.each([
     .toEqual(expect.arrayContaining(shop));
   expect(reply.answer).toBe('Eigene Antwort des Managers.');
   expect(reply.supplied?.items.map(item => item.title).sort()).toEqual(shop.map(card => card.title).sort());
+});
+
+it('tells the agent the language of the app for a message that does not show one', async () => {
+  const { ask } = fixture(shop);
+  for (const message of ['hey', 'Was fällt dir auf?']) expect((await ask(message, {})).prompts[0]).toMatch(/such as “hey” or “ok”, use the language of the conversation before it, otherwise German\./);
 });
 
 it.each(['Sortier mal bitte die Karten', 'Wie funktioniert unser Inventar?', 'Was ist fertig?'])

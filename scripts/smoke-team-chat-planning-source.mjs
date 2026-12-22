@@ -34,10 +34,12 @@ process.stdin.on('end', () => {
   if (!source || index < 0 || !process.argv[index + 1]) process.exit(2);
   fs.writeFileSync(process.argv[index + 1], JSON.stringify(named ? {
     answer: twin ? 'Der Preis ist direkt am Automaten zu sehen.' : 'The second card is missing.',
+    basis: 'project', organizeGoal: '',
     citedMessageIds: [source],
     citedCards: twin ? [{ id: twin.id, quote: passage }] : [],
   } : {
     answer: overview ? 'The saved plan includes the review card.' : 'First agree on the review owner and navigation scope.',
+    basis: 'project', organizeGoal: '',
     citedMessageIds: [source],
     citedCardIds: overview && cards[0] ? [cards[0].id] : [],
   }));

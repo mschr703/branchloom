@@ -186,7 +186,7 @@ it.each([
   } finally { f.dispose(); }
 });
 
-it('answers a project change question from current shared links and drops replies when the agreement changes', async () => {
+it('answers a project change question from current shared links and looks again when the agreement changes', async () => {
   const f = fixture();
   try {
     const projectId = f.project.id, columnId = f.store.snapshot(projectId).columns[0]!.id;
@@ -198,16 +198,19 @@ it('answers a project change question from current shared links and drops replie
     const group = saveTeamCoordination(f.store, command).group!;
     const input = { projectId, credential: f.owner.credential, sourceMessageId: f.second.id,
       question: 'Was wurde zuletzt geändert?', mutationId: randomUUID() };
-    await expect(requestTeamManagerReply(f.store, input, async call => {
+    let looks = 0;
+    const { reply } = await requestTeamManagerReply(f.store, input, async call => {
       const memory = JSON.parse(call.stdin!.split('Project memory: ')[1]!.split('\n')[0]!);
       expect(memory.latest).toEqual(expect.arrayContaining([a, b]));
       expect(memory.dependencies).toEqual([{ cardId: b, requires: a }]);
-      expect(memory.agreements).toEqual([{ cards: [a, b], revision: 1, stale: false, openQuestions: 0 }]);
+      expect(memory.agreements).toEqual([{ cards: [a, b], revision: ++looks, stale: false, openQuestions: 0 }]);
       expect(call.stdin).not.toMatch(/Private agreement|Private implementation/);
-      saveTeamCoordination(f.store, { ...command, expectedRevision: 1, groupId: group.id, agreement: 'Changed' });
+      if (looks === 1) saveTeamCoordination(f.store, { ...command, expectedRevision: 1, groupId: group.id, agreement: 'Changed' });
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'Die Karten sind verbunden.',
         citedMessageIds: [f.second.id], citedCardIds: [a, b] }));
-    })).rejects.toThrow('cards changed');
+    });
+    expect(looks).toBe(2);
+    expect(reply.citedCards!.map(card => card.id)).toEqual([a, b]);
   } finally { f.dispose(); }
 });
 
@@ -228,18 +231,20 @@ it('rejects a project overview without card evidence and invented card citations
   } finally { f.dispose(); }
 });
 
-it('drops a manager overview if a cited planning card changes during generation', async () => {
+it('drops a manager overview if a cited planning card keeps changing during generation', async () => {
   const f = fixture();
+  let changes = 0;
   try {
     const card = f.store.createCard({ projectId: f.project.id,
       columnId: f.store.snapshot(f.project.id).columns[0]!.id, title: 'Initial plan', description: '' });
     await expect(requestTeamManagerReply(f.store, { credential: f.owner.credential,
       projectId: f.project.id, sourceMessageId: f.second.id,
       question: 'Was ist bisher im Projekt geplant?', mutationId: randomUUID() }, async (call) => {
-      f.store.updateCard({ id: card.id, title: 'Changed plan' });
+      f.store.updateCard({ id: card.id, title: `Changed plan ${++changes}` });
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The initial plan exists.',
         citedMessageIds: [f.second.id], citedCardIds: [card.id] }));
     })).rejects.toThrow('Team cards changed');
+    expect(changes).toBe(2);
     expect(listTeamManagerReplies(f.store, { credential: f.owner.credential,
       projectId: f.project.id, topicCardId: null })).toEqual([]);
   } finally { f.dispose(); }

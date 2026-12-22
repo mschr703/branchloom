@@ -45,6 +45,9 @@ const followUpQuestion = /^(?:und|dann|warum|wieso|weshalb|and|then|why|et|pourq
 const shortReply = /^(?:ja|nein|ok|okay|gerne?|bitte|(?:vielen )?dank|danke|super|prima|toll|cool|perfekt|genau|stimmt|richtig|(?:alles )?klar|verstanden|(?:zum|ein) beispiel|mehr|kürzer|yes|no|fine|great|perfect|exactly|right|sure|thanks|thank you|got it|please|an example|more|shorter|oui|non|d['’]accord|merci|parfait|très bien|exactement|un exemple|да|нет|хорошо|спасибо|отлично|точно|понятно|например)(?!\p{L})|^(?:好|谢谢|是的|不是|明白|举例|继续)/u;
 /** "The inventory" can be a card, "an inventory" is general. "Das hilft" names nothing. */
 const namedThing = /(?<!\p{L})(?:der|die|das(?! (?:hilft|ist|war|wäre|geht|reicht|passt|klingt|stimmt|macht|sieht|kann|hat))|den|dem|des|diese[mnrs]?|the|le|la|les) \p{L}{3,}|(?<!\p{L})l['’]\p{L}{3,}/u;
+/** "Such a game" and "my game" mean this project, even if they do not name it. */
+const ownThing = words('so (?:ein\\p{L}*|was)', 'solch\\p{L}*', 'mein\\p{L}*', 'my', 'such', 'like (?:this|that|mine)', 'm(?:on|a|es)', 'tel(?:le)?s?', 'comme (?:ça|celui-ci)',
+  'мо(?:й|я|ё|и|его|ей|их|ём)', 'так(?:ой|ая|ое|ие|ого|их)');
 const pointsBack = words('das', 'dies', 'davon', 'dazu', 'damit', 'dafür', 'darüber', 'it', 'that', 'this', 'ça', 'cela', 'это');
 
 function messageScope(text: string, context: ChatScope | null): ChatScope {
@@ -58,7 +61,7 @@ function messageScope(text: string, context: ChatScope | null): ChatScope {
   const general = followUpQuestion.test(text) ? context === 'general'
     : shortReply.test(text) || greeting.test(text) ||
       (generalQuestion.test(text) && anyThing.test(text) && !here.test(text)) || /什么是|一般|通常/u.test(text);
-  return general && !namedThing.test(text) ? 'general' : 'open';
+  return general && !namedThing.test(text) && !ownThing.test(text) && !/我的|这样|这种/u.test(text) ? 'general' : 'open';
 }
 
 /** Read the last message in its conversation. `from` follows the last project answer, so its content stays out of a general reply. */

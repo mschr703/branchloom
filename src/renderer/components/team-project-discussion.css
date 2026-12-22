@@ -155,6 +155,8 @@
   border: 0; padding: 4px 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
 }
 .team-manager-reply-evidence button:hover, .team-manager-ask-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.team-manager-organize { margin-top: 8px; }
+.team-manager-organize small { color: var(--muted); font-size: 13px; }
 .team-manager-card-sources { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
 .team-manager-card-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-width: 0; max-width: 72ch; }
 .team-manager-card-source button {

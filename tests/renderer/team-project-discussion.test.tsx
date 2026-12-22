@@ -660,7 +660,7 @@ it('shows a cited manager reply as AI, not a human post, and clears it after a f
       button.textContent === 'Manager zu dieser Nachricht fragen')!;
     await act(async () => { ask.click(); });
     expect(view.host.textContent).toContain('Quelle: Alex Morgan');
-    expect(view.host.textContent).toContain('bis zu sieben ältere Nachrichten dieses Themas, bis zu drei Manager-Antworten darauf und passende gemeinsame Karten gehen an den Modellanbieter');
+    expect(view.host.textContent).toContain('bis zu sieben ältere Nachrichten dieses Themas, bis zu drei Manager-Antworten darauf und bis zu 300 offene gemeinsame Karten mit Titel, Spalte und Planung, aber ohne Beschreibung, gehen an den Modellanbieter');
     expect(view.host.textContent).toContain('Deine Frage und die AI-Antwort werden für alle Projektmitglieder');
     const request = [...view.host.querySelectorAll('button')].find((button) => button.textContent === 'Antwort anfordern')!;
     await act(async () => { request.click(); });

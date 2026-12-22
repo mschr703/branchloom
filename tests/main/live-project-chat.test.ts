@@ -69,7 +69,10 @@ liveIt('understands everyday messages and orders with a real CLI', async () => {
     const titles = (reply: ProjectChatReply) => reply.sources.map(source => source.title);
 
     // An empty project is no reason to stop talking.
-    expect((await ask('hey')).basis).toBe('talk');
+    const hello = await ask('hey');
+    expect(hello.basis).toBe('talk');
+    // The word alone shows no language. The app speaks German here.
+    expect(hello.answer).not.toMatch(/\b(?:what|how|your|you|help)\b/i);
     expect((await ask('Wie funktioniert ein Inventar?')).basis).toBe('general');
     expect((await ask('Was soll ich als Erstes machen?')).answer.length).toBeGreaterThan(20);
 
@@ -97,7 +100,17 @@ liveIt('understands everyday messages and orders with a real CLI', async () => {
     turns = [];
     const explaining = await ask('Welche Karten sind eigentlich gar keine Aufgaben?');
     expect(titles(explaining)).toContain('Münzen');
-    expect(titles(explaining)).not.toContain('Türen am Bahnhof klemmen');
+    // Naming a clear task as the opposite is fine. Calling a card with a date plain information is not.
+    const information = explaining.answer.split(/\n|(?<=[.!?])\s/u).filter(line => /information|erklär|beschreib/i.test(line)).join(' ');
+    expect(information).not.toMatch(/Türen am Bahnhof/);
+    turns = [];
+    const single = await ask('mach die münzen karte weg das ist ja keine aufgabe');
+    expect(single.organize).toMatch(/Münzen/);
+    expect(titles(single)).toEqual(['Münzen']);
+    turns = [];
+    const tutorial = await ask('wie macht man eigentlich ein gutes tutorial für so ein spiel');
+    expect(tutorial.answer).not.toMatch(/was für ein(?:e art)? spiel/i);
+    turns = [];
     const parts = await ask('Was ist mit der Tür los, und mach mir bitte eine Karte für einen Regenschirm-Verkäufer');
     expect(parts.answer).toMatch(/link|zweit/i);
     expect(parts.suggestion?.kind).toBe('task');

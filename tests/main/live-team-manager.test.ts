@@ -28,13 +28,13 @@ liveIt('answers shared questions from card descriptions and from general knowled
       description: 'Für den Belag sind sechs Bohlen eingeplant.' });
     store.createCard({ projectId: project.id, columnId: columns[1]!.id, title: 'Steg',
       description: 'Das Geländer wird später gestrichen.' });
-    const ask = async (question: string) => {
+    const ask = async (question: string, includeDescriptions = true) => {
       const source = postTeamProjectMessage(store, { credential: owner.credential, projectId: project.id,
         mutationId: randomUUID(), body: question }).message;
       const { reply } = await requestTeamManagerReply(store, { credential: owner.credential, projectId: project.id,
-        sourceMessageId: source.id, question, mutationId: randomUUID(), includeDescriptions: true });
+        sourceMessageId: source.id, question, mutationId: randomUUID(), ...(includeDescriptions && { includeDescriptions }) });
       // This opt-in run is read by a person. Everything in it is synthetic.
-      console.info(`${question}\n→ ${reply.body}\n  ${reply.citedCards!.map(card => `${card.title} (${card.column}) ${card.quote ?? ''}`).join(' | ') || 'no card'}`);
+      console.info(`${question}\n→ ${reply.body}\n  ${reply.citedCards!.map(card => `${card.title} (${card.column}) ${card.quote ?? ''}`).join(' | ') || 'no card'}\n  ${[reply.basis, reply.unproven && 'unproven', reply.organize && 'organize: ' + reply.organize].filter(Boolean).join(' | ')}`);
       return reply;
     };
     const proven = await ask('Wie viele Bohlen braucht der Steg?');
@@ -57,8 +57,22 @@ liveIt('answers shared questions from card descriptions and from general knowled
     // The person asked for the price. The manager must not ask them for it.
     expect(unproven.body).not.toMatch(/(?:was|wie ?viel)[^.?!]*kost[^.?!]*\?/i);
     expect(store.snapshot(project.id).cards).toHaveLength(2);
+
+    // Everyday messages name no card. The manager still knows the whole board, with and without descriptions.
+    for (const [title, description] of [['Münzen', 'Erklärung: Münzen findet man unter Bänken. Es gibt 1, 5 und 10.'], ['Tür klemmt', 'Bitte reparieren und testen.'], ['Musik?', 'Noch nicht entschieden.']])
+      store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: title!, description });
+    for (const describes of [true, false]) {
+      const sorted = await ask('Sortier mal bitte die Karten', describes);
+      expect(sorted.organize).toBeTruthy();
+      expect(sorted.body).not.toMatch(/habe (?:sie|die Karten|alles) (?:sortiert|geordnet|verschoben)/i);
+      expect((await ask('was soll ich als nächstes machen', describes)).citedCards!.length).toBeGreaterThan(0);
+    }
+    const thanks = await ask('Super, danke!', false);
+    expect(thanks.basis).toBe('talk');
+    expect(thanks.organize).toBeUndefined();
+    expect(store.snapshot(project.id).cards).toHaveLength(5);
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
-}, 360_000);
+}, 900_000);

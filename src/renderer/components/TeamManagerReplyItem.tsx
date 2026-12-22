@@ -5,18 +5,20 @@ import { managerReplyLabel } from './manager-reply-language';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
 import type { TeamManagerReplySource } from '../../main/team-manager-replies';
 
 /** A cited model suggestion remains visually distinct from human conversation. */
-export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard }: {
+export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard, organize }: {
   reply: TeamManagerReply;
   visibleMessageIds: ReadonlySet<string>;
   onOpenSource: (messageId: string) => void;
   onLoadSource: (replyId: string, messageId: string, topicCardId: string | null) => Promise<TeamManagerReplySource>;
   onPropose?: () => void;
   onOpenCard?: (cardId: string) => void;
+  /** The way to the ordering proposal, only below the newest answer. */
+  organize?: ReactNode;
 }) {
   const language = useUiLanguage();
   const t = managerReplyLabel(language);
@@ -61,7 +63,8 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
         </li>; })}</ul> : null}
       <div className="team-manager-reply-evidence"><span>{t('suggestion')}</span>
         {reply.usesDescriptions && !reply.restricted ? <span>{t('audience')}</span> : null}
-        {reply.citedCards?.length === 0 && !reply.restricted ? <span>{t('noCard')}</span> : null}
+        {reply.citedCards?.length === 0 && !reply.restricted && (!reply.basis || reply.unproven) ? <span>{t('noCard')}</span> : null}
+        {reply.basis === 'general' ? <span>{t('general')}</span> : null}
         <span>{t('sources')}</span>{reply.citedMessageIds.map((id) => visibleMessageIds.has(id) ?
           <button key={id} type="button" onClick={() => onOpenSource(id)}
             aria-label={t('showSource', id)}>{t('message', id.slice(0, 8))}</button>
@@ -76,7 +79,8 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
         <p tabIndex={0}>{source.message.body}</p>
         <small>{t('savedSource', source.message.id.slice(0, 8))}</small>
       </section> : null}
-      {onPropose ? <button type="button" className="team-manager-ask-link" onClick={onPropose}>{t('propose')}</button> : null}
+      {organize ? <div className="team-manager-organize">{organize}</div> : null}
+      {onPropose && !reply.organize && reply.basis !== 'talk' ? <button type="button" className="team-manager-ask-link" onClick={onPropose}>{t('propose')}</button> : null}
     </div>
   </li>;
 }

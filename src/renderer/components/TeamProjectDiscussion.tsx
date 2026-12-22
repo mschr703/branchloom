@@ -231,8 +231,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   const managerHostDisabled = manager?.repliesSupported === false || (!localOwner && manager?.repliesSupported !== true);
   const canConfigure = canAskManager && localOwner && !managerHostDisabled;
-  const projectPlanning = canPlanProject && active && !readError && !topicCardId &&
-    typeof window.studio?.projectPlanning === 'function';
+  const mayOrder = canPlanProject && active && !readError && typeof window.studio?.projectPlanning === 'function';
+  const projectPlanning = mayOrder && !topicCardId;
   const managerDisabled = manager?.agentEnabled === false || (manager?.agentKind && manager.agentKind !== 'codex');
   const mayAskManager = Boolean(manager?.agentId && manager.agentName && !managerDisabled && !managerHostDisabled &&
     !readError && (canAskManager || (canPropose && manager.memberQuestionsEnabled)));
@@ -665,6 +665,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     ...messages.map((message) => ({ kind: 'human' as const, id: message.id, time: message.createdAt, message })),
     ...managerReplies.map((reply) => ({ kind: 'manager' as const, id: reply.id, time: reply.createdAt, reply })),
   ].sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
+  const newestReply = managerReplies.at(-1)?.id;
   const dayOf = (value: string) => new Date(value).toLocaleDateString(languageLocale(language),
     { weekday: 'long', day: 'numeric', month: 'long' });
   const switchTopic = (next: string | null) => {
@@ -788,6 +789,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           onLoadSource={(replyId, messageId, sourceTopicCardId) => window.studio.teamManagerReplySource({
             workspaceId, projectId, expectedMemberId: memberId, replyId, messageId, topicCardId: sourceTopicCardId })}
           onOpenCard={onOpenCard}
+          organize={entry.reply.organize && entry.id === newestReply && (mayOrder
+            ? <ProjectPlanningButton organize className="secondary-button small" chatGoal={entry.reply.organize} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
+              onApplied={onPlanApplied} disabled={busy || !!pending || !!planningSource || managerBusy || muteBusy} />
+            : <small>{answerText('organizeAdmin')}</small>)}
           onPropose={canPropose && !entry.reply.restricted ? () => setPlanningSource({ messageId: entry.reply.sourceMessageId,
             managerReplyId: entry.reply.id, topicCardId: entry.reply.topicCardId,
             author: entry.reply.agentName, body: entry.reply.body }) : undefined} />

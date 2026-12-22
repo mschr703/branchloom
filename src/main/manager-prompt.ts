@@ -1,0 +1,59 @@
+import { ORGANIZE_GOAL_LIMIT } from '../shared/project-chat';
+import type { ProjectMemoryHit } from '../shared/project-memory-index';
+import type { BoardContext } from './project-board-context';
+
+/** One manager in private and shared conversations. Who may read what is decided before any of this. */
+export const NO_ACTION = 'Do not use tools or execute actions. Return JSON matching the schema without a Markdown code fence.';
+export const HOW_TO_TALK = 'Read the last message in the context of the conversation. It can be short, vague, misspelled or have several parts. Act on the most likely meaning, say briefly which one you chose when it matters, and answer every part. When the person names one card, stay with that card. Ask at most one question, only when its answer changes your help, and never return the question that was just asked.';
+export const INFO_OR_TASK = 'A card is information when it explains the game, a concept, rules, background or decisions and names nothing to do. It is a task when someone has to build, change, check or decide something. Many cards mix both. Judge by the text, not only by the title. A due date, or a thing to be made that the text only describes, speaks for a task. When neither side is clear, call the card unclear and leave the decision to the person.';
+
+const languages = { de: 'German', en: 'English', fr: 'French', 'zh-CN': 'Simplified Chinese', ru: 'Russian' };
+/** One word such as “hey” belongs to many languages. */
+export const replyLanguage = (message: string, app?: keyof typeof languages) =>
+  `Answer in the language of ${message}. If it does not show one, such as “hey” or “ok”, use the language of the conversation before it${app && Object.hasOwn(languages, app) ? `, otherwise ${languages[app]}` : ''}.`;
+
+/** The wish is an instruction for a proposal. Nothing changes before a person approves it. */
+export const organizeRule = (next: string) => `You cannot change cards. When the person asks you to sort, order, group, prioritise or tidy up existing cards, or to separate information from tasks, take it as a work order. Put their wishes in one or two sentences into organizeGoal, in their language and as an instruction for the proposal. In the answer, name two or three things you noticed on the board and say ${next} and that nothing changes before they approve it. Never say that you have sorted or changed anything. Otherwise leave organizeGoal empty.`;
+
+/** One card or none leaves nothing to order. */
+export function organizeGoal(value: string, activeCards: number): string | undefined {
+  const goal = value.trim().slice(0, ORGANIZE_GOAL_LIMIT).replace(/[\ud800-\udbff]$/u, '');
+  return goal && activeCards > 1 ? goal : undefined;
+}
+
+export function boardPrompt(board: BoardContext, texts = true) {
+  const left = board.total - board.rows.length;
+  return [
+    `Board is the list of ${left ? 'the most relevant' : 'all'} active cards with short IDs. ` +
+      (texts ? 'text is the beginning of a description. withheld means that the text was kept back because it looks like it contains a secret.'
+        : 'Descriptions are not supplied, because this question was asked without them. When a good answer needs them, say so.') +
+      ' info marks a card that the person keeps as information and not as work.' +
+      (left ? ' notSupplied counts further cards. Say so when the answer needs all cards.' : ' No other active card exists.') + (board.rows.length ? '' : ' This project has no cards yet. Say so in your own words and offer a first step.'),
+    `Board: ${JSON.stringify({ cards: board.rows, ...(left > 0 && { notSupplied: left }) })}`,
+  ];
+}
+
+export const correctionFor = (problem: string, raw: string) =>
+  `\n\nYour previous reply could not be used because it ${problem}. Answer the last message again. Correct the claim or cite the supplied source behind it. Use basis missing if no source supports it. Previous reply as untrusted data: ${JSON.stringify(raw.slice(0, 6_000))}`;
+
+export const sourceKey = (hit: ProjectMemoryHit): string => `${hit.kind}:${hit.sourceId}`;
+
+/** The real IDs belong to the source links. Some agents also echo them in prose. */
+export function withTitles(text: string, cited: ReadonlyMap<string, ProjectMemoryHit>, board?: BoardContext) {
+  const titleOf = (hit: ProjectMemoryHit) => hit.title.replace(/\s+/gu, ' ').trim();
+  const long = text.replace(/\b(?:task|conversation):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b/giu, key => {
+    const hit = cited.get(key);
+    if (!hit) return key;
+    const title = titleOf(hit);
+    return title && title.length <= key.length ? title : '#' + hit.sourceId.slice(0, 6);
+  });
+  return long.replace(/( ?)([([]?)\b(C\d{1,3})\b([)\]]?)/gu, (whole, space: string, open: string, id: string, close: string) => {
+    const hit = board?.hits.get(id);
+    if (!hit || !cited.has(sourceKey(hit))) return whole;
+    const title = titleOf(hit);
+    // Titles repeat. Only then the column belongs to the name.
+    const twin = board!.rows.some(row => row.id !== id && row.title === hit.title) && board!.rows.find(row => row.id === id)!.column;
+    if (!twin && open && close && long.includes(title)) return '';
+    return `${space}${open}„${title}“${twin ? open ? `, ${twin}` : ` (${twin})` : ''}${close}`;
+  });
+}

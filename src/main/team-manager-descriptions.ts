@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import type { ProjectChatFinding } from '../shared/project-chat';
 import type { Card } from '../shared/types';
 import { titleRelevance } from './project-card-context';
 import { READ_DESCRIPTION, withheldCardDescription } from './team-card-brief';
@@ -19,16 +20,17 @@ type SuppliedCard = Omit<TeamManagerCardSource, 'quote'> & Partial<SuppliedDescr
 
 /** Older versions and readers without the right only ever find this text. */
 export const PROTECTED_REPLY_NOTICE =
-  'Diese Antwort enthält Inhalte aus Kartenbeschreibungen. Sichtbar ist sie nur für Mitglieder, die Beschreibungen öffnen dürfen.';
+  'Diese Antwort wurde mit Kartenbeschreibungen erstellt. Sichtbar ist sie nur für Mitglieder, die Beschreibungen öffnen dürfen.';
 
 /** Same right as opening an approved description. An answer made from it never widens that circle. */
 export function mayOpenDescriptions(db: Database.Database, memberId: string, projectId: string): boolean {
   return teamMemberHasProjectCapability(db, memberId, projectId, READ_DESCRIPTION);
 }
 
-export function visibleReply(row: { body: string; cited_cards_json: string; protected_json: string | null }, allowed: boolean):
-  { body: string; citedCards: TeamManagerCardSource[]; usesDescriptions?: true; restricted?: true } {
-  const open = { body: row.body, citedCards: JSON.parse(row.cited_cards_json) as TeamManagerCardSource[] };
+export function visibleReply(row: { body: string; cited_cards_json: string; protected_json: string | null; finding_json?: string | null }, allowed: boolean):
+  { body: string; citedCards: TeamManagerCardSource[]; usesDescriptions?: true; restricted?: true } & ProjectChatFinding {
+  const open = { body: row.body, citedCards: JSON.parse(row.cited_cards_json) as TeamManagerCardSource[],
+    ...JSON.parse(row.finding_json ?? '{}') as ProjectChatFinding };
   if (row.protected_json === null) return open;
   return { ...(allowed ? JSON.parse(row.protected_json) as typeof open : { ...open, restricted: true }), usesDescriptions: true };
 }

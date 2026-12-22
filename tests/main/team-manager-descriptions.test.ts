@@ -56,7 +56,7 @@ function fixture() {
 }
 
 function cardsIn(prompt: string): Supplied[] {
-  return JSON.parse(/\nProject cards \([^\n]*?\): (\[.*\])$/s.exec(prompt)![1]!) as Supplied[];
+  return JSON.parse(/^Project cards \([^\n]*?\): (\[.*\])$/mu.exec(prompt)![1]!) as Supplied[];
 }
 
 it('answers from approved descriptions and links the card behind the fact when two cards share a title', async () => {
@@ -164,11 +164,12 @@ it.each([
   const grant = (active: boolean) => setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id,
     developer.member.id, 'start_agent', active);
   grant(true);
+  let edits = 0;
   saveTeamManagerSettings(f.store, { ...f.settings, expectedRevision: 1, memberQuestionsEnabled: true });
   await expect(f.ask('Wie viele Bohlen braucht der Steg?', () => {
     if (change === 'grant') grant(false);
     if (change === 'access') setTeamProjectAccess(f.store.db, f.owner.credential, f.project.id, developer.member.id, 'read');
-    if (change === 'description') f.store.updateCard({ id: card.id, description: 'Der Belag wird aus Stein.' });
+    if (change === 'description') f.store.updateCard({ id: card.id, description: `Der Belag wird aus Stein, Entwurf ${++edits}.` });
     return { answer: 'Es sind sechs Bohlen eingeplant.', citedCards: [{ id: card.id, quote: 'sechs Bohlen' }] };
   }, { credential: developer.credential })).rejects.toThrow(change === 'description' ? 'cards changed' : 'not permitted');
   expect(f.store.db.prepare('SELECT COUNT(*) FROM team_manager_replies').pluck().get()).toBe(0);
@@ -245,7 +246,8 @@ it('finds the decisive passages of a very long description among unrelated cards
     expect(cards[0]!.descriptionState).toBe('excerpt');
     expect(cards[0]!.description).toContain('Der Belag bekommt sechs Bohlen je Feld.');
     expect(cards[0]!.description).toContain('kostet die Miete elf Taler.');
-    expect(prompt.length).toBeLessThan(20_000);
+    // The matching text, and at most 24,000 characters for the openings of all other cards.
+    expect(prompt.length).toBeLessThan(45_000);
   });
 });
 
@@ -261,7 +263,7 @@ it('shares the space between several long descriptions and leaves short ones who
       const index = long.findIndex(card => card.id === item.id);
       expect(item.description).toContain(`Bohlen für Steg ${index}: ${index + 20} Stück.`);
     }
-    expect(prompt.length).toBeLessThan(20_000);
+    expect(prompt.length).toBeLessThan(25_000);
   });
 });
 
@@ -270,7 +272,7 @@ it('tells the manager when more cards match than it receives', async () => {
   for (let i = 0; i < 10; i++) f.card(`Steg ${i}`, 'Bohlen aus Lärche.');
   await f.ask('Welche Bohlen bekommt der Steg?', (cards, prompt) => {
     expect(cards).toHaveLength(8);
-    expect(prompt).toContain('2 more matching cards are not supplied');
+    expect(prompt).toContain('2 more matching cards only stand on the board');
   });
 });
 
