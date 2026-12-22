@@ -14,6 +14,7 @@ import { planningText } from './project-planning-language';
 import { TrelloImportPanel } from './TrelloImportPanel';
 import { IdeaMatchPanel } from './IdeaMatchPanel';
 import { IdeaSplitPanel } from './IdeaSplitPanel';
+import { IdeaTransferUndo } from './IdeaTransferUndo';
 import { IdeaSelectionDiscussion } from './IdeaSelectionDiscussion';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
@@ -90,6 +91,8 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
   const sort = chosenSort ?? (ideas.some((item) => item.position !== undefined) ? 'own' : 'recent');
   const [dropPlace, setDropPlace] = useState<{ id: string; after: boolean } | null>(null);
   const [placed, setPlaced] = useState('');
+  /** Right after a transfer the way back is also offered where the person is looking. */
+  const [justTransferred, setJustTransferred] = useState(false);
   const [moveProblem, setMoveProblem] = useState<{ id: string; text: string } | null>(null);
   const moving = useRef(false);
   const focusMoved = useRef<{ id: string; step: 'up' | 'down' } | null>(null);
@@ -469,7 +472,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
         {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} className="secondary-button"
           disabled={busy || dirty || loading || selectionMessagePending || !!message.trim()}
           onApplied={async () => {
-            setConversionPreview(null);
+            setConversionPreview(null); setJustTransferred(true);
             await Promise.all([reloadIdeas(), onPlanApplied?.()]);
           }} onOpenCard={onOpenCard} />}
       </div>
@@ -503,6 +506,9 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
           {ideas.length > 1 && <label>{t.order} <select aria-label={t.order} value={sort} onChange={(event) => { setSort(event.target.value as IdeaSort); setPlaced(''); setPage(1); }}>
             <option value="recent">{t.recent}</option><option value="own">{t.ownOrder}</option></select></label>}</div></div>
         <p className="sr-only" aria-live="polite">{placed}</p>
+        {!snapshot.team && (stage === 'processed' || justTransferred && stage === 'open') ? <IdeaTransferUndo key={stage} projectId={projectId} language={language} ideas={ideas}
+          disabled={busy || dirty} onBusy={setBusy} onUndone={() => Promise.all([reloadIdeas(), onPlanApplied?.()])} onOpenCard={onOpenCard}
+          onShowOpen={stage === 'open' ? undefined : () => { setJustTransferred(false); setStage('open'); setPage(1); }} /> : null}
         {loading ? <p className="ideas-muted">{t.loading}</p> : visible.length === 0 ? <p className="ideas-muted">{ideas.length ? t.noMatches : t.empty}</p> : <><p className="ideas-result-count">{boardCount(language, 'matches', visible.length)} · {Math.min((currentPage - 1) * NOTES_PER_PAGE + 1, visible.length)}–{Math.min(currentPage * NOTES_PER_PAGE, visible.length)} {t.visible}</p><div className="ideas-note-grid">{shown.map((item) => <article className={`ideas-note ${item.id === draft.id ? 'selected' : ''} ${item.id === draggingIdeaId ? 'dragging' : ''} ${selectedIdeaIds.includes(item.id) ? 'in-selection' : ''} ${sort === 'own' ? 'arranging' : ''}`} data-drop={dropPlace?.id === item.id ? dropPlace.after ? 'after' : 'before' : undefined} draggable={!busy && stageOf(item) === 'open'} onDragStart={(event) => { event.dataTransfer.setData(IDEA_DRAG_TYPE, item.id); event.dataTransfer.effectAllowed = sort === 'own' ? 'copyMove' : 'copy'; setDraggingIdeaId(item.id); }} onDragEnd={() => { setDraggingIdeaId(null); setDropActive(false); setDropPlace(null); }}
           onDragOver={(event) => {
             if (sort !== 'own' || !draggingIdeaId || draggingIdeaId === item.id) return;

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
+import type { PlanningChange, PlanningChoice, PlanningEdit, PlanningInventory } from '../shared/project-planning';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
@@ -9,6 +9,7 @@ import { ideaSplitRoles } from './idea-split';
 import { linkSynthesisSourcesToCard } from './ideas';
 import { insertManualRunDependency } from './parallel-runs';
 import { projectPauseRequested } from './project-pause';
+import { knownChoices } from './project-planning-held';
 import type { StudioStore } from './store';
 
 const changed = 'Team data changed. Reload before retrying.';
@@ -89,6 +90,22 @@ export function placeCardsFirst({ db }: StudioStore, columnId: string, cardIds: 
   [...cardIds, ...order.filter(id => !added.has(id))].forEach((id, position) => move.run(position, id));
 }
 
+/** What the last transfer made. Identifiers and classifications only, never a title or text. */
+export type TransferredIdea = { ideaId: string; cardId: string; updatedAt: string; reference: boolean; after: string[]; choice?: PlanningChoice };
+
+/** Only the last confirmed set can be taken back. The state of each card right now is what an undo compares with. */
+function rememberLast(store: StudioStore, projectId: string, edits: PlanningEdit[], cardIds: Map<string, string>, known: Map<string, PlanningChoice>) {
+  const rows = edits.map(({ id, reference, priority, area, after }): TransferredIdea => {
+    const cardId = cardIds.get(id)!, earlier = known.get(id);
+    const kind = !reference ? 'task' : earlier?.kind === 'concept' ? 'concept' : 'reference';
+    return { ideaId: id, cardId, updatedAt: store.card(cardId).updatedAt, reference: !!reference, after: after.map(parent => cardIds.get(parent)!),
+      ...((earlier || reference || area || priority !== 'none') && { choice: { id, kind, timing: 'now', priority, ...(area && { area }) } }) };
+  });
+  store.db.prepare(`INSERT INTO idea_transfers(project_id,transferred_at,rows_json) VALUES(?,?,?)
+    ON CONFLICT(project_id) DO UPDATE SET transferred_at=excluded.transferred_at, rows_json=excluded.rows_json`)
+    .run(projectId, new Date().toISOString(), JSON.stringify(rows));
+}
+
 /** The caller validates the selected dependency graph and holds an immediate transaction for the entire conversion. */
 export function localIdeaPlanning(store: StudioStore, projectId: string, change: PlanningChange): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
@@ -100,6 +117,7 @@ export function localIdeaPlanning(store: StudioStore, projectId: string, change:
       !result.ideaColumns.some(c => c.id === change.columnId) || change.edits.some(e => !open.has(e.id)))
     throw Error(TEAM_ORDER_INVALID);
   const cardIds = new Map<string, string>();
+  const known = new Map(knownChoices(store, { projectId, source: 'ideas' }).map(row => [row.id, row]));
   const stamp = store.db.prepare('UPDATE ideas SET updated_at=? WHERE project_id=? AND id=? AND card_id=?');
   for (const edit of change.edits) {
     const row = open.get(edit.id)!;
@@ -118,5 +136,6 @@ export function localIdeaPlanning(store: StudioStore, projectId: string, change:
   const created = [...cardIds.values()];
   markCardReferences(store, change.edits.flatMap(edit => edit.reference ? cardIds.get(edit.id)! : []));
   if (change.place === 'start') placeCardsFirst(store, change.columnId, created);
+  rememberLast(store, projectId, change.edits, cardIds, known);
   return { ...inventory(store, projectId).result, created: created.length, cardIds: created };
 }

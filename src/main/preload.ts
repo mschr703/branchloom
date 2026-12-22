@@ -359,6 +359,7 @@ const studio: StudioAPI = {
   splitIdea: (input) => invoke('splitIdea', input),
   undoIdeaSplit: (input) => invoke('undoIdeaSplit', input),
   orderIdea: (input) => invoke('orderIdea', input),
+  ideaTransfer: (input) => invoke('ideaTransfer', input),
   saveIdea: (input) => invoke('saveIdea', input),
   discussIdea: (input) => invoke('discussIdea', input),
   previewIdeaSelection: (input) => invoke('previewIdeaSelection', input),

@@ -577,6 +577,7 @@ export interface StudioAPI {
   splitIdea(input: import('./idea-split').IdeaSplitInput): Promise<import('./idea-split').IdeaSplitResult>;
   undoIdeaSplit(input: { projectId: string; ideaId: string }): Promise<void>;
   orderIdea(input: import('./ideas').IdeaOrderInput): Promise<void>;
+  ideaTransfer(input: import('./idea-transfer').IdeaTransferRequest): Promise<import('./idea-transfer').IdeaTransfer | null>;
   saveIdea(input: { projectId: string; id?: string; createToken?: string; title: string; body: string; category: import('./ideas').IdeaCategory; turns: DraftTurn[]; placementDraft?: import('./ideas').IdeaPlacementDraft | null }): Promise<import('./ideas').Idea>;
   discussIdea(input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: import('./ideas').IdeaCategory; recipientKey?: string }): Promise<import('./ideas').IdeaReply>;
   previewIdeaSelection(input: { projectId: string; ideaIds: string[] }): Promise<import('./ideas').IdeaSelectionPreview>;

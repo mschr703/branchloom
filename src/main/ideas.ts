@@ -173,6 +173,8 @@ export function installIdeas(db: Database.Database): void {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_create_token ON ideas(create_token) WHERE create_token IS NOT NULL');
   installIdeaSplits(db);
   installIdeaOrder(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS idea_transfers (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, transferred_at TEXT NOT NULL, rows_json TEXT NOT NULL)`);
 }
 
 export function listIdeas(store: StudioStore, projectId: string): Idea[] {
