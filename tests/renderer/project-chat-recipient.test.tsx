@@ -10,15 +10,23 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 const first = { key: 'a'.repeat(64), name: 'Fritz', model: 'model-a', effort: 'low' };
 const second = { key: 'b'.repeat(64), name: 'Elise', model: 'model-b', effort: 'high' };
 
-async function setup(history?: 'legacy' | 'same' | 'different') {
+type ChatProps = Partial<Parameters<typeof ProjectChat>[0]>;
+type Profile = typeof first;
+
+async function setup(history?: 'legacy' | 'same' | 'different', start: { active?: boolean; props?: ChatProps; saved?: Profile | null; hold?: boolean } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  let recipient = first;
+  let recipient: Profile | null = start.saved === undefined ? first : start.saved;
+  // A held read stands for a busy main process. The chat is visible, its profile is not known yet.
+  const held: Array<() => void> = [];
   const snapshot = { project: { id: 'local', name: 'Radverleih' }, columns: [], cards: [{ id: 'c1', title: 'Räder' }],
     sessions: [], workflows: [], notes: [], queue: { state: 'off' },
     agents: [first, second].map(({ name, model }) => ({ id: name, name, model, kind: 'codex', enabled: true, command: 'codex', args: [] })),
   } as unknown as ProjectSnapshot;
   const api = {
-    workflowAgentSettings: vi.fn(async () => ({ agentId: recipient.name, model: recipient.model, effort: recipient.effort, recipient })),
+    workflowAgentSettings: vi.fn(async () => {
+      if (start.hold) await new Promise<void>(resolve => held.push(resolve));
+      return { agentId: recipient?.name ?? null, model: recipient?.model ?? null, effort: recipient?.effort ?? null, recipient };
+    }),
     saveWorkflowAgentSettings: vi.fn(async (value: { agentId: string }) => {
       recipient = value.agentId === second.name ? second : first;
       return value;
@@ -35,10 +43,10 @@ async function setup(history?: 'legacy' | 'same' | 'different') {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  const render = (active = true) => act(async () => root.render(<UiLanguageContext.Provider value="de">
-    <ProjectChat snapshot={snapshot} active={active} />
+  const render = (active = true, props: ChatProps = {}) => act(async () => root.render(<UiLanguageContext.Provider value="de">
+    <ProjectChat snapshot={snapshot} active={active} {...props} />
   </UiLanguageContext.Provider>));
-  await render();
+  await render(start.active, start.props);
   const field = host.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
   const button = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!;
   const click = (selector: string) => act(async () => button(selector).click());
@@ -46,7 +54,8 @@ async function setup(history?: 'legacy' | 'same' | 'different') {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  return { api, host, field, click, button, type, render, change: () => { recipient = second; } };
+  const profileLoaded = () => act(async () => { for (const resolve of held.splice(0)) resolve(); });
+  return { api, host, field, click, button, type, render, profileLoaded, change: () => { recipient = second; } };
 }
 
 it('keeps a private template when the backend refuses a stale profile, then needs consent and a separate send', async () => {
@@ -131,4 +140,82 @@ it.each(['legacy', 'same', 'different'] as const)('checks a restored %s history 
   expect(api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recipientKey: first.key,
     turns: [{ role: 'user', text: 'Frage' }, { role: 'assistant', text: 'Antwort' }, { role: 'user', text: 'Neue Frage' }],
   }));
+});
+
+const fromFeed = { followUp: 'Warum ist der Lauf gescheitert?', followRun: { cardId: 'c1', sessionId: 'run-1' }, onFollowUpUsed: () => undefined };
+
+it.each([
+  ['a feed question opening the chat', async (chat: Awaited<ReturnType<typeof setup>>) => { await chat.render(true, fromFeed); }, fromFeed.followUp],
+  ['an example question', async (chat: Awaited<ReturnType<typeof setup>>) => {
+    await chat.render();
+    await chat.click('.project-chat-prompts > button:last-child');
+  }, 'Was ist zu den letzten Änderungen belegt?'],
+])('sends %s to the first profile shown without a false warning', async (_name, begin, text) => {
+  const chat = await setup(undefined, { active: false, hold: true });
+  await begin(chat);
+  // Nothing can leave while the recipient is unknown.
+  expect(chat.field.value).toBe(text);
+  expect(chat.field.disabled).toBe(true);
+  expect(chat.button('.chat-send').disabled).toBe(true);
+  expect(chat.host.querySelector('.project-chat-destination')).toBeNull();
+  await chat.profileLoaded();
+  expect(chat.host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · model-a · low');
+  expect(chat.field.value).toBe(text);
+  expect(chat.api.discussProject).not.toHaveBeenCalled();
+  await chat.click('.chat-send');
+  expect(chat.api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    recipientKey: first.key, turns: [{ role: 'user', text }],
+  }));
+});
+
+it('still asks when the profile changes after an early draft was shown with its recipient', async () => {
+  const { api, host, field, button, click, render, profileLoaded, change } = await setup(undefined, { active: false, hold: true });
+  await render(true, fromFeed);
+  await profileLoaded();
+  expect(button('.chat-send').disabled).toBe(false);
+  await render(false, fromFeed);
+  change();
+  await render(true, fromFeed);
+  expect(button('.chat-send').disabled).toBe(true);
+  await profileLoaded();
+  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · model-b · high');
+  expect(host.querySelector('.project-chat-destination [role=alert]')).not.toBeNull();
+  expect(field.value).toBe(fromFeed.followUp);
+  expect(button('.chat-send').disabled).toBe(true);
+  await click('.project-chat-destination button');
+  expect(api.discussProject).not.toHaveBeenCalled();
+  await click('.chat-send');
+  expect(api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recipientKey: second.key }));
+});
+
+it('still asks before an early draft continues a conversation with another profile', async () => {
+  const { api, host, button, render, profileLoaded } = await setup('different', { active: false, hold: true });
+  await render(true, fromFeed);
+  await profileLoaded();
+  expect(host.querySelector('.project-chat-destination [role=alert]')).not.toBeNull();
+  expect(button('.chat-send').disabled).toBe(true);
+  expect(api.discussProject).not.toHaveBeenCalled();
+});
+
+it('takes the first deliberate agent choice as consent for the waiting question, but not a second one', async () => {
+  const { api, host, field, button, click, render, change } = await setup(undefined, { saved: null });
+  await click('.project-chat-prompts > button:last-child');
+  const text = field.value;
+  expect(text).not.toBe('');
+  expect(field.disabled).toBe(true);
+  const select = document.querySelector<HTMLSelectElement>('.project-agent-picker select')!;
+  await act(async () => {
+    select.value = first.name;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLButtonElement>('.project-agent-picker .secondary-button')!.click());
+  expect(host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · model-a · low');
+  expect(field.value).toBe(text);
+  expect(button('.chat-send').disabled).toBe(false);
+  await render(false);
+  change();
+  await render();
+  expect(host.querySelector('.project-chat-destination [role=alert]')).not.toBeNull();
+  expect(button('.chat-send').disabled).toBe(true);
+  expect(api.discussProject).not.toHaveBeenCalled();
 });

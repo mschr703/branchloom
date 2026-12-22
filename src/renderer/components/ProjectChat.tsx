@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { feedCopy } from './agent-feed-copy';
 import { projectChatText } from './project-chat-language';
 import { languageLocale } from '../language';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpLeft, ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, ListChecks, LockKeyhole, Plus, Trash2, Clock3 } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -72,6 +72,12 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     else if (!message.trim()) bindDraft(recipient?.key);
     updateMessage(text);
   }
+  // A feed link or example question can begin a draft while the profile is still loading. It has no
+  // previous recipient, so it belongs to the first one shown. Every later change still needs consent.
+  const showRecipient = useCallback((next: ProjectChatRecipient | null | undefined) => {
+    setRecipient(next);
+    if (next) bindDraft(key => key ?? next.key);
+  }, []);
   const [agentReady, setAgentReady] = useState(false);
   const [queueOnly, setQueueOnly] = useState(false);
   const [reply, setReply] = useState<ProjectChatReply | null>(null);
@@ -524,7 +530,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
                 }
               }} placeholder={!agentReady && queueOnly ? t.queue : t.privatePlaceholder} />
             <div className="project-chat-tools">
-              <IdeaAgentSetup key={recipientEpoch} agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} onRecipient={setRecipient}
+              <IdeaAgentSetup key={recipientEpoch} agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} onRecipient={showRecipient}
                 onConfigured={() => { setQueueOnly(false); messageField.current?.focus(); }}
                 disabled={busy} context="project" active={active} />
               {!runScope && onQueueCommand && !agentReady && <button type="button" className="project-chat-queue" title={t.queue}

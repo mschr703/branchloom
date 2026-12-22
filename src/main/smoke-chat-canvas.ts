@@ -43,12 +43,18 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
     const floating = await wait(() => document.querySelector('.project-chat-layer.dock[open]:not(:modal)'), 'floating chat');
     if (getComputedStyle(floating).pointerEvents !== 'none' || getComputedStyle(chat).pointerEvents !== 'auto' ||
         floating.querySelector('.project-chat-backdrop')) throw Error('Chat intercepts clicks outside the window');
-    const question = chat.querySelector('#project-chat-message');
+    // The field stays hidden and locked until the saved recipient has loaded. Nobody can type before that.
+    const question = await wait(() => chat.querySelector('#project-chat-message:enabled:not([hidden])'), 'usable question field');
     const questionSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-    if (!question || !questionSetter) throw new Error('Project question editor is unavailable.');
+    if (!questionSetter) throw new Error('Project question editor is unavailable.');
     questionSetter.call(question, 'Kanban BRANCHLOOM_CHAT_CANVAS_SMOKE');
     question.dispatchEvent(new Event('input', { bubbles: true }));
-    const ask = await wait(() => chat.querySelector('.project-chat-compose button[type="submit"]:not([disabled])'), 'ask action');
+    const ask = await wait(() => {
+      const recipient = chat.querySelector('.project-chat-destination');
+      if (recipient?.querySelector('[role="alert"]')) throw new Error('A new question to the unchanged recipient needs another confirmation.');
+      return recipient?.textContent.includes('Synthetic canvas executor') &&
+        chat.querySelector('.project-chat-compose button[type="submit"]:not([disabled])');
+    }, 'ask action for the shown recipient');
     ask.click();
     const draft = await wait(() => chat.querySelector('.project-chat-draft'), 'sourced canvas outline');
     const stage = document.querySelector('.project-stage');

@@ -123,13 +123,13 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
     privateScope.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'private project chat');
-    const field = chat.querySelector('#project-chat-message');
+    // Type like a person would, after the saved recipient has loaded and unlocked the field.
+    const field = await wait(() => chat.querySelector('#project-chat-message:enabled:not([hidden])'), 'usable private chat editor');
     const setText = (element, value) => {
       const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value);
       element.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    if (!field) throw new Error('The private Project Chat editor is missing.');
     setText(field, 'Ich habe Idee X, adde die · BRANCHLOOM_CHAT_IDEA_SMOKE');
     const discuss = await wait(() => [...chat.querySelectorAll('.project-chat-compose-actions button')]
       .find((button) => button.textContent?.trim() === 'Als Idee besprechen' && !button.disabled), 'explicit idea discussion action');
