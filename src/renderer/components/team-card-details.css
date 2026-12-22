@@ -1,0 +1,67 @@
+.remote-team-card-detail > header {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 10px;
+}
+.remote-team-card-detail > header h3 { font-size: 20px; font-weight: 600; }
+.remote-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 0 0 12px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.remote-card-actions :is(.text-button, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 6px 5px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  min-height: 32px;
+  color: var(--muted);
+  white-space: normal;
+  text-align: left;
+}
+.remote-card-actions button:hover { color: var(--text); background: color-mix(in srgb, currentColor 6%, transparent); }
+.remote-card-actions svg { flex-shrink: 0; width: 15px; height: 15px; }
+.remote-team-card-detail :is(.team-card-brief, .remote-card-next) {
+  margin-bottom: 18px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.remote-team-card-detail :is(.team-card-brief, .remote-card-next, .team-card-draft-heading) h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 4px;
+  color: var(--text);
+}
+.team-card-brief h4 small, .team-card-brief .brief-state { font-size: 12px; font-weight: 400; color: var(--muted); }
+.team-card-brief p { margin: 0; white-space: pre-wrap; }
+.team-card-brief p.is-short {
+  display: -webkit-box;
+  -webkit-line-clamp: 7;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.team-card-brief button.text-button { font-size: 12px; margin-top: 6px; padding: 2px 0; }
+.remote-team-card-detail .team-card-draft { margin: 18px 0; }
+.remote-team-card-detail .team-card-draft textarea { min-height: 104px; }
+.remote-team-card-detail .team-card-draft-heading p { margin: 0; }
+.remote-team-card-detail .team-card-draft-heading { flex-wrap: wrap; margin-bottom: 8px; }
+.remote-team-card-detail .team-card-presence { margin-bottom: 6px; }
+.remote-team-card-detail .team-card-presence-state[data-state="live"] { font-size: 0; gap: 0; }
+.remote-team-card-detail .team-card-presence:has(> [data-state="live"]:only-child) { position: absolute; clip-path: inset(50%); }
+@media (max-width: 550px) {
+  .remote-card-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+  .remote-card-actions button { min-height: 40px; }
+}

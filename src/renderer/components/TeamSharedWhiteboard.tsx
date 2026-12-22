@@ -21,7 +21,7 @@ import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtect
 import type { TeamPlanRequest, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
-import { whiteboardKey, WhiteboardShortcuts } from './WhiteboardShortcuts';
+import { whiteboardFit, whiteboardKey, WhiteboardShortcuts } from './WhiteboardShortcuts';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
 import '@xyflow/react/dist/style.css';
 import './team-shared-whiteboard.css';
@@ -1110,7 +1110,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   }
   const shortcuts = {
     selectAll: shortcutsEnabled && snapshot?.nodes.length ? () => selectBoxes(true) : undefined,
-    fit: () => { void flowApi.current?.fitView({ padding: 0.18, maxZoom: 1 }); },
+    fit: () => { void flowApi.current?.fitView(whiteboardFit); },
     note: shortcutsEnabled && writable ? () => placeShape('note') : undefined,
     text: shortcutsEnabled && writable ? () => placeShape('text') : undefined,
     column: shortcutsEnabled && canChangeColumns ? () => createColumn() : undefined,
@@ -1268,7 +1268,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             ? { nodes: [{ id: openNodeId }], padding: 0.25, maxZoom: 1.15 } : { maxZoom: 1 }}
           minZoom={0.1} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} />
           {snapshot.lines?.length ? <WhiteboardFreeLineLayer lines={snapshot.lines} /> : null}
-          <Controls showInteractive={false} /></ReactFlow>
+          <Controls showInteractive={false} fitViewOptions={whiteboardFit} /></ReactFlow>
           : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
         {peers.length > 0 && <div className="team-wb-presence" role="group" aria-label="Andere Mitglieder am Whiteboard">
           {peers.map(({ memberId, displayName, nodeIds }) => {

@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Keyboard, Scan, SquareDashedMousePointer } from 'lucide-react';
 import { useWorkspaceText } from '../workspace-language';
 
+// React Flow interprets numeric padding in pixels. Leave room on every side, even in a narrow pane.
+export const whiteboardFit = { padding: '8%', maxZoom: 1 } as const;
+
 type Actions = {
   selectAll?: () => void; fit: () => void; note?: () => void; text?: () => void; column?: () => void;
   list?: () => void; line?: () => void; connect?: () => void; escape?: () => void;

@@ -1,4 +1,5 @@
 import { ProjectPlanningButton } from './ProjectPlanning';
+import { BoardTools, ResetBoardFilters } from './BoardTools';
 import { BoardReviews, ReviewFilter, ReviewMarks, ReviewRail, ReviewToggle, useReviewTargets } from './BoardReviews';
 import { useBoardReviewData } from './useBoardReviewData';
 import { useBoardCardDrag } from '../use-board-card-drag';
@@ -417,18 +418,22 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       {memberActivity && snapshot.team && <HostedAgentExchange language={language} snapshot={snapshot}
         activity={memberActivity} animate={boardLayout === 'kanban' && !selected && !draggingCardId}
         onOpenCard={openBoardCard} />}
+      <div className="board-header-tools">
       <button className="project-pause-button" type="button" aria-label={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} title={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} disabled={runPauseState === 'requested'} onClick={() => void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: runPauseState === 'active' }))}>{runPauseState === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')}</span></button>
-    </div>
-    {runningSessions.length > 0 || Boolean(decisionCount) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'agents', runningSessions.length)}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> {card?.title ?? t('task')}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} {t('more')}</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
-    <div className="board-toolbar board-header-actions">
-      <nav className="board-view-tabs" data-planning-view="board" aria-label={t('views')}><span className="is-active" aria-current="page">{t('board')}</span><button type="button" onClick={() => onNavigate?.('ideas')}>{t('ideas')}</button><button type="button" onClick={() => onNavigate?.('workflows')}>{t('workflows')}</button></nav>
-      <div className="board-header-tools"><details className="board-more-tools"><summary><MoreHorizontal size={17} aria-hidden="true" /> {t('moreActions')}</summary><div className="board-more-tools-content">
-        {!snapshot.team && <ProjectPlanningButton scope={{ projectId: snapshot.project.id }} language={language} className="secondary-button"
+        <BoardTools language={language}>
+          <button type="button" className="secondary-button" onClick={event => {
+            event.currentTarget.closest('details')!.open = false;
+            setVisibility(visibility === 'archived' ? 'active' : 'archived');
+          }}><Archive size={16} aria-hidden />{visibility === 'archived' ? t('activeCards') : t('archive') + ' (' + archivedCount + ')'}</button>
+        {!snapshot.team && <ProjectPlanningButton boardMenu scope={{ projectId: snapshot.project.id }} language={language} className="secondary-button"
           disabled={bulkMode || bulkBusy} onApplied={onTeamCardChanged} />}
-        <button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title={t('prepareHint')}><MessageCircle size={16} /> {t('prepare')}</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> {t('trello')}</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} /></div></details>
-        {visibility !== 'archived' && defaultCreateColumn ? <button className="board-new-task primary-button" type="button" onClick={() => { setCreatingIn(defaultCreateColumn.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />{t('newTask')}</button> : null}
+        <button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title={t('prepareHint')}><MessageCircle size={16} /> {t('prepare')}</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> {t('trello')}</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} />
+          <nav className="board-view-tabs" data-planning-view="board" aria-label={t('views')}><button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onNavigate?.('ideas'); }}>{t('ideas')}</button><button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; onNavigate?.('workflows'); }}>{t('workflows')}</button></nav>
+        </BoardTools>
+        {visibility !== 'archived' && defaultCreateColumn ? <button className="board-new-task primary-button" type="button" onClick={() => { setCreatingIn(defaultCreateColumn.id); setTitle(''); }}><Plus size={16} aria-hidden="true" />{t('newCard')}</button> : null}
       </div>
     </div>
+    {runningSessions.length > 0 || Boolean(decisionCount) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'agents', runningSessions.length)}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> {card?.title ?? t('task')}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} {t('more')}</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label={t('filters')}>
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} language={language} />
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchHint')} aria-label={t('search')} aria-describedby="board-filter-help" /></label>
@@ -441,7 +446,12 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       <ReviewFilter model={reviews} />
       </div></details>
       <ReviewToggle />
-      {filtersActive ? <span className="board-filter-count" role="status" aria-live="polite">{boardCount(language, 'matches', visibleCards.length)}</span> : null}
+      {filtersActive && <ResetBoardFilters language={language} count={visibleCards.length}
+        labels={[filterPriority && t(filterPriority), filterLabel, columns.find(column => column.id === filterColumnId)?.name ?? '',
+          visibility === 'archived' ? t('archive') : visibility === 'all' ? t('allCards') : '', reviews.filter ? reviews.t('checks') : '']}
+        reset={() => {
+          setQuery(''); setFilterPriority(''); setFilterLabel(''); setFilterColumnId(''); setVisibility('active'); reviews.setFilter('');
+        }} />}
       {boardLayout === 'kanban' && selectableCards.length > 0 ? <button className="board-selection-toggle secondary-button" type="button" aria-pressed={bulkMode} onClick={() => { setBulkMode((current) => !current); setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }}>{bulkMode ? t('selectDone') : t('selectCards')}</button> : null}
       {workflowEvidenceError ? <span className="board-workflow-error" role="status">{t('partialWorkflow')} <button type="button" onClick={() => setWorkflowEvidenceRetry((value) => value + 1)}>{t('reload')}</button></span> : null}
       <span id="board-filter-help" className="sr-only">{boardLayout === 'kanban'

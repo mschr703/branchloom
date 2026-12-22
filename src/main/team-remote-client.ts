@@ -69,6 +69,8 @@ import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
 import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
+import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
+import { checkedBriefRequest, checkedCardBrief } from './team-card-brief';
 import type { TeamCardDraft } from './team-card-draft';
 import type { TeamCardPlanningDecisionList, TeamCardPlanningRequest, TeamCardPlanningSource } from './team-card-planning-requests';
 import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
@@ -167,6 +169,7 @@ function checkedPlanningSource(value: unknown, requestId: string, cardId: string
 }
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
+const unsupportedCardBrief = Symbol('unsupportedCardBrief');
 function checkedStepDigest(value: unknown): { stepDigest?: string } {
   if (value === undefined) return {};
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw Error(STEP_CHANGED);
@@ -1261,6 +1264,12 @@ export class TeamRemoteClient {
         canAcceptPlan: project.canAcceptPlan };
     });
     return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }) };
+  }
+
+  async cardBrief(input: TeamCardBriefRequest): Promise<TeamCardBrief | null> {
+    const scope = checkedBriefRequest(input);
+    const result = await this.projectRead(scope, '/v1/projects/' + scope.projectId + '/cards/' + scope.cardId + '/brief', scope);
+    return result === unsupportedCardBrief ? null : checkedCardBrief(scope, result);
   }
 
   async cardDraft(input: TeamDraftTarget & { expectedMemberId?: string }): Promise<TeamCardDraft> {
@@ -3273,6 +3282,11 @@ export class TeamRemoteClient {
     if ([429, 502, 503, 504].includes(response.status) && /\/member-runs\/[a-f0-9-]+\/report$/i.test(path)) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error('Coordinator is unavailable.');
+    }
+    // Older coordinators have no single-card endpoint. Never fall back to a draft.
+    if ([404, 405, 501].includes(response.status) && /\/cards\/[0-9a-f-]{36}\/brief$/i.test(path)) {
+      await response.body?.cancel().catch(() => undefined);
+      return unsupportedCardBrief;
     }
     if (!response.ok && path.endsWith('/plan-snapshot')) {
       if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');

@@ -1,0 +1,46 @@
+:root[data-theme] .board-page .board-project-masthead { flex-wrap: wrap; column-gap: 12px; row-gap: 6px; }
+:root[data-theme] .board-page .board-project-identity { flex: 1 1 150px; }
+:root[data-theme] .board-project-masthead .board-header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+:root[data-theme] .board-project-masthead .board-more-tools > summary { min-width: 34px; padding-inline: 8px; justify-content: center; }
+:root[data-theme] .board-project-masthead .board-more-tools-content { width: min(250px, calc(100vw - 32px)); }
+:root[data-theme] .board-project-masthead .board-more-tools-content > button,
+:root[data-theme] .board-project-masthead .board-view-tabs > button {
+  min-height: 36px;
+  width: 100%;
+  padding: 6px 9px;
+  justify-content: start;
+  color: var(--text);
+  white-space: normal;
+  text-align: left;
+  font-size: 13px;
+}
+:root[data-theme] .board-project-masthead .board-view-tabs {
+  display: grid;
+  gap: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+:root[data-theme] .board-project-masthead .board-more-tools-content > button:hover,
+:root[data-theme] .board-project-masthead .board-view-tabs > button:hover { background: var(--surface-2); }
+.board-archive-pending { color: var(--text); font-weight: 600; }
+:root[data-theme] .board-page .board-filters .review-toggle { justify-content: center; padding: 0; min-width: 34px; }
+:root[data-theme] .board-page .board-active-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 0;
+}
+.board-active-filters > span { flex: none; }
+.board-active-filters > bdi { max-width: 19ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-active-filters > button { flex: none; }
+:root[data-theme] .board-project-masthead summary:focus-visible,
+:root[data-theme] .board-active-filters > button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 760px) {
+  :root[data-theme] .board-page .board-project-masthead { position: relative; }
+  :root[data-theme] .board-page .board-project-masthead .board-more-tools { position: static; }
+  :root[data-theme] .board-page .board-project-masthead .board-more-tools-content { right: 0; max-width: 100%; }
+  :root[data-theme] .board-page .board-filters .board-active-filters { grid-column: 1 / -1; }
+  :root[data-theme] .board-project-masthead .board-more-tools > summary { min-height: 40px; }
+}

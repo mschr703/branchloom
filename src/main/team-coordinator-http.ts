@@ -56,6 +56,7 @@ import { teamRunGates, TEAM_RUN_BLOCKED } from './team-run-gate';
 import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
+import { checkedBriefRequest, readTeamCardBrief } from './team-card-brief';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import type { TeamBoardMaintenance } from './team-whiteboard-auto-fill';
 import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation,
@@ -1270,6 +1271,15 @@ export class TeamCoordinatorHttp {
           state: value.state as 'running' | 'succeeded' | 'failed',
           exitCode: value.exitCode as number | null | undefined,
           changedPaths: value.changedPaths as string[] | undefined }) });
+      }
+      const cardBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/brief$/.exec(path);
+      if (cardBrief && request.method === 'POST') {
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        const input = checkedBriefRequest(await body(request, 2048));
+        if (input.projectId !== cardBrief[1] || input.cardId !== cardBrief[2]) throw Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, readTeamCardBrief(this.store, actorCredential, input));
       }
       const draft = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft$/.exec(path);
       const draftEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft\/events$/.exec(path);

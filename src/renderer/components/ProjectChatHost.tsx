@@ -65,7 +65,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
     lastColumn.current = null;
     if (focusChat) {
       // Prefer the composer, or a toolbar control while a team is checking access.
-      const fields = dialog.querySelectorAll<HTMLElement>('#work-message:enabled, #project-chat-message:enabled, #team-discussion-body:enabled');
+      const fields = dialog.querySelectorAll<HTMLElement>('#work-message:enabled, #project-chat-message:enabled, #cloud-private-message:enabled, #team-discussion-body:enabled');
       const composer = Array.from(fields).find(field => !field.closest('[hidden], [inert]'));
       const target = composer ?? dialog.querySelector<HTMLElement>('.project-chat-scope button[aria-current], .project-chat-close');
       target?.focus({ preventScroll: true });

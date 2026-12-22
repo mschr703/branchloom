@@ -13,12 +13,55 @@ function git(cwd: string, args: string[]): void {
 }
 
 /** Run with the synthetic library fixture. Use real browser pointer capture at the current canvas zoom. */
-async function checkBoxConnection(window: BrowserWindow, sourceId: string, targetId: string, capture: string) {
+async function checkBoxConnection(window: BrowserWindow, sourceId: string, targetId: string, capture: string, width: number, height: number) {
   const contents = window.webContents;
+  const checkFit = (action: string, expectedZoom?: number): Promise<number> => contents.executeJavaScript(`(async () => {
+    const pane = document.querySelector('.wb-canvas .react-flow');
+    const zoom = () => new DOMMatrix(getComputedStyle(pane.querySelector('.react-flow__viewport')).transform).a;
+    const expected = ${expectedZoom ?? 'null'};
+    let stable = 0;
+    for (let i = 0; i < 80; i++) {
+      await new Promise(resolve => setTimeout(resolve, 40));
+      const bounds = pane.getBoundingClientRect();
+      const boxes = [...pane.querySelectorAll('.react-flow__node.wb-node')];
+      const fits = (expected === null || Math.abs(zoom() - expected) < .001) && boxes.length === 6 && boxes.every(node => {
+        const box = node.getBoundingClientRect();
+        return box.width && box.height && box.left >= bounds.left && box.right <= bounds.right &&
+          box.top >= bounds.top && box.bottom <= bounds.bottom;
+      });
+      stable = fits ? stable + 1 : 0;
+      if (stable >= 5) return zoom();
+    }
+    const rect = node => { const r = node.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); };
+    throw new Error('Whiteboard ${action} did not fit all six boxes at ' + innerWidth + '×' + innerHeight +
+      JSON.stringify({ pane: rect(pane), zoom: zoom(), boxes: [...pane.querySelectorAll('.react-flow__node')].map(rect) }));
+  })()`);
+  await contents.executeJavaScript(`(async () => {
+    document.querySelector('.language-suggestion .icon-button')?.click();
+    const canvas = document.querySelector('.wb-canvas');
+    // setContentSize can return before the renderer receives the native resize.
+    for (let i = 0; innerWidth !== ${width} || innerHeight !== ${height}; i++) {
+      if (i >= 200) throw new Error('Whiteboard renderer did not reach ${width}×${height}: ' + [innerWidth, innerHeight]);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    canvas.scrollIntoView({ block: 'center', behavior: 'instant' });
+    canvas.querySelector('.react-flow__controls-fitview').click();
+  })()`);
+  const buttonZoom = await checkFit('button');
+  await contents.executeJavaScript(`(async () => {
+    const canvas = document.querySelector('.wb-canvas');
+    canvas.querySelector('.react-flow__controls-zoomin').click();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    if (new DOMMatrix(getComputedStyle(canvas.querySelector('.react-flow__viewport')).transform).a <= ${buttonZoom} + .01)
+      throw new Error('Whiteboard could not change zoom before the F shortcut.');
+    canvas.focus({ preventScroll: true });
+  })()`);
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'F' });
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'F' });
+  await checkFit('F', buttonZoom);
   const points = await contents.executeJavaScript(`(async () => {
     const canvas = document.querySelector('.wb-canvas');
-    document.querySelector('.language-suggestion .icon-button')?.click();
-    canvas.scrollIntoView({ block: 'center', behavior: 'instant' });
     const zoomOut = canvas.querySelector('.react-flow__controls-zoomout');
     const viewport = canvas.querySelector('.react-flow__viewport');
     const readZoom = () => new DOMMatrix(getComputedStyle(viewport).transform).a;
@@ -212,7 +255,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       Number.isInteger(captureHeight) && captureHeight >= 650 && captureHeight <= 1400) {
       if (gesture) window.setContentSize(captureWidth, captureHeight);
       else window.setSize(captureWidth, captureHeight);
-      await runRenderer(`(async () => {
+      if (!gesture) await runRenderer(`(async () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         document.querySelector('.react-flow__controls-fitview')?.click();
         await new Promise((resolve) => setTimeout(resolve, 600));
@@ -260,7 +303,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (libraryCapturePath && gesture) {
       const target = before.nodes.find(node => node.title === 'Start / Finish');
       if (!target) throw new Error('Missing Whiteboard target fixture.');
-      await checkBoxConnection(window, saved.id, target.id, libraryCapturePath);
+      await checkBoxConnection(window, saved.id, target.id, libraryCapturePath, captureWidth, captureHeight);
       const current = whiteboardSnapshot(store, project.id);
       if (JSON.stringify(current) !== JSON.stringify(before)) throw new Error('A Whiteboard gesture changed the saved plan.');
       return;

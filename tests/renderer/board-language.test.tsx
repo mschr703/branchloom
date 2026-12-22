@@ -24,11 +24,11 @@ const board = { columns: [{ id: 'c', name: 'Trail', startsAgent: false }],
 } as CollaborativeTeamBoard;
 
 it.each([
-  ['de', 'Karten suchen', 'Neue Aufgabe', 'Tabelle', 'Dringend', 'Nächster Schritt', 'Agentensitzungen', 'Nicht zugewiesen'],
-  ['en', 'Search cards', 'New task', 'Table', 'Urgent', 'Next step', 'Agent sessions', 'Unassigned'],
-  ['fr', 'Rechercher des cartes', 'Nouvelle tâche', 'Tableau', 'Urgente', 'Étape suivante', 'Sessions d’agents', 'Non attribuée'],
-  ['zh-CN', '搜索卡片', '新建任务', '表格', '紧急', '下一步', '智能体会话', '未分配'],
-  ['ru', 'Найти карточки', 'Новая задача', 'Таблица', 'Срочный', 'Следующий шаг', 'Сеансы агентов', 'Не назначено'],
+  ['de', 'Karten suchen', 'Neue Karte', 'Tabelle', 'Dringend', 'Nächster Schritt', 'Agentensitzungen', 'Nicht zugewiesen'],
+  ['en', 'Search cards', 'New card', 'Table', 'Urgent', 'Next step', 'Agent sessions', 'Unassigned'],
+  ['fr', 'Rechercher des cartes', 'Nouvelle carte', 'Tableau', 'Urgente', 'Étape suivante', 'Sessions d’agents', 'Non attribuée'],
+  ['zh-CN', '搜索卡片', '新建卡片', '表格', '紧急', '下一步', '智能体会话', '未分配'],
+  ['ru', 'Найти карточки', 'Новая карточка', 'Таблица', 'Срочный', 'Следующий шаг', 'Сеансы агентов', 'Не назначено'],
 ] as const)('shows local and shared board controls and both tables in %s', (language, search, create, table, priority, next, sessions, unassigned) => {
   const local = renderToStaticMarkup(<BoardView snapshot={snapshot} mutate={vi.fn()} language={language} />);
   const remote = renderToStaticMarkup(<RemoteTeamBoardView workspaceId="w" projectId="p" projectName="Atlas"

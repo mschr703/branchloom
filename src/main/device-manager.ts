@@ -17,6 +17,8 @@ import { obviousTerminalColumnName } from '../shared/review-destination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../shared/team-manager-coordination';
 import { cloudAccountOrigin } from './cloud-account-origin';
+import { CloudPrivateChat, runPrivateChat } from './cloud-private-chat';
+import type { PrivateChatRequest } from '../shared/cloud-private-chat';
 import { checkedDeviceManagerField, checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager } from './device-manager-cli';
 import { projectPauseRequested } from './project-pause';
 import { relevantTitles } from './project-card-context';
@@ -45,6 +47,7 @@ type Pending = { scope: DeviceManagerScope; agentId: string; digest: string; app
   deputy?: TeamManagerDeputy; specialistDecision?: string; offers: Array<{ approval: string; agentId: string }> };
 type Active = Pick<Pending, 'scope' | 'agentId' | 'offers' | 'deputy'> & {
   controller: AbortController; followup?: () => Promise<boolean>;
+  personal?: { ticket: string; check: () => Promise<boolean> };
 };
 const limit = 5;
 const day = 86_400_000;
@@ -207,6 +210,7 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
 
 /** Advice uses authenticated reads. Only the separate deputy command can change the appointment on the server. */
 export class DeviceManagerService {
+  private readonly personalChat: CloudPrivateChat;
   private readonly permissions: ManagerDelegations;
   private readonly secret = randomBytes(32);
   private preparing?: DeviceManagerScope;
@@ -259,8 +263,28 @@ export class DeviceManagerService {
 
   constructor(private readonly store: StudioStore, private readonly connections: Pick<TeamConnectionStore, 'get'>,
     private readonly remote: Remote, private readonly origin: string | null, private readonly run = runDeviceManager,
-    private readonly platform: NodeJS.Platform = process.platform, private readonly review = runTeamSpecialist) {
+    private readonly platform: NodeJS.Platform = process.platform, private readonly review = runTeamSpecialist,
+    ask = runPrivateChat) {
     this.permissions = new ManagerDelegations(store, origin);
+    this.personalChat = new CloudPrivateChat(store, remote, origin, {
+      connection: async scope => (await this.connection(scope, true)).token,
+      budget: scope => this.budget(scope),
+      cancel: ticket => {
+        if (this.active?.personal?.ticket === ticket) this.active.controller.abort(errors.cancelled);
+      },
+      run: async (scope, ticket, connection, check, agent, prompt, withCard) => {
+        if (this.busy) fail(errors.busy);
+        const controller = new AbortController();
+        const active: Active = { scope, agentId: agent.id, controller, offers: [], personal: { ticket, check } };
+        this.active = active;
+        try {
+          this.charge(scope);
+          const answer = await this.invoke(active, connection, () => ask(agent, controller.signal, prompt, withCard));
+          if (controller.signal.aborted) fail(controller.signal.reason);
+          return answer;
+        } finally { this.active = undefined; }
+      },
+    });
     store.db.exec(`CREATE TABLE IF NOT EXISTS device_manager_profiles (
       scope TEXT PRIMARY KEY, agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL, revision INTEGER NOT NULL
     );
@@ -296,11 +320,16 @@ export class DeviceManagerService {
       ...(deputy?.assignment ? { deputy: deputy.assignment, assignmentRevision: deputy.revision } : {}), ...this.budget(scope) };
   }
 
-  private async connection(scope: DeviceManagerScope) {
+  async cloudPrivateChat(input: PrivateChatRequest) {
+    try { return await this.personalChat.handle(input); }
+    catch (reason) { throw safeFailure(reason); }
+  }
+
+  private async connection(scope: DeviceManagerScope, personal = false) {
     if (this.platform !== 'win32' || !cloudAccountOrigin(this.origin)) fail(errors.denied);
     const current = await this.connections.get(scope.workspaceId);
     if (!current || current.workspaceId !== scope.workspaceId || current.memberId !== scope.memberId
-      || (current.role !== 'owner' && !this.remote.teamManagerDeputy) || current.coordinatorUrl !== this.origin + '/cloud'
+      || (!personal && current.role !== 'owner' && !this.remote.teamManagerDeputy) || current.coordinatorUrl !== this.origin + '/cloud'
       || !/^[A-Za-z0-9_-]{43}$/.test(current.credential)) fail(errors.denied);
     return { owner: current.role === 'owner', token: createHmac('sha256', this.secret).update(JSON.stringify([
       current.coordinatorUrl, current.workspaceId, current.memberId, current.credential, current.role,
@@ -617,7 +646,7 @@ export class DeviceManagerService {
       checking = true;
       try {
         if (projectPauseRequested(this.store, scope.projectId)) controller.abort(errors.cancelled);
-        else if ((await this.connection(scope)).token !== connection && !finished) controller.abort(errors.changed);
+        else if ((await this.connection(scope, !!active.personal)).token !== connection && !finished) controller.abort(errors.changed);
       } catch { if (!finished) controller.abort(errors.changed); }
       finally { checking = false; }
     }, 2_000);
@@ -629,8 +658,9 @@ export class DeviceManagerService {
       if (probing || signal.aborted) return;
       probing = true;
       try {
-        if (active.followup) {
-          if (!await active.followup() && !finished) controller.abort(errors.changed);
+        const check = active.personal?.check ?? active.followup;
+        if (check) {
+          if (!await check() && !finished) controller.abort(errors.changed);
           return;
         }
         const [workspace, grant] = await Promise.all([
@@ -642,7 +672,7 @@ export class DeviceManagerService {
         missed = 0;
       } catch (reason) {
         if (finished || signal.aborted) return;
-        if (active.followup || active.deputy || safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
+        if (active.personal || active.followup || active.deputy || safeFailure(reason).message === errors.denied) controller.abort(errors.denied);
         else if (++missed >= 2) controller.abort(errors.unavailable);
       } finally { probing = false; }
     }, 6_000);
@@ -787,6 +817,7 @@ export class DeviceManagerService {
       this.pending = undefined;
   }
   cancel(workspaceId?: string): void {
+    this.personalChat.clear(workspaceId);
     this.followups.stop(workspaceId ? { workspaceId } : undefined);
     this.generation++;
     if (!workspaceId || this.preparing?.workspaceId === workspaceId) this.preparing = undefined;

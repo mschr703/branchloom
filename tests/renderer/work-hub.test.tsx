@@ -214,6 +214,24 @@ describe('choosing where to work', () => {
     expect(u.createConversationCard).not.toHaveBeenCalled();
   });
 
+  it('moves a private cloud question only to the private composer and keeps it when navigation fails', async () => {
+    const u = fixture();
+    const onPrivate = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    u.teamBoard.mockResolvedValue({ cards: [] });
+    await u.show({ snapshot: null, team: { workspaceId: 'team', projectId, expectedMemberId: 'member' }, onPrivate });
+    await u.type('Synthetic private question?');
+    await u.enter();
+    expect(u.find('Im Team besprechen')).toBeTruthy();
+    await u.click('Privat fragen');
+    expect(u.field().value).toBe('Synthetic private question?');
+    await u.click('Privat fragen');
+    expect(u.field().value).toBe('');
+    expect(onPrivate).toHaveBeenLastCalledWith('Synthetic private question?');
+    expect(u.onAsk).not.toHaveBeenCalled();
+    expect(u.onTeam).not.toHaveBeenCalled();
+    expect(u.sendCardMessage).not.toHaveBeenCalled();
+  });
+
   it('requires an authorized team board, keeps rejected drafts and routes only to the current team run', async () => {
     const u = fixture();
     const team = { workspaceId: 'team', projectId, expectedMemberId: 'member' };

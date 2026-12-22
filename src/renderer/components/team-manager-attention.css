@@ -2,12 +2,13 @@
 .manager-signal-summary {
   display: flex;
   align-items: center;
-  align-self: flex-start;
+  align-self: center;
   flex: none;
   gap: 8px;
   max-width: 100%;
   min-width: 0;
-  padding: 6px 6px 6px 0;
+  padding: 5px 8px;
+  min-height: 34px;
   background: transparent;
   border: 0;
   font: inherit;
@@ -17,12 +18,13 @@
   text-align: left;
 }
 .manager-signal-summary svg { flex: none; color: var(--muted); }
-.manager-signal-summary:hover .manager-signal-reason { text-decoration: underline; text-underline-offset: 3px; }
+.manager-signal-summary:hover { background: var(--surface-2); }
 .manager-signal-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .manager-signal-name { flex: none; font-weight: 560; }
-.manager-signal-reason { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.manager-signal-reason bdi, .manager-signal-more { color: var(--muted); }
-.manager-signal-more { flex: none; font-variant-numeric: tabular-nums; }
+.manager-signal-reason { max-width: 25ch; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.manager-signal-count { flex: none; font-variant-numeric: tabular-nums; font-weight: 650; }
+.manager-signal-group ul { list-style: none; padding: 0; }
+.manager-signal-group li + li { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
 .manager-signal-dialog {
   box-sizing: border-box;
   background: var(--surface);

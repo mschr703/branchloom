@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Check, CheckCheck, ChevronDown, Clock3, Lightbulb, Play, RotateCw, Settings2, Square, SquareCheck, Undo2, UserRoundCheck, X } from 'lucide-react';
+import { Check, CheckCheck, Clock3, Lightbulb, Play, RotateCw, Settings2, Square, SquareCheck, Undo2, UserRoundCheck, X } from 'lucide-react';
 import { boardLabels, boardCount } from '../board-language';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { BoardReviewPanel, ReviewError, ReviewIcon, type ReviewPanel } from './BoardReviewPanel';
@@ -195,7 +195,8 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
   });
 
   const toggleControl = ready && <button className="review-toggle" ref={toggleButton} type="button"
-    onClick={toggle} aria-expanded={expanded}><UserRoundCheck size={16} aria-hidden />{t('reviewers')}<ChevronDown size={14} aria-hidden /></button>;
+    onClick={toggle} aria-expanded={expanded} title={t('reviewers')}><UserRoundCheck size={17} aria-hidden />
+    <span className="sr-only">{t('reviewers')}</span></button>;
   const rail = ready && expanded && <div className="review-rail-wrap">
     {data && <div className="review-rail">
       <div className="review-intro"><b>{t('plan')}</b><small>{data.canEdit ? (blocked ? b('selectDone') : t('hint')) : t('readOnly')}</small></div>

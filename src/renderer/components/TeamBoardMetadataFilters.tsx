@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { boardLabels } from '../board-language';
@@ -12,7 +12,8 @@ type Metadata = Pick<CollaborativeTeamBoard['cards'][number], 'priority' | 'labe
 const labelKey = (name: string) => name.toLocaleLowerCase('de-DE');
 
 /** Match only the current authenticated projection. Never persist project text as a preference. */
-export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefined, language: LanguagePreference, reviews?: ReviewData) {
+export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefined, language: LanguagePreference, reviews?: ReviewData,
+  assignee?: { label: string; control: ReactNode }) {
   const t = boardLabels(language);
   const [priority, setPriority] = useState<Metadata['priority'] | ''>('');
   const [selected, setSelected] = useState('');
@@ -29,7 +30,8 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
     if (selected && !label) setSelected('');
   }, [selected, label]);
 
-  const active = Boolean(priority || label || reviews?.filter);
+  const active = Boolean(priority || label || reviews?.filter || assignee?.label);
+  const reset = () => { setPriority(''); setSelected(''); reviews?.setFilter(''); };
   const matches = (card: Metadata) => (!priority || priority === card.priority)
     && (!label || Boolean(card.labels?.some(name => labelKey(name) === selected)));
   const controls = <details className="board-filter-options remote-team-metadata-filter"
@@ -53,6 +55,7 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
           {CARD_PRIORITIES.map(({ value }) => <option key={value} value={value}>{t(value)}</option>)}
         </select>
       </label>
+      {assignee?.control}
       {labels.length > 0 && <label>
         <span>{t('label')}</span>
         <select aria-label={t('byLabel')} value={label} onChange={event => setSelected(labelKey(event.currentTarget.value))}>
@@ -63,5 +66,7 @@ export function useTeamBoardMetadataFilters(cards: readonly Metadata[] | undefin
       {reviews && <ReviewFilter model={reviews} />}
     </div>
   </details>;
-  return { active, matches, controls, scopeKey: JSON.stringify(reviews?.filter ? [priority, label, reviews.filter] : [priority, label]) };
+  return { active, matches, controls, reset,
+    labels: [assignee?.label ?? '', priority && t(priority), label, reviews?.filter ? reviews.t('checks') : ''],
+    scopeKey: JSON.stringify(reviews?.filter ? [priority, label, reviews.filter] : [priority, label]) };
 }

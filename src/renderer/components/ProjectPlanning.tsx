@@ -15,6 +15,7 @@ type Props = {
   scope: PlanningScope;
   language?: LanguagePreference;
   className?: string;
+  boardMenu?: boolean;
   disabled?: boolean;
   onApplied?: () => unknown;
   limitation?: 'proposal' | 'readOnly' | 'noStart';
@@ -29,19 +30,24 @@ export function planningLimitation(admin: boolean, rights: {
   return rights.canProposePlan ? 'proposal' : 'readOnly';
 }
 
-export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', onApplied }: Props) {
+const boardMenuLabel = {
+  de: 'Board ordnen', en: 'Organize board', fr: 'Organiser le tableau', 'zh-CN': '整理看板', ru: 'Упорядочить доску',
+};
+
+export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, onApplied }: Props) {
   const uiLanguage = useUiLanguage();
   const [opened, setOpened] = useState('');
   const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.source, limitation]);
   if (typeof window === 'undefined' || typeof window.studio?.projectPlanning !== 'function') return null;
   const locale = language ?? uiLanguage;
+  const title = planningText(locale, scope.source === 'ideas')('title');
   return <>
-    <button className={className + ' pp-open'} type="button" disabled={disabled} aria-haspopup="dialog"
+    <button className={className + ' pp-open'} type="button" disabled={disabled} aria-haspopup="dialog" title={boardMenu ? title : undefined}
       onClick={event => {
         const menu = event.currentTarget.closest('details.board-more-tools');
         if (menu instanceof HTMLDetailsElement) { menu.open = false; menu.querySelector('summary')?.focus(); }
         setOpened(key);
-      }}><ListTree size={16} aria-hidden />{planningText(locale, scope.source === 'ideas')('title')}</button>
+      }}><ListTree size={16} aria-hidden />{boardMenu ? boardMenuLabel[locale] : title}</button>
     {opened === key && createPortal(<PlanningDialog key={key} scope={scope} limitation={limitation} language={locale}
       close={() => setOpened('')} onApplied={onApplied} />, document.body)}
   </>;

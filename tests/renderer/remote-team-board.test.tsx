@@ -96,6 +96,69 @@ async function selectLocalProfile(host: HTMLElement) {
   });
 }
 
+it('keeps rights and planning in their menus and clears search, assignee and priority together', async () => {
+  const view = setup(true, false, false, 'owner', { canAcceptPlan: true });
+  const projectPlanning = vi.fn(), onTeam = vi.fn();
+  Object.assign(window.studio, { projectPlanning });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={onTeam} language="en" />));
+    const menu = view.host.querySelector<HTMLDetailsElement>('.board-more-tools:not(.board-team-tools)')!;
+    expect(menu.open).toBe(false);
+    expect(menu.querySelector('.pp-open')?.textContent).toBe('Organize board');
+    expect(view.host.querySelector('.board-project-masthead .team-card-create-trigger')?.textContent).toBe('New card');
+    const team = view.host.querySelector<HTMLDetailsElement>('.board-team-tools')!;
+    await act(async () => team.querySelector('summary')!.click());
+    await act(async () => team.querySelector('button')!.click());
+    expect(team.open).toBe(false);
+    expect(onTeam).toHaveBeenCalledOnce();
+    const filters = view.host.querySelector<HTMLDetailsElement>('.remote-team-metadata-filter')!;
+    const select = filters.querySelector<HTMLSelectElement>('.remote-team-assignee-filter select')!;
+    const priority = filters.querySelector<HTMLSelectElement>('label:not(.remote-team-assignee-filter) select')!;
+    const search = view.host.querySelector<HTMLInputElement>('.board-search input')!;
+    await act(async () => {
+      filters.querySelector('summary')!.click();
+      select.value = 'unassigned'; select.dispatchEvent(new Event('change', { bubbles: true }));
+      priority.value = 'urgent'; priority.dispatchEvent(new Event('change', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Build');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(view.host.querySelector('.board-active-filters')?.textContent).toContain('Unassigned');
+    expect(view.host.querySelector('.board-active-filters')?.textContent).toContain('Urgent');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="Clear all filters"]')!.click());
+    expect(select.value).toBe('all');
+    expect(priority.value).toBe('');
+    expect(search.value).toBe('');
+    expect(view.host.querySelector('.board-active-filters')).toBeNull();
+    expect(projectPlanning).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('summarizes repeated manager suggestions once and retains every affected card in the dialog', async () => {
+  const view = setup(false);
+  const proto = HTMLDialogElement.prototype, show = proto.showModal, close = proto.close;
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
+  const titles = ['Check the first release build', 'Check the second release build'];
+  const cards = titles.flatMap((title, index) => [0, 1].map(offset => ({
+    ...board.cards[0]!, id: uuid(String(600 + index * 2 + offset).padStart(12, '0')), title,
+  })));
+  view.teamBoard.mockResolvedValue({ ...board, cards });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />));
+    const notices = view.host.querySelectorAll<HTMLButtonElement>('.board-filters .manager-signal-summary');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.querySelector('.manager-signal-count')?.textContent).toBe('2');
+    expect(notices[0]!.querySelector('.manager-signal-reason')).toBeNull();
+    await act(async () => notices[0]!.click());
+    const dialog = document.querySelector('.manager-signal-dialog')!;
+    expect(dialog.querySelectorAll('.manager-signal-group')).toHaveLength(1);
+    expect(dialog.querySelectorAll('.manager-signal-cards button')).toHaveLength(4);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); proto.showModal = show; proto.close = close; }
+});
+
 it.each(['owner', 'admin'])('places the %s column editor before Add and saves the name and color together', async role => {
   const view = setup(true, false, false, role, { canAcceptPlan: true });
   const initial = { ...board, supportsColumnSettings: true, columns: [{ ...board.columns[0]!, revision: 6, tint: 'default' }] };

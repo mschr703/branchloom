@@ -26,6 +26,7 @@ type Props = {
   onTarget: (target?: WorkTarget) => void;
   onDraftChange?: (dirty: boolean) => void;
   onTeam: (cardId: string | null, message?: string, runId?: string) => boolean;
+  onPrivate?: (question: string) => boolean;
   onAsk: (message: string, run?: import('../../shared/project-chat').ProjectChatRun) => boolean;
   onTime: (message: string) => boolean;
   onCard: (id: string) => void;
@@ -36,7 +37,7 @@ type Props = {
 };
 
 /** The hub is keyed by workspace, project and member. Its unsent drafts never enter history or another scope. */
-export function WorkHub({ snapshot, team, active, target, items, evidence, onQuestion, onOpenAgents, onTarget, onDraftChange, onTeam, onAsk, onTime,
+export function WorkHub({ snapshot, team, active, target, items, evidence, onQuestion, onOpenAgents, onTarget, onDraftChange, onTeam, onPrivate, onAsk, onTime,
   onCard, onProject, onRun, refresh, children }: Props) {
   const language = useUiLanguage(), t = workCopy(language);
   const local = snapshot && !snapshot.team ? snapshot : null;
@@ -225,6 +226,9 @@ export function WorkHub({ snapshot, team, active, target, items, evidence, onQue
           </div>
           <div className="work-choices">
             {local && <button type="button" onClick={() => setPicker('new')}><Plus size={14} />{t('create')}</button>}
+            {!local && team && onPrivate && <button type="button" onClick={() => {
+              if (onPrivate(message.trim())) { setMessage(''); setPicker(undefined); }
+            }}>{t('question')}</button>}
             <button type="button" onClick={question}>{t(local ? 'question' : 'general')}</button>
           </div>
         </>}

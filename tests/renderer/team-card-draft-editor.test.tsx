@@ -51,6 +51,21 @@ function setup(update = vi.fn().mockResolvedValue({ update: '', revision: 1, rep
     async cleanup() { await act(async () => { root.unmount(); }); host.remove(); } };
 }
 
+it('keeps the drawer focused on other collaborators and separates draft text from the agreed description', async () => {
+  const view = setup();
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Example" canEdit ownMemberId="member-a" language="de" />); });
+    await act(async () => { view.emit({ type: 'connected' }); view.emit({ event: { type: 'presence', members: [
+      { memberId: 'member-a', displayName: 'Alex' }, { memberId: 'member-b', displayName: 'Sam', editing: true },
+    ] } }); });
+    expect(view.host.querySelector('.team-card-presence')?.textContent).not.toContain('Alex');
+    expect(view.host.querySelector('.team-card-presence-editing')?.textContent).toContain('Sam');
+    expect(view.host.querySelector('h4')?.textContent).toBe('Gemeinsamer Entwurf');
+    expect(view.host.querySelector('textarea')?.placeholder).toContain('vorschlagen');
+  } finally { await view.cleanup(); }
+});
+
 it('shows only authenticated current viewers while the live card stream is connected', async () => {
   const view = setup();
   const colorRoster: TeamProjectMember[] = [{ id: 'member-a', displayName: 'Alex', role: 'editor', roleRevision: 0,

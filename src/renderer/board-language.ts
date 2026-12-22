@@ -1017,7 +1017,7 @@ const labels = {
     'zh-CN': '此设备上没有启用的智能体配置。',
     ru: 'На этом устройстве нет активных профилей агентов.',
   },
-  localAgent: { de: 'Lokaler Agent', en: 'Local agent', fr: 'Agent local', 'zh-CN': '本地智能体', ru: 'Локальный агент' },
+  localAgent: { de: 'Agent für diesen Lauf', en: 'Agent for this run', fr: 'Agent pour cette exécution', 'zh-CN': '本次运行的智能体', ru: 'Агент для этого запуска' },
   pickAgent: { de: 'Agent wählen…', en: 'Choose agent…', fr: 'Choisir un agent…', 'zh-CN': '选择智能体…', ru: 'Выберите агента…' },
   missingProfile: {
     de: 'Das bisherige Profil ist nicht verfügbar. Wähle einen Agenten für dieses Projekt.',

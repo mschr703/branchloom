@@ -8,10 +8,12 @@ import type { CollaborativeTeamBoard, TeamProjectMember } from '../../src/main/t
 
 const fitView = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 const initialFit = vi.hoisted(() => vi.fn());
+const controlsFit = vi.hoisted(() => vi.fn());
 
 vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
-  Background: () => null, Controls: () => null, Handle: () => null,
+  Background: () => null, Handle: () => null,
+  Controls: ({ fitViewOptions }: { fitViewOptions?: unknown }) => { controlsFit(fitViewOptions); return null; },
   useNodesState: (initial: unknown[]) => { const React = require('react'); const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, vi.fn()]; },
   ReactFlow: ({ nodes, edges, onInit, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, onPaneClick,
     fitView: fitOnMount, fitViewOptions, children }: {
@@ -47,6 +49,7 @@ afterEach(() => { if (previousApi) Object.defineProperty(window, 'studio', previ
   if (previousHidden) Object.defineProperty(document, 'hidden', previousHidden); else Reflect.deleteProperty(document, 'hidden');
   fitView.mockClear();
   initialFit.mockClear();
+  controlsFit.mockClear();
   vi.useRealTimers(); });
 
 const node = (id: string, planState: 'draft' | 'accepted' = 'draft') => ({ id, projectId: 'p', title: id, description: '', x: 80, y: 70,
@@ -115,6 +118,20 @@ it('offers selection to viewers but keeps a large selection local and connecting
     expect(view.host.querySelector<HTMLButtonElement>('.team-wb-tool-connect')!.disabled).toBe(true);
     await act(async () => all.click());
     expect(all.getAttribute('aria-pressed')).toBe('false');
+    expect(view.mutate).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('uses the same proportional margin for F and the fit control on a read-only team canvas', async () => {
+  const view = setup();
+  try {
+    await view.render(false);
+    const canvas = view.host.querySelector<HTMLElement>('.team-wb-canvas')!;
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'f' });
+    await act(async () => { canvas.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(controlsFit).toHaveBeenLastCalledWith({ padding: '8%', maxZoom: 1 });
+    expect(fitView).toHaveBeenLastCalledWith(controlsFit.mock.lastCall![0]);
     expect(view.mutate).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });

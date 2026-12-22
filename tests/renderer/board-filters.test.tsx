@@ -16,7 +16,7 @@ const cards: Card[] = [
 ];
 
 describe('board filters and archive visibility', () => {
-  async function filteredBoard(layout: string) {
+  async function filteredBoard(layout: string, openForm = true) {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const projectId = 'column-filter-test';
@@ -42,9 +42,29 @@ describe('board filters and archive visibility', () => {
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find(button => button.textContent === layout)!.click(); });
     const filter = host.querySelector<HTMLSelectElement>('[aria-label="Filter by column"]')!;
     await act(async () => { filter.value = 'review'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
+    if (openForm) await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
     return { host, filter, projectId, createCard, removeReview: () => render(snapshot.columns.slice(0, 1)) };
   }
+
+  it('keeps archive and QA in the board menu and clears the active view in one click', async () => {
+    const { host, filter, createCard } = await filteredBoard('Kanban', false);
+    const menu = host.querySelector<HTMLDetailsElement>('.board-project-masthead .board-more-tools')!;
+    expect(menu.open).toBe(false);
+    expect(host.querySelector('.board-project-masthead .board-new-task')?.textContent).toBe('New card');
+    expect(host.querySelector('.board-active-filters')?.textContent).toContain('Review');
+    await act(async () => menu.querySelector('summary')!.click());
+    expect(menu.open).toBe(true);
+    expect(menu.querySelector('.qa-coverage')).toBeTruthy();
+    const archive = [...menu.querySelectorAll('button')].find(item => item.textContent?.includes('Archive'))!;
+    await act(async () => archive.click());
+    expect(menu.open).toBe(false);
+    expect(host.querySelector('.board-active-filters')?.textContent).toContain('Archive');
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Clear all filters"]')!.click());
+    expect(host.querySelector('.board-active-filters')).toBeNull();
+    expect(filter.value).toBe('');
+    expect(host.querySelector('.board-new-task')).toBeTruthy();
+    expect(createCard).not.toHaveBeenCalled();
+  });
 
   it.each(['Kanban', 'Table'])('creates a task in the filtered column from the %s toolbar', async (layout) => {
     const { host, filter, projectId, createCard } = await filteredBoard(layout);
@@ -442,7 +462,7 @@ describe('board filters and archive visibility', () => {
       cards: [], agents: [], sessions: [], workflows: [], notes: [],
     };
     const html = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(html).toMatch(/class="board-toolbar board-header-actions"[\s\S]*class="qa-coverage"/);
+    expect(html).toMatch(/class="board-project-masthead"[\s\S]*class="board-more-tools-content"[\s\S]*class="qa-coverage"/);
     expect(html).toContain('UI-Prüfung');
     expect(html).not.toContain('Sichtbare aktive Karten auswählen');
     expect(html).not.toContain('class="board-bulk-actions"');

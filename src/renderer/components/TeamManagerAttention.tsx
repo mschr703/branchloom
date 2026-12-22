@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowUpRight, ChevronRight, GitPullRequestArrow, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, GitPullRequestArrow, X } from 'lucide-react';
+import { boardNoticesLabel } from './BoardTools';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../../shared/team-manager-coordination';
 import { managerReportKey, managerSignals, type ManagerSignal } from '../team-manager-attention';
@@ -70,14 +71,28 @@ function useManagerEvidence({ workspaceId, projectId, memberId, board, offline, 
   return localRead && last?.key === key ? last.data : null;
 }
 
-function SignalRow({ signal, open, onReview, onResults }: {
+const routine = (signal: ManagerSignal) => ['duplicate', 'related', 'handoff', 'check'].includes(signal.kind);
+
+function signalGroups(signals: ManagerSignal[]) {
+  const groups = new Map<string, ManagerSignal[]>();
+  for (const signal of signals) {
+    // Keep each blocker or decision separate. Suggestions share a heading, never a target or action.
+    const key = routine(signal) ? signal.kind + '/' + signal.title : signal.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(signal);
+  }
+  return [...groups.values()];
+}
+
+function SignalRow({ signal, open, onReview, onResults, grouped }: {
+  grouped: boolean;
   onResults: (groupId: string) => void;
   signal: ManagerSignal; open: (id: string) => void; onReview: (proposal: TeamManagerProposal) => void;
 }) {
   const { proposal, group } = signal;
   const language = useUiLanguage();
   return <li>
-    <strong>{signal.title}</strong>
+    {!grouped && <strong>{signal.title}</strong>}
     <p>{signal.reason}</p>
     <p>{signal.next}</p>
     <div className="manager-signal-cards">{signal.cards.map(card => {
@@ -166,8 +181,14 @@ function SignalDialog({ scope, signals, limited, close, refresh, onResults }: {
       </div> : <>
         <p className="manager-signal-source">Aus dem aktuellen Board und bestätigten Meldungen. Für diese Hinweise wird kein Modell aufgerufen.</p>
         {limited && <p role="status">Nur ein Teil des Projekts konnte ausgewertet werden.</p>}
-        {signals.length ? <ul>{signals.map(s => <SignalRow key={s.id} signal={s} open={open} onResults={onResults}
-          onReview={proposal => { returnTo.current = s.id; setDraft(proposal); }} />)}</ul>
+        {signals.length ? <ul>{signalGroups(signals).map(group => {
+          const first = group[0]!;
+          const rows = group.map(s => <SignalRow key={s.id} signal={s} grouped={group.length > 1} open={open} onResults={onResults}
+            onReview={proposal => { returnTo.current = s.id; setDraft(proposal); }} />);
+          return group.length === 1 ? rows[0] : <li key={first.id} className="manager-signal-group">
+            <strong>{first.title} · {group.length}</strong><ul>{rows}</ul>
+          </li>;
+        })}</ul>
           : <p role="status">Für den aktuellen Stand liegen keine bestätigten Hinweise vor.</p>}
       </>}
   </dialog>;
@@ -194,12 +215,13 @@ function Attention(props: Props) {
   const top = signals[0];
   const target = top?.cards.find(c => c.id === top.target);
   return <>
-    {top && <button className="manager-signal-summary" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    {top && <button className="manager-signal-summary" type="button" aria-haspopup="dialog"
+      title={top.title + (target ? ' · ' + target.title : '')} onClick={() => setOpen(true)}>
       <GitPullRequestArrow size={16} aria-hidden="true" />
-      <span className="manager-signal-name">Team-Manager</span>
-      <span className="manager-signal-reason">{top.title}{target && <> · <bdi>{target.title}</bdi></>}</span>
-      {signals.length > 1 && <span className="manager-signal-more">+{signals.length - 1} weitere</span>}
-      <ChevronRight size={15} aria-hidden="true" />
+      <span className="manager-signal-name">{boardNoticesLabel(language)}</span>
+      <span className="manager-signal-count">{signals.length}</span>
+      <span className={routine(top) ? 'sr-only' : 'manager-signal-reason'}>{top.title}</span>
+      {target && <bdi className="sr-only">{target.title}</bdi>}
     </button>}
     {open && results && <TeamJointReview workspaceId={props.workspaceId} projectId={props.projectId}
       memberId={props.memberId} members={props.members ?? null} board={props.board} groupId={results}

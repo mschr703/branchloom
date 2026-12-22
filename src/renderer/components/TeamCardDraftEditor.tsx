@@ -2,6 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
+import type { LanguagePreference } from '../language';
+import { detailCopy } from './TeamCardBrief';
 import './team-workspace-view.css';
 import './team-member-color.css';
 
@@ -26,7 +28,8 @@ function changedText(previous: string, value: string): { start: number; end: num
 }
 
 /** Collaborative text is still a proposal; this editor never changes the accepted card. */
-export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle, canEdit, onCardChanged, projectMembers }: {
+export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle, canEdit, onCardChanged, projectMembers, ownMemberId, language }: {
+  ownMemberId?: string; language?: LanguagePreference;
   workspaceId: string; projectId: string; cardId: string; cardTitle: string; canEdit: boolean;
   onCardChanged?: () => void;
   projectMembers?: TeamProjectMember[] | null;
@@ -455,8 +458,10 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     setText(merged);
   };
 
-  const editors = members.filter((member) => member.editing);
-  const viewers = members.filter((member) => !member.editing);
+  const t = language && detailCopy(language);
+  const others = ownMemberId ? members.filter(member => member.memberId !== ownMemberId) : members;
+  const editors = others.filter((member) => member.editing);
+  const viewers = others.filter((member) => !member.editing);
   const colorMembers = projectMembers === undefined ? fallbackMembers : projectMembers;
   const names = (people: PresentMember[], together = false) => people.map((member, index) =>
     <Fragment key={member.memberId}>
@@ -467,7 +472,10 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     </Fragment>);
 
   return <section className="team-card-draft" aria-label={`Gemeinsamer Entwurf für ${cardTitle}`}>
-    <div className="team-card-draft-heading"><div><h3>{cardTitle}</h3><p>Gemeinsamer Entwurf · noch nicht als Kartenbeschreibung übernommen</p></div>
+    <div className="team-card-draft-heading"><div>
+      {t ? <><h4>{t('draft')}</h4><p>{t('draftHint')}</p></> :
+        <><h3>{cardTitle}</h3><p>Gemeinsamer Entwurf · noch nicht als Kartenbeschreibung übernommen</p></>}
+    </div>
       <span className="team-card-save-state" data-state={error ? 'error' : status === 'Synchronisiert' ? 'saved' : 'pending'} role="status">{status}{revision ? ` · Stand ${revision}` : ''}</span></div>
     {!accessLost && <div className="team-card-presence" aria-live="polite">
       <span className="team-card-presence-state" data-state={streamStatus}>
@@ -488,7 +496,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     }} onCompositionStart={startComposition} onCompositionEnd={(event) => endComposition(event.currentTarget)}
       disabled={!ready} readOnly={!canEdit || conflictText !== null} maxLength={20_000}
       aria-label={conflictText !== null ? 'Nicht gesendeten Kartenentwurf kopieren' : canEdit ? 'Gemeinsamen Kartenentwurf bearbeiten' : 'Gemeinsamen Kartenentwurf lesen'}
-      placeholder="Was soll das Team an dieser Karte planen?" />
+      placeholder={t ? (canEdit ? t('write') : '') : 'Was soll das Team an dieser Karte planen?'} />
     {!canEdit ? <p className="team-workspace-muted">Für dieses Projekt ist dein Zugang auf Lesen begrenzt.</p> : null}
     {error ? <div className="team-card-sync-error inline-error" role="alert"><p>{error}</p>
       {!accessLost && <p>Eingaben ohne Host-Bestätigung bleiben hier sichtbar. Geschütztes lokales Speichern kann bei diesem Fehler nicht vorausgesetzt werden.</p>}

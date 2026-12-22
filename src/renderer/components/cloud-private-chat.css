@@ -1,0 +1,20 @@
+.cloud-private-chat {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1;
+  gap: 12px; padding: 16px; overflow: auto; color: var(--text);
+}
+.cloud-private-chat header strong, .cloud-private-compose > div {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between;
+}
+.cloud-private-chat header strong { justify-content: flex-start; margin-bottom: 4px; }
+.cloud-private-chat small { font-size: 13px; line-height: 1.45; color: var(--muted); }
+.cloud-private-log { flex: 1; min-height: 64px; overflow: auto; overflow-wrap: anywhere; }
+.cloud-private-log strong { font-size: 13px; }
+.cloud-private-log p { white-space: pre-wrap; line-height: 1.55; margin: 4px 0 16px; }
+.cloud-private-compose { display: grid; gap: 8px; }
+.cloud-private-compose :is(select, textarea) {
+  min-width: 0; padding: 8px; min-height: 40px; font: inherit; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; color: var(--text);
+}
+.cloud-private-compose select { flex: 1 1 165px; max-width: 100%; }
+.cloud-private-compose textarea { resize: vertical; }
+.cloud-private-chat :is(button, select, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

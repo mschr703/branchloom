@@ -26,6 +26,7 @@ describe('board column settings', () => {
     const html = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate }));
     expect(html.indexOf('Spalte Zuerst')).toBeLessThan(html.indexOf('Spalte Später'));
     expect(html).toContain('aria-label="Spalte Zuerst einstellen"');
+    expect(html.indexOf('class="column-settings-trigger"')).toBeLessThan(html.indexOf('class="column-header-add"'));
     expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('aria-label="Karte in Zuerst hinzufügen"');
     expect(html).not.toContain('column-agent-details');

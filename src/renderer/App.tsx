@@ -53,6 +53,7 @@ import { feedCopy } from './components/agent-feed-copy';
 import { resultPreviewCopy } from './components/result-preview-copy';
 import './components/agent-feed.css';
 import { ProjectChatHost } from './components/ProjectChatHost';
+import { projectChatText } from './components/project-chat-language';
 import { managerEntry, type ManagerNavigate } from './components/ManagerNavigation';
 import { questionLabel } from './components/manager-question-language';
 import { SharedProjectNavigation, projectNavigationStatus, WorkspaceNavigation } from './components/WorkspaceNavigation';
@@ -77,6 +78,7 @@ const AccountHub = lazy(() => import('./components/AccountHub').then(module => (
 const TeamWorkspaceView = lazy(() => import('./components/TeamWorkspaceView').then((module) => ({ default: module.TeamWorkspaceView })));
 const JoinTeamDialog = lazy(() => import('./components/TeamWorkspaceView').then(module => ({ default: module.TeamAccessDialog })));
 const TeamProjectChatPane = lazy(() => import('./components/TeamProjectChatPane').then((module) => ({ default: module.TeamProjectChatPane })));
+const CloudPrivateChat = lazy(() => import('./components/CloudPrivateChat').then(module => ({ default: module.CloudPrivateChat })));
 const WorkflowView = lazy(() => import('./components/WorkflowView').then((module) => ({ default: module.WorkflowView })));
 const MemoryView = lazy(() => import('./components/MemoryView').then((module) => ({ default: module.MemoryView })));
 const TeamMemoryView = lazy(() => import('./components/TeamMemoryView').then((module) => ({ default: module.TeamMemoryView })));
@@ -163,8 +165,8 @@ export function App() {
     if (!guards.current.chat || guards.current.chat()) { setResultChat(false); setChatDockOpen(false); }
   };
   const [workTarget, setWorkTarget] = useState<WorkTarget>();
-  const [localChatScope, setChatScope] = useState<'private' | 'team' | 'agents'>('agents');
-  const chatScope = remoteBoard && localChatScope !== 'agents' ? 'team' : localChatScope;
+  const [chatScope, setChatScope] = useState<'private' | 'team' | 'agents'>('agents');
+  const [cloudQuestion, setCloudQuestion] = useState<{ workspaceId: string; projectId: string; memberId: string; text: string }>();
   const [chatCard, setChatCard] = useState<{
     cardId: string | null; runId?: string | null; token: number; memberId?: string; workspaceId?: string;
     draft?: string; intent?: 'revise' | 'why';
@@ -220,6 +222,7 @@ export function App() {
     (!remoteBoard || row.memberId === activeTeamProject?.expectedMemberId));
   const showCloud = !selectedProject ? !teamProjects.unavailable && distributionOrigin
     : remoteBoard && cloudOrigin && connection?.coordinatorUrl === cloudOrigin + '/cloud';
+  const cloudChat = !!(remoteBoard && showCloud && remoteMemberId && !accessLost && window.studio.supportsDeviceManager?.());
   const teamRequest = useRef(0);
   const joining = useRef<{ workspaceId: string; token: number } | null>(null);
   const navigationProjectId = selectedProject ?? null;
@@ -819,6 +822,9 @@ export function App() {
   const resultPage = Boolean(pageKey && pageKey === resultsFor && !accessLost && (localSnapshot || shared));
   const besideResults = resultPage && resultChat && !!chatWindow.onSideChange;
   const chatVisible = chatDockOpen || besideResults;
+  useLayoutEffect(() => {
+    if (!cloudChat || chatScope !== 'private' || (!chatVisible && view !== 'chat')) setCloudQuestion(undefined);
+  }, [cloudChat, chatScope, chatVisible, view]);
   const feedVisible = chatScope === 'agents' && (chatVisible || view === 'chat') && !accessLost;
   const teamTarget = selectedWorkspace && selectedProject && !accessLost && (!remoteBoard || remoteMemberId)
     ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: remoteMemberId } : null;
@@ -1210,7 +1216,7 @@ export function App() {
           if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
           setWorkTarget(undefined); setChatScope('agents');
         } : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread}
-        privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard ? undefined : scope => {
+        privateManager={Boolean(remoteBoard && privateManager)} onScope={remoteBoard && (privateManager || (!cloudChat && chatScope !== 'private')) ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
         {localSnapshot && snapshot && <div hidden={chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} onPlanApplied={refresh} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
@@ -1245,6 +1251,13 @@ export function App() {
           if (activeProjectId.current !== sourceProjectId) return;
           if (showWhiteboard(node.id)) setChatDockOpen(false);
         }} /></Suspense></div>}
+        {remoteBoard && chatScope === 'private' && (chatVisible || view === 'chat') && <div>
+          {cloudChat && remoteMemberId ? <Suspense fallback={<p role="status">{text.loadingChat}</p>}>
+            <CloudPrivateChat workspaceId={remoteBoard.workspaceId} projectId={selectedProject} memberId={remoteMemberId}
+              initialQuestion={cloudQuestion?.workspaceId === remoteBoard.workspaceId && cloudQuestion.projectId === selectedProject &&
+                cloudQuestion.memberId === remoteMemberId ? cloudQuestion.text : undefined} onPrivateWork={setPrivateChatWork} />
+          </Suspense> : <p role="alert">{projectChatText[language].accessChanged}</p>}
+        </div>}
         <div className="project-chat-team" hidden={chatScope !== 'team'}>
           <Suspense fallback={<div className="content-message" role="status">{text.loadingTeamChat}</div>}>
             <TeamProjectChatPane projectId={selectedProject} onBoardDiscussion={chatWindow.onBoardDiscussion}
@@ -1266,6 +1279,12 @@ export function App() {
             onOpenAgents={() => goFromResults(() => setView('agents'))}
             onQuestion={openFeedQuestion} onTeam={(id, text, run) =>
               openTeamWork(id, text, run, id && text && run ? (/[?？]$/.test(text.trim()) ? 'why' : 'revise') : undefined)}
+            onPrivate={cloudChat && workTeam ? question => {
+              if (guards.current.chat && !guards.current.chat()) return false;
+              setCloudQuestion({ workspaceId: workTeam.workspaceId, projectId: workTeam.projectId,
+                memberId: workTeam.expectedMemberId, text: question });
+              setChatScope('private'); return true;
+            } : undefined}
             refresh={refresh} onTime={previewTime} onAsk={askPrivately} onCard={openFeedCard} onProject={showProject}
             onRun={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }}>
           {request => <AgentFeedPanel request={request} language={language} feed={feed} target={teamTarget} local={localChatReady}

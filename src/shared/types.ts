@@ -312,6 +312,7 @@ export interface StudioAPI {
   teamManagerDeputy(input: import('./device-manager').DeviceManagerScope): Promise<import('./team-manager-deputy').DeviceDeputy>;
   changeTeamManagerDeputy(input: import('./team-manager-deputy').DeputyCommand): Promise<import('./team-manager-deputy').DeviceDeputy>;
   supportsDeviceManager(): boolean;
+  cloudPrivateChat(input: import('./cloud-private-chat').PrivateChatRequest): Promise<import('./cloud-private-chat').PrivateChatView | null>;
   deviceManagerSettings(input: import('./device-manager').DeviceManagerScope): Promise<import('./device-manager').DeviceManagerSettings>;
   saveDeviceManager(input: import('./device-manager').SaveDeviceManager): Promise<import('./device-manager').DeviceManagerSettings>;
   previewDeviceManager(input: import('./device-manager').DeviceManagerRequest): Promise<import('./device-manager').DeviceManagerPreview>;
@@ -397,6 +398,7 @@ export interface StudioAPI {
   moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string; expectedAutoStart?: boolean;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
+  teamCardBrief(input: import('./team-card-brief').TeamCardBriefRequest): Promise<import('./team-card-brief').TeamCardBrief | null>;
   teamCardDraft(input: DraftReadTarget): Promise<import('../main/team-card-draft').TeamCardDraft>;
   teamWhiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
   localOllamaModels(): Promise<string[]>;

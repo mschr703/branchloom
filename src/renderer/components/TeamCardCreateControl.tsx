@@ -179,7 +179,7 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
       {board.queueState === 'running' ? <p>Projektlauf zuerst anhalten.</p> : null}
       {formError ? <p className="inline-error" role="alert">{formError} Angaben prüfen und erneut anlegen.</p> : null}
     </form> : <><button type="button" ref={headerButton} className="primary-button team-card-create-trigger" disabled={!ready}
-      onClick={() => openForm()}><Plus size={16} aria-hidden="true" />{t('newTask')}</button>
+      onClick={() => openForm()}><Plus size={16} aria-hidden="true" />{t('newCard')}</button>
       {board.queueState === 'running' ? <p className="team-card-create-hint">Projektlauf zuerst anhalten.</p> : null}</>}
     {pending && error ? <p className="inline-error team-card-create-error" role="alert">{error}</p> : null}
   </div>;
