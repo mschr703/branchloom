@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import { LANGUAGE_OPTIONS } from '../../src/renderer/language';
+import { findSettings, type SettingsSource } from '../../src/renderer/settings-search';
+
+const ids = (query: string, source: SettingsSource = 'local', language: Parameters<typeof findSettings>[2] = 'de') =>
+  findSettings(query, source, language).map(hit => hit.id);
+const sources: SettingsSource[] = ['none', 'local', 'linked', 'shared'];
+
+describe('settings search', () => {
+  it.each([
+    ['de', 'Nachtmodus', 'theme'], ['de', 'dunkel', 'theme'], ['de', 'Oberflächensprache', 'language'],
+    ['de', 'Denkstufe', 'effort'], ['de', 'Sandbox', 'codexRights'], ['de', 'Gastlink', 'guestLink'],
+    ['de', 'Version', 'version'], ['de', 'localhost', 'browser'],
+    ['en', 'dark mode', 'theme'], ['en', 'reasoning', 'effort'], ['en', 'guest', 'guestLink'],
+    ['fr', 'mode sombre', 'theme'], ['fr', 'langue', 'language'], ['fr', 'invité', 'guestLink'],
+    ['zh-CN', '深色', 'theme'], ['zh-CN', '语言', 'language'], ['zh-CN', '推理', 'effort'],
+    ['ru', 'тёмная', 'theme'], ['ru', 'язык', 'language'], ['ru', 'гость', 'guestLink'],
+  ] as const)('finds %s "%s"', (language, query, id) => {
+    expect(ids(query, 'local', language)[0]).toBe(id);
+  });
+
+  it('ignores case, accents and hyphens', () => {
+    expect(ids('NACHT-MODUS')[0]).toBe('theme');
+    expect(ids('invite', 'local', 'fr')[0]).toBe('guestLink');
+    expect(ids('темная', 'local', 'ru')[0]).toBe('theme');
+  });
+
+  it('leads back to the language choice from every interface language', () => {
+    for (const { value } of LANGUAGE_OPTIONS) {
+      for (const word of ['Sprache', 'language', 'langue', '语言', 'язык']) expect(ids(word, 'none', value)).toContain('language');
+    }
+  });
+
+  it('understands English terms in every interface language', () => {
+    for (const { value } of LANGUAGE_OPTIONS) expect(ids('dark mode', 'none', value)[0]).toBe('theme');
+  });
+
+  it('narrows the list with every further word and can filter by who is affected', () => {
+    expect(ids('Codex')).toEqual(expect.arrayContaining(['codexRights', 'reviewRoute']));
+    expect(ids('Codex Review')).toEqual(['reviewRoute']);
+    const device = findSettings('Dieses Gerät', 'local', 'de');
+    expect(device.map(hit => hit.id)).toEqual(expect.arrayContaining(['theme', 'language']));
+    expect(device.every(hit => hit.scope === 'device' || hit.scope === 'project')).toBe(true);
+  });
+
+  it('puts a matching name before a matching synonym', () => {
+    expect(ids('Design')[0]).toBe('theme');
+    expect(ids('Agenten')[0]).toBe('agents');
+  });
+
+  it('offers only settings the open project really has', () => {
+    expect(ids('Sandbox', 'shared')).toEqual([]);
+    expect(ids('Sandbox', 'none')).toEqual([]);
+    expect(ids('Gastlink', 'shared')).toEqual([]);
+    expect(ids('Projektpause', 'shared')).toEqual(['teamWorkflows']);
+    expect(ids('Projektpause', 'none')).toEqual([]);
+    expect(ids('Dunkel', 'shared')).toEqual(['theme']);
+  });
+
+  it('names who a change affects and where the setting lives', () => {
+    for (const source of sources) for (const { value } of LANGUAGE_OPTIONS) {
+      for (const hit of findSettings('e', source, value)) {
+        expect(hit.title).not.toBe('');
+        expect(hit.go === null).toBe(hit.scope === null);
+        if (hit.go) expect(hit.place).not.toBe('');
+      }
+    }
+    expect(findSettings('Nachtmodus', 'local', 'de')[0]).toMatchObject({ scope: 'device', place: 'App' });
+    expect(findSettings('Sandbox', 'local', 'de')[0]).toMatchObject({ scope: 'project', place: 'Projekt' });
+    expect(findSettings('Mitglieder', 'shared', 'de')[0]).toMatchObject({ scope: 'team', place: 'Team' });
+  });
+
+  it('marks columns as shared once a local project serves a team', () => {
+    expect(findSettings('Spaltenfarbe', 'local', 'de')[0]).toMatchObject({ id: 'columns', scope: 'project' });
+    expect(findSettings('Spaltenfarbe', 'linked', 'de')[0]).toMatchObject({ id: 'columns', scope: 'team' });
+    expect(findSettings('Denkstufe', 'linked', 'de')[0]).toMatchObject({ id: 'effort', scope: 'project' });
+  });
+
+  it('says plainly when Branchloom has no such setting instead of pointing somewhere else', () => {
+    for (const [query, id] of [['Spaltenbreite', 'columnWidth'], ['Push-to-Talk', 'pushToTalk'], ['Töne', 'sounds']]) {
+      const [hit, ...rest] = findSettings(query!, 'local', 'de');
+      expect(hit).toMatchObject({ id, go: null, scope: null });
+      expect(hit!.note).toMatch(/noch nicht|keine/i);
+      expect(rest).toEqual([]);
+    }
+  });
+
+  it('shows nothing for an empty, unknown or hostile query', () => {
+    for (const query of ['', '   ', '-', 'xyzxyz', '.*', '([', 'a'.repeat(5000)]) expect(ids(query)).toEqual([]);
+  });
+});

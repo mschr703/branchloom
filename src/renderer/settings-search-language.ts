@@ -1,0 +1,64 @@
+import type { LanguagePreference } from './language';
+
+const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
+/** The way back from an interface language the person cannot read. */
+const anyLanguage = ' Sprache language langue 语言 язык Deutsch English Français 中文 Русский';
+
+/** Settings without a shared label elsewhere. */
+export const settingTitles = {
+  agents: line('Agentenprofile und Modelle', 'Agent profiles and models', 'Profils et modèles des agents', '智能体配置和模型', 'Профили и модели агентов'),
+  effort: line('Modell und Denkstufe je Spalte', 'Model and reasoning effort per column', 'Modèle et effort de raisonnement par colonne', '每列的模型和推理强度', 'Модель и глубина рассуждений для столбца'),
+  managerEffort: line('Modell und Denkstufe des Team-Managers', 'Team manager model and reasoning effort', 'Modèle et effort de raisonnement du gestionnaire d’équipe', '团队管理器的模型和推理强度', 'Модель и глубина рассуждений менеджера команды'),
+  columns: line('Spalten: Name, Farbe und Reihenfolge', 'Columns: name, color and order', 'Colonnes : nom, couleur et ordre', '列：名称、颜色和顺序', 'Столбцы: название, цвет и порядок'),
+  version: line('Version und Updates', 'Version and updates', 'Version et mises à jour', '版本和更新', 'Версия и обновления'),
+  account: line('Profil, Bild und Teams', 'Profile, picture and teams', 'Profil, photo et équipes', '个人资料、头像和团队', 'Профиль, фото и команды'),
+  columnWidth: line('Spaltenbreite', 'Column width', 'Largeur des colonnes', '列宽', 'Ширина столбцов'),
+  pushToTalk: line('Push-to-Talk', 'Push to talk', 'Appuyer pour parler', '按键说话', 'Нажми и говори'),
+  sounds: line('Töne', 'Sounds', 'Sons', '提示音', 'Звуки'),
+};
+
+/** Everyday words people type for a setting. Titles are searched as well. */
+export const settingWords = {
+  theme: line('Darstellung Aussehen Erscheinungsbild Farbschema Farben hell dunkel Nachtmodus Dunkelmodus Stein Tinte', 'appearance look colors light dark mode night mode ink', 'apparence couleurs clair mode sombre nuit encre', '外观 颜色 浅色 深色 夜间模式 暗色', 'внешний вид оформление цвета светлая тёмная ночной режим'),
+  language: line('Oberflächensprache Anzeigesprache übersetzen' + anyLanguage, 'interface display translation' + anyLanguage, 'interface affichage traduction' + anyLanguage, '界面 显示 翻译' + anyLanguage, 'интерфейс перевод' + anyLanguage),
+  codexRights: line('Sandbox Vollzugriff voller Zugriff Berechtigungen Freigabe Bestätigung', 'sandbox full access approval rights', 'bac à sable accès complet droits validation', '沙盒 完全访问 授权 确认', 'песочница полный доступ разрешения подтверждение'),
+  reviewRoute: line('Zielspalte Prüfung automatisch verschieben fertig', 'destination column automatic move finished', 'colonne de destination vérification déplacer automatique', '目标列 自动移动 完成', 'целевой столбец проверка автоматически переместить'),
+  agents: line('Claude Codex Gemini Programm Befehl CLI hinzufügen', 'Claude Codex Gemini program command CLI add', 'Claude Codex Gemini programme commande CLI ajouter', '程序 命令 添加', 'программа команда добавить'),
+  metadata: line('Priorität Labels Karte ändern erlauben Berechtigungen', 'priority labels change card allow rights', 'priorité étiquettes modifier carte autorisations', '优先级 标签 允许修改', 'приоритет метки менять карточку разрешения'),
+  effort: line('Denkaufwand nachdenken Reasoning Spalteneinstellungen', 'thinking level column settings', 'réflexion niveau réglages de colonne', '思考 列设置', 'размышление уровень настройки столбца'),
+  columns: line('Spaltenfarbe umbenennen sortieren Autostart Spalteneinstellungen', 'rename sort tint autostart column settings', 'renommer trier teinte démarrage automatique', '重命名 排序 自动启动 列设置', 'переименовать сортировать автозапуск настройки'),
+  browser: line('Webvorschau Webseite localhost Adresse Dev-Server Automatisierung', 'web preview website localhost address dev server', 'aperçu web site localhost adresse serveur', '网页预览 网站 地址', 'просмотр сайт адрес сервер'),
+  guestLink: line('Gastlink Gast Einladung Leselink Kommentare Tailscale freigeben', 'guest link invitation read only comments Tailscale', 'lien invité invitation lecture commentaires', '访客 链接 邀请 评论', 'гость ссылка приглашение комментарии'),
+  members: line('Rollen Berechtigungen Einladung einladen Personen Zugriff', 'roles rights invite invitation people access', 'rôles droits inviter invitation personnes accès', '角色 邀请 人员 访问', 'роли разрешения пригласить приглашение люди доступ'),
+  teamManager: line('Manager Gesprächsprofil Fragen von Mitgliedern Antworten', 'manager conversation profile member questions replies', 'gestionnaire profil questions des membres réponses', '管理器 成员提问 回复', 'менеджер профиль вопросы участников ответы'),
+  teamWorkflows: line('Projektpause Pause Autostart Reihenfolge Abhängigkeiten Voraussetzungen Workflow', 'project pause autostart order dependencies prerequisites workflow', 'pause du projet démarrage automatique ordre dépendances', '暂停 自动启动 顺序 依赖 工作流', 'пауза проекта автозапуск порядок зависимости процесс'),
+  version: line('Aktualisierung Revision Commit neue Fassung', 'upgrade revision commit release', 'actualisation révision commit', '升级 修订版本', 'обновить ревизия выпуск'),
+  account: line('Konto Profilbild Avatar Anzeigename Anmeldung Abmelden Geräte', 'account avatar display name sign in sign out devices', 'compte avatar nom affiché connexion déconnexion appareils', '账户 头像 显示名称 登录 退出 设备', 'аккаунт аватар имя вход выход устройства'),
+  columnWidth: line('Spalten breiter schmaler', 'wider narrower columns', 'colonnes plus larges étroites', '更宽 更窄', 'столбцы шире уже'),
+  pushToTalk: line('Sprechtaste gedrückt halten', 'hold to speak talk key', 'maintenir pour parler touche', '按住说话', 'удерживать клавишу говорить'),
+  sounds: line('Ton Klang Lautstärke Signalton stumm', 'sound volume mute chime', 'son volume muet', '声音 音量 静音', 'звук громкость без звука'),
+};
+
+/** Asked for often, but not adjustable yet. */
+export const missingNotes = {
+  columnWidth: line('Noch nicht einstellbar. Alle Spalten im Board sind gleich breit.', 'Not adjustable yet. All board columns have the same width.', 'Pas encore réglable. Toutes les colonnes du tableau ont la même largeur.', '尚不可调整。看板中所有列的宽度相同。', 'Пока не настраивается. Все столбцы доски одинаковой ширины.'),
+  pushToTalk: line('Noch nicht verfügbar. Du startest und beendest eine Aufnahme mit einem Klick.', 'Not available yet. Start and stop a recording with a click.', 'Pas encore disponible. Un clic lance puis arrête l’enregistrement.', '尚不可用。点击即可开始和结束录音。', 'Пока недоступно. Запись начинается и заканчивается щелчком.'),
+  sounds: line('Branchloom hat keine eigenen Töne und dafür noch keinen Schalter.', 'Branchloom has no sounds of its own and no switch for them yet.', 'Branchloom n’a pas de sons propres ni de réglage pour cela.', 'Branchloom 没有自带提示音，也没有相应开关。', 'В Branchloom нет собственных звуков и настройки для них.'),
+};
+
+const strings = {
+  label: line('Einstellungen durchsuchen', 'Search settings', 'Rechercher dans les paramètres', '搜索设置', 'Поиск в настройках'),
+  example: line('z. B. Nachtmodus oder Gastlink', 'e.g. dark mode or guest link', 'p. ex. mode sombre ou langue', '例如：深色或语言', 'например, тёмная или язык'),
+  results: line('Passende Einstellungen', 'Matching settings', 'Paramètres correspondants', '匹配的设置', 'Подходящие настройки'),
+  none: line('Keine passende Einstellung. Versuche ein anderes Wort, zum Beispiel „Sprache“ oder „Rechte“.', 'No matching setting. Try another word, for example “language” or “permissions”.', 'Aucun paramètre correspondant. Essayez un autre mot, par exemple « langue » ou « droits ».', '没有匹配的设置。请尝试其他词，例如“语言”或“权限”。', 'Подходящих настроек нет. Попробуйте другое слово, например «язык» или «права».'),
+  count: line('Treffer: {n}', 'Results: {n}', 'Résultats : {n}', '结果：{n}', 'Найдено: {n}'),
+  clear: line('Suche leeren', 'Clear search', 'Effacer la recherche', '清除搜索', 'Очистить поиск'),
+  device: line('Dieses Gerät', 'This device', 'Cet appareil', '此设备', 'Это устройство'),
+  project: line('Dieses Projekt auf diesem Gerät', 'This project on this device', 'Ce projet sur cet appareil', '此设备上的此项目', 'Этот проект на этом устройстве'),
+  team: line('Gemeinsam im Team', 'Shared with the team', 'Partagé avec l’équipe', '团队共享', 'Общее для команды'),
+  account: line('Mein Konto', 'My account', 'Mon compte', '我的账户', 'Мой аккаунт'),
+};
+
+export function settingsSearchText(language: LanguagePreference) {
+  return (key: keyof typeof strings) => strings[key][language];
+}

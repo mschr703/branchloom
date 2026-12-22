@@ -1,0 +1,98 @@
+import { languageText, type LanguagePreference } from './language';
+import { viewName, type View } from './project-views';
+import { accountText } from './components/account-language';
+import { agentLabels } from './components/agent-language';
+import { projectSettingsCopy } from './components/project-settings-language';
+import type { SettingsSection } from './components/ProjectSettingsView';
+import { settingsCopy } from './components/settings-language';
+import { missingNotes, settingsSearchText, settingTitles, settingWords } from './settings-search-language';
+
+/** No project, a local folder, a local folder that serves a team, or a team project opened from its server. */
+export type SettingsSource = 'none' | 'local' | 'linked' | 'shared';
+/** Who notices a change: every project here, one project here, the whole team, or the signed-in person. */
+export type SettingScope = 'device' | 'project' | 'team' | 'account';
+export type SettingPlace = { section: SettingsSection; target?: string } | { view: View } | { account: true };
+export interface SettingHit {
+  id: string;
+  title: string;
+  /** Null when Branchloom does not offer this setting. `note` then says so. */
+  go: SettingPlace | null;
+  scope: SettingScope | null;
+  place: string;
+  note?: string;
+}
+type Title = (language: LanguagePreference) => string;
+type Entry = { id: keyof typeof settingWords | 'managerEffort'; title: Title; words: Record<LanguagePreference, string>;
+  go: SettingPlace; scope: SettingScope };
+
+const own = (key: keyof typeof settingTitles): Title => language => settingTitles[key][language];
+const general = (key: keyof typeof settingsCopy.de): Title => language => settingsCopy[language][key];
+const project = (key: keyof typeof projectSettingsCopy.de): Title => language => projectSettingsCopy[language][key];
+
+function entries(source: SettingsSource): Entry[] {
+  const local = source === 'local' || source === 'linked';
+  const w = settingWords;
+  const add = (id: Entry['id'], title: Title, words: Entry['words'], scope: SettingScope, go: SettingPlace): Entry =>
+    ({ id, title, words, scope, go });
+  return [
+    add('theme', general('theme'), w.theme, 'device', { section: 'app', target: '[aria-labelledby="app-theme-heading"]' }),
+    add('language', language => languageText(language, 'language'), w.language, 'device', { section: 'app', target: '[aria-labelledby="app-language-heading"]' }),
+    ...local ? [
+      add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'project', target: '.project-agent-rights' }),
+      add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),
+      add('agents', own('agents'), w.agents, 'device', { view: 'agents' }),
+      add('metadata', language => agentLabels(language)('metadataRights'), w.metadata, 'project', { view: 'agents' }),
+      add('effort', own('effort'), w.effort, 'project', { view: 'board' }),
+      add('columns', own('columns'), w.columns, source === 'linked' ? 'team' : 'project', { view: 'board' }),
+      add('browser', project('browserTitle'), w.browser, 'project', { section: 'browser', target: '.agent-browser-settings' }),
+      add('guestLink', project('shareBoard'), w.guestLink, 'project', { section: 'team', target: '.team-board-share' }),
+      add('members', general('teamTitle'), w.members, 'team', { view: 'team' }),
+    ] : source === 'shared' ? [
+      add('members', general('teamTitle'), w.members, 'team', { section: 'team' }),
+      add('teamManager', general('agentsTitle'), w.teamManager, 'team', { section: 'agents' }),
+      add('managerEffort', own('managerEffort'), w.effort, 'project', { view: 'agents' }),
+      add('teamWorkflows', general('workflowsTitle'), w.teamWorkflows, 'team', { section: 'workflows' }),
+      add('columns', own('columns'), w.columns, 'team', { view: 'board' }),
+    ] : [],
+    add('version', own('version'), w.version, 'device', { section: 'updates' }),
+    add('account', own('account'), w.account, 'account', { account: true }),
+  ];
+}
+
+/** Known gaps. Naming them is more honest than an empty list or a loosely related hit. */
+const gaps = ['columnWidth', 'pushToTalk', 'sounds'] as const;
+
+function normalize(value: string): string {
+  return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[-_’']/g, '');
+}
+const wordsOf = (value: string) => normalize(value).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** A word may be cut short while typing. Inside a word only longer terms count, except in Chinese. */
+function rank(term: string, words: string[], start: number, inside: number): number {
+  if (words.some(word => word.startsWith(term))) return start;
+  const loose = term.length >= 5 || /\p{Script=Han}/u.test(term);
+  return loose && words.some(word => word.includes(term)) ? inside : 0;
+}
+
+export function findSettings(query: string, source: SettingsSource, language: LanguagePreference): SettingHit[] {
+  const terms = wordsOf(query.slice(0, 200));
+  if (!terms.length) return [];
+  const text = settingsSearchText(language);
+  const hits: Array<{ hit: SettingHit; score: number }> = [];
+  const consider = (hit: SettingHit, english: string, words: Record<LanguagePreference, string>) => {
+    const title = wordsOf(hit.title);
+    const synonyms = wordsOf([english, words[language], words.en].join(' '));
+    const where = wordsOf(hit.scope ? hit.place + ' ' + text(hit.scope) : '');
+    const scores = terms.map(term => Math.max(rank(term, title, title[0]?.startsWith(term) ? 6 : 5, 4),
+      rank(term, synonyms, 3, 2), rank(term, where, 1, 1)));
+    if (scores.every(Boolean)) hits.push({ hit, score: scores.reduce((sum, score) => sum + score, 0) });
+  };
+  for (const { id, title, words, scope, go } of entries(source)) {
+    const place = 'section' in go ? settingsCopy[language][go.section]
+      : 'view' in go ? viewName(go.view, language) : accountText(language)('profileTeams');
+    consider({ id, title: title(language), scope, go, place }, title('en'), words);
+  }
+  for (const id of gaps) consider({ id, title: settingTitles[id][language], scope: null, go: null, place: '',
+    note: missingNotes[id][language] }, settingTitles[id].en, settingWords[id]);
+  return hits.sort((left, right) => right.score - left.score).map(({ hit }) => hit);
+}

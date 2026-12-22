@@ -1,8 +1,6 @@
-.main-area:has(.app-settings-page[data-shared]) { min-height: 0; }
 .app-settings-page[data-shared] { font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif; }
 .app-settings-page[data-shared] .view-header > div { min-width: 0; }
 .app-settings-page[data-shared] .view-header p { overflow-wrap: anywhere; max-width: 68ch; }
-.app-settings-page[data-shared] .app-settings-content { position: relative; }
 .shared-project-settings {
   color: var(--text);
   font-size: 14px;

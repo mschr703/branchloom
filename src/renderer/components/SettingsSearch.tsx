@@ -1,0 +1,100 @@
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { ArrowUpRight, CircleUserRound, Folder, Laptop, Search, UsersRound, X } from 'lucide-react';
+import type { LanguagePreference } from '../language';
+import { findSettings, type SettingPlace, type SettingScope, type SettingsSource } from '../settings-search';
+import { settingsSearchText } from '../settings-search-language';
+import './settings-search.css';
+
+const scopeIcons = { device: Laptop, project: Folder, team: UsersRound, account: CircleUserRound };
+
+/** Who a change affects. Local project settings also name the folder they belong to. */
+export function SettingsScope({ scope, language, path }: { scope: SettingScope; language: LanguagePreference; path?: string }) {
+  const Icon = scopeIcons[scope];
+  return <span className="settings-scope" data-scope={scope}>
+    <Icon size={14} aria-hidden="true" /><span>{settingsSearchText(language)(scope)}{path ? <> · <bdi>{path}</bdi></> : null}</span>
+  </span>;
+}
+
+export function SettingsSearch({ source, language, canOpen, onOpen }: {
+  source: SettingsSource;
+  language: LanguagePreference;
+  canOpen: (place: SettingPlace) => boolean;
+  onOpen: (place: SettingPlace) => void;
+}) {
+  const t = settingsSearchText(language);
+  const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [index, setIndex] = useState(0);
+  const hits = findSettings(query, source, language).filter(hit => !hit.go || canOpen(hit.go));
+  const active = Math.min(index, hits.length - 1);
+  const shown = open && hits.length > 0;
+
+  function reset() { setQuery(''); setIndex(0); setOpen(false); }
+  function choose(place: SettingPlace | null | undefined) {
+    if (!place) return;
+    reset();
+    onOpen(place);
+  }
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // Enter also confirms a Chinese or Japanese input method.
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape' && query) {
+      event.preventDefault(); event.stopPropagation();
+      reset();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (shown) choose(hits[active]?.go);
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && hits.length) {
+      event.preventDefault();
+      setOpen(true);
+      if (shown) {
+        const next = (active + (event.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length;
+        setIndex(next);
+        document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
+
+  return <div className="settings-search" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }}>
+    <div className="settings-search-field">
+      <Search size={16} aria-hidden="true" />
+      <input ref={field} type="text" role="combobox" autoComplete="off" spellCheck={false} maxLength={200}
+        aria-label={t('label')} placeholder={`${t('label')} (${t('example')})`}
+        aria-autocomplete="list" aria-expanded={shown} aria-controls={`${id}-list`}
+        aria-activedescendant={shown ? `${id}-${active}` : undefined}
+        value={query} onFocus={() => setOpen(true)} onKeyDown={onKeyDown}
+        onChange={event => { setQuery(event.currentTarget.value); setIndex(0); setOpen(true); }} />
+      {query && <button type="button" className="icon-button" aria-label={t('clear')} title={t('clear')}
+        onClick={() => { reset(); field.current?.focus(); }}><X size={15} aria-hidden="true" /></button>}
+    </div>
+    <ul id={`${id}-list`} className="settings-search-results" role="listbox" aria-label={t('results')} hidden={!shown}>
+      {shown && hits.map((hit, position) => <li key={hit.id} id={`${id}-${position}`} role="option"
+        aria-selected={position === active} aria-disabled={!hit.go || undefined}
+        onMouseDown={event => event.preventDefault()} onMouseMove={() => { if (position !== active) setIndex(position); }}
+        onClick={() => choose(hit.go)}>
+        <strong>{hit.title}{hit.go && !('section' in hit.go) && <ArrowUpRight size={14} aria-hidden="true" />}</strong>
+        {hit.scope ? <small><span>{hit.place}</span><SettingsScope scope={hit.scope} language={language} /></small>
+          : <small>{hit.note}</small>}
+      </li>)}
+    </ul>
+    <p className={query && open && !hits.length ? 'settings-search-none' : 'sr-only'} role="status">
+      {!query.trim() ? '' : hits.length ? t('count').replace('{n}', String(hits.length)) : t('none')}
+    </p>
+  </div>;
+}
+
+/** Bring a setting into view. Controls that are still loading cannot take focus, so the block itself does. */
+export function revealSetting(page: HTMLElement, { section, target }: Extract<SettingPlace, { section: unknown }>) {
+  const panel = page.querySelector<HTMLElement>(`#settings-panel-${section}`);
+  const block = target ? panel?.querySelector<HTMLElement>(target) ?? panel : panel;
+  if (!block) return;
+  const usable = [...block.querySelectorAll<HTMLInputElement>('input, select, textarea, button')].filter(item => !item.disabled);
+  const control = target ? usable.find(item => item.type === 'radio' && item.checked) ?? usable[0] : undefined;
+  if (!control) block.tabIndex = -1;
+  (control ?? block).scrollIntoView({ block: control ? 'center' : 'start' });
+  (control ?? block).focus({ preventScroll: true });
+}

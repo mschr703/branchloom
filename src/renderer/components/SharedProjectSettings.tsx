@@ -3,6 +3,7 @@ import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
 import { settingsCopy } from './settings-language';
+import { SettingsScope } from './SettingsSearch';
 import { TeamProjectProfile } from './TeamProjectProfile';
 import './shared-project-settings.css';
 
@@ -62,6 +63,7 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
       {onOpen && data && <button className="secondary-button" type="button" onClick={onOpen}>
         {action[section]} <ArrowRight size={16} aria-hidden="true" />
       </button>}
+      <SettingsScope scope="team" language={language} />
     </div>
     {error ? <div role="alert">
       {t.accessError}

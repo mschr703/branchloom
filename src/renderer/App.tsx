@@ -975,7 +975,7 @@ export function App() {
       openWorkItem(item, intent);
     } else if (showFeed()) openWorkItem(item, intent);
   } : undefined;
-  const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme };
+  const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme, onNavigate: setView };
   const common = {
     // The persistent chat host below also holds unsent messages while docked.
     chat: () => null,
@@ -1063,7 +1063,7 @@ export function App() {
       agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView libraryTarget={libraryTarget} snapshot={snapshot} mutate={mutate} onOpenConversation={target => {
         if (setView(target) && target === 'design') setStartDesignChat(true);
       }} onOpenBrowserSettings={() => openSettings('browser')} /></>,
-      settings: () => <ProjectSettingsView project={snapshot.project} language={language} onLanguageChange={setLanguage} initialSection={settingsSection} onOpenAgents={() => setView('agents')} theme={theme} onThemeChange={setTheme} />,
+      settings: () => <ProjectSettingsView project={snapshot.project} teamLinked={Boolean(localLink?.workspaceId)} language={language} onLanguageChange={setLanguage} initialSection={settingsSection} onOpenAgents={() => setView('agents')} onNavigate={setView} theme={theme} onThemeChange={setTheme} />,
       terminal: () => <CommandTerminalView key={snapshot.project.id} projectId={snapshot.project.id} projectPath={snapshot.project.path} columns={snapshot.columns} onOpenCard={async (card) => { await refresh(); navigateToEntity('card', card.id); }} />,
       design: () => <DesignInspectionView key={snapshot.project.id} projectId={snapshot.project.id} workspaceId={localLink?.workspaceId}
         registerLeaveGuard={register.design} onOpenAgents={() => setView('agents')} active={!resultPage && !creatingProject && !searchOpen} cards={snapshot.cards} startCardId={designCardId} startChat={startDesignChat} onOpenQaSetup={navigateToQaSetup} onOpenQaReport={navigateToQaReport} columns={snapshot.columns} queueState={snapshot.queue.state} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onCreated={refresh} />,

@@ -18,6 +18,8 @@
   .app-language-settings label:has(input:checked) { box-shadow: none; outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
+/* Let the main area scroll on narrow windows instead of growing past the clipped shell. */
+.main-area:has(.app-settings-page) { min-height: 0; }
 .app-settings-page { max-width: 1120px; }
 .app-settings-layout { display: grid; grid-template-columns: 154px minmax(0, 1fr); gap: 34px; align-items: start; }
 .app-settings-navigation { display: grid; gap: 2px; position: sticky; top: 16px; padding-top: 4px; }
@@ -25,7 +27,8 @@
 .app-settings-navigation button:hover { color: var(--text); background: var(--surface-2); }
 .app-settings-navigation button[aria-selected='true'] { color: var(--text); border-left-color: var(--text); font-weight: 650; }
 .app-settings-navigation button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.app-settings-content { min-width: 0; max-width: 780px; overflow-wrap: anywhere; }
+/* Hidden radio inputs and legends must scroll with the page, not stretch the window. */
+.app-settings-content { position: relative; min-width: 0; max-width: 780px; overflow-wrap: anywhere; }
 #settings-panel-app { container-type: inline-size; }
 .app-settings-content .theme-settings-options { min-inline-size: 0; }
 @container (max-width: 555px) {
