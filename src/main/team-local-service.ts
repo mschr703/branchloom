@@ -461,6 +461,7 @@ export class TeamLocalService {
     if (!hosted) throw new Error('This project has no team workspace.');
     const owner = await this.ownerConnection(hosted.workspaceId);
     revokeTeamMember(this.store.db, owner.credential, memberId);
+    this.liveState.typing.recheckMember(this.store, memberId);
     return (await this.hostedProject(projectId))!;
   }
 
@@ -470,6 +471,7 @@ export class TeamLocalService {
     if (!hosted) throw new Error('This project has no team workspace.');
     const owner = await this.ownerConnection(hosted.workspaceId);
     setTeamProjectAccess(this.store.db, owner.credential, projectId, memberId, access);
+    this.liveState.typing.recheckMember(this.store, memberId, projectId);
     return (await this.hostedProject(projectId))!;
   }
 
@@ -479,6 +481,7 @@ export class TeamLocalService {
     if (!hosted) throw new Error('This project has no team workspace.');
     const owner = await this.ownerConnection(hosted.workspaceId);
     setTeamCapabilityGrant(this.store.db, owner.credential, projectId, memberId, capability, grant);
+    if (capability === 'edit_draft' && !grant) this.liveState.typing.recheckMember(this.store, memberId, projectId);
     return (await this.hostedProject(projectId))!;
   }
 

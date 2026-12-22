@@ -112,6 +112,60 @@ it('preserves an offline owner assignment when an invited member retries a stale
   }
 });
 
+it.each(['editor', 'viewer'] as const)('discards earlier typing when the %s loses and regains draft access between polls', async role => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-typing-'));
+  const guestRoot = join(root, 'guest');
+  mkdirSync(guestRoot);
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const connections = new TeamConnectionStore(root, secure);
+  const host = new TeamLocalService(store, connections);
+  const owner = new TeamRemoteClient(connections, new TeamJoinAttemptStore(root, secure));
+  const guest = new TeamRemoteClient(new TeamConnectionStore(guestRoot, secure), new TeamJoinAttemptStore(guestRoot, secure));
+  try {
+    const project = store.createProject({ name: 'Sample', path: root });
+    const workspace = await host.create({ projectId: project.id, workspaceName: 'Team', ownerName: 'Owner' });
+    const invite = await host.invite(project.id, role);
+    const { memberId } = await guest.beginJoin({ coordinatorUrl: invite.coordinatorUrl,
+      inviteSecret: invite.inviteSecret, displayName: 'Member' });
+    const scope = { workspaceId: workspace.workspaceId, topicCardId: null };
+    const pulse = { ...scope, projectId: project.id, expectedMemberId: memberId, clientId: randomUUID(), typing: true };
+    const typing = async (projectId: string) => (await owner.discussionPage({
+      ...scope, projectId, expectedMemberId: workspace.members[0]!.id,
+    })).activity?.people.map(person => person.id);
+    const allowDrafts = (allow: boolean) => role === 'editor'
+      ? host.setProjectAccess(project.id, memberId, allow ? 'edit' : 'read')
+      : host.setCapabilityGrant(project.id, memberId, 'edit_draft', allow);
+
+    let secondId: string | undefined;
+    if (role === 'viewer') {
+      // The invitation's read-only override would also block the explicit draft grant.
+      await host.setProjectAccess(project.id, memberId, null);
+    } else {
+      const path = join(root, 'second');
+      mkdirSync(path);
+      secondId = store.createProject({ name: 'Second project', path }).id;
+      await host.addProject(secondId, workspace.workspaceId);
+      await host.setProjectAccess(secondId, memberId, 'edit');
+      await guest.setDiscussionTyping({ ...pulse, projectId: secondId });
+    }
+    await allowDrafts(true);
+    await guest.setDiscussionTyping(pulse);
+    expect(await typing(project.id)).toEqual([memberId]);
+
+    await allowDrafts(false);
+    await allowDrafts(true);
+    expect(await typing(project.id)).toEqual([]);
+    if (secondId) expect(await typing(secondId)).toEqual([memberId]);
+
+    await guest.setDiscussionTyping(pulse);
+    expect(await typing(project.id)).toEqual([memberId]);
+  } finally {
+    await host.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('hosts a project, refreshes the loopback port after restart, and revokes a joined member', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-host-service-'));
   const guestRoot = mkdtempSync(join(tmpdir(), 'branchloom-team-guest-service-'));

@@ -1,5 +1,5 @@
 import type { StudioStore } from './store';
-import { listTeamProjectMembers, requireTeamProjectCapability } from './team-workspace';
+import { listTeamProjectMembers, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { TYPING_LIFETIME_MS, type TypingPulse, type DiscussionActivity } from '../shared/team-typing';
 
 // Only an executing manager request can add this indicator. Private device runs never set it.
@@ -19,6 +19,17 @@ export class DiscussionActivityStore {
 
   disconnect(listener: string) {
     for (const [key, pulse] of this.pulses) if (pulse.listener === listener) this.pulses.delete(key);
+  }
+
+  // A grant can be restored before anybody polls. Discard old signals at the point of revocation.
+  recheckMember(store: StudioStore, memberId: string, projectId?: string) {
+    const allowed = new Map<string, boolean>();
+    for (const [key, pulse] of this.pulses) {
+      if (pulse.memberId !== memberId || (projectId && pulse.projectId !== projectId)) continue;
+      if (!allowed.has(pulse.projectId))
+        allowed.set(pulse.projectId, teamMemberHasProjectCapability(store.db, memberId, pulse.projectId, 'edit_draft'));
+      if (!allowed.get(pulse.projectId)) this.pulses.delete(key);
+    }
   }
 
   private expire(now: number) {
