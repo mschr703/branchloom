@@ -10,6 +10,7 @@ vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Handle: () => null, Controls: () => null, Background: () => null,
   ViewportPortal: ({ children }: { children: ReactNode }) => children,
+  useNodesStore: () => '', useViewportStore: () => '',
   useNodesState: (initial: unknown[]) => [...require('react').useState(initial), vi.fn()],
   ReactFlow: ({ nodes, nodeTypes, onNodeClick, children }: any) => <div>
     {nodes.map((node: any) => {

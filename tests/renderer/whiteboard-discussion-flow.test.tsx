@@ -10,6 +10,7 @@ vi.mock('@xyflow/react', async () => {
   return {
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
     MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
+    useNodesStore: () => '', useViewportStore: () => '',
     useNodesState: (initial: unknown[]) => {
       const [nodes, setNodes] = React.useState(initial);
       return [nodes, setNodes, () => undefined];

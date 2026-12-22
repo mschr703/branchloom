@@ -14,6 +14,7 @@ vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Background: () => null, Handle: () => null,
   Controls: ({ fitViewOptions }: { fitViewOptions?: unknown }) => { controlsFit(fitViewOptions); return null; },
+  useNodesStore: () => '', useViewportStore: () => '',
   useNodesState: (initial: unknown[]) => { const React = require('react'); const [nodes, setNodes] = React.useState(initial); return [nodes, setNodes, vi.fn()]; },
   ReactFlow: ({ nodes, edges, onInit, onNodeClick, onNodeDragStop, onEdgeClick, onSelectionChange, onPaneClick,
     fitView: fitOnMount, fitViewOptions, children }: {
@@ -93,9 +94,10 @@ function setup(snapshot: TeamWhiteboardSnapshot = { projectId: 'p', revision: 1,
   const root = createRoot(host);
   const board = { columns: [{ id: 'c', name: 'To Do' }], cards } as unknown as CollaborativeTeamBoard;
   const render = async (canEdit = true, canAcceptPlan = false, canProposePlan = false, memberId = 'owner-member',
-    projectMembers?: TeamProjectMember[], projectId = 'p', openNodeId?: string) => { await act(async () => {
+    projectMembers?: TeamProjectMember[], projectId = 'p', openNodeId?: string,
+    registerLeaveGuard?: (guard: () => boolean) => () => void) => { await act(async () => {
     root.render(<TeamSharedWhiteboard workspaceId="w" projectId={projectId} memberId={memberId} board={board} openNodeId={openNodeId}
-      canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} projectMembers={projectMembers} onOpenCard={onOpenCard} />);
+      canEdit={canEdit} canAcceptPlan={canAcceptPlan} canProposePlan={canProposePlan} projectMembers={projectMembers} onOpenCard={onOpenCard} registerLeaveGuard={registerLeaveGuard} />);
   }); };
   const emit = (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'>) => { const watchId = start.mock.calls[0]?.[0].watchId;
     if (!watchId || !listener) throw new Error('watch missing'); listener({ watchId, ...payload } as TeamWhiteboardWindowEvent); };
@@ -136,13 +138,52 @@ it('uses the same proportional margin for F and the fit control on a read-only t
   } finally { await view.cleanup(); }
 });
 
-it('explains why select all is unavailable on an empty canvas', async () => {
+it('explains on request why select all is unavailable on an empty canvas', async () => {
   const view = setup({ projectId: 'p', revision: 1, nodes: [], edges: [] });
   try {
     await view.render();
     const all = view.host.querySelector<HTMLButtonElement>('.team-wb-select-all')!;
-    expect(all.disabled).toBe(true);
+    // Natively disabled buttons cannot be focused, so the reason would never reach a keyboard.
+    expect(all.disabled).toBe(false);
+    expect(all.getAttribute('aria-disabled')).toBe('true');
     expect(all.getAttribute('aria-description')).toContain('Box');
+    expect(view.host.querySelector('.sketch-rail-hint')).toBeNull();
+    await act(async () => all.click());
+    expect(view.host.querySelector('.sketch-rail-hint')?.textContent).toBe('Füge zuerst eine Box hinzu.');
+    expect(all.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => { all.focus(); all.blur(); });
+    expect(view.host.querySelector('.sketch-rail-hint')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('tells an outdated, disconnected or conflicting state apart from a live board', async () => {
+  const view = setup();
+  const status = () => view.host.querySelector('.team-wb-connection')!;
+  try {
+    await view.render();
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(status().querySelector('.is-live')).not.toBeNull();
+    view.load.mockRejectedValueOnce(new Error('Host antwortet nicht'));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-status > button')!.click());
+    expect(status().querySelector('.is-live')).toBeNull();
+    expect(status().textContent).toBe('Stand veraltet');
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-status > button')!.click());
+    expect(status().querySelector('.is-live')).not.toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('counts waiting and conflicting changes in the status, also without a connection', async () => {
+  const view = setup();
+  const status = () => view.host.querySelector('.team-wb-connection')!;
+  view.listOutbox.mockResolvedValue((['conflict', 'pending', 'uncertain'] as const).map((state, index) =>
+    ({ mutationId: 'm' + index, state, operation: { kind: 'delete-node', id: 'draft', expectedRevision: 1 } })));
+  try {
+    await view.render();
+    await act(async () => view.emit({ type: 'connected' }));
+    expect(status().textContent).toBe('Konflikte: 1 · Ausstehend: 2');
+    expect(status().querySelector('.is-conflict')).not.toBeNull();
+    await act(async () => view.emit({ type: 'error', message: 'Verbindung weg' }));
+    expect(status().textContent).toBe('Verbindung unterbrochen · Konflikte: 1 · Ausstehend: 2');
   } finally { await view.cleanup(); }
 });
 
@@ -1046,5 +1087,61 @@ it('does not rebase a conflicting connection label onto someone else’s newer r
     expect(view.host.querySelector<HTMLInputElement>('.team-wb-inspector [role="alert"] input')?.value).toBe('My label');
     expect(view.host.textContent).not.toContain('Verbindung speichern');
     expect(view.mutate).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it('offers connecting and removing beside the marked draft, and only a count beside several boxes', async () => {
+  const view = setup({ projectId: 'p', revision: 1, nodes: [node('draft'), node('other'), node('accepted', 'accepted')], edges: [] });
+  const bar = () => view.host.querySelector('.wb-selection-bar');
+  const click = async (target: string) => act(async () => view.host.querySelector<HTMLButtonElement>(target)!.click());
+  const labels = () => [...bar()!.querySelectorAll('button')].map(button => button.textContent?.trim() || button.getAttribute('aria-label'));
+  try {
+    await view.render();
+    expect(bar()).toBeNull();
+    await click('[data-node="accepted"]');
+    expect(labels()).toEqual(['Verbinden', 'Auswahl aufheben']);
+    await click('[data-node="draft"]');
+    expect(labels()).toEqual(['Verbinden', 'Entfernen', 'Auswahl aufheben']);
+    await click('.wb-selection-bar .is-danger');
+    expect(view.mutate).not.toHaveBeenCalled();
+    expect(bar()!.querySelector('.team-wb-remove')?.textContent).toContain('Für alle löschen');
+    await click('.wb-selection-bar .team-wb-danger');
+    expect(view.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operation: { kind: 'delete-node', id: 'draft', expectedRevision: 1 } }));
+    await click('[data-select-pair]');
+    expect(bar()!.textContent).toContain('Ausgewählt: 2');
+    await click('.wb-selection-clear');
+    expect(bar()).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('shows viewers no empty action bar beside a marked box', async () => {
+  const view = setup();
+  try {
+    await view.render(false);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    expect(view.host.querySelector('.wb-selection-bar')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('says why the shared board cannot be left while a change is still being saved', async () => {
+  const view = setup();
+  let leave: () => boolean = () => true;
+  let finish: (value: unknown) => void = () => undefined;
+  view.mutate.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const notice = () => view.host.querySelector('.wb-leave-notice')?.textContent;
+  try {
+    await view.render(true, false, false, 'owner-member', undefined, 'p', undefined, guard => { leave = guard; return () => undefined; });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const description = view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(description, 'Neuer Text');
+      description.dispatchEvent(new Event('input', { bubbles: true })); });
+    let allowed = true;
+    await act(async () => { allowed = leave(); });
+    expect(allowed).toBe(false);
+    expect(notice()).toBe('Dein Entwurf wird noch gespeichert. Danach kannst du wechseln.');
+    view.load.mockResolvedValue({ projectId: 'p', revision: 2, nodes: [{ ...node('draft'), description: 'Neuer Text', revision: 2 }, node('accepted', 'accepted')], edges: [] });
+    await act(async () => finish({ projectId: 'p', revision: 2, repeated: false }));
+    expect(notice()).toBe('Gespeichert. Du kannst jetzt wechseln.');
+    expect(leave()).toBe(true);
   } finally { await view.cleanup(); }
 });

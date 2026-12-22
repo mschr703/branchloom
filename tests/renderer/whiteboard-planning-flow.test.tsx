@@ -21,7 +21,7 @@ vi.mock('@xyflow/react', async (importOriginal) => {
   return {
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
     MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
-    useNodesState, NodeChangeset,
+    useNodesState, NodeChangeset, useNodesStore: () => '', useViewportStore: () => '',
     ReactFlow: ({ children, nodes, nodeTypes, edges, onInit, onConnect, onConnectEnd, onNodeClick, onEdgeClick, onNodesChange, onNodeDrag, onNodeDragStop, onPaneClick, onSelectionChange, selectionOnDrag }: {
       children: React.ReactNode; nodes: FlowNode[]; onNodesChange: OnNodesChange;
       nodeTypes: { whiteboardSection: React.ComponentType<{ data: WhiteboardSectionData; selected: boolean }> };
@@ -428,21 +428,21 @@ describe('Whiteboard planning surface', () => {
       await drop('.wb-tool-palette [data-wb-tool="image"]');
       expect(chooseWhiteboardImage).toHaveBeenCalledWith(expect.objectContaining({ x: 350, y: 260 }));
       expect(host.querySelector<HTMLImageElement>('.wb-node-image img[alt="Preview image"]')?.src).toBe('data:image/png;base64,AAAA');
-      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-context-rail button')].find((item) => item.textContent?.includes('Ersetzen'))!.click(); });
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.wb-selection-bar button')].find((item) => item.textContent?.includes('Ersetzen'))!.click(); });
       expect(replaceWhiteboardImage).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', nodeId: 'image-1' }));
       expect(whiteboardImage.mock.calls.length).toBeGreaterThanOrEqual(2);
-      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-selection-clear')!.click(); });
       await drop('.wb-tool-palette [data-wb-shape="step"]');
       expect(host.querySelector('.wb-unsaved-node.wb-shape-step')?.getAttribute('data-x')).toBe('389');
       await discard();
       await drop('.wb-tool-palette [data-wb-tool="section"]');
       expect(createWhiteboardSection).toHaveBeenCalledWith(expect.objectContaining({ x: 330, y: 160 }));
       expect(createWhiteboardSection.mock.calls[0]![0].layout).toBeUndefined();
-      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-selection-clear')!.click(); });
       await drop('.wb-tool-palette [data-wb-tool="column"]');
       // The drop point anchors the column heading.
       expect(createWhiteboardSection).toHaveBeenLastCalledWith(expect.objectContaining({ layout: 'column', x: 314, y: 338 }));
-      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-selection-clear')!.click(); });
       await drop('.wb-tool-shortcut[aria-label="Linie zeichnen"]');
       expect(host.querySelector<HTMLInputElement>('.wb-line-coordinates input')?.value).toBe('430');
     } finally {
@@ -507,7 +507,7 @@ describe('Whiteboard planning surface', () => {
       expect(chooseWhiteboardImage).toHaveBeenCalledWith({ projectId: 'p', sectionId: null, transferredPng: bytes,
         ...(kind === 'paste' ? { x: 350, y: 240 } : { x: 570, y: 350 }) });
       expect(host.querySelector('.wb-node-image img')).not.toBeNull();
-      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-rail-back')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.wb-selection-clear')!.click(); });
       await act(async () => { host.querySelector<HTMLButtonElement>('[data-tool="note"]')!.click(); });
       const note = canvas.querySelector<HTMLTextAreaElement>('textarea')!;
       const prevented = await send(note, [png]);
@@ -554,7 +554,7 @@ describe('Whiteboard planning surface', () => {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-add')!.click(); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.wb-tool-palette [data-wb-tool="checklist"]')!.click(); });
-      expect(host.querySelector('.wb-context-rail')).not.toBeNull();
+      expect(host.querySelector('.wb-selection-bar')).not.toBeNull();
       expect(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-checklist-title')?.value).toBe('');
       await act(async () => { setText(host.querySelector<HTMLInputElement>('.wb-unsaved-node .wb-checklist-title')!, 'Launch checklist'); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.wb-unsaved-node .wb-checklist-add')!.click(); });
@@ -1163,7 +1163,7 @@ describe('Whiteboard columns', () => {
     await act(async () => host.querySelector<HTMLButtonElement>('.wb-tool-shortcut[data-tool="column"]')!.click());
     expect(createWhiteboardSection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId: 'p', layout: 'column' }));
     expect(host.querySelector('.wb-inspector .wb-size-fields')).toBeNull();
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.wb-context-rail button')].find(item => item.textContent?.trim() === label)!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.wb-selection-bar button')].find(item => item.textContent?.trim() === label)!.click());
     await act(async () => setText(host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`.wb-unsaved-node ${selector}`)!, 'Review sources'));
     await save();
     expect(createWhiteboardNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sectionId: column.id, contentKind,
@@ -1364,4 +1364,64 @@ it('does not pass a remote image URL from a malformed preview response into the 
     expect(host.querySelector('.wb-image-preview img')).toBeNull();
     expect(host.textContent).toContain('Bild nicht verfügbar');
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it('keeps the tools in place and offers the actions of a marked box beside it', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const deleteWhiteboardNode = vi.fn(async () => undefined);
+  const board: WhiteboardSnapshot = { nodes: [makeNode({ id: 'a', title: 'Einwurf' }), makeNode({ id: 'b', title: 'Preis' })], edges: [] };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('confirm', () => true);
+  vi.stubGlobal('studio', { whiteboard: async () => board, whiteboardFreeLines: async () => [], deleteWhiteboardNode });
+  onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+  await act(async () => root.render(<WhiteboardView snapshot={snapshot} mutate={action => action()} onOpenCard={vi.fn()} />));
+  const tools = () => host.querySelectorAll('.sketch-shortcuts [data-tool]').length;
+  const bar = () => host.querySelector('.wb-selection-bar');
+  const action = (label: string) => [...bar()!.querySelectorAll('button')].find(item => item.textContent?.trim() === label)!;
+  const before = tools();
+  expect(before).toBeGreaterThan(4);
+  expect(bar()).toBeNull();
+  await act(async () => host.querySelector<HTMLElement>('[data-node-id="a"]')!.click());
+  expect(tools()).toBe(before);
+  expect(action('Verbinden').getAttribute('aria-pressed')).toBe('false');
+  await act(async () => action('Verbinden').click());
+  expect(host.querySelector('.wb-connector-picker')?.textContent).toContain('Einwurf');
+  expect(bar()).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('.wb-tool-connect')!.click());
+  await act(async () => action('Entfernen').click());
+  expect(deleteWhiteboardNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }));
+  await act(async () => host.querySelector<HTMLButtonElement>('.wb-select-all')!.click());
+  expect(tools()).toBe(before);
+  expect(bar()?.textContent).toContain('Ausgewählt: 2');
+  await act(async () => bar()!.querySelector<HTMLButtonElement>('.wb-selection-clear')!.click());
+  expect(bar()).toBeNull();
+});
+
+it('says why the project cannot be left while a note is still being saved', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const board: WhiteboardSnapshot = { nodes: [], edges: [] };
+  let finish: () => void = () => undefined;
+  const createWhiteboardNode = vi.fn((input: Partial<WhiteboardNode>) => new Promise<WhiteboardNode>(resolve => {
+    finish = () => { const saved = makeNode(input); board.nodes.push(saved); resolve(saved); };
+  }));
+  let leave: () => boolean = () => true;
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', { whiteboard: async () => ({ ...board, nodes: [...board.nodes] }), whiteboardFreeLines: async () => [], createWhiteboardNode });
+  onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+  await act(async () => root.render(<WhiteboardView snapshot={snapshot} mutate={action => action()} onOpenCard={vi.fn()}
+    registerLeaveGuard={guard => { leave = guard; return () => undefined; }} />));
+  const notice = () => host.querySelector('.wb-leave-notice')?.textContent;
+  expect(leave()).toBe(true);
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-tool="note"]')!.click());
+  await act(async () => setText(host.querySelector<HTMLTextAreaElement>('.wb-unsaved-node .wb-inline-draft-input')!, 'Preis prüfen'));
+  let allowed = true;
+  await act(async () => { allowed = leave(); });
+  expect(allowed).toBe(false);
+  expect(createWhiteboardNode).toHaveBeenCalledOnce();
+  expect(notice()).toBe('Dein Entwurf wird noch gespeichert. Danach kannst du wechseln.');
+  await act(async () => finish());
+  expect(notice()).toBe('Gespeichert. Du kannst jetzt wechseln.');
+  expect(leave()).toBe(true);
 });

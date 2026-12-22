@@ -24,8 +24,11 @@
 .team-wb-status button { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border, #dedcd6); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
 .team-wb-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #a2a2a7; }
 .team-wb-connection { display: inline-flex; align-items: center; gap: 6px; }
+.team-wb-status-dot { flex: none; }
 .team-wb-status-dot.is-live { background: #49795b; }
-.team-wb-status-dot.is-offline { background: #bf724b; }
+.team-wb-status-dot.is-warning { background: #bf724b; }
+.team-wb-status-dot.is-conflict { background: var(--danger, #963e38); }
+.team-wb-connection:is(.is-warning, .is-conflict) { color: var(--text); font-weight: 600; }
 .team-wb-actions button, .team-wb-unsaved button, .team-wb-inspector > div > button {
   min-height: 36px; padding: 7px 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   border: 1px solid var(--border, #dedcd6); border-radius: 7px; background: var(--surface, #fff); color: inherit;

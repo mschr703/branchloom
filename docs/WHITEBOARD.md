@@ -8,7 +8,11 @@ Ein leeres Whiteboard öffnet auf einer freien Fläche. Mit **Notiz beginnen** k
 
 Unter **Mehr** kannst du einen Weblink einfügen. Branchloom speichert die Adresse und den Herkunftshinweis. Zum Öffnen wählst du **Link im Standardbrowser öffnen**. Beim Anzeigen des Whiteboards lädt die App keine Website und keine externen Bilder. Die lokale Bildvorschau akzeptiert nur eingebettete PNG-Daten. Die Git-Struktur-Vorschau erreichst du über **Git-Struktur ansehen**.
 
-Wähle eine Box, einen Bereich, eine Linie oder eine Verbindung, um links die passenden Werkzeuge einzublenden. **Alle** öffnet die Formenbibliothek wieder. Du kannst Elemente anklicken oder an die gewünschte Stelle ziehen. Bei Bildern öffnet sich die lokale Dateiauswahl.
+Die Werkzeuge links bleiben immer am selben Platz. In kleinen Fenstern stehen dort nur die Symbole der einzelnen Formen, ihr Name erscheint beim Zeigen. Du kannst Elemente anklicken oder an die gewünschte Stelle ziehen. Bei Bildern öffnet sich die lokale Dateiauswahl.
+
+Wähle eine Box, einen Bereich, eine Linie oder eine Verbindung. Die passenden Aktionen erscheinen direkt an der Auswahl, im lokalen Projekt und im Team. Das Kreuz oder Escape hebt die Auswahl auf. **Alle auswählen** markiert alle Boxen und zeigt ihre Anzahl. Auf einem leeren Whiteboard erklärt der Knopf, dass zuerst eine Box nötig ist.
+
+Wechselst du die Ansicht, während ein Entwurf noch gespeichert wird, bleibt das Whiteboard kurz offen und sagt dir, wann du weitergehen kannst.
 
 Eine **Aufgabenliste** bearbeitest du direkt in der Box. Enter fügt eine Zeile hinzu. Sobald alle Einträge und der Titel ausgefüllt sind, speichert Branchloom Änderungen automatisch. **In Plan übernehmen** gibt die Liste als Kontext frei. Wenn du danach Inhalte änderst, wird sie wieder zum Entwurf. Beim Verschieben bleibt ihre Freigabe erhalten. Die Liste startet keinen Agenten und legt keine Board-Karte an.
 
@@ -41,6 +45,8 @@ Das Team sieht die gespeicherte Größe und Position der Boxen. Die Detailansich
 Der aktualisierte Koordinator sendet für Bilder, lokale Datei- und Ordnerverweise sowie gespeicherte Weblinks einen Platzhalter ohne Titel, Beschreibung, Pfad, URL oder Bilddaten. Ein manuell in eine gewöhnliche Textbox geschriebener Pfad ist Teil des sichtbaren Textes. Das Öffnen des Whiteboards erteilt keine Freigabe für Teampläne oder Aufgabenstarts.
 
 Ausgeblendete lokale Anhänge stehen als Endpunkte nicht zur Auswahl. Hat sich seit der Vorschau eine der beiden Boxen im angezeigten Teamstand geändert, wähle die Endpunkte erneut. Eine konkurrierende Änderung an einer gespeicherten Linie blockiert das Überschreiben der anderen Fassung. Der eigene Text bleibt zum Kopieren sichtbar.
+
+Der Punkt neben der Überschrift zeigt, ob du den aktuellen Stand siehst. Ist die Verbindung unterbrochen, der Stand veraltet, eine Änderung noch ausstehend oder ein Konflikt offen, steht das ausgeschrieben daneben.
 
 Bei unterbrochener Bestätigung prüfe die lokale Warteliste. Das erneute Senden verwendet die ursprüngliche Änderungs-ID. Wenn du während des Versands weitergetippt hast und nur der frühere Stand in der Warteliste liegt, erscheint der neuere Text gesondert zum Kopieren. Kopiere ihn vor dem Schließen der App. Dieser Nachtrag existiert nur im offenen Fenster.
 

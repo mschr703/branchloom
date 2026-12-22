@@ -1,5 +1,6 @@
 import { useWorkspaceText } from '../workspace-language';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { CheckSquare2, Columns2, Diamond, Image, Keyboard, Minus, Plus, Spline, Square, SquareDashedMousePointer, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
 import type { WhiteboardNodeShape } from '../../shared/types';
 import { useWhiteboardHints } from './whiteboard-tool-language';
@@ -27,13 +28,17 @@ export function WhiteboardSelectAll({ total, selected, onSelect, onClear, team }
   const all = total > 0 && selected === total;
   const label = all && onClear ? tx('Auswahl aufheben') : tx('Alle auswählen');
   const title = !total ? hints.empty : label + (all && onClear ? '' : ' (Ctrl A)');
-  return <button type="button" className={team ? 'team-wb-select-all' : 'wb-select-all'}
-    disabled={!onSelect} title={title} aria-keyshortcuts="Control+A Meta+A"
+  const [rail, setRail] = useState<Element | null>(null);
+  // An empty board keeps the button reachable and answers with the reason instead of staying silent.
+  return <><button type="button" className={team ? 'team-wb-select-all' : 'wb-select-all'}
+    disabled={total > 0 && !onSelect} aria-disabled={!total || undefined} title={title} aria-keyshortcuts="Control+A Meta+A"
     aria-label={label} aria-description={!total ? hints.empty : selected ? hints.selected + ' · ' + selected : undefined}
-    aria-pressed={all} onClick={all && onClear ? onClear : onSelect}>
+    aria-pressed={all} onBlur={() => setRail(null)}
+    onClick={event => { if (!total) setRail(event.currentTarget.closest('.sketch-tools')); else if (all && onClear) onClear(); else onSelect?.(); }}>
     <SquareDashedMousePointer aria-hidden="true" />
-    <span>{selected ? selected + ' / ' + total : label}</span>
-  </button>;
+    {selected ? <span>{selected + ' / ' + total}</span>
+      : <><span className="sketch-select-name">{label}</span><span className="sketch-select-short" aria-hidden="true">{hints.all}</span></>}
+  </button>{!total && rail && createPortal(<p className="sketch-rail-hint" role="status">{hints.empty}</p>, rail)}</>;
 }
 
 export function WhiteboardTools(props: ToolProps) {

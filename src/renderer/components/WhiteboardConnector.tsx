@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import { ArrowRight, Minus, Pencil, X } from 'lucide-react';
 import { Position, type Connection, type Edge, type OnConnectEnd, type ReactFlowInstance } from '@xyflow/react';
 import type { WhiteboardEdge } from '../../shared/types';
@@ -166,7 +166,9 @@ function useBoxDrag(picking: boolean, sourceAllowed: (id: string) => boolean, va
   return {
     suppressClick,
     events: { onPointerDownCapture: down, onPointerMoveCapture: move, onPointerUpCapture: end,
-      onPointerCancelCapture: end, onLostPointerCaptureCapture: end },
+      onPointerCancelCapture: end, onLostPointerCaptureCapture: end,
+      // A finger also sends touch events, and the canvas would pan away under the line.
+      onTouchStartCapture: (event: ReactTouchEvent<HTMLDivElement>) => { if (active.current) event.stopPropagation(); } },
     preview: picking && <svg className="wb-connection-gesture" aria-hidden="true" visibility="hidden"><line ref={line} /></svg>,
   };
 }

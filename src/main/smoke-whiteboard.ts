@@ -407,7 +407,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   await runRenderer(`(async () => {
     const findButton = (label) => [...document.querySelectorAll('.wb-heading-actions button, .wb-shape-rail button, .wb-inspector button')].find((item) => item.textContent?.includes(label));
     findButton('Auswahl beenden')?.click();
-    for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-tool-add'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-tool-add:not(:disabled)'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
     document.querySelector('.wb-tool-add')?.click();
     for (let attempt = 0; attempt < 100 && !document.querySelector('.wb-tool-palette [data-wb-shape="decision"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
     document.querySelector('.wb-tool-palette [data-wb-shape="decision"]')?.click();
@@ -574,8 +574,8 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   const libraryCount = whiteboardSnapshot(store, project.id).nodes.length;
   await runRenderer(`(async () => {
     window.confirm = () => true;
-    document.querySelector('.wb-context-rail button[aria-label="Zur Formenbibliothek"]')?.click();
-    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-context-rail'); attempt++)
+    document.querySelector('.wb-selection-clear')?.click();
+    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-selection-bar'); attempt++)
       await new Promise((resolve) => setTimeout(resolve, 50));
     const library = document.querySelector('.wb-shape-rail');
     if (!library) throw new Error('Shape library is missing.');
@@ -633,8 +633,8 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   })()`);
   await runRenderer(`(async () => {
     window.confirm = () => true;
-    document.querySelector('.wb-context-rail button[aria-label="Zur Formenbibliothek"]')?.click();
-    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-context-rail'); attempt++)
+    document.querySelector('.wb-selection-clear')?.click();
+    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-selection-bar'); attempt++)
       await new Promise((resolve) => setTimeout(resolve, 50));
     const library = document.querySelector('.wb-shape-rail');
     library.querySelector('.wb-tool-add')?.click();
@@ -1064,8 +1064,8 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     }
     if (document.querySelector('.wb-node-draft')) throw new Error('Planning note remained a draft after explicit approval.');
     window.confirm = () => true;
-    document.querySelector('.wb-context-rail button[aria-label="Zur Formenbibliothek"]')?.click();
-    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-context-rail'); attempt++)
+    document.querySelector('.wb-selection-clear')?.click();
+    for (let attempt = 0; attempt < 60 && document.querySelector('.wb-selection-bar'); attempt++)
       await new Promise((resolve) => setTimeout(resolve, 50));
     document.querySelector('.wb-tool-add')?.click();
     for (let attempt = 0; attempt < 80 && !document.querySelector('.wb-tool-palette [data-wb-tool="section"]'); attempt++)
@@ -1094,7 +1094,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       }
       throw new Error('Checklist UI timeout: ' + label);
     };
-    const rail = await wait(() => document.querySelector('.wb-context-rail'), 'section tools');
+    const rail = await wait(() => document.querySelector('.wb-selection-bar'), 'section tools');
     const list = [...rail.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Liste');
     if (!list) throw new Error('Selected section has no checklist action.');
     list.click();
@@ -1102,7 +1102,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     inputSetter.call(title, 'Release checklist');
     title.dispatchEvent(new Event('input', { bubbles: true }));
-    const add = [...document.querySelectorAll('.wb-context-rail button')].find((item) => item.textContent?.trim() === 'Aufgabe');
+    const add = [...document.querySelectorAll('.wb-selection-bar button')].find((item) => item.textContent?.trim() === 'Aufgabe');
     add?.click();
     const task = await wait(() => document.querySelector('.wb-unsaved-node input[aria-label="Aufgabe 1"]'), 'first checklist task');
     inputSetter.call(task, 'Review the draft with the team');
@@ -1126,9 +1126,9 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       document.querySelector('.react-flow__controls-fitview')?.click();
       await new Promise((resolve) => setTimeout(resolve, 650));
       document.querySelector('.wb-node-checklist')?.click();
-      for (let attempt = 0; attempt < 60 && !document.querySelector('.wb-context-rail'); attempt++)
+      for (let attempt = 0; attempt < 60 && !document.querySelector('.wb-selection-bar'); attempt++)
         await new Promise((resolve) => setTimeout(resolve, 50));
-      if (!document.querySelector('.wb-context-rail')) throw new Error('Checklist contextual tools are missing from the capture.');
+      if (!document.querySelector('.wb-selection-bar')) throw new Error('Checklist contextual tools are missing from the capture.');
     })()`);
     if (process.env.BRANCHLOOM_WHITEBOARD_CHECKLIST_CAPTURE_DARK === '1') {
       await runRenderer(`(async () => {

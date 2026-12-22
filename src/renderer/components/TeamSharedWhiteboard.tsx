@@ -2,6 +2,8 @@ import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './Sketc
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
 import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
 import { useWhiteboardHints } from './whiteboard-tool-language';
+import { useWhiteboardLeaveNotice } from './WhiteboardLeaveNotice';
+import { WhiteboardSelectionBar } from './WhiteboardSelectionBar';
 import { BoardMapPanel } from './WhiteboardBoardMap';
 import { useTeamBoardAutoFill } from '../use-team-board-auto-fill';
 import { teamWhiteboardCardPreview } from '../../shared/whiteboard-board-map';
@@ -9,12 +11,13 @@ import { WhiteboardFreeLineLayer } from './WhiteboardFreeLineLayer';
 import { LocalAttachmentLabel, sharedBoxGeometry, sharedGeometry, sharedGeometryTypes, TeamWhiteboardChecklist } from './TeamWhiteboardProjection';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, SelectionMode, useNodesState, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
-import { ArrowDown, ArrowUp, Columns2, Focus, Link2, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Columns2, Focus, LayoutList, Link2, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
 import type { WhiteboardNodeShape, WhiteboardSection } from '../../shared/types';
 import { whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
 import { useWorkspaceText } from '../workspace-language';
+import { whiteboardStatus } from '../whiteboard-surface';
 import { columnMembers, previewColumns, type ColumnDrop, type ColumnMove } from '../whiteboard-column';
 import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtectedMember,
   teamColumnDrop, usesTeamColumns } from '../team-whiteboard-columns';
@@ -80,7 +83,7 @@ function outboxSummary(operation: TeamWhiteboardOperation): string {
   }
 }
 
-function ConfirmRemoval({ label, disabled, onRemove }: { label: string; disabled: boolean; onRemove: () => void }) {
+function ConfirmRemoval({ label, short, disabled, onRemove }: { label: string; short?: string; disabled: boolean; onRemove: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (disabled) setConfirm(false); }, [disabled]);
@@ -88,7 +91,9 @@ function ConfirmRemoval({ label, disabled, onRemove }: { label: string; disabled
     setConfirm(false);
     requestAnimationFrame(() => trigger.current?.focus());
   }
-  if (!confirm) return <button ref={trigger} type="button" className="team-wb-danger" disabled={disabled}
+  if (!confirm) return short ? <button ref={trigger} type="button" className="is-danger" disabled={disabled} title={label + ' löschen'}
+    onClick={() => setConfirm(true)}><Trash2 size={18} aria-hidden /><span>{short}</span></button>
+    : <button ref={trigger} type="button" className="team-wb-danger" disabled={disabled}
     onClick={() => setConfirm(true)}><Trash2 size={15} aria-hidden />{label} löschen</button>;
   return <div className="team-wb-remove" role="group" aria-label={label + ' löschen'} onKeyDown={event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); }
@@ -528,7 +533,12 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.');
     return false;
   }, [batchOpen, unsaved, unsentText, newShape, newTitle, newDescription, newPosition, writable, busy, pending, dirtyDraft, draft, selectedEditable, draftTargetLost]);
-  useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, mayLeave]);
+  const { hold, notice: leaveNotice } = useWhiteboardLeaveNotice(busy || (!pending && Boolean(dirtyDraft || (newShape && newTitle.trim()))), Boolean(error));
+  useLayoutEffect(() => registerLeaveGuard?.(() => {
+    if (mayLeave()) return true;
+    hold();
+    return false;
+  }), [registerLeaveGuard, mayLeave, hold]);
   const wbLabels = useWhiteboardLabels();
   const connectionLabel = useRef<HTMLInputElement>(null);
   const linkNodes = (snapshot?.nodes ?? []).filter(node => !node.localAttachment).map(node => {
@@ -1090,6 +1100,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setNodes(current => current.map(node => ({ ...node, selected: ids.includes(node.id) })));
   }
   const shortcutsEnabled = !unsaved && !busy && !connector.picking && !newShape && !edgeDraft && !toolPaletteOpen && !!snapshot;
+  const batchDisabled = !shortcutsEnabled || stale || connection !== 'live' || !!editing || !!outboxBusyId;
   const mapPaused = batchOpen || checkingBoard || savingPolicy || !writable || !shortcutsEnabled || !!outboxBusyId || !!editing || outboxLoading || !!outboxError ||
     outbox.some(item => item.operation.kind === 'sync-board-cards');
   const mapBlocked = !reviewBoard || mapPaused;
@@ -1117,6 +1128,35 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     connect: connector.available && !toolPaletteOpen ? toggleConnector : undefined,
     escape: shortcutsEnabled && selectedIds.length ? () => selectBoxes(false) : undefined,
   };
+  const conflicts = outbox.filter(item => item.state === 'conflict').length;
+  const removable = selected && selectedEditable && !selected.reference && !snapshot?.edges.some(edge => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id));
+  const removeSelected = () => { if (selected) void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision }); };
+  function clearSelection() {
+    if (!mayLeave()) return;
+    clearColumnSelection(); setEditing('');
+    setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null); setToolPaletteOpen(false);
+  }
+  const marked = selectedIds.length > 1 ? selectedIds : selected && !selected.localAttachment ? [selected.id] : [];
+  const edgeRemovable = writable && selectedEdge?.planState === 'draft' && !selectedEdge.cardId;
+  const selectionActions = !connector.picking && !newShape && !edgeDraft && !batchOpen
+    && (marked.length > 1 || (marked.length && (writable || linkedCardId)) || edgeRemovable) ?
+    <WhiteboardSelectionBar ids={marked.length ? marked : [selectedEdge!.sourceId, selectedEdge!.targetId]} count={marked.length} label={marked.length > 1 ? tx('Auswahl') : marked.length ? tx('Element') : tx('Verbindung')}
+      onClear={() => { clearSelection(); setNodes(current => current.map(node => ({ ...node, selected: false }))); }}>
+      {marked.length > 1 ? (canAcceptPlan || canProposePlan) && <button type="button" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
+        <LayoutList size={18} aria-hidden="true" /><span>{tx('Sammelvorschau')}</span></button>
+        : marked.length ? <>
+          {writable && linkNodes.length > 1 && <button type="button" disabled={!connector.available} onClick={toggleConnector} aria-keyshortcuts="V"
+            title={tx('Verbinden') + ' (V) · ' + hints.connect}><Link2 size={18} aria-hidden="true" /><span>{tx('Verbinden')}</span></button>}
+          {linkedCardId && onOpenCard && <button type="button" onClick={() => onOpenCard(linkedCardId)}>
+            <ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button>}
+          {removable && <ConfirmRemoval key={selected.id + '/' + selected.revision} label="Entwurf" short={tx('Entfernen')}
+            disabled={busy || unsaved} onRemove={removeSelected} />}
+        </> : <ConfirmRemoval key={selectedEdge!.id + '/' + selectedEdge!.revision} label="Verbindung" short={tx('Entfernen')} disabled={busy || unsaved}
+          onRemove={() => void submit({ kind: 'delete-edge', id: selectedEdge!.id, expectedRevision: selectedEdge!.revision })} />}
+    </WhiteboardSelectionBar> : null;
+  const status = whiteboardStatus({ connection, stale, conflicts, pending: outbox.length - conflicts });
+  const statusText = status.parts.map(part => part === 'conflict' ? hints.conflict + ': ' + conflicts
+    : part === 'pending' ? hints.pending + ': ' + (outbox.length - conflicts) : hints[part]).join(' · ');
   return <section className="team-shared-whiteboard" aria-label="Gemeinsames Whiteboard"
     onKeyDown={event => whiteboardKey(event, shortcuts)}>
     <div className="team-wb-heading"><div><h3>Whiteboard</h3><p>Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.</p></div>
@@ -1132,13 +1172,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         }} />}
       <div className="team-wb-status">
         <WhiteboardShortcuts team actions={shortcuts} />
-        <span className="team-wb-connection" role="status" title={hints[connection]}>
-          <span className={`team-wb-status-dot is-${connection}`} aria-hidden="true" />
-          <span className={connection === 'live' ? 'sr-only' : undefined}>{hints[connection]}</span>
+        <span className={'team-wb-connection is-' + status.tone} role="status" title={statusText}>
+          <span className={'team-wb-status-dot is-' + status.tone} aria-hidden="true" />
+          <span className={status.tone === 'live' ? 'sr-only' : undefined}>{statusText}</span>
         </span>
         <button type="button" onClick={() => void refresh()} aria-label={hints.refresh} title={hints.refresh}><RefreshCw size={16} /></button></div></div>
     {error ? <p className="team-wb-error" role="alert">{error}</p> : null}
     {outboxError ? <p className="team-wb-error" role="alert">{outboxError}</p> : null}
+    {leaveNotice}
     {typeof notice === 'string' && notice ? <p className="team-wb-notice" role="status">{notice}</p> : null}
     {feedback && <RequestFeedback request={feedback} onOpenCard={onOpenCard} />}
     {outboxLoading ? <p className="team-wb-outbox-loading" role="status">Lokale Änderungen werden geprüft…</p> : outbox.length ?
@@ -1259,14 +1300,12 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             if (connector.picking) { connector.stop(); return; }
             if (edgeDraft && !busy && !pending && !edgeAppearance.label.trim() && edgeAppearance.lineStyle === 'solid' && edgeAppearance.endMarker === 'arrow') { cancelConnection(); return; }
             if (newShape && !newTitle.trim() && !newDescription.trim() && !pending && !busy) { setNewShape(null); setNewDescription(''); return; }
-            if (!mayLeave()) return;
-            clearColumnSelection(); setEditing('');
-            setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null); setToolPaletteOpen(false);
+            clearSelection();
           }} nodesDraggable={writable && !unsaved && !busy && !connector.picking} deleteKeyCode={null} zoomOnDoubleClick={false}
           selectionOnDrag selectionMode={SelectionMode.Partial} panOnDrag={[1, 2]}
           fitView fitViewOptions={openNodeId && selectedId === openNodeId
             ? { nodes: [{ id: openNodeId }], padding: 0.25, maxZoom: 1.15 } : { maxZoom: 1 }}
-          minZoom={0.1} maxZoom={2} attributionPosition="bottom-left"><Background gap={22} size={1} />
+          minZoom={0.1} maxZoom={2} attributionPosition="bottom-left">{selectionActions}<Background gap={22} size={1} />
           {snapshot.lines?.length ? <WhiteboardFreeLineLayer lines={snapshot.lines} /> : null}
           <Controls showInteractive={false} fitViewOptions={whiteboardFit} /></ReactFlow>
           : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
@@ -1287,7 +1326,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       <aside className="team-wb-inspector" aria-label="Whiteboard-Details">
         {snapshot && selectedIds.length > 1 && (canAcceptPlan || canProposePlan) &&
           <button type="button" className="secondary-button wb-batch-trigger" data-wb-batch="open"
-            disabled={!shortcutsEnabled || stale || connection !== 'live' || !!editing || !!outboxBusyId}
+            disabled={batchDisabled}
             onClick={() => setBatchOpen(true)}>{tx('Sammelvorschau')} · {selectedIds.length}</button>}
         {batchOpen && snapshot && (canAcceptPlan || canProposePlan) &&
           <TeamWhiteboardBatch workspaceId={workspaceId} projectId={projectId} memberId={memberId}
@@ -1390,8 +1429,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             <div className="team-wb-actions">
               {dirtyDraft && !pending && <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen</button>}
               {linkedCardId && onOpenCard ? <button type="button" onClick={() => onOpenCard(linkedCardId)}>Karte öffnen</button> : null}
-              {selectedEditable && !selected.reference && !snapshot?.edges.some((edge) => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id)) ? <ConfirmRemoval key={selected.id + '/' + selected.revision} disabled={busy || unsaved}
-                  label="Entwurf" onRemove={() => void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision })} /> : null}</div>
+              {removable ? <ConfirmRemoval key={selected.id + '/' + selected.revision} disabled={busy || unsaved}
+                  label="Entwurf" onRemove={removeSelected} /> : null}</div>
             {canPromote ? <section className="team-wb-promotion" aria-label="Skizze als Aufgabe freigeben"><h5>Als Aufgabe übernehmen</h5>
               <p>Prüfe, ob eine neue Aufgabe entsteht oder diese Skizze mit einer bestehenden Karte verbunden wird. Es startet kein Agent.</p>
               {promotionTargetFields(promotionBusy || Boolean(promotionMutationId))}

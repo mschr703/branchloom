@@ -130,3 +130,21 @@ it('leaves editors, actions and handles alone and preserves reverse port clicks'
   await click(target);
   expect(ready).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: 'two', target: 'one' }));
 });
+
+it('keeps a finger drag on a box from also panning the canvas', async () => {
+  const { pointer, click, source, find, ready } = await setup();
+  // The canvas pans through its own native touch listener, below React's handlers.
+  const pan = vi.fn();
+  find('.react-flow').addEventListener('touchstart', pan);
+  const touch = (node: Element) => act(async () => { node.dispatchEvent(new Event('touchstart', { bubbles: true, cancelable: true })); });
+  await touch(source);
+  expect(pan).toHaveBeenCalledOnce();
+  await click(find('[data-start]'));
+  await pointer('pointerdown', source, 'touch');
+  await touch(source);
+  expect(pan).toHaveBeenCalledOnce();
+  await pointer('pointerup', source, 'touch');
+  expect(ready).toHaveBeenCalledOnce();
+  await touch(source);
+  expect(pan).toHaveBeenCalledTimes(2);
+});

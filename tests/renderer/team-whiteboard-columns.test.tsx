@@ -11,6 +11,7 @@ const flow = vi.hoisted(() => ({ current: {} as ReactFlowProps, fitView: vi.fn()
 vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Handle: () => null, Controls: () => null, Background: () => null,
+  useNodesStore: () => '', useViewportStore: () => '',
   useNodesState: (initial: unknown[]) => [...require('react').useState(initial), vi.fn()],
   ReactFlow: (props: ReactFlowProps) => {
     flow.current = props;

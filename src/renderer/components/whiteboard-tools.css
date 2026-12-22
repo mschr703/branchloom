@@ -16,6 +16,7 @@
   height: 100%;
   padding: 6px 4px;
   overflow-y: auto;
+  container: sketch-rail / size;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
@@ -42,26 +43,30 @@
 }
 .sketch-shortcuts svg { width: 19px; height: 19px; stroke-width: 1.75; color: var(--text); }
 .sketch-shortcuts button > span { max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }
-.sketch-shortcuts button:is(.wb-select-all, .team-wb-select-all),
-.wb-context-rail .wb-select-all {
+.sketch-shortcuts button:is(.wb-select-all, .team-wb-select-all) {
   color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums;
   background: color-mix(in srgb, var(--text) 5%, var(--surface));
 }
-.sketch-shortcuts button[data-tool] { min-height: 34px; padding-block: 4px; }
-.sketch-shortcuts button[data-tool] span { display: none; }
+.sketch-shortcuts .sketch-select-short { display: none; }
+/* Every tool keeps its short name while the rail has room. Only a low window falls back to icons. */
+@container sketch-rail (max-height: 505px) {
+  .sketch-shortcuts .sketch-select-name { display: none; }
+  .sketch-shortcuts .sketch-select-short { display: inline; }
+  .sketch-shortcuts button[data-tool] { min-height: 34px; padding-block: 4px; }
+  .sketch-shortcuts button[data-tool] span { display: none; }
+}
 .sketch-shortcuts [data-tool=note] svg { fill: color-mix(in srgb, #d5b16a 32%, var(--surface)); }
 .sketch-shortcuts hr { width: 26px; flex: none; height: 1px; border: 0; margin: 4px auto; background: var(--border); }
 .sketch-tools button:hover:not(:disabled), .sketch-tools button[aria-expanded=true],
 .sketch-tools button[aria-pressed=true] { background: var(--surface-2); }
 .sketch-tools button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); }
 .sketch-shortcuts button:hover:not(:disabled) { color: var(--text); }
-.sketch-tools .sketch-shortcuts button:is([aria-pressed=true],[aria-expanded=true]),
-.wb-context-rail button[aria-pressed=true] {
+.sketch-tools .sketch-shortcuts button:is([aria-pressed=true],[aria-expanded=true]) {
   color: var(--text); background: color-mix(in srgb, var(--focus) 12%, var(--surface));
   box-shadow: inset 3px 0 var(--focus);
 }
 .sketch-tools button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.sketch-tools button:disabled { opacity: .46; cursor: default; }
+.sketch-tools button:is(:disabled, [aria-disabled=true]) { opacity: .46; cursor: default; }
 .sketch-tools button[draggable=true] { cursor: grab; }
 .sketch-tools button[draggable=true]:active { cursor: grabbing; }
 .sketch-tools button:active:not(:disabled) { transform: scale(.97); }
@@ -83,6 +88,12 @@
   color: var(--text);
   font-size: 13px;
   scrollbar-width: thin;
+}
+.sketch-rail-hint {
+  position: absolute; top: 12px; left: calc(100% + 10px); width: max-content;
+  max-width: min(230px, calc(100cqw - var(--sketch-rail) - 24px));
+  margin: 0; padding: 8px 11px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--text); font-size: 13px; line-height: 1.4;
 }
 .sketch-palette.is-dragging { opacity: 0; pointer-events: none; }
 .sketch-palette-heading { display: flex; justify-content: space-between; align-items: center; padding-left: 8px; }
@@ -107,6 +118,36 @@
 .wb-tool-palette-group { display: grid; gap: 1px; padding: 4px 0; border-top: 1px solid var(--border); }
 .wb-tool-palette-group small { padding: 4px 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .wb-tool-palette-group svg, .wb-tool-palette-group .wb-shape-glyph { flex: none; color: var(--muted); }
+
+/* The tools stay in the rail. What the marked element offers appears beside it. */
+.wb-selection-bar {
+  position: absolute; z-index: 6; top: 0; left: 0; box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: 2px;
+  width: max-content; max-width: calc(100% - 16px); padding: 4px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text);
+  box-shadow: 0 3px 12px rgb(20 20 22 / 9%); font-size: 12px;
+}
+.wb-selection-bar > strong { align-self: center; padding: 0 10px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wb-selection-bar > button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-width: 52px; min-height: 44px; padding: 4px 7px; border: 0; border-radius: 5px;
+  background: transparent; color: inherit; font: inherit; font-weight: 500; line-height: 1.15; cursor: pointer;
+}
+.wb-selection-bar > .wb-selection-clear { min-width: 36px; margin-left: 2px; color: var(--muted); }
+.wb-selection-bar > button:hover:not(:disabled) { background: var(--surface-2); }
+.wb-selection-bar > button:active:not(:disabled) { transform: scale(.97); }
+.wb-selection-bar > button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.wb-selection-bar > button:disabled { opacity: .46; cursor: default; }
+.wb-selection-bar > button[aria-pressed=true] { background: color-mix(in srgb, var(--focus) 12%, var(--surface)); }
+.wb-selection-bar > .is-danger { color: color-mix(in srgb, #a84842 78%, var(--text)); }
+.wb-selection-bar .team-wb-remove { align-items: center; padding: 0 4px; }
+.wb-selection-bar:has(.team-wb-remove) > button { display: none; }
+.wb-selection-bar .team-wb-remove button {
+  min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 5px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+}
+.wb-selection-bar .team-wb-remove .team-wb-danger { color: var(--danger, #963e38); border-color: currentColor; }
+.wb-selection-bar .team-wb-remove button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 @media (max-height: 740px), (max-width: 900px) {
   .sketch-shortcuts { gap: 2px; padding: 4px 2px; }
@@ -197,4 +238,28 @@
 @media (max-height: 780px), (max-width: 600px) {
   .sketch-tools .sketch-shortcuts { padding-block: 4px; }
   .team-wb-status .wb-key-list { left: -65px; }
+}
+
+/* Laid over the board so that a finished save never moves an element. */
+.wb-view, .team-shared-whiteboard { position: relative; }
+.wb-leave-notice {
+  position: absolute; z-index: 30; top: 62px; left: 50%; transform: translateX(-50%);
+  box-sizing: border-box; width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 9px 14px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text);
+  box-shadow: 0 3px 12px rgb(20 20 22 / 9%); font-size: 13px;
+}
+
+/* Small windows: every tool and every action stays in reach without scrolling or wrapping. */
+@container sketch-rail (max-height: 420px) {
+  .sketch-shortcuts button { min-height: 40px; }
+  .sketch-shortcuts button[data-tool] { min-height: 30px; }
+  .sketch-shortcuts hr { margin-block: 2px; }
+}
+@container (max-width: 420px) {
+  .wb-selection-bar { gap: 1px; padding: 3px; }
+  .wb-selection-bar > button { min-width: 44px; padding-inline: 3px; }
+  .wb-selection-bar > .wb-selection-clear { min-width: 32px; margin-left: 0; }
+}
+@media (pointer: coarse) {
+  .sketch-tools .sketch-shortcuts button, .wb-selection-bar > button { min-height: 44px; }
 }
