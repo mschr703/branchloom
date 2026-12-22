@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowUpRight, LockKeyhole, Square } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import { deviceManagerErrors as codes } from '../../shared/device-manager';
-import type { DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerScope, DeviceManagerSettings } from '../../shared/device-manager';
+import type { DeviceManagerAnswer, DeviceManagerEffort, DeviceManagerPreview, DeviceManagerScope, DeviceManagerSettings } from '../../shared/device-manager';
 import { memberRunFreshness } from '../../shared/member-run-freshness';
 import { managerFactLines } from '../../shared/manager-memory';
 import { includeTokens, type TokenTotals } from '../token-usage';
@@ -186,6 +186,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
   const scope = useMemo(() => ({ workspaceId, projectId, memberId }), [workspaceId, projectId, memberId]);
   const [settings, setSettings] = useState<DeviceManagerSettings | null>(null);
   const [agentId, setAgentId] = useState('');
+  const [effort, setEffort] = useState<DeviceManagerEffort>();
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState<'load' | 'save' | 'preview' | 'run' | 'stop' | 'history' | null>('load');
   const [report, setReport] = useState<TeamManagerCoordinationOverview | null>(null);
@@ -231,7 +232,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
   useLayoutEffect(() => {
     if (!busy && focusProfile.current) { focusProfile.current = false; profileChoice.current?.focus(); }
   }, [busy, agentId]);
-  const dirty = Boolean(settings && agentId !== (settings.agentId ?? ''));
+  const dirty = Boolean(settings && (agentId !== (settings.agentId ?? '') || effort !== settings.effort));
   const privateWork = Boolean(settings && (dirty || planning || editing || following || busy === 'run' || busy === 'stop' ||
     projection || answer || history.length ||
     (question.trim() && question !== defaultQuestion)));
@@ -240,7 +241,8 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     return () => onPrivateWork?.(false);
   }, [privateWork, onPrivateWork]);
   const selected = settings?.profiles.find(p => p.id === agentId);
-  const available = selected && !choosing && !dirty && settings;
+  const unsupported = !!effort && !selected?.efforts?.includes(effort);
+  const available = selected && !choosing && !dirty && !unsupported && settings;
   const blocked = Boolean(busy || editing || planning || offline || following);
   const canPlan = !agentQuestion && !runId && board.supportsWorkflowPlans && board.projectPauseState === 'active' &&
     board.columns.some(column => column.startsAgent === false);
@@ -280,9 +282,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     if (!same(scope, next) || next.deputy?.id !== profileAssignment?.id ||
       next.assignmentRevision !== profileAssignment?.revision || (next.deputy && (!next.deputy.active ||
         next.deputy.deputyId !== scope.memberId || next.deputy.expiresAt <= Date.now()))) throw new Error(codes.denied);
-    const { workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision } = next;
-    setSettings({ workspaceId, projectId, memberId, agentId, revision, profiles, attempts, limit, deputy, assignmentRevision, delegation: next.delegation });
-    setAgentId(agentId ?? ''); setChoosing(false);
+    const { workspaceId, projectId, memberId, agentId, effort, revision, profiles, attempts, limit, deputy, assignmentRevision } = next;
+    setSettings({ workspaceId, projectId, memberId, agentId, effort, revision, profiles, attempts, limit, deputy, assignmentRevision, delegation: next.delegation });
+    setAgentId(agentId ?? ''); setEffort(effort); setChoosing(false);
   }, [scope, profileAssignment?.id, profileAssignment?.revision]);
   useEffect(() => {
     const key = ++generation.current;
@@ -301,7 +303,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         setNotice(t.profileLocal);
       } else {
         focusProfile.current = true;
-        setAgentId(created.id);
+        setAgentId(created.id); setEffort(undefined);
       }
     }).catch(reason => {
       if (key === generation.current) { setSettings(null); setNotice(messages[safeCode(reason)]); }
@@ -320,6 +322,8 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     try {
       if (action === 'save') {
         const next = await window.studio.saveDeviceManager({ ...scope, expectedRevision: settings.revision, agentId: agentId || null,
+          ...(policy === undefined && (effort ? { effort, effortModel: selected?.model ?? undefined }
+            : settings.effort ? { effort: null } : {})),
           ...(policy !== undefined && { delegation: { confirmed: true as const, revision: settings.delegation?.revision ?? 0, policy } }),
           ...(settings.deputy && { assignmentId: settings.deputy.id, assignmentRevision: settings.assignmentRevision }) });
         if (key === generation.current) acceptSettings(next);
@@ -335,6 +339,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         if (!same(scope, next) || next.deputy?.id !== settings.deputy?.id ||
           next.assignmentRevision !== settings.assignmentRevision) throw new Error(codes.denied);
         if (epoch !== sourceEpoch.current || version !== current.current || next.agentId !== agentId || next.revision !== settings.revision ||
+          next.effort !== effort || next.profiles.find(p => p.id === agentId)?.model !== settings.profiles.find(p => p.id === agentId)?.model ||
           next.focus?.cardId !== focus?.cardId || next.focus?.revision !== focus?.revision ||
           next.runId !== runId || (runId && (next.question !== requested || next.cards.length !== 1 ||
             next.specialists?.length || next.specialistDecision || next.memory)) ||
@@ -405,7 +410,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         currentSettings.assignmentRevision !== settings.assignmentRevision)
         throw new Error(codes.denied);
       if (epoch !== sourceEpoch.current || version !== current.current || currentSettings.agentId !== settings.agentId ||
-        currentSettings.revision !== settings.revision || !currentSettings.profiles.some(item =>
+        currentSettings.revision !== settings.revision || currentSettings.effort !== effort || !currentSettings.profiles.some(item =>
           item.id === agentId && item.name === selected?.name && item.model === selected?.model)) throw new Error(codes.changed);
       setHistoryOpen(true);
     } catch (reason) {
@@ -451,7 +456,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
           {available ? <>
             <AgentIdentity agentId={selected.id} name={selected.name} kind="codex" role="management" />
             {selected.role && selected.role !== 'management' && <span>{agentRoleName(selected.role, language)}</span>}
-            {selected.model && <span>{selected.model}</span>}
+            <span>{selected.model ?? t.default} · {t.managerEffort} {effort ? t[effort] : t.default}</span>
             {!projection && <button type="button" className="text-button" disabled={blocked}
               onClick={() => {
                 if ((answer || history.length) && !window.confirm(entry.change)) return;
@@ -460,19 +465,32 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
           </> : <>
           <label>{t.fixedProfile}
             <select ref={profileChoice} value={agentId} disabled={blocked || Boolean(projection)} onChange={event => {
-              clear(); setAgentId(event.currentTarget.value);
+              const id = event.currentTarget.value;
+              clear(); setAgentId(id); setEffort(id === settings.agentId ? settings.effort : undefined);
             }}>
               <option value="">{t.noAgent}</option>
               {agentId && !selected && <option value={agentId} disabled>{t.missingProfile}</option>}
               {settings.profiles.map(p => <option key={p.id} value={p.id}>{p.name}{/\bcodex\b/i.test(p.name) ? '' : ' · Codex'}{p.role && <> · {agentRoleName(p.role, language)}</>}{p.model ? ' · ' + p.model : ''}</option>)}
             </select>
           </label>
-          {dirty ? <button className="secondary-button small" type="button" disabled={blocked}
-            onClick={() => void act('save')}>{agentId ? t.selectManager : t.removeManager}</button>
+          {selected && <label className="device-manager-effort">{t.managerEffort}
+            <select value={effort ?? ''} disabled={blocked || Boolean(projection) || (!effort && !selected.efforts?.length)}
+              onChange={event => { clear(); setEffort(event.currentTarget.value as DeviceManagerEffort || undefined); }}>
+              <option value="">{t.default}</option>
+              {unsupported && effort && <option value={effort} disabled>{t[effort]}</option>}
+              {selected.efforts?.map(value => <option key={value} value={value}>{t[value]}</option>)}
+            </select>
+          </label>}
+          {dirty ? <button className="secondary-button small" type="button" disabled={blocked || unsupported}
+            onClick={() => void act('save')}>{!agentId ? t.removeManager : agentId === settings.agentId ? t.save : t.selectManager}</button>
             : null}
           {choosing && <button type="button" className="text-button" disabled={blocked} onClick={() => {
-            setChoosing(false); setAgentId(settings.agentId ?? '');
+            setChoosing(false); setAgentId(settings.agentId ?? ''); setEffort(settings.effort);
           }}>{t.cancel}</button>}
+          {selected && (unsupported || !selected.efforts?.length) &&
+            <p className="device-manager-effort-hint" role={unsupported ? 'alert' : undefined}>
+              {unsupported ? t.effortChanged : selected.model ? t.noEfforts : t.noEffortModel}
+            </p>}
           </>}
         </div>}
         {!settings.profiles.length ? <div className="device-manager-create">

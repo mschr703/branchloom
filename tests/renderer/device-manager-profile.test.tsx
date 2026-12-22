@@ -10,6 +10,9 @@ import type { DeviceManagerScope, SaveDeviceManager } from '../../src/shared/dev
 import type { AgentPreset } from '../../src/shared/types';
 import { DeviceTeamManager } from '../../src/renderer/components/DeviceTeamManager';
 
+const catalog = vi.hoisted(() => new Map<string, string[]>());
+vi.mock('../../src/main/codex-manager-efforts', () => ({ codexManagerEfforts: () => catalog }));
+
 async function setup() {
   const store = new StudioStore(':memory:');
   for (const profile of store.agents()) {
@@ -57,6 +60,7 @@ async function setup() {
   onTestFinished(async () => {
     await act(async () => root.unmount());
     host.remove(); vi.unstubAllGlobals();
+    catalog.clear();
     service.dispose(); store.close();
     if (missing) {
       Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
@@ -106,6 +110,48 @@ it('creates only a local standard Codex profile and waits for verified selection
   expect(api.saveDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedRevision: 0, agentId: saved.id });
   expect(await service.settings(scope)).toMatchObject({ agentId: saved.id, attempts: 0, revision: 1 });
   expect(host.textContent).toContain('Vorschau ansehen');
+});
+
+it('shows only advertised levels and keeps changes private until the manager selection is saved', async () => {
+  const { host, api, click, fill, scope, service } = await setup();
+  catalog.set('model-a', ['high', 'xhigh']);
+  await click('Codex-Profil anlegen');
+  await fill('name', 'Nora');
+  await fill('model', 'model-a');
+  await click('Profil speichern');
+  const readLevel = () => host.querySelector<HTMLSelectElement>('.device-manager-effort select')!;
+  const choose = (value: string) => act(async () => {
+    const level = readLevel();
+    level.value = value;
+    level.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(Array.from(readLevel().options, o => o.value)).toEqual(['', 'high', 'xhigh']);
+  await choose('xhigh');
+  expect(api.saveDeviceManager).not.toHaveBeenCalled();
+  await click('Als Manager festlegen');
+  expect(api.saveDeviceManager).toHaveBeenLastCalledWith(expect.objectContaining({ effort: 'xhigh', effortModel: 'model-a' }));
+  expect(host.querySelector('.device-manager-profile')?.textContent).toContain('model-a · Denkstufe Sehr hoch');
+  await click('Profil ändern');
+  expect(readLevel().value).toBe('xhigh');
+  await choose('high');
+  await click('Abbrechen');
+  expect((await service.settings(scope)).effort).toBe('xhigh');
+  await click('Profil ändern');
+  await choose('');
+  await click('Auswahl speichern');
+  expect(api.saveDeviceManager).toHaveBeenLastCalledWith(expect.objectContaining({ expectedRevision: 1, effort: null }));
+  expect((await service.settings(scope)).effort).toBeUndefined();
+});
+
+it('does not offer a reasoning override for the CLI default model', async () => {
+  const { host, click, fill } = await setup();
+  await click('Codex-Profil anlegen');
+  await fill('name', 'Standard');
+  await click('Profil speichern');
+  const level = host.querySelector<HTMLSelectElement>('.device-manager-effort select')!;
+  expect(level.disabled).toBe(true);
+  expect(level.options).toHaveLength(1);
+  expect(host.textContent).toContain('im Codex-Profil ein Modell');
 });
 
 it('rejects invalid manager model IDs before saving, and ignores a modified save response', async () => {

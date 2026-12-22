@@ -114,14 +114,14 @@ export function PersonalEditor({ profile, busy, submit }: Action & { profile: Pe
   </form>;
 }
 
-export function PersonalInvite({ profile, code, back, busy, submit, clearError }: Action & {
-  profile: PersonalProfile; code: string; back: () => void; clearError: () => void;
+export function PersonalInvite({ profile, code, back, busy, submit, clearError, showTeams }: Action & {
+  profile: PersonalProfile; code: string; back: () => void; clearError: () => void; showTeams: () => void;
 }) {
   const language = useUiLanguage();
   const t = accountText(language);
   const a = teamAccessText[language];
   const [preview, setPreview] = useState<AccountInvitation | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<'' | 'inviteFull' | 'inviteMember' | 'inviteConflict' | 'invalidCode' | 'checkFailed'>('');
   const [name, setName] = useState(profile.displayName);
   const [picture, setPicture] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -134,13 +134,17 @@ export function PersonalInvite({ profile, code, back, busy, submit, clearError }
       if (!live) return;
       // When acceptance and its fresh preview both fail, the preview supplies the current recovery actions.
       if (retry > 0) clearError();
-      setError(String(reason).includes('CLOUD_CONFLICT') ? t('inviteConflict') :
-        String(reason).includes('CLOUD_INVALID') ? a.invalidCode : a.checkFailed);
+      const message = String(reason);
+      setError(message.includes('CLOUD_INVITE_FULL') ? 'inviteFull' : message.includes('CLOUD_INVITE_MEMBER') ? 'inviteMember' :
+        message.includes('CLOUD_CONFLICT') ? 'inviteConflict' : message.includes('CLOUD_INVALID') ? 'invalidCode' : 'checkFailed');
     });
     return () => { live = false; };
   }, [code, profile.id, retry, a, clearError]);
-  if (error) return <div className="account-form"><p role="alert">{error}</p>
-    <button className="secondary-button" type="button" onClick={() => setRetry(v => v + 1)}>{a.retry}</button>
+  if (error) return <div className="account-form">
+    <p role="alert">{error === 'invalidCode' || error === 'checkFailed' ? a[error] : t(error)}</p>
+    {error === 'inviteMember' && <button className="secondary-button" type="button" onClick={showTeams}>{t('profileTeams')}</button>}
+    {(error === 'inviteConflict' || error === 'checkFailed') &&
+      <button className="secondary-button" type="button" onClick={() => setRetry(v => v + 1)}>{a.retry}</button>}
     <button className="text-button" type="button" onClick={back}>{a.changeCode}</button></div>;
   if (!preview) return <p role="status">{t('checking')}</p>;
   return <form className="account-form" onSubmit={event => {

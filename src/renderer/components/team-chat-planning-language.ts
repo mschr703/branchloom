@@ -2,6 +2,7 @@ import type { LanguagePreference } from '../language';
 
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const copy = {
+  oneCard: line('Einzelne Karte planen', 'Plan one card', 'Planifier une carte', '规划单张卡片', 'План для одной карточки'),
   privateUnavailable: line('Die private Rückfrage zu diesem Lauf ist nicht verfügbar. Deine Frage blieb privat.',
     'Private questions about this run are unavailable. Your question stayed private.',
     'Vous ne pouvez pas poser de question privée sur cette exécution. Votre question est restée privée.',

@@ -145,6 +145,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
       <div hidden={!active || loading} className="project-chat-authorized">
       <TeamChatChannel workspaceId={access.workspaceId} projectId={projectId} memberId={access.memberId}
         canPost={!access.archived && access.canPost} canPropose={!access.archived && access.canPropose} canAskManager={access.canAskManager}
+        canPlanProject={access.canDecide && access.deviceEligible}
         onPrivateWork={onPrivateWork} onQuestionWork={onQuestionWork} onDraftWork={onDraftWork} onBoardDiscussion={onBoardDiscussion} canDecide={access.canDecide} handoffs={access.handoffs}
         onManagerNavigate={remoteWorkspaceId && !access.archived ? onManagerNavigate : undefined}
         localOwner={!remoteWorkspaceId && access.canAskManager}

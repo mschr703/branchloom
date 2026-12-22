@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamProjectChatPane } from '../../src/renderer/components/TeamProjectChatPane';
+import { ProjectChatHost } from '../../src/renderer/components/ProjectChatHost';
 
 const previousStudio = window.studio;
 afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio });
@@ -20,6 +21,60 @@ async function mount(api: Record<string, unknown>) {
   await act(async () => { root.render(<TeamProjectChatPane projectId="project" active />); });
   return { host, root, unmount: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
+
+it('opens project planning from a teammate’s general request, keeping the card option and enforcing live admin rights', async () => {
+  const body = 'Sortiere unser Spiel und trenne die Erklärungen';
+  const message = { id: 'm', projectId: 'remote', topicCardId: null, authorId: 'peer', authorName: 'Alex',
+    body, createdAt: '2026-01-03T08:30:00Z' };
+  const can = { id: 'remote', canEditDraft: true, canProposePlan: true, canManageTask: true, canAcceptPlan: true, canStartAgent: true };
+  const member = { id: 'admin', role: 'admin', workspaceId: 'team' };
+  const teamWorkspace = vi.fn().mockResolvedValue({ member, projects: [can] });
+  const projectPlanning = vi.fn().mockResolvedValue({ canPlan: true, canApply: true, cards: [], agents: [],
+    status: 'idle', total: 0, excluded: { archived: 0, completed: 0, locked: 0 } });
+  const proposeTeamCardPlanning = vi.fn(), postTeamProjectMessage = vi.fn(), closeChat = vi.fn();
+  const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null), teamWorkspace,
+    teamBoard: vi.fn().mockResolvedValue({ cards: [{ id: 'one', title: 'Auswahl', revision: 1 }] }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([message]),
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', repliesSupported: false }),
+    projectPlanning, proposeTeamCardPlanning, postTeamProjectMessage });
+  try {
+    await act(async () => view.root.render(<ProjectChatHost page={false} open onClose={closeChat} scope="team">
+      <TeamProjectChatPane projectId="remote" remoteWorkspaceId="team" expectedMemberId="admin" active />
+    </ProjectChatHost>));
+    const open = view.host.querySelector<HTMLButtonElement>('.team-message-actions .pp-open')!;
+    expect(open.textContent).toBe('Projekt aus Nachricht planen');
+    expect(projectPlanning).not.toHaveBeenCalled();
+    open.focus();
+    await act(async () => open.click());
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.pp-dialog[open]')!;
+    expect(dialog.parentNode).toBe(document.body);
+    expect(dialog.querySelector('textarea')?.value).toBe(body);
+    expect(dialog.textContent).toContain('keine offenen Karten');
+    expect(dialog.textContent).toContain('Codex-Standardprofil');
+    expect(dialog.querySelector<HTMLButtonElement>('footer .primary-button')?.disabled).toBe(true);
+    expect(view.host.querySelector('.team-chat-planning-draft')).toBeNull();
+    expect(projectPlanning).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId: 'remote',
+      team: { workspaceId: 'team', expectedMemberId: 'admin' } });
+    await act(async () => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    });
+    expect(document.querySelector('.pp-dialog')).toBeNull();
+    expect(document.activeElement).toBe(open);
+    expect(closeChat).not.toHaveBeenCalled();
+    await act(async () => open.click());
+    teamWorkspace.mockResolvedValue({ member: { ...member, role: 'editor' }, projects: [can] });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(document.querySelector('.pp-dialog, .team-message-actions .pp-open')).toBeNull();
+    const card = [...view.host.querySelectorAll<HTMLButtonElement>('.team-message-actions button')]
+      .find(button => button.textContent === 'Planung aus Nachricht vorschlagen')!;
+    await act(async () => card.click());
+    expect(view.host.querySelector('.team-chat-planning-draft')?.textContent).toContain(body);
+    expect(postTeamProjectMessage).not.toHaveBeenCalled();
+    expect(proposeTeamCardPlanning).not.toHaveBeenCalled();
+    expect(projectPlanning).toHaveBeenCalledTimes(2);
+  } finally { await view.unmount(); }
+});
 
 it('only opens a linked, currently authorized team conversation', async () => {
   const listTeamProjectMessages = vi.fn().mockResolvedValue([{

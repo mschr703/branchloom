@@ -6,6 +6,7 @@ import type { Membership, PersonalAccount } from '../../shared/personal-account'
 import type { StudioAPI } from '../../shared/types';
 import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
 import { choiceLabels } from '../project-choice';
+import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { teamAccessText } from './team-access-language';
 import { teamAccountText } from './team-account-language';
@@ -26,8 +27,10 @@ export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirec
     displayName: '', role: 'owner', projects: team.projects }));
   const linked = (personal?.teams ?? []).map((team): AccountTeam => {
     const confirmed = checked?.get(team.workspaceId);
-    if (confirmed?.memberId !== team.memberId || !connections.some(row => row.personal &&
+    if (confirmed === undefined || !connections.some(row => row.personal &&
       row.workspaceId === team.workspaceId && row.memberId === team.memberId)) return { ...team, source: 'personal' };
+    // A stale device grant can be reconnected through the account. Its old allocation is no longer confirmed.
+    if (confirmed?.memberId !== team.memberId) return { ...team, source: 'personal', access: undefined };
     const projects = shared.filter(p => p.workspaceId === team.workspaceId && p.expectedMemberId === team.memberId && !p.archived)
       .map(p => ({ id: p.projectId, name: p.projectName }));
     return { ...team, source: 'personal', projects, role: confirmed.role ?? team.role };
@@ -74,8 +77,8 @@ function CloudBeta() {
   </section>;
 }
 
-export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut, showCloudBeta }: {
-  personal: PersonalAccount | null; teams: AccountTeam[]; showCloudBeta?: boolean;
+export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut, showCloudBeta, accountOffline }: {
+  personal: PersonalAccount | null; teams: AccountTeam[]; showCloudBeta?: boolean; accountOffline?: boolean;
   go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security') => void;
   open: (team: AccountTeam, id?: string) => void; publish: (team: AccountTeam) => void;
   add: (team: AccountTeam) => void; signedOut: () => void;
@@ -85,6 +88,10 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
   const a = teamAccessText[language];
   const roles = { owner: t('owner'), admin: a.admin, editor: a.member, developer: a.developer, viewer: a.viewer };
   const person = personal?.account;
+  const inactive = accountOffline ? [] : personal?.inactiveOwnedTeams ?? [];
+  const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
+  const until = (key: 'accessUntil' | 'viaTeam' | 'accessExpired' | 'accessPaused', end: string) =>
+    <time dateTime={end}>{t(key).replace('{date}', date.format(new Date(end)))}</time>;
   return <div className="account-directory">
     {person ? <div className="account-line">
       <ProfileFace name={person.displayName} photo={person.picture} />
@@ -101,14 +108,16 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
       <button type="button" className="secondary-button" onClick={() => go('join')}><KeyRound size={16} />{t('join')}</button>
       <button type="button" className="text-button" onClick={() => go('devices')}><Laptop size={16} />{t('devices')}</button>
     </div>
-    {!teams.length && <p>{t('empty')}</p>}
+    {!teams.length && !inactive.length && !accountOffline && <p>{t('empty')}</p>}
     {[true, false].map(owner => {
       const group = teams.filter(team => (team.role === 'owner') === owner);
       if (!group.length) return null;
       return <section key={String(owner)}>
-        <h3>{owner ? t('teams') : t('other')}</h3>
+        <h3>{owner ? t('ownedTeams') : t('other')}</h3>
         {group.map(team => {
           const { workspaceId, projects, memberId } = team;
+          const access = team.source === 'personal' && !accountOffline && team.access &&
+            Date.parse(team.access.endsAt) > Date.now() ? team.access : null;
           const local = team.source === 'local';
           const Icon = local ? Laptop : team.source === 'remote' ? UsersRound : Cloud;
           const first = projects[0];
@@ -119,6 +128,13 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
               <div className="account-primary">
                 <strong>{team.label ?? team.workspaceName}{team.source === 'cloud' && ' · ' + team.displayName}</strong>
                 <small>{local ? t('onDevice') : team.source === 'remote' ? a.team : 'Cloud'} · {roles[team.role]}</small>
+                {team.source === 'personal' && <small>
+                  {access ? until(owner ? 'accessUntil' : 'viaTeam', access.endsAt) : t('accessUnknown')}
+                </small>}
+                {owner && access?.seats && access.used && <small>
+                  {t('seats')} {access.seats - access.used}/{access.seats}
+                  {access.projectLimit && <> · {t('projectSlots')} {projects.length}/{access.projectLimit}</>}
+                </small>}
               </div>
               {owner && !!first && <button className="text-button" type="button" onClick={() => open(team)}>
                 <Settings2 size={15} />{t('manage')}</button>}
@@ -141,6 +157,17 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
         })}
       </section>;
     })}
+    {!!inactive.length && <section>
+      <h3>{t('inactiveOwned')}</h3>
+      {inactive.map(team => <div key={team.workspaceId} className="account-team account-line">
+        <Cloud size={20} aria-hidden="true" />
+        <div className="account-primary">
+          <strong>{team.workspaceName}</strong>
+          <small>{until(team.status === 'expired' ? 'accessExpired' : 'accessPaused', team.endsAt)}</small>
+        </div>
+      </div>)}
+      <p>{t('inactiveHelp')}</p>
+    </section>}
     {showCloudBeta && <CloudBeta />}
     <LocalPlanBackups />
     <OpenPlanCopy />

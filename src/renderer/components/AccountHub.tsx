@@ -64,6 +64,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const project = projects.find(p => p.id === projectId);
   const available = projects.filter(p => !local.some(team => team.projects.some(localProject => localProject.id === p.id)));
   const [attempt, setAttempt] = useState(0);
+  const [accountOffline, setAccountOffline] = useState(false);
   const [pending, setPending] = useState<Awaited<ReturnType<StudioAPI['pendingTeamTransfers']>>>([]);
   useEffect(() => {
     if (page !== 'share') return;
@@ -130,6 +131,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       localOnly ? Promise.resolve(null) : reload()]).then(([localResult, account]) => {
       if (!live) return;
       if (localResult.status === 'fulfilled') setLocal(localResult.value);
+      setAccountOffline(account.status === 'rejected');
       if (account.status === 'fulfilled') {
         if (account.value && (target.page === 'login' || target.page === 'register')) go('teams');
         if (!account.value && target.code) go('login');
@@ -170,6 +172,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         challenge(); return;
       }
       replace(result);
+      setAccountOffline(false);
       if (action.action === 'logout') {
         onSignedOut(connections.filter(c => c.personal).map(c => c.workspaceId));
         close(); return;
@@ -320,6 +323,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     </div>;
     if (page === 'join') return person && code ?
       <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} busy={busy} submit={submit}
+        showTeams={() => { go('teams'); setAttempt(v => v + 1); }}
         clearError={clearError} back={() => { setCode(''); setError(''); }} /> :
       <TeamWorkspaceSettings mode="start" joinOnly onAccountCode={onCode} onBusyChange={setBusy}
         onConnectionChange={onConnected} onSignedOut={refresh} />;
@@ -364,8 +368,8 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         <button type="button" className="secondary-button" onClick={() => go('login')}><Cloud size={16} />{t('login')}</button>}
       {!waiting && <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>}
     </div>;
-    return <AccountDirectory personal={personal} teams={teams} go={go} open={open}
-      showCloudBeta={!!origin && !error && !owners.some(team => team.source !== 'local') &&
+    return <AccountDirectory personal={personal} teams={teams} go={go} open={open} accountOffline={accountOffline}
+      showCloudBeta={!!origin && !error && !accountOffline && !personal?.inactiveOwnedTeams?.length && !owners.some(team => team.source !== 'local') &&
         !connections.some(row => !row.personal && row.role === 'owner' && row.coordinatorUrl === origin + '/cloud')}
       add={team => { setSelected(team); setProjectId(''); go('share'); }}
       publish={team => { setSelected(team); go('publish'); }} signedOut={() => { refresh(); close(); }} />;

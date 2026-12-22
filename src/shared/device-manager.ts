@@ -2,6 +2,10 @@ import type { DeviceManagerCard } from './device-manager-cli';
 import type { DelegationState } from './manager-delegation';
 import type { TeamManagerProposal, TeamManagerScope } from './team-manager-coordination';
 
+/** Subset accepted by the isolated Codex text launcher. A model may advertise fewer levels. */
+export const deviceManagerEfforts = ['low', 'medium', 'high', 'xhigh'] as const;
+export type DeviceManagerEffort = typeof deviceManagerEfforts[number];
+
 /** Expected identity is a precondition. Main authenticates it independently for every request. */
 export interface DeviceManagerScope extends TeamManagerScope {
   memberId: string;
@@ -10,11 +14,12 @@ export interface DeviceManagerScope extends TeamManagerScope {
 export interface DeviceManagerSettings extends DeviceManagerScope {
   delegation?: DelegationState;
   agentId: string | null;
+  effort?: DeviceManagerEffort;
   deputy?: import('./team-manager-deputy').DeputyAssignment;
   /** Acceptance changes when a deputy moves the same assignment between devices. */
   assignmentRevision?: number;
   revision: number;
-  profiles: Array<{ id: string; name: string; model: string | null; role?: import('./types').AgentRole }>;
+  profiles: Array<{ id: string; name: string; model: string | null; efforts?: DeviceManagerEffort[]; role?: import('./types').AgentRole }>;
   attempts: number;
   limit: number;
 }
@@ -22,6 +27,9 @@ export interface DeviceManagerSettings extends DeviceManagerScope {
 export interface SaveDeviceManager extends DeviceManagerScope {
   delegation?: Pick<DelegationState, 'revision' | 'policy'> & { confirmed: true };
   agentId: string | null;
+  /** Omit to keep the current profile's setting. Null explicitly restores the CLI default. */
+  effort?: DeviceManagerEffort | null;
+  effortModel?: string;
   expectedRevision: number;
   assignmentId?: string;
   assignmentRevision?: number;

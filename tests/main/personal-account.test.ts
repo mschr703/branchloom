@@ -85,6 +85,54 @@ it('does no networking without an account and uses a fixed service for explicit 
   expect(await f.store.list()).toEqual([]);
 });
 
+it('validates role-specific team status and keeps inactive notices separate from membership', async () => {
+  const f = fixture();
+  const endsAt = new Date(Date.now() + 3600000).toISOString();
+  const active = { status: 'active', endsAt };
+  const owner = { ...active, seats: 5, used: 3, projectLimit: 3 };
+  const teams = [{ ...f.teams[0]!, access: owner }, { ...f.teams[1]!, access: active }];
+  const notice = { workspaceId: randomUUID(), workspaceName: 'South', status: 'suspended', endsAt };
+  const directory = { account: f.account, teams, inactiveOwnedTeams: [notice] };
+  f.fetcher.mockResolvedValueOnce(Response.json({ ...directory, expiresAt: endsAt, credential: f.secret }));
+  expect(await f.client.account(f.login)).toEqual(directory);
+  expect(new Headers(f.fetcher.mock.calls[0]![1].headers).get('x-branchloom-team-status')).toBe('1');
+  for (const invalid of [
+    { teams: [{ ...teams[1], access: owner }] },
+    { teams: [{ ...teams[0], access: { ...owner, used: 6 } }] },
+    { teams: [{ ...teams[0], access: { ...owner, projectLimit: 4 } }] },
+    { teams: [{ ...teams[0], access: { ...owner, endsAt: 'tomorrow' } }] },
+    { inactiveOwnedTeams: [{ ...notice, workspaceId: teams[0]!.workspaceId }] },
+    { inactiveOwnedTeams: [{ ...notice, status: 'active' }] },
+    { inactiveOwnedTeams: [{ ...notice, projects: [] }] },
+    { inactiveOwnedTeams: [{ ...notice, workspaceName: f.secret }] },
+  ]) {
+    f.fetcher.mockResolvedValueOnce(Response.json({ ...directory, ...invalid }));
+    await expect(f.client.account({ action: 'current' })).rejects.toThrow('CLOUD_UNAVAILABLE');
+  }
+  const revoked = { account: f.account, teams: [], inactiveOwnedTeams: [] };
+  f.fetcher.mockResolvedValueOnce(Response.json(revoked));
+  expect(await f.open().account({ action: 'current' })).toEqual(revoked);
+});
+
+it('uses only bounded, authenticated preview reasons and never forwards arbitrary error fields', async () => {
+  const f = fixture();
+  await f.client.account(f.login);
+  const denied = { error: 'Access denied' };
+  for (const [status, response, error] of [
+    [409, { ...denied, inviteIssue: 'full' }, 'CLOUD_INVITE_FULL'],
+    [409, { ...denied, inviteIssue: 'alreadyMember' }, 'CLOUD_INVITE_MEMBER'],
+    [404, { ...denied, inviteIssue: 'alreadyMember' }, 'CLOUD_INVALID'],
+    [409, { ...denied, inviteIssue: 'expired' }, 'CLOUD_CONFLICT'],
+    [409, { ...denied, inviteIssue: 'full', detail: f.invitation }, 'CLOUD_CONFLICT'],
+    [409, { ...denied, inviteIssue: 'a'.repeat(1024) }, 'CLOUD_CONFLICT'],
+  ] as const) {
+    f.fetcher.mockResolvedValueOnce(Response.json(response, { status }));
+    await expect(f.client.inspect(f.account.id, f.invitation)).rejects.toThrow(new Error(error));
+  }
+  f.fetcher.mockResolvedValueOnce(Response.json({ ...denied, inviteIssue: 'full' }, { status: 409 }));
+  await expect(f.client.account({ action: 'current' })).rejects.toThrow('CLOUD_CONFLICT');
+});
+
 it('allows two independent memberships, protects a running worker, and signs out only its own connections', async () => {
   const f = fixture();
   await f.client.account(f.login);

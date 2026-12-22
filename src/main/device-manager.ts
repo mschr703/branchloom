@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { deviceManagerErrors as errors } from '../shared/device-manager';
+import { deviceManagerEfforts, deviceManagerErrors as errors } from '../shared/device-manager';
+import { codexManagerEfforts } from './codex-manager-efforts';
 import { checkedDeputy, validDeputyCommand, type DeputyCommand, type DeviceDeputy,
   type TeamManagerDeputy } from '../shared/team-manager-deputy';
 import type {
@@ -292,6 +293,8 @@ export class DeviceManagerService {
       id TEXT PRIMARY KEY, workspace TEXT NOT NULL, started_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS device_manager_budget ON device_manager_attempts(workspace, started_at);`);
+    if (!store.db.prepare('PRAGMA table_info(device_manager_profiles)').all().some(column => (column as { name: string }).name === 'effort'))
+      store.db.exec('ALTER TABLE device_manager_profiles ADD COLUMN effort TEXT');
   }
 
   private recordFailure(entry: string | undefined, signal: AbortSignal, reason: unknown) {
@@ -310,12 +313,18 @@ export class DeviceManagerService {
     return { attempts, limit };
   }
   private local(scope: DeviceManagerScope, deputy?: TeamManagerDeputy): DeviceManagerSettings {
-    const selected = this.store.db.prepare('SELECT agent_id agentId, revision FROM device_manager_profiles WHERE scope = ?')
-      .get(this.key(scope, deputy)) as { agentId: string | null; revision: number } | undefined;
-    const profiles = this.store.agents().filter(isVisualReviewer).map(({ id, name, model, role }) => ({ id, name, model, ...(role && { role }) }));
+    const selected = this.store.db.prepare('SELECT agent_id agentId, revision, effort FROM device_manager_profiles WHERE scope = ?')
+      .get(this.key(scope, deputy)) as Pick<DeviceManagerSettings, 'agentId' | 'revision' | 'effort'> | undefined;
+    const agents = this.store.agents().filter(isVisualReviewer);
+    const catalog = agents.some(a => a.model) ? codexManagerEfforts() : undefined;
+    const profiles = agents.map(({ id, name, model, role }) => {
+      const efforts = model && catalog?.get(model);
+      return { id, name, model, ...(role && { role }), ...(efforts && { efforts }) };
+    });
     if (deputy && (!selected || !deputy.assignment?.active || deputy.assignment.expiresAt <= Date.now())) fail(errors.denied);
     const delegation = deputy ? undefined : this.permissions.read(scope, selected?.revision ?? 0);
     return { ...scope, agentId: selected?.agentId ?? null, revision: selected?.revision ?? 0, profiles,
+      ...(selected?.agentId && selected.effort && { effort: selected.effort }),
       ...(delegation && { delegation }),
       ...(deputy?.assignment ? { deputy: deputy.assignment, assignmentRevision: deputy.revision } : {}), ...this.budget(scope) };
   }
@@ -475,15 +484,21 @@ export class DeviceManagerService {
         const current = this.local(scope, deputy);
         if (current.revision !== expectedRevision || current.deputy?.id !== input.assignmentId ||
           current.assignmentRevision !== input.assignmentRevision) fail(errors.changed);
-        if (agentId && !current.profiles.some(p => p.id === agentId)) fail(errors.profile);
+        const profile = current.profiles.find(p => p.id === agentId);
+        if (agentId && !profile) fail(errors.profile);
         if (input.delegation !== undefined) {
-          if (!input.delegation || !agentId || current.agentId !== agentId || deputy) fail(errors.denied);
+          if (!input.delegation || !agentId || current.agentId !== agentId || deputy || input.effort !== undefined) fail(errors.denied);
           this.permissions.save(scope, current.revision, input.delegation);
           return this.local(scope, deputy);
         }
-        this.store.db.prepare(`INSERT INTO device_manager_profiles(scope,agent_id,revision) VALUES (?, ?, ?)
-          ON CONFLICT(scope) DO UPDATE SET agent_id=excluded.agent_id, revision=excluded.revision`)
-          .run(this.key(scope, deputy), agentId, expectedRevision + 1);
+        const effort = input.effort === undefined && current.agentId === agentId ? current.effort : input.effort;
+        if (effort != null) {
+          if (!profile || !deviceManagerEfforts.includes(effort)) fail(errors.input);
+          if (!profile.efforts?.includes(effort) || (input.effort && input.effortModel !== profile.model)) fail(errors.changed);
+        }
+        this.store.db.prepare(`INSERT INTO device_manager_profiles(scope,agent_id,revision,effort) VALUES (?, ?, ?, ?)
+          ON CONFLICT(scope) DO UPDATE SET agent_id=excluded.agent_id, revision=excluded.revision, effort=excluded.effort`)
+          .run(this.key(scope, deputy), agentId, expectedRevision + 1, effort ?? null);
         return this.local(scope, deputy);
       }).immediate();
       if (input.delegation) this.cancelProject(scope.projectId);
@@ -502,6 +517,7 @@ export class DeviceManagerService {
     const agents = this.store.agents();
     const agent = agents.find(a => a.id === settings.agentId && isVisualReviewer(a));
     if (!agent) fail(errors.profile);
+    if (settings.effort && !settings.profiles.find(p => p.id === agent.id)?.efforts?.includes(settings.effort)) fail(errors.changed);
     let blocker: DeviceManagerInput['blocker'];
     let evidence: string | undefined;
     let runActivity: string | undefined;
@@ -582,7 +598,7 @@ export class DeviceManagerService {
     // A live member heartbeat updates "at" while the work, permissions and question stay unchanged.
     // State and freshness have already been checked and remain bound to the preview.
     const runs = group?.runs.map(run => agentQuestion && run.state === 'running' ? { ...run, at: null } : run);
-    const digest = hash([membership, settings.revision, settings.delegation?.revision, agent, question, cards, targets, truncated, bindings, specialists, skills.revision,
+    const digest = hash([membership, settings.revision, settings.effort, settings.delegation?.revision, agent, question, cards, targets, truncated, bindings, specialists, skills.revision,
       memory, projection.bindings, evidence, focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, runs]]);
     return { agent, connection, digest, targets, mask, specialists, deputy, blocker, preview: { ...settings, cards, question, truncated,
       bytes: blocker ? deviceManagerPromptSize(question, cards, blocker, memory) : bytes,
@@ -759,6 +775,7 @@ export class DeviceManagerService {
       const budget = this.charge(scope);
       let managerTokens: CodexTokenUsage | undefined;
       const result = await this.invoke(active, before.connection, () => this.run({ agent: before.agent, signal, question,
+        ...(before.preview.effort && { effort: before.preview.effort }),
         cards: before.preview.cards, ...(before.preview.memory && { memory: before.preview.memory }),
         ...(input.focus ? { focused: true as const } : {}),
         ...(before.preview.truncated && { partial: true as const }),

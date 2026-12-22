@@ -167,16 +167,19 @@ it('matches a local project only inside its current local owner directory', asyn
 });
 
 it('closes the old project settings on a live owner demotion even while the account directory is stale', async () => {
-  const { host, api, click, render, context, connections } = setup();
+  const { host, api, click, render, context, connections } = setup({ page: 'teams' }, { ...signedIn, teams: [{ ...mine,
+    access: { status: 'active', endsAt: new Date(Date.now() + 600000).toISOString(), used: 2, seats: 5 } }] });
   connections.push({ workspaceId: mine.workspaceId, memberId: mine.memberId, displayName: mine.displayName, role: 'owner',
     coordinatorUrl: 'https://account.example/cloud', personal: true });
   api.teamWorkspace.mockResolvedValue({ member: { id: mine.memberId, workspaceId: mine.workspaceId, role: 'owner' }, projects: mine.projects });
   await render();
+  expect(host.textContent).toContain(t('seats'));
   await click(t('manage'));
   expect(host.querySelector('.team-copy-export')).toBeTruthy();
   context.checked = new Map([[mine.workspaceId, { memberId: mine.memberId, role: 'viewer' }]]);
   await render();
   expect(host.querySelector('.team-admin, .team-copy-export')).toBeNull();
+  expect(host.textContent).not.toContain(t('seats'));
   expect([...host.querySelectorAll('button')].some(item => item.textContent === t('manage'))).toBe(false);
   expect(host.querySelector('[role=alert]')?.textContent).toBe(t('changed'));
 });
@@ -255,7 +258,7 @@ it.each(LANGUAGE_OPTIONS)('distinguishes owned teams and other memberships witho
   expect(button(labels('login'))).toBeUndefined();
   const owned = button('Spring release').closest('section')!;
   const joined = button('Editor').closest('section')!;
-  expect(owned.querySelector('h3')!.textContent).toBe(labels('teams'));
+  expect(owned.querySelector('h3')!.textContent).toBe(labels('ownedTeams'));
   expect(joined.querySelector('h3')!.textContent).toBe(labels('other'));
   expect(joined.textContent).toContain(teamAccessText[value].viewer);
   expect(button(labels('add'), joined)).toBeUndefined();
@@ -359,6 +362,83 @@ it.each([
   });
   expect(host.textContent).toContain(a.joined);
 });
+
+it.each(LANGUAGE_OPTIONS)('separates active roles and management-only notices in $value', async ({ value }) => {
+  const copy = accountText(value);
+  const endsAt = new Date(Date.now() + 3600000).toISOString();
+  const active = { status: 'active' as const, endsAt };
+  const data: PersonalAccount = {
+    ...signedIn, teams: [{ ...mine, access: { ...active, used: 2, seats: 5, projectLimit: 3 } }, { ...other, access: active }],
+    inactiveOwnedTeams: [
+      { workspaceId: 'ws-south', workspaceName: 'South Studio', status: 'expired', endsAt: '2021-02-01T10:00:00.000Z' },
+      { workspaceId: 'ws-east', workspaceName: 'East Studio', status: 'suspended', endsAt },
+    ],
+  };
+  const { host, render } = setup({ page: 'teams' }, data, value);
+  await render();
+  const rows = [...host.querySelectorAll('.account-team')];
+  expect(rows).toHaveLength(4);
+  expect(rows[0]!.textContent).toContain(copy('seats') + ' 3/5');
+  expect(rows[0]!.textContent).toContain(copy('projectSlots') + ' 1/3');
+  expect(rows[1]!.textContent).not.toContain(copy('seats'));
+  expect(rows[1]!.textContent).toContain(teamAccessText[value].viewer);
+  for (const [i, key] of (['accessUntil', 'viaTeam', 'accessExpired', 'accessPaused'] as const).entries()) {
+    const time = rows[i]!.querySelector('time')!;
+    expect(time.dateTime).toBe(i < 2 ? endsAt : data.inactiveOwnedTeams![i - 2]!.endsAt);
+    expect(time.textContent).toContain(copy(key).split('{date}')[0]);
+    if (i >= 2) expect(rows[i]!.querySelector('button')).toBeNull();
+  }
+  await render({ ...data, teams: [] });
+  expect(host.textContent).toContain(copy('inactiveHelp'));
+  expect(host.textContent).not.toContain(copy('empty'));
+  expect(host.textContent).not.toContain(copy('cloudBeta'));
+  await render({ ...signedIn, teams: [] });
+  expect(host.querySelectorAll('.account-team')).toHaveLength(0);
+  expect(host.textContent).not.toContain(copy('inactiveHelp'));
+});
+
+it('does not present a cached team allocation as current when refresh failed', async () => {
+  const { host, render, actions } = setup({ page: 'teams' }, { ...signedIn, teams: [{ ...mine,
+    access: { status: 'active', endsAt: new Date(Date.now() + 600000).toISOString(), used: 3, seats: 5 } }] });
+  actions.reload.mockRejectedValueOnce(new Error('offline'));
+  await render();
+  expect(host.textContent).toContain(t('accessUnknown'));
+  expect(host.textContent).not.toContain(t('seats'));
+  expect(host.querySelector('time')).toBeNull();
+});
+
+it('drops cached allocation after device access is lost and removes the team after account revocation', async () => {
+  const { host, render, connections, context } = setup({ page: 'teams' }, { ...signedIn, teams: [{ ...mine,
+    access: { status: 'active', endsAt: new Date(Date.now() + 600000).toISOString(), used: 2, seats: 5 } }] });
+  connections.push({ workspaceId: mine.workspaceId, memberId: mine.memberId, displayName: mine.displayName, role: 'owner',
+    coordinatorUrl: 'https://account.example/cloud', personal: true });
+  await render();
+  expect(host.textContent).toContain(t('seats'));
+  context.checked = new Map([[mine.workspaceId, null]]);
+  await render();
+  expect(host.textContent).toContain(t('accessUnknown'));
+  expect(host.textContent).not.toContain(t('seats'));
+  await render({ ...signedIn, teams: [] });
+  expect(host.textContent).not.toContain(mine.workspaceName);
+  expect(host.querySelector('.account-team')).toBeNull();
+});
+
+it.each([['CLOUD_INVITE_FULL', 'inviteFull'], ['CLOUD_INVITE_MEMBER', 'inviteMember']] as const)(
+  'only shows a confirmed invitation issue and safe recovery for %s', async (failure, key) => {
+    const { api, render, click, host, button, actions } = setup({ page: 'join', code });
+    api.inspectAccountInvitation.mockRejectedValueOnce(new Error(failure + ' ' + code));
+    await render();
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(t(key));
+    expect(host.textContent).not.toContain(code);
+    expect(button(t('join'))).toBeFalsy();
+    expect(button(a.changeCode)).toBeTruthy();
+    if (key === 'inviteMember') {
+      await click(t('profileTeams'));
+      expect(actions.reload).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toContain(mine.workspaceName);
+    } else expect(button(a.retry)).toBeFalsy();
+    expect(api.personalAccount).not.toHaveBeenCalled();
+  });
 
 it.each(LANGUAGE_OPTIONS)('explains invitation conflicts without asserting membership or exposing codes in $value', async ({ value }) => {
   const { api, render, click, host, button } = setup({ page: 'join', code }, { ...signedIn, teams: [] }, value);

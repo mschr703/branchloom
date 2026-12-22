@@ -73,6 +73,114 @@ afterEach(async () => {
   vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
 
+it('shows the verified device manager, actual model and effort without making a second profile choice', async () => {
+  state = { ...initial, profile: { origin: 'device', agentId: 'A', model: 'selected-model', effort: 'high', key: 'revision' } };
+  await open(team);
+  expect(get('.pp-inspector').textContent).toContain('Team-Manager auf diesem Gerät');
+  expect(get('.pp-inspector').textContent).toContain('Planner');
+  expect(get('.pp-inspector').textContent).toContain('Codex · selected-model · Denkstufe Hoch');
+  expect(document.querySelector('.pp-field select')).toBeNull();
+  expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, action: 'read' });
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'start', agentId: 'A', profileKey: 'revision',
+    digest: initial.digest, confirmed: true, goal: '', includeDescriptions: true });
+});
+
+it('creates a local Codex profile without closing the plan, assigning a manager or automatically starting', async () => {
+  const prototype = HTMLDialogElement.prototype;
+  const stubDialog = !prototype.showModal;
+  if (stubDialog) {
+    prototype.showModal = function () { this.open = true; };
+    prototype.close = function () { this.open = false; };
+  }
+  try {
+    state = { ...initial, agents: [], preferredAgentId: undefined };
+    const saveAgent = vi.fn(async (profile: { name: string; model: string | null }) => {
+      const saved = { ...profile, id: 'new' };
+      state = { ...state, agents: [saved] };
+      return saved;
+    });
+    const saveDeviceManager = vi.fn();
+    Object.assign(window.studio, { saveAgent, saveDeviceManager });
+    await open(team);
+    await input('.pp-field textarea', 'Anleitung gliedern');
+    await click('.member-profile-add');
+    await act(async () => { get('.member-profile-dialog').dispatchEvent(new Event('cancel', { cancelable: true })); });
+    expect(document.querySelector('.member-profile-dialog')).toBeNull();
+    expect(get('.pp-dialog[open]')).toBeTruthy();
+    await click('.member-profile-add');
+    await input('.member-profile-dialog input[name="name"]', 'Mein Planer');
+    await click('.member-profile-dialog button[type="submit"]');
+    expect(saveAgent).toHaveBeenCalledWith(expect.objectContaining({ name: 'Mein Planer', command: 'codex', kind: 'codex' }));
+    expect(saveDeviceManager).not.toHaveBeenCalled();
+    expect(get<HTMLTextAreaElement>('.pp-field textarea').value).toBe('Anleitung gliedern');
+    expect(get('.pp-field select').textContent).toContain('Mein Planer');
+    expect(get<HTMLSelectElement>('.pp-field select').value).toBe('');
+    expect(api.mock.calls.map(([request]) => request.action)).toEqual(['read', 'read']);
+    await click('.pp-dialog > header button');
+  } finally {
+    if (stubDialog) { Reflect.deleteProperty(prototype, 'showModal'); Reflect.deleteProperty(prototype, 'close'); }
+  }
+});
+
+it('never selects a lone replacement silently and saves it only with separate consent on start', async () => {
+  state = { ...initial, agents: initial.agents.slice(0, 1), preferredAgentId: undefined, profileUnavailable: true };
+  await open(team);
+  expect(get('.pp-inspector').textContent).toContain('Codex CLI');
+  expect(get<HTMLSelectElement>('.pp-field select').value).toBe('');
+  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(true);
+  await input('.pp-field select', 'A');
+  const remember = [...document.querySelectorAll<HTMLLabelElement>('.pp-choice')]
+    .find(label => label.textContent?.includes('Board und Ideen'))!.querySelector('input')!;
+  expect(remember.checked).toBe(false);
+  await act(async () => remember.click());
+  expect(api).toHaveBeenCalledTimes(1);
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'start', agentId: 'A', rememberProfile: true,
+    digest: initial.digest, confirmed: true, goal: '', includeDescriptions: true });
+});
+
+it('uses an editable chat request only after confirmation and leaves the board unchanged through preview edits', async () => {
+  const goal = 'Sortiere unser Spiel und trenne die Erklärungen';
+  await act(async () => root.render(<ProjectPlanningButton scope={team} chatGoal={goal} />));
+  await click('.pp-open');
+  expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, action: 'read' });
+  expect(get<HTMLTextAreaElement>('.pp-field textarea').value).toBe(goal);
+  const revised = goal + ' von den Aufgaben.';
+  await input('.pp-field textarea', revised);
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'start', agentId: 'A', goal: revised,
+    confirmed: true, digest: initial.digest, includeDescriptions: true });
+  state = { ...ready, jobGoal: revised };
+  await tick();
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'status', jobId: 'job' });
+  await input('.pp-inspector select', 'urgent');
+  await click('.pp-dialog footer .primary-button');
+  expect(get('.pp-confirm').textContent).toContain('Dringend');
+  expect(api.mock.calls.map(([request]) => request.action)).toEqual(['read', 'start', 'status']);
+});
+
+it('protects an earlier plan and never silently truncates a long chat goal', async () => {
+  state = ready;
+  const goal = 'Sortiere die Aufgaben für unser Spiel. '.repeat(32);
+  await act(async () => root.render(<ProjectPlanningButton scope={team} chatGoal={goal} />));
+  await click('.pp-open');
+  expect(get('.pp-dialog').textContent).toContain('anderer Plan offen');
+  expect(document.querySelector('.pp-inspector')).toBeNull();
+  const consent = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await click('.pp-dialog footer .text-button');
+  expect(api).toHaveBeenCalledTimes(1);
+  await click('.pp-dialog footer .text-button');
+  expect(consent).toHaveBeenCalledTimes(2);
+  expect(api).toHaveBeenLastCalledWith({ ...team, action: 'discard', jobId: 'job' });
+  expect(get<HTMLTextAreaElement>('.pp-field textarea').value).toBe(goal);
+  expect(get('[role="alert"]').textContent).toContain('1.000');
+  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(true);
+  await input('.pp-field textarea', 'Erklärungen getrennt planen');
+  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(false);
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
 it('previews the complete source, profile, exclusions and call limit before authorizing a team request', async () => {
   await open(team);
   expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, action: 'read' });

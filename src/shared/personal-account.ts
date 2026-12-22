@@ -11,11 +11,15 @@ export interface Membership {
   displayName: string;
   role: TeamRole;
   projects: Array<{ id: string; name: string }>;
+  access?: { status: 'active'; endsAt: string; seats?: number; used?: number; projectLimit?: number };
 }
 
 export interface PersonalAccount {
   account: PersonalProfile;
   teams: Membership[];
+  inactiveOwnedTeams?: Array<{
+    workspaceId: string; workspaceName: string; status: 'expired' | 'suspended'; endsAt: string;
+  }>;
 }
 
 export type AccountAction =

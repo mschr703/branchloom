@@ -7,6 +7,8 @@ import { useUiLanguage } from '../ui-language';
 import { boardLabels, boardCount } from '../board-language';
 import { reviewCopy } from './board-review-language';
 import { planningText } from './project-planning-language';
+import { teamManagerText } from './team-manager-language';
+import { MemberAgentProfile } from './MemberAgentProfile';
 import { ProjectPlanningDraft } from './ProjectPlanningDraft';
 import { PlanningInventoryList } from './ProjectPlanningList';
 import './project-planning.css';
@@ -16,6 +18,7 @@ type Props = {
   language?: LanguagePreference;
   className?: string;
   boardMenu?: boolean;
+  chatGoal?: string;
   disabled?: boolean;
   onApplied?: () => unknown;
   limitation?: 'proposal' | 'readOnly' | 'noStart';
@@ -33,27 +36,29 @@ export function planningLimitation(admin: boolean, rights: {
 const boardMenuLabel = {
   de: 'Board ordnen', en: 'Organize board', fr: 'Organiser le tableau', 'zh-CN': '整理看板', ru: 'Упорядочить доску',
 };
+const profileSources = { workflow: 'workflowManager', team: 'hostManager', device: 'deviceManager',
+  ideas: 'ideaProfile', saved: 'savedProfile' } as const;
 
-export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, onApplied }: Props) {
+export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, chatGoal, onApplied }: Props) {
   const uiLanguage = useUiLanguage();
-  const [opened, setOpened] = useState('');
+  const [opened, setOpened] = useState<{ key: string; goal?: string }>();
   const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.source, limitation]);
   if (typeof window === 'undefined' || typeof window.studio?.projectPlanning !== 'function') return null;
   const locale = language ?? uiLanguage;
-  const title = planningText(locale, scope.source === 'ideas')('title');
+  const title = planningText(locale, scope.source === 'ideas')(chatGoal ? 'fromChat' : 'title');
   return <>
     <button className={className + ' pp-open'} type="button" disabled={disabled} aria-haspopup="dialog" title={boardMenu ? title : undefined}
       onClick={event => {
         const menu = event.currentTarget.closest('details.board-more-tools');
         if (menu instanceof HTMLDetailsElement) { menu.open = false; menu.querySelector('summary')?.focus(); }
-        setOpened(key);
-      }}><ListTree size={16} aria-hidden />{boardMenu ? boardMenuLabel[locale] : title}</button>
-    {opened === key && createPortal(<PlanningDialog key={key} scope={scope} limitation={limitation} language={locale}
-      close={() => setOpened('')} onApplied={onApplied} />, document.body)}
+        setOpened({ key, goal: chatGoal });
+      }}>{!chatGoal && <ListTree size={16} aria-hidden />}{boardMenu ? boardMenuLabel[locale] : title}</button>
+    {opened?.key === key && opened.goal === chatGoal && createPortal(<PlanningDialog key={key} scope={scope} limitation={limitation} language={locale}
+      chatGoal={chatGoal} close={() => setOpened(undefined)} onApplied={onApplied} />, document.body)}
   </>;
 }
 
-function PlanningDialog({ scope, language, onApplied, limitation, close }: Props & { language: LanguagePreference; close: () => void }) {
+function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, close }: Props & { language: LanguagePreference; close: () => void }) {
   const ideas = scope.source === 'ideas';
   const b = boardLabels(language), t = planningText(language, ideas), r = reviewCopy(language);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -63,7 +68,11 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
   const [pending, setPending] = useState<Action['action']>();
   const [error, setError] = useState<'unavailable' | 'applyFailed' | 'refreshFailed'>();
   const [agentId, selectAgent] = useState('');
-  const [goal, setGoal] = useState('');
+  const [choosingProfile, setChoosingProfile] = useState(false);
+  const [remember, setRemember] = useState(false);
+  const [goal, setGoal] = useState(chatGoal ?? '');
+  const [earlierJob, setEarlierJob] = useState<string>();
+  const tooLong = goal.length > 1000;
   const [includeDescriptions, setDescriptions] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [sources, setSources] = useState(new Set<string>());
@@ -73,12 +82,18 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
   const readOnly = state && !state.canPlan;
   const closeLabel = r('close');
   const agent = state?.agents.find(a => a.id === (state.jobAgentId ?? agentId));
+  const profile = state?.profile?.agentId === agent?.id ? state?.profile : undefined;
+  const allowRemember = !profile && (!state?.profile || ['saved', 'ideas'].includes(state.profile.origin));
+  const manager = teamManagerText[language];
+  const effort = profile ? profile.effort : 'low';
+  const model = profile ? profile.model : agent?.model;
+  const details = <small>Codex · {model ?? manager.default} · {manager.managerEffort} {effort ? manager[effort] : manager.default}</small>;
   const finished = state && !['idle', 'ready', 'running'].includes(state.status);
   const currentScope = useRef(scope);
   const callback = useRef(onApplied);
   callback.current = onApplied;
 
-  const request = useCallback(async (action: Action, revise?: ProjectPlanningState) => {
+  const request = useCallback(async (action: Action, revise?: ProjectPlanningState, preserveDigest?: string) => {
     // A slow status read must never prevent stopping, or replace a newer stop response.
     if (lock.current && !(lock.current === 'status' && action.action === 'stop')) return;
     const token = ++generation.current;
@@ -91,20 +106,24 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
           (currentScope.current.source === 'ideas') !== !!result.ideaColumns) throw Error();
       setError(undefined);
       setState(result);
+      if (action.action === 'read' && chatGoal && result.jobGoal !== chatGoal) setEarlierJob(result.jobId);
       if (result.status === 'idle') {
+        setChoosingProfile(false);
+        setRemember(false);
         if (revise && action.action === 'discard' && revise.jobId === action.jobId && result.canPlan) {
           // A changed inventory requires a fresh selection. Never silently include
           // ideas added by another member or re-enable sending descriptions.
           setSources(new Set(result.digest === revise.digest ? revise.cards.map(card => card.id) : []));
           setGoal(revise.jobGoal ?? '');
           setDescriptions(!!revise.descriptions);
-          selectAgent(result.agents.find(a => a.id === revise.jobAgentId)?.id ?? '');
+          // A new binding must be visible before a revised plan can use it.
+          selectAgent(result.profile?.key !== revise.profile?.key ? result.profile?.agentId ?? '' :
+            result.agents.find(a => a.id === revise.jobAgentId)?.id ?? '');
           setDirty(false);
           return;
         }
-        setSources(new Set());
-        selectAgent(previous => result.agents.find(a => a.id === previous)?.id ??
-          result.agents.find(a => a.id === result.preferredAgentId)?.id ?? (result.agents.length === 1 ? result.agents[0]!.id : ''));
+        if (result.digest !== preserveDigest) setSources(new Set());
+        selectAgent(result.agents.find(a => a.id === result.preferredAgentId)?.id ?? '');
       }
       if (action.action === 'discard' || result.status === 'applied') setDirty(false);
       if (action.action === 'apply' && result.status === 'applied') {
@@ -116,13 +135,20 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
     } finally {
       if (token === generation.current) { lock.current = null; setPending(undefined); }
     }
-  }, []);
+  }, [chatGoal]);
 
   useLayoutEffect(() => {
     const node = dialog.current!;
+    const previous = document.activeElement;
     if (node.showModal) node.showModal();
-    else node.open = true;
-    return () => { if (node.open) node.close?.(); generation.current++; lock.current = null; };
+    else { node.open = true; node.querySelector('button')?.focus(); }
+    return () => {
+      if (node.open) node.close?.();
+      generation.current++;
+      lock.current = null;
+      if (previous instanceof HTMLElement && previous.isConnected &&
+          (document.activeElement === document.body || node.contains(document.activeElement))) previous.focus({ preventScroll: true });
+    };
   }, []);
   useEffect(() => { if (!limitation) void request({ action: 'read' }); }, [request, limitation]);
   useEffect(() => {
@@ -138,8 +164,9 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
   const choosing = ideas && state?.status === 'idle';
   const total = choosing ? planningCallCount(sources.size) : state?.total ?? 0;
   const start = () => {
-    if (agent && state && state.canPlan && state.status === 'idle' && state.cards.length && total > 0) {
+    if (agent && state && state.canPlan && state.status === 'idle' && state.cards.length && total > 0 && !tooLong) {
       void request({ action: 'start', agentId: agent.id, goal: goal.trim(), digest: state.digest, confirmed: true, includeDescriptions,
+        ...(profile ? { profileKey: profile.key } : allowRemember && remember ? { rememberProfile: true as const } : {}),
         ...(ideas ? { ideaIds: [...sources] } : {}) });
     }
   };
@@ -149,10 +176,14 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
   const applied = ideas ? state?.created ?? state?.applied : state?.applied;
   const batches = choosing ? planningBatches(sources.size) : state?.batches ?? 0;
   const synthesis = batches > 0 ? total - batches : 0;
+  const earlier = !!jobId && jobId === earlierJob && (running || state?.status === 'ready');
   return <dialog ref={dialog} className="pp-dialog" aria-labelledby="pp-title"
-    data-compact={!!(limitation || finished || (error && !state)) || undefined}
+    data-compact={!!(limitation || finished || (error && !state) || (earlier && !running)) || undefined}
     onKeyDown={event => event.stopPropagation()}
-    onCancel={event => { event.preventDefault(); dismiss(); }}>
+    onCancel={event => {
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault(); event.stopPropagation(); dismiss();
+    }}>
     <header>
       <div>
         <h2 id="pp-title">{t('title')}</h2>
@@ -184,7 +215,13 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
       <footer><button type="button" className="primary-button" onClick={dismiss}>{closeLabel}</button></footer>
     </>}
     {!limitation && !state && !error && <p className="pp-center" role="status">{t('loading')}</p>}
-    {state && state.status === 'ready' && jobId && <ProjectPlanningDraft key={jobId} language={language} state={state} busy={busy}
+    {earlier && <p className="pp-message" role="status">{t('previousPlan')}</p>}
+    {earlier && !running && <footer>
+      <button type="button" className="text-button" disabled={busy}
+        onClick={() => { if (window.confirm(t('discardConfirm'))) reset(); }}>{t('discard')}</button>
+      <button type="button" className="primary-button" disabled={busy} onClick={() => setEarlierJob(undefined)}>{t('viewPlan')}</button>
+    </footer>}
+    {!earlier && state && state.status === 'ready' && jobId && <ProjectPlanningDraft key={jobId} language={language} state={state} busy={busy}
       onApply={(edits, reorder, columnId) => void request({ action: 'apply', jobId, digest: state.digest,
         edits, reorder, confirmed: true, ...(columnId ? { columnId } : {}) })}
       discard={reset} onEdit={() => setDirty(true)}
@@ -210,7 +247,7 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
         <aside className="pp-inspector">
           {running ? <>
             <h3 role="status">{t('running')}</h3>
-            {agent && <p>{agent.name}{agent.model && ' · ' + agent.model}</p>}
+            {agent && <p>{agent.name}{details}</p>}
             {state.jobGoal && <p>{state.jobGoal}</p>}
             <label className="pp-field">{t('calls')} · {state.completed} / {state.total}
               <progress max={state.total} value={state.completed} /></label>
@@ -221,17 +258,38 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
             </div>
             <p>{t('runningHint')}</p>
           </> : <>
-            <label className="pp-field">{t('profile')}
-              <select value={agentId} disabled={!state.agents.length || busy} onChange={event => selectAgent(event.target.value)}>
-                <option value="">{t('select')}</option>
-                {state.agents.map(a => <option value={a.id} key={a.id}>{a.name}{a.model && ' · ' + a.model}</option>)}
-              </select>
-            </label>
-            {!state.agents.length && <p role="status">{t('noProfile')}</p>}
+            {state.profileUnavailable && <p role="status">{t('profileUnavailable')}</p>}
+            {profile && agent && !choosingProfile ? <div>
+              <small>{t(profileSources[profile.origin])}</small>
+              <b>{agent.name}</b>
+              {details}
+              {state.agents.length > 1 && <button className="text-button" type="button" disabled={busy}
+                onClick={() => setChoosingProfile(true)}>{manager.changeProfile}</button>}
+            </div> : <>
+              <label className="pp-field">{t('profile')}
+                <select value={agentId} disabled={!state.agents.length || busy} onChange={event => {
+                  selectAgent(event.target.value); setRemember(false);
+                }}>
+                  <option value="">{t('select')}</option>
+                  {state.agents.map(a => <option value={a.id} key={a.id}>{a.name} · Codex</option>)}
+                </select>
+                {agent && details}
+              </label>
+              {agent && allowRemember && <label className="pp-choice">
+                <input type="checkbox" checked={remember} disabled={busy} onChange={event => setRemember(event.target.checked)} />
+                {t('rememberProfile')}
+              </label>}
+            </>}
+            {!state.agents.length && (state.canPlan && typeof window.studio.saveAgent === 'function' ? <div>
+              <p role="status">{t('setupProfile')}</p>
+              <MemberAgentProfile forManager disabled={busy}
+                onSaved={() => void request({ action: 'read' }, undefined, state.digest)} />
+            </div> : <p role="status">{t('noProfile')}</p>)}
             <label className="pp-field">{t('goal')}
-              <textarea rows={4} maxLength={1000} value={goal} placeholder={t('example')} disabled={busy}
+              <textarea rows={4} maxLength={1000} value={goal} placeholder={t('example')} disabled={busy} aria-invalid={tooLong || undefined}
                 onChange={event => setGoal(event.target.value)} />
             </label>
+            {tooLong && <p role="alert">{t('shortenGoal')}</p>}
             <div className="pp-advice">
               <label className="pp-choice"><input type="checkbox" checked={includeDescriptions} disabled={busy}
                 onChange={event => setDescriptions(event.target.checked)} />{t('includeDescriptions')}</label>
@@ -259,7 +317,7 @@ function PlanningDialog({ scope, language, onApplied, limitation, close }: Props
           <button type="button" className="primary-button" onClick={dismiss}>{t('continue')}</button>
         </> :
           <button type="button" className="primary-button"
-            disabled={busy || !!error || readOnly || !agent || !state.cards.length || total < 1 || state.ideaColumns?.length === 0} onClick={start}>
+            disabled={busy || !!error || tooLong || readOnly || !agent || !state.cards.length || total < 1 || state.ideaColumns?.length === 0} onClick={start}>
             {pending === 'start' ? t('running') : t('send')}
           </button>}
       </footer>

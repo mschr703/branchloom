@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -29,6 +29,7 @@ let store: StudioStore;
 let service: DeviceManagerService;
 let directory: string | undefined;
 afterEach(() => {
+  vi.unstubAllEnvs();
   service?.dispose();
   vi.useRealTimers();
   if (store?.db.open) store.close();
@@ -87,6 +88,39 @@ function fixture(scope = identity(), file = ':memory:') {
   return { scope, connections, connection, workspace, roster, manager, board, overview, remote, run, agent, review, enable, preview, approval };
 }
 type Fixture = ReturnType<typeof fixture>;
+it('preserves the profile, binds an advertised level to consent and never downgrades it silently', async () => {
+  directory = mkdtempSync(join(tmpdir(), 'branchloom-manager-effort-'));
+  vi.stubEnv('CODEX_HOME', directory);
+  const f = fixture();
+  const model = 'test-managed';
+  const profile = store.saveAgent({ ...f.agent, model });
+  const save = { ...f.scope, agentId: profile.id, expectedRevision: 1, effortModel: model, effort: 'xhigh' as const };
+  await f.enable();
+  await expect(service.save(save)).rejects.toThrow(errors.changed);
+  const catalog = (age = 0) => writeFileSync(join(directory!, 'models_cache.json'), JSON.stringify({
+    fetched_at: new Date(Date.now() - age).toISOString(),
+    models: [{ slug: model, supported_reasoning_levels: [{ effort: 'xhigh' }, { effort: 'high' }, { effort: 'ultra' }] }],
+  }));
+  catalog();
+  expect((await service.settings(f.scope)).profiles.find(item => item.id === profile.id)?.efforts).toEqual(['high', 'xhigh']);
+  await expect(service.save({ ...save, effort: 'low' })).rejects.toThrow(errors.changed);
+  await expect(service.save({ ...save, effort: 'max' as never })).rejects.toThrow(errors.input);
+  await expect(service.save({ ...save, effortModel: 'other-model' })).rejects.toThrow(errors.changed);
+  expect(await service.save(save)).toMatchObject({ agentId: profile.id, revision: 2, effort: 'xhigh' });
+  const preview = await f.preview();
+  expect(preview.effort).toBe('xhigh');
+  await service.start({ ...f.scope, question, confirmed: true, approval: preview.approval });
+  expect(f.run.mock.calls[0]![0]).toMatchObject({ agent: { id: profile.id, model }, effort: 'xhigh' });
+  const stale = await f.approval();
+  catalog(25 * 60 * 60 * 1000);
+  await expect(service.start(stale)).rejects.toThrow(errors.changed);
+  expect(f.run).toHaveBeenCalledOnce();
+  expect(await service.settings(f.scope)).toMatchObject({ effort: 'xhigh' });
+  expect(await service.save({ ...f.scope, agentId: profile.id, expectedRevision: 2, effort: null })).not.toHaveProperty('effort');
+  await service.start(await f.approval());
+  expect(f.run.mock.calls[1]![0]).not.toHaveProperty('effort');
+});
+
 async function delegate(f: Fixture, patch: Partial<import('../../src/shared/manager-delegation').ManagerDelegation> = {}) {
   return service.save({ ...f.scope, agentId: f.agent.id, expectedRevision: 1, delegation: { confirmed: true,
     revision: 0, policy: { roles: ['design', 'disclosure'], actions: ['question', 'handoff'], calls: 5, repeats: 1, seconds: 90, ...patch } } });

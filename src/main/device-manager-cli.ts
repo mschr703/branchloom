@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deviceManagerErrors as codes } from '../shared/device-manager';
+import { codexManagerEfforts } from './codex-manager-efforts';
 import { managerFactLines } from '../shared/manager-memory';
 import { teamSpecialistAssignments, teamSpecialistSteps, type TeamSpecialistNote } from '../shared/team-manager-specialists';
 import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
@@ -260,10 +261,11 @@ const instructions = [
   'target ist die Nummer der betroffenen vorhandenen Karte und muss in references stehen. Bei fehlendem Inhalt, Mehrdeutigkeit oder leerem Projekt ist draft null.',
 ].join('\n');
 
-export async function runDeviceManager({ agent, signal, question, cards, advice, focused, blocker, runOnly, partial, memory }: DeviceManagerInput,
+export async function runDeviceManager({ agent, signal, question, cards, advice, focused, blocker, runOnly, partial, memory, effort }: DeviceManagerInput,
   onUsage?: (usage: CodexTokenUsage) => void): Promise<DeviceManagerResult> {
   if (signal.aborted) throw new Error(cancelled);
   if (!isVisualReviewer(agent)) throw new Error(failure);
+  if (effort !== undefined && (!agent.model || !codexManagerEfforts().get(agent.model)?.includes(effort))) throw Error(codes.changed);
   if (runOnly && memory) throw Error(invalidInput);
   const input = context(question, cards, advice, blocker, memory);
   const facts = memory?.length
@@ -282,13 +284,13 @@ export async function runDeviceManager({ agent, signal, question, cards, advice,
     : '';
   const coverage = partial ? 'Die Kartenübersicht ist gekürzt. Benenne diese Grenze und folgere aus fehlenden Karten keine Lücken im Projekt.\n' : '';
   return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + coverage + topic + facts + clarification + review + input.text, value =>
-    checkedDeviceManagerResult(value, input.rows), onUsage);
+    checkedDeviceManagerResult(value, input.rows), onUsage, undefined, effort);
 }
 
 /** Callers supply a fixed schema and revalidate the answer against their own confirmed projection. */
 export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'], signal: AbortSignal, schema: object,
   prompt: string, validate: (value: unknown) => T, onUsage?: (usage: CodexTokenUsage) => void,
-  onStarted?: () => void, effort?: import('../shared/types').WorkflowAgentSettings['effort']): Promise<T> {
+  onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null): Promise<T> {
   if (signal.aborted) throw new Error(cancelled);
   let cwd: string | undefined;
   let child: CodexPipeProcess;

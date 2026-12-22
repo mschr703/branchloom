@@ -1,4 +1,5 @@
 import type { RoleScope } from './custom-roles';
+import type { DeviceManagerEffort } from './device-manager';
 import type { CardPriority } from './types';
 
 export const planningBatchSize = 80;
@@ -59,13 +60,24 @@ export type PlanningSuggestion = PlanningEdit & {
 };
 export type ProjectPlanningRequest = PlanningScope & (
   {action:'read'} |
-  {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]; includeDescriptions?:boolean} |
+  {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]; includeDescriptions?:boolean;
+    profileKey?:string; rememberProfile?:true} |
   {action:'status' | 'stop' | 'discard'; jobId:string} |
   {action:'apply'; jobId:string; digest:string; edits:PlanningEdit[]; reorder:boolean; confirmed:true; columnId?:string}
 );
+export type PlanningProfile = {
+  origin: 'workflow' | 'team' | 'device' | 'ideas' | 'saved';
+  agentId: string;
+  model: string | null;
+  effort: DeviceManagerEffort | null;
+  /** Local precondition for reusing the exact displayed settings. Never sent to a coordinator. */
+  key: string;
+};
 export type ProjectPlanningState = PlanningInventory & {
   agents: {id:string; name:string; model:string|null}[];
   preferredAgentId?:string;
+  profile?:PlanningProfile;
+  profileUnavailable?:boolean;
   jobId?:string;
   jobAgentId?:string;
   jobGoal?:string;

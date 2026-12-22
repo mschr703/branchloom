@@ -133,8 +133,13 @@ it('checks all 5,000 inputs, synthesizes bounded groups, catches distant duplica
 
 it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX==='1')('reviews a real small project with the isolated planning agent',async()=>{
   const f=fixture();
-  const result=await f.wait(await f.start(),1100);
+  f.store.saveWorkflowAgentSettings({agentId:f.agentId,model:null,effort:'low'});
+  const before=await f.read();
+  expect(before.profile).toMatchObject({origin:'workflow',agentId:f.agentId,model:null,effort:'low'});
+  const result=await f.wait(await f.service.handle({projectId:f.projectId,action:'start',confirmed:true,
+    digest:before.digest,goal:'Plan the shop',agentId:before.preferredAgentId!,profileKey:before.profile!.key}),1100);
   expect(result.status).toBe('ready');
+  expect(result.profile).toEqual(before.profile);
   expect(result.covered).toBe(3);
   expect(result.suggestions).toHaveLength(3);
   expect(result.suggestions.every(s=>s.phase && s.reason)).toBe(true);

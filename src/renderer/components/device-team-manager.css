@@ -67,6 +67,8 @@
 .device-manager-profile > span { color: var(--muted); }
 .device-manager label { min-width: 0; display: grid; gap: 5px; font-weight: 540; }
 .device-manager-profile label { flex: 0 1 300px; }
+.device-manager-profile .device-manager-effort { flex: 0 1 168px; }
+.device-manager-effort-hint { flex-basis: 100%; }
 .device-manager :is(textarea, select) {
   min-width: 0;
   width: 100%;

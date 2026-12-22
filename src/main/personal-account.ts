@@ -37,6 +37,18 @@ function factor(totp: unknown) {
   return { totp };
 }
 
+function teamAccess(data: unknown, owner: boolean, projects: number): NonNullable<Membership['access']> {
+  if (!record(data) || data.status !== 'active' || !date(data.endsAt)) return unavailable();
+  const active = { status: 'active' as const, endsAt: data.endsAt };
+  if (!owner) return Object.keys(data).length === 2 ? active : unavailable();
+  const { seats, used, projectLimit } = data;
+  if (!revision(seats) || seats < 1 || seats > 100 || !revision(used) || used < 1 || used > seats ||
+      Object.keys(data).length !== (projectLimit === undefined ? 4 : 5)) return unavailable();
+  if (projectLimit === undefined) return { ...active, seats, used };
+  if (!revision(projectLimit) || projectLimit < 1 || projectLimit > 3 || projectLimit < projects) return unavailable();
+  return { ...active, seats, used, projectLimit };
+}
+
 function directory(data: unknown, credential: string, expected?: string): PersonalAccount {
   if (!record(data) || !record(data.account) || !Array.isArray(data.teams) || data.teams.length > 100) return unavailable();
   const a = data.account;
@@ -55,10 +67,22 @@ function directory(data: unknown, credential: string, expected?: string): Person
       return { id: p.id, name: p.name };
     });
     return { workspaceId: team.workspaceId, memberId: team.memberId, role: team.role, displayName: team.displayName,
-      workspaceName: team.workspaceName, projects };
+      workspaceName: team.workspaceName, projects, ...(team.access !== undefined && {
+        access: teamAccess(team.access, team.role === 'owner', projects.length),
+      }) };
   });
-  const result = { account: { id: a.id, displayName: a.displayName, username: a.username,
+  const result: PersonalAccount = { account: { id: a.id, displayName: a.displayName, username: a.username,
     revision: a.revision, picture: a.picture }, teams };
+  if (data.inactiveOwnedTeams !== undefined) {
+    if (!Array.isArray(data.inactiveOwnedTeams) || teams.length + data.inactiveOwnedTeams.length > 100) return unavailable();
+    result.inactiveOwnedTeams = data.inactiveOwnedTeams.map((team: unknown): NonNullable<PersonalAccount['inactiveOwnedTeams']>[number] => {
+      if (!record(team) || Object.keys(team).length !== 4 || !id(team.workspaceId) || seen.has(team.workspaceId) ||
+          !validProfileName(team.workspaceName) || !date(team.endsAt) ||
+          (team.status !== 'expired' && team.status !== 'suspended')) return unavailable();
+      seen.add(team.workspaceId);
+      return { workspaceId: team.workspaceId, workspaceName: team.workspaceName, status: team.status, endsAt: team.endsAt };
+    });
+  }
   if (JSON.stringify(result).includes(credential)) return unavailable();
   return result;
 }
@@ -132,7 +156,9 @@ export class PersonalAccountClient {
     try {
       response = await this.request(this.origin + '/cloud/identity/' + route, {
         method: body === null ? 'GET' : 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15000),
-        headers: { 'Content-Type': 'application/json', ...(credential ? { Authorization: 'Bearer ' + credential } : {}) },
+        headers: { 'Content-Type': 'application/json',
+          ...(['login', 'register', 'me', 'profile', 'share', 'preview', 'accept'].includes(route) && { 'X-Branchloom-Team-Status': '1' }),
+          ...(credential ? { Authorization: 'Bearer ' + credential } : {}) },
         ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
     } catch { return unavailable(); }
@@ -141,6 +167,12 @@ export class PersonalAccountClient {
       if (!response.redirected && status === 401 && (route === 'login' || route === 'password')) {
         const challenge = await cloudJson(response, 1024).catch(() => null);
         if (challenge?.mfaRequired === true) throw new Error('CLOUD_MFA');
+      } else if (!response.redirected && credential && route === 'preview' && status === 409) {
+        const detail = await cloudJson(response, 512).catch(() => null);
+        if (detail?.error === 'Access denied' && Object.keys(detail).length === 2) {
+          if (detail.inviteIssue === 'full') throw new Error('CLOUD_INVITE_FULL');
+          if (detail.inviteIssue === 'alreadyMember') throw new Error('CLOUD_INVITE_MEMBER');
+        }
       } else await response.body?.cancel().catch(() => undefined);
       if (response.redirected) return unavailable();
       if (status === 401 && (route === 'mfa/confirm' || route === 'mfa/disable' ||

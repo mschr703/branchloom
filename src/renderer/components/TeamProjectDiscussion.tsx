@@ -22,6 +22,7 @@ import { DeputyIdentity } from './TeamManagerDeputy';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
 import { mentionsBoard } from './chat-board-context';
 import { TeamChatPlanningDraft, type PlanningSource } from './TeamChatPlanningDraft';
+import { ProjectPlanningButton } from './ProjectPlanning';
 import { planningText } from './team-chat-planning-language';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { DeviceManagerSettings } from '../../shared/device-manager';
@@ -68,6 +69,8 @@ type DiscussionProps = {
   onManagerNavigate?: ManagerNavigate;
   onOpenCard?: (id: string) => void;
   canDecide?: boolean;
+  canPlanProject?: boolean;
+  onPlanApplied?: () => unknown;
   handoffs?: boolean;
   deviceDeputy?: DeputyAssignment;
   deviceDeputyRevision?: number;
@@ -96,7 +99,7 @@ const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, localOwner = canAskManager, active, topicCards: boardCards = [], focusTopic, onDeviceManager, deviceManagerName,
-  focusBoard, checkingDevice, runSettings,
+  focusBoard, checkingDevice, runSettings, canPlanProject, onPlanApplied,
   onDiscussMessage, onDiscussCard, onClarify, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
   onManagerNavigate, onOpenCard, canDecide, handoffs, onQuestionWork, onDraftWork, onBoardDiscussion, revealAgentQuestion, onRevealed }: DiscussionProps) {
   const language = useUiLanguage();
@@ -217,6 +220,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   const managerHostDisabled = manager?.repliesSupported === false || (!localOwner && manager?.repliesSupported !== true);
   const canConfigure = canAskManager && localOwner && !managerHostDisabled;
+  const projectPlanning = canPlanProject && active && !readError && !topicCardId &&
+    typeof window.studio?.projectPlanning === 'function';
   const managerDisabled = manager?.agentEnabled === false || (manager?.agentKind && manager.agentKind !== 'codex');
   const mayAskManager = Boolean(manager?.agentId && manager.agentName && !managerDisabled && !managerHostDisabled &&
     !readError && (canAskManager || (canPropose && manager.memberQuestionsEnabled)));
@@ -743,6 +748,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       {!topicCardId && <li className="team-discussion-intro">{t.shared}</li>}
       {entries.map((entry, index) => { const previous = entries[index - 1];
         const image = entry.kind === 'human' && portraits.get(entry.message.authorId)?.picture;
+        const projectGoal = projectPlanning && entry.kind === 'human' && entry.message.projectId === projectId &&
+          entry.message.topicCardId === null && entry.message.body.trim();
         const day = dayOf(entry.time);
         const newDay = !previous || dayOf(previous.time) !== day;
         const compact = entry.kind === 'human' && previous?.kind === 'human' && !newDay &&
@@ -777,7 +784,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             <small className="manager-question-link">
             {q('source')} #{entry.id.slice(0, 8)} · {entry.message.managerAnswerId
               ? questionLink(entry.message.managerAnswerId, q('answered')) : q('unanswered')}</small>}
-          {!answering && (mayAskManager || canPropose || onDiscussMessage || (mayAnswer && entry.message.managerAnswerId === null)) &&
+          {!answering && (mayAskManager || canPropose || projectGoal || onDiscussMessage || (mayAnswer && entry.message.managerAnswerId === null)) &&
             !entry.message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) && <div className="team-message-actions">
           {mayAnswer && entry.message.managerAnswerId === null && entry.message.authorId !== memberId && !muted &&
             <button type="button" className="team-manager-ask-link" disabled={busy || !!pending || !!planningSource || muteBusy}
@@ -796,10 +803,13 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
                 } else setManagerQuestion(attempt.question);
                 setManagerSelected(entry.message); setManagerError(''); }}>
               {t.askAbout}</button> : null}
+          {projectGoal && <ProjectPlanningButton className="team-manager-ask-link" chatGoal={projectGoal}
+            scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} onApplied={onPlanApplied}
+            disabled={busy || !!pending || !!planningSource || managerBusy || muteBusy} />}
           {canPropose ?
             <button type="button" className="team-manager-ask-link" onClick={() => setPlanningSource({
               messageId: entry.message.id, managerReplyId: null, topicCardId: entry.message.topicCardId,
-              author: entry.message.authorName, authorId: entry.message.authorId, body: entry.message.body })}>{t.plan}</button> : null}</div>}
+              author: entry.message.authorName, authorId: entry.message.authorId, body: entry.message.body })}>{projectGoal ? plan('oneCard') : t.plan}</button> : null}</div>}
           </div></li>}</Fragment>; })}</ol> : null}
     {readingEarlier && entries.length > 0 && !readError && !loading && <div className="team-chat-jump">
       <button type="button" onClick={jumpToLatest}><ArrowDown size={14} aria-hidden />{t.latest}</button>

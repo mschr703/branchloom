@@ -424,6 +424,28 @@ const labels = {
   model: { de: 'Modell', en: 'Model', fr: 'Modèle', 'zh-CN': '模型', ru: 'Модель' },
   default: { de: 'CLI-Standard', en: 'CLI default', fr: 'Par défaut de la CLI', 'zh-CN': 'CLI 默认值', ru: 'По умолчанию в CLI' },
   effort: { de: 'Denkaufwand', en: 'Reasoning effort', fr: 'Effort de raisonnement', 'zh-CN': '推理强度', ru: 'Глубина рассуждений' },
+  managerEffort: { de: 'Denkstufe', en: 'Reasoning effort', fr: 'Effort de raisonnement', 'zh-CN': '推理强度', ru: 'Глубина рассуждений' },
+  noEffortModel: {
+    de: 'Für eine eigene Denkstufe muss im Codex-Profil ein Modell festgelegt sein.',
+    en: 'Set a model in the Codex profile to choose a reasoning level.',
+    fr: 'Définissez un modèle dans le profil Codex pour choisir un niveau de raisonnement.',
+    'zh-CN': '请先在 Codex 配置中指定模型，再选择推理强度。',
+    ru: 'Чтобы выбрать глубину рассуждений, задайте модель в профиле Codex.',
+  },
+  noEfforts: {
+    de: 'Für dieses Modell liegen auf diesem Gerät keine aktuellen Angaben zu den Denkstufen vor.',
+    en: 'This device has no current reasoning levels for this model.',
+    fr: 'Cet appareil ne dispose pas de niveaux de raisonnement à jour pour ce modèle.',
+    'zh-CN': '此设备没有该模型推理强度的最新信息。',
+    ru: 'На устройстве нет актуальных сведений об уровнях рассуждений для этой модели.',
+  },
+  effortChanged: {
+    de: 'Die gespeicherte Denkstufe ist für dieses Modell nicht mehr bestätigt. Wähle eine verfügbare Stufe oder den CLI-Standard.',
+    en: 'The saved level is no longer verified for this model. Choose an available level or the CLI default.',
+    fr: 'Le niveau enregistré n’est plus confirmé pour ce modèle. Choisissez un niveau disponible ou la valeur par défaut de la CLI.',
+    'zh-CN': '无法确认此模型仍支持已保存的推理强度。请选择可用的推理强度或 CLI 默认值。',
+    ru: 'Сохранённый уровень больше не подтверждён для этой модели. Выберите доступный уровень или оставьте выбор за CLI.',
+  },
   initiative: { de: 'Aufmerksamkeit', en: 'Attention', fr: 'Attention', 'zh-CN': '关注度', ru: 'Внимание' },
   enableProfile: {
     de: 'Unter „Agenten“ kannst du ein Codex-CLI-Profil anlegen oder aktivieren. Nur aktivierte Codex-Profile können im Team antworten.',

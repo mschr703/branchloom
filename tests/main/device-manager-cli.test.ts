@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -52,6 +52,27 @@ afterEach(() => {
 });
 
 describe('device manager input boundary', () => {
+  it('passes only the chosen model’s locally advertised effort to the isolated process', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'branchloom-manager-effort-'));
+    vi.stubEnv('CODEX_HOME', home);
+    try {
+      writeFileSync(join(home, 'models_cache.json'), JSON.stringify({ fetched_at: new Date().toISOString(), models: [
+        { slug: input.agent.model, supported_reasoning_levels: [{ effort: 'xhigh' }] },
+        { slug: 'other', supported_reasoning_levels: [{ effort: 'high' }] },
+      ] }));
+      await expect(runDeviceManager({ ...input, effort: 'high' })).rejects.toThrow('DEVICE_MANAGER_CHANGED');
+      expect(fake.start).not.toHaveBeenCalled();
+      const pending = runDeviceManager({ ...input, effort: 'xhigh' });
+      const [, args, options] = fake.start.mock.calls[0]!;
+      expect(args).toContain('model_reasoning_effort="xhigh"');
+      expect(args[args.indexOf('--model') + 1]).toBe(input.agent.model);
+      expect(options.stdin).not.toContain('xhigh');
+      fake.data(valid);
+      fake.exit({ exitCode: 0 });
+      await expect(pending).resolves.toEqual(answer);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
   it('only sends the exact bounded project facts from the numbered consent preview', async () => {
     const memory = [{ kind: 'questions' as const, cards: [1, 2], count: 2, body: 'Private question', toJSON: () => 'Private' }];
     const pending = runDeviceManager({ ...input, memory });

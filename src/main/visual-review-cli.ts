@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { visualCheckErrors } from '../shared/card-checks';
+import { deviceManagerEfforts, type DeviceManagerEffort } from '../shared/device-manager';
 import type { AgentPreset } from '../shared/types';
 import { resolveAgentLauncher, resolveExecutable } from './cli';
 import { CodexPipeProcess } from './codex-pipe-process';
@@ -52,7 +53,7 @@ export function isolatedReviewerLauncher(env = environment()) {
 
 /** Both local reviewers use the same fixed capabilities. Never forward profile arguments. */
 export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, prompt: string, mode: 'image' | 'text',
-  effort?: import('../shared/types').WorkflowAgentSettings['effort']): CodexPipeProcess {
+  effort?: DeviceManagerEffort | null): CodexPipeProcess {
   const env = environment();
   const launcher = isolatedReviewerLauncher(env);
   if (!isVisualReviewer(agent) || !launcher) throw new Error('Codex CLI nicht verfügbar.');
@@ -67,7 +68,7 @@ export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, promp
   args.push('--output-schema', 'schema.json');
   if (agent.model) args.push('--model', agent.model);
   if (effort) {
-    if (!['low', 'medium', 'high'].includes(effort)) throw new Error(failure);
+    if (!deviceManagerEfforts.includes(effort) || (effort === 'xhigh' && (mode !== 'text' || !agent.model))) throw new Error(failure);
     args.push('-c', 'model_reasoning_effort="' + effort + '"');
   }
   // Only the fixed image-review instruction belongs in argv. Owner-selected text goes through stdin.

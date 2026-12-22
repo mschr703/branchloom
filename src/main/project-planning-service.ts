@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { conversationProfile } from './conversation-agent';
-import type { PlanningChange, PlanningScope } from '../shared/project-planning';
+import { planningProfile, rememberPlanningProfile } from './project-planning-profile';
+import type { PlanningChange, PlanningProfile, PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
 import type { AgentPreset, CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
@@ -14,12 +14,13 @@ import { projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
 import { designProjectPlan, planningBatches, planningCallCount, planningRows, type PlannerRunner } from './project-planning-model';
 
-type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'>;
+type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession'>>;
 type Manager = Pick<DeviceManagerService,'settings'>;
 type Job = {
   id:string; scope:PlanningScope; data:PlanningInventory; digest:string; created:number; agent:AgentPreset; goal:string;
   controller:AbortController; completed:number; covered:number;
   descriptions?:ProjectPlanningState['descriptions'];
+  profile?:PlanningProfile;
   status: ProjectPlanningState['status']; error?: ProjectPlanningState['error'];
   suggestions:PlanningSuggestion[]; unclassified:string[];
 };
@@ -74,19 +75,17 @@ export class ProjectPlanningService {
     return data;
   }
 
-  private async preferred({projectId,team,source}:PlanningScope) {
-    try {
-      const manager = team ? (await this.manager?.settings({projectId,workspaceId:team.workspaceId,memberId:team.expectedMemberId}))?.agentId :
-        this.store.workflowAgentSettings().agentId;
-      return manager ?? (source ? conversationProfile(this.store,{projectId,team,role:'ideas'}).settings.agentId : undefined);
-    } catch { return undefined; }
+  private preferred(scope:PlanningScope) {
+    return planningProfile(this.store,scope,this.remote,this.manager).catch(()=>({profileUnavailable:true,profile:undefined}));
   }
 
-  private state(data:PlanningInventory,job?:Job,preferred?:string|null):ProjectPlanningState {
+  private state(data:PlanningInventory,job?:Job,preferred?:Pick<ProjectPlanningState,'profile'|'profileUnavailable'>):ProjectPlanningState {
     const agents=this.store.agents().filter(isVisualReviewer).map(({id,name,model})=>({id,name,model}));
+    const profile=job?.profile ?? preferred?.profile;
     // Keep excerpts in the planning process. Renderer polling returns only the summary counts.
     const cards = data.cards.map(({description,descriptionTruncated,...card})=>card);
-    return {...data,cards,descriptions:job?.descriptions,agents,preferredAgentId:agents.find(a=>a.id===preferred)?.id,
+    return {...data,cards,descriptions:job?.descriptions,agents,profile,profileUnavailable:preferred?.profileUnavailable,
+      preferredAgentId:profile?.agentId ?? job?.agent.id,
       status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,
       batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallCount(data.cards.length),covered:job?.covered??0,
       suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error};
@@ -125,7 +124,8 @@ export class ProjectPlanningService {
     },4_000);
     const deadline=setTimeout(()=>this.stop(job,'stopped'),45*60_000);
     try {
-      const answer=await designProjectPlan({cards:data.cards,rows,agent:job.agent,goal:job.goal,
+      const answer=await designProjectPlan({cards:data.cards,rows,goal:job.goal,
+        agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,
         signal:job.controller.signal,run:this.run,before:()=>this.current(job),
         progress:covered=>{ job.completed++; job.covered=covered; }});
       await this.current(job);
@@ -187,11 +187,16 @@ export class ProjectPlanningService {
     if (request.action==='status' && scope.team && job?.status==='running') {
       try { await this.current(job); }
       catch { if (job.status==='running') this.stop(job,'stale'); }
-      if (!job.controller.signal.aborted && job===this.job) return this.state(job.data,job,job.agent.id);
+      if (!job.controller.signal.aborted && job===this.job) return this.state(job.data,job);
     }
     const details=request.action==='start' && request.confirmed===true && request.includeDescriptions===true;
     let data=await this.inventory(scope,details);
     if (request.action==='start') {
+      if (request.rememberProfile!==undefined && request.rememberProfile!==true) throw Error(invalid);
+      const profile=request.profileKey!==undefined ? (await this.preferred(scope)).profile : undefined;
+      if (request.profileKey!==undefined && (!profile || profile.key!==request.profileKey ||
+          profile.agentId!==request.agentId || request.rememberProfile)) throw Error(stale);
+      if (this.closed || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
       if (this.running || this.applying || !data.canPlan || !data.cards.length || request.confirmed!==true ||
           request.digest!==data.digest || typeof request.goal!=='string' || request.goal.length>1000 ||
           request.goal.includes('\0') || typeof request.agentId!=='string') throw Error(stale);
@@ -206,7 +211,7 @@ export class ProjectPlanningService {
       } else if (request.ideaIds!==undefined) throw Error(invalid);
       const agent=this.store.agents().find(a=>a.id===request.agentId);
       if (!agent || !isVisualReviewer(agent)) throw Error(invalid);
-      const next:Job={ id:randomUUID(), scope, data, digest:data.digest,created:Date.now(),agent,goal:request.goal.trim(),
+      const next:Job={ id:randomUUID(), scope, data, digest:data.digest,created:Date.now(),agent,profile,goal:request.goal.trim(),
         status:'running',controller:new AbortController(),completed:0,covered:0,suggestions:[],unclassified:[] };
       if (details) next.descriptions = {
         used:data.cards.filter(c=>c.description).length,
@@ -220,16 +225,18 @@ export class ProjectPlanningService {
       } catch {
         return {...this.state(data),status:'failed',error:'unsafe'};
       }
+      if (request.rememberProfile) rememberPlanningProfile(this.store,scope,agent.id);
       this.job=this.running=next;
       void this.execute(next,data,rows);
-      return this.state(data,next,agent.id);
+      return this.state(data,next);
     }
     if (!['read','status','stop','discard'].includes(request.action)) throw Error(invalid);
     const active=this.job;
     const current=active && sameScope(active.scope,scope) ? active : undefined;
     if (current && (data.digest!==current.digest || !data.canPlan || Date.now()-current.created>60*60_000))
       this.stop(current,'stale');
-    const preferred=request.action==='read' || request.action==='discard' ? await this.preferred(scope) : current?.agent.id;
+    const preferred=!current && data.canPlan && (request.action==='read' || request.action==='discard')
+      ? await this.preferred(scope) : undefined;
     if (this.closed) throw Error(unavailable);
     // Never add ideas to an in-progress or ready preview when the user selected only a subset.
     if (current && current.digest===data.digest && scope.source && data.canPlan) data=current.data;

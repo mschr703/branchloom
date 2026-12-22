@@ -11,6 +11,7 @@ export interface DeviceManagerCard {
 
 export interface DeviceManagerInput {
   memory?: import('./manager-memory').ManagerFact[];
+  effort?: import('./device-manager').DeviceManagerEffort;
   agent: AgentPreset;
   signal: AbortSignal;
   focused?: true;

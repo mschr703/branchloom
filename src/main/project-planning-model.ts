@@ -105,6 +105,7 @@ const instructions = [
 /** Each model invocation is isolated. Only ordinals in its own input can be mapped back to a card. */
 export async function designProjectPlan(input: {
   agent: AgentPreset; goal: string; cards: PlanningCard[]; rows:Row[]; signal: AbortSignal;
+  effort?: Parameters<PlannerRunner>[7];
   run:PlannerRunner; before:()=>Promise<void>; progress:(covered:number)=>void;
 }) {
   const {agent,goal,cards,rows,signal,run} = input;
@@ -127,7 +128,8 @@ export async function designProjectPlan(input: {
       'Ordne die Karten. after in der Eingabe nennt schon vorhandene Voraussetzungen. Nenne nur ausdrücklich zusätzlich nötige Verbindungen.\n') +
       JSON.stringify({goal,items:data});
     const numbers=new Set(data.map(row=>row.n));
-    const reply=await run(agent,signal,schema,prompt,value=>answer(value,numbers),undefined,undefined,'low');
+    const reply=await run(agent,signal,schema,prompt,value=>answer(value,numbers),undefined,undefined,
+      input.effort === undefined ? 'low' : input.effort);
     signal.throwIfAborted();
     links.push(...reply.links);
     for(const {item,after} of reply.duplicates) if (!duplicates.has(item)) duplicates.set(item,after);
