@@ -45,25 +45,34 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
       .find((item) => item.querySelector('summary')?.textContent?.includes('Planung, Kontext und Nachweise'));
     if (!drawer.querySelector('button.card-delete-action') || !metadata || !planning || metadata.open || planning.open)
       throw new Error('Delete action or compact card details are missing.');
-    let confirmations = 0;
-    window.confirm = () => { confirmations++; return false; };
-    drawer.querySelector('button.card-delete-action').click();
-    await wait(() => confirmations === 1, 'unused-card delete confirmation');
-    if (confirmations !== 1 || !(await window.studio.snapshot(projectId)).cards.some((card) => card.id === unusedId))
-      throw new Error('Canceling card deletion changed stored work.');
-    window.confirm = () => { confirmations++; return true; };
-    drawer.querySelector('button.card-delete-action').click();
-    await wait(async () => !(await window.studio.snapshot(projectId)).cards.some((card) => card.id === unusedId), 'confirmed deletion');
-    await wait(() => !document.getElementById('board-card-' + unusedId) && !document.querySelector('.card-drawer'), 'deleted card removed from Board');
-    if (confirmations !== 2) throw new Error('Card deletion did not require its own confirmation.');
+    // Archiving still asks with the native confirmation. The trash has its own dialog.
+    window.confirm = () => true;
+    const openTrash = async (panel, effect) => {
+      panel.querySelector('button.card-delete-action').click();
+      return wait(() => {
+        const change = document.querySelector('dialog.card-trash-change[open]');
+        return change?.textContent?.includes(effect) && change;
+      }, 'trash dialog with ' + effect);
+    };
+    const stored = async (id) => (await window.studio.snapshot(projectId)).cards.some((card) => card.id === id);
+    const canceled = await openTrash(drawer, 'An der Karte hängt keine weitere Arbeit.');
+    canceled.querySelector('footer .text-button').click();
+    await wait(() => !document.querySelector('dialog.card-trash-change'), 'canceled trash dialog');
+    if (!(await stored(unusedId)) || !document.getElementById('board-card-' + unusedId))
+      throw new Error('Canceling the trash dialog changed stored work.');
+    const confirmed = await openTrash(drawer, 'An der Karte hängt keine weitere Arbeit.');
+    confirmed.querySelector('footer .secondary-button').click();
+    await wait(async () => !(await stored(unusedId)), 'card moved to the trash');
+    await wait(() => !document.getElementById('board-card-' + unusedId) && !document.querySelector('.card-drawer'), 'trashed card removed from Board');
     const usedCard = await wait(() => document.getElementById('board-card-' + usedId), 'retained card');
     usedCard.click();
     const usedDrawer = await wait(() => document.querySelector('.card-drawer'), 'retained card drawer');
-    await wait(() => usedDrawer.querySelector('button.card-delete-action:disabled') &&
-      [...usedDrawer.querySelectorAll('.card-delete-reason')].some((item) => item.textContent?.includes('Archiviere')), 'retained-work deletion explanation');
-    if (confirmations !== 2) throw new Error('A retained-work card unexpectedly requested deletion confirmation.');
-    if (!(await window.studio.snapshot(projectId)).cards.some((card) => card.id === usedId))
-      throw new Error('Rejected deletion removed card with session history.');
+    const retained = await openTrash(usedDrawer, 'Läufe und Nachweise');
+    if (!retained.textContent?.includes('Alles davon bleibt erhalten'))
+      throw new Error('The trash dialog does not say that linked work is preserved.');
+    retained.querySelector('footer .text-button').click();
+    await wait(() => !document.querySelector('dialog.card-trash-change'), 'canceled trash dialog for retained work');
+    if (!(await stored(usedId))) throw new Error('Canceling removed a card with session history.');
     usedDrawer.querySelector('button.archive-action')?.click();
     await wait(async () => Boolean((await window.studio.snapshot(projectId)).cards.find((card) => card.id === usedId)?.archivedAt), 'archived card');
     await wait(() => !document.getElementById('board-card-' + usedId), 'archived card removed from active Board');
@@ -92,7 +101,23 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Board')?.click();
     await wait(() => document.querySelector('.board-filters select[aria-label="Archivstatus filtern"]'), 'archive filter');
     if ((await window.studio.snapshot(projectId)).cards.some((card) => card.id === unusedId))
-      throw new Error('Deleted card reappeared after renderer reload.');
+      throw new Error('Trashed card reappeared after renderer reload.');
+    const tools = document.querySelector('.board-more-tools:not(.board-team-tools)');
+    tools.querySelector('summary').click();
+    const trashButton = await wait(() => [...tools.querySelectorAll('button')]
+      .find((button) => button.textContent?.trim().startsWith('Papierkorb') && !button.disabled), 'trash in the board menu');
+    trashButton.click();
+    const trash = await wait(() => document.querySelector('dialog.card-trash[open]:not(.card-trash-change)'), 'trash');
+    const purge = await wait(() => trash.querySelector('button[aria-label="Endgültig löschen: Unused disposable card"]'), 'trashed card after reload');
+    purge.click();
+    const permanent = await wait(() => {
+      const button = document.querySelector('dialog.card-trash-change[open] footer .danger-button');
+      return button && !button.disabled && button;
+    }, 'confirmation before deleting for good');
+    permanent.click();
+    await wait(() => trash.textContent?.includes('Karte endgültig gelöscht.') && trash.textContent?.includes('Der Papierkorb ist leer.'), 'empty trash');
+    trash.querySelector('button[aria-label="Schließen"]').click();
+    await wait(() => !document.querySelector('dialog.card-trash'), 'closed trash');
     const filter = document.querySelector('.board-filters select[aria-label="Archivstatus filtern"]');
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     setter.call(filter, 'archived');
