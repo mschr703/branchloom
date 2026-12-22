@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Descargar para Windows</strong></a> &nbsp;·&nbsp;
   <a href="https://gitbranchloom.com/es/">Sitio web</a> &nbsp;·&nbsp;
+  <a href="https://discord.gg/cFXXkQjUV6">Discord</a> &nbsp;·&nbsp;
   <a href="https://gitbranchloom.com/es/demo/">Demo interactiva</a> &nbsp;·&nbsp;
   <a href="#tu-primera-tarea">Inicio rápido</a> &nbsp;·&nbsp;
   <a href="#otras-funciones">Funciones</a> &nbsp;·&nbsp;
@@ -33,7 +34,7 @@ La simulación usa datos de ejemplo y no ejecuta agentes.
 
 El instalador aún no está firmado. La aplicación instalada te pide confirmación antes de aplicar actualizaciones. Las versiones portátiles y las copias del código fuente se actualizan de forma manual. Las grabaciones muestran la versión del código fuente actual, que puede incluir cambios posteriores al instalador publicado.
 
-**Idiomas de la aplicación (código fuente actual, por delante del último instalador)** · Alemán, inglés, francés, chino simplificado y ruso. Elige un idioma en los ajustes (**Settings** en inglés). El grado de traducción varía según la vista y algunos controles siguen en alemán. Los otros tres idiomas que aparecen al principio de esta página, incluido el español, solo están disponibles para el README.
+**Idiomas de la aplicación** · Alemán, inglés, francés, chino simplificado y ruso. Elige un idioma en los ajustes (**Settings** en inglés). El grado de traducción varía según la vista y algunos controles siguen en alemán. Los otros tres idiomas que aparecen al principio de esta página, incluido el español, solo están disponibles para el README.
 
 ## Esboza una función antes de decidir si implementarla
 
@@ -47,10 +48,13 @@ Imagina que quieres añadir mapas sin conexión a la guía de senderismo. Dibuja
 
 Un agente puede preparar los datos del mapa mientras otro desarrolla la vista sin conexión. Acuerda con tu equipo qué debe entregar el primer agente y deja que el segundo pregunte por el formato de los datos. Después, revisa los resultados con el resto del equipo.
 
-- **Comparte un proyecto.** Únete con un código de invitación a un proyecto alojado (código fuente actual, por delante del último instalador) o [pon en marcha un espacio de equipo local](../TEAM_LOCAL_PREVIEW.md) (el PC propietario debe permanecer en línea; validación física con dos dispositivos pendiente). Cada miembro ve los proyectos a los que se le ha dado acceso.
+- **Comparte un proyecto.** Únete a un proyecto alojado con un código de invitación. Para alojar el tuyo, [conecta tus dispositivos mediante Tailscale](../TEAM_TAILNET_PREVIEW.md) y deja Branchloom abierto en el equipo anfitrión. Cada miembro ve solo los proyectos compartidos con él.
+- Importa un tablero de Trello en Ideas. Elige las tarjetas, revisa los títulos y las descripciones y pide al gestor un plan. Revisa la propuesta antes de incorporar las tareas al Kanban.
 - **Planifica en equipo.** Consulta quién está trabajando en el proyecto, comenta una tarjeta y envía una propuesta de cambio para que la apruebe el propietario o un administrador del proyecto. Los tableros, las conversaciones y los borradores compartidos quedan vinculados al proyecto.
 - **Elige el dispositivo de ejecución.** Cada miembro puede utilizar su propia copia de trabajo y su propia CLI. El permiso para iniciar un agente y el permiso para compartir sus resultados se conceden por separado.
 - **Comprueba el resultado.** Compara los archivos, las revisiones y, cuando esté disponible, la vista previa compartida. Que coincidan los campos de datos no basta para demostrar que la aplicación terminada funciona.
+
+Branchloom Cloud está en fase beta. Pronto podrás contratar Premium. En [Discord](https://discord.gg/cFXXkQjUV6) publicamos novedades y, de vez en cuando, códigos de prueba gratuitos para Cloud.
 
 [Espacio de trabajo del equipo](../TEAM_SYNC.md) · [Traspaso de tareas entre agentes](../TEAM_MEMBER_HANDOFF.md) · [Revisión en equipo](../TEAM_REVIEW.md)
 

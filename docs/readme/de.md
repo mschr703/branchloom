@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Für Windows herunterladen</strong></a> &nbsp;·&nbsp;
   <a href="https://gitbranchloom.com/de/">Website</a> &nbsp;·&nbsp;
+  <a href="https://discord.gg/cFXXkQjUV6">Discord</a> &nbsp;·&nbsp;
   <a href="https://gitbranchloom.com/de/demo/">Interaktive Demo</a> &nbsp;·&nbsp;
   <a href="#start">Schnellstart</a> &nbsp;·&nbsp;
   <a href="#features">Funktionen</a> &nbsp;·&nbsp;
@@ -34,7 +35,7 @@ Die Simulation verwendet Beispieldaten und startet keine Agenten.
 
 Das Installationsprogramm ist derzeit unsigniert. Die installierte App fragt vor einem Update nach. Portable Ausgaben und Quellcode aktualisierst du selbst. Die Aufnahmen zeigen den aktuellen Quellstand, der dem Installer voraus sein kann.
 
-**App-Sprachen (aktueller Quellstand, dem letzten Installer voraus)** · Deutsch, Englisch, Französisch, vereinfachtes Chinesisch und Russisch. Die Auswahl findest du in den Einstellungen. Einige Ansichten sind erst teilweise übersetzt und zeigen weiterhin deutsche Texte. Die zusätzlichen Sprachen oben gelten für die README.
+**App-Sprachen** · Deutsch, Englisch, Französisch, vereinfachtes Chinesisch und Russisch. Die Auswahl findest du in den Einstellungen. Einige Ansichten sind erst teilweise übersetzt und zeigen weiterhin deutsche Texte. Die zusätzlichen Sprachen oben gelten für die README.
 
 ## Eine Idee skizzieren
 
@@ -48,10 +49,13 @@ Der Wanderführer soll Karten auch ohne Netz anzeigen. Skizziere, was passiert, 
 
 Ein Agent kann die Kartendaten vorbereiten, während ein zweiter die Offline-Ansicht entwickelt. Vereinbart eine Übergabe, lasst den zweiten Agenten nach dem Datenformat fragen und prüft beide Beiträge zusammen.
 
-- **Projekt teilen.** Mit einem Einladungscode kannst du einem gehosteten Projekt beitreten (aktueller Quellstand, dem letzten Installer voraus). Alternativ kannst du [ein Team lokal betreiben](../TEAM_LOCAL_PREVIEW.md) (Owner-PC bleibt online; physische Zwei-Geräte-Abnahme steht noch aus). Mitglieder sehen die ihnen freigegebenen Projekte.
+- **Projekt teilen.** Tritt einem gehosteten Projekt per Einladungscode bei. Zum Selbsthosten [verbinde deine Geräte über Tailscale](../TEAM_TAILNET_PREVIEW.md) und lass Branchloom auf dem Host geöffnet. Mitglieder sehen nur freigegebene Projekte.
+- Importiere ein Trello-Board im Ideenraum. Wähle Karten aus, prüfe Titel und Beschreibungen und lass den Manager einen Plan vorschlagen. Erst nach deiner Freigabe kommen die Aufgaben ins Kanban.
 - **Zusammen planen.** Sieh, wer gerade aktiv ist, besprecht eine Karte und schlagt eine Änderung zur Freigabe durch den Owner oder einen Projekt-Admin vor. Board, Gespräche und Entwürfe bleiben im Projekt.
 - **Eigene Geräte einsetzen.** Jedes Mitglied kann die eigene Arbeitskopie und CLI verwenden. Agenten zu starten und Ergebnisse zu teilen erfordert getrennte Rechte.
 - **Ergebnis prüfen.** Vergleicht Dateien, Revisionen und die gemeinsame Vorschau, sofern verfügbar. Übereinstimmende Datenfelder allein belegen noch keine funktionierende App.
+
+Branchloom Cloud ist in der Beta. Premium kannst du bald buchen. Auf unserem [Discord](https://discord.gg/cFXXkQjUV6) gibt es Neuigkeiten und gelegentlich kostenlose Cloud-Testcodes.
 
 [Team-Arbeitsbereich](../TEAM_SYNC.md) · [Übergaben](../TEAM_MEMBER_HANDOFF.md) · [Team-Review](../TEAM_REVIEW.md)
 

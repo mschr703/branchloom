@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Télécharger pour Windows</strong></a> &nbsp;·&nbsp;
   <a href="https://gitbranchloom.com/fr/">Site web</a> &nbsp;·&nbsp;
+  <a href="https://discord.gg/cFXXkQjUV6">Discord</a> &nbsp;·&nbsp;
   <a href="https://gitbranchloom.com/fr/demo/">Démo interactive</a> &nbsp;·&nbsp;
   <a href="#votre-première-tâche">Démarrage rapide</a> &nbsp;·&nbsp;
   <a href="#autres-fonctionnalités">Fonctionnalités</a> &nbsp;·&nbsp;
@@ -33,7 +34,7 @@ La simulation utilise des données fictives et ne lance aucun agent.
 
 Le programme d’installation n’est pas encore signé. L’application installée vous demande confirmation avant d’appliquer une mise à jour. Vous devez mettre à jour manuellement la version portable et les copies du code source. Les captures montrent la version issue du code source actuel, qui peut comporter des changements absents de la dernière version publiée.
 
-**Langues de l’application (code source actuel, en avance sur le dernier programme d’installation)** · Allemand, anglais, français, chinois simplifié et russe. Choisissez votre langue dans **Paramètres**. La traduction varie selon les vues et certaines commandes s’affichent encore en allemand. Les trois autres langues proposées en haut de page concernent uniquement ce README.
+**Langues de l’application** · Allemand, anglais, français, chinois simplifié et russe. Choisissez votre langue dans **Paramètres**. La traduction varie selon les vues et certaines commandes s’affichent encore en allemand. Les trois autres langues proposées en haut de page concernent uniquement ce README.
 
 ## Esquisser une fonctionnalité avant de se lancer
 
@@ -47,10 +48,13 @@ Imaginons que vous souhaitiez ajouter des cartes hors ligne au guide de randonn�
 
 Un agent peut préparer les données cartographiques pendant qu’un autre développe la vue hors ligne. Convenez des éléments à transmettre, laissez le second agent poser des questions sur le format des données, puis examinez ensemble les contributions.
 
-- **Partagez un projet.** Rejoignez un projet hébergé avec un code d’invitation (code source actuel, en avance sur le dernier programme d’installation) ou [lancez un espace de travail local en équipe](../TEAM_LOCAL_PREVIEW.md) (le PC hôte doit rester en ligne ; validation physique sur deux appareils en attente). Chaque membre voit les projets auxquels il a accès.
+- **Partagez un projet.** Rejoignez un projet hébergé avec son code d’invitation. Pour héberger votre propre projet, [reliez vos appareils via Tailscale](../TEAM_TAILNET_PREVIEW.md) et laissez Branchloom ouvert sur le PC hôte. Chaque membre voit les projets qui lui sont accessibles.
+- Importez un tableau Trello dans les idées. Sélectionnez les cartes, vérifiez les titres et les descriptions puis demandez au manager un plan. Validez la proposition avant d’ajouter les tâches au Kanban.
 - **Planifiez ensemble.** Consultez la liste des membres actifs, discutez d’une carte et soumettez une modification à l’approbation du propriétaire ou d’un administrateur du projet. Les tableaux partagés, les conversations et les brouillons restent associés au projet.
 - **Choisissez l’appareil d’exécution.** Chaque membre peut utiliser sa propre copie de travail et sa propre CLI. L’autorisation de lancer un agent et celle de partager ses résultats sont distinctes.
 - **Vérifiez le résultat.** Comparez les fichiers, les révisions et, si possible, un aperçu partagé. La correspondance des champs de données ne suffit pas à prouver que l’application finale fonctionne.
+
+Branchloom Cloud est en bêta. Les abonnements Premium seront bientôt disponibles. Retrouvez sur [Discord](https://discord.gg/cFXXkQjUV6) les dernières nouvelles et, à l’occasion, des codes d’essai Cloud gratuits.
 
 [Espace de travail d’équipe](../TEAM_SYNC.md) · [Passage de relais entre agents](../TEAM_MEMBER_HANDOFF.md) · [Revue en équipe](../TEAM_REVIEW.md)
 

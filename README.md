@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/mschr703/branchloom/releases/latest"><strong>Download for Windows</strong></a> &nbsp;·&nbsp;
   <a href="https://gitbranchloom.com/">Website</a> &nbsp;·&nbsp;
+  <a href="https://discord.gg/cFXXkQjUV6">Discord</a> &nbsp;·&nbsp;
   <a href="https://gitbranchloom.com/demo/">Interactive demo</a> &nbsp;·&nbsp;
   <a href="#your-first-task">Quick start</a> &nbsp;·&nbsp;
   <a href="#what-else-can-i-do">Features</a> &nbsp;·&nbsp;
@@ -33,7 +34,7 @@ The simulation uses sample data and runs no agents.
 
 The installer is currently unsigned. The installed app asks before applying updates. Portable builds and source checkouts require manual updates. The recordings show the current source, which can be ahead of the published installer.
 
-**App languages (current source, ahead of the latest installer)** · German, English, French, Simplified Chinese and Russian. Choose a language in Settings. Translation coverage varies by view, and some controls still appear in German. The extra languages in the row above are README translations.
+**App languages** · German, English, French, Simplified Chinese and Russian. Choose a language in Settings. Translation coverage varies by view, and some controls still appear in German. The extra languages in the row above are README translations.
 
 ## Sketch a feature before committing to it
 
@@ -47,10 +48,13 @@ Suppose you’re adding offline maps to the hiking guide. Map out what happens w
 
 One agent can prepare map data while another builds the offline view. Agree on the handoff, let the second agent ask about the data format, then inspect the contributions together.
 
-- **Share a project.** Join an existing hosted project by invitation code (in the current source checkout, ahead of the latest installer), or [run a local team workspace](docs/TEAM_LOCAL_PREVIEW.md) (owner PC stays online; physical two-device network acceptance pending). Members see the projects they have been granted.
+- **Share a project.** Join a hosted project with its invitation code. To host one yourself, [connect your devices over Tailscale](docs/TEAM_TAILNET_PREVIEW.md) and keep Branchloom open on the host. Members see only the projects shared with them.
+- Import a Trello board into Ideas. Choose the cards you want, review the titles and descriptions, then ask the manager for a plan. Review the draft before adding tasks to Kanban.
 - **Plan together.** See who is active, discuss a card and submit a proposed change for owner or project-admin approval. Shared boards, conversations and drafts stay with the project.
 - **Keep execution on the right device.** Each member can use their own checkout and CLI. Permission to start an agent and permission to share its output are separate.
 - **Check the result.** Compare files, revisions and a shared preview when available. Matching data fields alone cannot establish that the finished app works.
+
+Branchloom Cloud is in beta. Premium sign-ups are coming later. Join our [Discord](https://discord.gg/cFXXkQjUV6) for news and occasional free Cloud test codes.
 
 [Team workspace](docs/TEAM_SYNC.md) · [Agent handoffs](docs/TEAM_MEMBER_HANDOFF.md) · [Team review](docs/TEAM_REVIEW.md)
 
