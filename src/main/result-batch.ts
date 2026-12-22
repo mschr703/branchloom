@@ -1,7 +1,7 @@
 import { requireRoleChecks } from './custom-roles';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
@@ -9,6 +9,7 @@ import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
 import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
 import { assertProjectCanStart, projectRunPause } from './project-pause';
+import { removeFolder } from './remove-folder';
 import { basisSessionBlocker } from './worktree-basis-receipts';
 import { openRoundQuestion } from './workflow-plan-inputs';
 import type { StudioStore } from './store';
@@ -158,27 +159,12 @@ function scratch() {
     try {
       const current = lstatSync(path, { bigint: true });
       if (!current.isDirectory() || current.dev !== root.dev || current.ino !== root.ino) return;
-      rmSync(path, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
+      removeFolder(path);
     } catch {
       // An OS lock on a disposable directory cannot undo a completed Git write.
       console.warn('[Branchloom] Temporary result checkout could not be removed.');
     }
   } };
-}
-
-/** Git creates read-only loose objects. Electron's Windows rmSync can fail on them even
- * with force. Touch only objects we just generated, before checkout or any npm process. */
-function allowTemporaryCleanup(path: string) {
-  if (process.platform !== 'win32') return;
-  const objects = join(path, '.git', 'objects');
-  for (const dir of readdirSync(objects, { withFileTypes: true })) {
-    if (!dir.isDirectory() || !/^[a-f0-9]{2}$/u.test(dir.name)) continue;
-    for (const entry of readdirSync(join(objects, dir.name), { withFileTypes: true })) {
-      if (!entry.isFile() || !oid.test(dir.name + entry.name)) continue;
-      const file = join(objects, dir.name, entry.name);
-      if (lstatSync(file).nlink === 1) chmodSync(file, 0o600);
-    }
-  }
 }
 
 /** Resolve merges using a private object database, without repository hooks, rerere or custom merge drivers.
@@ -212,9 +198,7 @@ function prepare(store: StudioStore, input: ResultBatchSelection, path: string) 
   const objects = join(scope.repository, 'objects').replace(/\\/g, '/');
   if (/[\r\n]/u.test(objects)) throw Error('Der Git-Objektpfad ist ungültig.');
   writeFileSync(join(path, '.git', 'objects', 'info', 'alternates'), objects + '\n');
-  let resultHead: string;
-  try { resultHead = combine(path, scope); }
-  finally { allowTemporaryCleanup(path); }
+  const resultHead = combine(path, scope);
   const range = targetHead + '..' + resultHead;
   const diff = git(path, ['diff', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-color', range, '--']);
   if (!diff || diff.length > 100_000 || diff.includes('\uFFFD'))

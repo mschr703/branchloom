@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState } from '../shared/integration-evidence';
@@ -8,6 +8,7 @@ import type { ExpectedMemberIntegration } from '../shared/integration-queue';
 import { assertExpectedMemberIntegration, cardFingerprint, currentPreparedIntegration, integrationPolicy } from './integration-queue';
 import type { StudioStore } from './store';
 import { assertProjectCanStart } from './project-pause';
+import { removeFolder } from './remove-folder';
 
 const MAX_OUTPUT = 8_000;
 const TEST_TIMEOUT_MS = 180_000;
@@ -337,7 +338,7 @@ function cleanTemporaryRoot(root: string): void {
   const target = resolve(root);
   if (dirname(target) !== parent || !basename(target).startsWith('branchloom-integration-test-'))
     throw new Error('Refusing to remove an unexpected test directory.');
-  rmSync(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  removeFolder(target);
 }
 
 /** Run a selected npm script in a detached checkout of the prepared source commit. */
@@ -431,8 +432,12 @@ export async function runIntegrationTest(store: StudioStore, cardId: string, tim
     try { if (lstatSync(dependencyLink).isSymbolicLink()) unlinkSync(dependencyLink); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     if (worktreeAdded) {
-      try { git(prepared.worktreePath, ['worktree', 'remove', '--force', '--', checkout], emptyHooks); }
-      catch { /* Keep a failed cleanup's Git registration for explicit inspection. */ }
+      try {
+        // Git for Windows deletes through a junction that the test script may have made. So the files go first and Git
+        // merely forgets the entry.
+        removeFolder(checkout);
+        git(prepared.worktreePath, ['worktree', 'remove', '--force', '--', checkout], emptyHooks);
+      } catch { /* Keep a failed cleanup's Git registration for explicit inspection. */ }
     }
     cleanTemporaryRoot(root);
   }
