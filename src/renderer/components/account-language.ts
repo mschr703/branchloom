@@ -250,6 +250,13 @@ const copy = {
     '未收到确认。请查看个人资料中的团队或在此重新确认。不会重复创建团队。',
     'Подтверждение не получено. Проверьте список команд в профиле или подтвердите здесь ещё раз. Вторая команда создана не будет.',
   ),
+  betaUnconfirmed: line(
+    'Der Start deines Testteams ist noch nicht bestätigt. Aktualisiere die Teamliste oder bestätige den Start erneut.',
+    'We can’t yet confirm that your team trial has started. Refresh the team list or confirm again.',
+    'L’activation de votre équipe n’est pas encore confirmée. Actualisez la liste des équipes ou confirmez à nouveau.',
+    '尚未确认团队试用是否已开始。请刷新团队列表或再次确认开始试用。',
+    'Начало пробного периода ещё не подтверждено. Обновите список команд или подтвердите запуск ещё раз.',
+  ),
   betaLimit: line(
     'Zu viele Versuche. Warte kurz und versuche es dann erneut.',
     'Too many attempts. Wait a little and try again.',

@@ -60,7 +60,8 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
-  const clearError = useCallback(() => setError(''), []);
+  const pendingTrial = useRef<{ accountId: string; workspaceId: string } | null>(null);
+  const clearError = useCallback(() => { pendingTrial.current = null; setError(''); }, []);
   const [notice, setNotice] = useState('');
   const origin = useCloudOrigin(true);
   const teams = accountTeams(local, personal, connections, teamProjects, origin, checked);
@@ -95,6 +96,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const waiting = pending.some(p => p.projectId === projectId);
   const go = useCallback((next: Page) => {
     directoryGeneration.current++;
+    pendingTrial.current = null;
     setError(''); setNotice('');
     setPage(next);
     if (next === 'teams' || next === 'redeemBeta') setBetaLogin(false);
@@ -202,15 +204,45 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     finally { inFlight.current = false; setBusy(false); }
   }
 
-  function submit(action: AccountAction, challenge?: () => void) {
+  // Only a deliberate confirmation may redeem a code. Refresh reads the current account and keeps the preview.
+  function retry() {
+    const trial = pendingTrial.current;
+    if (page !== 'redeemBeta' || !trial || trial.accountId !== person?.id) {
+      requestDirectory(page === 'localTeam' || page === 'devices' || page === 'host');
+      return;
+    }
+    const generation = accountGeneration.current;
+    void run(async () => {
+      const current = await reload().catch(() => undefined);
+      if (generation !== accountGeneration.current || pendingTrial.current !== trial) return;
+      if (current === undefined) { setError(t('betaRetry')); return; }
+      if (!current || current.account.id !== trial.accountId) { go('teams'); return; }
+      setAccountOffline(false);
+      const active = current.teams.some(team => team.workspaceId === trial.workspaceId && team.role === 'owner' &&
+        team.access?.kind === 'beta' && team.access.status === 'active' && Date.parse(team.access.endsAt) > Date.now());
+      if (!active) { setError(t('betaUnconfirmed')); return; }
+      go('teams');
+      setNotice(t('betaActive'));
+    });
+  }
+
+  function submit(action: AccountAction, challenge?: () => void, trialWorkspaceId?: string) {
     if (action.action === 'logout' && !beforeTransfer()) return Promise.resolve(false);
     return run(async () => {
+      const generation = accountGeneration.current;
+      pendingTrial.current = null;
       let result;
       try { result = await window.studio.personalAccount(action); }
       catch (reason) {
+        if (action.action === 'activateBeta') {
+          if (generation !== accountGeneration.current) return;
+          if (trialWorkspaceId && String(reason).includes('CLOUD_UNAVAILABLE'))
+            pendingTrial.current = { accountId: action.accountId, workspaceId: trialWorkspaceId };
+        }
         if (action.action !== 'login' || !challenge || !/\bCLOUD_MFA\b/.test(String(reason))) throw reason;
         challenge(); return;
       }
+      if (action.action === 'activateBeta' && generation !== accountGeneration.current) return;
       replace(result);
       setAccountOffline(false);
       if (action.action === 'logout') {
@@ -340,7 +372,8 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   function content() {
     if (loading) return <p role="status">{t('checking')}</p>;
     if (page === 'redeemBeta') return person ?
-      <AccountBeta key={person.id + '/' + person.revision} profile={person} busy={busy} submit={submit}
+      <AccountBeta key={person.id} profile={person} busy={busy}
+        submit={(action, workspaceId) => submit(action, undefined, workspaceId)}
         clearError={clearError} join={() => go('join')} /> :
       <div className="account-form">
         <p>{t('betaSignIn')}</p>
@@ -453,7 +486,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       <button className="icon-button" disabled={busy} type="button" onClick={close} aria-label={a.close}><X size={19} /></button>
     </header>
     {error && <div className="account-line"><p className="inline-error" role="alert">{error}</p>
-      <button type="button" className="text-button" disabled={busy} onClick={() => requestDirectory(page === 'localTeam' || page === 'devices' || page === 'host')}>{a.refresh}</button></div>}
+      <button type="button" className="text-button" disabled={busy} onClick={retry}>{a.refresh}</button></div>}
     {notice && <p className="inline-note" role="status">{notice}</p>}
     <fieldset disabled={busy} aria-busy={busy}>{content()}</fieldset>
   </dialog>;

@@ -295,6 +295,118 @@ it.each(LANGUAGE_OPTIONS)('keeps a trial separate from an invitation until expli
   expect(host.querySelector('time')!.dateTime).toBe(endsAt);
 });
 
+async function lostBetaConfirmation() {
+  const hub = timedDirectory(signedIn.teams);
+  const { api, actions, render, click, host, personalGithub } = hub;
+  const preview = { kind: 'beta', workspaceId: 'ws-spring', workspaceName: 'Spring Studio', projectName: 'Demo',
+    days: 30, seats: 5, projectLimit: 3, redeemBy: endsAfter(3_600_000), previewId: 'spring-preview' };
+  const trial = { ...mine, workspaceId: preview.workspaceId, workspaceName: preview.workspaceName, memberId: 'owner-spring',
+    projects: [{ id: 'demo', name: preview.projectName }],
+    access: { kind: 'beta', status: 'active', endsAt: endsAfter(30 * 86_400_000) } } satisfies Membership;
+  const account = { ...signedIn.account, revision: signedIn.account.revision + 1 };
+  const active = { account, teams: [...signedIn.teams, trial] };
+  const activation = { action: 'activateBeta', accountId: account.id, previewId: preview.previewId, confirmed: true };
+  await render();
+  await click(t('redeemBeta'));
+  api.inspectAccountInvitation.mockResolvedValueOnce(preview);
+  host.querySelector<HTMLInputElement>('input[type="password"]')!.value = 'BLB1.' + randomBytes(32).toString('base64url');
+  await click(t('betaCheck'));
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE'));
+  await click(t('betaStart'));
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('betaRetry'));
+  expect(actions.reload).toHaveBeenCalledOnce();
+
+  async function refresh(next: PersonalAccount | Error) {
+    if (next instanceof Error) actions.reload.mockRejectedValueOnce(next);
+    else actions.reload.mockImplementationOnce(async () => { actions.replace(next); return next; });
+    await click(a.refresh);
+    expect(actions.reload).toHaveBeenCalledTimes(2);
+    expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith(activation);
+    expect(api.inspectAccountInvitation).toHaveBeenCalledOnce();
+    expect(api.localTeamDirectory).toHaveBeenCalledOnce();
+    expect(personalGithub).toHaveBeenCalledOnce();
+    expect(actions.refresh).not.toHaveBeenCalled();
+  }
+  return { ...hub, preview, trial, active, activation, refresh };
+}
+
+it('confirms a lost activation from the refreshed account and shows the active trial in the directory', async () => {
+  const { host, api, refresh, active, trial } = await lostBetaConfirmation();
+  expect(api.transferredProjects).toHaveBeenCalledOnce();
+  await refresh(active);
+  // Returning to the directory remounts its local backup list.
+  expect(api.transferredProjects).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('h2')?.textContent).toBe(t('profileTeams'));
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(t('betaActive'));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector('.account-directory')?.textContent).toContain(trial.workspaceName);
+  expect(host.querySelector('time')?.dateTime).toBe(trial.access.endsAt);
+});
+
+it.each(['same name', 'admin', 'regular access', 'expired', 'absent', 'offline'])(
+  'keeps the original trial available when a refresh cannot confirm activation (%s)', async mode => {
+    const { host, button, click, api, refresh, active, trial, preview, activation } = await lostBetaConfirmation();
+    const team: Membership = { ...trial };
+    if (mode === 'same name') team.workspaceId = 'another-workspace';
+    if (mode === 'admin') team.role = 'admin';
+    if (mode === 'regular access') team.access = { status: 'active', endsAt: trial.access.endsAt };
+    if (mode === 'expired') team.access = { ...trial.access, endsAt: endsAfter(0) };
+    const teams = mode === 'absent' ? signedIn.teams : [...signedIn.teams, team];
+    await refresh(mode === 'offline' ? new Error('offline') : { account: active.account, teams });
+    expect(api.transferredProjects).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(t(mode === 'offline' ? 'betaRetry' : 'betaUnconfirmed'));
+    expect(host.textContent).not.toContain(t('betaActive'));
+    expect(host.textContent).toContain(preview.workspaceName);
+    expect(host.querySelector('time')?.dateTime).toBe(preview.redeemBy);
+    expect(button(t('betaStart')).matches(':disabled')).toBe(false);
+    if (mode === 'absent') {
+      api.personalAccount.mockResolvedValueOnce(active);
+      await click(t('betaStart'));
+      expect(api.personalAccount.mock.calls).toEqual([[activation], [activation]]);
+      expect(api.inspectAccountInvitation).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain(t('betaActive'));
+    }
+  });
+
+it('forgets a pending activation when the user chooses another code', async () => {
+  const { host, click, button, preview, api } = await lostBetaConfirmation();
+  await click(a.changeCode);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).not.toContain(preview.workspaceName);
+  const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+  expect(input.value).toBe('');
+  expect(button(a.refresh)).toBeFalsy();
+  api.inspectAccountInvitation.mockResolvedValueOnce({ ...preview, workspaceId: 'ws-autumn',
+    workspaceName: 'Autumn Studio', previewId: 'autumn-preview' });
+  input.value = 'BLB1.' + randomBytes(32).toString('base64url');
+  await click(t('betaCheck'));
+  expect(host.textContent).toContain('Autumn Studio');
+  expect(host.textContent).not.toContain(t('betaActive'));
+  expect(api.personalAccount).toHaveBeenCalledOnce();
+});
+
+it('does not confirm the same trial workspace for a different account returned by refresh', async () => {
+  const { host, actions, click, active } = await lostBetaConfirmation();
+  const second = { ...active, account: { ...active.account, id: 'second-id', username: 'second_user' } };
+  actions.reload.mockImplementationOnce(async () => { actions.replace(second); return second; });
+  await click(a.refresh);
+  expect(host.textContent).toContain('@second_user');
+  expect(host.textContent).not.toContain(t('betaActive'));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('ignores a late confirmation from the previous account after a switch', async () => {
+  const { host, actions, click, render, active } = await lostBetaConfirmation();
+  let finish!: (account: PersonalAccount) => void;
+  actions.reload.mockReturnValueOnce(new Promise<PersonalAccount>(resolve => { finish = resolve; }));
+  await click(a.refresh);
+  await render({ account: { ...signedIn.account, id: 'second-id', username: 'second_user' }, teams: [] });
+  await act(async () => { finish(active); });
+  expect(host.textContent).toContain('@second_user');
+  expect(host.textContent).not.toContain(t('betaActive'));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it('requires a personal sign-in before entering a trial code and rejects an invitation-shaped reply', async () => {
   const { host, api, render, click, field, button } = setup({ page:'teams' }, null);
   await render();

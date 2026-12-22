@@ -8,7 +8,8 @@ import { teamAccessText } from './team-access-language';
 
 export function AccountBeta({ profile, busy, submit, clearError, join }: {
   profile: PersonalProfile; busy: boolean;
-  submit: (action: AccountAction) => Promise<boolean>; clearError: () => void; join: () => void;
+  submit: (action: Extract<AccountAction, { action: 'activateBeta' }>, workspaceId: string) => Promise<boolean>;
+  clearError: () => void; join: () => void;
 }) {
   const language = useUiLanguage();
   const t = accountText(language);
@@ -62,7 +63,7 @@ export function AccountBeta({ profile, busy, submit, clearError, join }: {
     <p>{t('betaTermEnds')}</p>
     <button className="primary-button" disabled={busy} type="button" onClick={() => void submit({
       action:'activateBeta', accountId:profile.id, previewId:preview.previewId, confirmed:true,
-    })}>{t('betaStart')}</button>
+    }, preview.workspaceId)}>{t('betaStart')}</button>
     <button className="text-button" type="button" onClick={() => { clearError(); setPreview(null); }}>{a.changeCode}</button>
   </div>;
 }
