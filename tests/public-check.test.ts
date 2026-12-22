@@ -110,4 +110,52 @@ describe('public repository guard', () => {
     expect(result.stderr).toMatch(/old-config\.ts \[history [a-f0-9]{12}\]:1: credential token/);
     expect(result.stderr).not.toContain(token);
   });
+
+  it('still reads the history when its object list is several megabytes long', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'branchloom-long-history-'));
+    temporary.push(dir);
+    const token = 'sk-' + 'h'.repeat(24);
+    const text = `export default '${token}';\n`;
+    const commit = (mark: number, message: string, changes: string) => `commit refs/heads/main\nmark :${mark}\n` +
+      `committer Synthetic Test <synthetic@example.invalid> ${mark} +0000\ndata ${message.length}\n${message}\n` +
+      (mark > 1 ? `from :${mark - 1}\n` : '') + changes;
+    // Long names fill the list quickly. Nothing is checked out, so they never reach the file system.
+    const many = Array.from({ length: 5_000 }, (_, n) => `M 100644 inline notes/${n}-${'n'.repeat(500)}.md\ndata ${String(n).length}\n${n}\n`).join('');
+    const run = (args: string[], input?: string) => {
+      const result = spawnSync('git', args, { cwd: dir, encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024 });
+      if (result.status !== 0) throw new Error(result.stderr);
+      return result.stdout;
+    };
+    run(['init', '-q', '-b', 'main']);
+    run(['fast-import', '--quiet'], commit(1, 'first', `M 100644 inline old-config.ts\ndata ${text.length}\n${text}\n`) +
+      commit(2, 'second', 'D old-config.ts\n' + many));
+    expect(run(['rev-list', '--objects', 'HEAD']).length).toBeGreaterThan(2 * 1024 * 1024);
+    const result = spawnSync(process.execPath, [guard], { cwd: dir, encoding: 'utf8' });
+    expect(result.stderr).toMatch(/old-config\.ts \[history [a-f0-9]{12}\]:1: credential token/);
+    expect(result.stderr).not.toContain(token);
+    expect(result.status).toBe(1);
+  });
+
+  it('stops instead of passing when the history cannot be read', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'branchloom-broken-history-'));
+    temporary.push(dir);
+    const git = (...args: string[]) => {
+      const result = spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+      if (result.status !== 0) throw new Error(result.stderr);
+      return result.stdout.trim();
+    };
+    git('init', '-q');
+    git('config', 'user.name', 'Synthetic Test');
+    git('config', 'user.email', 'synthetic@example.invalid');
+    writeFileSync(join(dir, 'readme.md'), '# First\n');
+    git('add', 'readme.md');
+    git('commit', '-qm', 'first');
+    const first = git('rev-parse', 'HEAD');
+    writeFileSync(join(dir, 'readme.md'), '# Second\n');
+    git('commit', '-qam', 'second');
+    rmSync(join(dir, '.git', 'objects', first.slice(0, 2), first.slice(2)), { force: true });
+    const result = spawnSync(process.execPath, [guard], { cwd: dir, encoding: 'utf8' });
+    expect(result.stdout).not.toContain('passed');
+    expect(result.status).not.toBe(0);
+  });
 });

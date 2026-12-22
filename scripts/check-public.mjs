@@ -1,8 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+
+// Object lists grow with every commit. Node stops a command after 1 MiB of output unless told otherwise.
+const maxBuffer = 256 * 1024 * 1024;
 
 // Read the index as object IDs so every checked blob is the exact staged
 // version, even if the working tree changes while the scan is running.
-const stagedInventory = execFileSync('git', ['ls-files', '--stage', '-z']);
+const stagedInventory = execFileSync('git', ['ls-files', '--stage', '-z'], { maxBuffer });
 const files = stagedInventory.toString('utf8').split('\0').filter(Boolean).map((entry) => {
   const separator = entry.indexOf('\t');
   const match = separator < 0 ? null : entry.slice(0, separator)
@@ -48,7 +51,7 @@ for (const { file, hash } of files) {
 }
 if (stagedBlobs.length) {
   const headers = execFileSync('git', ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], {
-    input: stagedBlobs.map((item) => item.hash).join('\n') + '\n', encoding: 'utf8', maxBuffer: 2 * 1024 * 1024,
+    input: stagedBlobs.map((item) => item.hash).join('\n') + '\n', encoding: 'utf8', maxBuffer,
   }).trimEnd().split('\n');
   if (headers.length !== stagedBlobs.length) throw new Error('Incomplete staged Git object inventory');
   for (let index = 0; index < stagedBlobs.length; index += 1) {
@@ -97,19 +100,16 @@ if (stagedBlobs.length) {
 
 // A token committed and then deleted is still publishable through Git history.
 // Read only reachable blobs from HEAD; never print their contents.
-let objects = '';
-try {
-  objects = execFileSync('git', ['rev-list', '--objects', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-} catch {
-  // A new repository has no HEAD yet. The staged-file check above still runs.
-}
+// A new repository has no HEAD yet. The staged-file check above still runs. Any other failure stops the check.
+const hasHistory = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { stdio: 'ignore' }).status === 0;
+const objects = hasHistory ? execFileSync('git', ['rev-list', '--objects', 'HEAD'], { encoding: 'utf8', maxBuffer }) : '';
 const entries = objects.split(/\r?\n/).filter(Boolean).map((line) => {
   const separator = line.indexOf(' ');
   return { hash: separator < 0 ? line : line.slice(0, separator), path: separator < 0 ? '' : line.slice(separator + 1) };
 });
 if (entries.length) {
   const headers = execFileSync('git', ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], {
-    input: entries.map((entry) => entry.hash).join('\n') + '\n', encoding: 'utf8', maxBuffer: 2 * 1024 * 1024,
+    input: entries.map((entry) => entry.hash).join('\n') + '\n', encoding: 'utf8', maxBuffer,
   }).trimEnd().split('\n');
   if (headers.length !== entries.length) throw new Error('Incomplete Git object inventory');
   const blobs = [];
@@ -163,7 +163,7 @@ if (failures.length) {
   for (const failure of failures) console.error(failure);
   process.exitCode = 1;
 } else {
-  if (!execFileSync('git', ['ls-files', '--stage', '-z']).equals(stagedInventory))
+  if (!execFileSync('git', ['ls-files', '--stage', '-z'], { maxBuffer }).equals(stagedInventory))
     throw new Error('Git index changed during public scan');
   console.log(`Public check passed (${files.length} tracked files, ${entries.length} reachable objects).`);
 }
