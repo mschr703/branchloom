@@ -83,6 +83,15 @@ export function agentQuestionDecisionCount(store: StudioStore, projectId: string
   return row.count;
 }
 
+/** Across all local projects: the oldest question that each running agent provably still waits on. */
+export function receivableAgentQuestions(db: Database.Database): Array<{ id: string; projectId: string; cardId: string; sessionId: string; askedAt: string }> {
+  return db.prepare(`SELECT q.id, q.project_id AS projectId, q.card_id AS cardId, q.session_id AS sessionId, min(q.asked_at) AS askedAt
+    FROM agent_questions q JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
+    JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
+    WHERE ${RECEIVABLE_SQL} GROUP BY q.session_id ORDER BY askedAt, q.id`)
+    .all() as Array<{ id: string; projectId: string; cardId: string; sessionId: string; askedAt: string }>;
+}
+
 /** The local token bridge supplies the session ID; the agent cannot select another card or run. */
 export function recordAgentQuestion(store: StudioStore, input: { sessionId: string; requestId: string; question: string }): AgentQuestion {
   if (!input || typeof input.sessionId !== 'string' || typeof input.requestId !== 'string'

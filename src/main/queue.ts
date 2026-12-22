@@ -10,6 +10,7 @@ import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { teamCoordinationBlocker } from './team-coordination';
 import { cardRunGate } from './parallel-runs';
+import { leaveSlotLine, passSlotTurn, SLOT_WAIT_TEXT, slotLine, waitForSlot } from './device-runs';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
@@ -190,6 +191,19 @@ export class ProjectQueueEngine {
     this.pump(session.projectId);
   }
   onBoardChanged(projectId: string): void { this.pump(projectId); }
+
+  /** Call when a slot became free or a limit changed. Work goes on in the order in which it began to wait. */
+  resumeWaiting(): void {
+    if (this.disposed) return;
+    for (const key of [...slotLine(this.store.db).keys()]) {
+      if (this.disposed) return;
+      if (key.startsWith('queue:')) { this.pump(key.slice('queue:'.length)); continue; }
+      const { projectId } = this.store.workflow(key);
+      // The route already recorded why it could not start. The next one still gets its chance.
+      try { this.workflows.resumeWaiting(key); } catch { /* Visible on the paused route. */ }
+      this.pump(projectId);
+    }
+  }
 
   /** Pause future claims without killing a PTY whose external writes may already have happened. */
   pauseForConnectionLoss(projectId: string): void {
@@ -405,6 +419,7 @@ export class ProjectQueueEngine {
     }
     if (!this.deviceOnline()) { this.pauseForConnectionLoss(projectId); return; }
     this.pumping.add(projectId);
+    let waiting = false;
     try {
       for (let pass = 0; pass < 50; pass += 1) {
         if (this.deadlineReached(projectId)) return;
@@ -524,7 +539,16 @@ export class ProjectQueueEngine {
           this.pause(projectId, `${gitBlockers.join(' ')} Danach Queue bewusst fortsetzen; unabhängige Karten können mit der gesonderten Fortsetzungsoption weiterlaufen.`);
           return;
         }
+        const slot = this.store.workflow(queue.templateWorkflowId).steps[0]?.agentId
+          ? waitForSlot(this.store.db, { projectId }, gate) : null;
+        if (slot) {
+          waiting = true;
+          if (queue.pauseReason !== SLOT_WAIT_TEXT[slot]) this.store.saveProjectQueue({ projectId, state: 'running',
+            templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: null, pauseReason: SLOT_WAIT_TEXT[slot] });
+          return;
+        }
         const flow = this.store.claimQueueCard(projectId, next.id, queue.templateWorkflowId);
+        passSlotTurn(this.store.db, projectId, flow.id);
         const grant = currentDeadlineStop(this.store, projectId);
         if (grant) grant.claim = { workflowId: flow.id, cardId: next.id, steps: JSON.stringify(flow.steps) };
         try { this.workflows.setState({ id: flow.id, state: 'running' }); }
@@ -550,6 +574,16 @@ export class ProjectQueueEngine {
       this.pause(projectId, `Warteschlange angehalten: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       this.pumping.delete(projectId);
+      if (!waiting) this.leaveLine(projectId);
     }
+  }
+
+  private leaveLine(projectId: string): void {
+    leaveSlotLine(this.store.db, { projectId });
+    const queue = this.store.projectQueue(projectId);
+    // Nothing waits any more, for example because the last card was moved away.
+    if (queue.state === 'running' && Object.values(SLOT_WAIT_TEXT).includes(queue.pauseReason ?? ''))
+      this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId,
+        activeWorkflowId: queue.activeWorkflowId, pauseReason: null });
   }
 }

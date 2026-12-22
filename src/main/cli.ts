@@ -185,6 +185,8 @@ export class SessionRunner {
     private readonly recordGitResult: typeof recordSessionGitResult = recordSessionGitResult,
     private readonly teamBridge?: TeamAgentBridge | null,
     private readonly proofs?: DesignProofCollector,
+    /** After the process and its Git capture have ended, also for a requested stop. */
+    private readonly onReleased?: (sessionId: string) => void,
   ) {}
 
   private checkoutKey(path: string): string {
@@ -634,7 +636,8 @@ export class SessionRunner {
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }
-        if (!this.disposed && finished) this.onFinished(finished, finalMessage);
+        try { if (!this.disposed && finished) this.onFinished(finished, finalMessage); }
+        finally { if (!this.disposed) this.onReleased?.(row.id); }
       };
       void finalize().catch(() => { /* An observer error cannot leave an unhandled process-exit rejection. */ });
     });

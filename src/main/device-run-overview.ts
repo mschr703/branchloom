@@ -1,0 +1,146 @@
+import type { DevicePaused, DeviceProjectLimit, DeviceRunning, DeviceRunOverview, DeviceWaiting } from '../shared/device-runs';
+import type { Workflow } from '../shared/types';
+import { receivableAgentQuestions } from './agent-questions';
+import { deviceRunCount, deviceRunLimit, heldMemberRuns, slotLine } from './device-runs';
+import { wireframeStartBlockReason } from './card-wireframe-gate';
+import { occupiedSessions, pendingExits } from './local-session-occupancy';
+import { cardRunGate, projectRunCapacity } from './parallel-runs';
+import { queueUnintegratedDependencies } from './queue-git-dependencies';
+import type { StudioStore } from './store';
+
+const SHOWN_PAUSED = 50;
+/** Checking every card of a long route would block the app without telling more. */
+const SHOWN_PER_ROUTE = 5;
+
+function runningRows(store: StudioStore): DeviceRunning[] {
+  const questions = new Map(receivableAgentQuestions(store.db).map(item => [item.sessionId, { id: item.id, askedAt: item.askedAt }]));
+  const local = store.db.prepare(`SELECT session.id, session.project_id AS projectId, project.name AS projectName, session.card_id AS cardId,
+      card.title, agent.name AS agentName, session.started_at AS startedAt, session.state = 'stopped' AS stopping,
+      saved.last_output_at AS lastOutputAt
+    FROM ${occupiedSessions} session JOIN sessions saved ON saved.id = session.id
+    JOIN projects project ON project.id = session.project_id JOIN cards card ON card.id = session.card_id
+    LEFT JOIN agents agent ON agent.id = saved.agent_id
+    ORDER BY session.started_at, session.id`).all(pendingExits(store.db)) as Array<Omit<DeviceRunning, 'kind' | 'question' | 'stopping'> & { stopping: number }>;
+  // A team hosted on this device keeps its cards here. Everything else stays unnamed instead of guessed.
+  const known = store.db.prepare(`SELECT card.title, project.name FROM cards card JOIN projects project ON project.id = card.project_id
+    WHERE card.id = ? AND card.project_id = ?`);
+  return [
+    ...local.map(row => ({ ...row, kind: 'session' as const, stopping: row.stopping === 1, question: questions.get(row.id) ?? null })),
+    ...heldMemberRuns(store.db).map(run => {
+      const card = known.get(run.cardId, run.projectId) as { title: string; name: string } | undefined;
+      return { id: `${run.workspaceId}:${run.projectId}:${run.cardId}`, kind: 'member' as const, workspaceId: run.workspaceId,
+        projectId: run.projectId, projectName: card?.name ?? null, cardId: run.cardId, title: card?.title ?? null, agentName: null,
+        startedAt: run.startedAt, stopping: false, lastOutputAt: null, question: null };
+    }),
+  ];
+}
+
+/** Local copies of a project that moved to a team are history, not work of this device. */
+function activeProjects(store: StudioStore): Map<string, string> {
+  const moved = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'project_team_transfers'").get();
+  const rows = store.db.prepare(`SELECT id, name FROM projects ${moved
+    ? 'WHERE id NOT IN (SELECT project_id FROM project_team_transfers WHERE remote_id IS NOT NULL)' : ''}`).all() as Array<{ id: string; name: string }>;
+  return new Map(rows.map(row => [row.id, row.name]));
+}
+
+function waitingCards(store: StudioStore, flow: Workflow, projectName: string): DeviceWaiting[] {
+  const step = flow.steps[flow.currentStep];
+  const progress = store.workflowProgress(flow.id, flow.currentStep);
+  const wait = slotLine(store.db).get(flow.id);
+  const pending = progress.filter(row => row.state === 'pending');
+  const shown = pending.slice(0, SHOWN_PER_ROUTE).flatMap((row, index): DeviceWaiting[] => {
+    const card = store.card(row.cardId);
+    const entry = { id: `${flow.id}:${card.id}`, kind: 'workflow' as const, projectId: flow.projectId, projectName, workflowId: flow.id,
+      cardId: card.id, title: card.title, detail: null, position: null, since: wait?.since ?? null, behind: 0 };
+    const serial = !step?.parallel && (index > 0 || progress.some(item => item.state === 'running'));
+    if (serial) return [{ ...entry, reason: 'step', since: null }];
+    if (wait) return [{ ...entry, reason: wait.reason }];
+    const detail = wireframeStartBlockReason(store, card.id) ?? cardRunGate(store, card.id).blockers.join(' ');
+    // Between two steps nothing is missing. The next start follows by itself.
+    return detail ? [{ ...entry, reason: 'prerequisite', detail }] : [];
+  });
+  const last = shown.at(-1);
+  if (last) last.behind = Math.max(0, pending.length - SHOWN_PER_ROUTE);
+  return shown;
+}
+
+function waitingQueue(store: StudioStore, projectId: string, projectName: string): DeviceWaiting | null {
+  const next = store.nextQueueCard(projectId);
+  if (!next) return null;
+  const queue = store.projectQueue(projectId);
+  const wait = slotLine(store.db).get(`queue:${projectId}`);
+  const retry = store.queueLaunchRetry(projectId);
+  const entry = { id: `queue:${projectId}`, kind: 'queue' as const, projectId, projectName, workflowId: null, cardId: next.id, title: next.title,
+    detail: null, position: null, since: wait?.since ?? null, behind: Math.max(0, store.queueCandidates(projectId, 20).length - 1) };
+  if (wait) return { ...entry, reason: wait.reason };
+  if (retry) return { ...entry, reason: 'retry', detail: queue.pauseReason };
+  if (!queue.activeWorkflowId && queueUnintegratedDependencies(store, next.id).length)
+    return { ...entry, reason: 'integration', detail: queue.pauseReason };
+  return { ...entry, reason: 'queue' };
+}
+
+function pausedRows(store: StudioStore, projects: Map<string, string>): DevicePaused[] {
+  const flows = store.db.prepare(`SELECT id, updated_at AS since FROM workflows WHERE state = 'paused'
+    AND id NOT IN (SELECT workflow_id FROM queue_run_skips)`).all() as Array<{ id: string; since: string }>;
+  const queues = store.db.prepare(`SELECT project_id AS id, pause_reason AS detail, updated_at AS since FROM project_queues
+    WHERE state = 'paused'`).all() as Array<{ id: string; detail: string | null; since: string }>;
+  const sessions = store.db.prepare(`SELECT s.id, s.project_id AS projectId, c.title, s.interrupted_at AS since FROM sessions s
+    JOIN cards c ON c.id = s.card_id WHERE s.interrupted_at IS NOT NULL AND s.interruption_reviewed_at IS NULL`)
+    .all() as Array<{ id: string; projectId: string; title: string; since: string }>;
+  const stops = store.db.prepare('SELECT project_id AS id, requested_at AS since FROM project_run_pauses').all() as Array<{ id: string; since: string }>;
+  const rows: DevicePaused[] = [
+    ...flows.map(({ id, since }) => {
+      const flow = store.workflow(id);
+      return { id: `workflow:${id}`, kind: 'workflow' as const, projectId: flow.projectId, projectName: '', sourceId: id, title: flow.name,
+        reason: flow.pauseReason ?? 'user' as const, detail: flow.startError?.message ?? null, since };
+    }),
+    ...queues.map(row => ({ id: `queue:${row.id}`, kind: 'queue' as const, projectId: row.id, projectName: '', sourceId: row.id, title: '',
+      reason: 'queue' as const, detail: row.detail, since: row.since })),
+    ...sessions.map(row => ({ id: `session:${row.id}`, kind: 'session' as const, projectId: row.projectId, projectName: '', sourceId: row.id,
+      title: row.title, reason: 'interrupted' as const, detail: null, since: row.since })),
+    ...stops.map(row => ({ id: `project:${row.id}`, kind: 'project' as const, projectId: row.id, projectName: '', sourceId: row.id, title: '',
+      reason: 'project' as const, detail: null, since: row.since })),
+  ];
+  return rows.filter(row => projects.has(row.projectId)).map(row => ({ ...row, projectName: projects.get(row.projectId)! }))
+    .sort((left, right) => right.since.localeCompare(left.since) || left.id.localeCompare(right.id));
+}
+
+/** A route keeps its state while it waits for a slot. The mark lets views say so instead of showing a run. */
+export function markWaitingWorkflows(db: StudioStore['db'], flows: Workflow[]): Workflow[] {
+  const line = slotLine(db);
+  return line.size ? flows.map(flow => line.has(flow.id) ? { ...flow, slotWait: line.get(flow.id)!.reason } : flow) : flows;
+}
+
+/** Reads recorded state across all local projects. Nothing is started, paused or acknowledged here. */
+export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
+  return store.db.transaction((): DeviceRunOverview => {
+    const projects = activeProjects(store);
+    const limit = deviceRunLimit(store.db);
+    const running = runningRows(store);
+    const flows = store.db.prepare("SELECT id, project_id AS projectId FROM workflows WHERE state = 'running' ORDER BY updated_at, id")
+      .all() as Array<{ id: string; projectId: string }>;
+    const queues = store.db.prepare("SELECT project_id FROM project_queues WHERE state = 'running' ORDER BY updated_at, project_id")
+      .pluck().all() as string[];
+    const line = [...slotLine(store.db)];
+    const place = new Map(line.filter(([, wait]) => wait.reason === 'device').map(([key], index) => [key, index + 1]));
+    const order = new Map(line.map(([key], index) => [key, index]));
+    const key = (item: DeviceWaiting) => item.workflowId ?? item.id;
+    const waiting = [
+      ...flows.filter(row => projects.has(row.projectId))
+        .flatMap(row => waitingCards(store, store.workflow(row.id), projects.get(row.projectId)!)),
+      ...queues.filter(id => projects.has(id)).flatMap(id => waitingQueue(store, id, projects.get(id)!) ?? []),
+    ].map(item => ({ ...item, position: item.reason === 'device' ? place.get(key(item)) ?? null : null }))
+      .sort((left, right) => (order.get(key(left)) ?? line.length) - (order.get(key(right)) ?? line.length));
+    const paused = pausedRows(store, projects);
+    const shown = new Set([...running.filter(run => run.kind === 'session').map(run => run.projectId), ...waiting.map(item => item.projectId)]);
+    const limits = [...shown].map((projectId): DeviceProjectLimit => {
+      const capacity = projectRunCapacity(store, projectId);
+      const own: DeviceProjectLimit['effective'] = queues.includes(projectId) ? { value: 1, source: 'queue' } : { value: capacity, source: 'project' };
+      return { projectId, projectName: projects.get(projectId) ?? store.project(projectId).name, capacity,
+        running: running.filter(run => run.kind === 'session' && run.projectId === projectId).length,
+        effective: limit !== null && limit <= own.value ? { value: limit, source: 'device' } : own };
+    }).sort((left, right) => left.projectName.localeCompare(right.projectName));
+    return { observedAt: new Date().toISOString(), limit, occupied: deviceRunCount(store.db), running, waiting,
+      paused: paused.slice(0, SHOWN_PAUSED), morePaused: Math.max(0, paused.length - SHOWN_PAUSED), projects: limits };
+  })();
+}

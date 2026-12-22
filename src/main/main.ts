@@ -179,6 +179,8 @@ import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
 import { reviewedWorkflows } from './workflow-card-review';
 import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
+import { holdMemberRun, setDeviceRunLimit } from './device-runs';
+import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
 import { checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
@@ -478,7 +480,7 @@ function installIpc(): void {
   }, (session, finalMessage) => {
     workflowEngine.onSessionFinished(session, finalMessage);
     queueEngine.onSessionFinished(session);
-  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector);
+  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => queueEngine.resumeWaiting());
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
@@ -881,6 +883,7 @@ function installIpc(): void {
       || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(input.model))) throw new Error('Bitte prüfe die Modellkennung für Codex.');
     const agent = preset && input.model ? { ...preset, model: input.model } : preset;
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
+    const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId });
     memberWorkerControllers.set(key, controller);
     try {
       const { checkoutPath: legacyPath, actor } = await agentSetup.localCheckout(input);
@@ -914,7 +917,7 @@ function installIpc(): void {
       });
       await assertCurrent();
       return result;
-    } finally { memberWorkerControllers.delete(key); }
+    } finally { memberWorkerControllers.delete(key); release(); queueEngine.resumeWaiting(); }
   }
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
   bind('stopTeamMemberAgent', (input: Parameters<StudioAPI['stopTeamMemberAgent']>[0]) => {
@@ -1184,7 +1187,7 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, workflows: reviewedWorkflows(db, projectId, snapshot.workflows),
+    return { ...snapshot, workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
       directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
@@ -1542,7 +1545,17 @@ function installIpc(): void {
   bind('setDirectReviewRoute', (input: Parameters<StudioAPI['setDirectReviewRoute']>[0]) => setDirectReviewRoute(db, input));
   bind('markDirectSessionForReview', (input: Parameters<StudioAPI['markDirectSessionForReview']>[0]) => markDirectSessionForReview(db, input));
   bind('cardRunGate', (cardId: string) => cardRunGate(db, cardId));
-  bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => setProjectRunCapacity(db, input));
+  bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => {
+    const capacity = setProjectRunCapacity(db, input);
+    queueEngine.resumeWaiting();
+    return capacity;
+  });
+  bind('deviceRuns', () => deviceRunOverview(db));
+  bind('setDeviceRunLimit', (input: Parameters<StudioAPI['setDeviceRunLimit']>[0]) => {
+    setDeviceRunLimit(db.db, input?.limit);
+    queueEngine.resumeWaiting();
+    return deviceRunOverview(db);
+  });
   bind('linkWorkflowCards', (input: Parameters<StudioAPI['linkWorkflowCards']>[0]) => linkWorkflowCards(db, input));
   bind('setCardRunDependencies', (input: Parameters<StudioAPI['setCardRunDependencies']>[0]) => {
     const gate = setCardRunDependencies(db, input);
