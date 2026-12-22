@@ -404,7 +404,21 @@ const labels = {
     'zh-CN': '主机的 Codex CLI 模型提供商将收到所选消息、此话题中最多七条早期消息、管理器对这些消息的最多三条回复，以及最多 300 张未归档共享卡片的标题、列和计划信息，不含描述。你的问题和 AI 回复将保存，并对所有项目成员可见。',
     ru: 'Поставщик модели Codex CLI на хосте получит выбранное сообщение, до семи предыдущих сообщений темы, до трёх ответов менеджера на них и до 300 открытых общих карточек с названием, колонкой и планом, но без описаний. Вопрос и ответ ИИ сохраняются и видны всем участникам проекта.',
   },
-  answering: { de: 'Manager antwortet…', en: 'Manager is responding…', fr: 'Réponse en cours…', 'zh-CN': '管理器正在回复…', ru: 'Менеджер отвечает…' },
+  answering: { de: 'Antwort angefordert …', en: 'Reply requested…', fr: 'Réponse demandée…', 'zh-CN': '已请求回复…', ru: 'Ответ запрошен…' },
+  managerAttemptStarted: {
+    de: 'Dieser Versuch wurde bereits gestartet. Die Anfrage geht nicht erneut an das Modell. Prüfe den Verlauf. Mit „Antwort anfordern“ kannst du bewusst einen neuen Versuch starten. Er zählt erneut zum 24-Stunden-Limit.',
+    en: 'This attempt already started. The request won’t be sent to the model again. Check the chat history. Select “Request reply” to start a new attempt. It counts separately toward the 24-hour limit.',
+    fr: 'Cette tentative a déjà démarré. La demande ne sera pas renvoyée au modèle. Vérifiez l’historique. Sélectionnez « Demander une réponse » pour lancer une nouvelle tentative. Elle compte aussi dans la limite sur 24 heures.',
+    'zh-CN': '本次尝试已开始，系统不会再次向模型发送该请求。请查看聊天记录。如需重新尝试，请选择“请求回复”。新尝试会再次计入 24 小时限额。',
+    ru: 'Эта попытка уже началась. Запрос не будет отправлен модели повторно. Проверьте историю чата. Чтобы начать новую попытку, нажмите «Запросить ответ». Она тоже учитывается в лимите за 24 часа.',
+  },
+  managerCheckHistory: {
+    de: 'Prüfe den Verlauf. Mit derselben Anfrage kannst du eine gespeicherte Antwort abrufen. Bereits gestartete Anfragen von Mitgliedern werden dabei nicht erneut ausgeführt.',
+    en: 'Check the chat history. You can use the same request to retrieve a saved reply. Member requests that have already started won’t run again.',
+    fr: 'Vérifiez l’historique. La même demande permet de récupérer une réponse enregistrée. Les demandes des membres déjà lancées ne seront pas exécutées une seconde fois.',
+    'zh-CN': '请查看聊天记录。使用同一请求可以获取已保存的回复。系统不会重复执行已启动的成员请求。',
+    ru: 'Проверьте историю чата. С тем же запросом можно получить сохранённый ответ. Уже запущенные запросы участников не выполняются повторно.',
+  },
   request: { de: 'Antwort anfordern', en: 'Request reply', fr: 'Demander une réponse', 'zh-CN': '请求回复', ru: 'Запросить ответ' },
   limit: {
     de: 'Die neuesten 100 Nachrichten sind sichtbar.',

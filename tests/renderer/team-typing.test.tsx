@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LanguagePreference } from '../../src/renderer/language';
 import { TeamTyping } from '../../src/renderer/components/TeamTyping';
 import { TeamProjectDiscussion, type TeamTopicFocus } from '../../src/renderer/components/TeamProjectDiscussion';
 import type { TeamDiscussionPage } from '../../src/shared/team-project-discussion';
@@ -40,8 +41,8 @@ function deferred<T>() {
 }
 
 describe('TeamTyping', () => {
-  const show = (people: DiscussionActivity['people'], manager = false) => act(async () => {
-    root.render(<TeamTyping language="de" memberId={memberId}
+  const show = (people: DiscussionActivity['people'], manager = false, language: LanguagePreference = 'de') => act(async () => {
+    root.render(<TeamTyping language={language} memberId={memberId}
       snapshot={{ topic: null, received: Date.now(), started: performance.now(), activity: { people, manager } }} />);
   });
 
@@ -60,21 +61,31 @@ describe('TeamTyping', () => {
     await show([me]);
     expect(status()).toBeNull();
     await show([], true);
-    expect(status()?.textContent).toBe('Team-Manager antwortet …');
+    expect(status()?.textContent).toBe('Team-Manager bearbeitet eine Frage …');
     await show([lina], false);
     expect(status()?.textContent).toBe('Lina schreibt …');
     await show([lina], true);
     await tick(4_999);
-    expect(status()?.textContent).toBe('Lina schreibt … · Team-Manager antwortet …');
+    expect(status()?.textContent).toBe('Lina schreibt … · Team-Manager bearbeitet eine Frage …');
     await tick(1);
     expect(status()).toBeNull();
+  });
+
+  it.each<[LanguagePreference, string]>([
+    ['en', 'Lina is typing… · Team manager is working on a question…'],
+    ['fr', 'Lina écrit… · Le responsable IA traite une question…'],
+    ['zh-CN', 'Lina正在输入… · 团队助手正在处理一个问题…'],
+    ['ru', 'Lina печатает… · Менеджер команды работает над вопросом…'],
+  ])('distinguishes typing from manager activity in %s', async (language, expected) => {
+    await show([lina], true, language);
+    expect(status()?.textContent).toBe(expected);
   });
 
   it('rechecks deadlines on return when background timers have not run', async () => {
     await show([lina, kim], true);
     vi.setSystemTime(Date.now() + 2_000);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(status()?.textContent).toBe('Lina schreibt … · Team-Manager antwortet …');
+    expect(status()?.textContent).toBe('Lina schreibt … · Team-Manager bearbeitet eine Frage …');
     vi.setSystemTime(Date.now() + 3_000);
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(status()).toBeNull();
@@ -134,15 +145,15 @@ describe('useTypingSignals in team discussion', () => {
     expect(status()).toBeNull();
   });
 
-  it('converts unmarked seven-second signals without dropping a confirmed manager reply', async () => {
+  it('converts unmarked seven-second signals without dropping confirmed manager activity', async () => {
     const { page, empty, render } = discussion();
     page.mockResolvedValueOnce({ ...empty, activity: {
       people: [{ ...lina, visibleForMs: 2_001 }, { ...kim, visibleForMs: 2_000 }], manager: true,
     } });
     await render();
-    expect(status()?.textContent).toBe('Lina schreibt … · Team-Manager antwortet …');
+    expect(status()?.textContent).toBe('Lina schreibt … · Team-Manager bearbeitet eine Frage …');
     await tick(1);
-    expect(status()?.textContent).toBe('Team-Manager antwortet …');
+    expect(status()?.textContent).toBe('Team-Manager bearbeitet eine Frage …');
   });
 
   it('sends only scoped activity for real edits, coalesces rapid input and stops on clearing the draft', async () => {
@@ -229,7 +240,7 @@ describe('useTypingSignals in team discussion', () => {
     hidden.mockReturnValue(false);
     await act(async () => pending.resolve({ ...empty, activity: { lifetimeMs: 5_000, people: [lina], manager: true } }));
     await tick(999);
-    expect(status()?.textContent).toBe('Lina schreibt … · Team-Manager antwortet …');
+    expect(status()?.textContent).toBe('Lina schreibt … · Team-Manager bearbeitet eine Frage …');
     await tick(1);
     expect(status()).toBeNull();
   });

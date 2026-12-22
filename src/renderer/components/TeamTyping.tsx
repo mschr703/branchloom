@@ -60,23 +60,23 @@ export function useTypingSignals({ workspaceId, projectId, memberId, topicCardId
 
 const copy = {
   de: {
-    and: ' und ', one: ' schreibt …', many: ' schreiben …', replying: 'Team-Manager antwortet …',
+    and: ' und ', one: ' schreibt …', many: ' schreiben …', replying: 'Team-Manager bearbeitet eine Frage …',
     others: (n: number) => (['zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf'][n - 2] ?? n) + ' weitere',
   },
   en: {
-    and: ' and ', one: ' is typing…', many: ' are typing…', replying: 'Team manager is replying…',
+    and: ' and ', one: ' is typing…', many: ' are typing…', replying: 'Team manager is working on a question…',
     others: (n: number) => (['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n - 2] ?? n) + ' others',
   },
   fr: {
-    and: ' et ', one: ' écrit…', many: ' écrivent…', replying: 'Le responsable IA répond…',
+    and: ' et ', one: ' écrit…', many: ' écrivent…', replying: 'Le responsable IA traite une question…',
     others: (n: number) => (['deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf'][n - 2] ?? n) + ' autres',
   },
   'zh-CN': {
-    and: '和', one: '正在输入…', many: '正在输入…', replying: '团队助手正在回复…',
+    and: '和', one: '正在输入…', many: '正在输入…', replying: '团队助手正在处理一个问题…',
     others: (n: number) => '另外' + (['两', '三', '四', '五', '六', '七', '八', '九'][n - 2] ?? n) + '人',
   },
   ru: {
-    and: ' и ', one: ' печатает…', many: ' печатают…', replying: 'Менеджер команды отвечает…',
+    and: ' и ', one: ' печатает…', many: ' печатают…', replying: 'Менеджер команды работает над вопросом…',
     others: (n: number) => n === 2 ? 'ещё двое' : `ещё ${n} ${russianCountForm(n, 'человек', 'человека', 'человек')}`,
   },
 };
