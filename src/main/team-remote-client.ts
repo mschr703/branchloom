@@ -84,6 +84,8 @@ import { TeamCardCreateOutboxStore, type PendingTeamCardCreate } from './team-ca
 import { checkedTeamCardBefore, newPrerequisite, type TeamCardBefore } from '../shared/team-run-order';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { checkedBoardChange, checkedBoardReceipt, type TeamBoardChange, type TeamBoardReceipt } from '../shared/team-board-change';
+import { checkedColumnChange, checkedColumnReceipt, TEAM_COLUMN_BYTES, validColumnRevision, validColumnTint,
+  type TeamBoardColumn, type TeamColumnChange, type TeamColumnReceipt } from '../shared/team-board-column';
 import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
   type ReviewTaskCommand } from '../shared/manager-review-task';
 import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
@@ -214,7 +216,9 @@ export class TeamRemoteAccessDeniedError extends Error {
   }
 }
 
-export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards'> {
+export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' | 'columns'> {
+  columns: TeamBoardColumn[];
+  supportsColumnSettings?: boolean;
   supportsBoardChanges?: boolean;
   supportsTableEdits?: boolean;
   supportsCardArchive?: boolean;
@@ -668,7 +672,11 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
       (column.startsAgent !== undefined && typeof column.startsAgent !== 'boolean')) {
       throw new Error('Coordinator returned an invalid team board.');
     }
-    return { id: column.id, name: column.name, startsAgent: column.startsAgent === true };
+    const basic = { id: column.id, name: column.name, startsAgent: column.startsAgent === true };
+    if (item.supportsColumnSettings !== true) return basic;
+    if (!validColumnRevision(column.revision) || !validColumnTint(column.tint))
+      throw new Error('Coordinator returned an invalid team board.');
+    return { ...basic, revision: column.revision, tint: column.tint };
   });
   const columnIds = new Set(columns.map((column) => column.id));
   const archive = item.supportsCardArchive === true && item.cardArchiveVersion === ARCHIVE_VERSION;
@@ -755,6 +763,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     ...(item.supportsRunSupplements === true ? { supportsRunSupplements: true } : {}),
     ...(item.supportsReviewTasks === true ? { supportsReviewTasks: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
+    ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
     ...(archive && item.pendingArchiveRequests === true ? { pendingArchiveRequests: true } : {}),
@@ -2951,6 +2960,18 @@ export class TeamRemoteClient {
     const path = '/v1/projects/' + change.projectId + '/cards/' + change.cardId + '/archive-requests';
     const reply = await this.projectRead(change, path, { ...change }, 15_000, 2048);
     return checkedArchiveReceipt(reply, change);
+  }
+
+  async changeBoardColumn(input: TeamColumnChange): Promise<TeamColumnReceipt> {
+    const change = checkedColumnChange(input);
+    if (change.name !== undefined && sharedTeamTitle(change.name) !== change.name) throw Error('Invalid request body');
+    const { workspaceId, projectId, expectedMemberId } = change;
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const result = await this.authenticated(workspaceId, `/v1/projects/${projectId}/board/columns`,
+      { ...change }, TEAM_COLUMN_BYTES, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedColumnReceipt(result, change);
   }
 
   async changeBoard(input: TeamBoardChange): Promise<TeamBoardReceipt> {

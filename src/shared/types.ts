@@ -390,6 +390,7 @@ export interface StudioAPI {
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
   changeTeamBoard(input: import('./team-board-change').TeamBoardChange): Promise<import('./team-board-change').TeamBoardReceipt>;
+  changeTeamColumn(input: import('./team-board-column').TeamColumnChange): Promise<import('./team-board-column').TeamColumnReceipt>;
   teamCardArchive(input: import('./team-card-archive').ArchiveQuery): Promise<import('./team-card-archive').TeamArchivePage>;
   changeTeamCardArchive(input: import('./team-card-archive').TeamArchiveChange): Promise<import('./team-card-archive').TeamArchiveReceipt>;
   reviewTeamCardArchive(input: import('./team-card-archive').TeamArchiveReview): Promise<import('./team-card-archive').TeamArchiveReceipt>;

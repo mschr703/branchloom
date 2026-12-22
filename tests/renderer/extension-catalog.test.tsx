@@ -24,6 +24,21 @@ it('requires a separate access decision before installing on a device', async ()
   const manage = vi.fn();
   await act(async()=>root.render(<ExtensionCatalog language="en" onClose={vi.fn()} onManage={manage} />));
   const click=async (name:string)=>act(async()=>Array.from(el.querySelectorAll('button')).find(b=>b.textContent===name)!.click());
+  const filter = el.querySelector<HTMLSelectElement>('select[aria-label="Topic"]')!;
+  const topic = async (value: string) => act(async () => {
+    filter.value = value;
+    filter.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await topic('design');
+  expect(el.textContent).toContain('Studio Models');
+  expect(el.textContent).not.toContain('Repository Report');
+  await click('Studio Models');
+  expect(el.textContent).toContain('Required access');
+  expect(el.textContent).not.toContain('Allow and install');
+  await topic('reviewing');
+  expect(el.textContent).toContain('Repository Report');
+  expect(el.textContent).not.toContain('Studio Models');
+  await topic('');
   await click('Skills');
   expect(el.textContent).not.toContain('Studio Models');
   await click('Open in project');
@@ -35,6 +50,11 @@ it('requires a separate access decision before installing on a device', async ()
   await click('Install');
   expect(change).not.toHaveBeenCalled();
   expect(el.textContent).toContain('fixed read-only Luau');
+  await topic('planning');
+  expect(el.textContent).not.toContain('Allow and install');
+  await topic('');
+  expect(el.textContent).not.toContain('Allow and install');
+  await click('Install');
   await click('Cancel');
   expect(change).not.toHaveBeenCalled();
   await click('Install');await click('Allow and install');

@@ -7,6 +7,12 @@ function row(de: string, en: string, fr: string, zh: string, ru: string) {
 export const extensionsLabel = row('Erweiterungen','Extensions','Extensions','扩展','Расширения');
 const copy = {
   title: extensionsLabel,
+  topic: row('Thema','Topic','Thème','主题','Тема'),
+  topics: row('Alle Themen','All topics','Tous les thèmes','所有主题','Все темы'),
+  planning: row('Planung','Planning','Planification','规划','Планирование'),
+  design: row('Design','Design','Conception','设计','Дизайн'),
+  development: row('Entwicklung','Development','Développement','开发','Разработка'),
+  reviewing: row('Prüfung','Review','Vérification','审核','Проверка'),
   plugins: row('Plugins','Plugins','Plugins','插件','Плагины'),
   skills: row('Skills','Skills','Compétences','技能','Навыки'),
   roles: row('Rollen','Roles','Rôles','角色','Роли'),

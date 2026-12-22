@@ -207,6 +207,7 @@ const studio: StudioAPI = {
   decideTeamCardPlanning: (input) => invoke('decideTeamCardPlanning', input),
   assignTeamCard: (input) => invoke('assignTeamCard', input),
   changeTeamBoard: (input) => invoke('changeTeamBoard', input),
+  changeTeamColumn: (input) => invoke('changeTeamColumn', input),
   teamCardArchive: (input) => invoke('teamCardArchive', input),
   changeTeamCardArchive: (input) => invoke('changeTeamCardArchive', input),
   reviewTeamCardArchive: (input) => invoke('reviewTeamCardArchive', input),

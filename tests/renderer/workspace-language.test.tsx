@@ -25,23 +25,26 @@ describe('workspace language', () => {
   });
 
   it.each([
-    ['de', 'Notizgraph', 'Notiz Notiz $&amp; öffnen', 'Notiz hinzufügen', 'Zwei Elemente verbinden'],
-    ['en', 'Note graph', 'Open note Notiz $&amp;', 'Add note', 'Connect two items'],
-    ['fr', 'Graphe des notes', 'Ouvrir la note Notiz $&amp;', 'Ajouter une note', 'Relier deux éléments'],
-    ['zh-CN', '笔记图谱', '打开笔记 Notiz $&amp;', '添加笔记', '连接两个元素'],
-    ['ru', 'Граф заметок', 'Открыть заметку Notiz $&amp;', 'Добавить заметку', 'Соединить два элемента'],
-  ] as const)('uses %s for the controls while preserving authored content', (language, graph, open, note, connect) => {
+    ['de', 'Notizgraph', 'Notiz Notiz $&amp; öffnen', 'Notiz hinzufügen', 'Verbinden', 'Auf eine andere Box ziehen oder zwei Boxen anklicken.'],
+    ['en', 'Note graph', 'Open note Notiz $&amp;', 'Add note', 'Connect', 'Drag to another box or click two boxes.'],
+    ['fr', 'Graphe des notes', 'Ouvrir la note Notiz $&amp;', 'Ajouter une note', 'Relier', 'Glissez vers un autre bloc ou cliquez sur deux blocs.'],
+    ['zh-CN', '笔记图谱', '打开笔记 Notiz $&amp;', '添加笔记', '连接', '拖到另一个内容框，或依次单击两个内容框。'],
+    ['ru', 'Граф заметок', 'Открыть заметку Notiz $&amp;', 'Добавить заметку', 'Связать', 'Перетащите на другой блок или нажмите на два блока.'],
+  ] as const)('uses %s for the controls while preserving authored content', (language, graph, open, note, connect, hint) => {
     const html = renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
       <MemoryView snapshot={snapshot} mutate={async action => action()} />
       <WhiteboardTools team dragType="text/plain" disabled={false} open={false}
-        onOpenChange={() => {}} onShape={() => {}} connectDisabled={false} onConnect={() => {}}>
+        onOpenChange={() => {}} onShape={() => {}} connecting={false} connectDisabled={false} onConnect={() => {}}>
         <span />
       </WhiteboardTools>
     </UiLanguageContext.Provider>);
     expect(html).toContain(graph);
     expect(html).toContain(`aria-label="${open}"`);
     expect(html).toContain(`aria-label="${note}"`);
-    expect(html).toContain(`title="${connect}"`);
+    const connectButton = html.match(/<button\b[^>]*aria-keyshortcuts="V"[^>]*>/)?.[0];
+    expect(connectButton).toContain(`aria-label="${connect}"`);
+    expect(connectButton).toContain(`title="${connect} (V) · ${hint}"`);
+    expect(connectButton).toContain('aria-pressed="false"');
     expect(html).toContain('>Bearbeiten</strong>');
     expect(html).toContain('>Aufgabe</span>');
     expect(html).toContain('#Entwurf');

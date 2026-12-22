@@ -30,6 +30,7 @@ import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
 import { installTaskRevisions } from './task-revisions';
+import { installTeamColumnRevisions } from './team-board-column';
 import { installCardConversation } from './card-conversation';
 import { installCardComponentChoices } from './card-component-choice';
 import { installIntegrationQueue } from './integration-queue';
@@ -300,6 +301,7 @@ export class StudioStore {
     if (!columnColumns.some((item) => item.name === 'model')) this.db.exec('ALTER TABLE columns ADD COLUMN model TEXT');
     if (!columnColumns.some((item) => item.name === 'effort')) this.db.exec('ALTER TABLE columns ADD COLUMN effort TEXT');
     if (!columnColumns.some((item) => item.name === 'tint')) this.db.exec("ALTER TABLE columns ADD COLUMN tint TEXT NOT NULL DEFAULT 'default'");
+    installTeamColumnRevisions(this.db);
     installWhiteboard(this.db);
     installWhiteboardImages(this.db);
     installWhiteboardFreeLines(this.db);

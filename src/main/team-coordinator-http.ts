@@ -20,6 +20,8 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type TeamRole } from './team-workspace';
 import { applyTeamBoardChange } from './team-board-change';
+import { changeTeamColumn, teamBoardColumns } from './team-board-column';
+import { TEAM_COLUMN_BYTES, TEAM_COLUMN_CONFLICT } from '../shared/team-board-column';
 import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
 import { hasArchiveRequests } from './team-archive-requests';
 import { createReviewTask, reviewTaskSources } from './team-review-task';
@@ -1072,6 +1074,7 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
+            supportsColumnSettings: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
             supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
             supportsRunSupplements: true,
             cardArchiveVersion: ARCHIVE_VERSION,
@@ -1396,6 +1399,16 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(assignment[1]!, assignment[2]!, result.revision);
         return;
       }
+      const boardColumns = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns$/.exec(path);
+      if (request.method === 'POST' && boardColumns) {
+        const id = boardColumns[1]!;
+        if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        const input = await body(request, TEAM_COLUMN_BYTES);
+        if (input.projectId !== id) throw Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, changeTeamColumn(this.store, actorCredential, input));
+      }
       const positions = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/positions$/.exec(path);
       if (request.method === 'POST' && positions) {
         const input = await body(request, 8192);
@@ -1484,6 +1497,8 @@ export class TeamCoordinatorHttp {
         reply(response, 429, { error: message });
       } else if (message.startsWith('Eine Pflichtprüfung ist noch offen.')) {
         reply(response, 409, { error: 'Required review pending.' });
+      } else if (message === TEAM_COLUMN_CONFLICT) {
+        reply(response, 409, { error: message });
       } else if (message === 'Card changed. Reload before applying this team action.') {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });
       } else if (message === 'Only a project owner or admin may apply card planning directly.' ||

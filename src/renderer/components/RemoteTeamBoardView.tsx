@@ -44,6 +44,7 @@ import { TeamCardPlanningControl } from './TeamCardPlanningControl';
 import { TeamCardArchive, TeamCardArchiveAction, TeamCardArchiveProposal } from './TeamCardArchive';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
+import { TeamColumnSettings } from './TeamColumnSettingsSheet';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
@@ -750,9 +751,11 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       const cards = matching.filter((card) => card.columnId === column.id);
       const full = board.cards.filter(card => card.columnId === column.id);
       const showCreate = editable && rights?.canCreateCard && !column.startsAgent;
+      const showSettings = board.supportsColumnSettings && ownMemberId && canApplyPlanning &&
+        rights?.canManageTask && !rights.archived;
       const addHere = () => create.current?.openInColumn(column.id);
       const isTarget = drag.dropTargetColumnId === column.id && allowed(column.id);
-      return <section className={`board-column${isTarget ? ' is-drop-target' : ''}`} data-column-id={column.id}
+      return <section className={`board-column${isTarget ? ' is-drop-target' : ''}`} data-column-id={column.id} data-tint={column.tint ?? 'default'}
         data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={t('columnTitle', column.name)}
         onDragOver={event => {
           if (!drag.allowDrop(column.id) || !event.dataTransfer.types.includes('text/card-id')) return;
@@ -760,9 +763,11 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           event.dataTransfer.dropEffect = 'move';
         }} onDrop={event => void drag.onDrop(event, column.id)}>
         <header className="column-header"><div className="column-heading"><div className="column-title"><span className="column-indicator" aria-hidden="true">{column.startsAgent ? <Play size={13} /> : <Layers2 size={14} />}</span><h3>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div>
-          {showCreate && <div className="column-header-actions">
-            <button type="button" className="column-header-add" aria-label={t('newCardIn', column.name)}
-              title={t('newCardIn', column.name)} disabled={!createReady} onClick={addHere}><Plus size={16} aria-hidden /></button>
+          {(showSettings || showCreate) && <div className="column-header-actions">
+            {showSettings && ownMemberId && <TeamColumnSettings language={language} column={column} offline={!editable}
+              queueOff={board.queueState === 'off'} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} reload={reload} />}
+            {showCreate && <button type="button" className="column-header-add" aria-label={t('newCardIn', column.name)}
+              title={t('newCardIn', column.name)} disabled={!createReady} onClick={addHere}><Plus size={16} aria-hidden /></button>}
           </div>}
         </header>
         <div className="column-body">{cards.map((card) => {

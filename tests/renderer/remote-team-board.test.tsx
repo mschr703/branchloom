@@ -96,6 +96,92 @@ async function selectLocalProfile(host: HTMLElement) {
   });
 }
 
+it.each(['owner', 'admin'])('places the %s column editor before Add and saves the name and color together', async role => {
+  const view = setup(true, false, false, role, { canAcceptPlan: true });
+  const initial = { ...board, supportsColumnSettings: true, columns: [{ ...board.columns[0]!, revision: 6, tint: 'default' }] };
+  view.teamBoard.mockResolvedValue(initial);
+  const changeTeamColumn = vi.fn(async () => {
+    const updated = { columnId, name: 'Ready', tint: 'blue', revision: 7 };
+    view.teamBoard.mockResolvedValue({ ...initial, columns: [{ ...updated, id: columnId }] });
+    return updated;
+  });
+  Object.assign(window.studio, { changeTeamColumn });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} language="en" />));
+    const actions = view.host.querySelectorAll<HTMLButtonElement>('.column-header-actions button');
+    expect([...actions].map(button => button.className)).toEqual(['column-settings-trigger', 'column-header-add']);
+    expect(actions[0]!.getAttribute('aria-label')).toBe('Configure column To Do');
+    await act(async () => actions[0]!.click());
+    const sheet = document.querySelector<HTMLDialogElement>('dialog.team-column-settings')!;
+    expect(sheet.open).toBe(true);
+    const name = sheet.querySelector<HTMLInputElement>('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Ready');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      sheet.querySelector<HTMLButtonElement>('button[data-tint="blue"]')!.click();
+    });
+    expect(changeTeamColumn).not.toHaveBeenCalled();
+    await act(async () => sheet.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(changeTeamColumn).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, columnId, expectedRevision: 6,
+      expectedMemberId: uuid('000000000097'), name: 'Ready', tint: 'blue' });
+    expect(view.host.querySelector('.board-column[data-tint="blue"] h3')?.textContent).toBe('Ready');
+    expect(document.querySelector('dialog.team-column-settings')).toBeNull();
+    expect(view.createTeamCard).not.toHaveBeenCalled();
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
+it.each(['viewer', 'editor', 'read-only admin', 'old server', 'old client', 'archived'])(
+  'does not offer unsupported team column writes to %s', async mode => {
+    const view = setup(mode !== 'read-only admin', false, false,
+      mode === 'viewer' || mode === 'editor' ? mode : 'admin', { canAcceptPlan: true });
+    if (mode === 'archived') view.teamWorkspace.mockResolvedValue({
+      member: { id: uuid('000000000097'), role: 'admin' }, projects: [{ id: projectId, canManageTask: true, archived: true }],
+    });
+    if (mode !== 'old client') Object.assign(window.studio, { changeTeamColumn: vi.fn() });
+    if (mode !== 'old server') view.teamBoard.mockResolvedValue({ ...board, supportsColumnSettings: true,
+      columns: [{ ...board.columns[0]!, revision: 0, tint: 'coral' }] });
+    try {
+      await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+        projectName="Synthetic app" onTeam={() => undefined} />));
+      expect(view.host.querySelector('.board-column')).toBeTruthy();
+      expect(view.host.querySelector('.column-settings-trigger')).toBeNull();
+      if (mode === 'old server') expect(view.host.querySelector('.column-header-add')).toBeTruthy();
+    } finally { await view.cleanup(); }
+  },
+);
+
+it('keeps the draft on conflict and does not apply the stale choice over another column revision', async () => {
+  const view = setup(true, false, false, 'admin');
+  const column = { ...board.columns[0]!, revision: 3, tint: 'default', startsAgent: true };
+  view.teamBoard.mockResolvedValue({ ...board, supportsColumnSettings: true, columns: [column], queueState: 'paused' });
+  const changeTeamColumn = vi.fn().mockRejectedValue(new Error('Team data changed. Reload before retrying.'));
+  Object.assign(window.studio, { changeTeamColumn });
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} language="en" />));
+    expect(view.host.querySelector('.column-header-add')).toBeNull();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.column-settings-trigger')!.click());
+    const sheet = document.querySelector<HTMLDialogElement>('dialog.team-column-settings')!;
+    expect(sheet.querySelector<HTMLInputElement>('input')!.disabled).toBe(true);
+    expect(sheet.querySelector('input[type="checkbox"]')).toBeNull();
+    await act(async () => sheet.querySelector<HTMLButtonElement>('button[data-tint="sand"]')!.click());
+    view.teamBoard.mockResolvedValue({ ...board, supportsColumnSettings: true, columns: [{ ...column, tint: 'blue', revision: 4 }] });
+    const save = sheet.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => save.click());
+    expect(changeTeamColumn).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, columnId, expectedRevision: 3,
+      expectedMemberId: uuid('000000000097'), tint: 'sand' });
+    expect(sheet.querySelector('[role="alert"]')?.textContent).toContain('This column has changed');
+    expect(sheet.querySelector('[data-tint="sand"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(save.disabled).toBe(true);
+    await act(async () => sheet.querySelector<HTMLButtonElement>('.secondary-button')!.click());
+    expect(sheet.querySelector('[data-tint="blue"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(save.disabled).toBe(true);
+    expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it.each(['owner', 'admin without acceptance', 'expired', 'viewer', 'paused', 'queue', 'unavailable', 'missing profile'])(
   'allows a private request from the board only for a configured manager and an opted-in run (%s)', async mode => {
     const role = mode === 'viewer' ? 'viewer' : mode === 'admin without acceptance' ? 'admin' : 'owner';
