@@ -48,14 +48,6 @@
   margin: 0 0 4px;
   color: var(--text);
 }
-.team-card-brief p { margin: 0; white-space: pre-wrap; }
-.team-card-brief p.is-short {
-  display: -webkit-box;
-  -webkit-line-clamp: 7;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.team-card-brief button.text-button { font-size: 12px; margin-top: 6px; padding: 2px 0; }
 .remote-team-card-detail .team-card-draft { margin: 18px 0; }
 .remote-team-card-detail .team-card-draft textarea { min-height: 104px; }
 .remote-team-card-detail .team-card-draft-heading p { margin: 0; }

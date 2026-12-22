@@ -69,6 +69,7 @@ import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { checkedBriefRequest, readTeamCardBrief } from './team-card-brief';
 import { handleTeamCardDescription } from './team-card-description';
+import { TEAM_CARD_CREATE_BYTES } from '../shared/new-card';
 import { checkedDescriptionRequest, DESCRIPTION_VERSION } from '../shared/team-card-description';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
 import type { TeamBoardMaintenance } from './team-whiteboard-auto-fill';
@@ -1080,10 +1081,10 @@ export class TeamCoordinatorHttp {
       const board = /^\/v1\/projects\/([0-9a-f-]{36})\/board$/.exec(path);
       const createCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards$/.exec(path);
       if (request.method === 'POST' && createCard) {
-        const value = await body(request);
+        const value = await body(request, TEAM_CARD_CREATE_BYTES);
         const result = createTeamCard(this.store, { credential: actorCredential, projectId: createCard[1]!,
           columnId: value.columnId as string, title: value.title as string,
-          mutationId: value.mutationId as string });
+          mutationId: value.mutationId as string, details: value.details });
         return reply(response, 200, result);
       }
       if (request.method === 'GET' && board) {
@@ -1149,7 +1150,7 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
-            supportsColumnSettings: true, supportsColumnPlan: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
+            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
             columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
             supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
             supportsRunSupplements: true,

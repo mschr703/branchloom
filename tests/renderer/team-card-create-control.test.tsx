@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { TeamCardCreateControl, type TeamCardCreateHandle } from '../../src/renderer/components/TeamCardCreateControl';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { PendingTeamCardCreate } from '../../src/main/team-card-create-outbox';
@@ -12,6 +12,10 @@ const board = { columns: [
 ], cards: [], queueState: 'off' } as unknown as CollaborativeTeamBoard;
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
 const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 afterEach(() => {
   if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
@@ -39,22 +43,22 @@ function columnForm() {
   };
   onTestFinished(async () => { await unmount(); host.remove(); });
   const handle = createRef<TeamCardCreateHandle>();
-  const render = (current = twoColumns, canCreate = true, projectId = 'project', offline = false, memberId = 'owner') => act(async () => {
+  const render = (current = twoColumns, canCreate = true, projectId = 'project', offline = false, memberId = 'owner', canDescribe = true) => act(async () => {
     root.render(<>
       <button type="button" className="plus" onClick={() => handle.current?.openInColumn(review.id)}>+</button>
       <TeamCardCreateControl ref={handle} workspaceId="workspace" projectId={projectId} board={current} expectedMemberId={memberId}
-        canCreate={canCreate} canPropose offline={offline} onCreated={onCreated} onOpenWhiteboard={() => undefined}
+        canCreate={canCreate} canDescribe={canDescribe} canPropose offline={offline} onCreated={onCreated} onOpenWhiteboard={() => undefined}
         onAvailabilityChange={available} />
     </>);
   });
   const open = (id: string) => act(async () => { handle.current!.openInColumn(id); });
-  const input = () => host.querySelector<HTMLInputElement>('input')!;
-  const select = () => host.querySelector<HTMLSelectElement>('select')!;
+  const input = () => document.querySelector<HTMLInputElement>('.task-composer input')!;
+  const select = () => document.querySelector<HTMLSelectElement>('.task-composer select')!;
   const enter = (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), value);
     input().dispatchEvent(new Event('input', { bubbles: true }));
   });
-  const submit = () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  const submit = () => document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   return { host, render, available, open, input, select, enter, submit, unmount,
     pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate, onCreated };
 }
@@ -66,13 +70,15 @@ it('uses one form and one outbox for all column buttons, keeps the title and res
   await f.open('todo');
   await f.enter('Prepare playtest');
   const plus = f.host.querySelector<HTMLButtonElement>('.plus')!;
+  const escape = () => act(async () => { document.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  await escape();
   await act(async () => { plus.focus(); plus.click(); });
-  expect(f.host.querySelectorAll('form')).toHaveLength(1);
+  expect(document.querySelectorAll('form')).toHaveLength(1);
   expect(f.select().value).toBe('review');
   expect(f.input().value).toBe('Prepare playtest');
   expect(document.activeElement).toBe(f.input());
-  await act(async () => { f.input().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })); });
-  expect(f.host.querySelector('form')).toBeNull();
+  await escape();
+  expect(document.querySelector('form')).toBeNull();
   expect(document.activeElement).toBe(plus);
   expect(f.createTeamCard).not.toHaveBeenCalled();
   await f.open('review');
@@ -97,7 +103,7 @@ it('drops an unsent draft when another member opens the same board and rejects a
     title: 'Earlier title', mutationId: 'first', cardId: null, columnId: 'todo' });
   await f.render(twoColumns, true, 'project', false, 'admin');
   expect(f.pendingTeamCardCreate).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'admin' });
-  expect(f.host.querySelector('input')).toBeNull();
+  expect(document.querySelector('input')).toBeNull();
   expect(f.host.textContent).not.toContain('Earlier title');
   expect(f.host.querySelector('[role=alert]')).toBeTruthy();
   await act(async () => f.host.querySelector<HTMLButtonElement>('[role=alert] button')!.click());
@@ -156,7 +162,7 @@ it('keeps unsent creation details locked during an outage without sending or red
   expect(f.input().disabled).toBe(true);
   expect(f.select().disabled).toBe(true);
   expect(f.available).toHaveBeenLastCalledWith(false);
-  expect(f.host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
   await f.open('todo');
   await f.enter('Late input');
   await act(async () => { f.submit(); });
@@ -178,14 +184,14 @@ it.each(['deleted', 'automatic'])('requires a new destination if the chosen colu
   await f.enter('Keep this title');
   await f.render(mode === 'deleted' ? board : { ...board, columns: [...board.columns, { ...review, startsAgent: true }] });
   expect(f.select().value).toBe('');
-  expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('Spalte');
-  expect(f.host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  expect(document.querySelector('.task-composer [role="alert"]')?.textContent).toContain('Spalte');
+  expect(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
   await act(async () => { f.submit(); });
   expect(f.createTeamCard).not.toHaveBeenCalled();
   await f.open('todo');
   expect(f.input().value).toBe('Keep this title');
   expect(f.select().value).toBe('todo');
-  expect(f.host.querySelector('[role="alert"]')).toBeNull();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
 it('prevents column shortcuts from bypassing permissions, auto-start, queue and pending checks', async () => {
@@ -268,11 +274,11 @@ it('resumes an uncertain card after remount and a failed board reload without cr
   try {
     await act(async () => { root.render(render(true, true)); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-trigger')!.click(); });
-    expect([...host.querySelectorAll('option')].map((option) => option.textContent)).toEqual(['To Do']);
-    const input = host.querySelector<HTMLInputElement>('input')!;
+    expect([...document.querySelectorAll('.task-composer select')[0]!.querySelectorAll('option')].map((option) => option.textContent)).toEqual(['To Do']);
+    const input = document.querySelector<HTMLInputElement>('.task-composer input')!;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, ' Shared task ');
       input.dispatchEvent(new Event('input', { bubbles: true })); });
-    await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { document.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     expect(host.querySelector('.team-card-create-pending')?.textContent).toContain('Anlage noch nicht bestätigt');
     expect(host.querySelector('.team-card-create-trigger')).toBeNull();
     const firstMutation = createTeamCard.mock.calls[0]![0].mutationId;
@@ -332,12 +338,13 @@ it('returns to editable details after a definite server rejection cleared the co
     await act(async () => { root.render(<TeamCardCreateControl workspaceId="workspace" projectId="project" expectedMemberId="owner"
       board={board} canCreate canPropose={false} onCreated={async () => undefined} onOpenWhiteboard={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-trigger')!.click(); });
-    const input = host.querySelector<HTMLInputElement>('input')!;
+    const input = document.querySelector<HTMLInputElement>('.task-composer input')!;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Synthetic task');
       input.dispatchEvent(new Event('input', { bubbles: true })); });
-    await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(host.querySelector('form')).not.toBeNull();
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Angaben prüfen');
+    await act(async () => { document.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(document.querySelector('form')).not.toBeNull();
+    expect(document.querySelector<HTMLInputElement>('.task-composer input')!.value).toBe('Synthetic task');
+    expect(document.querySelector('.task-composer [role="alert"]')?.textContent).toContain('Angaben prüfen');
     expect(host.querySelector('.team-card-create-pending')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
@@ -409,4 +416,81 @@ it('keeps a confirmed card visible when the limited board does not include it', 
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('im begrenzten Team-Board');
     expect(acknowledgeTeamCardCreate).not.toHaveBeenCalled();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+const detailed = { ...twoColumns, supportsCardDetails: true };
+const area = () => document.querySelector<HTMLTextAreaElement>('.task-composer textarea');
+async function type(target: HTMLElement, value: string) {
+  await act(async () => {
+    const kind = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement : target instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(kind.prototype, 'value')!.set!.call(target, value);
+    target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+}
+
+it('sends description and priority with the new task and says beforehand who reads them', async () => {
+  const f = columnForm();
+  await f.render(detailed);
+  await f.open('review');
+  expect(document.querySelector('.task-composer')!.textContent).toContain('Mitglieder, die hier Agenten starten dürfen');
+  await f.enter('Stage plan');
+  await type(area()!, 'Lights first\n');
+  await type(document.querySelectorAll<HTMLSelectElement>('.task-composer select')[1]!, 'urgent');
+  await act(async () => { f.submit(); });
+  expect(f.createTeamCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Stage plan', columnId: 'review',
+    details: { description: 'Lights first', priority: 'urgent' } }));
+});
+
+it('asks an older team server only for what it understands', async () => {
+  const f = columnForm();
+  await f.render();
+  await f.open('todo');
+  expect(area()).toBeNull();
+  expect(document.querySelectorAll('.task-composer select')).toHaveLength(1);
+  await f.enter('Plain');
+  await act(async () => { f.submit(); });
+  expect(f.createTeamCard.mock.calls[0]![0]).not.toHaveProperty('details');
+});
+
+it('explains why someone who may not read descriptions cannot write one either', async () => {
+  const f = columnForm();
+  await f.render(detailed, true, 'project', false, 'owner', false);
+  await f.open('todo');
+  expect(area()).toBeNull();
+  expect(document.querySelector('.task-composer')!.textContent).toContain('nur Mitglieder, die Agenten starten dürfen');
+  expect(document.querySelectorAll('.task-composer select')).toHaveLength(2);
+});
+
+it('attaches no file to a team task and says that nothing was transferred', async () => {
+  const f = columnForm();
+  const stageCardFile = vi.fn();
+  Object.assign(window.studio, { stageCardFile });
+  await f.render(detailed);
+  await f.open('todo');
+  const data = { files: [new File(['x'], 'plan.png')], types: ['Files'] };
+  await act(async () => { f.input().dispatchEvent(Object.assign(new Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: data })); });
+  expect(stageCardFile).not.toHaveBeenCalled();
+  expect(document.querySelector('.task-composer [role=alert]')?.textContent).toContain('Es wurde nichts übertragen');
+});
+
+it('returns a refused description with its reason, also after a restart', async () => {
+  const f = columnForm();
+  f.createTeamCard.mockRejectedValueOnce(new Error('The new card description contains protected content.'));
+  await f.render(detailed);
+  await f.open('todo');
+  await f.enter('Keep');
+  await type(area()!, 'My text');
+  await act(async () => { f.submit(); });
+  expect(document.querySelector('.task-composer [role=alert]')?.textContent).toContain('Es wurde nichts gesendet');
+  expect(area()!.value).toBe('My text');
+  await f.unmount();
+  const g = columnForm();
+  g.pendingTeamCardCreate.mockResolvedValueOnce({ workspaceId: 'workspace', projectId: 'project', memberId: 'owner', columnId: 'todo',
+    title: 'Sealed', mutationId: 'm', cardId: null, details: { description: 'Sealed text', priority: 'low' } });
+  g.createTeamCard.mockRejectedValueOnce(new Error('Coordinator request failed (HTTP 400).'));
+  await g.render(detailed);
+  await act(async () => g.host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click());
+  expect(g.createTeamCard).toHaveBeenCalledWith(expect.objectContaining({ details: { description: 'Sealed text', priority: 'low' } }));
+  expect(area()!.value).toBe('Sealed text');
+  expect(document.querySelectorAll<HTMLSelectElement>('.task-composer select')[1]!.value).toBe('low');
 });

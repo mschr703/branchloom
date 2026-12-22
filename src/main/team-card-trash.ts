@@ -67,7 +67,7 @@ export function changeTeamCardTrash(store: StudioStore, credential: string, inpu
     // The consequences may have changed since they were shown. Any protected link keeps the card.
     if (protectedLinks(cardLinks(db, projectId, cardId))) throw Error(TRASH_PROTECTED);
     db.prepare('DELETE FROM local_card_trash WHERE card_id=?').run(cardId);
-    db.prepare("UPDATE team_card_creations SET title='' WHERE card_id=?").run(cardId);
+    db.prepare("UPDATE team_card_creations SET title='',details_hash='' WHERE card_id=?").run(cardId);
     db.prepare('DELETE FROM cards WHERE id=?').run(cardId);
   });
 }

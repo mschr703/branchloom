@@ -811,6 +811,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       {board && rights && ownMemberId && (rights.canCreateCard || (!offline && rights.canProposePlan && onOpenWhiteboard)) ?
         <TeamCardCreateControl expectedMemberId={ownMemberId} workspaceId={workspaceId} projectId={projectId} board={board}
           ref={create} language={language} offline={offline} onAvailabilityChange={setCreateReady}
+          projectName={projectName} canDescribe={rights.canStartAgent}
           canCreate={rights.canCreateCard && !rights.archived} canPropose={rights.canProposePlan && !rights.archived}
           onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} /> : null}
     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { LanguagePreference } from '../language';
 import type { TeamCardBriefRequest as Scope } from '../../shared/team-card-brief';
+import { CardText } from './CardText';
 import { cardDetailLabels } from './card-detail-language';
 
 function row(de: string, en: string, fr: string, zh: string, ru: string) {
@@ -60,9 +61,9 @@ export function useCardBrief(scope: Scope | null): [Result | null, () => void] {
 export function ApprovedText({ text, language }: { text: string; language: LanguagePreference }) {
   const t = detailCopy(language);
   const [expanded, setExpanded] = useState(false);
-  const long = text.length > 420 || text.split('\n').length > 8;
+  const long = text.length > 420 || text.split('\n').filter(line => line.trim()).length > 7;
   return <div className="team-card-brief">
-    <p className={long && !expanded ? 'is-short' : undefined}><bdi>{text}</bdi></p>
+    <div className={long && !expanded ? 'is-short' : undefined}><CardText text={text} /></div>
     {long && <button type="button" className="text-button" aria-expanded={expanded}
       onClick={() => setExpanded(old => !old)}>{t(expanded ? 'less' : 'more')}</button>}
   </div>;

@@ -23,6 +23,7 @@ import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryI
 import { LocalKnowledge } from './local-knowledge';
 import { createDiagnosticCard } from './error-catcher';
 import { localCardTrash, localTrashCount, localTrashEffects } from './card-trash';
+import { CardFiles } from './card-files';
 import { localCardReferences } from './card-reference';
 import { isCardReference } from './card-reference-lock';
 import { cardProofReview } from './card-proof-review';
@@ -387,6 +388,7 @@ function installIpc(): void {
     const cancelReview = () => {
       if (candidate === window) {
         clearGitSessions();
+        cardFiles.clear();
         previewControls.revoke();
         suggestions.stop();
         specialists.cancel(); visualChecks.dispose(); disclosures.cancel(); deviceManager.cancel(); teamTerminal.cancel();
@@ -401,6 +403,8 @@ function installIpc(): void {
     candidate.once('closed', () => { if (candidate === window) teamTerminal.cancel(); });
   });
   const userDataDirectory = app.getPath('userData');
+  const cardFiles = new CardFiles(db, join(userDataDirectory, 'card-images'));
+  cardFiles.sweep();
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
   const memberWorkerControllers = new Map<string, AbortController>();
@@ -1352,10 +1356,13 @@ function installIpc(): void {
   bind('applyColumnPlan', (input: Parameters<StudioAPI['applyColumnPlan']>[0]) => db.applyColumnPlan(input));
   bind('deleteColumn', (id: string) => db.deleteColumn(id));
   bind('createCard', (input: Parameters<StudioAPI['createCard']>[0]) => {
-    const card = db.createCard(input);
+    const card = cardFiles.createCard(input);
     queueEngine.onBoardChanged(card.projectId);
     return card;
   });
+  bind('stageCardFile', (input: { path: string } | { image: Uint8Array }) =>
+    'path' in input ? cardFiles.stage(input.path) : cardFiles.stageImage(input.image));
+  bind('releaseCardFiles', (ids: string[]) => cardFiles.release(ids));
   bind('designTaskCandidate', (input: Parameters<StudioAPI['designTaskCandidate']>[0]) => designTaskCandidate(db, input));
   bind('createCardFromDesignRequest', (input: Parameters<StudioAPI['createCardFromDesignRequest']>[0]) => createCardFromDesignRequest(db, input));
   bind('updateCard', (input: Parameters<StudioAPI['updateCard']>[0]) => db.updateCard(input));
@@ -1463,6 +1470,7 @@ function installIpc(): void {
   bind('localCardTrash', (input: Parameters<StudioAPI['localCardTrash']>[0]) => {
     const result = localCardTrash(db, input);
     if (input.action !== 'list') queueEngine.onBoardChanged(result.projectId);
+    if (input.action === 'purge') cardFiles.sweep(0);
     return result;
   });
   bind('teamCardReferences', ({ request, ...scope }: Parameters<StudioAPI['teamCardReferences']>[0]) =>
@@ -1490,7 +1498,7 @@ function installIpc(): void {
     const error = await shell.openPath(path);
     if (error) throw new Error(`Datei konnte nicht geöffnet werden: ${error}`);
   });
-  bind('removeCardAttachment', (input: { cardId: string; attachmentId: string }) => db.removeCardAttachment(input));
+  bind('removeCardAttachment', (input: { cardId: string; attachmentId: string }) => cardFiles.removeAttachment(input));
   bind('cardContextReferences', (cardId: string) => cardContextReferences(db, cardId));
   bind('cardContextCandidateFromAttachment', (input: Parameters<StudioAPI['cardContextCandidateFromAttachment']>[0]) => cardContextCandidateFromAttachment(db, input));
   bind('cardContextCandidateFromWhiteboardNode', (input: Parameters<StudioAPI['cardContextCandidateFromWhiteboardNode']>[0]) => cardContextCandidateFromWhiteboardNode(db, input));

@@ -1,4 +1,5 @@
 import { requireReviewableLaunch, requireShareableBoardReviews } from './board-reviews';
+import { installCardDetails, newCardDetails } from './team-card-details';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { profileNameKey, validProfileName } from '../shared/team-profile';
@@ -428,6 +429,7 @@ export function installTeamWorkspaces(db: Database.Database): void {
   const memberColumns = db.pragma('table_info(team_members)') as Array<{ name: string }>;
   installCodeAccess(db);
   installTeamMemberReviewRoute(db);
+  installCardDetails(db);
   installWorkerSteps(db);
   const planningColumns = db.pragma('table_info(team_card_planning_requests)') as Array<{ name: string }>;
   if (!planningColumns.some((column) => column.name === 'source_message_id'))
@@ -1034,7 +1036,7 @@ export function resolveTeamMemberRun(store: StudioStore, input: { credential: st
 
 /** Direct acceptance creates one canonical task. The durable receipt survives a lost HTTP reply. */
 export function createTeamCard(store: StudioStore, input: { credential: string; projectId: string;
-  columnId: string; title: string; mutationId: string }): { cardId: string; repeated: boolean } {
+  columnId: string; title: string; mutationId: string; details?: unknown }): { cardId: string; repeated: boolean } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!input || ![input.projectId, input.columnId, input.mutationId].every((value) =>
     typeof value === 'string' && uuid.test(value)) || typeof input.title !== 'string' ||
@@ -1045,13 +1047,14 @@ export function createTeamCard(store: StudioStore, input: { credential: string; 
     if (actor.role !== 'owner' && actor.role !== 'admin')
       throw new Error('Direct card creation is not permitted for this role.');
     const title = input.title.trim();
-    const previous = store.db.prepare(`SELECT actor_id, project_id, column_id, title, card_id
+    const { hash, ...details } = newCardDetails(store.db, input.credential, input.projectId, input.details);
+    const previous = store.db.prepare(`SELECT actor_id, project_id, column_id, title, card_id, details_hash
       FROM team_card_creations WHERE workspace_id = ? AND mutation_id = ?`)
       .get(actor.workspaceId, input.mutationId) as { actor_id: string; project_id: string;
-        column_id: string; title: string; card_id: string } | undefined;
+        column_id: string; title: string; card_id: string; details_hash: string } | undefined;
     if (previous) {
       if (previous.actor_id !== actor.id || previous.project_id !== input.projectId ||
-        previous.column_id !== input.columnId || previous.title !== title)
+        previous.column_id !== input.columnId || previous.title !== title || previous.details_hash !== hash)
         throw new Error('Team card creation ID was already used for another action.');
       return { cardId: previous.card_id, repeated: true };
     }
@@ -1060,11 +1063,11 @@ export function createTeamCard(store: StudioStore, input: { credential: string; 
     if (column.autoStart) throw new Error('Choose a column without automatic agent start.');
     if (store.projectQueue(input.projectId).state === 'running')
       throw new Error('Pause the project queue before creating a team card.');
-    const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title });
+    const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title, ...details });
     store.db.prepare(`INSERT INTO team_card_creations
-      (workspace_id, mutation_id, actor_id, project_id, column_id, title, card_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id,
-        input.projectId, input.columnId, title, card.id, new Date().toISOString());
+      (workspace_id, mutation_id, actor_id, project_id, column_id, title, card_id, details_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id,
+        input.projectId, input.columnId, title, card.id, hash, new Date().toISOString());
     return { cardId: card.id, repeated: false };
   }).immediate();
 }

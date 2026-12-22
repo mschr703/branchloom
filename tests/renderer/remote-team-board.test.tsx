@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, onTestFinished } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import type { AgentPreset } from '../../src/shared/types';
 import type { TeamPresenceMember } from '../../src/shared/team-presence';
@@ -23,6 +23,10 @@ const board = { projectName: 'Synthetic app', observedAt: '2026-11-29T10:30:30.0
 const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
 const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 afterEach(() => {
   if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
   if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
@@ -455,12 +459,12 @@ it.each(['owner', 'admin'])('opens a newly created %s card outside the first pag
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Synthetic app" onTeam={() => undefined} />));
     await act(async () => view.host.querySelector<HTMLButtonElement>('.board-project-masthead .team-card-create-trigger')!.click());
-    const input = view.host.querySelector<HTMLInputElement>('.team-card-create-form input')!;
+    const input = document.querySelector<HTMLInputElement>('.task-composer input')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, createdCard.title);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-card-create-form button[type="submit"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.task-composer button[type="submit"]')!.click());
     expect(view.createTeamCard).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),
       columnId, title: createdCard.title, mutationId: expect.any(String) });
     expect(view.teamBoard).toHaveBeenLastCalledWith({ workspaceId, projectId, focusCardId: createdId, expectedMemberId: uuid('000000000097') });
@@ -2246,8 +2250,8 @@ it('opens one form with the exact selected shared column from both plus buttons'
     const { lane } = cardGesture(view);
     expect(lane(auto.id).querySelector('.column-header-add, .column-add-task')).toBeNull();
     await act(async () => lane(secondLane.id).querySelector<HTMLButtonElement>('.column-header-add')!.click());
-    const select = view.host.querySelector<HTMLSelectElement>('.team-card-create-form select')!;
-    const title = view.host.querySelector<HTMLInputElement>('.team-card-create-form input')!;
+    const select = document.querySelector<HTMLSelectElement>('.task-composer select')!;
+    const title = document.querySelector<HTMLInputElement>('.task-composer input')!;
     expect(select.value).toBe(secondLane.id);
     expect(document.activeElement).toBe(title);
     await act(async () => {
@@ -2255,7 +2259,7 @@ it('opens one form with the exact selected shared column from both plus buttons'
       title.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => lane(columnId).querySelector<HTMLButtonElement>('.column-add-task')!.click());
-    expect(view.host.querySelectorAll('.team-card-create-form')).toHaveLength(1);
+    expect(document.querySelectorAll('.task-composer')).toHaveLength(1);
     expect(title.value).toBe('Another bridge');
     expect(select.value).toBe(columnId);
     expect(view.createTeamCard).not.toHaveBeenCalled();
@@ -2955,8 +2959,8 @@ it('locks and preserves new card, title and planning drafts during a transport o
   const live = { ...sharedLanes, cards: [{ ...board.cards[0]!, planningArea: 'Access', nextStep: 'Check roles' }] };
   view.teamBoard.mockResolvedValue(live);
   const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  const create = '.team-card-create-form input', title = '.team-card-title-control input', area = '.team-card-planning input';
-  const field = (selector: string) => view.host.querySelector<HTMLInputElement>(selector)!;
+  const create = '.task-composer input', title = '.team-card-title-control input', area = '.team-card-planning input';
+  const field = (selector: string) => document.querySelector<HTMLInputElement>(selector)!;
   const inputs = [[create, 'Next card'], [title, 'New title'], [area, 'Roles']] as const;
   try {
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
@@ -2973,7 +2977,7 @@ it('locks and preserves new card, title and planning drafts during a transport o
     view.teamBoard.mockRejectedValue(new Error('Coordinator is unavailable.'));
     await poll();
     for (const [selector, value] of inputs) expect(field(selector)).toMatchObject({ value, disabled: true });
-    expect(field('.team-card-create-form select').value).toBe(secondLane.id);
+    expect(field('.task-composer select').value).toBe(secondLane.id);
     view.teamBoard.mockResolvedValue(live);
     await poll();
     for (const [selector, value] of inputs) expect(field(selector)).toMatchObject({ value, disabled: false });

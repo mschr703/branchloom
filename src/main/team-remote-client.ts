@@ -73,7 +73,8 @@ import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource }
 import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
-import { checkedBriefRequest, checkedCardBrief } from './team-card-brief';
+import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
+import { CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE, checkedCardDetails, emptyCardDetails, type TeamCardDetails } from '../shared/new-card';
 import { checkedDescriptionReceipt, checkedDescriptionRequest, checkedDescriptionReview, checkedDescriptionVersion, DESCRIPTION_VERSION,
   type DescriptionAccept, type DescriptionReceipt, type DescriptionRequest, type DescriptionReview, type DescriptionTarget,
   type DescriptionVersionQuery, type DescriptionVersionText } from '../shared/team-card-description';
@@ -242,6 +243,7 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   supportsColumnSettings?: boolean;
   columnOrderRevision?: string;
   supportsColumnPlan?: boolean;
+  supportsCardDetails?: boolean;
   supportsBoardChanges?: boolean;
   supportsTableEdits?: boolean;
   supportsCardArchive?: boolean;
@@ -818,6 +820,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
     ...(validColumnOrder(item.columnOrderRevision) ? { columnOrderRevision: item.columnOrderRevision } : {}),
     ...(item.supportsColumnPlan === true && item.supportsColumnSettings === true && validColumnOrder(item.columnOrderRevision) ? { supportsColumnPlan: true } : {}),
+    ...(item.supportsCardDetails === true ? { supportsCardDetails: true } : {}),
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
     ...(archive && item.pendingArchiveRequests === true ? { pendingArchiveRequests: true } : {}),
@@ -1859,23 +1862,26 @@ export class TeamRemoteClient {
   }
 
   async createCard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; columnId: string; title: string;
-    mutationId: string }): Promise<{ cardId: string; repeated: boolean }> {
+    mutationId: string; details?: TeamCardDetails }): Promise<{ cardId: string; repeated: boolean }> {
     if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
       typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
       /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
+    const entered = input.details && checkedCardDetails(input.details);
+    if (entered && withheldCardDescription(entered.description)) throw Error(CARD_DETAILS_PROTECTED);
+    const details = entered && !emptyCardDetails(entered) && { details: entered };
     const session = await this.cardCreationSession(input);
     const scope = { workspaceId: input.workspaceId, projectId: input.projectId,
       memberId: session.memberId, mutationId: input.mutationId };
     if (this.cardCreateOutbox) await this.cardCreateOutbox.enqueue({ ...scope,
-      columnId: input.columnId, title: input.title.trim(), cardId: null });
+      columnId: input.columnId, title: input.title.trim(), cardId: null, ...details });
     let response: unknown;
     try { response = await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards`, { columnId: input.columnId,
-        title: input.title.trim(), mutationId: input.mutationId }, MAX_RESPONSE, session.memberId, 15_000, session); }
+        title: input.title.trim(), mutationId: input.mutationId, ...details }, MAX_RESPONSE, session.memberId, 15_000, session); }
     catch (error) {
-      // HTTP 400 is a definitive validation rejection: the server transaction never created a card.
+      // HTTP 400 and 413 are definitive rejections: the server transaction never created a card.
       if (this.cardCreateOutbox && error instanceof Error &&
-        error.message === 'Coordinator request failed (HTTP 400).')
+        ['Coordinator request failed (HTTP 400).', CARD_DETAILS_TOO_LARGE].includes(error.message))
         await this.cardCreateOutbox.reject(scope);
       throw error;
     }
@@ -3601,6 +3607,7 @@ export class TeamRemoteClient {
     if (response.status === 409 && /\/cards\/[^/]+\/trash$/.test(path) &&
       record(await limitedJson(response, 2_048))?.error === TRASH_PROTECTED) throw Error(TRASH_PROTECTED);
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
+    if (response.status === 413 && path.endsWith('/cards')) throw Error(CARD_DETAILS_TOO_LARGE);
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
     if (response.status === 423 && /\/(?:archive(?:-requests)?|trash)$/.test(path)) throw Error(ARCHIVE_LOCKED);
     if (response.status === 429 && /\/(?:archive-requests|trash)$/.test(path)) throw Error(ARCHIVE_LIMIT);

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { StudioAPI, SessionEvent, CommandTerminalEvent, BrowserState, TeamDraftWindowEvent } from '../shared/types';
 import type { ReleaseUpdateState } from '../shared/release-update';
 import type { TeamReminderTarget } from '../shared/background-reminders';
@@ -424,6 +424,13 @@ const studio: StudioAPI = {
   applyColumnPlan: (input) => invoke('applyColumnPlan', input),
   deleteColumn: (id) => invoke('deleteColumn', id),
   createCard: (input) => invoke('createCard', input),
+  // The path is read here from the real file. The window never sees it and cannot name one itself.
+  stageCardFile: async (file) => {
+    const path = webUtils.getPathForFile(file);
+    if (!path && file.size > 10 * 1024 * 1024) throw new Error('Pasted image is too large.');
+    return invoke('stageCardFile', path ? { path } : { image: new Uint8Array(await file.arrayBuffer()) });
+  },
+  releaseCardFiles: (ids) => invoke('releaseCardFiles', ids),
   designTaskCandidate: (input) => invoke('designTaskCandidate', input),
   createCardFromDesignRequest: (input) => invoke('createCardFromDesignRequest', input),
   updateCard: (input) => invoke('updateCard', input),

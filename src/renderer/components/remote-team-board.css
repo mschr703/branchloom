@@ -28,7 +28,7 @@
 .remote-board-peer-names[data-editing="true"] { color: var(--text); }
 .remote-board-peer-names .remote-card-face { display: inline-grid; margin-right: 5px; vertical-align: middle; }
 .remote-team-board .team-card-create-trigger { display: inline-flex; align-items: center; gap: 7px; }
-.remote-team-board .team-card-create-area:has(form, .team-card-create-pending, .team-card-create-error) {
+.remote-team-board .team-card-create-area:has(.team-card-create-pending, .team-card-create-error) {
   flex: 1 1 100%; max-width: 100%; margin-top: 6px;
 }
 .remote-team-board .team-card-create-area:has(.team-card-create-trigger) { margin-left: auto; }
@@ -38,11 +38,6 @@
 }
 .remote-team-board .team-card-create-area,
 .remote-team-board .team-card-create-proposal { margin: 4px 0; min-width: 0; overflow-wrap: anywhere; }
-.remote-team-board .team-card-create-form :is(input, select) { min-width: 0; }
-@media (min-width: 900px) {
-  .remote-team-board .team-card-create-form { grid-template-columns: minmax(0, 1fr) minmax(115px, .6fr) auto; align-items: end; }
-  .remote-team-board .team-card-create-actions { grid-column: auto; }
-}
 .remote-team-board .board-columns{display:flex;align-items:stretch;gap:10px;min-height:260px;padding:0 0 10px}
 .remote-team-assignee-filter select{max-width:min(42vw,180px);text-overflow:ellipsis}
 .board-filter-fields .remote-team-assignee-filter select { max-width: none; }

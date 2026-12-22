@@ -306,7 +306,7 @@ export interface StudioAPI {
   saveTeamMemberReviewRoute(input: import('./team-member-review-route').SaveTeamMemberReviewRoute):
     Promise<import('./team-member-review-route').TeamMemberReviewRoute>;
   createTeamCard(input: { workspaceId: string; projectId: string; expectedMemberId: string; columnId: string; title: string;
-    mutationId: string }): Promise<{ cardId: string; repeated: boolean }>;
+    mutationId: string; details?: import('./new-card').TeamCardDetails }): Promise<{ cardId: string; repeated: boolean }>;
   pendingTeamCardCreate(input: { workspaceId: string; projectId: string; expectedMemberId: string }):
     Promise<import('../main/team-card-create-outbox').PendingTeamCardCreate | null>;
   acknowledgeTeamCardCreate(input: { workspaceId: string; projectId: string; expectedMemberId: string;
@@ -643,7 +643,11 @@ export interface StudioAPI {
   reorderColumn(input: import('./team-board-column').LocalColumnMove): Promise<Column>;
   applyColumnPlan(input: import('./column-plan').ColumnPlan): Promise<import('./column-plan').ColumnPlanReceipt>;
   deleteColumn(id: string): Promise<void>;
-  createCard(input: { projectId: string; columnId: string; title: string; description?: string; priority?: CardPriority; labels?: string[] }): Promise<Card>;
+  createCard(input: { projectId: string; columnId: string; title: string; description?: string; priority?: CardPriority; labels?: string[];
+    /** IDs of files chosen with stageCardFile. */ files?: string[] }): Promise<Card>;
+  /** Remembers a dropped, chosen or pasted file on this device for a card that does not exist yet. */
+  stageCardFile(file: File): Promise<import('./new-card').CardFileDraft>;
+  releaseCardFiles(ids: string[]): Promise<void>;
   designTaskCandidate(input: { projectId: string; selectionId: string }): Promise<CardDesignContextCandidate>;
   createCardFromDesignRequest(input: { projectId: string; selectionId: string; expectedFingerprint: string; columnId: string; title: string; description: string }): Promise<Card>;
   updateCard(input: { id: string; title?: string; description?: string; priority?: CardPriority; labels?: string[]; wireframeRequired?: boolean; plannedDueDate?: string | null; planningArea?: string | null; nextStep?: string | null }): Promise<Card>;
