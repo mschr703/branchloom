@@ -578,6 +578,9 @@ export interface StudioAPI {
   saveIdeaSynthesis(input: { projectId: string; ideaIds: string[]; selectionPreviewToken: string; title: string; body: string; category: import('./ideas').IdeaCategory; previewToken: string }): Promise<import('./ideas').Idea>;
   previewIdeaCardConversion(input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null }): Promise<IdeaCardConversionPreview>;
   convertIdeaToCard(input: { projectId: string; ideaId: string; columnId: string; afterCardId?: string | null; previewToken: string }): Promise<Card>;
+  /** Undefined when the team server cannot list the collected ideas yet. */
+  teamIdeas(input: import('./team-trello').TeamTrelloScope): Promise<import('./team-trello').TeamIdeaList | undefined>;
+  teamIdeaText(input: import('./team-trello').TeamTrelloScope & { ideaId: string }): Promise<import('./team-trello').TeamIdeaText>;
   previewTeamTrelloIdeas(input: import('./team-trello').TeamTrelloInput): Promise<TrelloImportPreview>;
   acceptTeamTrelloIdeas(input: import('./team-trello').TeamTrelloAccept): Promise<{created:number; skipped:number}>;
   previewTrelloIdeas(input: { projectId: string; json: string }): Promise<TrelloImportPreview>;

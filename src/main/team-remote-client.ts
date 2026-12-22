@@ -1,6 +1,6 @@
 import { pendingReview, teamReviewPayload } from './board-reviews';
-import { checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
-import type { TeamTrelloChange, TeamTrelloResult } from '../shared/team-trello';
+import { checkedTeamIdeaList, checkedTeamIdeaText, checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
+import type { TeamIdeaList, TeamIdeaText, TeamTrelloChange, TeamTrelloResult, TeamTrelloScope } from '../shared/team-trello';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT } from './project-planning-store';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
@@ -2347,6 +2347,19 @@ export class TeamRemoteClient {
     const command = checkedTeamTrelloChange(change);
     const data = await this.projectRead(input, '/v1/projects/' + input.projectId + '/trello-ideas', command, 30_000, 160 * 1024);
     return checkedTeamTrelloResult(data, command);
+  }
+
+  /** No answer means that this team server cannot show the collected ideas yet. */
+  async teamIdeas(input: TeamTrelloScope): Promise<TeamIdeaList | undefined> {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+    if (record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.ideaList !== 1) return undefined;
+    return checkedTeamIdeaList(await this.projectRead(input, '/v1/projects/' + input.projectId + '/trello-ideas', undefined, 30_000, 16 * 1024 * 1024),
+      input.projectId);
+  }
+
+  async teamIdeaText(input: TeamTrelloScope & { ideaId: string }): Promise<TeamIdeaText> {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId, input.ideaId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+    return checkedTeamIdeaText(await this.projectRead(input, '/v1/projects/' + input.projectId + '/trello-ideas/' + input.ideaId), input.ideaId);
   }
 
   async boardReviews(input: { workspaceId: string; expectedMemberId: string; projectId: string },

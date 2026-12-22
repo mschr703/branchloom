@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { IDEA_NOTES_LIMIT } from '../shared/ideas';
 import { TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
-import type { TeamTrelloChange, TeamTrelloItem, TeamTrelloResult } from '../shared/team-trello';
+import type { TeamIdeaList, TeamIdeaRow, TeamIdeaText, TeamTrelloChange, TeamTrelloItem, TeamTrelloResult } from '../shared/team-trello';
 import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
 import { projectPauseRequested } from './project-pause';
 import { teamIdeaPlanning } from './project-planning-team-ideas';
 import type { StudioStore } from './store';
+import { safeArchiveTitle } from './team-archive-requests';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
-import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
+import { requireTeamProjectCapability, teamMemberHasProjectCapability, type TeamMember } from './team-workspace';
 
 export const TEAM_TRELLO_BYTES = 10 * 1024 * 1024;
 const limit = 5000;
@@ -112,4 +113,73 @@ export function teamTrelloIdeas(store: StudioStore, projectId: string, raw: unkn
     return { ...result, created: fresh.length };
   });
   return change.action === 'check' ? save() : save.immediate();
+}
+
+/** The only rule for who reads collected descriptions. Today these are the people who can already see them while planning.
+ * Titles and list names follow the project right "read". The import keeps its own check in requireTeamTrelloAccess. */
+function mayReadIdeaTexts(db: Database.Database, actor: TeamMember, projectId: string) {
+  return (actor.role === 'owner' || actor.role === 'admin') &&
+    (['accept_plan', 'manage_task'] as const).every(right => teamMemberHasProjectCapability(db, actor.id, projectId, right));
+}
+
+const excerptLength = 240;
+type StoredIdea = { id: string; title: string; list: string | null; collectedAt: string; taken: number; cardId: string | null; description: string };
+
+/** Every collected idea in its Trello order, including those already on the board. */
+export function teamIdeaList(store: StudioStore, projectId: string, credential: string): TeamIdeaList {
+  const { db } = store;
+  return db.transaction((): TeamIdeaList => {
+    const texts = mayReadIdeaTexts(db, requireTeamProjectCapability(db, credential, projectId, 'read'), projectId);
+    const rows = db.prepare(`SELECT t.id, t.title, t.list_name AS list, t.created_at AS collectedAt, c.id AS cardId,
+        (t.promoted_at IS NOT NULL OR t.card_id IS NOT NULL OR i.source_id IS NOT NULL) AS taken, ${texts ? 't.description' : "''"} AS description
+      FROM team_trello_ideas t LEFT JOIN trello_imports i ON i.project_id=t.project_id AND i.source_id=t.source_id
+      LEFT JOIN cards c ON c.id=coalesce(t.card_id, i.card_id) AND c.project_id=t.project_id AND c.archived_at IS NULL
+      WHERE t.project_id=? ORDER BY t.rowid`).iterate(projectId) as Iterable<StoredIdea>;
+    const ideas = Array.from(rows, ({ id, title, list, collectedAt, taken, cardId, description }): TeamIdeaRow => {
+      const row = { id, title: safeArchiveTitle(title), list: list && safeArchiveTitle(list), collectedAt, taken: !!taken, ...(cardId && { cardId }) };
+      if (!description.trim()) return row;
+      if (suspiciousTeamPlanText(description)) return { ...row, hidden: true };
+      const text = description.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
+      const excerpt = text.slice(0, excerptLength).replace(/[\uD800-\uDBFF]$/, '');
+      // A list or a paragraph loses its shape in one line, so the full text is worth opening too.
+      return { ...row, excerpt, ...((excerpt.length < text.length || /\S\s*\n\s*\S/.test(description)) && { more: true as const }) };
+    });
+    return { projectId, texts, ideas };
+  })();
+}
+
+export function teamIdeaText(store: StudioStore, projectId: string, id: string, credential: string): TeamIdeaText {
+  const { db } = store;
+  if (!mayReadIdeaTexts(db, requireTeamProjectCapability(db, credential, projectId, 'read'), projectId)) throw Error(TEAM_ORDER_DENIED);
+  const description = db.prepare('SELECT description FROM team_trello_ideas WHERE project_id=? AND id=?').pluck().get(projectId, id);
+  if (typeof description !== 'string' || suspiciousTeamPlanText(description)) throw Error(TEAM_ORDER_INVALID);
+  return { id, description };
+}
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const line = (value: unknown, max: number): value is string => typeof value === 'string' && !!value && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
+
+/** Keeps the known fields only, so that a newer team server may send more. */
+export function checkedTeamIdeaList(raw: unknown, projectId: string): TeamIdeaList {
+  const value = raw as TeamIdeaList | null;
+  if (!value || value.projectId !== projectId || typeof value.texts !== 'boolean' || !Array.isArray(value.ideas) || value.ideas.length > limit)
+    throw Error(TEAM_ORDER_INVALID);
+  const seen = new Set<string>();
+  const ideas = value.ideas.map((row): TeamIdeaRow => {
+    if (!row || !uuid.test(row.id) || seen.has(row.id) || !line(row.title, 160) || row.list !== null && !line(row.list, 160) ||
+        typeof row.taken !== 'boolean' || typeof row.collectedAt !== 'string' || !Number.isFinite(Date.parse(row.collectedAt)) ||
+        row.cardId !== undefined && (!uuid.test(row.cardId) || !row.taken) ||
+        row.excerpt !== undefined && (!value.texts || !line(row.excerpt, excerptLength)) ||
+        [row.more, row.hidden].some(flag => flag !== undefined && (flag !== true || !value.texts))) throw Error(TEAM_ORDER_INVALID);
+    seen.add(row.id);
+    const { id, title, list, collectedAt, taken, cardId, excerpt, more, hidden } = row;
+    return { id, title, list, collectedAt, taken, ...(cardId && { cardId }), ...(excerpt && { excerpt }), ...(more && { more }), ...(hidden && { hidden }) };
+  });
+  return { projectId, texts: value.texts, ideas };
+}
+
+export function checkedTeamIdeaText(raw: unknown, id: string): TeamIdeaText {
+  const value = raw as TeamIdeaText | null;
+  if (!value || value.id !== id || typeof value.description !== 'string' || value.description.length > IDEA_NOTES_LIMIT) throw Error(TEAM_ORDER_INVALID);
+  return { id, description: value.description };
 }

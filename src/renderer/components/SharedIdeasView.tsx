@@ -14,6 +14,7 @@ import { ProjectPlanningButton, planningLimitation } from './ProjectPlanning';
 import { TeamTrelloImport, type TeamTrelloReceipt } from './TeamTrelloImport';
 import { teamTrelloText } from './team-trello-import-language';
 import { SharedIdeaList } from './SharedIdeaList';
+import { TeamIdeaCollection } from './TeamIdeaCollection';
 import { useTeamConversationAccess, type ConversationAccessProps } from './useTeamConversationAccess';
 import './ideas.css';
 
@@ -30,6 +31,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
   const t = ideasCopy[useUiLanguage()];
   const trello = teamTrelloText(useUiLanguage());
   const [receipt, setReceipt] = useState<TeamTrelloReceipt>();
+  const [imports, setImports] = useState(0);
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
   const [message, setMessage] = useState(questions.get(key) ?? '');
   const [agents, setAgents] = useState<AgentPreset[] | null>();
@@ -101,7 +103,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
       <button type="button" className="text-button shared-idea-new" title={t.noAgent} aria-haspopup="dialog" disabled={busy}
         onClick={() => setWriting(true)}><PenLine size={16} aria-hidden />{t.write}</button>
       {access.plan && <TeamTrelloImport scope={{ ...team, projectId }} destination={access.destination}
-        disabled={busy || writing || !!proposal} onShared={result => { setShared(undefined); setReceipt(result); }} />}
+        disabled={busy || writing || !!proposal} onShared={result => { setShared(undefined); setReceipt(result); setImports(value => value + 1); }} />}
       {!receipt && planner}
       {shared ? <div className="shared-idea-saved" role="status" data-node-id={shared.id}>
         <span><bdi>{shared.title}</bdi> {t.shared}</span>
@@ -118,6 +120,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
         onDismiss={() => setWriting(false)} onShared={(id, title) => { setReceipt(undefined); setShared({ id, title }); setPublished(id); setWriting(false); }} />}
     </header>}
+    <TeamIdeaCollection version={imports + published} {...team} projectId={projectId} onOpenCard={onOpenCard} />
     {onOpenWhiteboard && typeof window.studio.teamWhiteboard === 'function' &&
       <SharedIdeaList key={published} {...team} projectId={projectId} disabled={busy || writing}
         onOpenWhiteboard={onOpenWhiteboard} onOpenCard={onOpenCard} />}

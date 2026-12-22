@@ -1,0 +1,127 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+import type { TeamIdeaList, TeamIdeaRow, TeamTrelloScope } from '../../shared/team-trello';
+import { languageLocale } from '../language';
+import { useUiLanguage } from '../ui-language';
+import { ideasCopy } from './ideas-language';
+import { teamKnowledgeText } from './team-knowledge-language';
+import { teamTrelloText } from './team-trello-import-language';
+import { readConfirmedProject } from './useTeamProjectRead';
+import './team-idea-collection.css';
+
+const PAGE = 24, REFRESH_AFTER = 60_000;
+type Stage = 'open' | 'board' | 'all';
+type Props = TeamTrelloScope & {
+  /** Changes after an import or a transfer. The list then loads again and keeps its filters. */
+  version?: string;
+  onOpenCard?: (cardId: string) => void;
+};
+
+/** The collected Trello cards are the shared backlog. Reading them never plans, moves or starts anything. */
+export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, version, onOpenCard }: Props) {
+  const language = useUiLanguage();
+  const t = ideasCopy[language], trello = teamTrelloText(language), common = teamKnowledgeText(language);
+  const locale = languageLocale(language);
+  const [result, setResult] = useState<{ list?: TeamIdeaList; failed?: true }>();
+  const [epoch, setEpoch] = useState(0);
+  const [query, setQuery] = useState('');
+  const [stage, setStage] = useState<Stage>('open');
+  const [source, setSource] = useState('all');
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => {
+    if (typeof window.studio.teamIdeas !== 'function') return;
+    let active = true, loadedAt = 0;
+    async function load() {
+      loadedAt = Date.now();
+      try {
+        const { data } = await readConfirmedProject({ workspaceId, projectId, expectedMemberId }, scope => window.studio.teamIdeas(scope));
+        if (active) setResult({ list: data });
+      } catch { if (active) setResult({ failed: true }); }
+    }
+    // The list can be large, so it follows the window instead of a timer. The page around it keeps checking the access.
+    const focus = () => { if (Date.now() - loadedAt > REFRESH_AFTER) void load(); };
+    void load();
+    window.addEventListener('focus', focus);
+    return () => { active = false; window.removeEventListener('focus', focus); };
+  }, [workspaceId, projectId, expectedMemberId, version, epoch]);
+
+  const list = result?.list, ideas = list?.ideas ?? [];
+  const shownIn = (idea: TeamIdeaRow, value: Stage) => value === 'all' || idea.taken === (value === 'board');
+  const lists = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const idea of ideas) if (idea.list) counts.set(idea.list, (counts.get(idea.list) ?? 0) + (shownIn(idea, stage) ? 1 : 0));
+    return [...counts].sort(([a], [b]) => a.localeCompare(b, locale));
+  }, [list, stage, locale]);
+  const term = query.trim().toLowerCase();
+  const hits = ideas.filter(idea => shownIn(idea, stage) && (source === 'all' || 'list:' + idea.list === source) &&
+    (!term || [idea.title, idea.excerpt].some(text => text?.toLowerCase().includes(term))));
+  const reload = () => setEpoch(value => value + 1);
+
+  if (result?.failed) return <section className="team-ideas" aria-label={trello('collection')}><p role="alert">{trello('listGone')}{' '}
+    <button type="button" className="text-button" onClick={reload}>{t.retry}</button></p></section>;
+  if (!ideas.length) return null;
+  return <section className="team-ideas" aria-label={trello('collection')}>
+    <header>
+      <h2>{trello('collection')} <span>{ideas.length}</span></h2>
+      <button type="button" className="icon-button" onClick={reload} aria-label={common('refresh')} title={common('refresh')}><RefreshCw size={15} aria-hidden /></button>
+    </header>
+    <div className="team-idea-filter">
+      <input type="search" value={query} aria-label={trello('searchIdeas')} placeholder={trello('searchIdeas')}
+        onChange={event => { setQuery(event.target.value); setLimit(PAGE); }} />
+      {lists.length > 0 && <label>{t.source} <select aria-label={t.source} value={source} onChange={event => { setSource(event.target.value); setLimit(PAGE); }}>
+        <option value="all">{t.all}</option>
+        {lists.map(([name, count]) => <option key={name} value={'list:' + name}>{name} ({count})</option>)}
+      </select></label>}
+    </div>
+    <div className="ideas-stage-filter" role="group" aria-label={common('status')}>
+      {([['open', t.open], ['board', t.inBoard], ['all', t.all]] as const).map(([value, name]) =>
+        <button key={value} type="button" className={stage === value ? 'active' : ''} aria-pressed={stage === value}
+          onClick={() => { setStage(value); setLimit(PAGE); }}>{name} <span>{ideas.filter(idea => shownIn(idea, value)).length}</span></button>)}
+    </div>
+    {!list!.texts && <small className="team-idea-rule">{trello('textsFor')}</small>}
+    {!hits.length ? <p role="status">{t.noMatches}</p> : <ul className={list!.texts ? 'readable' : undefined}>{hits.slice(0, limit).map(idea =>
+      <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard} />)}</ul>}
+    {hits.length > limit && <button type="button" className="text-button team-idea-more" onClick={() => setLimit(value => value + PAGE)}>
+      {common('more')} <span>{hits.length - limit}</span></button>}
+  </section>;
+}
+
+function TeamIdea({ idea, scope, locale, onOpenCard }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'] }) {
+  const language = useUiLanguage();
+  const t = ideasCopy[language], trello = teamTrelloText(language);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState<string | null>();
+  const ticket = useRef(0);
+  useEffect(() => () => { ++ticket.current; }, []);
+  async function read() {
+    const mine = ++ticket.current;
+    setText(undefined);
+    try {
+      const { data } = await readConfirmedProject(scope, confirmed => window.studio.teamIdeaText({ ...confirmed, ideaId: idea.id }));
+      if (mine === ticket.current) setText(data.description);
+    } catch { if (mine === ticket.current) setText(null); }
+  }
+  function toggle() {
+    if (!open && typeof text !== 'string') void read();
+    setOpen(value => !value);
+  }
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const { cardId } = idea;
+  return <li>
+    <div className="team-idea-main">
+      {idea.more ? <button type="button" className="team-idea-title" aria-expanded={open} onClick={toggle}>
+        <Chevron size={15} aria-hidden /><strong><bdi>{idea.title}</bdi></strong></button>
+        : <div className="team-idea-title"><strong><bdi>{idea.title}</bdi></strong></div>}
+      {!open && idea.excerpt && <p><bdi>{idea.excerpt}</bdi></p>}
+      {idea.hidden && <p title={trello('lockedWhy')}>{trello('locked')}</p>}
+      {open && (text === undefined ? <p role="status">{trello('textLoading')}</p>
+        : text === null ? <p role="alert">{trello('textGone')} <button type="button" className="text-button" onClick={() => void read()}>{t.retry}</button></p>
+          : <div className="team-idea-text" tabIndex={0} role="region" aria-label={idea.title}>{text}</div>)}
+    </div>
+    <div className="team-idea-origin">
+      <small>{[idea.list, idea.taken ? t.inBoard : new Date(idea.collectedAt).toLocaleDateString(locale)].filter(Boolean).join(' · ')}</small>
+      {cardId && onOpenCard && <button type="button" className="text-button" aria-label={t.cardLink.replace('{title}', () => idea.title)}
+        onClick={() => onOpenCard(cardId)}>{t.openCard} <ArrowRight size={14} aria-hidden /></button>}
+    </div>
+  </li>;
+}

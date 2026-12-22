@@ -3,6 +3,19 @@ export type TeamTrelloChange =
   | { action:'check'; sourceIds:string[] }
   | { action:'collect'; confirmed:true; items:TeamTrelloItem[] };
 export type TeamTrelloResult = { known:string[]; created:number; skipped:number };
+/** One collected Trello card, as the shared Ideenraum shows it. */
+export type TeamIdeaRow = {
+  id:string; title:string; list:string|null; collectedAt:string;
+  /** Already moved to the board. Without cardId that card is archived or gone. */
+  taken:boolean; cardId?:string;
+  /** Start of the description. Missing without a text or without the right to read it. */
+  excerpt?:string; more?:true;
+  /** The text looks like access data and stays on the team server. */
+  hidden?:true;
+};
+/** texts tells whether this reader may open descriptions at all. */
+export type TeamIdeaList = { projectId:string; texts:boolean; ideas:TeamIdeaRow[] };
+export type TeamIdeaText = { id:string; description:string };
 export type TeamTrelloScope = { projectId:string; workspaceId:string; expectedMemberId:string };
 export type TeamTrelloInput = TeamTrelloScope & (
   | { boardId:string; json?:never }
