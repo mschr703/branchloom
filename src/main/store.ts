@@ -923,8 +923,8 @@ export class StudioStore {
     })();
   }
   card(id: string): Card {
-    return card(required(this.db.prepare('SELECT * FROM cards WHERE id = ? AND id NOT IN (SELECT card_id FROM local_card_trash)')
-      .get(id) as CardRow | undefined, 'Card not found'));
+    // A trashed card stays readable as an archived one, so its runs, proofs and references keep working until it is restored.
+    return card(required(this.db.prepare('SELECT * FROM cards WHERE id = ?').get(id) as CardRow | undefined, 'Card not found'));
   }
   createCard(input: { projectId: string; columnId: string; title: string; description?: string; priority?: CardPriority; labels?: string[] }): Card {
     const destination = this.column(input.columnId);

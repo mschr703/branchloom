@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { CardTrash, TrashedCard, TrashRequest } from '../shared/card-trash';
+import type { Card } from '../shared/types';
 import type { StudioStore } from './store';
 import { syncTasks } from './project-memory-index';
 
@@ -59,6 +60,33 @@ function list(db: Database.Database, projectId: string): CardTrash {
   return { projectId, items: rows.map(row => ({ ...row, archived: Boolean(row.archived) })) };
 }
 
+/** A shared card counts every change, also one that leaves its archive date alone. */
+function touch(db: Database.Database, id: string, now: string) {
+  db.prepare(`UPDATE cards SET updated_at=?, content_revision=content_revision+
+    EXISTS (SELECT 1 FROM team_projects WHERE project_id=cards.project_id) WHERE id=?`).run(now, id);
+}
+
+/** Call within the authorized transaction. The row, its position and its original archive date stay in place. */
+export function putInTrash(store: StudioStore, card: Card, now: string) {
+  const { db } = store;
+  if (!card.archivedAt) store.setCardArchived({ id: card.id, archived: true });
+  else touch(db, card.id, now);
+  const { changes } = db.prepare("DELETE FROM project_memory_sources WHERE project_id=? AND kind='task' AND source_id=?").run(card.projectId, card.id);
+  db.prepare('INSERT INTO local_card_trash(card_id,deleted_at,prior_archive,stamp,indexed) VALUES(?,?,?,?,?)')
+    .run(card.id, now, card.archivedAt, randomUUID(), changes);
+}
+
+/** Returns the card to the board or, if it was archived before, to the archive. */
+export function takeFromTrash(store: StudioStore, projectId: string, id: string, now: string) {
+  const { db } = store;
+  const row = db.prepare('SELECT prior_archive,indexed FROM local_card_trash WHERE card_id=?').get(id) as
+    { prior_archive: string | null; indexed: number };
+  db.prepare('DELETE FROM local_card_trash WHERE card_id=?').run(id);
+  if (row.prior_archive === null) store.setCardArchived({ id, archived: false });
+  else touch(db, id, now);
+  if (row.indexed) syncTasks(store, projectId, id);
+}
+
 /** Moving preserves the actual row, its position, and its original archive date. There is no purge operation. */
 export function localCardTrash(store: StudioStore, input: TrashRequest): CardTrash {
   const db = store.db;
@@ -78,18 +106,11 @@ export function localCardTrash(store: StudioStore, input: TrashRequest): CardTra
         card.updatedAt !== expected.updatedAt || card.archivedAt !== expected.archivedAt) throw Error(changed);
       const preview = store.previewCardDeletion(id);
       if (!preview.canDelete) throw Error(preview.reason ?? changed);
-      if (!card.archivedAt) store.setCardArchived({ id, archived: true });
-      const { changes } = db.prepare("DELETE FROM project_memory_sources WHERE project_id=? AND kind='task' AND source_id=?").run(projectId, id);
-      db.prepare('INSERT INTO local_card_trash(card_id,deleted_at,prior_archive,stamp,indexed) VALUES(?,?,?,?,?)')
-        .run(id, now, card.archivedAt, randomUUID(), changes);
+      putInTrash(store, card, now);
     } else if (input.action === 'restore' && typeof input.stamp === 'string') {
-      const row = db.prepare(`SELECT prior_archive,indexed FROM local_card_trash t JOIN cards c ON c.id=t.card_id
-        WHERE c.project_id=? AND c.id=? AND c.archived_at IS NOT NULL AND t.stamp=?`)
-        .get(projectId, id, input.stamp) as { prior_archive: string | null; indexed: number } | undefined;
-      if (!row) throw Error(changed);
-      db.prepare('DELETE FROM local_card_trash WHERE card_id=?').run(id);
-      db.prepare('UPDATE cards SET archived_at=?,updated_at=? WHERE id=?').run(row.prior_archive, now, id);
-      if (row.indexed) syncTasks(store, projectId, id);
+      if (!db.prepare(`SELECT 1 FROM local_card_trash t JOIN cards c ON c.id=t.card_id
+        WHERE c.project_id=? AND c.id=? AND c.archived_at IS NOT NULL AND t.stamp=?`).get(projectId, id, input.stamp)) throw Error(changed);
+      takeFromTrash(store, projectId, id, now);
     } else throw Error(changed);
     return list(db, projectId);
   }).immediate();

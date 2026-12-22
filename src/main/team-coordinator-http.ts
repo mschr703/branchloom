@@ -27,6 +27,8 @@ import { changeTeamColumn, columnOrderRevision, reorderTeamColumn, teamBoardColu
 import { TEAM_COLUMN_BYTES, TEAM_COLUMN_CONFLICT } from '../shared/team-board-column';
 import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
 import { hasArchiveRequests } from './team-archive-requests';
+import { changeTeamCardTrash, readTeamCardTrash, readTeamTrashEffects } from './team-card-trash';
+import { TRASH_PROTECTED, TRASH_VERSION } from '../shared/team-card-trash';
 import { createReviewTask, reviewTaskSources } from './team-review-task';
 import { checkedReviewCommand } from '../shared/manager-review-task';
 import { ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION } from '../shared/team-card-archive';
@@ -1023,20 +1025,26 @@ export class TeamCoordinatorHttp {
         this.refreshWhiteboard();
         return reply(response, 200, { members: this.whiteboardSelections(projectId) });
       }
-      const cardArchive = /^\/v1\/projects\/([0-9a-f-]{36})\/card-archive$/.exec(path);
+      const cardArchive = /^\/v1\/projects\/([0-9a-f-]{36})\/card-(archive|trash)$/.exec(path);
       if (request.method === 'GET' && cardArchive) {
         const projectId = cardArchive[1]!;
         const before = requestUrl.searchParams.get('before') ?? undefined;
         if (!UUID.test(projectId) || (before !== undefined && !UUID.test(before)) ||
             request.url !== path + (before ? '?before=' + before : '')) throw Error('Invalid request body');
-        return reply(response, 200, readTeamCardArchive(this.store, actorCredential, projectId, before));
+        const read = cardArchive[2] === 'trash' ? readTeamCardTrash : readTeamCardArchive;
+        return reply(response, 200, read(this.store, actorCredential, projectId, before));
       }
-      const archiveCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/(archive|archive-requests)$/.exec(path);
+      const archiveCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/(archive|archive-requests|trash)$/.exec(path);
+      if (request.method === 'GET' && archiveCard?.[3] === 'trash') {
+        if (request.url !== path) throw Error('Invalid request body');
+        return reply(response, 200, readTeamTrashEffects(this.store, actorCredential, archiveCard[1]!, archiveCard[2]!));
+      }
       if (request.method === 'POST' && archiveCard) {
         const command = await body(request);
         if (request.url !== path || command.projectId !== archiveCard[1] || command.cardId !== archiveCard[2])
           throw Error('Invalid request body');
-        const apply = archiveCard[3] === 'archive' ? changeTeamCardArchive : reviewTeamCardArchive;
+        const apply = archiveCard[3] === 'trash' ? changeTeamCardTrash :
+          archiveCard[3] === 'archive' ? changeTeamCardArchive : reviewTeamCardArchive;
         const receipt = apply(this.store, actorCredential, command);
         reply(response, 200, receipt);
         if (!receipt.repeated && receipt.action !== 'reject' && receipt.action !== 'propose')
@@ -1115,6 +1123,8 @@ export class TeamCoordinatorHttp {
             supportsRunSupplements: true,
             cardArchiveVersion: ARCHIVE_VERSION,
             ...(hasArchiveRequests(this.store.db, reader, board[1]!) ? { pendingArchiveRequests: true } : {}),
+            supportsCardTrash: true, cardTrashVersion: TRASH_VERSION,
+            ...(hasArchiveRequests(this.store.db, reader, board[1]!, 'trash') ? { pendingTrashRequests: true } : {}),
             cards: snapshot.cards.map((card) => ({ ...card, revision: revisions.get(card.id) ?? 0,
             archiveStamp: stamps.get(card.id),
             ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
@@ -1617,6 +1627,8 @@ export class TeamCoordinatorHttp {
         reply(response, 502, { error: 'Team manager returned an invalid answer.' });
       } else if (message === ARCHIVE_LIMIT) {
         reply(response, 429, { error: message });
+      } else if (message === TRASH_PROTECTED) {
+        reply(response, 409, { error: message });
       } else if (message === ARCHIVE_LOCKED || message === 'Team card is active. Pause the queue and finish its run before moving it.') {
         reply(response, 423, { error: message });
       } else if (message === 'Team card is active. Pause the queue and finish its run before changing its title.') {

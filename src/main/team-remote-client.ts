@@ -97,6 +97,9 @@ import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validA
   checkedArchiveChange, checkedArchivePage, checkedArchiveQuery,
   checkedArchiveReceipt, checkedArchiveReview, type ArchiveQuery, type TeamArchiveChange, type TeamArchivePage,
   type TeamArchiveReceipt, type TeamArchiveReview } from '../shared/team-card-archive';
+import { checkedTrashCommand, checkedTrashEffects, checkedTrashEffectsQuery, checkedTrashPage, checkedTrashReceipt, TRASH_PROTECTED,
+  TRASH_VERSION, type TeamTrashCommand, type TeamTrashEffects, type TeamTrashPage, type TeamTrashReceipt,
+  type TrashEffectsQuery } from '../shared/team-card-trash';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import { isManagerQuestion, managerQuestionPageSize, markedForOwner, questionsUnsupported, questionChanged,
   discussionCatalogVersion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES, type TeamDiscussionPage,
@@ -232,6 +235,8 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   supportsTableEdits?: boolean;
   supportsCardArchive?: boolean;
   pendingArchiveRequests?: boolean;
+  supportsCardTrash?: boolean;
+  pendingTrashRequests?: boolean;
   supportsWorkflowPlans?: boolean;
   supportsRunSupplements?: boolean;
   supportsReviewTasks?: boolean;
@@ -704,6 +709,7 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
   });
   const columnIds = new Set(columns.map((column) => column.id));
   const archive = item.supportsCardArchive === true && item.cardArchiveVersion === ARCHIVE_VERSION;
+  const trash = archive && item.supportsCardTrash === true && item.cardTrashVersion === TRASH_VERSION;
   const cards = item.cards.map((raw) => {
     const card = record(raw);
     // Older coordinators omit these optional planning fields. Missing means
@@ -792,6 +798,8 @@ export function checkedBoard(value: unknown): CollaborativeTeamBoard {
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
     ...(archive && item.pendingArchiveRequests === true ? { pendingArchiveRequests: true } : {}),
+    ...(trash ? { supportsCardTrash: true } : {}),
+    ...(trash && item.pendingTrashRequests === true ? { pendingTrashRequests: true } : {}),
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
     truncated: item.truncated, recentMemberRuns };
@@ -3031,6 +3039,24 @@ export class TeamRemoteClient {
     return checkedArchiveReceipt(reply, change);
   }
 
+  async cardTrash(input: ArchiveQuery): Promise<TeamTrashPage> {
+    const query = checkedArchiveQuery(input);
+    const path = '/v1/projects/' + query.projectId + '/card-trash' + (query.before ? '?before=' + query.before : '');
+    return checkedTrashPage(await this.projectRead(query, path, undefined, 15_000, 192 * 1024), query);
+  }
+
+  async cardTrashEffects(input: TrashEffectsQuery): Promise<TeamTrashEffects> {
+    const query = checkedTrashEffectsQuery(input);
+    const path = '/v1/projects/' + query.projectId + '/cards/' + query.cardId + '/trash';
+    return checkedTrashEffects(await this.projectRead(query, path, undefined, 15_000, 2048), query);
+  }
+
+  async changeCardTrash(input: TeamTrashCommand): Promise<TeamTrashReceipt> {
+    const change = checkedTrashCommand(input);
+    const path = '/v1/projects/' + change.projectId + '/cards/' + change.cardId + '/trash';
+    return checkedTrashReceipt(await this.projectRead(change, path, { ...change }, 15_000, 2048), change);
+  }
+
   async reorderBoardColumn(input: TeamColumnOrder): Promise<TeamColumnOrderReceipt> {
     const change = checkedColumnOrder(input);
     const { workspaceId, projectId, expectedMemberId } = change;
@@ -3466,11 +3492,13 @@ export class TeamRemoteClient {
       if (detail?.error === 'Team coordination needs review.')
         throw new Error('Bitte die Absprache im Team-Memory prüfen und Branchloom bei Bedarf aktualisieren.');
     }
+    if (response.status === 409 && /\/cards\/[^/]+\/trash$/.test(path) &&
+      record(await limitedJson(response, 2_048))?.error === TRASH_PROTECTED) throw Error(TRASH_PROTECTED);
     if (response.status === 409) throw new Error('Team data changed. Reload before retrying.');
     if (response.status === 413) throw new Error('Whiteboard snapshot is too large for team preview.');
-    if (response.status === 423 && /\/archive(?:-requests)?$/.test(path)) throw Error(ARCHIVE_LOCKED);
-    if (response.status === 429 && path.endsWith('/archive-requests')) throw Error(ARCHIVE_LIMIT);
-    if (response.status === 400 && path.endsWith('/archive-requests')) throw Error(ARCHIVE_INVALID);
+    if (response.status === 423 && /\/(?:archive(?:-requests)?|trash)$/.test(path)) throw Error(ARCHIVE_LOCKED);
+    if (response.status === 429 && /\/(?:archive-requests|trash)$/.test(path)) throw Error(ARCHIVE_LIMIT);
+    if (response.status === 400 && /\/(?:archive-requests|trash)$/.test(path)) throw Error(ARCHIVE_INVALID);
     if (response.status === 423 && path.endsWith('/whiteboard/promotions'))
       throw new Error('Pause the project queue before promoting a Whiteboard draft.');
     if (response.status === 423 && path.endsWith('/cards'))

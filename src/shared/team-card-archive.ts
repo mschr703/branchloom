@@ -22,7 +22,7 @@ export interface ArchiveRequest extends ArchivePreview {
   id: string; cardId: string; title: string; authorName: string; revision: number; reason: string; createdAt: string;
 }
 export interface TeamArchivePage extends ArchiveScope { cards: ArchivedTeamCard[]; next: string | null; requests: ArchiveRequest[] }
-interface ArchiveCommandBase extends ArchiveScope {
+export interface ArchiveCommandBase extends ArchiveScope {
   cardId: string; expectedRevision: number; expectedArchiveStamp: string; mutationId: string; confirmed: true;
 }
 export interface TeamArchiveChange extends ArchiveCommandBase {
@@ -36,23 +36,24 @@ export interface TeamArchiveReceipt {
   cardId: string; mutationId: string; action: TeamArchiveCommand['action']; revision: number; repeated: boolean;
 }
 
-const scopeKeys = ['workspaceId', 'projectId', 'expectedMemberId'];
-function fields(input: unknown, keys: string[]) {
+export const scopeKeys = ['workspaceId', 'projectId', 'expectedMemberId'];
+/** Exact keys only. An unknown field is a protocol error, never silently ignored. */
+export function fields(input: unknown, keys: string[]) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
       Object.keys(input).length !== keys.length || keys.some(key => !Object.hasOwn(input, key))) throw Error(ARCHIVE_INVALID);
   return input as Record<string, unknown>;
 }
-function scope(row: Record<string, unknown>): ArchiveScope {
+export function scope(row: Record<string, unknown>): ArchiveScope {
   const { workspaceId, projectId, expectedMemberId } = row;
   if (!validManagerId(workspaceId) || !validManagerId(projectId) || !validManagerId(expectedMemberId)) throw Error(ARCHIVE_INVALID);
   return { workspaceId, projectId, expectedMemberId };
 }
-const time = (v: unknown): v is string => typeof v === 'string' && v.length === 24 &&
+export const time = (v: unknown): v is string => typeof v === 'string' && v.length === 24 &&
   Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
-const revision = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) &&
+export const revision = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) &&
   v >= 0 && v < Number.MAX_SAFE_INTEGER;
 const title = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 160 && !/[\x00-\x1f\x7f]/.test(v);
-const validReason = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= ARCHIVE_REASON &&
+export const validReason = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= ARCHIVE_REASON &&
   v.trim() === v && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v);
 
 export function checkedArchiveQuery(value: unknown): ArchiveQuery {
@@ -72,7 +73,10 @@ function preview(row: Record<string, unknown>): ArchivePreview {
   return { archiveStamp, columnName, plannedDueDate, completedAt };
 }
 
-export function checkedArchivePage(value: unknown, query: ArchiveQuery): TeamArchivePage {
+type CardRow = Pick<ArchivedTeamCard, 'id' | 'title' | 'revision'> & ArchivePreview;
+/** One bounded page of archived or trashed cards. It belongs to the account that asked, and only its first part carries open requests. */
+export function checkedCardPage<T>(value: unknown, query: ArchiveQuery, keys: string[],
+  extra: (row: Record<string, unknown>) => T): ArchiveScope & { cards: (CardRow & T)[]; next: string | null; requests: ArchiveRequest[] } {
   const row = fields(value, [...scopeKeys, 'cards', 'next', 'requests']);
   const reader = scope(row);
   if (reader.workspaceId !== query.workspaceId || reader.projectId !== query.projectId || reader.expectedMemberId !== query.expectedMemberId ||
@@ -80,12 +84,11 @@ export function checkedArchivePage(value: unknown, query: ArchiveQuery): TeamArc
       row.requests.length > (query.before ? 0 : ARCHIVE_PAGE)) throw Error(ARCHIVE_INVALID);
   const seen = new Set([query.before]);
   const cards = Array.from(row.cards, item => {
-    const row = fields(item, ['id', 'title', 'archivedAt', 'revision', ...previewKeys]);
-    const { id, title: name, archivedAt, revision: version } = row;
-    if (!validManagerId(id) || seen.has(id) || !title(name) || !time(archivedAt) ||
-      !revision(version)) throw Error(ARCHIVE_INVALID);
+    const row = fields(item, ['id', 'title', 'revision', ...keys, ...previewKeys]);
+    const { id, title: name, revision: version } = row;
+    if (!validManagerId(id) || seen.has(id) || !title(name) || !revision(version)) throw Error(ARCHIVE_INVALID);
     seen.add(id);
-    return { id, title: name, archivedAt, revision: version, ...preview(row) };
+    return { id, title: name, ...extra(row), revision: version, ...preview(row) };
   });
   if (row.next !== null && (!validManagerId(row.next) || cards.length !== ARCHIVE_PAGE ||
     row.next !== cards.at(-1)?.id)) throw Error(ARCHIVE_INVALID);
@@ -102,8 +105,15 @@ export function checkedArchivePage(value: unknown, query: ArchiveQuery): TeamArc
   return { ...reader, cards, next: row.next, requests };
 }
 
-const commandKeys = [...scopeKeys, 'cardId', 'expectedRevision', 'expectedArchiveStamp', 'action', 'mutationId', 'confirmed'];
-function commandBase(row: Record<string, unknown>): ArchiveCommandBase {
+export function checkedArchivePage(value: unknown, query: ArchiveQuery): TeamArchivePage {
+  return checkedCardPage(value, query, ['archivedAt'], ({ archivedAt }) => {
+    if (!time(archivedAt)) throw Error(ARCHIVE_INVALID);
+    return { archivedAt };
+  });
+}
+
+export const commandKeys = [...scopeKeys, 'cardId', 'expectedRevision', 'expectedArchiveStamp', 'action', 'mutationId', 'confirmed'];
+export function commandBase(row: Record<string, unknown>): ArchiveCommandBase {
   const { mutationId, cardId, expectedRevision, expectedArchiveStamp, confirmed } = row;
   if (!validManagerId(cardId) || !validManagerId(mutationId) || !revision(expectedRevision) ||
     !validArchiveStamp(expectedArchiveStamp) || confirmed !== true) throw Error(ARCHIVE_INVALID);
@@ -128,11 +138,12 @@ export function checkedArchiveReview(value: unknown): TeamArchiveReview {
   throw Error(ARCHIVE_INVALID);
 }
 
-export function archiveResultRevision(change: TeamArchiveCommand) {
+type Command<A extends string> = Pick<ArchiveCommandBase, 'cardId' | 'mutationId' | 'expectedRevision'> & { action: A };
+export function archiveResultRevision(change: Command<string>) {
   return change.expectedRevision + Number(change.action !== 'reject' && change.action !== 'propose');
 }
 
-export function checkedArchiveReceipt(value: unknown, change: TeamArchiveCommand): TeamArchiveReceipt {
+export function checkedArchiveReceipt<A extends string>(value: unknown, change: Command<A>) {
   const { cardId, mutationId, action, revision, repeated } = fields(value, ['cardId', 'mutationId', 'action', 'revision', 'repeated']);
   if (cardId !== change.cardId || mutationId !== change.mutationId || action !== change.action ||
     revision !== archiveResultRevision(change) || typeof repeated !== 'boolean') throw Error(ARCHIVE_INVALID);

@@ -41,8 +41,11 @@ it.each([false, true])('preserves the original card, column and archive state af
   expect(() => reopened.deleteColumn(card.columnId)).toThrow('Papierkorb');
   expect(reopened.exportProjectPackage(card.projectId).cards).toEqual([]);
   expect(snapshotTeamPlan(reopened, card.projectId).plan.cards).toEqual([]);
-  expect(() => reopened.card(card.id)).toThrow();
-  expect(() => reopened.setCardArchived({ id: card.id, archived: false })).toThrow();
+  // Runs and references may still point at the card, so it reads as archived and accepts no change.
+  expect(reopened.card(card.id).archivedAt).not.toBeNull();
+  expect(() => reopened.updateCard({ id: card.id, title: 'Changed' })).toThrow('wiederherstellen');
+  expect(() => localCardTrash(reopened, trashRequest(reopened.card(card.id)))).toThrow();
+  expect(() => reopened.setCardArchived({ id: card.id, archived: false })).toThrow('Papierkorb');
   expect(() => reopened.db.prepare('UPDATE cards SET archived_at=NULL WHERE id=?').run(card.id)).toThrow('Papierkorb');
   expect(() => reopened.db.prepare('DELETE FROM cards WHERE id=?').run(card.id)).toThrow('Papierkorb');
   expect(() => f.share()).toThrow('Papierkorb');

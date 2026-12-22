@@ -1,0 +1,50 @@
+import type Database from 'better-sqlite3';
+import type { TeamTrashEffects, TrashLinks } from '../shared/team-card-trash';
+
+type Counted = Exclude<keyof TrashLinks, 'other'>;
+/** Only data the team can already read is counted. Everything else merely reports that something is there. */
+const counted: Record<Counted, readonly string[]> = {
+  discussions: ['team_project_messages', 'team_manager_replies', 'team_board_comments', 'team_review_comments', 'team_coordination_messages'],
+  drafts: ['team_card_drafts', 'team_card_planning_requests', 'team_plan_requests', 'team_plan_bundles', 'team_work_area_requests'],
+  dependencies: ['card_run_dependencies', 'whiteboard_edge_dependencies', 'card_splits', 'team_coordination_cards', 'team_workflow_bindings'],
+  proofs: ['team_member_runs', 'design_card_proofs', 'team_review_rooms'],
+};
+/** The card's own history, its import marker and the receipts of its commands go with it. */
+const own = new Set(['local_card_trash', 'card_column_events', 'card_schedule_events', 'team_card_archive_states', 'team_card_archive_requests',
+  'team_card_trash_requests', 'team_card_commands', 'team_card_creations', 'trello_imports', 'team_trello_ideas']);
+/** Rows of a counted parent. They cannot exist without it and would only repeat it as other work. */
+const nested = new Set(['team_card_draft_mutations', 'team_member_run_events', 'team_member_run_checkpoints', 'team_run_system_messages']);
+/** Card IDs inside JSON or text, outside every foreign key. */
+const embedded = [['workflows', 'card_ids_json'], ['notes', 'links_json'], ['project_chat_threads', 'turns_json'],
+  ['team_manager_replies', 'cited_cards_json'], ['team_project_messages', 'body'], ['team_workflow_plans', 'cards_json'],
+  ['integration_batches', 'cards']] as const;
+
+const quoted = (name: string) => '"' + name.replaceAll('"', '""') + '"';
+
+/** Scans the live schema, so a table added later protects its cards until it is listed here on purpose. */
+function linkedTables(db: Database.Database) {
+  const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").pluck().all() as string[];
+  return names.flatMap(name => {
+    const keys = db.pragma(`foreign_key_list(${quoted(name)})`) as { table: string; from: string }[];
+    const columns = db.pragma(`table_info(${quoted(name)})`) as { name: string }[];
+    const links = new Set([...keys.filter(key => key.table === 'cards').map(key => key.from),
+      ...columns.map(column => column.name).filter(column => /(?:^|_)card_id$|^source_card$/.test(column))]);
+    return links.size ? [{ name, where: [...links].map(link => quoted(link) + '=@cardId').join(' OR ') }] : [];
+  });
+}
+
+export function cardLinks(db: Database.Database, projectId: string, cardId: string): TrashLinks & Pick<TeamTrashEffects, 'trello'> {
+  const links = { discussions: 0, drafts: 0, dependencies: 0, proofs: 0, other: false };
+  for (const { name, where } of linkedTables(db)) {
+    if (own.has(name) || nested.has(name)) continue;
+    const kind = (Object.keys(counted) as Counted[]).find(key => counted[key].includes(name));
+    if (kind) links[kind] += db.prepare(`SELECT count(*) FROM ${quoted(name)} WHERE ${where}`).pluck().get({ cardId }) as number;
+    else links.other ||= !!db.prepare(`SELECT 1 FROM ${quoted(name)} WHERE ${where} LIMIT 1`).get({ cardId });
+  }
+  links.other ||= !!db.prepare("SELECT 1 FROM idea_match_links WHERE project_id=? AND source_kind='card' AND source_id=?").get(projectId, cardId) ||
+    embedded.some(([table, column]) => db.prepare(`SELECT 1 FROM ${table} WHERE project_id=? AND instr(${column},?) LIMIT 1`).get(projectId, cardId));
+  // A shared Trello idea remembers its source even without a card. A direct import only knows the card.
+  const trello = db.prepare('SELECT 1 FROM team_trello_ideas WHERE card_id=?').get(cardId) ? 'away' :
+    db.prepare('SELECT 1 FROM trello_imports WHERE card_id=?').get(cardId) ? 'again' : 'none';
+  return { ...links, trello };
+}
