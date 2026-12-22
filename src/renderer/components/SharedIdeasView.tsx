@@ -96,17 +96,18 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     onApplied={() => { setShared(undefined); setPublished(crypto.randomUUID()); }} />;
   return <section className="shared-ideas" aria-label={t.ideas}>
     {!access.writable && planner}
-    {access.writable && <div className="shared-idea-entry">
-      <button type="button" className="secondary-button shared-idea-new" aria-haspopup="dialog" disabled={busy}
+    {access.writable && <header className="shared-idea-entry">
+      <h2>{t.ideas}</h2>
+      <button type="button" className="text-button shared-idea-new" title={t.noAgent} aria-haspopup="dialog" disabled={busy}
         onClick={() => setWriting(true)}><PenLine size={16} aria-hidden />{t.write}</button>
       {access.plan && <TeamTrelloImport scope={{ ...team, projectId }} destination={access.destination}
-        disabled={busy || writing || !!proposal} onShared={setReceipt} />}
+        disabled={busy || writing || !!proposal} onShared={result => { setShared(undefined); setReceipt(result); }} />}
       {!receipt && planner}
       {shared ? <div className="shared-idea-saved" role="status" data-node-id={shared.id}>
         <span><bdi>{shared.title}</bdi> {t.shared}</span>
         {onOpenWhiteboard && <button type="button" className="text-button" disabled={busy}
           onClick={() => onOpenWhiteboard(shared.id)}>{t.openDraft}<ArrowUpRight size={14} aria-hidden /></button>}
-      </div> : <span>{t.noAgent}</span>}
+      </div> : null}
       {receipt && <div className="tt-result">
         <div role="status">
           <strong>{trello('created')} · {receipt.created} / {trello('skipped')} · {receipt.skipped}</strong>
@@ -115,8 +116,8 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
         {planner}
       </div>}
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
-        onDismiss={() => setWriting(false)} onShared={(id, title) => { setShared({ id, title }); setPublished(id); setWriting(false); }} />}
-    </div>}
+        onDismiss={() => setWriting(false)} onShared={(id, title) => { setReceipt(undefined); setShared({ id, title }); setPublished(id); setWriting(false); }} />}
+    </header>}
     {onOpenWhiteboard && typeof window.studio.teamWhiteboard === 'function' &&
       <SharedIdeaList key={published} {...team} projectId={projectId} disabled={busy || writing}
         onOpenWhiteboard={onOpenWhiteboard} onOpenCard={onOpenCard} />}

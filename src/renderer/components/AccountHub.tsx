@@ -11,6 +11,7 @@ import { cloudAccountError, useCloudOrigin } from './TeamCloudAccount';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
 import type { AccountTarget, AccountPage } from './AccountEntry';
 import { AccountDirectory, accountTeams, type AccountTeam } from './AccountDirectory';
+import { AccountBeta } from './AccountBeta';
 import { AccountTeamAdmin } from './AccountTeamAdmin';
 import { AccountSecurity } from './AccountSecurity';
 import { teamAccountText } from './team-account-language';
@@ -19,7 +20,7 @@ import { DevicePairing } from './DevicePairing';
 import { SharePlan } from './SharePlan';
 import './account-hub.css';
 
-type Page = AccountPage | 'manage' | 'edit' | 'publish' | 'logout' | 'confirmLocal' | 'host' | 'transfer' | 'security';
+type Page = AccountPage | 'manage' | 'edit' | 'publish' | 'logout' | 'confirmLocal' | 'host' | 'transfer' | 'security' | 'redeemBeta';
 type Props = {
   target: AccountTarget; personal: PersonalAccount | null; replace: (value: PersonalAccount | null) => void;
   reload: () => Promise<PersonalAccount | null>; projects: Project[]; activeId: string | null;
@@ -65,6 +66,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const available = projects.filter(p => !local.some(team => team.projects.some(localProject => localProject.id === p.id)));
   const [attempt, setAttempt] = useState(0);
   const [accountOffline, setAccountOffline] = useState(false);
+  const [betaLogin, setBetaLogin] = useState(false);
   const [pending, setPending] = useState<Awaited<ReturnType<StudioAPI['pendingTeamTransfers']>>>([]);
   useEffect(() => {
     if (page !== 'share') return;
@@ -82,6 +84,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     directoryGeneration.current++;
     setError(''); setNotice('');
     setPage(next);
+    if (next === 'teams' || next === 'redeemBeta') setBetaLogin(false);
     if (next === 'teams') {
       setConnectingDevice(false); setCode(''); setHost(''); setProjectId(''); setSelected(null);
     }
@@ -96,7 +99,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     const previous = previousPerson.current;
     previousPerson.current = person?.id;
     if (previous && previous !== person?.id &&
-        (selected?.source === 'personal' || page === 'security' || page === 'logout')) go('teams');
+        (selected?.source === 'personal' || page === 'security' || page === 'logout' || page === 'redeemBeta')) go('teams');
   }, [person?.id, selected, page, go]);
   useLayoutEffect(() => {
     if (page !== 'manage' || !selected || selected.source === 'local') return;
@@ -109,6 +112,11 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   }, [checked, selected, page, personal, go, language]);
   const onCode = (value: string) => { setCode(value); go(person ? 'join' : 'login'); };
   const errorMessage = (reason: unknown) => {
+    if (page === 'redeemBeta') {
+      if (String(reason).includes('CLOUD_LIMIT')) return t('betaLimit');
+      if (String(reason).includes('CLOUD_UNAVAILABLE')) return t('betaRetry');
+      if (String(reason).includes('CLOUD_INVALID')) return t('betaUnavailable');
+    }
     if (String(reason).includes('CLOUD_NAME')) return t('exists');
     if (page === 'join' && code && String(reason).includes('CLOUD_CONFLICT')) return t('inviteConflict');
     if (/CLOUD_CONFLICT|CLOUD_EXPIRED/.test(String(reason))) return t('changed');
@@ -177,12 +185,14 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         onSignedOut(connections.filter(c => c.personal).map(c => c.workspaceId));
         close(); return;
       }
-      if ((action.action === 'login' || action.action === 'register') && code) go('join');
+      if ((action.action === 'login' || action.action === 'register') && betaLogin) go('redeemBeta');
+      else if ((action.action === 'login' || action.action === 'register') && code) go('join');
       else if ((action.action === 'login' || action.action === 'register') && projectId) go('share');
       else {
         go('teams');
         if (action.action === 'share') setNotice(t('published'));
         if (action.action === 'accept') setNotice(a.joined);
+        if (action.action === 'activateBeta') setNotice(t('betaActive'));
       }
     });
   }
@@ -286,8 +296,17 @@ export function AccountHub({ target, personal, replace, reload, projects, active
 
   function content() {
     if (loading) return <p role="status">{t('checking')}</p>;
+    if (page === 'redeemBeta') return person ?
+      <AccountBeta key={person.id + '/' + person.revision} profile={person} busy={busy} submit={submit}
+        clearError={clearError} join={() => go('join')} /> :
+      <div className="account-form">
+        <p>{t('betaSignIn')}</p>
+        <button type="button" className="primary-button" onClick={() => { setBetaLogin(true); go('login'); }}>{t('login')}</button>
+        <button type="button" className="text-button" onClick={() => { setBetaLogin(true); go('register'); }}>{t('register')}</button>
+      </div>;
     if (page === 'login' || page === 'register') {
       if (loginMode === 'unknown') return error ? null : <p role="status">{t('checking')}</p>;
+      if (betaLogin && loginMode === 'legacy') return <p role="alert">{t('betaUnavailable')}</p>;
       if (loginMode === 'legacy') return <>
         <p>{t('legacy')}</p>
         <TeamWorkspaceSettings mode="start" joinOnly startLogin={page === 'login'} onBusyChange={setBusy}
@@ -369,6 +388,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       {!waiting && <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>}
     </div>;
     return <AccountDirectory personal={personal} teams={teams} go={go} open={open} accountOffline={accountOffline}
+      canRedeem={!!origin && !accountOffline && !error}
       showCloudBeta={!!origin && !error && !accountOffline && !personal?.inactiveOwnedTeams?.length && !owners.some(team => team.source !== 'local') &&
         !connections.some(row => !row.personal && row.role === 'owner' && row.coordinatorUrl === origin + '/cloud')}
       add={team => { setSelected(team); setProjectId(''); go('share'); }}

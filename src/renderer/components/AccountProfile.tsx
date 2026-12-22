@@ -120,7 +120,7 @@ export function PersonalInvite({ profile, code, back, busy, submit, clearError, 
   const language = useUiLanguage();
   const t = accountText(language);
   const a = teamAccessText[language];
-  const [preview, setPreview] = useState<AccountInvitation | null>(null);
+  const [preview, setPreview] = useState<Exclude<AccountInvitation, { kind:'beta' }> | null>(null);
   const [error, setError] = useState<'' | 'inviteFull' | 'inviteMember' | 'inviteConflict' | 'invalidCode' | 'checkFailed'>('');
   const [name, setName] = useState(profile.displayName);
   const [picture, setPicture] = useState(false);
@@ -129,6 +129,7 @@ export function PersonalInvite({ profile, code, back, busy, submit, clearError, 
     let live = true;
     setPreview(null); setError(''); setPicture(false);
     void window.studio.inspectAccountInvitation(profile.id, code).then(invitation => {
+      if (invitation.kind === 'beta') throw new Error('CLOUD_INVALID');
       if (live) setPreview(invitation);
     }).catch(reason => {
       if (!live) return;

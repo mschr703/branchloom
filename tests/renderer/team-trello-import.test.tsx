@@ -86,6 +86,9 @@ afterEach(async () => {
 
 it('opens the saved account, previews the chosen board and shares only after confirmation', async () => {
   await render();
+  expect(document.querySelectorAll('.team-trello-trigger')).toHaveLength(1);
+  expect(get('.team-trello-trigger').textContent).toBe('Importieren');
+  expect(get('.team-trello-trigger').title).toBe('Trello importieren');
   await click('.team-trello-trigger');
   expect(login).not.toHaveBeenCalled();
   expect(boards).toHaveBeenCalledOnce();
@@ -105,6 +108,43 @@ it('opens the saved account, previews the chosen board and shares only after con
     confirmed: true, sourceIds: ['s-0'] });
   expect(get('.tt-result .pp-open')).toBeTruthy();
   expect(plan).not.toHaveBeenCalled();
+});
+
+it('shows selections hidden by a new list filter and lets the user keep just those matches', async () => {
+  await render();
+  await click('.team-trello-trigger');
+  await click(primary);
+  await click('.tt-dialog .pp-actions input');
+  await act(async () => {
+    const list = get<HTMLSelectElement>('.tt-dialog .pp-tools select');
+    list.value = 'Later'; list.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(get('.tt-dialog .pp-actions [role="status"]').textContent).toContain('41');
+  await click('.tt-dialog .pp-actions button:last-child');
+  await click(primary);
+  expect(get('.tt-dialog .pp-summary').textContent).toContain('Later');
+  expect(get('.tt-dialog .pp-summary').textContent).not.toContain('Inbox');
+  expect(accept).not.toHaveBeenCalled();
+  await click(primary);
+  expect(accept).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceIds: ['s-44'] }));
+});
+
+it('disconnects the shared device login only on explicit confirmation and keeps the file picker available', async () => {
+  const disconnectTrello = vi.fn().mockResolvedValue(undefined);
+  Object.assign(window.studio, { disconnectTrello });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    await render();
+    await click('.team-trello-trigger');
+    await click('.tt-account .text-button');
+    expect(disconnectTrello).not.toHaveBeenCalled();
+    await click('.tt-account .text-button');
+    expect(disconnectTrello).toHaveBeenCalledOnce();
+    expect(document.querySelector('.tt-account')).toBeNull();
+    expect(get(primary).textContent).toContain('Mit Trello anmelden');
+    expect(get<HTMLInputElement>(picker).disabled).toBe(false);
+    expect(login).not.toHaveBeenCalled();
+  } finally { confirm.mockRestore(); }
 });
 
 it('cancels the browser login, ignores a late result and lets an admin try again', async () => {

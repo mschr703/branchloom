@@ -169,6 +169,48 @@ it('never merges a login by matching name and does not overwrite a different exi
   expect(await f.store.get(workspaceId)).toEqual(existing);
 });
 
+it('confirms a beta separately and keeps the same private receipt for a lost reply', async () => {
+  const f = fixture();
+  await f.client.account(f.login);
+  const code = 'BLB1.' + token();
+  const preview = { kind:'beta', workspaceId:randomUUID(), workspaceName:'New team', projectName:'Demo',
+    days:30, seats:5, projectLimit:3, redeemBy:new Date(Date.now()+3600000).toISOString(), previewToken:token() };
+  for (const bad of [{ kind:'invite' }, { days:31 }, { seats:6 }, { projectLimit:2 }, { cost:1 },
+    { redeemBy:'2020-01-01T00:00:00.000Z' }]) {
+    f.fetcher.mockResolvedValueOnce(Response.json({ ...preview, ...bad }));
+    await expect(f.client.inspect(f.account.id, code)).rejects.toThrow('CLOUD_INVALID');
+  }
+  f.fetcher.mockResolvedValueOnce(Response.json({ ...preview, projectName:code }));
+  await expect(f.client.inspect(f.account.id,code)).rejects.toThrow('CLOUD_UNAVAILABLE');
+  f.fetcher.mockResolvedValueOnce(Response.json(preview));
+  const shown = await f.client.inspect(f.account.id,code);
+  expect(f.fetcher.mock.calls.at(-1)![0]).toBe(origin + '/cloud/identity/beta/preview');
+  expect(shown.kind).toBe('beta');
+  const activation = { action:'activateBeta' as const, accountId:f.account.id, previewId:shown.previewId, confirmed:true as const };
+  const attempts = f.fetcher.mock.calls.length;
+  await expect(f.client.account({ ...activation, accountId:randomUUID() })).rejects.toThrow('CLOUD_CONFLICT');
+  await expect(f.client.account({ ...activation, previewId:randomUUID() })).rejects.toThrow('CLOUD_INVALID');
+  await expect(f.client.account({ ...activation, action:'accept', displayName:'Sam', sharePicture:false })).rejects.toThrow('CLOUD_INVALID');
+  expect(f.fetcher.mock.calls.length).toBe(attempts);
+  f.fetcher.mockRejectedValueOnce(new Error('Lost response'));
+  await expect(f.client.account(activation)).rejects.toThrow('CLOUD_UNAVAILABLE');
+  const accepted = { account:f.account, teams:[...f.teams, { ...f.teams[0], workspaceId:preview.workspaceId,
+    access:{ status:'active', kind:'beta', seats:5, used:1, projectLimit:3,
+      endsAt:new Date(Date.now()+30*86400000).toISOString() } }] };
+  f.fetcher.mockResolvedValueOnce(Response.json(accepted));
+  expect(await f.client.account(activation)).toEqual(accepted);
+  const submitted = f.fetcher.mock.calls.slice(-2);
+  expect(submitted.every(([url,opts]) => url === origin + '/cloud/identity/beta/accept' &&
+    String(opts.body) === JSON.stringify({ code, previewToken:preview.previewToken, confirmed:true }))).toBe(true);
+  for (const secret of [preview.previewToken,code.slice(5)]) {
+    expect(JSON.stringify(shown).includes(secret)).toBe(false);
+    expect(f.secure.encryptStringAsync.mock.calls.some(([value]) => value.includes(secret))).toBe(false);
+  }
+  await expect(f.client.account(activation)).rejects.toThrow('CLOUD_INVALID');
+  const normal = await f.client.inspect(f.account.id, f.invitation);
+  await expect(f.client.account({ ...activation, previewId:normal.previewId })).rejects.toThrow('CLOUD_INVALID');
+});
+
 it('keeps the preview token in main, binds the chosen team and blocks replay and privilege changes', async () => {
   const f = fixture();
   await f.client.account(f.login);

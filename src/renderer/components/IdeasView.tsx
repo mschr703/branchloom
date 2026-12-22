@@ -389,7 +389,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     <ProjectViewTabs active="ideas" onNavigate={navigateTo} disabled={busy || !onNavigate} language={language} />
     <header className="ideas-heading"><p>{t.intro}</p>
       <div className="ideas-import-actions">
-        <button className="secondary-button ideas-trello-entry" type="button" onClick={() => setShowTrelloImport(true)}
+        <button className="text-button ideas-trello-entry" type="button" aria-haspopup="dialog" onClick={() => setShowTrelloImport(true)}
           disabled={busy || dirty} title={dirty ? t.saveTrello : t.importTrello}><ArrowDownToLine size={15} aria-hidden="true" /> {t.trello}</button>
         {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} className="secondary-button"
           disabled={busy || dirty || loading || selectionMessagePending || !!message.trim()}

@@ -9,6 +9,7 @@ import { reviewCopy } from './board-review-language';
 import { planningText } from './project-planning-language';
 import { PlanningSearch, usePlanPages } from './ProjectPlanningList';
 import { teamTrelloText } from './team-trello-import-language';
+import { ideasCopy } from './ideas-language';
 import './project-planning.css';
 import './team-trello-import.css';
 
@@ -20,7 +21,7 @@ type Props = {
   onShared: (receipt: TeamTrelloReceipt) => void;
 };
 type Source = { input: TeamTrelloInput; name: string; preview: TrelloImportPreview };
-type Issue = 'tooLarge' | 'failed' | 'uncertain' | 'expired' | 'connectFailed' | 'boardsFailed' | 'boardFailed' | 'changed';
+type Issue = 'tooLarge' | 'failed' | 'uncertain' | 'expired' | 'connectFailed' | 'disconnectFailed' | 'boardsFailed' | 'boardFailed' | 'changed';
 const needsLogin = (error: unknown) =>
   /Trello-Zugriff abgelaufen|neu verbinden|Trello ist noch nicht verbunden|TRELLO_AUTH|TRELLO_EXPIRED/i.test(String(error));
 const duplicate = (card: TrelloImportCard) => !!(card.importedIdeaId || card.importedCardId);
@@ -36,12 +37,13 @@ function readExport(file: File) {
 }
 
 export function TeamTrelloImport(props: Props) {
-  const t = teamTrelloText(useUiLanguage());
+  const language = useUiLanguage();
   const [open, setOpen] = useState(false);
   if (typeof window === 'undefined' || !window.studio?.previewTeamTrelloIdeas || !window.studio.acceptTeamTrelloIdeas) return null;
   return <>
-    <button className="secondary-button team-trello-trigger" type="button" disabled={props.disabled} aria-haspopup="dialog"
-      onClick={() => setOpen(true)}><ArrowDownToLine size={16} aria-hidden />{t('title')}</button>
+    <button className="text-button team-trello-trigger" type="button" disabled={props.disabled} aria-haspopup="dialog"
+      title={teamTrelloText(language)('title')} onClick={() => setOpen(true)}>
+      <ArrowDownToLine size={16} aria-hidden />{ideasCopy[language].trello}</button>
     {open && createPortal(<TeamImportDialog {...props}
       key={JSON.stringify([props.scope.workspaceId, props.scope.projectId, props.scope.expectedMemberId])} close={() => setOpen(false)} />, document.body)}
   </>;
@@ -56,7 +58,7 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
   const alive = useRef(false);
   const lock = useRef(false);
   const [source, setSource] = useState<Source>();
-  const [pending, setPending] = useState<'loading' | 'sharing' | 'boards' | 'signIn' | 'cancel'>();
+  const [pending, setPending] = useState<'loading' | 'sharing' | 'boards' | 'signIn' | 'cancel' | 'disconnect'>();
   const [error, setError] = useState<Issue>();
   const [connection, setConnection] = useState<TrelloConnectionStatus>();
   const [available, setAvailable] = useState(false);
@@ -87,6 +89,8 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
     return !term || [card.title, card.listName, card.description].some(text => text?.toLocaleLowerCase().includes(term));
   });
   const open = matches.filter(card => valid(card) && !card.archived);
+  const outside = chosen.length - matches.filter(card => selected.has(card.sourceId)).length;
+  const chosenLists = new Set(chosen.map(card => card.listName).filter(Boolean));
   const all = !!open.length && open.every(card => selected.has(card.sourceId));
   const pages = usePlanPages(language, matches.length, JSON.stringify([checking, filter, list, query, source?.preview.fingerprint]));
 
@@ -151,6 +155,18 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
     try { await window.studio.cancelTrelloSignIn(); }
     catch { if (id === request.current) setError('connectFailed'); }
     finally { if (id === request.current) setPending(undefined); }
+  }
+
+  async function disconnect() {
+    if (busy || !window.confirm(t('confirmDisconnect'))) return;
+    const id = ++request.current;
+    setPending('disconnect');
+    try {
+      await window.studio.disconnectTrello();
+      if (request.current !== id) return;
+      reset(); setConnection(undefined); setBoards([]); setBoardId('');
+    } catch { if (request.current === id) setError('disconnectFailed'); }
+    finally { if (request.current === id) setPending(undefined); }
   }
 
   async function load(choice: File | TrelloBoardSummary | Source) {
@@ -225,10 +241,12 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
     </div>}
     {!source ? <>
       <div className="tt-intro">
-        {pending ? <p role="status">{t(pending === 'loading' ? 'loading' : pending === 'boards' ? 'boardsLoading' : 'waiting')}</p>
+        {pending ? <p role="status">{t(pending === 'loading' || pending === 'disconnect' ? 'loading' : pending === 'boards' ? 'boardsLoading' : 'waiting')}</p>
           : connection?.connected ? <>
             <div className="tt-account">
               <span>{t('connected')}{connection.memberName && <> · <bdi>{connection.memberName}</bdi></>}</span>
+              {typeof window.studio.disconnectTrello === 'function' && <button className="text-button" type="button"
+                disabled={disabled} onClick={() => void disconnect()}>{t('disconnect')}</button>}
               {board && <button className="icon-button" disabled={disabled} onClick={() => void connect(false)} type="button"
                 title={b('reload')} aria-label={b('reload')}><RefreshCw size={16} aria-hidden /></button>}
             </div>
@@ -258,7 +276,11 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
       <div className="pp-summary">
         {checking ? <>
           <p>{t('permission')}</p>
-          <small>{p('selected')} · {chosen.length} / {b('archived')} · {chosen.filter(card => card.archived).length}</small>
+          <small>{p('selected')} · {chosen.length} / {b('archived')} · {chosen.filter(card => card.archived).length}
+            {' / '}{t('empty')} · {chosen.filter(card => !card.description.trim()).length}</small>
+          {!!chosenLists.size && <details>
+            <summary>{t('fromLists')} · {chosenLists.size}</summary><bdi>{[...chosenLists].join(', ')}</bdi>
+          </details>}
         </> : <>
           <p><b>{boardCount(language, 'cards', cards.length)}</b>
             <span>{t('available')} · {eligible.length}</span><span>{b('archived')} · {cards.filter(card => card.archived).length}</span>
@@ -284,6 +306,13 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
               ref={el => { if (el) el.indeterminate = !all && open.some(card => selected.has(card.sourceId)); }}
               onChange={event => mark(open, event.currentTarget.checked)} />{t('all')} ({open.length})</label>
             {!!chosen.length && <button type="button" className="text-button" onClick={() => setSelected(new Set())}>{b('clear')}</button>}
+            {outside > 0 && <>
+              <span role="status">{t('outside')} · {outside}</span>
+              <button type="button" className="text-button" disabled={busy}
+                onClick={() => setSelected(new Set(matches.filter(card => selected.has(card.sourceId)).map(card => card.sourceId)))}>
+                {t('keepMatches')}
+              </button>
+            </>}
           </div>
         </>}
         <div className="pp-scroll" ref={pages.scroll}>

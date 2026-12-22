@@ -5,7 +5,9 @@
 .ideas-import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; max-width: 100%; }
 .ideas-heading:has(.pp-open) { flex-wrap: wrap; gap: 12px 24px; }
 .ideas-heading:has(.pp-open) p { flex: 1 1 324px; }
-.ideas-heading .ideas-trello-entry { display: inline-flex; align-items: center; gap: 7px; min-height: 35px; font-size: 12px; }
+.ideas-heading .ideas-trello-entry { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; font-size: 14px; }
+.ideas-heading .ideas-trello-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 650px) { .ideas-heading .ideas-trello-entry { min-height: 44px; } }
 
 /* The writing surface is open; only saved notes become cards. */
 .ideas-editor { padding: 16px 0 16px; border-bottom: 1px solid var(--border); }

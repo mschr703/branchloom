@@ -10,7 +10,9 @@
 .tt-dialog .tt-intro { padding: 20px 24px; line-height: 1.5; }
 .tt-dialog .tt-intro > p:last-child { color: var(--muted); margin-top: 12px; }
 .tt-dialog .tt-account, .tt-dialog .tt-file { display: flex; gap: 6px; align-items: center; }
-.tt-dialog .tt-account { justify-content: space-between; margin-bottom: 8px; }
+.tt-dialog .tt-account { flex-wrap: wrap; margin-bottom: 8px; }
+.tt-dialog .tt-account span { margin-right: auto; overflow-wrap: anywhere; }
+.tt-dialog .pp-summary details { max-height: 12dvh; overflow: auto; overflow-wrap: anywhere; font-size: 13px; }
 .tt-dialog .tt-account .icon-button, .tt-dialog .tt-file svg { flex: none; }
 .tt-dialog .tt-intro select { min-height: 38px; text-overflow: ellipsis; }
 .tt-dialog[data-compact] > footer button { white-space: normal; }

@@ -74,6 +74,10 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
   const currentPage = Math.min(page, pageCount - 1);
   const shown = matching.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const selectedOnPage = shown.filter((card) => selectedIds.includes(card.sourceId)).length;
+  const selectedMatches = useMemo(() => {
+    const ids = new Set(matching.map(card => card.sourceId));
+    return selectedIds.filter(id => ids.has(id));
+  }, [matching, selectedIds]);
   const sourceLists = useMemo(() => [...new Map(preview?.cards.filter((card) => card.listId).map((card) => [card.listId!, card.listName ?? 'Unbenannte Liste']) ?? [])], [preview]);
 
   useEffect(() => { if (cardListRef.current) cardListRef.current.scrollTop = 0; }, [currentPage, filter, preview]);
@@ -254,6 +258,12 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
         <p className="field-help">{ideasTarget ? 'Die Auswahl landet als Ideen im lokalen Ideenraum. Dort kannst du jede Idee bearbeiten oder mit einem Agenten besprechen und sie erst danach ins Kanban übernehmen. Trello-Liste und benannte Labels stehen in den Notizen.' : `${columnByListId ? 'Die gewählten Karten kommen in die zugeordnete Zielspalte ihrer Trello-Liste.' : 'Alle gewählten Karten kommen in die gewählte Zielspalte.'} Archivierte Trello-Karten bleiben beim Import archiviert.`} Archivierte Trello-Karten sind zunächst abgewählt. Ein Import startet keine Agenten automatisch.</p>
         <div className="trello-selection-row"><span>{selectedIds.length} insgesamt ausgewählt · {selectedOnPage} auf dieser Seite</span><button className="text-button" type="button" onClick={() => setSelectedIds([])} disabled={busy !== null || selectedIds.length === 0}>Auswahl leeren</button><button className="text-button" type="button" onClick={() => setSelectedIds((old) => [...new Set([...old, ...shown.filter(importable).map((card) => card.sourceId)])])} disabled={busy !== null || shown.length === 0}>Seite auswählen</button></div>
         <label className="sr-only" htmlFor="trello-filter">Karten filtern</label><input id="trello-filter" value={filter} onChange={(event) => { setFilter(event.target.value); setPage(0); }} placeholder="Titel, Beschreibung, Liste oder Label filtern…" />
+        {selectedMatches.length < selectedIds.length && <div className="trello-selection-row">
+          <span role="status">Außerhalb des Filters ausgewählt · {selectedIds.length - selectedMatches.length}</span>
+          <button type="button" className="text-button" disabled={busy !== null} onClick={() => setSelectedIds(selectedMatches)}>
+            Nur Treffer behalten
+          </button>
+        </div>}
         <div ref={cardListRef} className="trello-card-list" aria-label="Trello-Karten in der Vorschau">{shown.map((card) => <div className="trello-preview-item" key={card.sourceId}>
           <TrelloCardRow card={card} checked={selectedIds.includes(card.sourceId)} disabled={busy !== null} onToggle={() => toggle(card.sourceId)} />
           {ideasTarget && card.importedIdeaId ? <button className="text-button" type="button" disabled={busy !== null} onClick={() => void compareSource(card.sourceId)}>Quelle und Idee vergleichen</button> : null}

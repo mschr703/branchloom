@@ -54,7 +54,7 @@ export function accountTeams(local: Awaited<ReturnType<StudioAPI['localTeamDirec
   });
 }
 
-function CloudBeta() {
+function CloudBeta({ redeem }: { redeem: () => void }) {
   const t = accountText(useUiLanguage());
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -70,16 +70,19 @@ function CloudBeta() {
     <h3>{t('cloudBeta')}</h3>
     <p>{t('cloudBenefit')}</p>
     <p>{t('cloudNews')}</p>
-    <button className="text-button" type="button" disabled={opening} title={url} onClick={() => void visit()}>
-      {t('discord')}<ArrowUpRight size={15} aria-hidden="true" />
-    </button>
+    <div className="account-actions">
+      <button className="text-button" type="button" disabled={opening} title={url} onClick={() => void visit()}>
+        {t('discord')}<ArrowUpRight size={15} aria-hidden="true" />
+      </button>
+      <button className="text-button" type="button" onClick={redeem}>{t('redeemBeta')}</button>
+    </div>
     {failed && <p role="alert">{t('discordError')} <bdi>{url}</bdi></p>}
   </section>;
 }
 
-export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut, showCloudBeta, accountOffline }: {
-  personal: PersonalAccount | null; teams: AccountTeam[]; showCloudBeta?: boolean; accountOffline?: boolean;
-  go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security') => void;
+export function AccountDirectory({ personal, teams, go, open, publish, add, signedOut, showCloudBeta, canRedeem, accountOffline }: {
+  personal: PersonalAccount | null; teams: AccountTeam[]; showCloudBeta?: boolean; canRedeem?: boolean; accountOffline?: boolean;
+  go: (page: 'edit' | 'join' | 'login' | 'register' | 'devices' | 'logout' | 'security' | 'redeemBeta') => void;
   open: (team: AccountTeam, id?: string) => void; publish: (team: AccountTeam) => void;
   add: (team: AccountTeam) => void; signedOut: () => void;
 }) {
@@ -90,7 +93,7 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
   const person = personal?.account;
   const inactive = accountOffline ? [] : personal?.inactiveOwnedTeams ?? [];
   const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
-  const until = (key: 'accessUntil' | 'viaTeam' | 'accessExpired' | 'accessPaused', end: string) =>
+  const until = (key: 'accessUntil' | 'betaUntil' | 'viaTeam' | 'accessExpired' | 'accessPaused', end: string) =>
     <time dateTime={end}>{t(key).replace('{date}', date.format(new Date(end)))}</time>;
   return <div className="account-directory">
     {person ? <div className="account-line">
@@ -129,7 +132,7 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
                 <strong>{team.label ?? team.workspaceName}{team.source === 'cloud' && ' · ' + team.displayName}</strong>
                 <small>{local ? t('onDevice') : team.source === 'remote' ? a.team : 'Cloud'} · {roles[team.role]}</small>
                 {team.source === 'personal' && <small>
-                  {access ? until(owner ? 'accessUntil' : 'viaTeam', access.endsAt) : t('accessUnknown')}
+                  {access ? until(owner ? access.kind === 'beta' ? 'betaUntil' : 'accessUntil' : 'viaTeam', access.endsAt) : t('accessUnknown')}
                 </small>}
                 {owner && access?.seats && access.used && <small>
                   {t('seats')} {access.seats - access.used}/{access.seats}
@@ -168,7 +171,10 @@ export function AccountDirectory({ personal, teams, go, open, publish, add, sign
       </div>)}
       <p>{t('inactiveHelp')}</p>
     </section>}
-    {showCloudBeta && <CloudBeta />}
+    {showCloudBeta && <CloudBeta redeem={() => go('redeemBeta')} />}
+    {!showCloudBeta && canRedeem && <div className="account-line">
+      <button className="text-button" type="button" onClick={() => go('redeemBeta')}>{t('redeemBeta')}</button>
+    </div>}
     <LocalPlanBackups />
     <OpenPlanCopy />
     {person && <div className="account-line">

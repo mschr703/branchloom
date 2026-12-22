@@ -11,7 +11,7 @@ export interface Membership {
   displayName: string;
   role: TeamRole;
   projects: Array<{ id: string; name: string }>;
-  access?: { status: 'active'; endsAt: string; seats?: number; used?: number; projectLimit?: number };
+  access?: { status: 'active'; endsAt: string; seats?: number; used?: number; projectLimit?: number; kind?: 'beta' };
 }
 
 export interface PersonalAccount {
@@ -29,7 +29,21 @@ export type AccountAction =
   | { action: 'logout'; accountId: string }
   | { action: 'profile'; accountId: string; expectedRevision: number; displayName: string; picture: string | null }
   | { action: 'share'; accountId: string; expectedRevision: number; workspaceId: string }
+  | { action: 'activateBeta'; accountId: string; previewId: string; confirmed: true }
   | { action: 'accept'; accountId: string; previewId: string; displayName: string; sharePicture: boolean };
 
-export interface AccountInvitation extends CloudInvitationPreview { workspaceId: string; previewId: string }
+export const betaTeamCode = (code: string) => /^BLB1\.[A-Za-z0-9_-]{43}$/.test(code);
+export interface BetaTeamPreview {
+  kind: 'beta';
+  workspaceId: string;
+  workspaceName: string;
+  projectName: string;
+  previewId: string;
+  redeemBy: string;
+  days: 30;
+  seats: 5;
+  projectLimit: 3;
+}
+export type AccountInvitation = BetaTeamPreview |
+  (CloudInvitationPreview & { kind?: 'invite'; workspaceId: string; previewId: string });
 export interface OpenMembership { accountId: string; workspaceId: string; expectedMemberId: string }

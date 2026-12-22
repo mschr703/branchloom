@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { randomBytes } from 'node:crypto';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -208,7 +209,8 @@ it.each(LANGUAGE_OPTIONS)('offers Cloud beta news to members without their own h
   expect(note.querySelector('h3')?.textContent).toBe(labels('cloudBeta'));
   expect(note.textContent).toContain(labels('cloudBenefit'));
   expect(note.textContent).toContain(labels('cloudNews'));
-  expect(note.querySelectorAll('button, input, a')).toHaveLength(1);
+  expect(note.querySelectorAll('button, input, a')).toHaveLength(2);
+  expect(button(labels('redeemBeta'), note)).toBeTruthy();
   expect(button(labels('discord'), note).title).toBe('https://discord.gg/cFXXkQjUV6');
   expect(button(labels('join'))).toBeTruthy();
   expect(button(labels('devices'))).toBeTruthy();
@@ -243,8 +245,73 @@ it('does not advertise a Cloud entry when the service is not configured', async 
   api.cloudAccountOrigin.mockResolvedValue(null);
   await render();
   expect(host.querySelector('.account-cloud-beta')).toBeNull();
+  expect(button(t('redeemBeta'))).toBeFalsy();
   expect(button(t('join'))).toBeTruthy();
   expect(button(t('devices'))).toBeTruthy();
+});
+
+it.each(LANGUAGE_OPTIONS)('keeps a trial separate from an invitation until explicit confirmation in $value', async ({ value }) => {
+  const { host, api, render, click, button, actions } = setup({ page:'teams' }, signedIn, value);
+  const copy = accountText(value);
+  const trial = 'BLB1.' + randomBytes(32).toString('base64url');
+  const preview = { kind:'beta', workspaceId:'new-team', workspaceName:'Spring Studio', projectName:'Demo',
+    days:30, seats:5, projectLimit:3, redeemBy:new Date(Date.now()+3600000).toISOString(), previewId:'trial-view' };
+  const endsAt = new Date(Date.now()+30*86400000).toISOString();
+  const result = { ...signedIn, teams:[...signedIn.teams, { ...mine, workspaceId:preview.workspaceId,
+    workspaceName:preview.workspaceName, access:{ kind:'beta', status:'active', seats:5, used:1, projectLimit:3, endsAt } }] };
+  await render();
+  await click(copy('redeemBeta'));
+  const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+  input.value = 'BLC1.' + randomBytes(32).toString('base64url');
+  await click(copy('betaCheck'));
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(copy('betaWrongCode'));
+  expect(button(copy('join'))).toBeTruthy();
+  expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+  expect(input.value).toBe('');
+  api.inspectAccountInvitation.mockResolvedValueOnce(preview);
+  input.value = trial;
+  await click(copy('betaCheck'));
+  expect(input.value).toBe('');
+  expect(host.textContent!.includes(trial)).toBe(false);
+  expect(host.textContent).toContain(copy('betaTerms'));
+  expect(host.textContent).toContain(copy('betaTermEnds'));
+  expect(host.textContent).toContain(preview.workspaceName);
+  expect(host.textContent).toContain(preview.projectName);
+  expect(host.querySelector('time')!.dateTime).toBe(preview.redeemBy);
+  expect(api.personalAccount).not.toHaveBeenCalled();
+  expect(api.openCommunityPage).not.toHaveBeenCalled();
+  expect(actions.replace).not.toHaveBeenCalled();
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE')).mockResolvedValueOnce(result);
+  await click(copy('betaStart'));
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(copy('betaRetry'));
+  await click(copy('betaStart'));
+  const expected = { action:'activateBeta', accountId:signedIn.account.id, previewId:preview.previewId, confirmed:true };
+  expect(api.personalAccount.mock.calls).toEqual([[expected],[expected]]);
+  expect(api.inspectAccountInvitation).toHaveBeenCalledTimes(1);
+  expect(api.openMembership).not.toHaveBeenCalled();
+  expect(host.textContent).toContain(copy('betaActive'));
+  expect(host.textContent).toContain(mine.workspaceName);
+  expect(host.textContent).toContain(other.workspaceName);
+  expect(host.querySelector('time')!.dateTime).toBe(endsAt);
+});
+
+it('requires a personal sign-in before entering a trial code and rejects an invitation-shaped reply', async () => {
+  const { host, api, render, click, field, button } = setup({ page:'teams' }, null);
+  await render();
+  await click(t('redeemBeta'));
+  expect(host.textContent).toContain(t('betaSignIn'));
+  expect(host.querySelector('input')).toBeNull();
+  await click(t('login'));
+  field('username').value = 'alex_1';
+  field('password').value = password;
+  await click(a.login);
+  expect(host.textContent).toContain(t('betaPurpose'));
+  const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+  input.value = 'BLB1.' + randomBytes(32).toString('base64url');
+  await click(t('betaCheck'));
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(t('betaUnavailable'));
+  expect(button(t('betaStart'))).toBeFalsy();
+  expect(api.personalAccount).toHaveBeenCalledTimes(1);
 });
 
 it.each(LANGUAGE_OPTIONS)('distinguishes owned teams and other memberships without opening a session in $value', async ({ value }) => {

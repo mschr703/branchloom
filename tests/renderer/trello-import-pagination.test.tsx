@@ -58,6 +58,7 @@ describe('Trello preview pagination', () => {
       expect(host.querySelectorAll('.trello-preview-item')).toHaveLength(1);
       expect(host.textContent).toContain('Task 85');
       expect(host.textContent).toContain('5 insgesamt ausgewählt · 1 auf dieser Seite');
+      expect(host.textContent).toContain('Außerhalb des Filters ausgewählt · 4');
       await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; setter.call(filter, ''); filter.dispatchEvent(new Event('input', { bubbles: true })); });
       expect(host.textContent).toContain('1–40 von 85 Karten');
       await click('Seite auswählen');

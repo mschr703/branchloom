@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AccountAction, AccountInvitation, Membership, OpenMembership, PersonalAccount } from '../shared/personal-account';
+import { betaTeamCode, type AccountAction, type AccountInvitation, type BetaTeamPreview, type Membership,
+  type OpenMembership, type PersonalAccount } from '../shared/personal-account';
 import { validProfileName, validProfilePicture } from '../shared/team-profile';
 import { cloudInvitePattern, cloudShortCodePattern } from '../shared/team-invite-code';
 import type { TeamConnectionStore, SavedTeamConnection } from './team-connection-store';
@@ -41,12 +42,13 @@ function teamAccess(data: unknown, owner: boolean, projects: number): NonNullabl
   if (!record(data) || data.status !== 'active' || !date(data.endsAt)) return unavailable();
   const active = { status: 'active' as const, endsAt: data.endsAt };
   if (!owner) return Object.keys(data).length === 2 ? active : unavailable();
-  const { seats, used, projectLimit } = data;
+  const { seats, used, projectLimit, kind } = data;
+  if (kind !== undefined && (kind !== 'beta' || seats !== 5 || projectLimit !== 3)) return unavailable();
   if (!revision(seats) || seats < 1 || seats > 100 || !revision(used) || used < 1 || used > seats ||
-      Object.keys(data).length !== (projectLimit === undefined ? 4 : 5)) return unavailable();
+      Object.keys(data).length !== (kind === 'beta' ? 6 : projectLimit === undefined ? 4 : 5)) return unavailable();
   if (projectLimit === undefined) return { ...active, seats, used };
   if (!revision(projectLimit) || projectLimit < 1 || projectLimit > 3 || projectLimit < projects) return unavailable();
-  return { ...active, seats, used, projectLimit };
+  return { ...active, seats, used, projectLimit, ...(kind === 'beta' && { kind:'beta' as const }) };
 }
 
 function directory(data: unknown, credential: string, expected?: string): PersonalAccount {
@@ -90,7 +92,8 @@ function directory(data: unknown, credential: string, expected?: string): Person
 /** One personal session per OS profile. Only the matching team session can reach a project. */
 export class PersonalAccountClient {
   private readonly file: string;
-  private preview?: { id: string; account: string; code: string; token: string; expires: number; workspaceId: string; role: string };
+  private preview?: { id: string; account: string; code: string; token: string; expires: number; workspaceId: string;
+    role: string; beta?: boolean; attempted?: boolean };
   private pending: Promise<void> = Promise.resolve();
   constructor(userData: string, private readonly storage: Storage, private readonly origin: string | null,
     private readonly connections: TeamConnectionStore, private readonly accounts: CloudAccountClient,
@@ -149,7 +152,8 @@ export class PersonalAccountClient {
   }
 
   private async call(route: 'register' | 'login' | 'me' | 'profile' | 'share' | 'preview' | 'accept' | 'open' | 'logout' |
-    'sessions' | 'sessions/revoke' | 'password' | 'mfa' | 'mfa/setup' | 'mfa/confirm' | 'mfa/disable' | 'mfa/reset',
+    'sessions' | 'sessions/revoke' | 'password' | 'mfa' | 'mfa/setup' | 'mfa/confirm' | 'mfa/disable' | 'mfa/reset' |
+    'beta/preview' | 'beta/accept',
     body: object | null, credential?: string) {
     if (!this.origin || this.origin !== cloudAccountOrigin(this.origin)) return unavailable();
     let response: Response;
@@ -157,7 +161,9 @@ export class PersonalAccountClient {
       response = await this.request(this.origin + '/cloud/identity/' + route, {
         method: body === null ? 'GET' : 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15000),
         headers: { 'Content-Type': 'application/json',
-          ...(['login', 'register', 'me', 'profile', 'share', 'preview', 'accept'].includes(route) && { 'X-Branchloom-Team-Status': '1' }),
+          ...(['login', 'register', 'me', 'profile', 'share', 'preview', 'accept'].includes(route) && {
+            'X-Branchloom-Team-Status': '1', 'X-Branchloom-Beta': '1',
+          }),
           ...(credential ? { Authorization: 'Bearer ' + credential } : {}) },
         ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
@@ -311,7 +317,7 @@ export class PersonalAccountClient {
         } catch (e) { await this.call('logout', {}, value.credential).catch(() => undefined); throw e; }
       }
       if (!s || !data || !('accountId' in data) || data.accountId !== s.accountId) return conflict();
-      const update = async (route: 'profile' | 'share' | 'accept', input: object) =>
+      const update = async (route: 'profile' | 'share' | 'accept' | 'beta/accept', input: object) =>
         directory(await this.call(route, input, s.credential), s.credential, s.accountId);
       switch (data.action) {
         case 'logout':
@@ -327,9 +333,22 @@ export class PersonalAccountClient {
         case 'share':
           if (!revision(data.expectedRevision) || !id(data.workspaceId)) return invalid();
           return update('share', { workspaceId: data.workspaceId, expectedRevision: data.expectedRevision });
+        case 'activateBeta': {
+          const p = this.preview;
+          if (!p?.beta || p.account !== s.accountId || p.id !== data.previewId || data.confirmed !== true ||
+              Object.keys(data).length !== 4 || (!p.attempted && p.expires <= Date.now())) return invalid();
+          // On transport failure the identical, account-bound operation can be retried without another claim.
+          p.attempted = true;
+          const result = await update('beta/accept', { code:p.code, previewToken:p.token, confirmed:true });
+          if (!result.teams.some(team => team.workspaceId === p.workspaceId && team.role === 'owner' &&
+              team.access?.kind === 'beta') || [p.code.slice(5),p.token].some(value => JSON.stringify(result).includes(value)))
+            return unavailable();
+          this.preview = undefined;
+          return result;
+        }
         case 'accept': {
           const p = this.preview;
-          if (!p || p.account !== s.accountId || p.id !== data.previewId || p.expires <= Date.now() ||
+          if (!p || p.beta || p.account !== s.accountId || p.id !== data.previewId || p.expires <= Date.now() ||
               !validProfileName(data.displayName) || typeof data.sharePicture !== 'boolean') return invalid();
           this.preview = undefined;
           const result = await update('accept', { inviteCode: p.code, previewToken: p.token, displayName: data.displayName,
@@ -346,7 +365,22 @@ export class PersonalAccountClient {
     return this.serial(async () => {
       this.preview = undefined;
       const s = await this.session();
-      if (!s || accountId !== s.accountId || typeof code !== 'string' || !cloudInvitePattern.test(code)) return invalid();
+      if (!s || accountId !== s.accountId || typeof code !== 'string') return invalid();
+      if (betaTeamCode(code)) {
+        const view = await this.call('beta/preview', { code }, s.credential);
+        if (!record(view) || Object.keys(view).length !== 9 || view.kind !== 'beta' || !id(view.workspaceId) ||
+            !validProfileName(view.workspaceName) || !validProfileName(view.projectName) || !token(view.previewToken) ||
+            !date(view.redeemBy) || Date.parse(view.redeemBy) <= Date.now() ||
+            view.days !== 30 || view.seats !== 5 || view.projectLimit !== 3) return invalid();
+        const result: BetaTeamPreview = { kind:'beta', workspaceId:view.workspaceId, workspaceName:view.workspaceName,
+          projectName:view.projectName, days:view.days, seats:view.seats, projectLimit:view.projectLimit,
+          redeemBy:view.redeemBy, previewId:randomUUID() };
+        if ([s.credential,code.slice(5),view.previewToken].some(value => JSON.stringify(result).includes(value))) return unavailable();
+        this.preview = { id:result.previewId, code, token:view.previewToken, expires:Date.parse(view.redeemBy),
+          account:accountId, workspaceId:view.workspaceId, role:'owner', beta:true };
+        return result;
+      }
+      if (!cloudInvitePattern.test(code)) return invalid();
       const v = await this.call('preview', { inviteCode: code }, s.credential);
       if (!id(v?.workspaceId) || !validProfileName(v.workspaceName) || !validProfileName(v.projectName) ||
           !role(v.role) || (v.role === 'owner' && cloudShortCodePattern.test(code)) || !token(v.previewToken) ||
