@@ -1,0 +1,26 @@
+.idea-split { display: grid; gap: 14px; padding: 18px 0; border-top: 1px solid var(--border); }
+.idea-split h3 { margin: 0; font-size: 16px; }
+.idea-split p, .idea-split small { margin: 0; color: var(--muted); font-size: 13px; }
+.idea-split [role=alert] { color: var(--danger); }
+.idea-split-head, .idea-split-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
+.idea-split-head h3 { margin-bottom: 5px; }
+.idea-split-foot > p { flex: 1 1 240px; }
+.idea-split-passages, .idea-split-links { margin: 0; padding: 0; list-style: none; }
+/* The list takes its own scroll area, so that both results stay near the passages of a long description. */
+.idea-split-passages { max-height: min(420px, 50vh); overflow-y: auto; border: solid var(--border); border-width: 1px 0; }
+.idea-split-passages li + li { border-top: 1px solid var(--border); }
+.idea-split-passages label { display: flex; align-items: start; gap: 12px; padding: 10px 6px; font-size: 14px; line-height: 1.5; cursor: pointer; }
+.idea-split-passages label:hover { background: var(--surface-2); }
+.idea-split-passages input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; }
+.idea-split-passages span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.idea-split-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 28px; }
+.idea-split-part { display: grid; align-content: start; gap: 9px; min-width: 0; }
+.idea-split-part strong { font-size: 14px; }
+.idea-split-part label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.idea-split-part input { min-height: 38px; font-size: 14px; }
+.idea-split-part p { max-height: 180px; overflow-y: auto; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.idea-split-links { display: grid; gap: 4px; }
+.idea-split-links li { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.idea-split-links span { flex: none; min-width: 76px; color: var(--muted); font-size: 13px; }
+.idea-split-links button { min-width: 0; min-height: 32px; padding-inline: 0; font-size: 14px; text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .idea-split-parts { grid-template-columns: 1fr; } .idea-split-foot { justify-content: start; } .idea-split-foot > p { flex-basis: 100%; } .idea-split-links li { align-items: start; flex-direction: column; gap: 0; } }

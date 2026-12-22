@@ -73,7 +73,9 @@ export function previewIdeaMatches(store: StudioStore, input: { projectId: strin
   const idea = listIdeas(store, input.projectId).find((item) => item.id === input.ideaId)!;
   if (idea.mergedIntoIdeaId) return { idea, candidates: [], links: [], limited: false };
   const { ideas, cards, limited } = sources(store, input.projectId);
-  const links = store.db.prepare('SELECT source_kind, source_id, linked_at FROM idea_match_links WHERE project_id = ? AND idea_id = ? ORDER BY linked_at DESC')
+  // A divided original belongs to its parts. That is a decision, not a duplicate that could be released here.
+  const links = store.db.prepare(`SELECT source_kind, source_id, linked_at FROM idea_match_links WHERE project_id = ? AND idea_id = ?
+    AND NOT (source_kind = 'idea' AND source_id IN (SELECT source_id FROM idea_splits)) ORDER BY linked_at DESC`)
     .all(input.projectId, input.ideaId) as LinkRow[];
   const assignments = store.db.prepare('SELECT idea_id, source_kind, source_id FROM idea_match_links WHERE project_id = ?').all(input.projectId) as Array<LinkRow & { idea_id: string }>;
   const linkedElsewhere = new Set(assignments
@@ -119,6 +121,8 @@ export function linkIdeaMatch(store: StudioStore, input: { projectId: string; id
 export function unlinkIdeaMatch(store: StudioStore, input: { projectId: string; ideaId: string; kind: IdeaMatchKind; sourceId: string }): IdeaMatchPreview {
   targetIdea(store, input.projectId, input.ideaId);
   if (!['idea', 'card'].includes(input.kind) || typeof input.sourceId !== 'string' || !input.sourceId) throw new Error('Ungültige Vergleichsquelle.');
+  if (input.kind === 'idea' && store.db.prepare('SELECT 1 FROM idea_splits WHERE project_id = ? AND source_id = ?').get(input.projectId, input.sourceId))
+    throw new Error('Diese Quelle wurde aufgeteilt. Nimm die Teilung an der ursprünglichen Notiz zurück.');
   const result = store.db.prepare('DELETE FROM idea_match_links WHERE project_id = ? AND idea_id = ? AND source_kind = ? AND source_id = ?')
     .run(input.projectId, input.ideaId, input.kind, input.sourceId);
   if (!result.changes) throw new Error('Verknüpfung auf dieser Idee nicht gefunden.');

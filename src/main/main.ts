@@ -213,6 +213,7 @@ import { discussProject, projectChatSources } from './project-chat';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
 import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from './ideas';
 import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-matches';
+import { splitIdea, undoIdeaSplit } from './idea-split';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
 import { transcribeAudio } from './voice/transcribe';
 import { projectChangelog } from './changelog';
@@ -1212,6 +1213,8 @@ function installIpc(): void {
   bind('previewIdeaMatches', (input: Parameters<StudioAPI['previewIdeaMatches']>[0]) => previewIdeaMatches(db, input));
   bind('linkIdeaMatch', (input: Parameters<StudioAPI['linkIdeaMatch']>[0]) => linkIdeaMatch(db, input));
   bind('unlinkIdeaMatch', (input: Parameters<StudioAPI['unlinkIdeaMatch']>[0]) => unlinkIdeaMatch(db, input));
+  bind('splitIdea', (input: Parameters<StudioAPI['splitIdea']>[0]) => splitIdea(db, input));
+  bind('undoIdeaSplit', (input: Parameters<StudioAPI['undoIdeaSplit']>[0]) => undoIdeaSplit(db, input));
   bind('saveIdea', (input: Parameters<StudioAPI['saveIdea']>[0]) => saveIdea(db, input));
   bind('brainstormIdeas', (input: Parameters<StudioAPI['brainstormIdeas']>[0]) => brainstormIdeas(db, input, teamRemoteClient));
   bind('shareBrainstormFeature', (input: Parameters<StudioAPI['shareBrainstormFeature']>[0]) => shareBrainstormFeature(teamRemoteClient, input));

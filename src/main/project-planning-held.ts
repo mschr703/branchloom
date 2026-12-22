@@ -1,5 +1,6 @@
 import { planningKinds, validPlanningArea, type HeldIdeas, type PlanningChoice, type PlanningEdit, type PlanningInventory,
   type PlanningKind, type PlanningScope, type PlanningSuggestion } from '../shared/project-planning';
+import { ideaSplitRoles } from './idea-split';
 import type { StudioStore } from './store';
 
 const owner = ({projectId, team}: PlanningScope) => JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId]);
@@ -40,11 +41,18 @@ export function checkedChoices(suggestions: PlanningSuggestion[], edits: Plannin
 export function heldIdeas(store: StudioStore, scope: PlanningScope, data: PlanningInventory): HeldIdeas | undefined {
   if (scope.source !== 'ideas') return;
   const raw = store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(key(scope));
-  if (typeof raw !== 'string') return;
-  const saved = JSON.parse(raw);
+  const saved = typeof raw === 'string' ? JSON.parse(raw) : undefined;
   const open = new Set(data.cards.map(card => card.id));
-  const rows = choices(saved.rows).filter(row => open.has(row.id));
-  if (rows.length) return {changed:saved.digest !== data.digest, rows};
+  const rows = choices(saved?.rows ?? []).filter(row => open.has(row.id));
+  const known = new Set(rows.map(row => row.id));
+  const rules = dividedRules(store, scope).filter(row => open.has(row.id) && !known.has(row.id));
+  if (rows.length || rules.length) return {changed:rows.length > 0 && saved.digest !== data.digest, rows:[...rows, ...rules]};
+}
+
+/** Whoever divided a mixed note has already said that this part is a rule. A later explicit choice still wins. */
+function dividedRules(store: StudioStore, scope: PlanningScope): PlanningChoice[] {
+  return scope.team ? [] : [...ideaSplitRoles(store.db, scope.projectId)].filter(([, split]) => split.role === 'rule')
+    .map(([id]) => ({id, kind:'concept', timing:'later', priority:'none'}));
 }
 
 /** Keep no titles, goals, descriptions or reasons. The confirmed topic is the only name that stays.
@@ -52,7 +60,10 @@ export function heldIdeas(store: StudioStore, scope: PlanningScope, data: Planni
 export function rememberHeld(store: StudioStore, scope: PlanningScope, data: PlanningInventory, rows: PlanningChoice[]) {
   if (scope.source !== 'ideas') return;
   const open = new Set(data.cards.map(card => card.id));
-  const remaining = rows.filter(row => open.has(row.id));
+  const rules = new Set(dividedRules(store, scope).map(row => row.id));
+  // The untouched preset of a divided note follows from the note itself. Saving it would later report a changed collection.
+  const remaining = rows.filter(row => open.has(row.id) &&
+    !(rules.has(row.id) && row.kind === 'concept' && row.timing === 'later' && row.priority === 'none' && !row.area));
   if (!remaining.length) {
     store.db.prepare('DELETE FROM settings WHERE key=?').run(key(scope));
     return;

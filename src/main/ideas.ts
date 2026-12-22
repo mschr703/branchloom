@@ -9,6 +9,7 @@ import { IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoard
   type IdeaSelectionPreview, type IdeaSynthesisPreview } from '../shared/ideas';
 import { resolveAgentLauncher } from './agent-launcher';
 import { requireProjectRecipient } from './project-chat-recipient';
+import { ideaSplitRoles, installIdeaSplits } from './idea-split';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -166,11 +167,13 @@ export function installIdeas(db: Database.Database): void {
     db.exec('ALTER TABLE ideas ADD COLUMN placement_draft_json TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_synthesis_review_token ON ideas(synthesis_review_token) WHERE synthesis_review_token IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ideas_create_token ON ideas(create_token) WHERE create_token IS NOT NULL');
+  installIdeaSplits(db);
 }
 
 export function listIdeas(store: StudioStore, projectId: string): Idea[] {
   store.project(projectId);
   const linked = new Map((store.db.prepare("SELECT source_id, idea_id FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea'").all(projectId) as Array<{ source_id: string; idea_id: string }>).map((row) => [row.source_id, row.idea_id]));
+  const splits = ideaSplitRoles(store.db, projectId);
   const rows = store.db.prepare(`SELECT i.*, (
     SELECT n.id FROM whiteboard_nodes n
     WHERE n.project_id = i.project_id AND n.idea_id = i.id AND n.reference_kind = 'idea'
@@ -181,9 +184,10 @@ export function listIdeas(store: StudioStore, projectId: string): Idea[] {
   const lists = new Map((store.db.prepare('SELECT idea_id, source_body FROM trello_idea_imports WHERE project_id = ? AND source_body IS NOT NULL')
     .all(projectId) as Array<{ idea_id: string; source_body: string }>).map((row) => [row.idea_id, importedList(row.source_body)]));
   return rows.map((row) => {
-    const trelloList = lists.get(row.id);
+    const split = splits.get(row.id);
+    const trelloList = lists.get(split && split.role !== 'source' ? split.sourceId : row.id);
     return { ...idea(row), acceptedPlanNodeId: row.accepted_plan_node_id, mergedIntoIdeaId: linked.get(row.id) ?? null,
-      ...(trelloList && { trelloList }) };
+      ...(trelloList && { trelloList }), ...(split && { split }) };
   });
 }
 

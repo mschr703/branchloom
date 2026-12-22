@@ -62,6 +62,8 @@ export interface Idea {
   placementDraft?: IdeaPlacementDraft | null;
   /** List of the imported Trello card. It stays with the note, even when the text is rewritten. */
   trelloList?: string;
+  /** Set on a divided note and on both of its parts. */
+  split?: import('./idea-split').IdeaSplitRole;
 }
 
 /** The text without the source lines that an import adds below the description. */

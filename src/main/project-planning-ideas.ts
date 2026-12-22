@@ -4,6 +4,7 @@ import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
 import { planningDescription } from './planning-description';
+import { ideaSplitRoles } from './idea-split';
 import { linkSynthesisSourcesToCard } from './ideas';
 import { insertManualRunDependency } from './parallel-runs';
 import { projectPauseRequested } from './project-pause';
@@ -47,6 +48,7 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
     "LEFT JOIN idea_match_links m ON m.project_id=i.project_id AND m.source_kind='idea' AND m.source_id=i.id " +
     'LEFT JOIN whiteboard_nodes n ON n.project_id=i.project_id AND n.idea_id=i.id ' +
     'WHERE i.project_id=? ORDER BY i.created_at, i.id');
+  const splits = ideaSplitRoles(db, projectId);
   const excluded = { archived: 0, completed: 0, locked: 0 };
   const open = new Map<string, Source>();
   const cards: PlanningInventory['cards'] = [];
@@ -63,7 +65,9 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
       continue;
     }
     // Read only the metadata suffix recorded by the importer, never text typed into the local note.
-    const list = source?.source_body?.match(/(?:^|\n\n)Trello-Liste: ([^\r\n]+)(?:\nTrello-Labels: [^\r\n]*)?$/u)?.[1]?.trim();
+    const split = splits.get(row.id);
+    const origin = split && split.role !== 'source' ? imported.get(split.sourceId) : source;
+    const list = origin?.source_body?.match(/(?:^|\n\n)Trello-Liste: ([^\r\n]+)(?:\nTrello-Labels: [^\r\n]*)?$/u)?.[1]?.trim();
     open.set(row.id, row);
     cards.push({ id: row.id, title: row.title, columnId: 'ideas', column: list || 'Ideenraum', priority: 'none', after: [],
       ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
